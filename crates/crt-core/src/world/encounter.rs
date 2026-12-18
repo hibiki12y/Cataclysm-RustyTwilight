@@ -1,0 +1,205 @@
+//! Convert validated mapgen placements to physical items and live monsters.
+use super::{items::has_flag, Item, Monster, World};
+use crate::{
+    Catalog, Cell, GeneratedMap, Map, MonsterAttitude, MonsterDefinition, Point, Spawn, SpawnKind,
+    ZombieKind,
+};
+use anyhow::{ensure, Context, Result};
+use std::collections::HashSet;
+
+impl MonsterDefinition {
+    /// Apply the water restrictions from monster::will_move_to to a passable tile.
+    pub(super) fn allows_water_depth(&self, cell: Cell<'_>) -> bool {
+        let aquatic = self.flags.contains("AQUATIC");
+        if aquatic && !has_flag(cell, "SWIMMABLE") {
+            return false;
+        }
+        !has_flag(cell, "DEEP_WATER")
+            || self.flags.contains("FLIES")
+            || (!self.flags.contains("ELECTRONIC")
+                && (aquatic || self.flags.contains("SWIMS") || self.flags.contains("NO_BREATHE")))
+    }
+}
+
+impl Monster<'_> {
+    /// The survivor's actual position matters for monsters that keep their distance.
+    pub fn attitude(&self, player: Point) -> MonsterAttitude {
+        self.definition.map_or(MonsterAttitude::Attack, |def| {
+            let distance = player
+                .x
+                .abs_diff(self.position.x)
+                .max(player.y.abs_diff(self.position.y));
+            def.reaction(self.hp, distance)
+        })
+    }
+
+    /// The spawn-time draw is part of the checkpoint's rules, even before a kill.
+    pub fn death_loot(&self) -> &[(Item, u16)] {
+        &self.loot
+    }
+}
+
+fn proximity(p: Point, origin: Point) -> (u16, u32, u16, u16) {
+    let dx = p.x.abs_diff(origin.x);
+    let dy = p.y.abs_diff(origin.y);
+    (dx.max(dy), u32::from(dx) + u32::from(dy), p.y, p.x)
+}
+
+fn combat_definition<'a>(data: &'a Catalog, id: &str) -> Result<&'a MonsterDefinition> {
+    let def = data
+        .monster_definition(id)
+        .with_context(|| format!("missing combat definition for {id}"))?;
+    ensure!(
+        def.hp > 0 && def.attack_cost > 0,
+        "invalid hp or attack_cost for {id}"
+    );
+    Ok(def)
+}
+
+/// A generated marker can land inside a NOITEM wall. Use BN's two-tile
+/// overflow radius, while keeping items in legitimate sealed storage.
+fn item_position(map: &Map<'_>, passable: &[Point], item: &Spawn) -> Result<Point> {
+    let pos = item.position;
+    let cell = map
+        .at(pos)
+        .context("item placement outside encounter map")?;
+    if !has_flag(cell, "NOITEM") || cell.terrain.cost > 0 || has_flag(cell, "PLACE_ITEM") {
+        return Ok(pos);
+    }
+    passable
+        .iter()
+        .copied()
+        .filter(|&p| {
+            proximity(p, pos).0 <= 2
+                && map.sees(pos, p)
+                && map.at(p).is_some_and(|c| {
+                    !["NOITEM", "SEALED", "DESTROY_ITEM"]
+                        .iter()
+                        .any(|f| has_flag(c, f))
+                })
+        })
+        .min_by_key(|&p| proximity(p, pos))
+        .with_context(|| format!("no room for {} near {pos:?}", item.id))
+}
+
+impl<'a> World<'a> {
+    pub fn monster_definition(&self, kind: ZombieKind<'_>) -> Option<&'a MonsterDefinition> {
+        self.map.catalog().monster_definition(kind.id())
+    }
+
+    /// Number of requested actors with no open tile in the three-square radius.
+    pub fn unplaced_monsters(&self) -> u64 {
+        self.unplaced_monsters
+    }
+
+    /// Resolve the id from this map's catalog, including zero-dice and stationary species.
+    /// A rejected spawn must not consume a loot roll.
+    pub fn spawn_monster(&mut self, position: Point, id: &str) -> Result<()> {
+        self.spawn_defined(position, combat_definition(self.map.catalog(), id)?)
+    }
+
+    fn spawn_defined(&mut self, position: Point, def: &'a MonsterDefinition) -> Result<()> {
+        ensure!(
+            self.map
+                .at(position)
+                .is_some_and(|c| def.allows_water_depth(c)),
+            "invalid habitat for {} at {position:?}",
+            def.id
+        );
+        let mut rolls = self.drop_rolls;
+        let loot = self.map.catalog().monster_loot(&def.id, rolls.next())?;
+        self.insert_monster(
+            position,
+            ZombieKind::Dynamic(&def.id),
+            def.stats(),
+            Some(def),
+            loot,
+        )?;
+        self.drop_rolls = rolls;
+        Ok(())
+    }
+
+    /// Keep the first occupant of each marked square in place. Additional
+    /// members of a pack spread to nearby free squares in a stable order.
+    pub fn from_encounter(generated: GeneratedMap<'a>, seed: u64) -> Result<Self> {
+        let GeneratedMap { map, mut spawns } = generated;
+        let passable: Vec<_> = (0..map.height())
+            .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
+            .filter(|&p| map.at(p).and_then(Cell::move_cost).is_some())
+            .collect();
+        let mut groups = Vec::new();
+        let mut occupied = HashSet::new();
+        for group in spawns.iter().filter(|s| s.kind == SpawnKind::Monster) {
+            // Validate even a group that will be entirely crowded out.
+            let def = combat_definition(map.catalog(), &group.id)?;
+            ensure!(
+                group.count > 0,
+                "empty monster group at {:?}",
+                group.position
+            );
+            let cell = map.at(group.position).with_context(|| {
+                format!("monster {} outside map at {:?}", group.id, group.position)
+            })?;
+            let anchor = cell.move_cost().is_some()
+                && def.allows_water_depth(cell)
+                && occupied.insert(group.position);
+            groups.push((group, def, anchor));
+        }
+        ensure!(!groups.is_empty(), "no monsters on this map and seed");
+        let mut actors = Vec::new();
+        let mut unplaced = 0_u64;
+        for (group, def, anchor) in groups {
+            for index in 0..group.count {
+                let candidate = if anchor && index == 0 {
+                    Some(group.position)
+                } else {
+                    passable
+                        .iter()
+                        .copied()
+                        .filter(|p| !occupied.contains(p) && proximity(*p, group.position).0 <= 3)
+                        .filter(|&p| map.at(p).is_some_and(|c| def.allows_water_depth(c)))
+                        .min_by_key(|&p| proximity(p, group.position))
+                };
+                let Some(position) = candidate else {
+                    // BN stops placing this pack once all nearby tiles are full.
+                    unplaced += u64::from(group.count - index);
+                    break;
+                };
+                occupied.insert(position);
+                actors.push((position, def));
+            }
+        }
+        let first = actors
+            .first()
+            .context("no room for any monsters on this map")?
+            .0;
+        for item in spawns.iter_mut().filter(|s| s.kind == SpawnKind::Item) {
+            item.position = item_position(&map, &passable, item)?;
+            occupied.insert(item.position);
+        }
+        // Starting on a supply would silently skip automatic pickup.
+        let player = passable
+            .into_iter()
+            .filter(|p| !occupied.contains(p))
+            .min_by_key(|&p| (!map.sees(p, first), proximity(p, first)))
+            .context("no free encounter starting square")?;
+        let mut world = Self::new(map, player)?;
+        world.seed_combat(seed);
+        world.unplaced_monsters = unplaced;
+        for item in spawns.iter().filter(|s| s.kind == SpawnKind::Item) {
+            world
+                .place_spawn(item)
+                .with_context(|| format!("placing {} at {:?}", item.id, item.position))?;
+        }
+        for (position, def) in actors {
+            world.spawn_defined(position, def)?;
+        }
+        // Check total quantities up front. No gameplay action can create
+        // another copy of an item in this closed encounter.
+        let mut probe = world.navigation_copy();
+        for actor in world.monsters() {
+            probe.drop_monster_loot(actor.position, actor.death_loot())?;
+        }
+        Ok(world)
+    }
+}

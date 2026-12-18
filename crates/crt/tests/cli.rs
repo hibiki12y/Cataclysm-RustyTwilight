@@ -5,6 +5,7 @@ use std::process::{Command, Output};
 use serde_json::{json, Value};
 
 const ROUTE: &str = "dd wwwww wwwww dddddd dddddd dddddd";
+const PRISON: &str = "prison_1_b_9_hidden";
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_crt"))
@@ -42,6 +43,11 @@ fn armor_kit_replay(keys: &str) -> Value {
     serde_json::from_str(&success(&["--survival", "--armor-kit", "--replay", keys])).unwrap()
 }
 
+fn encounter_replay(map: &str, options: &[&str], keys: &str) -> Value {
+    let args = [&["--encounter", map], options, &["--replay", keys]].concat();
+    serde_json::from_str(&success(&args)).unwrap()
+}
+
 /// The default checkout should be discoverable even when Cargo starts us inside a crate.
 #[test]
 fn checks_game_data() {
@@ -52,9 +58,14 @@ fn checks_game_data() {
         ),
         "{stats}"
     );
+    assert!(
+        stats.split_whitespace().any(|s| s == "monsters=631"),
+        "{stats}"
+    );
     let survival = success(&["--check-data", "--survival"]);
     for stat in [
         "items=6167",
+        "monsters=631",
         "stamina_max=10000",
         "stamina_regen=20",
         "walk_burn=15",
@@ -77,6 +88,128 @@ fn checks_game_data() {
         "kevlar_encumbrance=10",
     ] {
         assert!(survival.split_whitespace().any(|s| s == stat), "{survival}");
+    }
+}
+
+/// Query a puppy that inherits its parent's faction and loot, extends its
+/// flags and overrides its stats. Abstract templates must stay out of the list.
+#[test]
+fn monster_queries_expose_inheritance_and_initial_reactions() {
+    let output = success(&["--list-monsters"]);
+    let ids: Vec<_> = output.lines().collect();
+    assert_eq!(ids.len(), 631);
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(ids.contains(&"mon_dog_pup") && !ids.contains(&"base_drone"));
+    let info = |id| -> Value { serde_json::from_str(&success(&["--monster-info", id])).unwrap() };
+    let pup = info("mon_dog_pup");
+    assert_eq!(pup["id"], "mon_dog_pup");
+    assert_eq!(pup["name"], "Labrador puppy");
+    assert_eq!(pup["symbol"], "d");
+    assert_eq!(pup["hp"], 8);
+    assert_eq!(pup["speed"], 98);
+    assert_eq!(pup["aggression"], -13);
+    assert_eq!(pup["default_faction"], "dog");
+    assert_eq!(pup["player_relation"], "by_mood");
+    assert_eq!(pup["attitude"], "ignore");
+    assert_eq!(pup["species"], json!(["MAMMAL"]));
+    assert_eq!(pup["death_drops"], "mon_dog_death_drops");
+    let flags = pup["flags"].as_array().unwrap();
+    for flag in ["ANIMAL", "DOG_WHISTLE", "NO_BREED"] {
+        assert!(flags.contains(&json!(flag)), "{flags:?}");
+    }
+    let rabbit = info("mon_rabbit");
+    assert_eq!(rabbit["attitude"], "flee");
+    assert_eq!(rabbit["melee_dice"], 0);
+    assert_eq!(rabbit.get("death_drops"), Some(&Value::Null));
+}
+
+/// Play the README encounter with default settings, then with explicit
+/// survival options. The kill and the following pickup are separate actions.
+#[test]
+fn prison_encounter_tracks_live_monsters_and_their_loot() {
+    let start = encounter_replay(PRISON, &[], "");
+    assert_eq!(start["encounter"], PRISON);
+    assert_eq!(start["world_size"], json!([24, 24]));
+    assert_eq!(start["seed"], 42);
+    assert_eq!(start["survival"], true);
+    assert_eq!(start["phase"], "exploring");
+    assert_eq!(start["unplaced_monsters"], 0);
+    assert_eq!(start["player"], json!([20, 11]));
+    for field in ["battery", "relay", "remaining_moves", "zombies"] {
+        assert!(start.get(field).is_none(), "{field}");
+    }
+    let prisoner =
+        json!({"id":"mon_zombie_prisoner","position":[20,12],"hp":90,"attitude":"attack"});
+    let cyborg = json!({"id":"mon_broken_cyborg","position":[20,20],"hp":60,"attitude":"attack"});
+    assert_eq!(start["monsters"], json!([prisoner, cyborg]));
+    let kill = encounter_replay(PRISON, &[], "sss");
+    assert_eq!(kill["player"], start["player"]);
+    assert_eq!(kill["monsters"], json!([cyborg]));
+    assert_eq!(kill["kills"], 1);
+    assert_eq!(kill["elapsed_moves"], 168);
+    let pickup = encounter_replay(PRISON, &["--survival", "--seed", "42"], "ssss");
+    assert_eq!(pickup["player"], json!([20, 12]));
+    assert_eq!(pickup["elapsed_moves"], 268);
+    assert_eq!(pickup["phase"], "exploring");
+    for (id, kind) in [(25, "striped_shirt"), (26, "striped_pants")] {
+        assert_eq!(pickup["inventory"][kind], 1);
+        for (state, position) in [(&kill, json!([20, 12])), (&pickup, Value::Null)] {
+            let items = state["item_instances"].as_array().unwrap();
+            let item = items.iter().find(|it| it["instance"] == id).unwrap();
+            assert_eq!(item["id"], kind);
+            assert_eq!(item.get("position"), Some(&position));
+        }
+    }
+}
+
+/// The crowded cathedral has three markers but room for two monsters. Check
+/// the omitted count separately from kills and apply survival options directly.
+#[test]
+fn encounter_reports_unplaced_monsters_and_accepts_survivor_options() {
+    let state = encounter_replay(
+        "cathedral_b_NW",
+        &[
+            "--manual-pickup",
+            "--dangerous-pickups",
+            "--weapon-wear",
+            "off",
+            "--strength",
+            "12",
+            "--stamina",
+            "1250",
+        ],
+        "",
+    );
+    assert_eq!(state["monsters"].as_array().unwrap().len(), 2);
+    assert_eq!(state["unplaced_monsters"], 1);
+    assert_eq!(state["kills"], 0);
+    assert_eq!(state["manual_pickup"], true);
+    assert_eq!(state["dangerous_pickups"], true);
+    assert_eq!(state["weapon_wear"], "off");
+    assert_eq!(state["survivor"]["strength"], 12);
+    assert_eq!(state["survivor"]["stamina"], 1250);
+    assert!(state.get("battery").is_none());
+}
+
+/// The stadium preview has one zombie on seed 0 and six on the same
+/// marker on seed 42. Starting play must give each actor its own square.
+#[test]
+fn encounter_honors_seed_zero_and_spreads_the_default_pack() {
+    let lone = encounter_replay("stadium_1_2", &["--seed", "0"], "");
+    assert_eq!(lone["seed"], 0);
+    assert_eq!(lone["monsters"].as_array().unwrap().len(), 1);
+    assert_eq!(lone["monsters"][0]["id"], "mon_zombie_tough");
+    assert_eq!(lone["monsters"][0]["position"], json!([11, 12]));
+    let pack = encounter_replay("stadium_1_2", &[], "");
+    assert_eq!(pack["seed"], 42);
+    let monsters = pack["monsters"].as_array().unwrap();
+    assert_eq!(monsters.len(), 6);
+    assert_eq!(monsters[0], lone["monsters"][0]);
+    let mut occupied = vec![&pack["player"]];
+    for monster in monsters {
+        let pos = &monster["position"];
+        assert!(!occupied.contains(&pos), "{pos} occupied twice");
+        occupied.push(pos);
     }
 }
 
@@ -605,6 +738,53 @@ fn invalid_arguments_return_failure() {
         ),
         (&["--list-maps", "--seed", "42"], "--list-maps"),
         (&["--list-items", "--seed", "42"], "--list-items"),
+        (&["--list-monsters", "--seed", "42"], "does not take a seed"),
+        (
+            &["--list-monsters", "--manual-pickup"],
+            "requires a mission",
+        ),
+        (
+            &["--list-monsters", "--monster-info", "mon_dog"],
+            "choose one",
+        ),
+        (&["--monster-info", "--seed"], "requires an id"),
+        (&["--monster-info", "base_drone"], "--list-monsters"),
+        (
+            &["--monster-info", "mon_dog", "--seed", "1"],
+            "does not take a seed",
+        ),
+        (&["--encounter"], "requires an id"),
+        (
+            &["--encounter", PRISON, "--encounter", PRISON],
+            "only be used once",
+        ),
+        (&["--encounter", "missing_map_id"], "missing_map_id"),
+        (&["--encounter", "radio_tower"], "no monsters"),
+        (
+            &["--encounter", "necropolis_b_7"],
+            "no room for any monsters",
+        ),
+        (
+            &["--encounter", PRISON, "--load", "unused"],
+            "--load restores",
+        ),
+        (&["--encounter", PRISON, "--route"], "play or --replay"),
+        (&["--demo", "--encounter", PRISON], "play or --replay"),
+        (&["--encounter", PRISON, "--overmap"], "play or --replay"),
+        (
+            &["--encounter", PRISON, "--mapgen", PRISON],
+            "play or --replay",
+        ),
+        (&["--encounter", PRISON, "--water-kit"], "shelter supplies"),
+        (&["--armor-kit", "--encounter", PRISON], "shelter supplies"),
+        (
+            &["--encounter", PRISON, "--shelter-item", "bat"],
+            "shelter supplies",
+        ),
+        (
+            &["--encounter", PRISON, "--dangerous-pickups"],
+            "--manual-pickup",
+        ),
         (&["--item-info", "bat", "--survival"], "only available"),
         (&["--item-info", "bat", "--seed", "42"], "--item-info"),
         (&["--item-info", "--list-items"], "requires a BN item id"),
@@ -691,6 +871,8 @@ fn invalid_arguments_return_failure() {
     assert!(help.contains("Cataclysm: Rusty Twilight"));
     assert!(help.contains("--weapon-wear normal|always|off") && help.contains("w;13esssssss"));
     assert!(help.contains("--list-items") && help.contains("--shelter-item ID"));
+    assert!(help.contains("--list-monsters") && help.contains("--monster-info ID"));
+    assert!(help.contains("--encounter MAP_ID") && help.contains(PRISON));
     assert!(help.contains("--manual-pickup") && help.contains("--dangerous-pickups"));
     assert!(help.contains("--water-kit") && help.contains(",12f13.") && help.contains(";12f13."));
     assert!(help.contains("--armor-kit") && help.contains("w;14e;13e;13]"));

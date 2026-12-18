@@ -2,6 +2,8 @@
 
 mod carry;
 mod chase;
+mod drops;
+mod encounter;
 mod items;
 mod movement;
 mod survivor;
@@ -105,9 +107,12 @@ pub enum Outcome {
     NoStorage,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Zombie {
-    pub kind: ZombieKind,
+/// A live actor. Fixed valley encounters have no randomized death drops.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Monster<'a> {
+    pub kind: ZombieKind<'a>,
+    pub definition: Option<&'a crate::MonsterDefinition>,
+    loot: Vec<(Item, u16)>,
     pub position: Point,
     pub hp: u16,
     stats: ZombieStats,
@@ -115,6 +120,9 @@ pub struct Zombie {
     credit: u64,
     last_seen: Option<(Point, u64)>,
 }
+
+/// Original name retained for clients of the valley simulation.
+pub use Monster as Zombie;
 
 #[derive(Clone, Debug)]
 pub struct World<'a> {
@@ -125,14 +133,16 @@ pub struct World<'a> {
     running: bool,
     stopped_running: bool,
     pub distance: Distance,
-    zombies: Vec<Zombie>,
+    zombies: Vec<Monster<'a>>,
+    drop_rolls: Random,
+    unplaced_monsters: u64,
     hp: u16,
     kills: u32,
     damage_taken: u16,
     blocked_damage: u16,
     last_hit: Option<(BodyPart, u16)>,
     damage_dealt: u16,
-    last_target: Option<ZombieKind>,
+    last_target: Option<ZombieKind<'a>>,
     manual_pickup: bool,
     dangerous_pickups: bool,
     charger: Option<Point>,
@@ -162,6 +172,8 @@ impl<'a> World<'a> {
             stopped_running: false,
             distance: Distance::default(),
             zombies: Vec::new(),
+            drop_rolls: Random(0),
+            unplaced_monsters: 0,
             hp: PLAYER_MAX_HP,
             kills: 0,
             damage_taken: 0,
@@ -230,18 +242,23 @@ impl<'a> World<'a> {
     }
 
     /// The enemy struck on this action, including one removed by a killing blow.
-    pub fn last_target(&self) -> Option<ZombieKind> {
+    pub fn last_target(&self) -> Option<ZombieKind<'a>> {
         self.last_target
     }
 
-    /// Living enemies in their deterministic turn order.
-    pub fn zombies(&self) -> &[Zombie] {
+    pub fn zombies(&self) -> &[Zombie<'a>] {
+        self.monsters()
+    }
+
+    /// Living actors in their deterministic turn order.
+    pub fn monsters(&self) -> &[Monster<'a>] {
         &self.zombies
     }
 
     /// Combat randomness is independent of terrain generation and the order of visits.
     pub fn seed_combat(&mut self, seed: u64) {
         self.combat = Random(seed);
+        self.drop_rolls = Random(seed);
         self.hit_rolls = Random(seed ^ HIT_SEED);
         self.wear_rolls = Random(seed ^ WEAR_SEED);
         self.shield_rolls = Random(seed ^ SHIELD_SEED);
@@ -252,7 +269,10 @@ impl<'a> World<'a> {
     }
 
     /// Spawn the selected monster with the map catalog's combat stats.
-    pub fn spawn_enemy(&mut self, position: Point, kind: ZombieKind) -> Result<()> {
+    pub fn spawn_enemy(&mut self, position: Point, kind: ZombieKind<'a>) -> Result<()> {
+        if let ZombieKind::Dynamic(id) = kind {
+            return self.spawn_monster(position, id);
+        }
         let stats = self
             .map
             .catalog()
@@ -261,8 +281,19 @@ impl<'a> World<'a> {
         self.spawn(position, kind, stats)
     }
 
-    fn spawn(&mut self, position: Point, kind: ZombieKind, stats: ZombieStats) -> Result<()> {
+    fn spawn(&mut self, position: Point, kind: ZombieKind<'a>, stats: ZombieStats) -> Result<()> {
         stats.validate()?;
+        self.insert_monster(position, kind, stats, None, Vec::new())
+    }
+
+    fn insert_monster(
+        &mut self,
+        position: Point,
+        kind: ZombieKind<'a>,
+        stats: ZombieStats,
+        definition: Option<&'a crate::MonsterDefinition>,
+        loot: Vec<(Item, u16)>,
+    ) -> Result<()> {
         ensure!(
             self.map.at(position).and_then(Cell::move_cost).is_some(),
             "invalid zombie position {position:?}"
@@ -271,8 +302,10 @@ impl<'a> World<'a> {
             self.player != position && self.zombies.iter().all(|z| z.position != position),
             "occupied zombie position {position:?}"
         );
-        self.zombies.push(Zombie {
+        self.zombies.push(Monster {
             kind,
+            definition,
+            loot,
             position,
             hp: stats.hp,
             stats,
@@ -471,8 +504,21 @@ impl<'a> World<'a> {
     }
 
     fn strike(&mut self, index: usize) -> Outcome {
+        let damage = self.attack_damage().min(self.zombies[index].hp);
+        // A failed placement (e.g. a full u16 stack in a constructed world)
+        // must never charge an attack or remove only part of the loot.
+        if damage == self.zombies[index].hp && !self.zombies[index].loot.is_empty() {
+            let loot = std::mem::take(&mut self.zombies[index].loot);
+            if self
+                .drop_monster_loot(self.zombies[index].position, &loot)
+                .is_err()
+            {
+                self.zombies[index].loot = loot;
+                return Outcome::Blocked;
+            }
+        }
         self.last_target = Some(self.zombies[index].kind);
-        self.damage_dealt = self.attack_damage().min(self.zombies[index].hp);
+        self.damage_dealt = damage;
         let hp = &mut self.zombies[index].hp;
         *hp -= self.damage_dealt;
         if *hp > 0 {

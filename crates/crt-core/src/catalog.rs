@@ -3,6 +3,7 @@
 
 mod body;
 mod items;
+mod monsters;
 mod stamina;
 mod weapon;
 
@@ -18,6 +19,7 @@ use serde_json::value::RawValue;
 
 pub use body::{ArmorStats, BodyPart, Side};
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
+pub use monsters::MonsterDefinition;
 pub use stamina::StaminaRules;
 pub use weapon::{DurabilityStats, WeaponStats};
 
@@ -60,27 +62,29 @@ fn positive<T: TryFrom<u64>>(record: &serde_json::Value, field: &str) -> Result<
         .with_context(|| format!("expected a positive integer in range for {field}"))
 }
 
-/// Standalone monster definitions used in the valley.
+/// The three original valley opponents retain their stable keys. Other ids borrow the catalog.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
-pub enum ZombieKind {
+pub enum ZombieKind<'a> {
     Basic,
     Decayed,
     Tough,
+    Dynamic(&'a str),
 }
 
-impl ZombieKind {
+impl<'a> ZombieKind<'a> {
     pub const ALL: [Self; 3] = [Self::Basic, Self::Decayed, Self::Tough];
 
-    pub fn id(self) -> &'static str {
+    pub fn id(self) -> &'a str {
         match self {
             Self::Basic => "mon_zombie",
             Self::Decayed => "mon_zombie_rot",
             Self::Tough => "mon_zombie_tough",
+            Self::Dynamic(id) => id,
         }
     }
 }
 
-/// Combat fields read from a standalone BN monster definition.
+/// Combat fields shared by fixed and data-driven encounters.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct ZombieStats {
     pub hp: u16,
@@ -92,21 +96,6 @@ pub struct ZombieStats {
 }
 
 impl ZombieStats {
-    fn read(record: &serde_json::Value) -> Result<Self> {
-        Ok(Self {
-            hp: positive(record, "hp")?,
-            speed: positive(record, "speed")?,
-            vision_night: positive(record, "vision_night")?,
-            melee_dice: positive(record, "melee_dice")?,
-            melee_dice_sides: positive(record, "melee_dice_sides")?,
-            // mtype::attack_cost defaults to 100 when omitted in BN.
-            attack_cost: match record.get("attack_cost") {
-                None => 100,
-                Some(_) => positive(record, "attack_cost")?,
-            },
-        })
-    }
-
     /// Also check stats constructed directly by simulation clients.
     pub(crate) fn validate(self) -> Result<()> {
         ensure!(self.hp > 0, "zombie hp must be positive");
@@ -145,8 +134,7 @@ pub struct Catalog {
     terrain: Definitions,
     furniture: Definitions,
     items: items::ItemCatalog,
-    monster_ids: BTreeSet<String>,
-    zombies: BTreeMap<ZombieKind, ZombieStats>,
+    monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
     stamina: StaminaRules,
     pub(crate) groups: MonsterGroups,
@@ -250,7 +238,17 @@ impl Catalog {
     }
 
     pub fn has_monster(&self, id: &str) -> bool {
-        self.monster_ids.contains(id)
+        self.monsters.definitions.contains_key(id) || self.monsters.preview_only.contains(id)
+    }
+
+    /// A map preview can also contain id-only records without combat fields.
+    pub fn monster_definition(&self, id: &str) -> Option<&MonsterDefinition> {
+        self.monsters.definitions.get(id)
+    }
+
+    /// Concrete monster definitions, sorted by their BN ids.
+    pub fn monster_definitions(&self) -> impl ExactSizeIterator<Item = &MonsterDefinition> {
+        self.monsters.definitions.values()
     }
 
     /// Terrain-only data sets can still be used for missions without enemies.
@@ -258,8 +256,9 @@ impl Catalog {
         self.zombie_stats(ZombieKind::Basic)
     }
 
-    pub fn zombie_stats(&self, kind: ZombieKind) -> Option<ZombieStats> {
-        self.zombies.get(&kind).copied()
+    pub fn zombie_stats(&self, kind: ZombieKind<'_>) -> Option<ZombieStats> {
+        self.monster_definition(kind.id())
+            .map(MonsterDefinition::stats)
     }
 
     /// Base damage, attack time and reach of one supported weapon.
@@ -369,7 +368,7 @@ fn read_strings<'de, D: serde::Deserializer<'de>>(
     string_set(input).map(Some)
 }
 
-fn string_set<'de, D: serde::Deserializer<'de>>(
+pub(crate) fn string_set<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<BTreeSet<String>, D::Error> {
     #[derive(Deserialize)]
@@ -424,8 +423,8 @@ struct Sources {
     terrain: Table,
     furniture: Table,
     items: items::Sources,
-    monster_ids: BTreeSet<String>,
-    zombies: BTreeMap<ZombieKind, ZombieStats>,
+    monsters: monsters::Sources,
+    factions: crate::attitude::Factions,
     hit_weights: body::HitWeights,
     stamina: stamina::Options,
     groups: MonsterGroups,
@@ -453,8 +452,9 @@ impl Sources {
     fn add_record(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
         let header: Header = serde_json::from_str(text)?;
         let table = match header.kind.as_ref() {
+            "MONSTER" | "SPECIES" => return self.monsters.add(text, file, index),
+            "MONSTER_FACTION" => return self.factions.add(text),
             // Item types registered by DynamicDataLoader in src/init.cpp.
-            "MONSTER" => return self.add_monster(text),
             "material" => return self.items.materials.add(&serde_json::from_str(text)?),
             "MAGAZINE" | "COMESTIBLE" | "GENERIC" | "ARMOR" | "AMMO" | "GUN" | "PET_ARMOR"
             | "TOOL" | "TOOLMOD" | "TOOL_ARMOR" | "BOOK" | "CONTAINER" | "ENGINE" | "WHEEL"
@@ -515,49 +515,26 @@ impl Sources {
         Ok(())
     }
 
-    /// Index concrete monster ids for mapgen. Only mission enemies require combat stats.
-    fn add_monster(&mut self, text: &str) -> Result<()> {
-        #[derive(Deserialize)]
-        struct RecordId {
-            #[serde(default, deserialize_with = "crate::present")]
-            id: Option<String>,
-        }
-        let record = serde_json::from_str::<RecordId>(text)?;
-        let Some(id) = record.id else {
-            return Ok(());
-        };
-        ensure!(
-            !id.is_empty() && !id.chars().any(char::is_control),
-            "invalid MONSTER id {id:?}"
-        );
-        if let Some(zombie) = ZombieKind::ALL.into_iter().find(|k| k.id() == id) {
-            ensure!(
-                !self.zombies.contains_key(&zombie),
-                "duplicate MONSTER {id}"
-            );
-            let stats = ZombieStats::read(&serde_json::from_str(text)?).context(zombie.id())?;
-            self.zombies.insert(zombie, stats);
-        }
-        self.monster_ids.insert(id);
-        Ok(())
-    }
-
     fn resolve(self) -> Result<Catalog> {
-        // Item queries can use a stand-alone pack. A map or mission still
+        // Item and monster queries can use a stand-alone pack. A map or mission still
         // validates the actual terrain and furniture it needs when it builds.
         let items = self.items.resolve()?;
+        let monsters = self.monsters.resolve(&self.factions)?;
         ensure!(
-            !self.terrain.is_empty() || !self.furniture.is_empty() || !items.kinds.is_empty(),
-            "no terrain, furniture or concrete item definitions"
+            !self.terrain.is_empty()
+                || !self.furniture.is_empty()
+                || !items.kinds.is_empty()
+                || !monsters.definitions.is_empty()
+                || !monsters.preview_only.is_empty(),
+            "no terrain, furniture, concrete item or monster definitions"
         );
         let mut catalog = Catalog {
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             groups: self.groups,
             item_groups: self.item_groups,
-            monster_ids: self.monster_ids,
+            monsters,
             items,
-            zombies: self.zombies,
             hit_weights: self.hit_weights.resolve()?,
             stamina: self.stamina.resolve(),
             palettes: self.palettes,

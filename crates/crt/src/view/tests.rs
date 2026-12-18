@@ -3,7 +3,7 @@
 use std::sync::OnceLock;
 
 use crt_core::overmap::Overmap;
-use crt_core::{Catalog, MapSpec, Survivor, World, ZombieStats};
+use crt_core::{Catalog, MapSpec, Survivor, World, ZombieKind, ZombieStats};
 use unicode_width::UnicodeWidthStr;
 
 use super::*;
@@ -75,6 +75,7 @@ fn arena_with_data(
         .unwrap();
     Session::new(Mission {
         world,
+        encounter: None,
         valley: Some(Valley {
             region: Overmap::new(u64::MAX),
             solution: vec![],
@@ -1042,4 +1043,223 @@ fn heavy_pour_target_shows_the_shield_conflict() {
     assert_eq!(run.mission.world.contents(2).unwrap().id, stack);
     assert_eq!(run.mission.world.contents(4), None);
     assert!(run.mission.world.is_two_handed(2));
+}
+
+fn prison() -> Session<'static> {
+    use std::path::Path;
+    static BN: OnceLock<(Catalog, crt_core::MapLibrary)> = OnceLock::new();
+    let (data, maps) = BN.get_or_init(|| {
+        Catalog::load_with_maps(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
+            .unwrap()
+    });
+    Session::new(
+        Mission::build_encounter(
+            data,
+            maps,
+            "prison_1_b_9_hidden",
+            42,
+            Survivor::new(data),
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap(),
+    )
+}
+
+/// A real prisoner leaves clothing when killed. Follow its name from the
+/// live panel to the killing blow, then verify both physical copies in the bag.
+#[test]
+fn encounter_tracks_target_and_loot_without_relay_hints() {
+    for lang in [Language::Ko, Language::En] {
+        let tr = |ko, en| lang.text(ko, en);
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let mut session = prison();
+            let screen = |session: &Session| {
+                let frame = sized_frame(session, lang, cols, rows);
+                for stale in [
+                    "배터리",
+                    "중계기",
+                    "남은 시간",
+                    "M 지도",
+                    "G 경로",
+                    "Battery",
+                    "relay",
+                    "s left",
+                    "M map",
+                    "G path",
+                ] {
+                    assert!(!frame.contains(stale), "{stale}: {frame}");
+                }
+                assert!(frame.contains(tr("Q 종료", "Q quit")), "{frame}");
+                frame
+            };
+            let start = screen(&session);
+            for label in [
+                tr("시드 42", "Seed 42"),
+                "prison_1_b_9_hidden",
+                "(20, 11)",
+                "(20,12)",
+                tr("죄수 좀비", "prisoner zombie"),
+                tr("공격   HP 90", "Attack   HP 90"),
+                tr("경과  0.00 s", "Elapsed  0.00 s"),
+                "[,]",
+                "[;]",
+            ] {
+                assert!(start.contains(label), "{label}: {start}");
+            }
+            session.replay("i").unwrap();
+            assert!(screen(&session).contains(tr("소지품이 없습니다.", "Nothing carried.")));
+            session.replay("is").unwrap();
+            assert!(screen(&session).contains(tr("공격  죄수 좀비", "Hit prisoner zombie")));
+            session.replay("ss").unwrap();
+            let killed = screen(&session);
+            assert!(
+                killed.contains(tr("처치!  죄수 좀비", "Killed prisoner zombie!")),
+                "{killed}"
+            );
+            assert!(killed.contains(tr("처치 1", "Kills 1")));
+            assert!(killed.contains(tr("보이는 몬스터 없음", "No monsters in view")));
+            session.replay(",25").unwrap();
+            let nearby = screen(&session);
+            assert!(
+                nearby.contains("> #25") && nearby.contains("striped_shirt"),
+                "{nearby}"
+            );
+            session.replay(",s").unwrap();
+            let moved = screen(&session);
+            assert!(moved.contains("(20, 12)"));
+            assert!(moved.contains(tr("보급품 획득", "Supplies collected.")));
+            session.replay("i").unwrap();
+            let bag = screen(&session);
+            for label in [
+                tr("줄무늬 셔츠", "striped shirt"),
+                tr("줄무늬 바지", "striped pants"),
+            ] {
+                assert!(bag.contains(label), "{bag}");
+            }
+            assert!(bag.contains("#25") && bag.contains("#26") && bag.contains("[;]"));
+            session.replay(";26").unwrap();
+            let carried = screen(&session);
+            assert!(carried.contains("> #26") && carried.contains("striped_pants"));
+            session.replay("r").unwrap();
+            assert_eq!(screen(&session), start);
+        }
+    }
+}
+
+/// A fatal wait must not reintroduce a relay deadline or hide the restart key.
+#[test]
+fn encounter_defeat_keeps_the_elapsed_clock_and_inventory() {
+    let mut session = prison();
+    session.replay(&".".repeat(60)).unwrap();
+    assert_eq!(session.mission.phase, Phase::Dead);
+    for lang in [Language::Ko, Language::En] {
+        let dead = frame(&session, lang);
+        assert!(dead.contains(lang.text("사망했습니다", "You died")));
+        assert!(dead.contains(lang.text("R 재시작", "R restart")));
+        assert!(dead.contains(&seconds(session.mission.world.elapsed_moves())));
+        session.key('i').unwrap();
+        let bag = frame(&session, lang);
+        assert!(bag.contains(lang.text("경과", "Elapsed")));
+        assert!(!bag.contains(lang.text("배터리", "Battery")));
+        session.key('i').unwrap();
+    }
+}
+
+/// After clearing the visible cell, spawn different BN species there. Only
+/// the survivor may use @, even when a cyborg uses that symbol in the catalog.
+#[test]
+fn encounter_reserves_the_survivor_glyph_and_reports_visible_reactions() {
+    let mut session = prison();
+    session.replay("sss").unwrap();
+    for (id, ko, en, mood_ko, mood_en) in [
+        (
+            "mon_broken_cyborg",
+            "M 고장 난 사이보그",
+            "M broken cyborg",
+            "공격",
+            "Attack",
+        ),
+        (
+            "mon_dog_pup",
+            "강아지",
+            "Labrador puppy",
+            "무관심",
+            "Ignore",
+        ),
+        ("mon_rabbit", "토끼", "rabbit", "도주", "Flee"),
+        (
+            "mon_dragonfly_mega",
+            "mega dragonfly",
+            "mega dragonfly",
+            "공격",
+            "Attack",
+        ),
+    ] {
+        let mut live = Session::new(session.mission.clone());
+        live.mission
+            .world
+            .spawn_monster(Point { x: 20, y: 12 }, id)
+            .unwrap();
+        for lang in [Language::Ko, Language::En] {
+            let screen = frame(&live, lang);
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+            let mood = lang.text(mood_ko, mood_en);
+            assert!(screen.contains(&format!("{mood}   HP")), "{screen}");
+            if id == "mon_broken_cyborg" {
+                assert!(screen.contains("│.M.│"), "{screen}");
+            }
+        }
+    }
+}
+
+/// Only 16 cells are within three squares of the corner. A large group must
+/// show its shortfall beside a long monster name without hiding combat keys.
+#[test]
+fn crowded_encounter_fits_the_shortfall_and_unicode_labels() {
+    let data = Catalog::from_json(r#"[
+        {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+        {"type":"furniture","id":"f_mannequin","name":"mannequin","symbol":"@","move_cost_mod":2},
+        {"type":"MONSTER","id":"crowd","name":"a quiet visitor with a very long nickname 방문객",
+            "symbol":"v","hp":1,"speed":0}
+    ]"#).unwrap();
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows":vec![".....x..................";24], "fill_ter":"floor",
+        "furniture":{"x":"f_mannequin"},
+        "place_monster":[{"monster":"crowd","pack_size":19,"x":0,"y":0}]
+    }))
+    .unwrap();
+    let mut world = World::from_encounter(spec.build_populated(&data, 42).unwrap(), 42).unwrap();
+    world.set_survivor(Survivor::new(&data)).unwrap();
+    let mut session = Session::new(Mission {
+        encounter: Some(crate::mission::Encounter {
+            id: "붐비는 광장".repeat(10),
+            seed: u64::MAX,
+        }),
+        valley: None,
+        survival: true,
+        battery: world.player(),
+        relay: world.player(),
+        world,
+        limit: 0,
+        phase: Phase::Exploring,
+        last: None,
+    });
+    for lang in [Language::Ko, Language::En] {
+        let screen = frame(&session, lang);
+        assert!(
+            screen.contains(lang.text("미배치 3", "Unplaced 3")),
+            "{screen}"
+        );
+        assert!(screen.contains("vvvv@†"), "{screen}");
+        assert!(screen.contains("v a quiet visitor"));
+        assert!(screen.contains(lang.text("[!] 달리기", "[!] Run")));
+        assert!(screen.contains(lang.text("Q 종료", "Q quit")));
+    }
+    session.key('a').unwrap();
+    let screen = frame(&session, Language::En);
+    assert!(
+        screen.contains("Killed a quiet") && screen.contains("v -1 HP"),
+        "{screen}"
+    );
 }

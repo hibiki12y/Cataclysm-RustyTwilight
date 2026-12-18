@@ -1,5 +1,6 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
+mod encounter;
 mod hands;
 mod inventory;
 mod items;
@@ -13,7 +14,7 @@ use std::fmt::Display;
 pub use preview::{preview, SpawnFormat};
 use valley::{Guide, SIDEBAR_COLS};
 
-use crt_core::{BodyPart, Cell, Direction, Item, Outcome, Point, Side, ZombieKind, MOVES_PER_TURN};
+use crt_core::{BodyPart, Cell, Direction, Item, Outcome, Point, Side, MOVES_PER_TURN};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::controls::{gear_key, Mode, Notice, Session};
@@ -105,19 +106,6 @@ fn fit_name(name: &str, width: usize) -> String {
 }
 
 impl View {
-    /// The map, nearest-enemy panel and combat log share the same symbols.
-    fn enemy(&self, kind: ZombieKind) -> (char, u8, &'static str) {
-        match kind {
-            ZombieKind::Basic => ('Z', DANGER, self.language.text("좀비", "Zombie")),
-            ZombieKind::Decayed => (
-                'z',
-                RUST,
-                self.language.text("부패한 좀비", "Decayed zombie"),
-            ),
-            ZombieKind::Tough => ('B', 197, self.language.text("강인한 좀비", "Tough zombie")),
-        }
-    }
-
     /// Map, pickup report and equipment shortcuts share the same glyphs.
     fn item<'a>(&self, game: &'a Mission, item: Item) -> (char, &'a str) {
         match item {
@@ -133,12 +121,20 @@ impl View {
                     .world
                     .item_definition(item)
                     .expect("placed item definition");
-                let symbol = if def.symbol.width() == Some(1) && !def.symbol.is_whitespace() {
+                let symbol = if def.symbol.width() == Some(1)
+                    && !def.symbol.is_whitespace()
+                    && def.symbol != '@'
+                {
                     def.symbol
                 } else {
                     '?'
                 };
                 let name = match def.id.as_str() {
+                    "striped_shirt" => self.language.text("줄무늬 셔츠", &def.name),
+                    "striped_pants" => self.language.text("줄무늬 바지", &def.name),
+                    "halter_top" => self.language.text("홀터넥 상의", &def.name),
+                    "bikini_bottom" => self.language.text("비키니 하의", &def.name),
+                    "boots_hiking" => self.language.text("등산화", &def.name),
                     "bat_metal_bolted" => self.language.text("볼트 방망이", &def.name),
                     "gloves_leather" => self.language.text("가죽 장갑", &def.name),
                     "gauntlet_fencing" => self.language.text("펜싱 장갑", &def.name),
@@ -207,13 +203,13 @@ impl View {
         if pos == player {
             return self.paint(AMBER, '@');
         }
-        if pos == game.relay {
+        if game.encounter.is_none() && pos == game.relay {
             return self.paint(MINT, '>');
         }
         // The battery is a known objective. Other supplies are revealed by line of sight.
         let visible = game.world.map().sees(player, pos);
         match game.world.items_at(pos) {
-            [(Item::Battery, _), ..] => return self.paint(AMBER, '*'),
+            [(Item::Battery, _), ..] if game.encounter.is_none() => return self.paint(AMBER, '*'),
             [_, _, ..] if visible => return self.paint(MINT, '&'),
             [(Item::Bandage, _)] if visible => return self.paint(MINT, '!'),
             [(item, _)] if visible => return self.paint(WATER, self.item(game, *item).0),
@@ -221,6 +217,8 @@ impl View {
         }
         let symbol = match cell.furniture {
             Some(f) => match f.id.as_str() {
+                // BN mannequins and shooting targets use the survivor's glyph.
+                _ if game.encounter.is_some() && f.symbol == '@' => '†',
                 "f_bench" if game.valley.is_none() => '=',
                 "f_bench" => 'h',
                 "f_counter" | "f_table" => 'T',
@@ -269,7 +267,13 @@ impl View {
         let show_toggle =
             game.world.survivor().is_some() && session.mode == Mode::Move && !phase.finished();
         let compact = show_toggle && cols < 64;
+        let location;
         let (color, text) = match phase {
+            Phase::Exploring => {
+                let id = &game.encounter.as_ref().expect("exploration map").id;
+                location = format!("{}  {id}", tr("탐색", "Explore"));
+                (WATER, location.as_str())
+            }
             Phase::FindBattery => (
                 AMBER,
                 tr(
@@ -314,9 +318,8 @@ impl View {
                 ),
             ),
         };
-        let objective = self.paint(color, text);
         if game.world.survivor().is_none() {
-            return objective;
+            return self.paint(color, text);
         }
         // A bracketed key distinguishes the run command from the bandage map symbol.
         // Paused screens and direction prompts show the mode without suggesting a toggle.
@@ -329,14 +332,16 @@ impl View {
         } else {
             (tr("걷기", "Walking"), tr("  [!] 달리기", "  [!] Run"), MINT)
         };
-        let mut gap = usize::from(cols).saturating_sub(1 + text.width() + pace.width());
+        let mut room = usize::from(cols).saturating_sub(1 + pace.width());
         let mut status = self.paint(tint, pace);
         if show_toggle {
             let available = game.world.is_running() || game.world.can_run();
-            gap = gap.saturating_sub(key.width());
+            room = room.saturating_sub(key.width());
             status.push_str(&self.paint(if available { PALE } else { DIM }, key));
         }
-        format!("{objective}{}{status}", " ".repeat(gap))
+        let text = fit_name(text, room.saturating_sub(1));
+        let gap = room.saturating_sub(text.width());
+        format!("{}{}{status}", self.paint(color, text), " ".repeat(gap))
     }
 
     fn clock(&self, game: &Mission, title: &str) -> Vec<String> {
@@ -484,6 +489,21 @@ impl View {
             } else {
                 self.language.text("자동", "Auto")
             };
+            if game.encounter.is_some() {
+                let carried = game
+                    .world
+                    .instances()
+                    .filter(|it| it.position.is_none())
+                    .count();
+                return self.paint(
+                    DIM,
+                    format!(
+                        "  {mode}   {} {nearby}   {} {carried}",
+                        self.language.text("주변 물건", "Nearby"),
+                        self.language.text("소지품", "Carried")
+                    ),
+                );
+            }
             return self.paint(
                 DIM,
                 format!(
@@ -499,22 +519,34 @@ impl View {
         }
         let mut names = String::new();
         let mut icons = String::new();
-        for &(item, count) in stacks {
+        for (index, &(item, count)) in stacks.iter().enumerate() {
             let (symbol, name) = self.item(game, item);
             let name = fit_name(name, usize::from(cols).saturating_sub(13));
-            names.push_str(&format!("  {symbol} {name} × {count}"));
+            let entry = format!("  {symbol} {name} × {count}");
+            if game.encounter.is_some() {
+                // Several pieces of clothing can share one glyph. Keep the first
+                // names and count the remaining stacks instead of repeating it.
+                let left = stacks.len() - index;
+                let more = format!("  +{left}");
+                let reserve = if left > 1 { more.width() } else { 0 };
+                if names.width() + entry.width() + reserve > usize::from(cols) {
+                    names.push_str(&more);
+                    break;
+                }
+            }
+            names.push_str(&entry);
             icons.push_str(&format!(" {symbol}×{count}"));
         }
         let line = if names.width() <= usize::from(cols) {
             names
         } else {
-            icons
+            fit_name(&icons, usize::from(cols))
         };
         self.paint(MINT, line)
     }
 
     /// Keep the preview and the outcome after confirming a failed operation in sync.
-    fn battery_error(&self, outcome: Outcome) -> &'static str {
+    fn battery_error(&self, game: &Mission, outcome: Outcome) -> &'static str {
         let tr = |ko, en| self.language.text(ko, en);
         match outcome {
             Outcome::BatteryFull => tr("배터리가 가득 찼습니다.", "The battery is full."),
@@ -523,6 +555,9 @@ impl View {
                 "충전할 수 없는 배터리입니다.",
                 "This battery is not rechargeable.",
             ),
+            Outcome::NoCharger if game.encounter.is_some() => {
+                tr("이곳에는 충전기가 없습니다.", "No charger on this map.")
+            }
             Outcome::NoCharger => tr(
                 "대피소 출발 지점 근처에서 충전하세요.",
                 "Charge at or next to the shelter start.",
@@ -622,7 +657,7 @@ impl View {
             )
             .into();
         };
-        let power;
+        let description;
         let text = match outcome {
             Outcome::Charged(amount) | Outcome::Discharged(amount) => {
                 let action = if matches!(outcome, Outcome::Charged(_)) {
@@ -630,14 +665,14 @@ impl View {
                 } else {
                     tr("배터리 방전 -", "Battery discharged -")
                 };
-                power = format!("{action}{amount}");
-                &power
+                description = format!("{action}{amount}");
+                &description
             }
             Outcome::BatteryFull
             | Outcome::BatteryEmpty
             | Outcome::NotRechargeable
             | Outcome::NoCharger
-            | Outcome::NotBattery => self.battery_error(outcome),
+            | Outcome::NotBattery => self.battery_error(game, outcome),
             Outcome::Poured(_) => tr("액체를 옮겨 담았습니다.", "Poured the liquid."),
             Outcome::NotContainer => tr("액체를 담을 수 없습니다.", "Cannot hold liquid."),
             Outcome::EmptyContainer => tr("용기가 비어 있습니다.", "The container is empty."),
@@ -700,6 +735,17 @@ impl View {
             Outcome::NoTarget if game.world.reach() < 2 => longer_weapon,
             Outcome::NoTarget => tr("사거리 안에 적이 없습니다.", "No enemy within reach."),
             Outcome::Waited => tr("잠시 기다렸습니다.", "Waited."),
+            Outcome::Hit | Outcome::Killed if game.encounter.is_some() => {
+                let kind = game.world.last_target().expect("hit target");
+                let (_, _, name) = self.enemy(game, kind);
+                description = match (self.language, outcome) {
+                    (Language::Ko, Outcome::Hit) => format!("공격  {name}"),
+                    (Language::Ko, _) => format!("처치!  {name}"),
+                    (Language::En, Outcome::Hit) => format!("Hit {name}"),
+                    (Language::En, _) => format!("Killed {name}!"),
+                };
+                &description
+            }
             Outcome::Hit => tr("좀비 공격", "Hit zombie"),
             Outcome::Killed => tr("좀비 처치!", "Zombie killed!"),
             Outcome::Bandaged => tr("붕대 사용", "Bandaged"),
@@ -759,7 +805,7 @@ impl View {
             | Outcome::MissingGear(_) => unreachable!("incompatible equipment and outcome"),
         };
         let (color, effect) = if let Some(kind) = game.world.last_target() {
-            let (symbol, _, _) = self.enemy(kind);
+            let (symbol, _, _) = self.enemy(game, kind);
             let dealt = game.world.damage_dealt();
             (AMBER, format!("  {symbol} -{dealt} HP"))
         } else if game.world.healed() > 0 {
@@ -777,6 +823,11 @@ impl View {
             }
             time = format!(" {}s", seconds(cost));
         }
+        let text = fit_name(
+            text,
+            usize::from(cols)
+                .saturating_sub(1 + effect.width() + wound.width() + guard.width() + time.width()),
+        );
         let effect = if effect.is_empty() {
             effect
         } else {
@@ -804,7 +855,7 @@ impl View {
         // Use the same visibility test for the map and the nearest enemy readout.
         let visible: Vec<_> = game
             .world
-            .zombies()
+            .monsters()
             .iter()
             .filter(|z| {
                 (left..left + width).contains(&z.position.x)
@@ -814,6 +865,7 @@ impl View {
             .collect();
         let panel = match &game.valley {
             Some(valley) => self.valley_sidebar(game, &valley.region, guide.as_ref(), &visible),
+            None if game.encounter.is_some() => self.encounter_sidebar(game, &visible),
             None => self.sidebar(game),
         };
         let mut lines = Vec::new();
@@ -823,8 +875,8 @@ impl View {
                 let pos = Point { x, y };
                 let cell = map.at(pos).expect("coordinates within map bounds");
                 let guided = guide.as_ref().is_some_and(|g| g.path.contains(&pos));
-                if let Some(zombie) = visible.iter().find(|z| z.position == pos) {
-                    let (symbol, color, _) = self.enemy(zombie.kind);
+                if let Some(monster) = visible.iter().find(|m| m.position == pos) {
+                    let (symbol, color, _) = self.live_monster(game, monster);
                     row.push_str(&self.paint(color, symbol));
                 } else {
                     row.push_str(&self.tile(game, pos, cell, guided));
@@ -852,8 +904,8 @@ impl View {
     pub fn frame(&self, session: &Session, cols: u16, rows: u16) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
-        let subtitle = match &game.valley {
-            Some(valley) => format!("{} {}", tr("시드", "Seed"), valley.region.seed()),
+        let subtitle = match game.seed() {
+            Some(seed) => format!("{} {seed}", tr("시드", "Seed")),
             None => format!("v{}", env!("CARGO_PKG_VERSION")),
         };
         let mut lines = vec![
@@ -889,7 +941,11 @@ impl View {
                         Mode::Move | Mode::Open | Mode::Close | Mode::Reach
                     ) =>
                 {
-                    self.gear_keys(game, cols)
+                    if game.encounter.is_some() {
+                        self.encounter_gear(game, cols)
+                    } else {
+                        self.gear_keys(game, cols)
+                    }
                 }
                 None => String::new(),
             },
@@ -947,7 +1003,22 @@ impl View {
                 " {}",
                 self.paint(PALE, self.message(session, cols))
             ));
-            if game.survival {
+            if game.encounter.is_some() {
+                lines.push(
+                    tr(
+                        " WASD/방향키 이동·공격  O/C 문  / 사거리 공격  . 대기",
+                        " WASD/arrows move or hit   O/C door   / reach   . wait",
+                    )
+                    .into(),
+                );
+                lines.push(
+                    tr(
+                        " I 소지품   F 붕대   P 저장   R 재시작   Q 종료",
+                        " I inventory   F heal   P save   R restart   Q quit",
+                    )
+                    .into(),
+                );
+            } else if game.survival {
                 lines.push(
                     tr(
                         " WASD/방향키 O/C 문 / 공격 . 대기 M 지도 G 경로 I 소지품",

@@ -24,18 +24,23 @@ use view::{Language, SpawnFormat, View};
 const NAME: &str = "Cataclysm: Rusty Twilight";
 const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select data/json";
 
-const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival]
+const HELP: &str =
+    "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--encounter MAP_ID]
     [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
     [--weapon-wear normal|always|off] [--load PATH] [--save PATH]
-    [--check-data | --list-items | --item-info ID | --list-maps |
+    [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
+     --list-maps |
      --mapgen ID [--spawns map|json] |
      --overmap | --route | --demo | --replay KEYS]
 
   --data-dir PATH  BN JSON and JSONC directory (data/json by default)
   --lang ko|en     Display language (Korean by default)
-  --seed N|random  Choose a valley or map preview seed (u64)
+  --seed N|random  Choose a valley, map preview or encounter seed (u64)
   --survival       Start the valley with gear and three zombie types (default seed 42).
+  --encounter MAP_ID  Explore a populated BN sector without a relay or time limit.
+                      Uses survival rules and seed 42 by default. Try
+                      --encounter prison_1_b_9_hidden --replay ssss
   --strength N     Survival strength, 1-20 (default 8)
   --dexterity N    Survival dexterity, 1-20 (default 8)
   --melee N        Survival melee skill, 0-10 (default 0)
@@ -59,6 +64,8 @@ const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--su
   --check-data     Validate tiles, palettes, supported maps, spawns and the mission
   --list-items     List concrete BN item ids, one per line
   --item-info ID   Print the resolved BN fields and CRT equipment stats as JSON
+  --list-monsters   List concrete BN monster ids with resolved stats
+  --monster-info ID Print a monster's inherited stats and initial attitude as JSON
   --list-maps      List available BN mapgen ids, one per line
   --mapgen ID      Preview one 24x24 terrain and furniture map (default seed 0)
   --spawns map|json  With --mapgen, overlay placements or print JSON.
@@ -86,7 +93,8 @@ charge within one square of the shelter start or U to discharge anywhere.
 Enter an amount and press Enter or . to confirm. Omit the amount for all.
 Try --survival --shelter-item light_battery_cell --replay 'w;12c.;12u40.'.
 Esc or the menu key cancels. Try --survival --replay \",12. ;12e ;12d6\".
-In survival, step into Z (zombie), z (decayed) or B (tough) to strike.
+Step into a monster to strike. In the valley, look for Z (zombie), z (decayed)
+or B (tough). In an encounter, use , to pick up loot from the adjacent square.
 Select a worn shield with ; and its number. Use [ for the left side or ] for the right.
 Try --survival --armor-kit --replay 'w;14e;13e;13]'.
 Inspect weapon condition with ; or i. A broken weapon leaves your hands empty.
@@ -94,7 +102,7 @@ Try --survival --weapon-wear always --shelter-item bat --replay 'w;13esssssss'.
 Press ! in movement mode to toggle running for free. Running needs over 10%
 stamina to start. Dropping to 10% or less on a step switches you back to walking.
 G estimates travel time at your current pace, including any switch back to walking.
-Walk left for the bat (e), cudgel (t) and wooden flail (z), or right for the
+In the valley, walk left for the bat (e), cudgel (t) and wooden flail (z), or right for the
 leather jacket (v) and Kevlar vest (x). Check coverage and reach with i.
 Go north one step for two bolted bats. Press = to wield or stow a new melee weapon.
 With the flail, press / then a direction to strike up to two squares away.
@@ -110,6 +118,8 @@ enum Command {
     Play,
     CheckData,
     ListItems,
+    ListMonsters,
+    MonsterInfo(String),
     ItemInfo(String),
     ListMaps,
     Mapgen(String),
@@ -184,6 +194,7 @@ fn main() -> Result<()> {
     let mut seed = None;
     let mut spawns = None;
     let mut survival = false;
+    let mut encounter = None;
     let mut manual = false;
     let mut dangerous = false;
     let mut stats = SurvivorOptions::default();
@@ -314,6 +325,22 @@ fn main() -> Result<()> {
                 continue;
             }
             Some("--list-items") => Command::ListItems,
+            Some("--list-monsters") => Command::ListMonsters,
+            Some(flag @ ("--monster-info" | "--encounter")) => {
+                let id = args
+                    .next()
+                    .and_then(|v| v.into_string().ok())
+                    .filter(|id| {
+                        !id.is_empty() && !id.starts_with("--") && !id.chars().any(char::is_control)
+                    })
+                    .with_context(|| format!("{flag} requires an id"))?;
+                if flag == "--encounter" {
+                    ensure!(encounter.is_none(), "--encounter can only be used once");
+                    encounter = Some(id);
+                    continue;
+                }
+                Command::MonsterInfo(id)
+            }
             Some("--list-maps") => Command::ListMaps,
             Some("--spawns") => {
                 ensure!(spawns.is_none(), "--spawns can only be used once");
@@ -343,7 +370,7 @@ fn main() -> Result<()> {
         };
         ensure!(
             matches!(command, Command::Play),
-            "choose one of --check-data, --list-items, --item-info, --list-maps, --mapgen, --overmap, --route, --demo or --replay"
+            "choose one of --check-data, --list-items, --item-info, --list-monsters, --monster-info, --list-maps, --mapgen, --overmap, --route, --demo or --replay"
         );
         command = selected;
     }
@@ -352,6 +379,18 @@ fn main() -> Result<()> {
         spawns.is_none() || matches!(command, Command::Mapgen(_)),
         "--spawns requires --mapgen ID"
     );
+    if encounter.is_some() {
+        ensure!(load_path.is_none(), "--load restores its own encounter");
+        ensure!(
+            matches!(command, Command::Play | Command::Replay(_)),
+            "--encounter is only available for play or --replay"
+        );
+        ensure!(
+            shelter_item.is_none() && kit == ShelterKit::Standard,
+            "--encounter does not use shelter supplies"
+        );
+        survival = true;
+    }
     let custom_stats = stats != SurvivorOptions::default();
     ensure!(
         load_path.is_none() || (seed.is_none() && !survival && !custom_stats && shelter_item.is_none() && kit == ShelterKit::Standard && weapon_wear.is_none() && !manual && !dangerous),
@@ -382,7 +421,12 @@ fn main() -> Result<()> {
         !manual
             || !matches!(
                 command,
-                Command::Mapgen(_) | Command::ListMaps | Command::ListItems | Command::ItemInfo(_)
+                Command::Mapgen(_)
+                    | Command::ListMaps
+                    | Command::ListItems
+                    | Command::ItemInfo(_)
+                    | Command::ListMonsters
+                    | Command::MonsterInfo(_)
             ),
         "--manual-pickup requires a mission"
     );
@@ -412,9 +456,14 @@ fn main() -> Result<()> {
         ensure!(
             !matches!(
                 command,
-                Command::Mapgen(_) | Command::ListMaps | Command::ListItems | Command::ItemInfo(_)
+                Command::Mapgen(_)
+                    | Command::ListMaps
+                    | Command::ListItems
+                    | Command::ItemInfo(_)
+                    | Command::ListMonsters
+                    | Command::MonsterInfo(_)
             ),
-            "--survival is only available for valley missions"
+            "--survival is only available for valley missions and encounters"
         );
         seed.get_or_insert(42);
     } else if matches!(command, Command::Overmap) {
@@ -424,6 +473,20 @@ fn main() -> Result<()> {
     let load_maps = || Catalog::load_with_maps(&data_dir).context(DATA_HINT);
     let survivor = |data: &Catalog| survival.then(|| stats.resolve(data));
     match command {
+        Command::ListMonsters => {
+            ensure!(seed.is_none(), "--list-monsters does not take a seed");
+            print_ids(load()?.monster_definitions().map(|def| def.id.as_str()))?;
+        }
+        Command::MonsterInfo(id) => {
+            ensure!(seed.is_none(), "--monster-info does not take a seed");
+            let data = load()?;
+            let def = data
+                .monster_definition(&id)
+                .with_context(|| format!("unknown concrete monster {id:?}. Use --list-monsters"))?;
+            let mut fields = serde_json::to_value(def)?;
+            fields["attitude"] = serde_json::to_value(def.attitude())?;
+            println!("{}", serde_json::to_string_pretty(&fields)?);
+        }
         Command::ListItems => {
             ensure!(seed.is_none(), "--list-items does not take a seed");
             print_ids(load()?.item_ids())?;
@@ -502,7 +565,7 @@ fn main() -> Result<()> {
                 }
             }
             println!(
-                "{NAME} | terrain={} furniture={} {label}={}x{} palettes={} row_maps={checked} regional_templates={} item_groups={} items={}{suffix}",
+                "{NAME} | terrain={} furniture={} {label}={}x{} palettes={} row_maps={checked} regional_templates={} item_groups={} items={} monsters={}{suffix}",
                 data.terrains().len(),
                 data.furnishings().len(),
                 map.width(),
@@ -510,7 +573,8 @@ fn main() -> Result<()> {
                 data.palette_names().len(),
                 data.regional_template_count(),
                 data.item_group_count(),
-                data.item_count()
+                data.item_count(),
+                data.monster_definitions().len()
             );
         }
         Command::Route => {
@@ -554,11 +618,38 @@ fn main() -> Result<()> {
             println!("{}", session.solution());
         }
         Command::Replay(_) | Command::Play | Command::Demo | Command::Overmap => {
-            let data = load()?;
-            let mut session = match &load_path {
-                Some(path) => checkpoint::load(path, &data)
-                    .with_context(|| format!("loading {}", path.display()))?,
-                None => Session::new(load_mission(
+            let saved = load_path
+                .as_deref()
+                .map(|path| {
+                    checkpoint::load(path).with_context(|| format!("loading {}", path.display()))
+                })
+                .transpose()?;
+            let (data, maps) =
+                if encounter.is_some() || saved.as_ref().is_some_and(|s| s.encounter.is_some()) {
+                    let (catalog, maps) = load_maps()?;
+                    (catalog, Some(maps))
+                } else {
+                    (load()?, None)
+                };
+            let mut session = match (saved, encounter.as_deref()) {
+                (Some(saved), _) => {
+                    checkpoint::restore(saved, &data, maps.as_ref()).with_context(|| {
+                        format!(
+                            "loading {}",
+                            load_path.as_ref().expect("save path").display()
+                        )
+                    })?
+                }
+                (None, Some(id)) => Session::new(Mission::build_encounter(
+                    &data,
+                    maps.as_ref().expect("encounter maps"),
+                    id,
+                    seed.expect("survival seed"),
+                    stats.resolve(&data),
+                    pickup,
+                    weapon_wear,
+                )?),
+                (None, None) => Session::new(load_mission(
                     &data,
                     seed,
                     survivor(&data),
@@ -658,8 +749,11 @@ fn report(game: &Mission) -> serde_json::Value {
     let point = game.world.player();
     let mut result = json!({
         "phase": game.phase, "player": [point.x, point.y],
-        "elapsed_moves": game.world.elapsed_moves(), "remaining_moves": game.remaining()
+        "elapsed_moves": game.world.elapsed_moves()
     });
+    if game.encounter.is_none() {
+        result["remaining_moves"] = game.remaining().into();
+    }
     if let Some(valley) = &game.valley {
         result["seed"] = valley.region.seed().into();
         result["battery"] = json!([game.battery.x, game.battery.y]);
@@ -669,7 +763,15 @@ fn report(game: &Mission) -> serde_json::Value {
     if game.world.manual_pickup() {
         result["manual_pickup"] = true.into();
         result["dangerous_pickups"] = game.world.dangerous_pickups().into();
-        result["battery"] = json!([game.battery.x, game.battery.y]);
+        if game.encounter.is_none() {
+            result["battery"] = json!([game.battery.x, game.battery.y]);
+        }
+    }
+    if let Some(encounter) = &game.encounter {
+        result["encounter"] = json!(encounter.id);
+        result["seed"] = encounter.seed.into();
+        result["world_size"] = json!([game.world.map().width(), game.world.map().height()]);
+        result["unplaced_monsters"] = game.world.unplaced_monsters().into();
     }
     if game.has_armor_kit() {
         result["armor_kit"] = true.into();
@@ -751,12 +853,26 @@ fn report(game: &Mission) -> serde_json::Value {
                 "blocked": game.world.last_hit_blocked(),
             });
         }
-        result["zombies"] = game
+        if game.encounter.is_some() {
+            result["monsters"] = game
+                .world
+                .monsters()
+                .iter()
+                .map(|m| {
+                    json!({
+                        "id": m.kind.id(), "position": [m.position.x,m.position.y], "hp": m.hp,
+                        "attitude": m.attitude(point),
+                    })
+                })
+                .collect();
+        } else {
+            result["zombies"] = game
             .world
             .zombies()
             .iter()
             .map(|z| json!({"id": z.kind.id(), "position": [z.position.x, z.position.y], "hp": z.hp}))
             .collect();
+        }
     }
     if game.survival || game.world.manual_pickup() {
         result["item_instances"] = game

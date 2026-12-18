@@ -68,7 +68,7 @@ fn address(square: Point) -> String {
     format!("{}{}", char::from(b'A' + sector.x as u8), sector.y + 1)
 }
 
-fn offset(language: Language, from: Point, to: Point) -> String {
+pub(super) fn offset(language: Language, from: Point, to: Point) -> String {
     let tr = |ko, en| language.text(ko, en);
     let mut axes = Vec::new();
     if to.x != from.x {
@@ -322,7 +322,7 @@ impl View {
             if !game.phase.finished() {
                 let distance = |p: Point| here.x.abs_diff(p.x).max(here.y.abs_diff(p.y));
                 if let Some(zombie) = visible.iter().min_by_key(|z| distance(z.position)) {
-                    let (symbol, color, name) = self.enemy(zombie.kind);
+                    let (symbol, color, name) = self.enemy(game, zombie.kind);
                     labels.push(self.paint(color, name));
                     let direction = offset(self.language, here, zombie.position);
                     let status = format!("{symbol}  {direction}  HP {}", zombie.hp);

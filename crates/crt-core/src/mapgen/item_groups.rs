@@ -359,6 +359,36 @@ impl ItemGroups {
     }
 }
 
+impl Catalog {
+    /// BN loads death drops as distributions by default. Unlike mapgen's
+    /// `items`, a string can only name a group, even if an item has that id.
+    pub(crate) fn roll_death_drops(
+        &self,
+        named: Option<&str>,
+        extra: &[Value],
+        rng: &mut Random,
+    ) -> Result<Vec<(String, u32)>> {
+        let mut budget = usize::from(u16::MAX);
+        let mut draw = Draw::new(&self.item_groups, rng, &mut budget);
+        if let Some(name) = named {
+            draw.named(name, 0)?;
+        }
+        for value in extra {
+            let group = match value {
+                Value::String(name) => {
+                    draw.named(name, 0)?;
+                    continue;
+                }
+                Value::Array(entries) => Group::nested(entries, false)?,
+                _ => Group::load(value, "distribution", None)?,
+            };
+            group.validate(self, &self.item_groups, &mut Vec::new())?;
+            draw.group(&group, 0)?;
+        }
+        Ok(draw.items)
+    }
+}
+
 impl TryFrom<Value> for ItemSource {
     type Error = anyhow::Error;
 

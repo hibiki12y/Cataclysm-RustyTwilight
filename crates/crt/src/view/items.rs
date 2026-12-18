@@ -13,6 +13,16 @@ use crate::mission::Mission;
 impl View {
     fn battery_hint(&self, session: &Session, rechargeable: bool) -> &'static str {
         let tr = |ko, en| self.language.text(ko, en);
+        if session.mission.encounter.is_some() && rechargeable {
+            return if session.mode == Mode::Nearby {
+                tr(
+                    "충전기 없음   주운 뒤 ;에서 U 방전",
+                    "No charger   Take, then ; U discharge",
+                )
+            } else {
+                tr("충전기 없음   U 방전", "No charger   U discharge")
+            };
+        }
         match (session.mode, rechargeable) {
             (Mode::Nearby, true) => tr(
                 "충전식   주운 뒤 ;에서 C 충전 / U 방전",
@@ -46,13 +56,15 @@ impl View {
                 .into();
         }
         let Some(cell) = world.battery(id) else {
-            return self.battery_error(Outcome::NotBattery).into();
+            return self
+                .battery_error(&session.mission, Outcome::NotBattery)
+                .into();
         };
         let (new, sign, delta) = match world.battery_preview(id, amount, mode == PowerMode::Charge)
         {
             Outcome::Charged(n) => (cell.charges + n, '+', n),
             Outcome::Discharged(n) => (cell.charges - n, '-', n),
-            reason => return self.battery_error(reason).into(),
+            reason => return self.battery_error(&session.mission, reason).into(),
         };
         let time = seconds(u64::from(world.load().elapsed(MOVES_PER_TURN)));
         format!(

@@ -1,10 +1,10 @@
-//! The fixed relay and seeded valley share the same two-stage mission rules.
+//! Relay missions have a time budget. Mapgen encounters allow free exploration.
 
 use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{Landscape, Overmap, Site, REGION_SIZE, SECTOR_SIZE};
 use crt_core::{
-    Action, Catalog, Cell, Direction, Item, ItemSource, MapSpec, Outcome, Point, Survivor,
-    WeaponWear, World, ZombieKind, MOVES_PER_TURN,
+    Action, Catalog, Cell, Direction, Item, ItemSource, MapLibrary, MapSpec, Outcome, Point,
+    Survivor, WeaponWear, World, ZombieKind, MOVES_PER_TURN,
 };
 use serde::Deserialize;
 
@@ -21,6 +21,7 @@ struct Scenario {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
+    Exploring,
     FindBattery,
     ReachRelay,
     Transmitted,
@@ -83,9 +84,16 @@ pub struct Valley {
 }
 
 #[derive(Clone)]
+pub struct Encounter {
+    pub id: String,
+    pub seed: u64,
+}
+
+#[derive(Clone)]
 pub struct Mission<'a> {
     pub world: World<'a>,
     pub valley: Option<Valley>,
+    pub encounter: Option<Encounter>,
     pub survival: bool,
     pub battery: Point,
     pub relay: Point,
@@ -125,6 +133,7 @@ impl<'a> Mission<'a> {
         Ok(Self {
             world,
             valley: None,
+            encounter: None,
             survival: false,
             battery,
             relay,
@@ -294,6 +303,7 @@ impl<'a> Mission<'a> {
             battery,
             relay,
             limit,
+            encounter: None,
             valley: Some(Valley {
                 region,
                 solution,
@@ -308,6 +318,46 @@ impl<'a> Mission<'a> {
         })
     }
 
+    /// Explore a single populated sector. The initial position and every
+    /// drop are generated again from the same map and seed on reload.
+    pub fn build_encounter(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        id: &str,
+        seed: u64,
+        survivor: Survivor,
+        pickup: PickupMode,
+        weapon_wear: WeaponWear,
+    ) -> Result<Self> {
+        let generated = maps.build_populated(data, id, seed)?;
+        let mut world = World::from_encounter(generated, seed)
+            .with_context(|| format!("starting encounter {id} on seed {seed}"))?;
+        world.set_survivor(survivor)?;
+        world.set_weapon_wear(weapon_wear);
+        pickup.configure(&mut world);
+        Ok(Self {
+            encounter: Some(Encounter {
+                id: id.to_owned(),
+                seed,
+            }),
+            valley: None,
+            survival: true,
+            battery: world.player(),
+            relay: world.player(),
+            limit: 0,
+            phase: Phase::Exploring,
+            last: None,
+            world,
+        })
+    }
+
+    pub fn seed(&self) -> Option<u64> {
+        self.encounter
+            .as_ref()
+            .map(|e| e.seed)
+            .or_else(|| self.valley.as_ref().map(|v| v.region.seed()))
+    }
+
     /// Built-in gear already has its own inventory rows and key bindings.
     pub fn extra_item(&self) -> Option<Item> {
         self.valley
@@ -320,7 +370,7 @@ impl<'a> Mission<'a> {
         match self.phase {
             Phase::FindBattery => Some(self.battery),
             Phase::ReachRelay => Some(self.relay),
-            Phase::Transmitted | Phase::TimedOut | Phase::Dead => None,
+            Phase::Exploring | Phase::Transmitted | Phase::TimedOut | Phase::Dead => None,
         }
     }
 
@@ -334,13 +384,19 @@ impl<'a> Mission<'a> {
         }
         let before = self.world.elapsed_moves();
         let outcome = self.world.apply(action);
+        let now = self.world.elapsed_moves();
+        self.last = Some((outcome, now - before));
+        if self.encounter.is_some() {
+            if self.world.hp() == 0 {
+                self.phase = Phase::Dead;
+            }
+            return;
+        }
         if let (Action::Drop { position, .. }, Outcome::Dropped(Item::Battery)) = (action, outcome)
         {
             self.battery = position;
             self.phase = Phase::FindBattery;
         }
-        let now = self.world.elapsed_moves();
-        self.last = Some((outcome, now - before));
         let player = self.world.player();
         // A transmission that finishes on the last move still counts.
         if self.world.hp() == 0 {

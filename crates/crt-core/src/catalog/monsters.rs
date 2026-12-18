@@ -1,0 +1,349 @@
+//! Resolve MONSTER and SPECIES in the order used by BN's generic_factory.
+//! A derived monster copies the version of its parent available at load time.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use anyhow::{bail, ensure, Context, Result};
+use serde::Serialize;
+use serde_json::Value;
+use unicode_width::UnicodeWidthStr;
+
+use super::items::{assigned, tags};
+use super::{ZombieKind, ZombieStats};
+use crate::{attitude::Factions, FactionRelation};
+
+/// Resolved spawn-time fields. Noncombatants can be immobile or lack a melee attack.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct MonsterDefinition {
+    pub id: String,
+    pub name: String,
+    pub symbol: String,
+    pub hp: u16,
+    pub speed: u16,
+    pub vision_night: u16,
+    pub melee_dice: u8,
+    pub melee_dice_sides: u8,
+    pub attack_cost: u16,
+    pub aggression: i32,
+    pub morale: i32,
+    pub aggro_character: bool,
+    pub tracking_distance: u16,
+    pub default_faction: String,
+    pub player_relation: FactionRelation,
+    pub flags: BTreeSet<String>,
+    pub species: BTreeSet<String>,
+    pub death_drops: Option<String>,
+    /// An anonymous distribution, or further groups appended by extend.death_drops.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) extra_death_drops: Vec<Value>,
+}
+
+impl MonsterDefinition {
+    pub fn stats(&self) -> ZombieStats {
+        ZombieStats {
+            hp: self.hp,
+            speed: self.speed,
+            vision_night: self.vision_night,
+            melee_dice: self.melee_dice,
+            melee_dice_sides: self.melee_dice_sides,
+            attack_cost: self.attack_cost,
+        }
+    }
+
+    fn blank() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            symbol: "?".into(),
+            hp: 0,
+            speed: 0,
+            vision_night: 1,
+            melee_dice: 0,
+            melee_dice_sides: 0,
+            attack_cost: 100,
+            aggression: 0,
+            morale: 0,
+            aggro_character: true,
+            tracking_distance: 8,
+            default_faction: String::new(),
+            player_relation: FactionRelation::default(),
+            flags: BTreeSet::new(),
+            species: BTreeSet::new(),
+            death_drops: None,
+            extra_death_drops: Vec::new(),
+        }
+    }
+
+    fn apply(&mut self, record: &Value) -> Result<()> {
+        if let Some(name) = record.get("name") {
+            let name = name
+                .as_str()
+                .or_else(|| name["str"].as_str())
+                .or_else(|| name["str_sp"].as_str())
+                .context("invalid name")?;
+            ensure!(!name.chars().any(char::is_control), "invalid name");
+            name.clone_into(&mut self.name);
+        }
+        if let Some(symbol) = record.get("symbol") {
+            let symbol = symbol
+                .as_str()
+                .filter(|s| s.width() == 1 && !s.chars().any(char::is_control))
+                .context("expected a one-cell symbol")?;
+            symbol.clone_into(&mut self.symbol);
+        }
+        if let Some(faction) = record.get("default_faction") {
+            faction
+                .as_str()
+                .filter(|s| !s.chars().any(char::is_control))
+                .context("invalid default_faction")?
+                .clone_into(&mut self.default_faction);
+        }
+        if let Some(aggro) = record.get("aggro_character") {
+            self.aggro_character = aggro.as_bool().context("invalid aggro_character")?;
+        }
+        for key in ["relative", "proportional", "extend", "delete"] {
+            if let Some(value) = record.get(key) {
+                ensure!(value.is_object(), "invalid {key} object");
+            }
+        }
+        if number(record, "hp", &mut self.hp)? {
+            ensure!(self.hp > 0, "hp must be positive");
+        }
+        number(record, "speed", &mut self.speed)?;
+        number(record, "vision_night", &mut self.vision_night)?;
+        number(record, "melee_dice", &mut self.melee_dice)?;
+        number(record, "melee_dice_sides", &mut self.melee_dice_sides)?;
+        number(record, "attack_cost", &mut self.attack_cost)?;
+        number(record, "aggression", &mut self.aggression)?;
+        number(record, "morale", &mut self.morale)?;
+        number(record, "tracking_distance", &mut self.tracking_distance)?;
+        ensure!(
+            (-100..=100).contains(&self.aggression),
+            "aggression out of range"
+        );
+        tags(record, "flags", &mut self.flags)?;
+        tags(record, "species", &mut self.species)?;
+        if let Some(drops) = record.get("death_drops") {
+            self.extra_death_drops.clear();
+            self.death_drops = if drops.is_string() {
+                Some(identifier(drops).context("invalid death_drops")?.to_owned())
+            } else {
+                ensure!(drops.is_object() || drops.is_array(), "invalid death_drops");
+                self.extra_death_drops.push(drops.clone());
+                None
+            };
+        }
+        if let Some(drops) = record["extend"].get("death_drops") {
+            ensure!(
+                drops.is_object() || drops.is_array() || identifier(drops).is_ok(),
+                "invalid extend.death_drops"
+            );
+            self.extra_death_drops.push(drops.clone());
+        }
+        Ok(())
+    }
+}
+
+fn number<T: Copy + Into<i64> + TryFrom<i64>>(
+    record: &Value,
+    key: &str,
+    slot: &mut T,
+) -> Result<bool> {
+    if let Some(value) = assigned(record, key, (*slot).into(), Value::as_i64)? {
+        *slot = T::try_from(value)
+            .ok()
+            .with_context(|| format!("{key} out of range"))?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn identifier(value: &Value) -> Result<&str> {
+    value
+        .as_str()
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+        .context("expected a nonempty id")
+}
+
+#[derive(Debug, Default)]
+pub(super) struct MonsterCatalog {
+    pub(super) preview_only: BTreeSet<String>,
+    pub(super) definitions: BTreeMap<String, MonsterDefinition>,
+}
+
+#[derive(Default)]
+pub(super) struct Sources {
+    monsters: Factory,
+    species: Factory,
+    fixed: BTreeSet<ZombieKind<'static>>,
+}
+
+struct Source {
+    id: String,
+    template: bool,
+    parent: Option<String>,
+    location: String,
+    record: Value,
+}
+
+impl Source {
+    fn sets(&self, key: &str) -> bool {
+        self.record.get(key).is_some()
+            || self.record["relative"].get(key).is_some()
+            || self.record["proportional"].get(key).is_some()
+    }
+}
+
+/// Retry forward references in FIFO passes. A later redefinition of the
+/// same id must not change an already loaded child.
+#[derive(Default)]
+struct Factory(Vec<Source>);
+
+impl Factory {
+    fn resolve<'a, T: Default + Clone>(
+        &'a self,
+        apply: impl Fn(&mut T, &'a Source) -> Result<()>,
+    ) -> Result<BTreeMap<String, T>> {
+        let mut concrete = BTreeMap::<String, T>::new();
+        let mut templates = BTreeMap::new();
+        let mut pending: Vec<_> = self.0.iter().collect();
+        while !pending.is_empty() {
+            let count = pending.len();
+            let mut deferred = Vec::new();
+            for src in pending {
+                let mut fields = if let Some(parent) = &src.parent {
+                    let Some(base) = concrete.get(parent).or_else(|| templates.get(parent)) else {
+                        deferred.push(src);
+                        continue;
+                    };
+                    base.clone()
+                } else {
+                    T::default()
+                };
+                apply(&mut fields, src).with_context(|| format!("{}: {}", src.location, src.id))?;
+                let output = if src.template {
+                    &mut templates
+                } else {
+                    &mut concrete
+                };
+                output.insert(src.id.clone(), fields);
+            }
+            if deferred.len() == count {
+                let waiting: BTreeMap<_, _> = deferred.iter().map(|&s| (&s.id, s)).collect();
+                for src in &deferred {
+                    let parent = src.parent.as_ref().expect("deferred parent");
+                    ensure!(
+                        waiting.contains_key(parent),
+                        "{}: {} missing copy-from target {parent}",
+                        src.location,
+                        src.id
+                    );
+                }
+                let mut visited = BTreeSet::new();
+                let mut src = deferred[0];
+                while visited.insert(&src.id) {
+                    src = waiting[src.parent.as_ref().expect("deferred parent")];
+                }
+                bail!("{}: copy-from cycle involving {}", src.location, src.id);
+            }
+            pending = deferred;
+        }
+        Ok(concrete)
+    }
+}
+
+impl Sources {
+    pub(super) fn add(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
+        let record: Value = serde_json::from_str(text)?;
+        let (id, template) = match (record.get("id"), record.get("abstract")) {
+            (Some(id), None) => (identifier(id)?, false),
+            (None, Some(id)) => (identifier(id)?, true),
+            _ => bail!("expected exactly one monster id or abstract"),
+        };
+        let factory = if record["type"] == "SPECIES" {
+            &mut self.species
+        } else {
+            if !template {
+                if let Some(kind) = ZombieKind::ALL.into_iter().find(|kind| kind.id() == id) {
+                    ensure!(self.fixed.insert(kind), "duplicate MONSTER {id}");
+                }
+            }
+            &mut self.monsters
+        };
+        factory.0.push(Source {
+            id: id.to_owned(),
+            template,
+            parent: record
+                .get("copy-from")
+                .map(identifier)
+                .transpose()
+                .with_context(|| format!("{id} copy-from"))?
+                .map(str::to_owned),
+            location: format!("{} entry {index}", file.display()),
+            record,
+        });
+        Ok(())
+    }
+
+    pub(super) fn resolve(self, factions: &Factions) -> Result<MonsterCatalog> {
+        let species = self
+            .species
+            .resolve(|flags, src| tags(&src.record, "flags", flags))?;
+        let mut catalog = MonsterCatalog::default();
+        let monsters = self
+            .monsters
+            .resolve(|fields: &mut Loaded, src| fields.apply(src))?;
+        for (id, fields) in monsters {
+            let Some(mut definition) = fields.definition else {
+                catalog.preview_only.insert(id);
+                continue;
+            };
+            for group in &definition.species {
+                if let Some(flags) = species.get(group) {
+                    definition.flags.extend(flags.iter().cloned());
+                }
+            }
+            definition.player_relation = factions
+                .to_player(&definition.default_faction)
+                .with_context(|| format!("MONSTER {id}"))?;
+            if definition.name.is_empty() {
+                definition.name.clone_from(&id);
+            }
+            definition.id.clone_from(&id);
+            catalog.definitions.insert(id, definition);
+        }
+        Ok(catalog)
+    }
+}
+
+/// A preview-only id does not need valid combat fields. Keep partial templates
+/// until a child supplies HP, then apply the full chain before any overrides.
+#[derive(Clone, Default)]
+struct Loaded<'a> {
+    definition: Option<MonsterDefinition>,
+    partial: Vec<&'a Source>,
+    has_vision: bool,
+}
+
+impl<'a> Loaded<'a> {
+    fn apply(&mut self, src: &'a Source) -> Result<()> {
+        let mission = !src.template && ZombieKind::ALL.iter().any(|kind| kind.id() == src.id);
+        self.has_vision |= src.sets("vision_night");
+        if self.definition.is_none() && !src.sets("hp") && !mission {
+            self.partial.push(src);
+            return Ok(());
+        }
+        let def = self.definition.get_or_insert_with(MonsterDefinition::blank);
+        for parent in self.partial.drain(..) {
+            def.apply(&parent.record)
+                .with_context(|| format!("{}: {}", parent.location, parent.id))?;
+        }
+        def.apply(&src.record)?;
+        if mission {
+            ensure!(self.has_vision, "missing vision_night");
+            def.stats().validate()?;
+        }
+        Ok(())
+    }
+}

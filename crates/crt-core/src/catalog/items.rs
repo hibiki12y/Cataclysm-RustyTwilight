@@ -573,7 +573,7 @@ impl Loaded {
 
 /// BN's assign overloads apply exactly one operation per field, with relative
 /// taking precedence. Convert to base units before scaling and truncate once.
-fn assigned(
+pub(super) fn assigned(
     record: &Value,
     key: &str,
     base: i64,
@@ -598,7 +598,7 @@ fn assigned(
         .with_context(|| format!("invalid or overflowing {key}"))
 }
 
-fn tags(record: &Value, key: &str, output: &mut BTreeSet<String>) -> Result<()> {
+pub(super) fn tags(record: &Value, key: &str, output: &mut BTreeSet<String>) -> Result<()> {
     let extra = record["extend"].get(key);
     let remove = record["delete"].get(key);
     if let Some(value) = record.get(key) {

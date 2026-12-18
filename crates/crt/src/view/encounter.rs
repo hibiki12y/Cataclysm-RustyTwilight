@@ -1,0 +1,244 @@
+//! Mapgen encounters have no relay, marked supplies, or deadline.
+use crt_core::{Item, Monster, MonsterAttitude, ZombieKind};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use super::{
+    battery_level, fit_name, grams, seconds, valley::offset, View, AMBER, DANGER, DIM, MINT, PALE,
+    RUST, SIDEBAR_COLS, WATER,
+};
+use crate::mission::Mission;
+
+impl View {
+    /// A target's definition outlives its map occupant, including on the killing blow.
+    pub(super) fn enemy<'a>(&self, game: &'a Mission, kind: ZombieKind) -> (char, u8, &'a str) {
+        match kind {
+            ZombieKind::Basic => ('Z', DANGER, self.language.text("좀비", "Zombie")),
+            ZombieKind::Decayed => (
+                'z',
+                RUST,
+                self.language.text("부패한 좀비", "Decayed zombie"),
+            ),
+            ZombieKind::Tough => ('B', 197, self.language.text("강인한 좀비", "Tough zombie")),
+            ZombieKind::Dynamic(id) => {
+                let def = game
+                    .world
+                    .monster_definition(kind)
+                    .expect("spawned monster");
+                let name = match id {
+                    "mon_zombie_prisoner" => self.language.text("죄수 좀비", &def.name),
+                    "mon_broken_cyborg" => self.language.text("고장 난 사이보그", &def.name),
+                    "mon_dog_pup" => self.language.text("강아지", &def.name),
+                    "mon_rabbit" => self.language.text("토끼", &def.name),
+                    "mon_zombie" => self.language.text("좀비", &def.name),
+                    "mon_zombie_rot" => self.language.text("부패한 좀비", &def.name),
+                    "mon_zombie_tough" => self.language.text("강인한 좀비", &def.name),
+                    _ => &def.name,
+                };
+                // Reserve @ for the survivor, including on monochrome terminals.
+                let glyph = def
+                    .symbol
+                    .chars()
+                    .find(|&c| c.width() == Some(1) && !c.is_whitespace() && c != '@')
+                    .unwrap_or('M');
+                (glyph, DANGER, name)
+            }
+        }
+    }
+
+    fn reaction(&self, mood: MonsterAttitude) -> (u8, &'static str) {
+        let tr = |ko, en| self.language.text(ko, en);
+        match mood {
+            MonsterAttitude::Attack => (DANGER, tr("공격", "Attack")),
+            MonsterAttitude::Follow => (AMBER, tr("추적", "Follow")),
+            MonsterAttitude::Flee => (WATER, tr("도주", "Flee")),
+            MonsterAttitude::Ignore => (PALE, tr("무관심", "Ignore")),
+            MonsterAttitude::Friend => (MINT, tr("우호", "Friend")),
+        }
+    }
+
+    pub(super) fn live_monster<'a>(
+        &self,
+        game: &'a Mission,
+        monster: &Monster,
+    ) -> (char, u8, &'a str) {
+        let (symbol, tint, name) = self.enemy(game, monster.kind);
+        let color = if monster.definition.is_some() {
+            self.reaction(monster.attitude(game.world.player())).0
+        } else {
+            tint
+        };
+        (symbol, color, name)
+    }
+
+    pub(super) fn encounter_gear(&self, game: &Mission, cols: u16) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let hand = game
+            .world
+            .weapon()
+            .map_or(tr("맨손", "Unarmed"), |item| self.item(game, item).1);
+        let keys = tr(
+            "  [,] 줍기   [;] 장착·내려놓기   ",
+            "  [,] Take   [;] Equip / drop   ",
+        );
+        let weapon = fit_name(hand, usize::from(cols).saturating_sub(keys.width()));
+        format!("{}{}", self.paint(PALE, keys), self.paint(WATER, weapon))
+    }
+
+    pub(super) fn encounter_sidebar(&self, game: &Mission, visible: &[&Monster]) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &game.world;
+        let here = world.player();
+        let elapsed = seconds(world.elapsed_moves());
+        let mut labels = vec![
+            self.paint(RUST, format!("{}  {elapsed} s", tr("경과", "Elapsed"))),
+            format!("@ {}  ({}, {})", tr("생존자", "You"), here.x, here.y),
+            self.health(game),
+            self.stamina(game, world.survivor().expect("encounter survivor")),
+            self.paint(WATER, self.combat_stats(game)),
+            format!(
+                "{} -{}  / {} {}",
+                tr("공격당", "Per hit"),
+                world.stamina_cost(),
+                tr("거리", "Reach"),
+                world.reach()
+            ),
+            format!(
+                "{} × {}   {}",
+                tr("! 붕대", "! Bandages"),
+                world.count(Item::Bandage),
+                tr("& 묶음", "& Pile")
+            ),
+        ];
+        if let Some(part) = world.last_hit_part() {
+            let part = self.language.body_part(part);
+            let blocked = world.last_hit_blocked();
+            labels.push(self.paint(
+                if blocked > 0 { WATER } else { DANGER },
+                format!(
+                    "{} {part}  {} {blocked}",
+                    tr("피격", "Last"),
+                    tr("막음", "Block")
+                ),
+            ));
+        } else {
+            labels.push(String::new());
+        }
+        if game.phase.finished() {
+            labels.push(self.paint(DANGER, tr("사망  R 재시작", "Dead  R restart")));
+        } else if let Some(monster) = visible.iter().min_by_key(|m| {
+            let pos = m.position;
+            here.x.abs_diff(pos.x).max(here.y.abs_diff(pos.y))
+        }) {
+            let (glyph, _, name) = self.enemy(game, monster.kind);
+            let (color, mood) = self.reaction(monster.attitude(here));
+            let direction = offset(self.language, here, monster.position);
+            let name = fit_name(name, usize::from(SIDEBAR_COLS) - 2);
+            labels.extend([
+                self.paint(DIM, tr("가까운 몬스터", "Nearest in view")),
+                self.paint(color, format!("{glyph} {name}")),
+                self.paint(color, format!("{mood}   HP {}", monster.hp)),
+                format!(
+                    "{direction}  ({},{})",
+                    monster.position.x, monster.position.y
+                ),
+            ]);
+        } else {
+            labels.push(self.paint(DIM, tr("보이는 몬스터 없음", "No monsters in view")));
+        }
+        let unplaced = world.unplaced_monsters();
+        if unplaced > 0 {
+            labels.push(self.paint(AMBER, format!("{} {unplaced}", tr("미배치", "Unplaced"))));
+        }
+        labels
+    }
+
+    /// List actual carried copies in placement order. A separate paged menu lets
+    /// the player inspect all physical ids even when a pile exceeds this screen.
+    pub(super) fn encounter_inventory(&self, game: &Mission, cols: u16, rows: u16) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &game.world;
+        let profile = world.survivor().expect("encounter survivor");
+        let pos = world.player();
+        let width = usize::from(cols.saturating_sub(4));
+        let line = |s: &str| format!("  {}", fit_name(s, width));
+        let rule = self.paint(DIM, line(&"─".repeat(width)));
+        let load = world.load();
+        let mut lines = vec![
+            self.paint(
+                RUST,
+                line(&format!(
+                    "{}   @ ({},{})   {} {}s   {}",
+                    tr("소지품", "INVENTORY"),
+                    pos.x,
+                    pos.y,
+                    tr("경과", "Elapsed"),
+                    seconds(world.elapsed_moves()),
+                    tr("일시 정지", "PAUSED")
+                )),
+            ),
+            format!("  {}    {}", self.health(game), self.combat_stats(game)),
+            format!(
+                "  {}   {} {}   {} {}   {} {}",
+                self.stamina(game, profile),
+                tr("힘", "STR"),
+                profile.strength,
+                tr("민첩", "DEX"),
+                profile.dexterity,
+                tr("근접", "Melee"),
+                profile.melee
+            ),
+            self.paint(
+                WATER,
+                line(&format!(
+                    "{} / {} g    {} / {} ml    {} {}",
+                    grams(load.weight_mg),
+                    load.capacity_mg / 1000,
+                    load.volume_ml,
+                    load.storage_ml,
+                    tr("속도", "Speed"),
+                    load.speed()
+                )),
+            ),
+            rule.clone(),
+        ];
+        let mut carried = world
+            .instances()
+            .filter(|it| it.position.is_none())
+            .peekable();
+        if carried.peek().is_none() {
+            lines.push(line(tr("소지품이 없습니다.", "Nothing carried.")));
+        }
+        let room = usize::from(rows).saturating_sub(3 + lines.len() + 3);
+        for it in carried.by_ref().take(room) {
+            let (glyph, name) = self.item(game, it.kind);
+            let prefix = format!("#{:<3}  {glyph} ", it.id);
+            let quantity = battery_level(game, it.id).unwrap_or_else(|| format!("×{}", it.count));
+            let worn = if it.equipped {
+                tr("  장착 중", "  Equipped")
+            } else {
+                ""
+            };
+            let tail = format!("  {quantity}{worn}");
+            let label = fit_name(name, width.saturating_sub(prefix.width() + tail.width()));
+            lines.push(self.paint(
+                if it.equipped { MINT } else { PALE },
+                line(&format!("{prefix}{label}{tail}")),
+            ));
+        }
+        lines.push(rule);
+        let more = if carried.peek().is_some() {
+            tr(
+                "…  [;] 전체 목록과 상세 정보",
+                "…  [;] Full list and details",
+            )
+        } else {
+            tr("[;] 상세 정보·장착·내려놓기", "[;] Details, equip or drop")
+        };
+        lines.push(self.paint(AMBER, line(more)));
+        lines.push(line(tr(
+            "I/Esc 닫기  , 주변  P 저장  R 재시작  Q 종료",
+            "I/Esc back  , nearby  P save  R restart  Q quit",
+        )));
+        lines
+    }
+}

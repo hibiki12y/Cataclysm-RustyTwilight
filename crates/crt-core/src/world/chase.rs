@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use super::{World, Zombie, MOVES_PER_TURN};
-use crate::{BodyPart, Direction, Point, ZombieStats};
+use crate::{BodyPart, Direction, MonsterAttitude, Point, ZombieStats};
 
 const MEMORY: u64 = 5 * MOVES_PER_TURN as u64;
 const SCALE: u64 = MOVES_PER_TURN as u64;
@@ -36,7 +36,27 @@ impl World<'_> {
             let zombie = &mut self.zombies[index];
             let pos = zombie.position;
             let distance = range(pos, self.player);
-            if distance <= zombie.stats.vision_night && self.map.sees(pos, self.player) {
+            let attitude = zombie.attitude(self.player);
+            if matches!(attitude, MonsterAttitude::Ignore | MonsterAttitude::Friend)
+                || zombie.definition.is_some_and(|def| {
+                    def.flags.contains("IMMOBILE")
+                        || def.flags.contains("RIDEABLE_MECH")
+                        || (def.flags.contains("STATIONARY")
+                            && (distance != 1 || attitude != MonsterAttitude::Attack))
+                })
+            {
+                zombie.last_seen = None;
+                zombie.credit = 0;
+                return;
+            }
+            // Creature::sees checks adjacent actors before applying night vision.
+            if distance <= 1
+                || (distance <= zombie.stats.vision_night
+                    && zombie
+                        .definition
+                        .map_or(true, |def| def.flags.contains("SEES"))
+                    && self.map.sees(pos, self.player))
+            {
                 zombie.last_seen = Some((self.player, now.saturating_add(MEMORY)));
             }
             let Some((target, _)) = zombie
@@ -48,7 +68,24 @@ impl World<'_> {
                 return;
             };
 
-            if distance == 1 {
+            if attitude == MonsterAttitude::Flee {
+                let Some((next, cost)) = self.flee_step(&self.zombies[index], target) else {
+                    self.zombies[index].credit = 0;
+                    return;
+                };
+                let actor = &mut self.zombies[index];
+                if !actor.spend(cost) {
+                    return;
+                }
+                actor.position = next;
+            } else if distance == 1 {
+                if attitude == MonsterAttitude::Follow
+                    || zombie.stats.melee_dice == 0
+                    || zombie.stats.melee_dice_sides == 0
+                {
+                    zombie.credit = 0;
+                    return;
+                }
                 if !zombie.spend(u32::from(zombie.stats.attack_cost)) {
                     return;
                 }
@@ -62,7 +99,7 @@ impl World<'_> {
                 if zombie.credit < 50 * SCALE {
                     return;
                 }
-                let Some((next, cost)) = self.pursuit_step(pos, target) else {
+                let Some((next, cost)) = self.pursuit_step(&self.zombies[index], target) else {
                     self.zombies[index].credit = 0;
                     return;
                 };
@@ -121,11 +158,39 @@ impl World<'_> {
         self.damage_taken += lost;
     }
 
+    fn monster_step_cost(&self, actor: &Zombie, from: Point, to: Point) -> Option<u32> {
+        let cost = self.map.step_cost(from, to, self.distance)?;
+        if let Some(def) = actor.definition {
+            if !def.allows_water_depth(self.map.at(to)?) {
+                return None;
+            }
+        }
+        Some(cost)
+    }
+
+    /// Move away from the last seen threat. Prefer a cheaper step at equal range.
+    fn flee_step(&self, actor: &Zombie, target: Point) -> Option<(Point, u32)> {
+        let origin = actor.position;
+        let current = range(origin, target);
+        Direction::ALL
+            .into_iter()
+            .filter_map(|dir| {
+                let next = origin.neighbor(dir)?;
+                let cost = self.monster_step_cost(actor, origin, next)?;
+                (next != self.player
+                    && range(next, target) > current
+                    && !self.zombies.iter().any(|actor| actor.position == next))
+                .then_some((next, cost))
+            })
+            .min_by_key(|&(p, cost)| (Reverse(range(p, target)), cost, p.y, p.x))
+    }
+
     /// Search a bounded neighborhood with terrain costs and live occupancy. Stop behind
     /// the leader in a narrow corridor when all squares next to the player are occupied.
-    fn pursuit_step(&self, origin: Point, target: Point) -> Option<(Point, u32)> {
+    fn pursuit_step(&self, actor: &Zombie, target: Point) -> Option<(Point, u32)> {
         const RADIUS: u16 = 6;
         const SIDE: usize = RADIUS as usize * 2 + 1;
+        let origin = actor.position;
         let x0 = origin.x.saturating_sub(RADIUS);
         let y0 = origin.y.saturating_sub(RADIUS);
         let index = |p: Point| usize::from(p.y - y0) * SIDE + usize::from(p.x - x0);
@@ -156,7 +221,7 @@ impl World<'_> {
                 {
                     continue;
                 }
-                let Some(step) = self.map.step_cost(pos, next, self.distance) else {
+                let Some(step) = self.monster_step_cost(actor, pos, next) else {
                     continue;
                 };
                 let price = cost + step;
@@ -178,7 +243,7 @@ impl World<'_> {
     }
 }
 
-impl Zombie {
+impl Zombie<'_> {
     fn spend(&mut self, moves: u32) -> bool {
         let price = u64::from(moves) * SCALE;
         if self.credit < price {

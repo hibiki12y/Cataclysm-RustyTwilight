@@ -91,6 +91,90 @@ fn instance(state: &Value, id: u64) -> &Value {
         .unwrap_or_else(|| panic!("missing physical item {id}"))
 }
 
+/// Save before a killing blow and again while choosing a drop. Check that
+/// reloading neither rerolls the loot nor loses the selected physical id.
+#[test]
+fn encounter_restores_injured_monsters_loot_selection_and_restart() {
+    let crt = Sandbox::new("");
+    let map = "prison_1_b_9_hidden";
+    let hit = crt.replay(&["--encounter", map, "--replay", "ss", "--save", SAVE]);
+    assert_eq!(hit["monsters"][0]["hp"], 10);
+    assert_eq!(hit["item_instances"].as_array().unwrap().len(), 24);
+    let choosing = crt.replay(&["--load", SAVE, "--replay", "s,25", "--save", SAVE]);
+    assert_eq!(choosing["kills"], 1);
+    assert_eq!(choosing["monsters"], json!([hit["monsters"][1]]));
+    for (id, name) in [(25, "striped_shirt"), (26, "striped_pants")] {
+        assert_eq!(instance(&choosing, id)["id"], name);
+        assert_eq!(instance(&choosing, id)["position"], json!([20, 12]));
+    }
+    let picked = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(picked["inventory"], json!({"striped_shirt":1}));
+    assert_eq!(instance(&picked, 25)["position"], Value::Null);
+    assert_eq!(instance(&picked, 26)["position"], json!([20, 12]));
+    let moved = crt.replay(&["--load", SAVE, "--replay", "s", "--save", SAVE]);
+    assert_eq!(moved["inventory"]["striped_pants"], 1);
+    assert_eq!(
+        moved,
+        crt.replay(&["--encounter", map, "--replay", "sss,25.s"])
+    );
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", "rss"]), hit);
+}
+
+/// The encounter rules include inherited stats and the actual loot draw,
+/// even before a monster dies. A rejected load must keep the slot usable.
+#[test]
+fn encounter_detects_changed_monsters_and_uncollected_loot() {
+    let mut crt = Sandbox::new("");
+    crt.data = crt.dir.join("data");
+    fs::create_dir(&crt.data).unwrap();
+    let file = crt.data.join("arena.json");
+    let rows = vec![".".repeat(24); 24];
+    let base = json!([
+        {"type":"terrain","id":"floor","name":"floor","move_cost":2,"symbol":".","flags":"TRANSPARENT"},
+        {"type":"GENERIC","id":"token","weight":"1 g","volume":"2 ml"},
+        {"type":"item_group","id":"tokens","subtype":"collection","entries":[{"item":"token","count":2}]},
+        {"type":"MONSTER","abstract":"parent","hp":80,"death_drops":"tokens"},
+        {"type":"MONSTER","id":"enemy","copy-from":"parent"},
+        {"type":"mapgen","method":"json","om_terrain":"arena","object":{
+            "fill_ter":"floor","rows":rows,"place_monster":[{"monster":"enemy","x":12,"y":12}]}}
+    ]);
+    fs::write(&file, base.to_string()).unwrap();
+    let initial = crt.replay(&[
+        "--encounter",
+        "arena",
+        "--seed",
+        "7",
+        "--replay",
+        "s",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(initial["monsters"][0]["hp"], 40);
+    let original = fs::read(crt.dir.join(SAVE)).unwrap();
+    for (field, value) in [
+        ("/3/hp", json!(81)),
+        ("/2/entries/0/count", json!(3)),
+        ("/1/weight", json!("2 g")),
+        ("/5/object/place_monster/0/x", json!(6)),
+    ] {
+        let mut changed = base.clone();
+        *changed.pointer_mut(field).unwrap() = value;
+        fs::write(&file, changed.to_string()).unwrap();
+        let output = crt.run(&["--load", SAVE, "--replay", "s", "--save", SAVE]);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && error.contains("save data mismatch"),
+            "{field}: {error}"
+        );
+        assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
+    }
+    fs::write(&file, base.to_string()).unwrap();
+    let resumed = crt.replay(&["--load", SAVE, "--replay", "ss"]);
+    assert_eq!(resumed["inventory"], json!({"token":2}));
+    assert_eq!(resumed["monsters"], json!([]));
+    assert_eq!(resumed["phase"], "exploring");
+}
+
 /// Equip the middle bat and move the older one without changing hands. Save
 /// while aiming a drop, then pay for a wait to ensure the free drop survives
 /// action history compaction and a second reload.
@@ -1523,4 +1607,141 @@ fn legacy_pickup_shows_the_original_failure_until_the_shield_is_retried() {
         blocked.contains("This shield blocks two-handed use."),
         "{blocked}"
     );
+}
+
+/// The fixtures and checksums below come from the v0.13.4 executable.
+/// Continue the saved input, upgrade in place, then reload in another process.
+fn upgrade_0134(crt: &Sandbox, game: &Value, checksum: u64, keys: &str) -> Value {
+    let path = crt.dir.join(SAVE);
+    let old = json!({"game":game,"checksum":checksum});
+    fs::write(&path, old.to_string()).unwrap();
+    let state = crt.replay(&["--load", SAVE, "--replay", keys, "--save", SAVE]);
+    let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved["game"]["version"], env!("CARGO_PKG_VERSION"));
+    assert!(saved["game"].get("encounter").is_none());
+    assert_eq!(state, crt.replay(&["--load", SAVE, "--replay", ""]));
+    state
+}
+
+/// The automatic relay already collected the battery. The manual relay
+/// paused on its number. Both can transmit after completing their own input.
+#[test]
+fn v0134_relay_resumes_both_pickup_modes() {
+    let crt = Sandbox::new("");
+    let mut game = json!({
+        "format":"crt-save-v1","version":"0.13.4","seed":null,"survival":false,
+        "survivor":null,"shelter_item":null,"pickup":"automatic","actions":"ddwwwwwwwwww",
+        "menu":{"sort":"id","filter":"","editing":false,"id":null,"typing_id":false,"count":null,"aiming":false},
+        "mode":"move","guide":false,"rules":11476421873260757779_u64
+    });
+    let route = "dddddd dddddd dddddd";
+    let auto = upgrade_0134(&crt, &game, 7688706482040870124, route);
+    assert_eq!(auto["phase"], "transmitted");
+    assert_eq!(auto["elapsed_moves"], 3300);
+
+    game["pickup"] = json!("manual");
+    game["mode"] = json!("nearby");
+    game["menu"]["id"] = json!(1);
+    game["menu"]["typing_id"] = json!(true);
+    let manual = upgrade_0134(&crt, &game, 10402624158041046418, &format!(".{route}"));
+    assert_eq!(manual["manual_pickup"], true);
+    assert_eq!(manual["phase"], "transmitted");
+    assert_eq!(manual["elapsed_moves"], 3400);
+}
+
+/// Finish a pour from the dropped bottle into the carried IV bag. The
+/// v0.13.4 rules include the liquid, both vessels and the jacket's storage.
+#[test]
+fn v0134_water_kit_resumes_a_partial_target_number() {
+    let crt = Sandbox::new("");
+    let game = json!({
+        "format":"crt-save-v1","version":"0.13.4","seed":42,"survival":true,
+        "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+        "shelter_item":null,"water_kit":true,"pickup":"manual","weapon_wear":"normal",
+        "actions":",5.,12.,13.;12f13.;12*1.",
+        "menu":{"sort":"id","filter":"","editing":false,"id":1,"typing_id":true,"count":null,
+                "aiming":false,"pour_from":12},
+        "mode":"nearby","guide":false,"rules":5867608024690255922_u64
+    });
+    let poured = upgrade_0134(&crt, &game, 17456392870016913938, "3.;13.,13.");
+    assert_eq!(poured["elapsed_moves"], 852);
+    assert!(instance(&poured, 12)["contents"].is_null());
+    assert_eq!(instance(&poured, 13)["contents"]["instance"], 15);
+    assert_eq!(instance(&poured, 13)["contents"]["charges"], 2);
+    assert_eq!(poured["load"]["volume_ml"], 550);
+}
+
+/// The same item was wearable in a new v0.13.4 game and too large to pick
+/// up in a v0.13.3 game re-saved by v0.13.4. Only the latter needs a retry.
+#[test]
+fn v0134_distinguishes_a_worn_shield_from_an_inherited_pickup_failure() {
+    let crt = Sandbox::new("");
+    let mut game = json!({
+        "format":"crt-save-v1","version":"0.13.4","seed":42,"survival":true,
+        "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+        "shelter_item":"shield_wooden","pickup":"manual","weapon_wear":"normal","actions":",5.,13.",
+        "menu":{"sort":"id","filter":"","editing":false,"id":null,"typing_id":false,"count":null,"aiming":false},
+        "mode":"move","guide":false,"rules":17053466531940486502_u64
+    });
+    let worn = upgrade_0134(&crt, &game, 8621116195926919349, "");
+    assert_eq!(worn["elapsed_moves"], 200);
+    assert_eq!(worn["equipment"]["shield_side"], "left");
+    assert_eq!(instance(&worn, 13)["equipped"], true);
+
+    game["actions"] = json!(",5.");
+    game["legacy_pickup"] = json!(13);
+    let failed = upgrade_0134(&crt, &game, 12210929290341508981, "");
+    assert_eq!(failed["elapsed_moves"], 100);
+    assert_eq!(instance(&failed, 13)["position"], json!([101, 76]));
+    let notice = crt.success(&["--load", SAVE, "--lang", "en"]);
+    assert!(notice.contains("Not enough storage space."), "{notice}");
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ",13."]), worn);
+}
+
+/// The automatic pickup gave the survivor two identical shields. Resume
+/// aiming a drop of the replaced shield, then change sides with the other.
+#[test]
+fn v0134_moves_the_replaced_shield_without_unequipping_the_new_one() {
+    let crt = Sandbox::new("");
+    let game = json!({
+        "format":"crt-save-v1","version":"0.13.4","seed":42,"survival":true,
+        "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+        "shelter_item":"shield_wooden","pickup":"automatic","weapon_wear":"always",
+        "actions":"w;12e;12];13e;13]",
+        "menu":{"sort":"id","filter":"","editing":false,"id":12,"typing_id":true,"count":null,"aiming":true},
+        "mode":"carried","guide":false,"rules":3359727536689587946_u64
+    });
+    let right = upgrade_0134(&crt, &game, 1756206943034265902, "");
+    assert_eq!(right["equipment"]["shield_side"], "right");
+    assert_eq!(right["elapsed_moves"], 800);
+    assert_eq!(right["inventory"]["shield_wooden"], 2);
+    let left = crt.replay(&["--load", SAVE, "--replay", "2;13[", "--save", SAVE]);
+    assert_eq!(left["equipment"]["shield_side"], "left");
+    assert_eq!(left["elapsed_moves"], 1300);
+    assert_eq!(left["inventory"]["shield_wooden"], 1);
+    assert_eq!(instance(&left, 12)["position"], json!([101, 77]));
+    assert_eq!(instance(&left, 13)["equipped"], true);
+    assert_eq!(left, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Resume a v0.13.4 armor kit with the shield selected. The saved wear
+/// setting must damage the bat when the first guard is hit after switching sides.
+#[test]
+fn v0134_armor_kit_keeps_gloves_shield_and_wear_in_combat() {
+    let crt = Sandbox::new("");
+    let game = json!({
+        "format":"crt-save-v1","version":"0.13.4","seed":42,"survival":true,
+        "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+        "shelter_item":null,"armor_kit":true,"pickup":"manual","weapon_wear":"always",
+        "actions":",2.,5.,12.;12e,13.;13]",
+        "menu":{"sort":"id","filter":"","editing":false,"id":13,"typing_id":true,"count":null,"aiming":false},
+        "mode":"carried","guide":false,"rules":10200742865624764616_u64
+    });
+    let fight = upgrade_0134(&crt, &game, 11765943544728434793, "[ssssss");
+    assert_eq!(fight["equipment"]["shield_side"], "left");
+    assert_eq!(fight["equipment"]["gloves"], "gloves_leather");
+    assert_eq!(fight["weapon_wear"], "always");
+    assert_eq!(instance(&fight, 2)["weapon_condition"]["damage"], 1);
+    assert_eq!(fight["elapsed_moves"], 1634);
+    assert_eq!(fight["hp"], 95);
 }

@@ -1,9 +1,17 @@
-//! The valley uses a small set of standalone BN monster definitions.
+//! The three original enemies and data-driven monsters share the resolved catalog.
 
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path, sync::OnceLock};
 
 use crt_core::{Catalog, ZombieKind, ZombieStats};
 use serde_json::{json, Value};
+
+fn checkout() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        Catalog::load(&root).unwrap()
+    })
+}
 
 fn catalog(monsters: Vec<Value>) -> anyhow::Result<Catalog> {
     let mut records =
@@ -22,8 +30,7 @@ fn zombie() -> Value {
 /// Pin combat inputs together so an upstream balance change is visible before replay tests run.
 #[test]
 fn reads_combat_stats_from_checkout() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let data = Catalog::load(&root).unwrap();
+    let data = checkout();
     let basic = ZombieStats {
         hp: 80,
         speed: 70,
@@ -161,6 +168,188 @@ fn duplicate_zombie_is_rejected() {
         assert!(
             error.contains(&format!("duplicate MONSTER {id}")) && error.contains("entry 3"),
             "{error}"
+        );
+    }
+}
+
+/// An inherited attacker, a puppy and a harmless animal should all be
+/// queryable without changing the original three ids used by old saves.
+#[test]
+fn resolves_the_prisoner_puppy_and_rabbit_from_bn() {
+    let data = checkout();
+    let ids: Vec<_> = data.monster_definitions().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids.len(), 631);
+    assert!(ids.windows(2).all(|ids| ids[0] < ids[1]));
+    assert!(!data.has_monster("base_drone"));
+    let prisoner = data.monster_definition("mon_zombie_prisoner").unwrap();
+    assert_eq!(
+        prisoner.stats(),
+        ZombieStats {
+            hp: 90,
+            melee_dice_sides: 4,
+            ..data.zombie().unwrap()
+        }
+    );
+    assert_eq!(prisoner.symbol, "Z");
+    assert_eq!(
+        prisoner.death_drops.as_deref(),
+        Some("mon_zombie_prisoner_death_drops")
+    );
+    assert_eq!(
+        data.zombie_stats(ZombieKind::Dynamic(&prisoner.id)),
+        Some(prisoner.stats())
+    );
+    let puppy = data.monster_definition("mon_dog_pup").unwrap();
+    assert_eq!(puppy.name, "Labrador puppy");
+    assert_eq!(puppy.default_faction, "dog");
+    assert!(puppy.flags.contains("ANIMAL") && puppy.flags.contains("NO_BREED"));
+    assert!(!puppy.aggro_character);
+    assert_eq!(
+        (puppy.hp, puppy.speed, puppy.aggression, puppy.morale),
+        (8, 98, -13, 8)
+    );
+    let rabbit = data.monster_definition("mon_rabbit").unwrap();
+    assert_eq!((rabbit.melee_dice, rabbit.melee_dice_sides), (0, 0));
+    assert_eq!((rabbit.vision_night, rabbit.attack_cost), (1, 100));
+    assert_eq!(data.monster_definition("mon_wasp_larva").unwrap().speed, 0);
+}
+
+/// The obsolete wasp overwrites one concrete id after its guard has already
+/// inherited from it. A child of an abstract drone also gains its species flag.
+#[test]
+fn later_redefinitions_leave_existing_children_alone() {
+    let data = checkout();
+    let wasp = data.monster_definition("mon_wasp_small").unwrap();
+    assert_eq!((wasp.hp, wasp.speed), (1, 150));
+    let guard = data.monster_definition("mon_wasp_small_guard").unwrap();
+    assert_eq!((guard.hp, guard.speed), (20, 130));
+    let drone = data.monster_definition("mon_EMP_hack").unwrap();
+    assert_eq!(drone.hp, 10);
+    assert!(drone.flags.contains("LOUDMOVES"));
+    assert!(drone.flags.contains("FLIES"));
+}
+
+/// Resolve a forward reference through a partial template. Apply one BN
+/// arithmetic operation per field, truncating each generation separately.
+#[test]
+fn a_standalone_pack_can_inherit_and_edit_monster_fields() {
+    let pack = json!([
+        {"type":"MONSTER","id":"calf","copy-from":"mammal","relative":{"hp":-1,"morale":-5},
+         "proportional":{"hp":3,"speed":0.5,"vision_night":2},"hp":202,
+         "extend":{"flags":["SMELLS"]},"delete":{"flags":"SEES"}},
+        {"type":"MONSTER","abstract":"mammal","copy-from":"animal","hp":21,
+         "proportional":{"speed":0.5},"death_drops":"small"},
+        {"type":"MONSTER","abstract":"animal","name":{"str_sp":"moose"},"speed":35,
+         "default_faction":"herd","symbol":"M","species":"HERD","morale":2,
+         "flags":["SEES","WARM"],"aggro_character":false,"tracking_distance":4},
+        {"type":"SPECIES","id":"HERD","copy-from":"animal","extend":{"flags":"HEARS"}},
+        {"type":"SPECIES","abstract":"animal","flags":["GROUP_MORALE"]},
+        {"type":"MONSTER","id":"adult","copy-from":"calf","flags":"BASHES","species":[]}
+    ]);
+    let data = Catalog::from_json(&pack.to_string()).unwrap();
+    assert_eq!(data.monster_definitions().len(), 2);
+    let calf = data.monster_definition("calf").unwrap();
+    assert_eq!(calf.name, "moose");
+    assert_eq!(calf.symbol, "M");
+    assert_eq!(
+        (calf.hp, calf.speed, calf.vision_night, calf.morale),
+        (20, 8, 2, -3)
+    );
+    assert_eq!(calf.default_faction, "herd");
+    assert!(!calf.aggro_character);
+    assert_eq!(calf.tracking_distance, 4);
+    assert_eq!(calf.death_drops.as_deref(), Some("small"));
+    assert_eq!(
+        calf.flags,
+        BTreeSet::from(["GROUP_MORALE", "HEARS", "SMELLS", "WARM"].map(String::from))
+    );
+    let adult = data.monster_definition("adult").unwrap();
+    assert!(adult.species.is_empty());
+    assert_eq!(adult.flags, BTreeSet::from(["BASHES".to_owned()]));
+}
+
+/// Both the classic type and a dynamic id can inherit from a later template.
+/// Only the classic type requires the full set of positive combat statistics.
+#[test]
+fn mission_zombies_validate_the_resolved_stats_and_keep_their_keys() {
+    let data = catalog(vec![
+        json!({"type":"MONSTER","id":"mon_zombie","copy-from":"base","hp":55}),
+        json!({"type":"MONSTER","abstract":"base","speed":61,"vision_night":2,
+            "melee_dice":2,"melee_dice_sides":3}),
+        json!({"type":"MONSTER","id":"crawler","copy-from":"mon_zombie","speed":0,"vision_night":0}),
+        json!({"type":"MONSTER","id":"preview"}),
+    ]).unwrap();
+    let basic = data.zombie().unwrap();
+    assert_eq!((basic.hp, basic.speed, basic.vision_night), (55, 61, 2));
+    let crawler = data.zombie_stats(ZombieKind::Dynamic("crawler")).unwrap();
+    assert_eq!(
+        crawler,
+        ZombieStats {
+            speed: 0,
+            vision_night: 0,
+            ..basic
+        }
+    );
+    assert!(data.has_monster("preview"));
+    assert!(data.monster_definition("preview").is_none());
+    assert_eq!(
+        serde_json::to_value(ZombieKind::ALL).unwrap(),
+        json!(["Basic", "Decayed", "Tough"])
+    );
+}
+
+/// Deferred diagnostics must point to the missing edge or actual loop,
+/// even if a different child appears at the front of the waiting queue.
+#[test]
+fn deferred_monster_errors_name_the_broken_dependency() {
+    for (parent, expected) in [
+        ("missing", "missing copy-from target missing"),
+        ("loop", "cycle involving loop"),
+    ] {
+        let error = catalog(vec![
+            json!({"type":"MONSTER","id":"child","copy-from":"loop"}),
+            json!({"type":"MONSTER","id":"loop","copy-from":parent}),
+        ])
+        .unwrap_err();
+        let text = format!("{error:#}");
+        assert!(
+            text.contains(expected) && text.contains("entry 3"),
+            "{text}"
+        );
+    }
+}
+
+/// Reject malformed combat values and terminal control sequences at the
+/// definition, including overflows caused by edits to an inherited value.
+#[test]
+fn hostile_values_and_invalid_edits_are_reported_by_field() {
+    for (key, value, field) in [
+        ("hp", json!(0), "hp"),
+        ("aggression", json!(-101), "aggression"),
+        ("aggression", json!(101), "aggression"),
+        ("speed", json!(-1), "speed"),
+        ("melee_dice", json!(256), "melee_dice"),
+        ("vision_night", json!(null), "vision_night"),
+        ("aggro_character", json!(1), "aggro_character"),
+        ("tracking_distance", json!(-1), "tracking_distance"),
+        ("symbol", json!("xy"), "symbol"),
+        ("name", json!("\u{1b}[2J"), "name"),
+        ("flags", json!(7), "flags"),
+        ("death_drops", json!(null), "death_drops"),
+        ("relative", json!({"hp":65530}), "hp"),
+        ("proportional", json!({"hp":0}), "hp"),
+    ] {
+        let mut child = json!({"type":"MONSTER","id":"derived","copy-from":"base"});
+        child[key] = value;
+        let error = catalog(vec![
+            child,
+            json!({"type":"MONSTER","abstract":"base","hp":6}),
+        ])
+        .unwrap_err();
+        let text = format!("{error:#}");
+        assert!(
+            text.contains("derived") && text.contains("entry 2") && text.contains(field),
+            "{text}"
         );
     }
 }

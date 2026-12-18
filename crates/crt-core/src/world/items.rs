@@ -221,7 +221,7 @@ impl Items {
     }
 }
 
-fn has_flag(cell: Cell<'_>, flag: &str) -> bool {
+pub(super) fn has_flag(cell: Cell<'_>, flag: &str) -> bool {
     cell.terrain.flags.contains(flag) || cell.furniture.is_some_and(|f| f.flags.contains(flag))
 }
 
