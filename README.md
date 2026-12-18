@@ -3,59 +3,80 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **Dusk Valley**, leave the shelter, pick up the battery `*` at the depot and cross the river
-to send a rescue signal from the radio tower `>`. You play as `@`. Time advances only when you act.
+In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
+then cross the river to send a rescue signal from the radio tower `>`. Eight zombies guard
+the buildings and bridges. Time advances only when you act.
 
-## Play Dusk Valley
+## Play survival mode
 
 Run from the repository root with Rust 1.75+ and Cargo in a UTF-8 terminal of at least 56 columns
-and 21 rows. The Rust client reads the BN data in this checkout and runs without SDL or a tileset.
+and 21 rows. The client reads the BN data in this checkout and runs without SDL or a tileset.
 
 ```sh
-cargo run --locked -- --seed 42 --lang en
+cargo run --locked -- --survival --lang en
 ```
 
-Press **M** to see the roads and both bridges. Press **M** again, then **G** to mark a route to
-your next objective. On seed 42, start at the shelter in E4, visit the depot in B4 and reach the
-tower in E2 within 271 game seconds.
+The default seed is **42**, with a 279-second limit. From the shelter in E4, press `s` four times
+to open the south door and reveal a zombie `Z`. Press `s` three more times to step into the doorway
+and strike twice. You should have 91 HP left after your first kill.
 
-| Keys                       | Action                                                  |
-| -------------------------- | ------------------------------------------------------- |
-| Arrows, WASD, hjkl, numpad | Move. Bump a closed door to open it, then step through. |
-| 7/9/1/3 or y/u/b/n         | Move diagonally                                         |
-| O or C, then a direction   | Open or close a door. Esc cancels.                      |
-| M / G                      | Toggle the overmap / route guidance in Dusk Valley      |
-| . or 5                     | Wait one turn                                           |
-| R / Q                      | Restart with the same map / quit                        |
+Press **M** to find the depot in B4 and the tower in E2. Press **M** again, then **G** to
+mark a route to the next objective. The walking estimate excludes combat. You can detour around enemies.
+
+| Keys                        | Action                                                  |
+| --------------------------- | ------------------------------------------------------- |
+| Arrows, WASD, hjkl, numpad  | Move. Bump a closed door to open it, then step through. |
+| 7/9/1/3 or y/u/b/n          | Move diagonally                                         |
+| Move toward an adjacent `Z` | Strike in place for 40 damage in one second             |
+| O or C, then a direction    | Open or close a door. Esc cancels.                      |
+| M / G                       | Toggle the overmap / route guidance in Dusk Valley      |
+| . or 5                      | Wait one turn                                           |
+| R / Q                       | Restart with the same map / quit                        |
 
 <details>
-<summary>Watch the seed 42 run in the Korean terminal client</summary>
+<summary>Watch the first fight and the rescue on seed 42 (16.5 seconds, Korean)</summary>
+
+![The survivor kills the zombie outside the shelter, collects the battery and crosses the bridge to the tower.](crates/docs/survival.ko.webp)
+
+This run includes the fight at the shelter and ends with four kills in 201.06 game seconds.
+The `--route` sequence evades the first zombie and ends with three kills in 199.06 seconds.
+Both runs finish with 53 HP.
+
+</details>
+
+## Try another valley or play in peace
+
+```sh
+cargo run --locked -- --survival --seed random --lang en
+cargo run --locked -- --seed 42 --lang en
+cargo run --locked -- --lang en
+```
+
+The first command starts survival mode in a new 120×120 valley. Replace `random` with the seed
+shown on screen to replay it with the same build and data. The second command starts seed 42 in
+**peaceful mode** without zombies. The third starts **The Last Signal**, a fixed 24×14 mission
+with a 38-second limit. Korean is the default language. Without an interactive terminal, play
+prints the first frame and exits.
+
+<details>
+<summary>Watch a peaceful run on seed 42 (Korean)</summary>
 
 ![The survivor checks the overmap, collects the battery and reaches the tower.](crates/docs/valley.ko.webp)
 
 </details>
 
-Try a new 120×120 valley or play **The Last Signal**, a fixed 24×14 mission with a 38-second limit.
-
-```sh
-cargo run --locked -- --seed random --lang en
-cargo run --locked -- --lang en
-```
-
-Reuse the seed shown on screen to play the same valley with the same build and data. Korean is the
-default language. Without an interactive terminal, play prints the first frame and exits.
-
 ## Inspect a map or replay a route
 
 ```sh
-cargo run --locked -- --seed 42 --overmap --lang en
-cargo run --locked -- --seed 42 --demo --lang en
-keys=$(cargo run --quiet --locked -- --seed 42 --route)
-cargo run --quiet --locked -- --seed 42 --replay "$keys"
+cargo run --locked -- --survival --overmap --lang en
+cargo run --locked -- --survival --demo --lang en
+keys=$(cargo run --quiet --locked -- --survival --route)
+cargo run --quiet --locked -- --survival --replay "$keys"
 ```
 
-`--demo` shows the final frame of a winning run. `--route` prints the input sequence and reports
-the seed on standard error. Pass the keys to `--replay` with the same seed for a JSON result.
+`--overmap` prints the regional map. `--demo` shows the final frame of a winning run.
+`--route` prints the input sequence, including attacks, and reports the seed and mode on standard error.
+Pass the keys to `--replay` with the same mode and seed for a JSON result.
 
 ```sh
 cargo run --locked -- --list-maps
@@ -68,8 +89,9 @@ The preview shows a 24×24 section of BN terrain and furniture. Use `--data-dir 
 another BN `data/json` directory. With the [BN build dependencies](docs/en/dev/building/cmake.md)
 and [just](https://just.systems/), run `just crt-compare` to compare Rust results with the C++ engine.
 
-CRT currently supports single-level missions. Full BN world generation, combat, mods and BN save
-files remain outside this version. The Rust code and missions follow the Cataclysm and Bright
+CRT supports single-level missions with doors, zombie pursuit and melee combat. Full BN world
+generation, the complete BN combat rules, mods and BN save files remain outside this version.
+The Rust code and missions follow the Cataclysm and Bright
 Nights contributors’ [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) license.
 See [LICENSE.txt](LICENSE.txt) for component-specific terms.
 
