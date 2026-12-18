@@ -1,0 +1,314 @@
+//! Inspect visible attackers, reachable bodies and currently usable martial
+//! techniques. Defensive reactions remain automatic, never paid selections.
+
+use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, WATER};
+use crate::{
+    controls::{Session, TacticsAction, TacticsMenu, TacticsPage},
+    mission::Mission,
+};
+use crt_core::SpecialAttack;
+
+impl Language {
+    fn tactic(self, page: TacticsPage) -> &'static str {
+        use TacticsPage::*;
+        match page {
+            Threats => self.text("위협", "Threats"),
+            Corpses => self.text("시체", "Corpses"),
+            Styles => self.text("유파", "Styles"),
+            Techniques => self.text("기술", "Techniques"),
+            Manuals => self.text("교재", "Manuals"),
+        }
+    }
+    fn special(self, attack: SpecialAttack) -> &'static str {
+        match attack {
+            SpecialAttack::Grab => self.text("붙잡기", "Grab"),
+            SpecialAttack::Bite => self.text("물기", "Bite"),
+            SpecialAttack::Scratch => self.text("할퀴기", "Scratch"),
+            SpecialAttack::Shriek => self.text("비명", "Shriek"),
+        }
+    }
+}
+
+impl View {
+    pub(super) fn tactics_feedback(&self, game: &Mission, width: usize) -> Option<String> {
+        use TacticsAction::*;
+        let tr = |ko, en| self.language.text(ko, en);
+        let w = &game.world;
+        let mut text = Vec::new();
+        if let Some(report) = game.campaign.as_ref()?.tactics_report {
+            let action = match report.action {
+                Escape if report.complete => tr("탈출 성공", "Broke free"),
+                Escape => tr("탈출 실패", "Still held"),
+                Pulp => tr("시체 파괴", "Corpse pulped"),
+                Butcher if report.complete => tr("도축 완료", "Butchered"),
+                Study if report.complete => tr("유파 습득", "Style learned"),
+                Butcher | Study => tr("작업 중단", "Interrupted"),
+                Style => w
+                    .martial_style()
+                    .map_or(tr("유파 해제", "No style"), |s| s.id.as_str()),
+                Technique => w
+                    .active_technique()
+                    .map_or(tr("기본 공격", "Basic attack"), |t| t.id.as_str()),
+            };
+            text.push(format!("{action}  {}s", seconds(report.moves)));
+            if report.products != 0 {
+                text.push(format!("{} {}", tr("획득", "Products"), report.products));
+            }
+        }
+        if let Some(reaction) = w.last_counter() {
+            text.push(format!("{} {}", tr("반격", "Counter"), reaction.id));
+        }
+        if let Some(attack) = w.last_special_attack() {
+            text.push(self.language.special(attack).to_owned());
+        }
+        (!text.is_empty()).then(|| fit_name(&text.join("  "), width))
+    }
+
+    pub(super) fn tactics_panel(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
+        use TacticsPage::*;
+        let game = &session.mission;
+        let world = &game.world;
+        let menu = session.tactics;
+        let tr = |ko, en| self.language.text(ko, en);
+        let width = usize::from(cols.saturating_sub(3));
+        let line = |s: &str| format!("  {}", fit_name(s, width));
+        let title = format!(
+            "{} / {}    {}",
+            tr("전술", "TACTICS"),
+            self.language.tactic(menu.page),
+            tr("일시 정지", "PAUSED")
+        );
+        let mut lines = vec![
+            self.paint(AMBER, line(&title)),
+            line(tr(
+                "V 위협  C 시체  S 유파  T 기술  M 교재",
+                "V threats C corpses S styles T techniques M manuals",
+            )),
+        ];
+        let hold = if world.grabbed() {
+            self.paint(
+                DANGER,
+                line(&format!(
+                    "{} {}   {}",
+                    tr("붙잡힘", "Grabbed"),
+                    world.grabbers().count(),
+                    tr("G 탈출 시도", "G attempt escape")
+                )),
+            )
+        } else {
+            self.paint(MINT, line(tr("붙잡히지 않음", "Free to move")))
+        };
+        lines.push(hold);
+        let style = world
+            .martial_style()
+            .map_or(tr("유파 없음", "No style"), |s| s.id.as_str());
+        let move_id = world
+            .active_technique()
+            .map_or(tr("기본 공격", "Basic attack"), |t| t.id.as_str());
+        lines.push(line(&format!("{style}   {move_id}")));
+        let mut choices = Vec::new();
+        let mut details = Vec::new();
+        let help = match menu.page {
+            Threats => {
+                for (i, m) in TacticsMenu::visible(world).into_iter().enumerate() {
+                    choices.push(format!(
+                        "({},{}) {} HP  {}",
+                        m.position.x,
+                        m.position.y,
+                        m.hp,
+                        self.live_monster(game, m).2
+                    ));
+                    if i == menu.index {
+                        if let Some(def) = world.monster_definition(m.kind) {
+                            for &attack in def.tactics.attacks.keys() {
+                                let left = m
+                                    .special_ready_at(attack)
+                                    .unwrap_or(0)
+                                    .saturating_sub(world.elapsed_moves());
+                                details.push(format!(
+                                    "{} {}s",
+                                    self.language.special(attack),
+                                    seconds(left)
+                                ));
+                            }
+                        }
+                    }
+                }
+                tr(
+                    "특수공격 재사용 대기 · G 붙잡기 탈출",
+                    "Special cooldowns in seconds · G break free",
+                )
+            }
+            Corpses => {
+                for c in TacticsMenu::bodies(world) {
+                    let state = if c.pulped {
+                        tr("파괴됨", "Pulped").to_owned()
+                    } else if let Some(at) = c.revive_at {
+                        format!(
+                            "{} {}s",
+                            tr("부활", "Revive"),
+                            seconds(at.saturating_sub(world.elapsed_moves()))
+                        )
+                    } else {
+                        tr("부활 불가", "Inert").to_owned()
+                    };
+                    choices.push(format!(
+                        "({},{}) {state}   {}",
+                        c.position.x, c.position.y, c.monster
+                    ));
+                }
+                let best = game.recipes().and_then(|r| {
+                    world
+                        .instances()
+                        .filter(|it| it.position.is_none())
+                        .filter_map(|it| {
+                            r.quality(world.item_id(it.kind), "BUTCHER")
+                                .map(|q| (q, it.id))
+                        })
+                        .max()
+                });
+                details.push(best.map_or_else(
+                    || {
+                        tr(
+                            "도축 도구를 소지해야 합니다.",
+                            "Carry a tool with BUTCHER quality.",
+                        )
+                        .into()
+                    },
+                    |(quality, id)| format!("{} #{id}   BUTCHER {quality}", tr("도구", "Tool")),
+                ));
+                tr(
+                    "X 파괴하여 부활 방지   B 도축",
+                    "X pulp to prevent revival   B butcher",
+                )
+            }
+            Styles => {
+                choices.push(tr("유파 해제", "No style").into());
+                for s in world.known_styles() {
+                    choices.push(format!(
+                        "{}  {} {}",
+                        s.id,
+                        tr("기술", "Techniques"),
+                        s.techniques.len()
+                    ));
+                    if choices.len() == menu.index + 1 {
+                        if let Some(level) = s.arm_block {
+                            details.push(format!("{} {level}", tr("팔 막기", "Arm block")));
+                        }
+                        if let Some(level) = s.leg_block {
+                            details.push(format!("{} {level}", tr("다리 막기", "Leg block")));
+                        }
+                    }
+                }
+                tr(
+                    ". 유파 선택 · 변경 시 공격 기술 초기화",
+                    ". select style and reset the active attack",
+                )
+            }
+            Techniques => {
+                choices.push(tr("기본 공격", "Basic attack").into());
+                for t in world.available_techniques() {
+                    let kind = if t.dodge_counter {
+                        tr("회피 반격", "Dodge counter")
+                    } else if t.block_counter {
+                        tr("막기 반격", "Block counter")
+                    } else if t.grab_break {
+                        tr("탈출", "Grip break")
+                    } else {
+                        tr("공격", "Attack")
+                    };
+                    choices.push(format!("{kind}  {}", t.id));
+                    if menu.index + 1 == choices.len() {
+                        details.push(if t.attack() {
+                            format!(
+                                "{} {}%  {} {}",
+                                tr("시간", "Cost"),
+                                t.cost_percent,
+                                tr("밀치기", "Knockback"),
+                                t.knockback
+                            )
+                        } else {
+                            tr("조건이 맞으면 자동 발동", "Automatic when eligible").into()
+                        });
+                    }
+                }
+                tr(
+                    ". 공격 선택 · 무기와 실력에 따라 달라집니다.",
+                    ". choose attack · depends on weapon and skill",
+                )
+            }
+            Manuals => {
+                for it in TacticsMenu::manuals(world) {
+                    let def = world.item_definition(it.kind).expect("book");
+                    let id = def.martial_art.as_deref().expect("manual");
+                    choices.push(format!("#{}  {}  {id}", it.id, self.item(game, it.kind).1));
+                    if menu.index + 1 == choices.len() {
+                        details.push(if world.known_styles().any(|s| s.id == id) {
+                            tr("이미 습득", "Already known").into()
+                        } else {
+                            format!(
+                                "{} {} min",
+                                tr("학습 시간", "Study time"),
+                                def.study_minutes.unwrap_or(10)
+                            )
+                        });
+                    }
+                }
+                tr(
+                    ". 소지한 교재로 유파 학습 · 중단 시 재시도",
+                    ". study a carried manual · retry if interrupted",
+                )
+            }
+        };
+        let count = choices.len();
+        lines.push(self.paint(
+            DIM,
+            line(&format!(
+                "{} {}/{}",
+                tr("선택", "Selection"),
+                if count == 0 { 0 } else { menu.index + 1 },
+                count
+            )),
+        ));
+        let page = usize::from(rows.saturating_sub(15)).max(1);
+        if choices.is_empty() {
+            lines.push(line(tr("선택할 대상이 없습니다.", "No eligible entries.")));
+        } else {
+            for (i, label) in choices
+                .iter()
+                .enumerate()
+                .skip(menu.index / page * page)
+                .take(page)
+            {
+                let (marker, color) = if menu.index == i {
+                    ('>', AMBER)
+                } else {
+                    (' ', WATER)
+                };
+                lines.push(self.paint(color, line(&format!("{marker} {}   {label}", i + 1))));
+            }
+        }
+        for pair in details.chunks(2).take(2) {
+            lines.push(line(&pair.join("   ")));
+        }
+        if menu.blocked {
+            lines.push(self.paint(
+                DANGER,
+                line(tr(
+                    "조건을 확인하세요. 시간은 흐르지 않았습니다.",
+                    "Action unavailable. No time spent.",
+                )),
+            ));
+        }
+        lines.push(self.paint(MINT, line(help)));
+        lines.push(line(tr(
+            "[ ] 페이지   J/K 또는 번호 선택   @/Esc 닫기",
+            "[ ] tabs   J/K or number select   @/Esc close",
+        )));
+        lines.push(line(tr(
+            "P 저장   R 재시작   Q 종료",
+            "P save   R restart   Q quit",
+        )));
+        lines
+    }
+}

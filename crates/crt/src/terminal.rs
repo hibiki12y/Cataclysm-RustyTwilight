@@ -88,6 +88,7 @@ pub fn play(
                             | Mode::Homestead
                             | Mode::Vehicle
                             | Mode::Community
+                            | Mode::Tactics
                     ) =>
             {
                 '.'
@@ -102,10 +103,38 @@ pub fn play(
                 '\u{8}'
             }
             _ if session.editing() => continue,
-            KeyCode::Up if matches!(session.mode, Mode::Community | Mode::Vehicle) => 'k',
-            KeyCode::Down if matches!(session.mode, Mode::Community | Mode::Vehicle) => 'j',
-            KeyCode::Left if matches!(session.mode, Mode::Community | Mode::Vehicle) => '[',
-            KeyCode::Right if matches!(session.mode, Mode::Community | Mode::Vehicle) => ']',
+            KeyCode::Up
+                if matches!(
+                    session.mode,
+                    Mode::Community | Mode::Tactics | Mode::Vehicle
+                ) =>
+            {
+                'k'
+            }
+            KeyCode::Down
+                if matches!(
+                    session.mode,
+                    Mode::Community | Mode::Tactics | Mode::Vehicle
+                ) =>
+            {
+                'j'
+            }
+            KeyCode::Left
+                if matches!(
+                    session.mode,
+                    Mode::Community | Mode::Tactics | Mode::Vehicle
+                ) =>
+            {
+                '['
+            }
+            KeyCode::Right
+                if matches!(
+                    session.mode,
+                    Mode::Community | Mode::Tactics | Mode::Vehicle
+                ) =>
+            {
+                ']'
+            }
             KeyCode::Up if session.mode == Mode::Mobility => '8',
             KeyCode::Left if session.mode == Mode::Mobility => '4',
             KeyCode::Down if session.mode == Mode::Mobility => '2',

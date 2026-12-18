@@ -50,10 +50,13 @@ impl Weapon {
         crit: bool,
         mut rolls: Option<&mut Random>,
         target: Option<&MonsterCombat>,
+        technique: Option<&crate::Technique>,
     ) -> Vec<DamageReport> {
         let mut result = Vec::with_capacity(2);
         let mut strike =
             |kind, amount: f32, multiplier: f32, armor_multiplier: f32, penetration: u32| {
+                let multiplier =
+                    multiplier * technique.map_or(1., |t| f32::from(t.damage_percent(kind)) / 100.);
                 let raw = (amount * multiplier) as u16;
                 let resistance = target.map_or(0, |stats| stats.resistance(kind));
                 let armor = resistance.saturating_sub(penetration) as f32 * armor_multiplier;
@@ -143,7 +146,7 @@ impl World<'_> {
             return 0;
         }
         self.melee_weapon(weapon)
-            .roll(survivor, false, None, None)
+            .roll(survivor, false, None, None, self.technique_for(weapon))
             .into_iter()
             .fold(0_u16, |sum, row| sum.saturating_add(row.raw))
     }
@@ -158,6 +161,14 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn combat_strike(&mut self, index: usize) -> Outcome {
+        self.strike_with_technique(index, self.active_technique())
+    }
+
+    pub(in crate::world) fn strike_with_technique(
+        &mut self,
+        index: usize,
+        technique: Option<&crate::Technique>,
+    ) -> Outcome {
         let survivor = self.survivor.expect("combat survivor");
         let weapon = self.melee_weapon(self.weapon());
         let torso = self.clothing_encumbrance(BodyPart::Torso);
@@ -194,7 +205,7 @@ impl World<'_> {
             if crit {
                 report.result = HitResult::Critical;
             }
-            report.damage = weapon.roll(survivor, crit, Some(&mut rolls), stats);
+            report.damage = weapon.roll(survivor, crit, Some(&mut rolls), stats, technique);
             if def.is_some_and(|d| d.flags.contains("PLASTIC")) {
                 let bash = &mut report.damage[0];
                 bash.dealt /= 2 + rolls.below(3) as u16;
@@ -205,6 +216,11 @@ impl World<'_> {
             self.last_target = Some(kind);
             Outcome::Missed
         };
+        if outcome == Outcome::Hit {
+            if let Some(t) = technique {
+                self.martial_knockback(index, t.knockback);
+            }
+        }
         // Failed death-drop placement rolls back the attack and its random draws.
         if outcome != Outcome::Blocked {
             let state = self.combat_state();
@@ -272,7 +288,12 @@ impl World<'_> {
         }
     }
 
-    pub(in crate::world) fn monster_strike(&mut self, index: usize, now: u64) {
+    pub(in crate::world) fn monster_strike(
+        &mut self,
+        index: usize,
+        now: u64,
+        special: Option<crate::SpecialAttack>,
+    ) -> bool {
         let actor = &self.zombies[index];
         let kind = actor.kind;
         let stats = actor.stats;
@@ -296,17 +317,43 @@ impl World<'_> {
         // BN rolls monster damage even when the attack misses.
         let bash = self.roll_melee_dice(stats);
         if report.result != HitResult::Hit {
+            let dodged = report.result == HitResult::Dodge;
             self.combat_state().record(report);
-            return;
+            if dodged {
+                self.counterattack(index, now, true);
+            }
+            return false;
         }
         let part = self.roll_hit_part();
-        let units = combined(def.map_or(&[], |d| d.combat.melee_damage.as_slice()), bash);
+        let units = match special {
+            Some(crate::SpecialAttack::Scratch) => vec![crate::DamageUnit {
+                kind: DamageType::Cut,
+                amount: 8,
+                penetration: 0,
+            }],
+            Some(crate::SpecialAttack::Bite) => vec![crate::DamageUnit {
+                kind: DamageType::Stab,
+                amount: bash.max(1),
+                penetration: 0,
+            }],
+            _ => combined(def.map_or(&[], |d| d.combat.melee_damage.as_slice()), bash),
+        };
+        let guard = self.martial_guard(now, &units);
+        let before = self.damage_taken;
         self.resolve_incoming(
             report,
             part,
             units,
             def.is_some_and(|d| d.flags.contains("BLEED")),
             100,
+            guard,
         );
+        if special == Some(crate::SpecialAttack::Bite) && self.damage_taken > before {
+            self.infect_bite(part);
+        }
+        if guard > 0 && self.last_hit_blocked() > 0 {
+            self.counterattack(index, now, false);
+        }
+        true
     }
 }

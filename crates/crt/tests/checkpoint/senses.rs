@@ -59,7 +59,7 @@ fn a_portable_lamp_crosses_the_boundary_but_the_shout_does_not() {
     let city = crt.replay(&[
         "--campaign",
         "--replay",
-        "aeddva g>>>>>>>d^&",
+        "aeddva g>>>>>>>>d^&",
         "--save",
         SAVE,
     ]);
@@ -74,7 +74,7 @@ fn a_portable_lamp_crosses_the_boundary_but_the_shout_does_not() {
     assert!(home["senses"]["lamp_seconds"].as_u64() < city["senses"]["lamp_seconds"].as_u64());
     assert_eq!(
         home,
-        crt.replay(&["--campaign", "--replay", "aeddva g>>>>>>>d^&a"])
+        crt.replay(&["--campaign", "--replay", "aeddva g>>>>>>>>d^&a"])
     );
     assert_eq!(home, crt.replay(&["--load", SAVE, "--replay", ""]));
 }

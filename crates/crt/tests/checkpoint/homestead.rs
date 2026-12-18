@@ -2,7 +2,7 @@
 use super::*;
 
 const CARPENTER: &[&str] = &["--campaign", "--skill", "fabrication:2"];
-const GARDEN: &str = "aeddvawssssssssssss|6t.|6s*2.";
+const GARDEN: &str = "aeddvawssssssssssssss|6t.|6s*2.";
 
 /// A search includes reserved keys. Resume while entering its last letters,
 /// then move the newly built chair and bash it to verify both changed cells.

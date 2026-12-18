@@ -1,0 +1,377 @@
+//! Known BN styles, a chosen offensive technique and one guard/counter per
+//! combat turn. Counterattacks share the ordinary melee and death pipelines.
+
+use super::{Item, Outcome, World, MOVES_PER_TURN};
+use crate::{BodyPart, DamageType, DamageUnit, Direction, MartialStyle, Technique};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Arts {
+    rules: u64,
+    unarmed: u8,
+    known: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    manuals: BTreeSet<String>,
+    style: Option<String>,
+    attack: Option<String>,
+    guarded: Option<u64>,
+    countered: Option<u64>,
+    pub(super) last_counter: Option<String>,
+}
+
+impl<'a> World<'a> {
+    pub fn enable_martial_arts(&mut self, unarmed: u8, styles: &[&str]) -> Result<()> {
+        ensure!(
+            self.combat_enabled()
+                && self.arts.is_none()
+                && self.elapsed_moves == 0
+                && self.hp > 0
+                && unarmed <= 10,
+            "expected a new combat survivor"
+        );
+        let data = self.map.catalog();
+        let mut known = BTreeSet::new();
+        for &id in styles {
+            ensure!(data.martial_style(id).is_some(), "unknown martial art {id}");
+            known.insert(id.to_owned());
+        }
+        let melee = self.survivor.expect("combat").melee;
+        known.extend(
+            data.martial_styles()
+                .filter(|s| s.autolearn_melee.is_some_and(|level| level <= melee))
+                .map(|s| s.id.clone()),
+        );
+        self.arts = Some(Arts {
+            rules: data.art_hash()?,
+            known,
+            manuals: BTreeSet::new(),
+            unarmed,
+            style: None,
+            attack: None,
+            guarded: None,
+            countered: None,
+            last_counter: None,
+        });
+        Ok(())
+    }
+
+    /// Read a carried manual for one chapter. An interrupted chapter
+    /// advances the clock but never grants the style or consumes the book.
+    pub fn study_martial_manual(&mut self, id: u64) -> Result<bool> {
+        let book = self
+            .instance(id)
+            .filter(|it| it.position.is_none())
+            .context("carry a martial arts manual")?;
+        let def = self
+            .map
+            .catalog()
+            .definition_for_item(book.kind)
+            .context("unknown book")?;
+        let style = def
+            .martial_art
+            .as_deref()
+            .and_then(|s| self.map.catalog().martial_style(s))
+            .context("not a martial arts manual")?;
+        let arts = self.arts.as_ref().context("martial arts disabled")?;
+        ensure!(
+            self.hp > 0 && !arts.known.contains(&style.id),
+            "style already known"
+        );
+        let moves = u32::from(def.study_minutes.unwrap_or(10)) * 60 * MOVES_PER_TURN;
+        let start = self.elapsed_moves;
+        self.reset_aim();
+        self.running = false;
+        self.advance_activity(moves)?;
+        let learned = self.hp > 0
+            && self.damage_taken == 0
+            && self.blocked_damage == 0
+            && self.elapsed_moves - start == u64::from(moves);
+        if learned {
+            let arts = self.arts.as_mut().expect("enabled");
+            arts.known.insert(style.id.clone());
+            arts.manuals.insert(def.id.clone());
+        }
+        Ok(learned)
+    }
+
+    pub fn known_styles(&self) -> impl Iterator<Item = &'a MartialStyle> + '_ {
+        let data = self.map.catalog();
+        self.arts
+            .iter()
+            .flat_map(|a| a.known.iter())
+            .filter_map(|name| data.martial_style(name))
+    }
+    pub fn martial_style(&self) -> Option<&'a MartialStyle> {
+        self.map
+            .catalog()
+            .martial_style(self.arts.as_ref()?.style.as_deref()?)
+    }
+
+    pub fn set_martial_style(&mut self, id: Option<&str>) -> Result<()> {
+        let arts = self.arts.as_mut().context("martial arts disabled")?;
+        ensure!(
+            self.hp > 0 && id.map_or(true, |s| arts.known.contains(s)),
+            "unlearned style"
+        );
+        arts.style = id.map(str::to_owned);
+        arts.attack = None;
+        arts.last_counter = None;
+        self.reset_aim();
+        Ok(())
+    }
+
+    fn style_weapon(&self, style: &MartialStyle, w: Item) -> bool {
+        style.allow_melee
+            || style.weapons.contains(self.item_id(w))
+            || self
+                .item_definition(w)
+                .is_some_and(|i| !style.weapon_category.is_disjoint(&i.weapon_categories))
+    }
+
+    fn eligible(&self, style: &MartialStyle, t: &Technique, weapon: Option<Item>) -> bool {
+        let Some(a) = &self.arts else { return false };
+        if !t.supported
+            || a.unarmed < t.unarmed
+            || !self.survivor.is_some_and(|s| s.melee >= t.melee)
+        {
+            return false;
+        }
+        let unarmed = t.unarmed_allowed && !style.strictly_melee;
+        let Some(w) = weapon else {
+            return unarmed;
+        };
+        let fist_weapon = self
+            .item_definition(w)
+            .is_some_and(|i| i.flags.contains("UNARMED_WEAPON"));
+        !t.force_unarmed
+            && ((fist_weapon && unarmed && t.unarmed_weapons_allowed)
+                || (t.melee_allowed && self.style_weapon(style, w)))
+    }
+
+    pub fn available_techniques(&self) -> impl Iterator<Item = &'a Technique> + '_ {
+        let data = self.map.catalog();
+        self.martial_style().into_iter().flat_map(move |s| {
+            s.techniques.iter().filter_map(move |id| {
+                data.technique(id)
+                    .filter(|t| self.eligible(s, t, self.weapon()))
+            })
+        })
+    }
+
+    /// Select an ordinary attack. Counters and grip breaks are automatic.
+    pub fn set_technique(&mut self, id: Option<&str>) -> Result<()> {
+        ensure!(
+            self.hp > 0
+                && id.map_or(true, |id| self
+                    .available_techniques()
+                    .any(|t| t.id == id && t.attack())),
+            "unavailable attack"
+        );
+        self.arts.as_mut().context("martial arts disabled")?.attack = id.map(str::to_owned);
+        Ok(())
+    }
+
+    pub fn active_technique(&self) -> Option<&'a Technique> {
+        self.technique_for(self.weapon())
+    }
+    pub(super) fn technique_for(&self, weapon: Option<Item>) -> Option<&'a Technique> {
+        let id = self.arts.as_ref()?.attack.as_deref()?;
+        let t = self.map.catalog().technique(id)?;
+        self.eligible(self.martial_style()?, t, weapon).then_some(t)
+    }
+    pub fn last_counter(&self) -> Option<&'a Technique> {
+        self.map
+            .catalog()
+            .technique(self.arts.as_ref()?.last_counter.as_deref()?)
+    }
+
+    pub(super) fn martial_guard(&mut self, now: u64, units: &[DamageUnit]) -> u16 {
+        let Some(style) = self.martial_style() else {
+            return 0;
+        };
+        let Some(arts) = &self.arts else {
+            return 0;
+        };
+        let turn = now / u64::from(MOVES_PER_TURN);
+        if arts.guarded == Some(turn)
+            || !units.iter().any(|u| {
+                matches!(
+                    u.kind,
+                    DamageType::Bash | DamageType::Cut | DamageType::Stab
+                ) && u.amount > 0
+            })
+        {
+            return 0;
+        }
+        if let Some(weapon) = self.weapon() {
+            if !self.style_weapon(style, weapon)
+                && !self
+                    .item_definition(weapon)
+                    .is_some_and(|d| d.flags.contains("UNARMED_WEAPON"))
+            {
+                return 0;
+            }
+        } else if style.strictly_melee {
+            return 0;
+        }
+        let wounds = self.injuries().expect("combat");
+        let ready = |n: Option<u8>, parts: [BodyPart; 2]| {
+            n.is_some_and(|level| arts.unarmed >= level)
+                && parts
+                    .into_iter()
+                    .any(|p| wounds.part(p).hp > 0 && !wounds.part(p).fractured)
+        };
+        if !ready(style.arm_block, [BodyPart::ArmL, BodyPart::ArmR])
+            && !ready(style.leg_block, [BodyPart::LegL, BodyPart::LegR])
+        {
+            return 0;
+        }
+        let power =
+            u16::from(arts.unarmed) + u16::from(self.survivor.expect("combat").strength) / 2;
+        self.arts.as_mut().expect("enabled").guarded = Some(turn);
+        power.max(1)
+    }
+
+    pub(super) fn counterattack(&mut self, index: usize, now: u64, dodged: bool) {
+        let turn = now / u64::from(MOVES_PER_TURN);
+        if self.hp == 0
+            || self
+                .arts
+                .as_ref()
+                .map_or(true, |a| a.countered == Some(turn))
+            || self
+                .survivor
+                .is_some_and(|s| s.stamina < self.stamina_cost())
+        {
+            return;
+        }
+        let Some(t) = self.available_techniques().find(|t| {
+            if dodged {
+                t.dodge_counter
+            } else {
+                t.block_counter
+            }
+        }) else {
+            return;
+        };
+        let load = self.load();
+        let outcome = self.strike_with_technique(index, Some(t));
+        if outcome == Outcome::Blocked {
+            return;
+        }
+        let arts = self.arts.as_mut().expect("enabled");
+        arts.countered = Some(turn);
+        arts.last_counter = Some(t.id.clone());
+        self.advance_stamina(outcome, 0, 0, load);
+        if matches!(outcome, Outcome::Killed | Outcome::Hit) {
+            self.contact_retaliation();
+            self.wear_after_strike();
+        }
+    }
+
+    pub(super) fn martial_knockback(&mut self, index: usize, n: u8) {
+        if n == 0 {
+            return;
+        }
+        let from = self.zombies[index].position;
+        let Some(dir) = Direction::ALL
+            .into_iter()
+            .find(|&d| self.player.neighbor(d) == Some(from))
+        else {
+            return;
+        };
+        if self.zombies[index]
+            .definition
+            .is_some_and(|d| d.flags.contains("IMMOBILE"))
+        {
+            return;
+        }
+        for _ in 0..n {
+            let Some(next) = self.zombies[index].position.neighbor(dir) else {
+                break;
+            };
+            let Some(tile) = self.map.at(next) else { break };
+            if tile.move_cost().is_none()
+                || self.npc_at(next).is_some()
+                || self.vehicle_at(next).is_some()
+                || self.zombies.iter().any(|z| z.position == next)
+                || self.zombies[index]
+                    .definition
+                    .is_some_and(|d| !d.allows_water_depth(tile))
+            {
+                break;
+            }
+            self.zombies[index].position = next;
+            self.zombies[index].timers.release_grip();
+        }
+    }
+
+    pub(super) fn restore_arts(&mut self, saved: Option<&Arts>) -> Result<()> {
+        let Some(saved) = saved else {
+            ensure!(self.arts.is_none(), "missing martial art state");
+            return Ok(());
+        };
+        let initial = self.arts.as_ref().context("martial arts disabled")?;
+        let data = self.map.catalog();
+        let mut known = initial.known.clone();
+        let mut spent = 0_u64;
+        for book in &saved.manuals {
+            let def = data.item_definition(book).context("unknown manual")?;
+            let style = def
+                .martial_art
+                .as_deref()
+                .and_then(|s| data.martial_style(s))
+                .context("invalid manual")?;
+            ensure!(known.insert(style.id.clone()), "duplicate martial style");
+            spent += u64::from(def.study_minutes.unwrap_or(10)) * 60 * u64::from(MOVES_PER_TURN);
+        }
+        ensure!(
+            spent <= self.elapsed_moves,
+            "insufficient martial study time"
+        );
+        ensure!(
+            saved.known == known
+                && saved.unarmed == initial.unarmed
+                && saved.rules == initial.rules,
+            "changed martial arts"
+        );
+        let turn = self.elapsed_moves / u64::from(MOVES_PER_TURN);
+        ensure!(
+            saved
+                .guarded
+                .into_iter()
+                .chain(saved.countered)
+                .all(|t| t <= turn),
+            "future martial art turn"
+        );
+        let style = saved.style.as_deref().and_then(|s| data.martial_style(s));
+        ensure!(
+            saved
+                .style
+                .as_ref()
+                .map_or(true, |s| saved.known.contains(s)),
+            "unknown style"
+        );
+        for (id, counter) in [(&saved.attack, false), (&saved.last_counter, true)] {
+            let Some(id) = id else { continue };
+            let t = data.technique(id).context("unknown technique")?;
+            ensure!(
+                style.is_some_and(|s| s.techniques.contains(id))
+                    && t.supported
+                    && t.unarmed <= saved.unarmed
+                    && self.survivor.is_some_and(|s| s.melee >= t.melee)
+                    && if counter {
+                        (t.dodge_counter || t.block_counter) && saved.countered.is_some()
+                    } else {
+                        t.attack()
+                    },
+                "invalid selected technique"
+            );
+        }
+        self.arts = Some(saved.clone());
+        Ok(())
+    }
+}

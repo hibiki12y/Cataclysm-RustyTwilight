@@ -7,12 +7,15 @@ mod environment;
 mod food;
 mod injury;
 mod items;
+mod lifecycle;
+mod martial;
 mod monsters;
 pub(crate) mod optional;
 mod protection;
 mod ranged;
 mod settlement;
 mod stamina;
+mod tactics;
 mod weapon;
 
 use std::borrow::Cow;
@@ -32,11 +35,14 @@ pub(crate) use food::duration;
 pub use food::{FoodStats, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
+pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
+pub use martial::{MartialStyle, Technique};
 pub use monsters::MonsterDefinition;
 pub use protection::{ArmorLayer, ArmorProfile};
 pub use ranged::{AmmoStats, ExplosionStats, GunStats, MagazineStats, ShotStats};
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
+pub use tactics::{AttackTiming, SpecialAttack, Tactics};
 pub(crate) use weapon::volume_ml;
 pub use weapon::{DurabilityStats, WeaponStats};
 
@@ -180,6 +186,8 @@ pub struct Catalog {
     needs: NeedsRates,
     pub(crate) climate: environment::Climate,
     builds: BTreeMap<String, Construction>,
+    harvests: BTreeMap<String, Vec<HarvestEntry>>,
+    arts: martial::MartialArts,
     pub(crate) gates: BTreeMap<String, settlement::Gate>,
     pub(crate) groups: MonsterGroups,
     pub(crate) item_groups: ItemGroups,
@@ -563,6 +571,8 @@ struct Sources {
     needs: food::Options,
     climate: environment::Climate,
     builds: BTreeMap<String, serde_json::Value>,
+    harvests: BTreeMap<String, Vec<HarvestEntry>>,
+    arts: martial::MartialArts,
     gates: BTreeMap<String, settlement::Gate>,
     groups: MonsterGroups,
     item_groups: ItemGroups,
@@ -600,6 +610,13 @@ impl Sources {
             }
             "base_weather" | "weather_type" | "field_type" => {
                 return self.climate.add(header.kind.as_ref(), text)
+            }
+            "martial_art" | "technique" => return self.arts.add(header.kind.as_ref(), text),
+            "harvest" => {
+                let row = serde_json::from_str(text)?;
+                self.harvests
+                    .insert(optional::id(&row)?.to_owned(), lifecycle::harvest(&row)?);
+                return Ok(());
             }
             "gate" => {
                 if let Ok(gate) = serde_json::from_str::<settlement::Gate>(text) {
@@ -731,6 +748,8 @@ impl Sources {
             climate: self.climate,
             builds,
             gates: self.gates,
+            harvests: self.harvests,
+            arts: self.arts,
             palettes: self.palettes,
             region: Region::default(),
         };

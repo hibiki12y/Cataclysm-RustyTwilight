@@ -75,6 +75,12 @@ pub struct WorldSnapshot {
     environment: Option<super::environment::Environment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mobility: Option<super::mobility::Mobility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tactics: Option<super::tactics::TacticsState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lifecycle: Option<super::lifecycle::Lifecycle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    arts: Option<super::martial::Arts>,
     hp: u16,
     injuries: Option<Injuries>,
     running: bool,
@@ -150,6 +156,9 @@ impl<'a> World<'a> {
             settlement: self.settlement.clone(),
             environment: self.environment.clone(),
             mobility: self.mobility.clone(),
+            tactics: self.tactics.clone(),
+            lifecycle: self.lifecycle.clone(),
+            arts: self.arts.clone(),
             hp: self.hp,
             injuries: self.injuries.clone(),
             running: self.running,
@@ -205,6 +214,9 @@ impl<'a> World<'a> {
         s.check_zones()?;
         let mut next = self.clone();
         next.restore_player(s)?;
+        next.restore_arts(s.arts.as_ref())?;
+        next.restore_tactics(s.tactics.as_ref())?;
+        let revivals = next.restore_lifecycle(s.lifecycle.as_ref(), s.visited_zones())?;
         next.restore_settlement(s.settlement.as_ref(), s.visited_zones())?;
         let mut ids = Ids::default();
         next.restore_inventory(&s.inventory, &mut ids)?;
@@ -247,7 +259,10 @@ impl<'a> World<'a> {
             }
         }
         ensure!(
-            generated.checked_sub(alive) == Some(s.kills as usize),
+            generated
+                .checked_sub(alive)
+                .and_then(|n| (n as u64).checked_add(revivals))
+                == Some(u64::from(s.kills)),
             "invalid kill count"
         );
         next.kills = s.kills;

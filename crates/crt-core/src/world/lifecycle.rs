@@ -1,0 +1,274 @@
+//! Track each body by its original spawn slot. Reviving the same monster
+//! never rolls or duplicates its equipment. Each slot has at most one body.
+
+mod harvest;
+mod restore;
+
+use super::{Monster, World, MOVES_PER_TURN};
+use crate::{Map, MonsterDefinition, Point, ZombieKind};
+use anyhow::{ensure, Context, Result};
+pub use harvest::ButcheryReport;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+const HOUR: u64 = 3600 * MOVES_PER_TURN as u64;
+const DAY: u64 = 24 * HOUR;
+const REVIVAL: u64 = 6 * HOUR;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Corpse {
+    pub slot: usize,
+    pub monster: String,
+    pub position: Point,
+    pub died_at: u64,
+    pub revive_at: Option<u64>,
+    pub pulped: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fate {
+    evolved: bool,
+    revivals: u32,
+    dead: bool,
+    remains: Option<Corpse>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Population {
+    arrived: u64,
+    changed: BTreeMap<usize, Fate>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Lifecycle {
+    rules: u64,
+    #[serde(skip)]
+    seed: u64,
+    zones: BTreeMap<String, Population>,
+}
+
+fn distance(a: Point, b: Point) -> u16 {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
+}
+
+impl<'a> Monster<'a> {
+    fn transform(&mut self, def: &'a MonsterDefinition) {
+        self.kind = ZombieKind::Dynamic(&def.id);
+        self.definition = Some(def);
+        self.hp =
+            (u32::from(self.hp) * u32::from(def.hp)).div_ceil(u32::from(self.stats.hp)) as u16;
+        self.stats = def.stats();
+        self.timers = Default::default();
+        self.last_seen = None;
+        self.credit = 0;
+    }
+    fn revived(slot: usize, position: Point, def: &'a MonsterDefinition) -> Self {
+        Self {
+            spawn_index: slot,
+            position,
+            kind: ZombieKind::Dynamic(&def.id),
+            definition: Some(def),
+            hp: def.hp.div_ceil(2),
+            timers: Default::default(),
+            stats: def.stats(),
+            credit: 0,
+            last_seen: None,
+            bleeding: 0,
+            bleed_seconds: 0,
+            loot: Vec::new(),
+        }
+    }
+}
+
+impl Population {
+    fn new(arrived: u64) -> Self {
+        Self {
+            arrived,
+            changed: BTreeMap::new(),
+        }
+    }
+
+    fn grow<'a>(
+        &mut self,
+        map: &Map<'a>,
+        monsters: &mut [Monster<'a>],
+        now: u64,
+        seed: u64,
+        id: &str,
+    ) {
+        let age = now.saturating_sub(self.arrived) / DAY;
+        if age == 0 {
+            return;
+        }
+        for actor in monsters {
+            let slot = actor.spawn_index;
+            if self.changed.get(&slot).is_some_and(|f| f.evolved) {
+                continue;
+            }
+            let Some((days, def)) = map.catalog().growth(actor.kind.id(), seed, id, slot) else {
+                continue;
+            };
+            if days > age
+                || !map
+                    .at(actor.position)
+                    .is_some_and(|c| def.allows_water_depth(c))
+            {
+                continue;
+            }
+            actor.transform(def);
+            self.changed.entry(slot).or_default().evolved = true;
+        }
+    }
+
+    fn revive(&mut self, world: &mut World<'_>, now: u64) {
+        let player = world.player;
+        let map = &world.map;
+        for (&slot, fate) in &mut self.changed {
+            let Some(body) = &fate.remains else { continue };
+            let Some(when) = body.revive_at else { continue };
+            if when > now {
+                continue;
+            }
+            let pos = body.position;
+            if player == pos
+                || world.zombies.iter().any(|m| m.position == pos)
+                || world.npc_at(pos).is_some()
+                || world.vehicle_at(pos).is_some()
+            {
+                continue;
+            }
+            let Some(def) = map.catalog().monster_definition(&body.monster) else {
+                continue;
+            };
+            if !map
+                .at(pos)
+                .is_some_and(|c| c.move_cost().is_some() && def.allows_water_depth(c))
+            {
+                continue;
+            }
+            if def.flags.contains("REVIVE_SPECIAL") && distance(player, pos) > 3 {
+                continue;
+            }
+            let monsters = &mut world.zombies;
+            let at = monsters.partition_point(|m| m.spawn_index < slot);
+            monsters.insert(at, Monster::revived(slot, pos, def));
+            fate.remains = None;
+            fate.dead = false;
+            fate.revivals += 1;
+        }
+    }
+}
+
+impl World<'_> {
+    pub fn enable_lifecycle(&mut self, seed: u64) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.hp > 0
+                && self.zones.parked.is_empty()
+                && self.lifecycle.is_none(),
+            "monster lifecycle requires a new world"
+        );
+        self.lifecycle = Some(Lifecycle {
+            rules: self.map.catalog().life_hash(seed)?,
+            seed,
+            zones: BTreeMap::from([(self.active_zone().into(), Population::new(0))]),
+        });
+        Ok(())
+    }
+
+    pub fn lifecycle_enabled(&self) -> bool {
+        self.lifecycle.is_some()
+    }
+
+    pub fn corpses(&self) -> impl Iterator<Item = &Corpse> {
+        self.lifecycle
+            .as_ref()
+            .and_then(|s| s.zones.get(self.active_zone()))
+            .into_iter()
+            .flat_map(|p| p.changed.values())
+            .filter_map(|life| life.remains.as_ref())
+    }
+
+    pub(super) fn next_monster_slot(&self) -> usize {
+        let live = self
+            .zombies
+            .last()
+            .map_or(0, |m| m.spawn_index + 1)
+            .max(self.after_retired_slot());
+        self.lifecycle
+            .as_ref()
+            .and_then(|s| s.zones.get(self.active_zone()))
+            .and_then(|z| z.changed.last_key_value())
+            .map_or(live, |(&slot, _)| live.max(slot + 1))
+    }
+
+    pub(super) fn leave_corpse(&mut self, index: usize) {
+        let Some(s) = &mut self.lifecycle else {
+            return;
+        };
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        let actor = &self.zombies[index];
+        let slot = actor.spawn_index;
+        let name = actor.kind.id();
+        let now = self.elapsed_moves;
+        let life = s
+            .zones
+            .get_mut(id)
+            .expect("zone")
+            .changed
+            .entry(slot)
+            .or_default();
+        life.dead = true;
+        let def = self.map.catalog().monster_definition(name);
+        if def.is_some_and(|d| d.flags.contains("NO_CORPSE")) {
+            return;
+        }
+        let revive_at = def
+            .filter(|d| d.flags.contains("REVIVES"))
+            .and_then(|_| now.checked_add(REVIVAL));
+        life.remains = Some(Corpse {
+            slot,
+            monster: name.into(),
+            position: actor.position,
+            died_at: now,
+            revive_at,
+            pulped: false,
+        });
+    }
+
+    pub(super) fn until_revival(&self, moves: u32) -> u32 {
+        if self.lifecycle.is_none() {
+            return moves;
+        }
+        let now = self.elapsed_moves;
+        let limit = self
+            .corpses()
+            .filter_map(|c| c.revive_at)
+            .filter(|&t| t > now)
+            .min();
+        limit.map_or(moves, |t| (t - now).min(u64::from(moves)) as u32)
+    }
+
+    pub(super) fn advance_lifecycle(&mut self, start: u64, reenter: bool) {
+        let Some(mut s) = self.lifecycle.take() else {
+            return;
+        };
+        let now = self.elapsed_moves;
+        let population = s
+            .zones
+            .entry(self.active_zone().into())
+            .or_insert_with(|| Population::new(now));
+        population.revive(self, now);
+        if reenter
+            || start.saturating_sub(population.arrived) / DAY
+                != now.saturating_sub(population.arrived) / DAY
+        {
+            let id = self.zones.active.as_deref().unwrap_or("valley");
+            population.grow(&self.map, &mut self.zombies, now, s.seed, id);
+        }
+        self.lifecycle = Some(s);
+    }
+}

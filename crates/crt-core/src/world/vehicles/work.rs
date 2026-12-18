@@ -57,6 +57,7 @@ impl World<'_> {
         skills: &BTreeMap<String, u8>,
     ) -> Result<VehicleReport> {
         use VehicleWork::*;
+        ensure!(!self.grabbed(), "break the grab first");
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
         ensure!(
             self.hp > 0

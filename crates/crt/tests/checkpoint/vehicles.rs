@@ -1,7 +1,7 @@
 //! Exercise actual campaign vehicles, parts, passengers and cargo across processes.
 use super::*;
 
-const BIKE: &str = "aeddvawssssssssssss1aaa";
+const BIKE: &str = "aeddvawssssssssssssss1aaa";
 
 /// Match the displayed bicycle with the data available to a mechanic.
 /// The model and reusable horn both retain the original BN mount order.

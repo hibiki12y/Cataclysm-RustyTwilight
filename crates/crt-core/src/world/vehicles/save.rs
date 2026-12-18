@@ -79,6 +79,7 @@ impl World<'_> {
                     active
                         && driver
                         && !self.running
+                        && !self.grabbed()
                         && (!v.engine_on || v.seat(data) == Some(player)),
                     "invalid vehicle driver"
                 );

@@ -107,7 +107,7 @@ fn cold_ground_refuses_a_seed_without_spending_it() {
         "--season-days",
         "14",
         "--replay",
-        "aeddvawssssssssssss|6t.|6s*2",
+        "aeddvawssssssssssssss|6t.|6s*2",
         "--save",
         SAVE,
     ]);

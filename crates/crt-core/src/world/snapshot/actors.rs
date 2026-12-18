@@ -44,6 +44,8 @@ impl Kind {
 #[serde(deny_unknown_fields)]
 struct Actor {
     slot: usize,
+    #[serde(default, skip_serializing_if = "super::super::tactics::Timers::empty")]
+    timers: super::super::tactics::Timers,
     kind: Kind,
     rules: u64,
     position: Point,
@@ -77,6 +79,7 @@ impl Actor {
     fn save(actor: &Monster<'_>, data: &Catalog, combat: bool) -> Result<Self> {
         Ok(Self {
             slot: actor.spawn_index,
+            timers: actor.timers.clone(),
             kind: Kind::save(actor.kind),
             rules: fingerprint(actor, data, combat)?,
             position: actor.position,
@@ -88,7 +91,13 @@ impl Actor {
         })
     }
 
-    fn restore<'a>(&self, initial: &World<'a>, now: u64, combat: bool) -> Result<Monster<'a>> {
+    fn restore<'a>(
+        &self,
+        initial: &World<'a>,
+        now: u64,
+        combat: bool,
+        tactics: bool,
+    ) -> Result<Monster<'a>> {
         let data = initial.map.catalog();
         let source = initial
             .zombies
@@ -99,6 +108,8 @@ impl Actor {
                 && fingerprint(source, data, combat)? == self.rules,
             "monster rules changed"
         );
+        self.timers
+            .validate(data.monster_definition(source.kind.id()), now, tactics)?;
         let cell = initial
             .map
             .at(self.position)
@@ -133,6 +144,7 @@ impl Actor {
             );
         }
         Ok(Monster {
+            timers: self.timers.clone(),
             position: self.position,
             hp: self.hp,
             bleeding: self.bleeding,
@@ -225,6 +237,12 @@ impl Area {
             self.monsters.len() <= initial.zombies.len(),
             "too many monsters"
         );
+        world.restore_population(
+            &self.id,
+            &mut initial,
+            self.paused_at,
+            self.monsters.iter().map(|a| a.slot),
+        )?;
         let mut previous = None;
         let mut occupied = HashSet::from([self.player]);
         let mut monsters = Vec::new();
@@ -233,7 +251,12 @@ impl Area {
                 previous.map_or(true, |slot| slot < actor.slot) && occupied.insert(actor.position),
                 "duplicate or unsorted monster"
             );
-            monsters.push(actor.restore(&initial, self.paused_at, world.combat_enabled())?);
+            monsters.push(actor.restore(
+                &initial,
+                self.paused_at,
+                world.combat_enabled(),
+                world.monster_tactics_enabled(),
+            )?);
             previous = Some(actor.slot);
         }
         let ground = world.restore_ground(&self.ground, &initial.map, ids)?;

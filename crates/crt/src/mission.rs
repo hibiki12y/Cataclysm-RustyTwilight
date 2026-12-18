@@ -363,6 +363,12 @@ impl Start<'_> {
             if self.campaign_rules >= CampaignRules::Mobility {
                 game.world.enable_mobility(game.world.skill("swimming"))?;
             }
+            if self.campaign_rules >= CampaignRules::Tactics {
+                game.world.enable_monster_tactics()?;
+                game.world.enable_lifecycle(seed)?;
+                game.world
+                    .enable_martial_arts(game.world.skill("unarmed"), &[])?;
+            }
             if self.campaign_rules >= CampaignRules::Senses {
                 game.world.enable_senses(self.clock.resolve()?)?;
             }

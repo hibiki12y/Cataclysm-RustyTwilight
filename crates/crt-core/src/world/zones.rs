@@ -104,6 +104,7 @@ impl<'a> World<'a> {
         driver: Option<u32>,
     ) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
+        ensure!(!self.grabbed(), "break the grab first");
         ensure!(!id.trim().is_empty(), "empty zone id");
         ensure!(id != self.active_zone(), "already in zone {id}");
         ensure!(
@@ -183,6 +184,7 @@ impl<'a> World<'a> {
             .unwrap_or_else(|| "valley".to_owned());
         self.enter_environment(&old, id, next.paused_at);
         self.enter_settlement(next.paused_at);
+        self.advance_lifecycle(next.paused_at, true);
         self.enter_water();
         self.refresh_vehicle_sight();
         self.change_senses_zone(&old, id);

@@ -1,0 +1,188 @@
+//! Resolve style lists and the technique effects supported by typed melee.
+
+use super::{Catalog, DamageType};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MartialStyle {
+    pub id: String,
+    pub techniques: Vec<String>,
+    pub arm_block: Option<u8>,
+    pub leg_block: Option<u8>,
+    pub allow_melee: bool,
+    pub weapons: BTreeSet<String>,
+    pub strictly_melee: bool,
+    pub weapon_category: BTreeSet<String>,
+    #[serde(skip_deserializing)]
+    pub autolearn_melee: Option<u8>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Technique {
+    pub id: String,
+    pub melee: u8,
+    pub unarmed: u8,
+    pub melee_allowed: bool,
+    pub unarmed_allowed: bool,
+    pub unarmed_weapons_allowed: bool,
+    pub force_unarmed: bool,
+    pub dodge_counter: bool,
+    pub block_counter: bool,
+    pub grab_break: bool,
+    pub knockback: u8,
+    pub supported: bool,
+    pub cost_percent: u16,
+    damage_percent: [u16; 3],
+}
+
+impl Technique {
+    pub fn damage_percent(&self, kind: DamageType) -> u16 {
+        match kind {
+            DamageType::Bash => self.damage_percent[0],
+            DamageType::Cut => self.damage_percent[1],
+            DamageType::Stab => self.damage_percent[2],
+            _ => 100,
+        }
+    }
+
+    pub fn attack(&self) -> bool {
+        self.supported
+            && !self.dodge_counter
+            && !self.block_counter
+            && !self.grab_break
+            && self.cost_percent > 0
+    }
+
+    fn read(row: &Value) -> Result<Self> {
+        let flag = |k: &str| row[k].as_bool().unwrap_or(false);
+        let mut t = Self {
+            id: super::optional::id(row)?.into(),
+            melee: 0,
+            unarmed: 0,
+            melee_allowed: flag("melee_allowed"),
+            unarmed_allowed: flag("unarmed_allowed"),
+            unarmed_weapons_allowed: row["unarmed_weapons_allowed"].as_bool().unwrap_or(true),
+            dodge_counter: flag("dodge_counter"),
+            block_counter: flag("block_counter"),
+            grab_break: flag("grab_break"),
+            force_unarmed: flag("force_unarmed"),
+            knockback: u8::try_from(row["knockback_dist"].as_u64().unwrap_or(0))?,
+            cost_percent: 100,
+            damage_percent: [100; 3],
+            supported: ![
+                "req_buffs",
+                "weapon_categories_allowed",
+                "weapon_damage_requirements",
+                "aoe",
+                "flat_bonuses",
+            ]
+            .iter()
+            .any(|k| row.get(k).is_some())
+                && ![
+                    "dummy",
+                    "wall_adjacent",
+                    "crit_tec",
+                    "downed_target",
+                    "stunned_target",
+                    "miss_recovery",
+                    "disarms",
+                    "take_weapon",
+                    "side_switch",
+                ]
+                .iter()
+                .any(|k| flag(k)),
+        };
+        for req in row["skill_requirements"].as_array().into_iter().flatten() {
+            let n = u8::try_from(
+                req["level"]
+                    .as_u64()
+                    .context("invalid technique skill level")?,
+            )?;
+            match req["name"].as_str() {
+                Some("melee") => t.melee = n,
+                Some("unarmed") => t.unarmed = n,
+                _ => t.supported = false,
+            }
+        }
+        for bonus in row["mult_bonuses"].as_array().into_iter().flatten() {
+            let Some(n) = bonus["scale"].as_f64() else {
+                t.supported = false;
+                continue;
+            };
+            ensure!(n.is_finite(), "invalid technique scale");
+            let percent = (n * 100.).round().clamp(0., 1000.) as u16;
+            match (bonus["stat"].as_str(), bonus["type"].as_str()) {
+                (Some("movecost"), _) => t.cost_percent = percent,
+                (Some("damage"), Some("bash")) => t.damage_percent[0] = percent,
+                (Some("damage"), Some("cut")) => t.damage_percent[1] = percent,
+                (Some("damage"), Some("stab")) => t.damage_percent[2] = percent,
+                _ => t.supported = false,
+            }
+        }
+        t.supported &= t.grab_break
+            || t.block_counter
+            || t.dodge_counter
+            || t.knockback > 0
+            || t.cost_percent != 100
+            || t.damage_percent != [100; 3];
+        Ok(t)
+    }
+}
+
+#[derive(Debug, Default, Serialize)]
+pub(super) struct MartialArts {
+    styles: BTreeMap<String, MartialStyle>,
+    techniques: BTreeMap<String, Technique>,
+}
+impl MartialArts {
+    pub(super) fn add(&mut self, kind: &str, text: &str) -> Result<()> {
+        let row: Value = serde_json::from_str(text)?;
+        if kind == "technique" {
+            let t = Technique::read(&row)?;
+            self.techniques.insert(t.id.clone(), t);
+        } else {
+            let mut style: MartialStyle = serde_json::from_value(row.clone())?;
+            ensure!(!style.id.is_empty(), "missing martial art id");
+            if let Some([requirement]) = row["autolearn"].as_array().map(Vec::as_slice) {
+                if requirement[0] == "melee" {
+                    style.autolearn_melee = requirement[1]
+                        .as_str()
+                        .and_then(|s| s.parse().ok())
+                        .or_else(|| requirement[1].as_u64().and_then(|n| u8::try_from(n).ok()));
+                }
+            }
+            self.styles.insert(style.id.clone(), style);
+        }
+        Ok(())
+    }
+}
+impl Catalog {
+    pub fn martial_style(&self, id: &str) -> Option<&MartialStyle> {
+        self.arts.styles.get(id)
+    }
+    pub fn martial_styles(&self) -> impl ExactSizeIterator<Item = &MartialStyle> {
+        self.arts.styles.values()
+    }
+    pub fn technique(&self, id: &str) -> Option<&Technique> {
+        self.arts.techniques.get(id)
+    }
+    pub fn techniques(&self) -> impl ExactSizeIterator<Item = &Technique> {
+        self.arts.techniques.values()
+    }
+    pub(crate) fn art_hash(&self) -> Result<u64> {
+        let mut h = crate::fingerprint::Fingerprint::new();
+        h.record(&self.arts)?;
+        for d in self
+            .item_ids()
+            .filter_map(|id| self.item_definition(id))
+            .filter(|i| !i.weapon_categories.is_empty() || i.martial_art.is_some())
+        {
+            h.record(&(&d.id, &d.weapon_categories, &d.martial_art, d.study_minutes))?;
+        }
+        Ok(h.finish())
+    }
+}

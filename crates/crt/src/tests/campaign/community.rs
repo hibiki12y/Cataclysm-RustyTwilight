@@ -67,7 +67,7 @@ fn shore_errand_survives_load() {
     );
     let mut game = resume(&game);
     // Repeated steps include ordinary bump attacks on the return trip.
-    game.replay("222333333333333333333332333322222222144478888")
+    game.replay("2233333333333333333333333333333332233322222222144478888")
         .unwrap();
     assert_eq!(game.mission.world.player(), home);
     game.replay("\"c.").unwrap();

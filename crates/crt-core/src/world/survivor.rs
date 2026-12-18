@@ -191,8 +191,9 @@ impl World<'_> {
 
     /// Preview a weapon or bare hands with the currently worn armor.
     pub fn attack_cost_for(&self, weapon: Option<Item>) -> u32 {
+        let rate = self.technique_for(weapon).map_or(100, |t| t.cost_percent);
         let weapon = weapon.and_then(|i| self.swing_stats(i));
-        match self.survivor {
+        let cost = match self.survivor {
             Some(s) => {
                 let torso = self.clothing_encumbrance(BodyPart::Torso);
                 let hands = self.hand_encumbrance(Side::Left) + self.hand_encumbrance(Side::Right);
@@ -204,7 +205,11 @@ impl World<'_> {
                 )
             }
             None => weapon.map_or(MOVES_PER_TURN, |w| w.attack_cost),
+        };
+        if rate == 100 {
+            return cost;
         }
+        (u64::from(cost) * u64::from(rate) / 100).clamp(1, u64::from(u32::MAX)) as u32
     }
 
     /// Stamina charged per successful attack, before any turn recovery.

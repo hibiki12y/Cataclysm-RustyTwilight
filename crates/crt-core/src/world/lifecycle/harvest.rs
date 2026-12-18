@@ -1,0 +1,122 @@
+//! Charged flesh and bones go through the usual physical product path.
+
+use super::{distance, ensure, Context, Corpse, Result, World, MOVES_PER_TURN};
+use crate::crafting::RecipeCatalog;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ButcheryReport {
+    pub moves: u32,
+    pub completed: bool,
+    pub produced: Vec<u64>,
+}
+
+impl World<'_> {
+    fn reachable_body(&self, slot: usize) -> Result<&Corpse> {
+        self.corpses()
+            .find(|c| {
+                c.slot == slot
+                    && distance(c.position, self.player) <= 1
+                    && self.can_access_items(c.position)
+            })
+            .context("unreachable corpse")
+    }
+
+    fn body_mut(&mut self, slot: usize) -> Result<&mut Option<Corpse>> {
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        Ok(&mut self
+            .lifecycle
+            .as_mut()
+            .and_then(|s| s.zones.get_mut(id))
+            .and_then(|z| z.changed.get_mut(&slot))
+            .context("unknown body")?
+            .remains)
+    }
+
+    pub fn pulp_corpse(&mut self, slot: usize) -> Result<()> {
+        ensure!(
+            self.hp > 0 && !self.reachable_body(slot)?.pulped,
+            "cannot pulp this corpse"
+        );
+        let body = self.body_mut(slot)?.as_mut().expect("body");
+        body.pulped = true;
+        body.revive_at = None;
+        self.reset_aim();
+        self.advance_time(self.elapsed_cost(self.attack_cost()))
+    }
+
+    /// Process a reachable body with a carried BUTCHER tool. The final yield
+    /// uses monster mass, harvest ratios, physical item weights and skill.
+    pub fn butcher(
+        &mut self,
+        slot: usize,
+        survival: u8,
+        recipes: &RecipeCatalog,
+    ) -> Result<ButcheryReport> {
+        ensure!(self.hp > 0 && survival <= 10, "invalid butcher");
+        let body = self.reachable_body(slot)?.clone();
+        let data = self.map.catalog();
+        let def = data
+            .monster_definition(&body.monster)
+            .context("unknown species")?;
+        let harvest = def
+            .life
+            .harvest
+            .as_deref()
+            .and_then(|id| data.harvest(id))
+            .context("no harvest table")?;
+        let quality = self
+            .instances()
+            .filter(|item| item.position.is_none())
+            .filter_map(|item| recipes.quality(self.item_id(item.kind), "BUTCHER"))
+            .max()
+            .context("a butcher tool is needed")?;
+        let efficiency = (50 + 5 * i32::from(survival) + i32::from(quality)).clamp(10, 100) as u128;
+        let mut outputs = Vec::new();
+        for entry in harvest {
+            let Some(item) = data.item_definition(&entry.drop) else {
+                continue;
+            };
+            if item.liquid || item.weight_mg <= 0 {
+                continue;
+            }
+            let units = if item.count_by_charges {
+                item.default_charges.max(1)
+            } else {
+                1
+            };
+            let count = u128::from(def.life.weight_mg)
+                * u128::from(entry.ratio_millionths)
+                * efficiency
+                * u128::from(units)
+                / (100_000_000 * item.weight_mg as u128);
+            if count != 0 {
+                outputs.push((
+                    &entry.drop,
+                    u32::try_from(count).context("excessive harvest")?,
+                ));
+            }
+        }
+        ensure!(!outputs.is_empty(), "no recoverable material");
+        let time = (60 + def.life.weight_mg / 250_000).min(3600) as u32 * MOVES_PER_TURN;
+        let mut trial = self.clone();
+        trial.reset_aim();
+        trial.running = false;
+        trial.advance_activity(time)?;
+        let moves = (trial.elapsed_moves - self.elapsed_moves) as u32;
+        let completed =
+            moves == time && trial.hp > 0 && trial.reachable_body(slot).is_ok_and(|c| *c == body);
+        let mut produced = Vec::new();
+        if completed {
+            for (item, n) in outputs {
+                trial.make_product(item, n, body.position, None, &mut produced)?;
+            }
+            *trial.body_mut(slot)? = None;
+        }
+        *self = trial;
+        Ok(ButcheryReport {
+            moves,
+            completed,
+            produced,
+        })
+    }
+}

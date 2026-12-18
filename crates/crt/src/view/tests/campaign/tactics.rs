@@ -1,0 +1,310 @@
+//! Exercise the ordinary session input, timing and replay against the BN
+//! catalog. Only spatial layout and starting equipment are fixed here.
+
+use super::*;
+use crate::controls::{TacticsMenu, TacticsPage};
+
+fn dojo(items: &[&str], enemy: bool) -> Mission<'static> {
+    let mut game = campaign(None).mission;
+    let (data, _) = populated_catalog();
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows":vec![".".repeat(24);24],"fill_ter":"t_floor"
+    }))
+    .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 10, y: 10 }).unwrap();
+    world
+        .set_survivor(Survivor {
+            strength: 20,
+            dexterity: if enemy { 2 } else { 20 },
+            melee: 10,
+            ..Survivor::new(data)
+        })
+        .unwrap();
+    world.enable_injuries().unwrap();
+    world.seed_combat(42);
+    world.enable_combat().unwrap();
+    world.enable_monster_tactics().unwrap();
+    world.enable_lifecycle(42).unwrap();
+    world.enable_martial_arts(7, &["style_karate"]).unwrap();
+    for &name in items {
+        world
+            .give_starting_item(data.item_kind(name).unwrap())
+            .unwrap();
+    }
+    if enemy {
+        world
+            .spawn_monster(Point { x: 11, y: 10 }, "mon_zombie")
+            .unwrap();
+    }
+    game.world = world;
+    game
+}
+
+fn state(world: &World) -> serde_json::Value {
+    serde_json::to_value(world.snapshot().unwrap()).unwrap()
+}
+
+/// Scrolling, changing tabs and invalid selections must leave time and
+/// replay history untouched and show a useful bilingual prompt.
+#[test]
+fn threats_and_empty_manuals_are_free() {
+    let mut session = Session::new(dojo(&[], true));
+    session.key('@').unwrap();
+    screens(&session, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("전술 / 위협", "TACTICS / Threats")),
+            "{screen}"
+        );
+        assert!(screen.contains(lang.text("붙잡기", "Grab")), "{screen}");
+        assert!(screen.contains(lang.text("할퀴기", "Scratch")), "{screen}");
+    });
+    for _ in 0..5 {
+        assert!(session.tactics.valid(&session.mission, session.mode));
+        screens(&session, |_, _| {});
+        session.key(']').unwrap();
+    }
+    session.key('[').unwrap();
+    assert_eq!(session.tactics.page, TacticsPage::Manuals);
+    assert!(session.key('.').is_err());
+    screens(&session, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("조건을 확인", "Action unavailable")),
+            "{screen}"
+        )
+    });
+    session.key('@').unwrap();
+    assert_eq!(session.mode, Mode::Move);
+    assert_eq!(session.mission.world.elapsed_moves(), 0);
+    assert_eq!(session.commands(), "");
+    let bad = serde_json::from_str::<TacticsMenu>(r#"{"page":"corpses","index":9}"#).unwrap();
+    assert!(!bad.valid(&session.mission, Mode::Tactics));
+}
+
+/// Read a real manual, resume its learned style from a physical snapshot,
+/// and replay a selected attack with the original weapon restrictions.
+#[test]
+fn a_carried_manual_teaches_a_replayable_attack() {
+    let initial = dojo(&["manual_boxing", "bat"], false);
+    let mut s = Session::new(initial.clone());
+    s.replay("@m").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(screen.contains("style_boxing"), "{screen}");
+        assert!(
+            screen.contains(lang.text("학습 시간 10", "Study time 10")),
+            "{screen}"
+        );
+    });
+    s.key('.').unwrap();
+    assert_eq!(s.mission.world.elapsed_moves(), 60_000);
+    assert_eq!(TacticsMenu::manuals(&s.mission.world).len(), 1);
+    assert!(s
+        .mission
+        .world
+        .known_styles()
+        .any(|v| v.id == "style_boxing"));
+    let mut restored = initial.world.clone();
+    restored
+        .restore_snapshot(&s.mission.world.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(state(&restored), state(&s.mission.world));
+    let n = s
+        .mission
+        .world
+        .known_styles()
+        .position(|v| v.id == "style_boxing")
+        .unwrap()
+        + 2;
+    s.replay(&format!("@s{n}.")).unwrap();
+    let n = s
+        .mission
+        .world
+        .available_techniques()
+        .position(|v| v.id == "tec_boxing_rapid")
+        .unwrap()
+        + 2;
+    s.replay(&format!("@t{n}.")).unwrap();
+    assert_eq!(
+        s.mission.world.active_technique().unwrap().id,
+        "tec_boxing_rapid"
+    );
+    assert_eq!(s.mission.world.elapsed_moves(), 60_000);
+    let mut copy = Session::new(initial);
+    copy.replay(s.commands()).unwrap();
+    assert_eq!(state(&copy.mission.world), state(&s.mission.world));
+    s.key('e').unwrap();
+    assert!(s.mission.world.active_technique().is_none());
+}
+
+/// A live zombie can grab the player. Attempts cost time, and only a real
+/// carried butcher tool may convert a reachable corpse into physical loot.
+#[test]
+fn escape_pulp_and_butcher_use_the_selected_body() {
+    for equipped in [false, true] {
+        let mut initial = dojo(if equipped { &["knife_butcher"] } else { &[] }, true);
+        if equipped {
+            let w = &mut initial.world;
+            let kind = w.map().catalog().item_kind("greatclub_wood").unwrap();
+            let weapon = w.give_starting_item(kind).unwrap();
+            w.wield_starting_item(weapon).unwrap();
+        }
+        let mut s = Session::new(initial.clone());
+        if !equipped {
+            for _ in 0..12 {
+                s.key('.').unwrap();
+                if s.mission.world.grabbed() {
+                    break;
+                }
+            }
+            assert!(s.mission.world.grabbed());
+            screens(&s, |lang, screen| {
+                assert!(
+                    screen.contains(lang.text("붙잡힘!", "Grabbed!")),
+                    "{screen}"
+                )
+            });
+            let before = s.mission.world.elapsed_moves();
+            s.replay("@g").unwrap();
+            assert!(s.mission.world.elapsed_moves() > before);
+        }
+        for _ in 0..20 {
+            s.key('d').unwrap();
+            if s.mission.world.monsters().is_empty() {
+                break;
+            }
+        }
+        assert_eq!(s.mission.world.corpses().count(), 1);
+        s.replay("@c").unwrap();
+        screens(&s, |lang, screen| {
+            assert!(
+                screen.contains(lang.text("시체", "Corpses")) && screen.contains("mon_zombie"),
+                "{screen}"
+            )
+        });
+        if equipped {
+            s.key('b').unwrap();
+            assert_eq!(
+                s.mission.world.corpses().count(),
+                0,
+                "{:?} HP {} injuries {:?}",
+                s.mission.campaign.as_ref().unwrap().tactics_report,
+                s.mission.world.hp(),
+                s.mission.world.injuries()
+            );
+            assert!(
+                s.mission
+                    .campaign
+                    .as_ref()
+                    .unwrap()
+                    .tactics_report
+                    .unwrap()
+                    .products
+                    > 0
+            );
+        } else {
+            let before = state(&s.mission.world);
+            assert!(s.key('b').is_err());
+            assert_eq!(before, state(&s.mission.world));
+            s.key('x').unwrap();
+            let body = s.mission.world.corpses().next().unwrap();
+            assert!(body.pulped && body.revive_at.is_none());
+        }
+        let mut replay = Session::new(initial);
+        replay.replay(s.commands()).unwrap();
+        assert_eq!(state(&s.mission.world), state(&replay.mission.world));
+    }
+}
+
+/// Report a real defensive counter without charging a second command, and
+/// retain exactly the same exchanges when replayed from the initial state.
+#[test]
+fn defensive_counter_is_automatic() {
+    let initial = dojo(&[], true);
+    let mut session = Session::new(initial.clone());
+    let n = session
+        .mission
+        .world
+        .known_styles()
+        .position(|s| s.id == "style_karate")
+        .unwrap()
+        + 2;
+    session.replay(&format!("@s{n}.")).unwrap();
+    for _ in 0..12 {
+        session.key('.').unwrap();
+        if session.mission.world.last_counter().is_some() {
+            break;
+        }
+    }
+    assert_eq!(
+        session.mission.world.last_counter().unwrap().id,
+        "tec_karate_counter"
+    );
+    screens(&session, |lang, screen| {
+        assert!(screen.contains(lang.text("반격", "Counter")), "{screen}")
+    });
+    let mut same = Session::new(initial);
+    same.replay(session.commands()).unwrap();
+    assert_eq!(state(&same.mission.world), state(&session.mission.world));
+}
+
+/// A bleeding survivor can begin work with the right tool, but an injury
+/// tick must leave the corpse and inventory intact if it interrupts the job.
+#[test]
+fn interrupted_harvest_preserves_body_and_yield() {
+    let mut s = Session::new(dojo(&["knife_butcher"], true));
+    for _ in 0..12 {
+        s.key('.').unwrap();
+        if s.mission.world.grabbed() {
+            break;
+        }
+    }
+    s.replay("@g").unwrap();
+    for _ in 0..20 {
+        s.key('d').unwrap();
+        if s.mission.world.monsters().is_empty() {
+            break;
+        }
+    }
+    let w = &s.mission.world;
+    let body = w.corpses().next().unwrap().clone();
+    let gear = w.items_at(body.position).to_vec();
+    s.replay("@cb").unwrap();
+    let report = s.mission.campaign.as_ref().unwrap().tactics_report.unwrap();
+    assert!(report.moves > 0 && !report.complete && report.products == 0);
+    assert_eq!(s.mission.world.corpses().next(), Some(&body));
+    assert_eq!(s.mission.world.items_at(body.position), gear);
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("작업 중단", "Interrupted")),
+            "{screen}"
+        )
+    });
+}
+
+/// A saved mobility campaign must keep its original combat policy after
+/// writing it in the current format, including its pre-tactics east route.
+#[test]
+fn a_mobility_campaign_does_not_gain_tactics_on_upgrade() {
+    use crate::{checkpoint, mission::CampaignRules};
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::Mobility,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut session = Session::new(start.build(data, Some(maps)).unwrap());
+    session.replay("aeddvag>>>>>>>d").unwrap();
+    assert_eq!(session.mission.world.active_zone(), "frontier/1/0");
+    let bytes = checkpoint::encode(data, &session).unwrap();
+    let mut restored = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert!(!restored.mission.world.monster_tactics_enabled());
+    assert!(!restored.mission.world.lifecycle_enabled());
+    assert!(restored.key('@').is_err());
+    restored.key('a').unwrap();
+    session.key('a').unwrap();
+    assert_eq!(
+        state(&restored.mission.world),
+        state(&session.mission.world)
+    );
+}

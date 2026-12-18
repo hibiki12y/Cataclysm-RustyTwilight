@@ -29,6 +29,10 @@ struct Reference {
     npc_templates: BTreeMap<String, Value>,
     vehicle_parts: BTreeMap<String, Value>,
     vehicle_mounts: BTreeMap<String, Vec<Value>>,
+    tactics: BTreeMap<String, Value>,
+    harvest: BTreeMap<String, Value>,
+    styles: BTreeMap<String, Value>,
+    techniques: BTreeMap<String, Value>,
     terrain: BTreeMap<String, Value>,
     furniture: BTreeMap<String, Value>,
     zombies: BTreeMap<String, BTreeMap<String, u16>>,
@@ -2416,6 +2420,109 @@ fn compare_vehicle_rules(r: &Reference) -> Result<()> {
     Ok(())
 }
 
+/// Compare inherited skills and individual cooldowns. BN hard-codes costs
+/// for grab and shriek, so only the melee actor exports a move cost.
+fn compare_tactics(data: &Catalog, r: &Reference) -> Result<()> {
+    use crt_core::SpecialAttack;
+    let mut attacks = 0;
+    let mut growth = 0;
+    let mut harvests = std::collections::BTreeSet::new();
+    for d in data.monster_definitions() {
+        let mut timing = json!({});
+        for (kind, action) in &d.tactics.attacks {
+            let key = match kind {
+                SpecialAttack::Grab => "grab",
+                SpecialAttack::Shriek => "shriek",
+                SpecialAttack::Bite => "bite",
+                SpecialAttack::Scratch => "scratch",
+            };
+            timing[key] = match kind {
+                SpecialAttack::Grab | SpecialAttack::Shriek => json!({"cooldown":action.cooldown}),
+                SpecialAttack::Bite | SpecialAttack::Scratch => json!(action),
+            };
+            attacks += 1;
+        }
+        // BN's mtype constructor supplies "human" even for a robot that
+        // breaks apart. CRT requires an explicit table to butcher a corpse.
+        let harvest = d.life.harvest.as_deref().unwrap_or("human");
+        let fields = json!({"bash":d.bashing_strength(),"grab":d.grab_strength(),"attacks":timing,
+            "life":{"weight_mg":d.life.weight_mg,"harvest":harvest,"upgrade":d.life.upgrade}});
+        compare_record("tactics", &d.id, fields, r.tactics.get(&d.id))?;
+        growth += usize::from(d.life.upgrade.is_some());
+        if let Some(id) = &d.life.harvest {
+            harvests.insert(id);
+        }
+    }
+    let mut entries = 0;
+    for id in &harvests {
+        let rows = data
+            .harvest(id)
+            .with_context(|| format!("missing harvest table {id}"))?;
+        compare_record("harvest", id, json!(rows), r.harvest.get(*id))?;
+        entries += rows.len();
+    }
+    ensure!(
+        data.monster_definitions().len() == r.tactics.len()
+            && attacks > 0
+            && growth > 0
+            && entries > 0,
+        "incomplete monster tactics or harvest tables"
+    );
+    println!("Matched BN on {attacks} special attacks, {growth} growth rules and {entries} harvest entries across {} tables.",harvests.len());
+    Ok(())
+}
+
+/// BN stores style techniques as a set. Compare static requirements for
+/// all techniques and runtime multipliers for CRT's supported effects.
+fn compare_martial(data: &Catalog, r: &Reference) -> Result<()> {
+    for style in data.martial_styles() {
+        let techniques = style
+            .techniques
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        let fields = json!({"techniques":techniques,"arm_block":style.arm_block.unwrap_or(99),
+            "leg_block":style.leg_block.unwrap_or(99),"allow_melee":style.allow_melee,
+            "weapons":style.weapons,"strictly_melee":style.strictly_melee,
+            "weapon_category":style.weapon_category,"autolearn_melee":style.autolearn_melee});
+        compare_record("martial art", &style.id, fields, r.styles.get(&style.id))?;
+    }
+    let mut supported = 0;
+    for t in data.techniques() {
+        let mut fields = json!(t);
+        let mut bn = r
+            .techniques
+            .get(&t.id)
+            .with_context(|| format!("missing BN technique {}", t.id))?
+            .clone();
+        let object = fields.as_object_mut().context("invalid technique")?;
+        object.remove("id");
+        object.remove("supported");
+        if t.supported {
+            supported += 1;
+        } else {
+            // In particular, a bonus scaled by the attacker's attributes
+            // is not a fixed damage percentage in the Rust catalog.
+            for key in ["cost_percent", "damage_percent"] {
+                object.remove(key);
+                bn.as_object_mut()
+                    .context("invalid BN technique")?
+                    .remove(key);
+            }
+        }
+        compare_record("technique", &t.id, fields, Some(&bn))?;
+    }
+    ensure!(
+        data.martial_styles().len() > 0 && supported > 0,
+        "missing martial arts"
+    );
+    println!(
+        "Matched BN on {} martial arts and {} techniques ({supported} sets of multipliers).",
+        data.martial_styles().len(),
+        data.techniques().len()
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let path = env::args_os()
         .nth(1)
@@ -2431,6 +2538,8 @@ fn main() -> Result<()> {
     compare_access(&data, &maps, &reference)?;
     compare_community(&reference)?;
     compare_vehicle_rules(&reference)?;
+    compare_tactics(&data, &reference)?;
+    compare_martial(&data, &reference)?;
     compare_stats(&data, &reference)?;
     compare_food(&data, &reference.food)?;
     compare_training(&data, &reference.training)?;

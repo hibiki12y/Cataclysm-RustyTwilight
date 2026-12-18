@@ -45,8 +45,9 @@ fn dark_basement_keeps_the_bat_and_the_open_door() {
 #[test]
 fn tower_height_and_return_are_persistent() {
     let crt = Sandbox::new("");
-    let path = "aeddva!yssssnnnddduwwwwwwwwwuwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwuuuuwuuuuwwwwwu]]]]]]";
+    let path = "aeddva!yssssnnnddduwwwwwwwwwuwwwwwwdddddwwwwwwwwwwwwwwwwwwwwwwwwuuuuuuuuuuuuuuuuwuuuuwwwwwu]]]]]]";
     let top = crt.replay(&["--campaign", "--replay", path, "--save", SAVE]);
+    assert_eq!(top["kills"], 2);
     assert_eq!(top["region"]["z"], 6);
     assert_eq!(top["region"]["map"], "radio_tower_top");
     assert_eq!(top["stairs"], json!({"down":true,"up":false}));
@@ -244,6 +245,8 @@ fn the_science_card_is_spent_only_by_a_successful_swipe() {
         ready["monsters"].as_array().unwrap().len()
     );
     assert_eq!(open["kills"], ready["kills"]);
+    assert_eq!(open["tactics"]["corpses"], ready["tactics"]["corpses"]);
+    assert_eq!(open, crt.replay(&["--load", SAVE, "--replay", ""]));
     let outside = crt.replay(&["--load", SAVE, "--replay", "www", "--save", SAVE]);
     assert_eq!(outside["player"], json!([35, 47]));
     assert_eq!(

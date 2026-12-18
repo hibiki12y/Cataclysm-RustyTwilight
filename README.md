@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.31.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.32.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -34,7 +34,7 @@ An attack or hit stops the walk. Once at the gate, take a step outward to enter 
 
 ```sh
 cargo run --quiet --locked -- --campaign --overmap
-cargo run --quiet --locked -- --campaign --replay 'aeddva g>>>>>>>d' --save city-v020.json
+cargo run --quiet --locked -- --campaign --replay 'aeddva g>>>>>>>>d' --save city-v020.json
 cargo run --quiet --locked -- --load city-v020.json --replay '>d' --save road-v020.json
 cargo run --quiet --locked -- --load road-v020.json --replay 'agg>a'
 ```
@@ -149,7 +149,7 @@ cargo run --quiet --locked -- --construction-info constr_chair
 cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..|>|>|1m4.|4'
 cargo run --quiet --locked -- --campaign --replay '|7v.~2~2|7' --save grid-v026.json
 cargo run --quiet --locked -- --load grid-v026.json --replay 'v.~2|7'
-cargo run --quiet --locked -- --campaign --season-days 14 --start-day 18 --replay 'aeddvawssssssssssss|6t.|6s*2.|6'
+cargo run --quiet --locked -- --campaign --season-days 14 --start-day 18 --replay 'aeddvawssssssssssssss|6t.|6s*2.|6'
 ```
 
 On seed 42, the construction example picks up a bat and jacket, builds a chair to the southwest and moves it west.
@@ -212,7 +212,7 @@ cargo run --quiet --locked -- --campaign --replay 'ws"s1."b4' --save trade-v029.
 cargo run --quiet --locked -- --load trade-v029.json --replay '.'
 cargo run --quiet --locked -- --campaign --replay '"f.y[]"g.'
 cargo run --quiet --locked -- --campaign --replay 'ws"f."t."d1."v.'
-cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.222223666988888888777887788222333333333333333333332333322222222144478888"c.'
+cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.2222236669888888887778877882233333333333333333333333333333332233322222222144478888"c.'
 ```
 
 Use **F** to ask a survivor to follow you. A nearby follower can travel between floors and regions. Press **G** to stand guard or **T** to settle.
@@ -253,8 +253,8 @@ Turn off the lights and engine and get out before working. Use **M** to repair o
 cargo run --quiet --locked -- --vehicle-info bicycle_electric
 cargo run --quiet --locked -- --vehicle-part-info horn_bicycle
 cargo run --quiet --locked -- --vehicle-group-info FUNERAL
-cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssss1aaa$x3.$i1/horn_bicycle..'
-cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssss1aaa$o1.$l$b$ew' --save bike-v031.json
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssssss1aaa$x3.$i1/horn_bicycle..'
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssssss1aaa$o1.$l$b$ew' --save bike-v031.json
 cargo run --quiet --locked -- --load bike-v031.json --replay '5$e$b$t1.'
 cargo run --quiet --locked -- --campaign --seed 4 --strength 20 --dexterity 20 --melee 10 --replay-file crates/crt/data/road-trip.keys --save road-v031.json
 cargo run --quiet --locked -- --load road-v031.json --replay '5s5$e$b$t1.'
@@ -262,6 +262,27 @@ cargo run --quiet --locked -- --load road-v031.json --replay '5s5$e$b$t1.'
 
 The first three commands inspect a model, a part and a spawn group. The next three reinstall a bicycle horn, save a moving bike with bandages on board, then brake and recover the bandages.
 The last two take a companion west by car and reverse back home. Keep single quotes around the keys to protect `$` from shell expansion.
+
+## Escape a grab and learn a martial art
+
+Press **@** during a campaign to open tactics. **V** lists visible enemies and the time until their next special attacks.
+When grabbed, attack toward the holder or try **@G** to break free. An attempt takes time even if it fails.
+Inside the item list, **@** still throws an item.
+
+A **%** on the map marks a corpse. Stand beside it, choose **@C** and press **X** to pulp it and prevent revival.
+With a butchering tool in your inventory, press **B** to harvest meat, bones, hides or organs.
+Read a carried manual with **@M**, select a style with **@S** and a technique with **@T**. Choose a row by number and confirm with Enter or **.**.
+
+```sh
+cargo run --quiet --locked -- --campaign --replay 'aeddvag>>@v1' --save grab-v032.json
+cargo run --quiet --locked -- --load grab-v032.json --replay 'g'
+cargo run --quiet --locked -- --campaign --replay 'aeddvag>>>>>>>@c' --save corpse-v032.json
+cargo run --quiet --locked -- --load corpse-v032.json --replay 'x'
+cargo run --quiet --locked -- --campaign --melee 5 --shelter-item manual_boxing --replay 'w@m.@s2.@t2.'
+```
+
+The first example saves while inspecting the attacker, then resumes to break the grab. The second selects a body and prevents its revival.
+The final command reads a chapter of a boxing manual and selects the cross. Eligible counters trigger automatically.
 
 ## Take a side trip
 
@@ -754,7 +775,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.31.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.32.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

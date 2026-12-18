@@ -98,6 +98,14 @@ impl World<'_> {
         Ok(site.retired.len())
     }
 
+    pub(in crate::world) fn after_retired_slot(&self) -> usize {
+        self.settlement
+            .as_ref()
+            .and_then(|s| s.zones.get(self.active_zone()))
+            .and_then(|site| site.retired.last())
+            .map_or(0, |slot| slot.saturating_add(1))
+    }
+
     pub(in crate::world) fn is_retired(&self, id: &str, slot: usize) -> bool {
         self.settlement
             .as_ref()

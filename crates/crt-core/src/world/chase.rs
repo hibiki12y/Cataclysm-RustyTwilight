@@ -46,10 +46,20 @@ impl World<'_> {
                     return;
                 }
             }
-            for index in 0..self.zombies.len() {
+            // A counterattack can kill the actor, shifting its successor left.
+            let mut index = 0;
+            while index < self.zombies.len() {
+                let slot = self.zombies[index].spawn_index;
                 let speed = self.zombies[index].stats.speed;
                 self.zombies[index].credit += u64::from(slice) * u64::from(speed);
                 self.act(index, now);
+                if self
+                    .zombies
+                    .get(index)
+                    .is_some_and(|m| m.spawn_index == slot)
+                {
+                    index += 1;
+                }
                 if self.hp == 0 {
                     return;
                 }
@@ -58,7 +68,12 @@ impl World<'_> {
     }
 
     fn act(&mut self, index: usize, now: u64) {
-        loop {
+        let slot = self.zombies[index].spawn_index;
+        while self
+            .zombies
+            .get(index)
+            .is_some_and(|m| m.spawn_index == slot)
+        {
             if let Some(id) = self.npc_melee_target(index) {
                 let stats = self.zombies[index].stats;
                 if !self.zombies[index].spend(u32::from(stats.attack_cost)) {
@@ -73,7 +88,11 @@ impl World<'_> {
                 && self
                     .monster_definition(self.zombies[index].kind)
                     .is_some_and(|def| def.combat.melee_damage.iter().any(|unit| unit.amount > 0));
-            let clue = self.perceived_target(&self.zombies[index], now);
+            let clue = self
+                .perceived_target(&self.zombies[index], now)
+                .or_else(|| self.pack_target(index, now));
+            let special =
+                self.ready_special(index, now, range(self.zombies[index].position, self.player));
             let zombie = &mut self.zombies[index];
             let pos = zombie.position;
             let distance = range(pos, self.player);
@@ -102,6 +121,18 @@ impl World<'_> {
                 return;
             };
 
+            if let Some((kind, cost)) =
+                special.filter(|_| attitude == MonsterAttitude::Attack && clue == Some(self.player))
+            {
+                if !zombie.spend(cost) {
+                    return;
+                }
+                self.use_special(index, kind, now);
+                if self.hp == 0 {
+                    return;
+                }
+                continue;
+            }
             if attitude == MonsterAttitude::Flee {
                 let Some((next, cost)) = self.flee_step(&self.zombies[index], target) else {
                     self.zombies[index].credit = 0;
@@ -125,7 +156,7 @@ impl World<'_> {
                 }
                 let stats = zombie.stats;
                 if self.combat_enabled() {
-                    self.monster_strike(index, now);
+                    self.monster_strike(index, now, None);
                 } else {
                     self.take_hit(stats);
                 }
@@ -138,6 +169,9 @@ impl World<'_> {
                     return;
                 }
                 let Some((next, cost)) = self.pursuit_step(&self.zombies[index], target) else {
+                    if self.monster_bash(index, target, now) {
+                        return;
+                    }
                     self.zombies[index].credit = 0;
                     return;
                 };
@@ -289,7 +323,7 @@ impl World<'_> {
 }
 
 impl Zombie<'_> {
-    fn spend(&mut self, moves: u32) -> bool {
+    pub(super) fn spend(&mut self, moves: u32) -> bool {
         let price = u64::from(moves) * SCALE;
         if self.credit < price {
             return false;

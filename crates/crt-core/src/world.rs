@@ -9,6 +9,8 @@ mod encounter;
 mod environment;
 mod injuries;
 mod items;
+mod lifecycle;
+mod martial;
 mod mobility;
 mod movement;
 mod needs;
@@ -18,6 +20,7 @@ mod settlement;
 mod snapshot;
 mod start_site;
 mod survivor;
+mod tactics;
 mod training;
 pub mod vehicles;
 mod wear;
@@ -34,6 +37,7 @@ pub use items::{
     BatteryState, FoodState, Freshness, Item, ItemInstance, LiquidStack, RangedWeaponState,
     WeaponCondition,
 };
+pub use lifecycle::{ButcheryReport, Corpse};
 pub use mobility::Posture;
 pub use needs::{NeedDeath, Needs};
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
@@ -247,6 +251,7 @@ impl<I> Outcome<I> {
 pub struct Monster<'a> {
     /// Original index on this map. Dead monsters leave gaps.
     spawn_index: usize,
+    timers: tactics::Timers,
     pub kind: ZombieKind<'a>,
     pub definition: Option<&'a crate::MonsterDefinition>,
     loot: Vec<(Item, u16)>,
@@ -278,6 +283,9 @@ pub struct World<'a> {
     settlement: Option<settlement::Settlement>,
     environment: Option<environment::Environment>,
     mobility: Option<mobility::Mobility>,
+    tactics: Option<tactics::TacticsState>,
+    lifecycle: Option<lifecycle::Lifecycle>,
+    arts: Option<martial::Arts>,
     running: bool,
     stopped_running: bool,
     pub distance: Distance,
@@ -330,6 +338,9 @@ impl<'a> World<'a> {
             settlement: None,
             environment: None,
             mobility: None,
+            tactics: None,
+            lifecycle: None,
+            arts: None,
             running: false,
             stopped_running: false,
             distance: Distance::default(),
@@ -485,7 +496,8 @@ impl<'a> World<'a> {
             "occupied zombie position {position:?}"
         );
         self.zombies.push(Monster {
-            spawn_index: self.zombies.last().map_or(0, |m| m.spawn_index + 1),
+            timers: Default::default(),
+            spawn_index: self.next_monster_slot(),
             kind,
             definition,
             loot,
@@ -531,6 +543,12 @@ impl<'a> World<'a> {
     /// A failed action replaces the previous feedback even when restoring
     /// an old checkpoint whose pickup rules have since changed.
     pub fn clear_action_feedback(&mut self) {
+        if let Some(a) = &mut self.arts {
+            a.last_counter = None;
+        }
+        if let Some(t) = &mut self.tactics {
+            t.last = None;
+        }
         if let Some(state) = &mut self.combat_rules {
             state.report = None;
         }
@@ -691,6 +709,9 @@ impl<'a> World<'a> {
                     let step = self.map.step_cost(self.player, target, self.distance);
                     match (action, step) {
                         (Action::Step(_), Some(moves)) => {
+                            if self.grabbed() {
+                                return Outcome::Blocked;
+                            }
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
                             cost = self.step_moves(target, moves, diagonal);
                             self.yield_square(target);
@@ -756,6 +777,7 @@ impl<'a> World<'a> {
         }
         self.use_oxygen(turns);
         self.advance_environment(start);
+        self.advance_lifecycle(start, false);
         self.advance_settlement(start);
         self.spend_lamp_power(elapsed);
         self.advance_needs(start);
@@ -827,6 +849,7 @@ impl<'a> World<'a> {
                 return false;
             }
         }
+        self.leave_corpse(index);
         let slain = self.zombies.remove(index);
         self.record_quest_kill(slain.kind);
         self.kills += 1;

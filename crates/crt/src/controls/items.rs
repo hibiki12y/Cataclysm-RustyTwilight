@@ -200,6 +200,7 @@ impl Session<'_> {
         self.community = Default::default();
         self.mobility = Default::default();
         self.vehicle = Default::default();
+        self.tactics = Default::default();
         self.character_page = 0;
         self.character_offset = 0;
         self.aim = None;

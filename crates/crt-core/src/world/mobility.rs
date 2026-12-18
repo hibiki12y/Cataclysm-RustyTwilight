@@ -246,6 +246,7 @@ impl World<'_> {
     }
 
     fn cross_obstacle(&mut self, direction: Direction, vault: bool) -> Result<()> {
+        ensure!(!self.grabbed(), "break the grab first");
         ensure!(
             self.hp > 0
                 && self.mobility_enabled()

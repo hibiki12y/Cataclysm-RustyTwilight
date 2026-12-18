@@ -45,8 +45,9 @@ pub enum CampaignRules {
     Levels,
     Community,
     Mobility,
-    #[default]
     Vehicles,
+    #[default]
+    Tactics,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -73,6 +74,7 @@ pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
 #[derive(Clone)]
 pub struct Campaign<'a> {
     pub(crate) rules: CampaignRules,
+    pub(crate) tactics_report: Option<crate::controls::TacticsReport>,
     pub(crate) hazard: Option<(crt_core::FieldKind, u8)>,
     pub(crate) vehicle_report: Option<crate::controls::VehicleFeedback>,
     pub(crate) community_report: Option<crate::controls::CommunityReport>,
@@ -116,6 +118,7 @@ impl<'a> Campaign<'a> {
             community_report: None,
             vehicle_report: None,
             homestead_report: None,
+            tactics_report: None,
             recipes: None,
             learned: BTreeSet::new(),
             work_report: None,

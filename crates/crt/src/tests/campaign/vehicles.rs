@@ -15,7 +15,7 @@ fn at_bike() -> Session<'static> {
         .build(data, Some(maps))
         .unwrap(),
     );
-    game.replay("aeddvawssssssssssss1aaa").unwrap();
+    game.replay("aeddvawssssssssssssss1aaa").unwrap();
     game
 }
 

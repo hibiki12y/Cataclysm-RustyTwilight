@@ -16,6 +16,7 @@ mod preview;
 mod ranged;
 mod rest;
 mod senses;
+mod tactics;
 #[cfg(test)]
 mod tests;
 mod treatment;
@@ -519,6 +520,9 @@ impl View {
         if let Some(feedback) = self.community_feedback(game, usize::from(cols).saturating_sub(2)) {
             return self.paint(WATER, format!("  {feedback}"));
         }
+        if let Some(feedback) = self.tactics_feedback(game, usize::from(cols).saturating_sub(2)) {
+            return self.paint(WATER, format!("  {feedback}"));
+        }
         if let Some(feedback) = self.homestead_feedback(game, usize::from(cols).saturating_sub(2)) {
             return self.paint(WATER, format!("  {feedback}"));
         }
@@ -745,12 +749,20 @@ impl View {
             | Mode::Character
             | Mode::Crafting
             | Mode::Mobility
+            | Mode::Tactics
             | Mode::Homestead
             | Mode::Community
             | Mode::Vehicle
             | Mode::Weather
             | Mode::Combat
             | Mode::Aim => {}
+        }
+        if session.mode == Mode::Move && !game.phase.finished() && game.world.grabbed() {
+            return tr(
+                "붙잡힘! @G 탈출 시도 · 적 방향으로 공격",
+                "Grabbed! @G break free or attack the holder",
+            )
+            .into();
         }
         if session.mode == Mode::Move
             && !game.phase.finished()
@@ -778,6 +790,13 @@ impl View {
                 return tr(
                     "조준점을 옮길 때는 시간이 흐르지 않습니다.",
                     "Moving the cursor takes no time.",
+                )
+                .into();
+            }
+            if game.world.monster_tactics_enabled() {
+                return tr(
+                    "@ 전술·무술  @C 시체  @M 교재  ; 장비",
+                    "@ tactics   @C corpses   @M manuals   ; gear",
                 )
                 .into();
             }
@@ -1157,6 +1176,8 @@ impl View {
             (_, None) => self.sidebar(game),
         };
         let mut lines = Vec::new();
+        let bodies: std::collections::HashSet<_> =
+            game.world.corpses().map(|c| c.position).collect();
         for y in top..top + height {
             let mut row = String::from(" ");
             for x in left..left + width {
@@ -1193,6 +1214,8 @@ impl View {
                     ));
                 } else if pos != player && in_sight && game.world.vehicle_at(pos).is_some() {
                     row.push_str(&self.paint(WATER, 'V'));
+                } else if pos != player && in_sight && bodies.contains(&pos) {
+                    row.push_str(&self.paint(PINK, '%'));
                 } else if let Some(exit) = exits
                     .iter()
                     .find(|exit| exit.position == pos && pos != player)
@@ -1284,6 +1307,7 @@ impl View {
                         | Mode::Character
                         | Mode::Crafting
                         | Mode::Mobility
+                        | Mode::Tactics
                         | Mode::Homestead
                         | Mode::Community
                         | Mode::Vehicle
@@ -1299,6 +1323,7 @@ impl View {
                         | Mode::Character
                         | Mode::Crafting
                         | Mode::Mobility
+                        | Mode::Tactics
                         | Mode::Homestead
                         | Mode::Community
                         | Mode::Vehicle
@@ -1350,6 +1375,8 @@ impl View {
             lines.extend(self.vehicle_panel(session, cols, rows));
         } else if session.mode == Mode::Community {
             lines.extend(self.community_panel(session, cols, rows));
+        } else if session.mode == Mode::Tactics {
+            lines.extend(self.tactics_panel(session, cols, rows));
         } else if session.mode == Mode::Mobility {
             lines.extend(self.mobility_panel(session, cols));
         } else if session.mode == Mode::Homestead {

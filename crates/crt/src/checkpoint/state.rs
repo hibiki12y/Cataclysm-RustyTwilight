@@ -21,6 +21,8 @@ pub(super) struct MissionState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vehicle_report: Option<crate::controls::VehicleFeedback>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    tactics_report: Option<crate::controls::TacticsReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     work_report: Option<crt_core::crafting::WorkReport>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
@@ -50,6 +52,7 @@ impl MissionState {
             homestead_report: game.homestead_report().cloned(),
             community_report: game.community_report().cloned(),
             vehicle_report: game.vehicle_report().copied(),
+            tactics_report: game.campaign.as_ref().and_then(|c| c.tactics_report),
             work_report: game.work_report().cloned(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
@@ -108,6 +111,7 @@ impl MissionState {
                 self.homestead_report.is_some(),
                 self.community_report.is_some(),
                 self.vehicle_report.is_some(),
+                self.tactics_report.is_some(),
                 self.last.is_some(),
             ]
             .into_iter()
@@ -172,6 +176,13 @@ impl MissionState {
                 .as_mut()
                 .context("no community campaign")?
                 .community_report = Some(report.clone());
+        }
+        if let Some(report) = self.tactics_report {
+            ensure!(report.valid(&game.world), "invalid tactics report");
+            game.campaign
+                .as_mut()
+                .context("no campaign")?
+                .tactics_report = Some(report);
         }
         if let Some(report) = self.homestead_report {
             use crate::controls::HomesteadInput;
@@ -287,6 +298,53 @@ mod tests {
             let mut file = save();
             change(file.game.state.as_mut().unwrap());
             assert!(restore(file).is_err());
+        }
+    }
+
+    /// Use the real campaign, then recompute the checksum after each edit.
+    /// Reject menu rows outside the live list, a report with impossible
+    /// products, a forged mode and a second simultaneous action report.
+    #[test]
+    fn tactics_checkpoint_checks_the_restored_menu_and_feedback() {
+        use crate::mission::Start;
+        use std::path::Path;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (data, maps) = Catalog::load_with_maps(&root).unwrap();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(crt_core::Survivor::new(&data)),
+            ..Default::default()
+        };
+        let mut session = Session::new(start.build(&data, Some(&maps)).unwrap());
+        session.replay("@s1.@m").unwrap();
+        let bytes = checkpoint::encode(&data, &session).unwrap();
+        assert!(checkpoint::decode_with_maps(&bytes, &data, &maps).is_ok());
+        for edit in [
+            (|c: &mut Checkpoint| c.tactics.as_mut().unwrap().index = usize::MAX)
+                as fn(&mut Checkpoint),
+            |c| c.tactics = None,
+            |c| c.mode = crate::controls::Mode::Move,
+            |c| {
+                c.state
+                    .as_mut()
+                    .unwrap()
+                    .tactics_report
+                    .as_mut()
+                    .unwrap()
+                    .products = 1
+            },
+            |c| c.state.as_mut().unwrap().last = Some((Outcome::Waited, 0)),
+        ] {
+            let mut file: FileContents = serde_json::from_slice(&bytes).unwrap();
+            edit(&mut file.game);
+            file.checksum = checksum(&serde_json::to_vec(&file.game).unwrap());
+            assert!(checkpoint::decode_with_maps(
+                &serde_json::to_vec(&file).unwrap(),
+                &data,
+                &maps
+            )
+            .is_err());
         }
     }
 

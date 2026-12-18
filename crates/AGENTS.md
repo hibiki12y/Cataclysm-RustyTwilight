@@ -177,3 +177,11 @@
   check the driver, passenger and cargo on both sides, with the same
   population order as an arrival on foot. Do not allow a vehicle to be
   displaced by a vault or furniture or to block a forager indefinitely.
+- Check monster lifecycle against other occupants. A corpse cannot rise
+  under an NPC or any vehicle mount. A lab turret dismissed by a reader
+  belongs to the settlement record alone. Restore it without a kill,
+  corpse or reusable spawn number, and reject conflicting histories.
+  Test martial knockback against a parked vehicle and a resident too.
+- Use World::sees for a line between two creatures, including a spell
+  impact or target shared with an ally. A working opaque vehicle panel
+  between them blocks the line even on transparent terrain.

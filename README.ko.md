@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.31.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
+**v0.32.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
 [대피소와 BN 구역을 오가고](#대피소에서-다른-구역으로-가기) [총과 활을 쏘거나 물건을 던질 수 있습니다](#사격과-투척).
 [다친 부위를 골라 치료할 수 있습니다](#부상-치료하기).
 [BN 구역을 탐험하고 몬스터와 싸워 전리품을 챙길 수 있습니다](#bn-구역-탐험하기).
@@ -32,7 +32,7 @@ Rust 1.75 이상과 Cargo를 설치한 뒤 저장소 최상위 폴더에서 실�
 
 ```sh
 cargo run --quiet --locked -- --campaign --overmap
-cargo run --quiet --locked -- --campaign --replay 'aeddva g>>>>>>>d' --save city-v020.json
+cargo run --quiet --locked -- --campaign --replay 'aeddva g>>>>>>>>d' --save city-v020.json
 cargo run --quiet --locked -- --load city-v020.json --replay '>d' --save road-v020.json
 cargo run --quiet --locked -- --load road-v020.json --replay 'agg>a'
 ```
@@ -143,7 +143,7 @@ cargo run --quiet --locked -- --construction-info constr_chair
 cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..|>|>|1m4.|4'
 cargo run --quiet --locked -- --campaign --replay '|7v.~2~2|7' --save grid-v026.json
 cargo run --quiet --locked -- --load grid-v026.json --replay 'v.~2|7'
-cargo run --quiet --locked -- --campaign --season-days 14 --start-day 18 --replay 'aeddvawssssssssssss|6t.|6s*2.|6'
+cargo run --quiet --locked -- --campaign --season-days 14 --start-day 18 --replay 'aeddvawssssssssssssss|6t.|6s*2.|6'
 ```
 
 시드 42에서 첫 번째 건설 예제는 방망이와 재킷을 챙긴 뒤 남서쪽에 의자를 만들고 서쪽으로 옮깁니다.
@@ -206,7 +206,7 @@ cargo run --quiet --locked -- --campaign --replay 'ws"s1."b4' --save trade-v029.
 cargo run --quiet --locked -- --load trade-v029.json --replay '.'
 cargo run --quiet --locked -- --campaign --replay '"f.y[]"g.'
 cargo run --quiet --locked -- --campaign --replay 'ws"f."t."d1."v.'
-cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.222223666988888888777887788222333333333333333333332333322222222144478888"c.'
+cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.2222236669888888887778877882233333333333333333333333333333332233322222222144478888"c.'
 ```
 
 **F**로 동행을 요청하세요. 가까운 동료는 층과 구역을 함께 이동합니다. **G**로 경계를 맡기거나 **T**로 정착시킵니다.
@@ -247,8 +247,8 @@ cargo run --quiet --locked -- --load farm-v030.json --replay '|6'
 cargo run --quiet --locked -- --vehicle-info bicycle_electric
 cargo run --quiet --locked -- --vehicle-part-info horn_bicycle
 cargo run --quiet --locked -- --vehicle-group-info FUNERAL
-cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssss1aaa$x3.$i1/horn_bicycle..'
-cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssss1aaa$o1.$l$b$ew' --save bike-v031.json
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssssss1aaa$x3.$i1/horn_bicycle..'
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssssss1aaa$o1.$l$b$ew' --save bike-v031.json
 cargo run --quiet --locked -- --load bike-v031.json --replay '5$e$b$t1.'
 cargo run --quiet --locked -- --campaign --seed 4 --strength 20 --dexterity 20 --melee 10 --replay-file crates/crt/data/road-trip.keys --save road-v031.json
 cargo run --quiet --locked -- --load road-v031.json --replay '5s5$e$b$t1.'
@@ -256,6 +256,27 @@ cargo run --quiet --locked -- --load road-v031.json --replay '5s5$e$b$t1.'
 
 첫 세 명령은 차량, 부품, 배치 그룹을 조회합니다. 다음 세 명령은 전기자전거의 경적을 분리해 다시 장착하고, 붕대를 실은 채 주행 중에 저장한 뒤 재개해서 붕대를 꺼냅니다.
 마지막 두 명령은 동료와 자동차로 서쪽 구역에 갔다가 후진으로 돌아옵니다. 셸에서 `$`가 바뀌지 않도록 작은따옴표를 사용하세요.
+
+## 붙잡기에서 벗어나고 무술 익히기
+
+캠페인에서 **@**를 누르면 전술 화면이 열립니다. **V**에서 보이는 적과 다음 특수 공격까지 남은 시간을 확인하세요.
+붙잡히면 적이 있는 방향으로 공격하거나 **@G**로 벗어나세요. 탈출을 시도하면 성공 여부와 관계없이 시간이 흐릅니다.
+물품 목록의 **@**는 투척입니다.
+
+지도에서 **%**는 시체입니다. 바로 옆에서 **@C**를 누른 뒤 **X**로 파괴하면 좀비의 부활을 막을 수 있습니다.
+도축 도구를 들고 **B**로 해체하면 종류에 따라 살코기와 뼈, 가죽, 내장을 얻습니다.
+**@M**으로 소지한 무술 교재를 읽고, **@S**로 유파와 **@T**로 기술을 선택하세요. 각 화면에서 번호를 입력하고 Enter나 **.**으로 확정합니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --replay 'aeddvag>>@v1' --save grab-v032.json
+cargo run --quiet --locked -- --load grab-v032.json --replay 'g'
+cargo run --quiet --locked -- --campaign --replay 'aeddvag>>>>>>>@c' --save corpse-v032.json
+cargo run --quiet --locked -- --load corpse-v032.json --replay 'x'
+cargo run --quiet --locked -- --campaign --melee 5 --shelter-item manual_boxing --replay 'w@m.@s2.@t2.'
+```
+
+첫 예제는 붙잡힌 채 적을 살펴보다가 저장한 뒤 다시 열어 탈출합니다. 두 번째는 시체를 골라 부활을 막습니다.
+마지막 예제는 복싱 교재를 한 장 읽고 크로스를 선택합니다. 반격은 조건을 충족하면 자동으로 발동합니다.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -733,7 +754,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.31.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.32.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

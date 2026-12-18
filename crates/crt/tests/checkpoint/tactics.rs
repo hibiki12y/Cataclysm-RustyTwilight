@@ -1,0 +1,112 @@
+//! Exercise the BN manual and monster attack menus in separate CLI processes.
+
+use super::*;
+
+/// A boxing lesson costs one chapter. Preserve the selected style and
+/// unfinished row number, then resume the free technique selection.
+#[test]
+fn manual_and_technique_resume_without_charging_twice() {
+    let crt = Sandbox::new("");
+    let start = [
+        "--campaign",
+        "--melee",
+        "5",
+        "--shelter-item",
+        "manual_boxing",
+    ];
+    let game = |keys: &str| crt.replay(&[&start[..], &["--replay", keys]].concat());
+    let menu = crt.replay(&[&start[..], &["--replay", "w@m.@s2.@t2", "--save", SAVE]].concat());
+    assert_eq!(menu["elapsed_moves"], 60_100);
+    assert_eq!(menu["tactics"]["style"], "style_boxing");
+    assert_eq!(menu["tactics"]["techniques"], json!(["tec_boxing_cross"]));
+    assert_eq!(
+        menu["tactics_menu"],
+        json!({"page":"techniques","index":1,"typing":true})
+    );
+    assert_eq!(menu, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let chosen = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(chosen["elapsed_moves"], menu["elapsed_moves"]);
+    assert_eq!(chosen["tactics"]["technique"], "tec_boxing_cross");
+    assert_eq!(chosen["tactics"]["report"]["moves"], 0);
+    assert_eq!(chosen, game("w@m.@s2.@t2."));
+    assert_eq!(chosen, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let crouched = crt.replay(&["--load", SAVE, "--replay", "_c", "--save", SAVE]);
+    assert!(crouched["tactics"]["report"].is_null());
+    assert_eq!(crouched, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// A live grab interrupts the guided walk on seed 42. The original
+/// monster's attack clock and escape roll must survive a mid-menu save.
+#[test]
+fn a_grab_keeps_the_same_deadline_and_escape_roll() {
+    let crt = Sandbox::new("");
+    let held = crt.replay(&[
+        "--campaign",
+        "--seed",
+        "42",
+        "--replay",
+        "aeddvag>>@v1",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(held["tactics"]["grabbed"], true);
+    assert_eq!(held["tactics"]["last_attack"], "grab");
+    assert!(held["monsters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["special_cooldowns"]["grab"]
+            .as_u64()
+            .is_some_and(|n| n > 0)));
+    assert_eq!(held, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let free = crt.replay(&["--load", SAVE, "--replay", "g", "--save", SAVE]);
+    assert_eq!(free["tactics"]["grabbed"], false);
+    assert_eq!(free["tactics"]["report"]["action"], "escape");
+    assert_eq!(free["tactics"]["report"]["moves"], 104);
+    assert_eq!(free, crt.replay(&["--campaign", "--replay", "aeddvag>>@g"]));
+    assert_eq!(free, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Resume in the corpse menu, cancel a zombie's resurrection, and reject
+/// a second pulp without replacing the saved result.
+#[test]
+fn pulping_preserves_the_body_but_removes_its_revival_deadline() {
+    let crt = Sandbox::new("");
+    let menu = crt.replay(&["--campaign", "--replay", "aeddvag>>>>>>>@c", "--save", SAVE]);
+    let body = &menu["tactics"]["corpses"][0];
+    assert_eq!(body["monster"], "mon_zombie_rot");
+    assert_eq!(
+        body["revive_at"].as_u64().unwrap(),
+        body["died_at"].as_u64().unwrap() + 2_160_000
+    );
+    let pulped = crt.replay(&["--load", SAVE, "--replay", "x", "--save", SAVE]);
+    let after = &pulped["tactics"]["corpses"][0];
+    assert_eq!(after["slot"], body["slot"]);
+    assert_eq!(after["pulped"], true);
+    assert!(after["revive_at"].is_null());
+    crt.reject(&["--load", SAVE, "--replay", "@cx", "--save", SAVE]);
+    assert_eq!(pulped, crt.replay(&["--load", SAVE, "--replay", ""]));
+    crt.reject(&["--survival", "--replay", "@"]);
+}
+
+/// A pre-tactics campaign has a bicycle but no grabs. The original seven
+/// travel commands still reach the same city after an upgrade and reload.
+#[test]
+fn an_older_eastbound_trip_keeps_its_combat_timing() {
+    let crt = Sandbox::new("");
+    fs::write(
+        crt.dir.join(SAVE),
+        include_bytes!("fixtures/valley-031.json"),
+    )
+    .unwrap();
+    let start = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(start["vehicles"][0]["prototype"], "bicycle_electric");
+    assert_eq!(start["guide_exit"], "east");
+    assert!(start.get("tactics").is_none());
+    crt.reject(&["--load", SAVE, "--replay", "@", "--save", SAVE]);
+    let city = crt.replay(&["--load", SAVE, "--replay", ">>>>>>>d", "--save", SAVE]);
+    assert_eq!(city["active_zone"], "frontier/1/0");
+    assert_eq!(city["elapsed_moves"], 6827);
+    assert_eq!(city["kills"], 1);
+    assert_eq!(city, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

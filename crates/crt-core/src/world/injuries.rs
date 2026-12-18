@@ -471,6 +471,11 @@ impl World<'_> {
         Ok(self.damage_taken)
     }
 
+    pub(super) fn infect_bite(&mut self, part: BodyPart) {
+        if let Some(health) = &mut self.injuries {
+            health.parts[part.main_index()].bite();
+        }
+    }
     pub(super) fn receive_damage(&mut self, part: BodyPart, damage: u16, kind: InjuryKind) {
         if damage == 0 {
             return;
@@ -566,6 +571,7 @@ impl World<'_> {
             let slice = self.until_needs_tick(slice);
             let slice = self.until_light_tick(slice);
             let slice = self.until_environment_tick(slice);
+            let slice = self.until_revival(slice);
             let slice = self.until_detonation(self.elapsed_moves, slice);
             self.advance_clock(Outcome::Waited, 0, slice, load);
             moves -= slice;

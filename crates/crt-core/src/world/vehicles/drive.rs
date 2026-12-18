@@ -65,6 +65,10 @@ impl World<'_> {
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
         let aboard = self.boarded_vehicle().map(|v| v.id);
         ensure!(
+            !self.grabbed() || matches!(action, Brake | Stop),
+            "break the grab first"
+        );
+        ensure!(
             self.hp > 0 && self.nearby(&v) && aboard.map_or(true, |active| active == id),
             "vehicle out of reach"
         );

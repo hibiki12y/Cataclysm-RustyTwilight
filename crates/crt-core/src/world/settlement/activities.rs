@@ -149,6 +149,7 @@ impl World<'_> {
     }
 
     fn shift_furniture(&mut self, d: Direction, pull: bool) -> Result<()> {
+        ensure!(!self.grabbed(), "break the grab first");
         ensure!(
             self.mobility_enabled()
                 && self.boarded_vehicle().is_none()

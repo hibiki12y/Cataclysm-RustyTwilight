@@ -1,0 +1,289 @@
+//! Free inspection and selection are separate from actions. A completed
+//! command records the final tab and row without the user's scrolling.
+
+use super::{Mode, Session};
+use crate::mission::{Mission, Phase};
+use anyhow::{ensure, Context, Result};
+use crt_core::{Corpse, ItemInstance, Monster, World};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TacticsPage {
+    #[default]
+    Threats,
+    Corpses,
+    Styles,
+    Techniques,
+    Manuals,
+}
+
+impl TacticsPage {
+    const ALL: [Self; 5] = [
+        Self::Threats,
+        Self::Corpses,
+        Self::Styles,
+        Self::Techniques,
+        Self::Manuals,
+    ];
+    fn key(self) -> char {
+        match self {
+            Self::Threats => 'v',
+            Self::Corpses => 'c',
+            Self::Styles => 's',
+            Self::Techniques => 't',
+            Self::Manuals => 'm',
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TacticsAction {
+    Escape,
+    Pulp,
+    Butcher,
+    Style,
+    Technique,
+    Study,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TacticsReport {
+    pub action: TacticsAction,
+    pub moves: u64,
+    pub complete: bool,
+    pub products: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TacticsMenu {
+    pub page: TacticsPage,
+    pub index: usize,
+    typing: bool,
+    #[serde(skip)]
+    pub blocked: bool,
+}
+
+impl TacticsReport {
+    pub(crate) fn valid(self, world: &World) -> bool {
+        use TacticsAction::*;
+        world.monster_tactics_enabled()
+            && self.moves <= world.elapsed_moves()
+            && match self.action {
+                Style | Technique => self.moves == 0 && self.complete && self.products == 0,
+                Escape | Study => self.moves > 0 && self.products == 0,
+                Pulp => self.moves > 0 && self.complete && self.products == 0,
+                Butcher => self.moves > 0 && self.complete == (self.products > 0),
+            }
+    }
+}
+
+impl TacticsMenu {
+    pub fn visible<'w, 'a>(w: &'w World<'a>) -> Vec<&'w Monster<'a>> {
+        let here = w.player();
+        let mut visible: Vec<_> = w
+            .monsters()
+            .iter()
+            .filter(|m| w.can_see(m.position))
+            .collect();
+        visible.sort_by_key(|m| {
+            let p = m.position;
+            (p.x.abs_diff(here.x).max(p.y.abs_diff(here.y)), p.y, p.x)
+        });
+        visible
+    }
+
+    pub fn bodies<'w>(w: &'w World<'_>) -> Vec<&'w Corpse> {
+        let here = w.player();
+        w.corpses()
+            .filter(|c| {
+                here.x.abs_diff(c.position.x) <= 1
+                    && here.y.abs_diff(c.position.y) <= 1
+                    && w.can_see(c.position)
+                    && w.can_access_items(c.position)
+            })
+            .collect()
+    }
+
+    pub fn manuals(w: &World) -> Vec<ItemInstance> {
+        w.instances()
+            .filter(|it| {
+                it.position.is_none()
+                    && w.item_definition(it.kind)
+                        .and_then(|def| def.martial_art.as_deref())
+                        .is_some_and(|style| w.map().catalog().martial_style(style).is_some())
+            })
+            .collect()
+    }
+
+    pub fn len(&self, w: &World) -> usize {
+        match self.page {
+            TacticsPage::Threats => Self::visible(w).len(),
+            TacticsPage::Corpses => Self::bodies(w).len(),
+            TacticsPage::Styles => 1 + w.known_styles().count(),
+            TacticsPage::Techniques => 1 + w.available_techniques().count(),
+            TacticsPage::Manuals => Self::manuals(w).len(),
+        }
+    }
+
+    pub fn valid(&self, game: &Mission, mode: Mode) -> bool {
+        if mode != Mode::Tactics {
+            return *self == Self::default();
+        }
+        let len = self.len(&game.world);
+        game.campaign.is_some()
+            && !game.phase.finished()
+            && game.world.monster_tactics_enabled()
+            && game.world.boarded_vehicle().is_none()
+            && self.index < len.max(1)
+            && (!self.typing || len > 0)
+    }
+
+    fn apply(self, game: &mut Mission, key: char) -> Result<String> {
+        use TacticsAction::*;
+        let mut next = game.world.clone();
+        let before = next.elapsed_moves();
+        let mut products = 0;
+        let mut complete = true;
+        let mut command = format!("@{}{}{key}", self.page.key(), self.index + 1);
+        let action = match (self.page, key) {
+            (_, 'g') => {
+                complete = next.break_grab()?;
+                command = "@g".into();
+                Escape
+            }
+            (TacticsPage::Corpses, 'b' | 'x') => {
+                let slot = Self::bodies(&next)
+                    .get(self.index)
+                    .context("no reachable corpse")?
+                    .slot;
+                if key == 'x' {
+                    next.pulp_corpse(slot)?;
+                    Pulp
+                } else {
+                    let report = next.butcher(
+                        slot,
+                        next.skill("survival"),
+                        game.recipes().context("recipes disabled")?,
+                    )?;
+                    products = report.produced.len();
+                    complete = report.completed;
+                    Butcher
+                }
+            }
+            (TacticsPage::Styles, '.') => {
+                let style = self
+                    .index
+                    .checked_sub(1)
+                    .map(|i| next.known_styles().nth(i).context("invalid style"))
+                    .transpose()?;
+                next.set_martial_style(style.map(|s| s.id.as_str()))?;
+                Style
+            }
+            (TacticsPage::Techniques, '.') => {
+                let technique = self
+                    .index
+                    .checked_sub(1)
+                    .map(|i| {
+                        next.available_techniques()
+                            .nth(i)
+                            .context("invalid technique")
+                    })
+                    .transpose()?;
+                next.set_technique(technique.map(|t| t.id.as_str()))?;
+                Technique
+            }
+            (TacticsPage::Manuals, '.') => {
+                let id = Self::manuals(&next)
+                    .get(self.index)
+                    .context("no carried manual")?
+                    .id;
+                complete = next.study_martial_manual(id)?;
+                Study
+            }
+            _ => anyhow::bail!("select a tactics action"),
+        };
+        let moves = next.elapsed_moves() - before;
+        game.clear_work_reports();
+        game.world = next;
+        game.last = None;
+        if game.world.hp() == 0 {
+            game.phase = Phase::Dead;
+        }
+        game.campaign.as_mut().expect("campaign").tactics_report = Some(TacticsReport {
+            action,
+            moves,
+            complete,
+            products,
+        });
+        Ok(command)
+    }
+}
+
+impl Session<'_> {
+    pub(super) fn begin_tactics(&mut self) -> Result<()> {
+        ensure!(
+            self.mission.campaign.is_some()
+                && self.mission.world.monster_tactics_enabled()
+                && self.mission.world.boarded_vehicle().is_none()
+                && !self.mission.phase.finished(),
+            "tactics unavailable"
+        );
+        self.cancel();
+        self.mode = Mode::Tactics;
+        Ok(())
+    }
+    pub(super) fn tactics_key(&mut self, key: char) -> Result<()> {
+        let menu = &mut self.tactics;
+        menu.blocked = false;
+        let tabs = TacticsPage::ALL;
+        let count = menu.len(&self.mission.world);
+        if let Some(page) = tabs.into_iter().find(|p| p.key() == key) {
+            *menu = TacticsMenu {
+                page,
+                ..Default::default()
+            };
+            return Ok(());
+        }
+        match key {
+            '@' => self.cancel(),
+            '[' | ']' => {
+                let pos = tabs.iter().position(|&p| p == menu.page).expect("page");
+                let next = (pos + if key == '[' { tabs.len() - 1 } else { 1 }) % tabs.len();
+                *menu = TacticsMenu {
+                    page: tabs[next],
+                    ..Default::default()
+                };
+            }
+            'j' | 'k' if count > 0 => {
+                menu.index = (menu.index + if key == 'k' { count - 1 } else { 1 }) % count;
+                menu.typing = false;
+            }
+            '0'..='9' => {
+                let row = if menu.typing {
+                    (menu.index + 1) * 10
+                } else {
+                    0
+                } + key as usize
+                    - '0' as usize;
+                ensure!((1..=count).contains(&row), "invalid tactics row");
+                menu.index = row - 1;
+                menu.typing = true;
+            }
+            _ => {
+                let result = menu.apply(&mut self.mission, key);
+                menu.blocked = result.is_err();
+                let command = result?;
+                self.cancel();
+                self.legacy_pickup = None;
+                self.commands.truncate(self.committed);
+                self.commands.push_str(&command);
+                self.commit_commands();
+            }
+        }
+        Ok(())
+    }
+}

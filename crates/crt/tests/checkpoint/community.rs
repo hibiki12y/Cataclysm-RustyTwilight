@@ -82,7 +82,7 @@ fn wetland_errand_consumes_twenty_stalks_and_teaches_a_recipe() {
     let crt = Sandbox::new("");
     let args = ["--campaign", "--skill", "survival:2", "--replay"];
     let bank = "\"a.222223666988888888777887788";
-    let home = "222333333333333333333332333322222222144478888\"c.";
+    let home = "2233333333333333333333333333333332233322222222144478888\"c.";
     let gathered = crt.replay(&[&args[..], &[bank, "--save", SAVE]].concat());
     assert_eq!(gathered["inventory"]["cattail_stalk"], 20);
     assert_eq!(gathered["npcs"][0]["quest"]["status"], "active");

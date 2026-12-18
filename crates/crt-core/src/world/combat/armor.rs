@@ -99,11 +99,20 @@ impl World<'_> {
         units: Vec<DamageUnit>,
         bleed_flag: bool,
         armor_percent: u16,
+        mut guard: u16,
     ) {
         report.part = Some(part);
         let mut blocked = 0_u16;
         for mut unit in units {
             let raw = unit.amount;
+            if matches!(
+                unit.kind,
+                DamageType::Bash | DamageType::Cut | DamageType::Stab
+            ) {
+                let n = unit.amount.min(guard);
+                unit.amount -= n;
+                guard -= n;
+            }
             let hand = if report.retaliation && unit.kind == DamageType::Acid {
                 Some(if part == BodyPart::ArmL {
                     Side::Left
@@ -201,6 +210,7 @@ impl World<'_> {
                 }],
                 false,
                 100,
+                0,
             );
         }
     }

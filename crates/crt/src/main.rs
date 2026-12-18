@@ -51,7 +51,7 @@ const HELP: &str =
                    Open m for the region map. Use g to select east, south, west,
                    north or off. Use > to walk to the selected exit. Step outward
                    to cross. Press [ to go down or ] to go up at stairs and ladders.
-                   Try --campaign --replay 'aeddva g>>>>>>>da'
+                   Try --campaign --replay 'aeddva g>>>>>>>>da'
                    Open _ for movement. Use U to stand, C to crouch, L to go prone
                    and S to surface. Choose a numpad direction, then G to climb,
                    V to vault, F to push furniture or B to pull it toward you.
@@ -214,6 +214,12 @@ The first enemy in that direction is hit. A wall or closed door stops the attack
 Select gear to equip or switch it. Select it again to put it away. Press f to bandage.
 These keys also work from the inventory. Gear changes cost 1 s at normal speed.
 Below 25% stamina, attacks take longer. Wait to recover. Check costs with i.
+In new campaigns, @ opens tactics. @G attempts to break free when grabbed.
+@V shows visible threats and their attack cooldowns. Use [ and ] to change tabs.
+Use @C then X to pulp or B to butcher a nearby corpse with a carried butcher tool.
+@M selects a carried manual, @S a style and @T an attack. Confirm with Enter or .
+Counters and defensive techniques respond automatically when eligible.
+Try --campaign --melee 5 --shelter-item manual_boxing --replay 'w@m.@s2.@t2.'
 Press p in live play to save to --save, --load or crt-save.json, in that order.
 Use --load, --save and --autosave only with play or --replay. Loading restores seed, mode and stats.
 Wait with . or 5, restart with r, quit with q. Replay spaces are ignored outside searches.";
@@ -1261,6 +1267,9 @@ fn main() -> Result<()> {
                     if session.mode == Mode::Community {
                         state["community"] = session.community_info();
                     }
+                    if session.mode == Mode::Tactics {
+                        state["tactics_menu"] = serde_json::to_value(session.tactics)?;
+                    }
                     if session.mode == Mode::Mobility {
                         state["mobility"] = serde_json::to_value(session.mobility)?;
                     }
@@ -1569,6 +1578,20 @@ fn report(game: &Mission) -> serde_json::Value {
             "can_run": game.world.can_run(),
             "auto_stopped": game.world.stopped_running(),
         });
+        if game.world.monster_tactics_enabled() {
+            let world = &game.world;
+            result["tactics"] = json!({
+                "grabbed":world.grabbed(),
+                "last_attack":world.last_special_attack(),
+                "styles":world.known_styles().map(|s| &s.id).collect::<Vec<_>>(),
+                "style":world.martial_style().map(|s| &s.id),
+                "techniques":world.available_techniques().map(|t| &t.id).collect::<Vec<_>>(),
+                "technique":world.active_technique().map(|t| &t.id),
+                "counter":world.last_counter().map(|t| &t.id),
+                "corpses":world.corpses().filter(|body| world.can_see(body.position)).collect::<Vec<_>>(),
+                "report":game.campaign.as_ref().and_then(|c| c.tactics_report)
+            });
+        }
         if game.world.mobility_enabled() {
             result["movement"]["posture"] = json!(game.world.posture());
             result["movement"]["swimming"] = json!(game.world.swimming());
@@ -1682,6 +1705,23 @@ fn report(game: &Mission) -> serde_json::Value {
                     actor["visible"] = world.can_see(m.position).into();
                     actor["sound"] = world.sound_at(m.position).into();
                     actor["scent"] = world.scent_at(m.position).into();
+                }
+                if world.monster_tactics_enabled() && world.can_see(m.position) {
+                    if let Some(def) = world.monster_definition(m.kind) {
+                        let cooldowns = def
+                            .tactics
+                            .attacks
+                            .keys()
+                            .map(|&attack| {
+                                let left = m
+                                    .special_ready_at(attack)
+                                    .unwrap_or_default()
+                                    .saturating_sub(world.elapsed_moves());
+                                (attack, left)
+                            })
+                            .collect::<std::collections::BTreeMap<_, _>>();
+                        actor["special_cooldowns"] = json!(cooldowns);
+                    }
                 }
                 if world.combat_enabled() {
                     actor["bleeding"] = m.bleeding.into();

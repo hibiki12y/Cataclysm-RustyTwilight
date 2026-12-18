@@ -102,8 +102,14 @@ fn verify_crossing(seed: u64, n: usize) {
         if run.mission.world.player() == gate || run.mission.phase.finished() {
             break;
         }
-        run.key('>')
-            .unwrap_or_else(|err| panic!("{seed} {direction:?} {err:#}"));
+        // A grab from the side blocks the next route step without spending
+        // a turn. Use the ordinary escape command before resuming the guide.
+        if run.mission.world.grabbed() {
+            run.replay("@g").unwrap();
+        } else {
+            run.key('>')
+                .unwrap_or_else(|err| panic!("{seed} {direction:?} {err:#}"));
+        }
     }
     assert_eq!(
         run.mission.world.player(),

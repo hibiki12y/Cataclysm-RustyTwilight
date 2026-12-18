@@ -384,7 +384,20 @@ impl<'a> World<'a> {
     /// One strike spends time even when the strength roll fails. Debris
     /// placement and the permanent tile update commit together.
     pub fn bash_at(&mut self, p: Point) -> Result<bool> {
-        let mut cell = self.work_square(p)?;
+        self.work_square(p)?;
+        let force = self.strength().saturating_add(
+            self.weapon_instance()
+                .and_then(|id| self.weapon_condition(id))
+                .map_or(0, |w| w.bashing),
+        );
+        let success = self.bash_with_force(p, force)?;
+        self.noise(p, 95, self.elapsed_moves);
+        self.work(self.elapsed_cost(self.attack_cost()))?;
+        Ok(success)
+    }
+
+    pub(super) fn bash_with_force(&mut self, p: Point, force: u16) -> Result<bool> {
+        let mut cell = self.map.at(p).context("outside the map")?;
         let target = cell.furniture.unwrap_or(cell.terrain);
         let bash = target.site.bash.as_ref().context("nothing to bash")?;
         if cell.furniture.is_some() {
@@ -410,11 +423,6 @@ impl<'a> World<'a> {
                 .terrain(id)
                 .context("unknown bash result")?;
         }
-        let force = self.strength().saturating_add(
-            self.weapon_instance()
-                .and_then(|id| self.weapon_condition(id))
-                .map_or(0, |w| w.bashing),
-        );
         let mut candidate = self.clone();
         let rolls = &mut candidate.settlement.as_mut().expect("settlement").rolls;
         let threshold = bash.min + rolls.below(1 + u64::from(bash.max - bash.min)) as u16;
@@ -442,8 +450,6 @@ impl<'a> World<'a> {
                 }
             }
         }
-        candidate.noise(p, 95, self.elapsed_moves);
-        candidate.work(self.elapsed_cost(self.attack_cost()))?;
         *self = candidate;
         Ok(success)
     }

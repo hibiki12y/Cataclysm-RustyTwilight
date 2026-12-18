@@ -26,6 +26,10 @@ pub struct MonsterDefinition {
     /// Only worlds with light-dependent perception use daytime vision.
     #[serde(skip)]
     pub vision_day: u16,
+    #[serde(skip)]
+    pub tactics: super::Tactics,
+    #[serde(skip)]
+    pub life: super::LifeCycle,
     pub melee_dice: u8,
     pub melee_dice_sides: u8,
     pub attack_cost: u16,
@@ -67,6 +71,8 @@ impl MonsterDefinition {
             speed: 0,
             vision_night: 1,
             vision_day: 40,
+            tactics: super::Tactics::default(),
+            life: super::LifeCycle::default(),
             melee_dice: 0,
             melee_dice_sides: 0,
             attack_cost: 100,
@@ -119,6 +125,8 @@ impl MonsterDefinition {
         if number(record, "hp", &mut self.hp)? {
             ensure!(self.hp > 0, "hp must be positive");
         }
+        self.tactics.apply(record)?;
+        self.life.apply(record)?;
         number(record, "speed", &mut self.speed)?;
         number(record, "vision_night", &mut self.vision_night)?;
         number(record, "vision_day", &mut self.vision_day)?;

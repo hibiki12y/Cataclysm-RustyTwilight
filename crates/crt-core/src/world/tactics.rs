@@ -1,0 +1,315 @@
+//! Local cooperation and per-creature attack clocks. Waiting, moving and
+//! surviving an attack all use the same combat accuracy and armor pipeline.
+
+use super::{Action, Monster, World, MOVES_PER_TURN};
+use crate::{random::Random, MonsterAttitude, MonsterDefinition, Point, SpecialAttack};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
+fn distance(a: Point, b: Point) -> u16 {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Timers {
+    ready: BTreeMap<SpecialAttack, u64>,
+    holding_until: u64,
+}
+impl Timers {
+    pub(super) fn release_grip(&mut self) {
+        self.holding_until = 0;
+    }
+    pub(super) fn empty(&self) -> bool {
+        self.ready.is_empty() && self.holding_until == 0
+    }
+    pub(super) fn validate(
+        &self,
+        def: Option<&MonsterDefinition>,
+        now: u64,
+        enabled: bool,
+    ) -> Result<()> {
+        if self.empty() {
+            return Ok(());
+        }
+        ensure!(enabled, "unexpected monster tactics");
+        let def = def.context("missing tactical definition")?;
+        for (kind, &deadline) in &self.ready {
+            let attack = def
+                .tactics
+                .attacks
+                .get(kind)
+                .context("unknown saved attack")?;
+            ensure!(
+                deadline <= now.saturating_add(u64::from(attack.cooldown) * SECOND),
+                "invalid attack clock"
+            );
+        }
+        ensure!(
+            self.holding_until == 0
+                || (self.holding_until <= now.saturating_add(2 * SECOND)
+                    && self.ready.contains_key(&SpecialAttack::Grab)),
+            "invalid grip"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TacticsState {
+    rules: u64,
+    rolls: Random,
+    pub(super) last: Option<SpecialAttack>,
+}
+
+fn pack(d: &MonsterDefinition) -> bool {
+    ["GROUP_BASH", "GROUP_MORALE", "SWARMS"]
+        .iter()
+        .any(|k| d.flags.contains(*k))
+}
+fn allies(a: &MonsterDefinition, b: &MonsterDefinition) -> bool {
+    a.id == b.id
+        || (!a.default_faction.is_empty() && a.default_faction == b.default_faction)
+        || !a.species.is_disjoint(&b.species)
+}
+
+impl Monster<'_> {
+    pub fn special_ready_at(&self, attack: SpecialAttack) -> Option<u64> {
+        self.timers.ready.get(&attack).copied()
+    }
+}
+
+impl<'a> World<'a> {
+    /// Apply only to new typed-combat worlds. Legacy attack and replay timing
+    /// stays unchanged unless the caller opts in explicitly.
+    pub fn enable_monster_tactics(&mut self) -> Result<()> {
+        ensure!(
+            self.combat_enabled()
+                && self.hp > 0
+                && self.elapsed_moves == 0
+                && self.tactics.is_none()
+                && self.zones.parked.is_empty(),
+            "monster tactics need a new combat world"
+        );
+        self.tactics = Some(TacticsState {
+            rules: self.map.catalog().tactics_hash()?,
+            rolls: Random(self.combat.0 ^ 0x6372_745f_6772_6162),
+            last: None,
+        });
+        Ok(())
+    }
+
+    pub fn monster_tactics_enabled(&self) -> bool {
+        self.tactics.is_some()
+    }
+    pub fn last_special_attack(&self) -> Option<SpecialAttack> {
+        self.tactics.as_ref()?.last
+    }
+
+    pub fn grabbers(&self) -> impl Iterator<Item = &Monster<'a>> {
+        self.zombies.iter().filter(|z| {
+            z.timers.holding_until > self.elapsed_moves && distance(z.position, self.player) == 1
+        })
+    }
+    pub fn grabbed(&self) -> bool {
+        self.tactics.is_some() && self.grabbers().next().is_some()
+    }
+
+    /// One escape attempt takes a turn, successful or not. An attacker that
+    /// has died or moved away cannot continue to hold the player.
+    pub fn break_grab(&mut self) -> Result<bool> {
+        ensure!(self.hp > 0 && self.grabbed(), "not held");
+        let survivor = self.survivor.expect("combat survivor");
+        let force = u64::from(survivor.strength) + u64::from(survivor.dexterity) / 2;
+        let trained = self.available_techniques().any(|t| t.grab_break);
+        let rolls = &mut self.tactics.as_mut().expect("tactics").rolls;
+        let now = self.elapsed_moves;
+        let data = self.map.catalog();
+        for actor in &mut self.zombies {
+            if actor.timers.holding_until <= now || distance(actor.position, self.player) != 1 {
+                continue;
+            }
+            let grip = data
+                .monster_definition(actor.kind.id())
+                .map_or(1, MonsterDefinition::grab_strength);
+            if trained || rolls.below(force + 1) >= rolls.below(1 + u64::from(grip)) {
+                actor.timers.holding_until = 0;
+            }
+        }
+        self.running = false;
+        self.reset_aim();
+        self.apply(Action::Wait);
+        Ok(!self.grabbed())
+    }
+
+    pub(super) fn pack_target(&self, index: usize, now: u64) -> Option<Point> {
+        self.tactics.as_ref()?;
+        let actor = &self.zombies[index];
+        let def = self.monster_definition(actor.kind)?;
+        if !pack(def) {
+            return None;
+        }
+        self.zombies
+            .iter()
+            .filter(|z| {
+                z.spawn_index != actor.spawn_index && distance(actor.position, z.position) <= 6
+            })
+            .find_map(|z| {
+                let other = self.monster_definition(z.kind)?;
+                if !pack(other)
+                    || !allies(def, other)
+                    || z.attitude(self.player) != MonsterAttitude::Attack
+                    || !self.sees(actor.position, z.position)
+                {
+                    return None;
+                }
+                self.perceived_target(z, now)
+            })
+    }
+
+    pub(super) fn ready_special(
+        &self,
+        index: usize,
+        now: u64,
+        distance: u16,
+    ) -> Option<(SpecialAttack, u32)> {
+        self.tactics.as_ref()?;
+        let actor = &self.zombies[index];
+        let def = self.monster_definition(actor.kind)?;
+        def.tactics.attacks.iter().find_map(|(&kind, timing)| {
+            if actor
+                .special_ready_at(kind)
+                .is_some_and(|deadline| deadline > now)
+            {
+                return None;
+            }
+            match kind {
+                SpecialAttack::Shriek if !(2..=4).contains(&distance) => return None,
+                SpecialAttack::Shriek => {}
+                SpecialAttack::Grab
+                    if actor.timers.holding_until > now || self.boarded_vehicle().is_some() =>
+                {
+                    return None;
+                }
+                _ if distance != 1 => return None,
+                _ => {}
+            }
+            Some((kind, u32::from(timing.cost)))
+        })
+    }
+
+    pub(super) fn use_special(&mut self, index: usize, kind: SpecialAttack, now: u64) {
+        let def = self
+            .monster_definition(self.zombies[index].kind)
+            .expect("attack definition");
+        let period = u64::from(def.tactics.attacks[&kind].cooldown) * SECOND;
+        self.zombies[index]
+            .timers
+            .ready
+            .insert(kind, now.saturating_add(period));
+        self.tactics.as_mut().expect("enabled").last = Some(kind);
+        if kind == SpecialAttack::Shriek {
+            self.noise(self.zombies[index].position, 120, now);
+            return;
+        }
+        let slot = self.zombies[index].spawn_index;
+        let hit = self.monster_strike(index, now, Some(kind));
+        if kind == SpecialAttack::Grab
+            && hit
+            && self
+                .zombies
+                .get(index)
+                .is_some_and(|m| m.spawn_index == slot && distance(m.position, self.player) == 1)
+        {
+            self.zombies[index].timers.holding_until = now.saturating_add(2 * SECOND);
+            self.running = false;
+            self.reset_aim();
+        }
+    }
+
+    /// Only connected helpers in the column behind the basher contribute.
+    /// Each successive creature supplies less force, like group_bash_skill.
+    pub(super) fn monster_bash(&mut self, index: usize, target: Point, now: u64) -> bool {
+        if self.tactics.is_none() || !self.settlement_enabled() {
+            return false;
+        }
+        let actor = &self.zombies[index];
+        let Some(def) = self.monster_definition(actor.kind) else {
+            return false;
+        };
+        let mut force = def.bashing_strength();
+        if force == 0 {
+            return false;
+        }
+        let from = actor.position;
+        let Some(p) = from.line_to(target).next() else {
+            return false;
+        };
+        let Some(tile) = self.map.at(p) else {
+            return false;
+        };
+        let Some(bash) = tile.furniture.unwrap_or(tile.terrain).site.bash.as_ref() else {
+            return false;
+        };
+        if tile.move_cost().is_some() {
+            return false;
+        }
+        if def.flags.contains("GROUP_BASH") {
+            let Some(away) = crate::Direction::ALL
+                .into_iter()
+                .find(|&dir| p.neighbor(dir) == Some(from))
+            else {
+                return false;
+            };
+            let mut previous = from;
+            for n in 2..=5 {
+                let Some(next) = previous.neighbor(away) else {
+                    break;
+                };
+                let Some(helper) = self
+                    .zombies
+                    .iter()
+                    .find(|a| a.position == next)
+                    .and_then(|a| self.monster_definition(a.kind))
+                else {
+                    break;
+                };
+                if !helper.flags.contains("GROUP_BASH") || !allies(def, helper) {
+                    break;
+                }
+                force = force.saturating_add(helper.bashing_strength() / n);
+                previous = next;
+            }
+        }
+        if !def.flags.contains("AQUATIC")
+            && self
+                .map
+                .at(from)
+                .is_some_and(|c| c.terrain.flags.contains("DEEP_WATER"))
+        {
+            force /= 2;
+        }
+        if force < bash.min {
+            return false;
+        }
+        if !self.zombies[index].spend(100) {
+            return true;
+        }
+        if self.bash_with_force(p, force).is_ok() {
+            self.noise(p, 95, now);
+        }
+        true
+    }
+
+    pub(super) fn restore_tactics(&mut self, s: Option<&TacticsState>) -> Result<()> {
+        ensure!(
+            self.tactics.as_ref().map(|t| t.rules) == s.map(|t| t.rules),
+            "monster tactics changed"
+        );
+        self.tactics = s.cloned();
+        Ok(())
+    }
+}

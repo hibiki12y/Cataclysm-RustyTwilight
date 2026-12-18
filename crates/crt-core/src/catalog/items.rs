@@ -115,6 +115,13 @@ pub struct ItemDefinition {
     pub to_hit: i32,
     pub flags: BTreeSet<String>,
     pub techniques: BTreeSet<String>,
+    #[serde(skip)]
+    pub weapon_categories: BTreeSet<String>,
+    /// Martial manuals occur in both legacy BOOK and modern book_data records.
+    #[serde(skip)]
+    pub martial_art: Option<String>,
+    #[serde(skip)]
+    pub study_minutes: Option<u16>,
 }
 
 impl ItemDefinition {
@@ -548,6 +555,20 @@ impl Loaded {
         let def = &mut self.definition;
         id.clone_into(&mut def.id);
         kind.clone_into(&mut def.kind);
+        let book = &record["book_data"];
+        if let Some(style) = book
+            .get("martial_art")
+            .or_else(|| record.get("martial_art"))
+        {
+            def.martial_art = Some(style.as_str().context("invalid martial art")?.to_owned());
+        }
+        if let Some(time) = book
+            .get("time")
+            .or_else(|| record.get("time"))
+            .and_then(Value::as_u64)
+        {
+            def.study_minutes = u16::try_from(time).ok().filter(|&n| n > 0);
+        }
         // BN names are translations. A small id-only preview fixture can omit one.
         let name = match record.get("name") {
             Some(value) => value
@@ -711,6 +732,7 @@ impl Loaded {
         }
         tags(record, "flags", &mut def.flags)?;
         tags(record, "techniques", &mut def.techniques)?;
+        tags(record, "weapon_category", &mut def.weapon_categories)?;
         if kind == "COMESTIBLE" {
             self.food.apply(record)?;
             if let Some(seed) = record.get("seed_data") {

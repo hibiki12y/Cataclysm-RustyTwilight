@@ -220,6 +220,7 @@ impl World<'_> {
             }],
             false,
             armor,
+            0,
         );
     }
 }

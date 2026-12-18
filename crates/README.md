@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.31.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.32.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -15,7 +15,7 @@ CRT 0.31.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://githu
 
 ```sh
 cargo run --quiet --locked -- --campaign --overmap
-cargo run --quiet --locked -- --campaign --replay 'aeddva g>>>>>>>d' --save city-v020.json
+cargo run --quiet --locked -- --campaign --replay 'aeddva g>>>>>>>>d' --save city-v020.json
 cargo run --quiet --locked -- --load city-v020.json --replay '>d' --save road-v020.json
 cargo run --quiet --locked -- --load road-v020.json --replay 'agg>a'
 ```
@@ -164,7 +164,7 @@ cargo run --quiet --locked -- --construction-info constr_chair
 cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..|>|>|1m4.|4'
 cargo run --quiet --locked -- --campaign --replay '|7v.~2~2|7' --save grid-v026.json
 cargo run --quiet --locked -- --load grid-v026.json --replay 'v.~2|7'
-cargo run --quiet --locked -- --campaign --season-days 14 --start-day 18 --replay 'aeddvawssssssssssss|6t.|6s*2.|6'
+cargo run --quiet --locked -- --campaign --season-days 14 --start-day 18 --replay 'aeddvawssssssssssssss|6t.|6s*2.|6'
 ```
 
 시드 42에서 첫 번째 건설 예제는 방망이와 재킷을 챙긴 뒤 남서쪽에 의자를 만들고 서쪽으로 옮깁니다.
@@ -246,7 +246,7 @@ cargo run --quiet --locked -- --campaign --replay 'ws"s1."b4' --save trade-v029.
 cargo run --quiet --locked -- --load trade-v029.json --replay '.'
 cargo run --quiet --locked -- --campaign --replay '"f.y[]"g.'
 cargo run --quiet --locked -- --campaign --replay 'ws"f."t."d1."v.'
-cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.222223666988888888777887788222333333333333333333332333322222222144478888"c.'
+cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.2222236669888888887778877882233333333333333333333333333333332233322222222144478888"c.'
 ```
 
 **F**로 동행을 요청하세요. 가까운 동료는 층과 구역을 함께 이동합니다. **G**로 경계를 맡기거나 **T**로 정착시킵니다.
@@ -298,8 +298,8 @@ cargo run --quiet --locked -- --load farm-v030.json --replay '|6'
 cargo run --quiet --locked -- --vehicle-info bicycle_electric
 cargo run --quiet --locked -- --vehicle-part-info horn_bicycle
 cargo run --quiet --locked -- --vehicle-group-info FUNERAL
-cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssss1aaa$x3.$i1/horn_bicycle..'
-cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssss1aaa$o1.$l$b$ew' --save bike-v031.json
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssssss1aaa$x3.$i1/horn_bicycle..'
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssssss1aaa$o1.$l$b$ew' --save bike-v031.json
 cargo run --quiet --locked -- --load bike-v031.json --replay '5$e$b$t1.'
 cargo run --quiet --locked -- --campaign --seed 4 --strength 20 --dexterity 20 --melee 10 --replay-file crates/crt/data/road-trip.keys --save road-v031.json
 cargo run --quiet --locked -- --load road-v031.json --replay '5s5$e$b$t1.'
@@ -312,6 +312,32 @@ cargo run --quiet --locked -- --load road-v031.json --replay '5s5$e$b$t1.'
 [동승 경로](crt/data/road-trip.keys)는 시드 4에서 동료 1번, 자동차 2번과 화물 7번을 서쪽 옷가게 구역으로 옮깁니다.
 돌아오면 붕대 3회분과 원래 물품 번호를 확인할 수 있습니다. 같은 자리에 다른 탑승자나 차체를 놓을 수 없습니다.
 타일 단위 회전, 가속, 충돌 피해와 연료 소모는 CRT의 [주행 규칙](crt-core/src/world/vehicles/drive.rs)을 따릅니다.
+
+## 붙잡기에서 벗어나고 무술 익히기
+
+캠페인에서 **@**를 누르면 전술 화면이 열립니다. **V**에서 보이는 적과 다음 특수 공격까지 남은 시간을 확인하세요.
+붙잡히면 적이 있는 방향으로 공격하거나 **@G**로 벗어나세요. 탈출을 시도하면 성공 여부와 관계없이 시간이 흐릅니다.
+물품 목록의 **@**는 투척입니다.
+
+지도에서 **%**는 시체입니다. 바로 옆에서 **@C**를 누른 뒤 **X**로 파괴하면 좀비의 부활을 막을 수 있습니다.
+도축 도구를 들고 **B**로 해체하면 종류에 따라 살코기와 뼈, 가죽, 내장을 얻습니다.
+**@M**으로 소지한 무술 교재를 읽고, **@S**로 유파와 **@T**로 기술을 선택하세요. 각 화면에서 번호를 입력하고 Enter나 **.**으로 확정합니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --replay 'aeddvag>>@v1' --save grab-v032.json
+cargo run --quiet --locked -- --load grab-v032.json --replay 'g'
+cargo run --quiet --locked -- --campaign --replay 'aeddvag>>>>>>>@c' --save corpse-v032.json
+cargo run --quiet --locked -- --load corpse-v032.json --replay 'x'
+cargo run --quiet --locked -- --campaign --melee 5 --shelter-item manual_boxing --replay 'w@m.@s2.@t2.'
+```
+
+첫 예제는 붙잡힌 채 적을 살펴보다가 저장한 뒤 다시 열어 탈출합니다. 두 번째는 시체를 골라 부활을 막습니다.
+마지막 예제는 복싱 교재를 한 장 읽고 크로스를 선택합니다. 반격은 조건을 충족하면 자동으로 발동합니다.
+
+부활하는 종류는 사망 6시간 뒤부터 체력 절반으로 일어납니다. 사람이 서 있거나 차량 부품이 놓인 칸은 비워질 때까지 기다립니다.
+같은 개체는 전리품을 다시 떨어뜨리지 않습니다. 성장 시기는 생성 시드와 구역, 개체별로 결정하며 `age_grow`와 `half_life`, 개별·그룹 진화 대상을 읽습니다.
+실제 전투는 붙잡기·물기·할퀴기·비명과 동료의 목표 공유, 직선으로 모인 무리의 장애물 파괴를 지원합니다.
+무술은 기술 선택, 무기 조건, 정적 배율, 밀치기, 방어와 반격을 처리합니다. BN의 복합 효과와 광역 공격은 일부만 반영합니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -891,7 +917,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.31.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.30.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.32.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.31.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

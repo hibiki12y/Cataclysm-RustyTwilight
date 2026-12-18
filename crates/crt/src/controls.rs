@@ -10,6 +10,8 @@ mod items;
 mod levels;
 mod mobility;
 pub use mobility::MobilityMenu;
+mod tactics;
+pub use tactics::{TacticsAction, TacticsMenu, TacticsPage, TacticsReport};
 mod ranged;
 mod rest;
 mod vehicles;
@@ -41,6 +43,7 @@ pub enum Mode {
     Community,
     Mobility,
     Vehicle,
+    Tactics,
     Weather,
     Open,
     Close,
@@ -153,6 +156,7 @@ pub struct Session<'a> {
     pub community: CommunityMenu,
     pub mobility: MobilityMenu,
     pub vehicle: VehicleMenu,
+    pub tactics: TacticsMenu,
     pub character_page: usize,
     pub character_offset: usize,
     pub aim: Option<AimCursor>,
@@ -180,6 +184,7 @@ impl<'a> Session<'a> {
             community: CommunityMenu::default(),
             mobility: MobilityMenu::default(),
             vehicle: VehicleMenu::default(),
+            tactics: TacticsMenu::default(),
             character_page: 0,
             character_offset: 0,
             aim: None,
@@ -475,6 +480,12 @@ impl<'a> Session<'a> {
             self.mode = Mode::Weather;
             return Ok(());
         }
+        if self.mode == Mode::Tactics && key != 'r' {
+            return self.tactics_key(key);
+        }
+        if self.mode == Mode::Move && key == '@' {
+            return self.begin_tactics();
+        }
         if self.mode == Mode::Mobility && key != 'r' {
             return self.mobility_key(key);
         }
@@ -698,6 +709,7 @@ impl<'a> Session<'a> {
             | Mode::Community
             | Mode::Mobility
             | Mode::Vehicle
+            | Mode::Tactics
             | Mode::Homestead
             | Mode::Crafting
             | Mode::Inventory

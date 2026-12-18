@@ -1,0 +1,145 @@
+//! Growth and mass-based harvest entries from BN's monster and harvest tables.
+
+use super::{Catalog, MonsterDefinition};
+use crate::{fingerprint::Fingerprint, random::Random};
+use anyhow::{ensure, Context, Result};
+use serde::Serialize;
+use serde_json::Value;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct LifeCycle {
+    pub weight_mg: u64,
+    pub harvest: Option<String>,
+    pub upgrade: Option<Upgrade>,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Upgrade {
+    pub days: u32,
+    pub half_life: bool,
+    pub target: String,
+    pub group: bool,
+}
+impl Default for LifeCycle {
+    fn default() -> Self {
+        Self {
+            // mtype starts at 81,499 g, including for relative adjustments.
+            weight_mg: 81_499_000,
+            harvest: None,
+            upgrade: None,
+        }
+    }
+}
+impl LifeCycle {
+    pub(super) fn apply(&mut self, row: &Value) -> Result<()> {
+        if let Some(n) =
+            super::items::assigned(row, "weight", self.weight_mg as i64, super::weapon::mass_mg)?
+        {
+            self.weight_mg = u64::try_from(n).context("invalid monster weight")?;
+        }
+        if let Some(id) = row["harvest"].as_str() {
+            self.harvest = Some(id.into());
+        }
+        if let Some(u) = row.get("upgrades") {
+            self.upgrade = None;
+            if u.is_object() {
+                let days = u["age_grow"]
+                    .as_u64()
+                    .or_else(|| u["half_life"].as_u64())
+                    .unwrap_or(0);
+                if let Some(id) = u["into"].as_str().or_else(|| u["into_group"].as_str()) {
+                    if days > 0 {
+                        self.upgrade = Some(Upgrade {
+                            days: u32::try_from(days)?,
+                            half_life: u.get("age_grow").is_none(),
+                            target: id.into(),
+                            group: u.get("into").is_none(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct HarvestEntry {
+    pub drop: String,
+    pub ratio_millionths: u32,
+}
+pub(super) fn harvest(row: &Value) -> Result<Vec<HarvestEntry>> {
+    let mut out = vec![];
+    for r in row["entries"]
+        .as_array()
+        .context("missing harvest entries")?
+    {
+        let Some(ratio) = r["mass_ratio"].as_f64() else {
+            continue;
+        };
+        if !matches!(
+            r["type"].as_str(),
+            Some("flesh" | "bone" | "skin" | "offal")
+        ) {
+            continue;
+        }
+        ensure!((0.0..=1.0).contains(&ratio), "invalid harvest mass ratio");
+        out.push(HarvestEntry {
+            drop: r["drop"].as_str().context("invalid harvest drop")?.into(),
+            ratio_millionths: (ratio * 1_000_000.).round() as u32,
+        });
+    }
+    Ok(out)
+}
+
+impl Catalog {
+    pub fn harvest(&self, id: &str) -> Option<&[HarvestEntry]> {
+        self.harvests.get(id).map(Vec::as_slice)
+    }
+
+    pub(crate) fn life_hash(&self, seed: u64) -> Result<u64> {
+        let mut hash = Fingerprint::new();
+        hash.record(&(seed, &self.harvests))?;
+        self.groups.growth_hash(&mut hash)?;
+        for entry in self.harvests.values().flatten() {
+            hash.record(
+                &self
+                    .item_definition(&entry.drop)
+                    .map(|d| (d.weight_mg, d.liquid, d.default_charges, d.count_by_charges)),
+            )?;
+        }
+        for d in self.monster_definitions() {
+            hash.record(&(&d.id, &d.life, &d.flags, d.stats()))?;
+        }
+        Ok(hash.finish())
+    }
+
+    pub(crate) fn growth(
+        &self,
+        id: &str,
+        seed: u64,
+        zone: &str,
+        slot: usize,
+    ) -> Option<(u64, &MonsterDefinition)> {
+        let growth = self.monster_definition(id)?.life.upgrade.as_ref()?;
+        let mut hash = Fingerprint::new();
+        hash.record(&(id, seed, zone, slot)).ok()?;
+        let mut rng = Random(hash.finish());
+        let mut days = u64::from(growth.days);
+        if growth.half_life {
+            let mut periods = 0;
+            while periods < 31 && rng.below(2) != 0 {
+                periods += 1;
+            }
+            days = periods * days + 1 + rng.below(days);
+        }
+        let target = if growth.group {
+            self.groups
+                .pick(&growth.target, &mut rng, &mut 4096)
+                .ok()??
+        } else {
+            &growth.target
+        };
+        let def = self.monster_definition(target)?;
+        (target != id && def.hp > 0 && def.attack_cost > 0).then_some((days, def))
+    }
+}

@@ -50,6 +50,7 @@ enum Revision {
     Community,
     Mobility,
     Vehicles,
+    Tactics,
 }
 
 impl Revision {
@@ -78,6 +79,7 @@ impl Revision {
             "0.29.0" => Self::Community,
             "0.30.0" => Self::Mobility,
             "0.31.0" => Self::Vehicles,
+            "0.32.0" => Self::Tactics,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -120,6 +122,8 @@ pub(crate) struct Checkpoint {
     mobility: Option<crate::controls::MobilityMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vehicle: Option<crate::controls::VehicleMenu>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tactics: Option<crate::controls::TacticsMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     clock: Option<crate::mission::ClockStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -433,6 +437,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Community => Revision::Community,
             CampaignRules::Mobility => Revision::Mobility,
             CampaignRules::Vehicles => Revision::Vehicles,
+            CampaignRules::Tactics => Revision::Tactics,
         };
         ensure!(
             introduced <= revision,
@@ -606,6 +611,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Settlement)),
         "invalid homestead menu"
+    );
+    ensure!(
+        game.tactics.is_some() == (game.mode == Mode::Tactics)
+            && (game.tactics.is_none()
+                || game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Tactics)),
+        "invalid tactics menu"
     );
     ensure!(
         game.mobility.is_some() == (game.mode == Mode::Mobility)
@@ -891,6 +904,13 @@ pub fn restore<'a>(
         );
         session.mobility = menu;
     }
+    if let Some(menu) = saved.tactics {
+        ensure!(
+            menu.valid(&session.mission, saved.mode),
+            "invalid tactics selection"
+        );
+        session.tactics = menu;
+    }
     session.mode = saved.mode;
     session.menu = saved.menu;
     session.guide = saved.guide;
@@ -926,6 +946,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         community: (session.mode == Mode::Community).then(|| session.community.clone()),
         mobility: (session.mode == Mode::Mobility).then_some(session.mobility),
         vehicle: (session.mode == Mode::Vehicle).then(|| session.vehicle.clone()),
+        tactics: (session.mode == Mode::Tactics).then_some(session.tactics),
         hazard: session.initial.campaign.as_ref().and_then(|c| c.hazard),
         site: session
             .initial

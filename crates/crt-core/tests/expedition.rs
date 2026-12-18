@@ -151,6 +151,7 @@ fn escape_through_the_card_reader() {
         "sloc_ice_lab_stairs",
     ] {
         let (mut w, start, home) = fresh(1, loc);
+        w.enable_lifecycle(1).unwrap();
         let base = w.clone();
         let s = start.stairs.as_ref().unwrap();
         start.activate(&mut w, maps).unwrap();
@@ -184,6 +185,7 @@ fn escape_through_the_card_reader() {
         assert_eq!(w.use_science_id(reader).unwrap(), 2);
         assert_eq!(w.elapsed_moves() - t, u64::from(crt_core::MOVES_PER_TURN));
         assert!(w.monsters().is_empty());
+        assert_eq!(w.corpses().count(), 0);
         assert_eq!(w.kills(), kills);
         assert_eq!(w.count(card), 0);
         assert!(w.instance(key).is_none());

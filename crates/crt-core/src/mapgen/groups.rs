@@ -29,7 +29,7 @@ struct Member {
     cost_multiplier: u32,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 enum Target {
     Monster(String),
     Group(String),
@@ -276,7 +276,19 @@ impl MonsterGroups {
         Ok(())
     }
 
-    pub(super) fn pick<'a>(
+    /// The projection used by a single upgrade draw. Mature actors and
+    /// pending upgrades must resolve to the same table after a restore.
+    pub(crate) fn growth_hash(&self, hash: &mut crate::fingerprint::Fingerprint) -> Result<()> {
+        for (id, g) in &self.0 {
+            hash.record(&(id, g.total, &g.fallback))?;
+            for entry in &g.entries {
+                hash.record(&(entry.frequency, &entry.target, entry.pack_size.bounds()))?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn pick<'a>(
         &'a self,
         id: &str,
         rng: &mut Random,

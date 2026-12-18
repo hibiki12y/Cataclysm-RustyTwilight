@@ -20,6 +20,7 @@
 #include "item.h"
 #include "item/ammo_effect.h"
 #include "item/drop_token.h"
+#include "item/harvest.h"
 #include "item_factory.h"
 #include "itype.h"
 #include "iuse_actor.h"
@@ -35,8 +36,11 @@
 #include "mapgen/mapgen_constructor.h"
 #include "mapgen/mapgen_functions.h"
 #include "mapgen/mapgendata.h"
+#include "martialarts.h"
 #include "math/line.h"
 #include "math/rng_scope.h"
+#include "mattack_actors.h"
+#include "mattack_common.h"
 #include "melee.h"
 #include "mondefense.h"
 #include "monster.h"
@@ -72,6 +76,7 @@
 #include "utils/enum_conversions.h"
 #include "utils/path_info.h"
 #include "utils/string_formatter.h"
+#include "utils/string_utils.h"
 #include "vehicle/veh_type.h"
 #include "weather/weather_type.h"
 
@@ -2088,6 +2093,150 @@ auto write_vehicle_rules(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Read resolved monster actions, including special attacks inherited from
+/// a parent. Only melee actors expose a configurable movement cost.
+auto write_tactics(JsonOut& json) -> void {
+    using namespace std::views;
+    json.member("tactics");
+    json.start_object();
+    for (const auto& t : MonsterGenerator::generator().get_all_mtypes() | filter(reference_mtype)) {
+        json.member(t.id.str());
+        json.start_object();
+        json.member("bash", t.bash_skill);
+        json.member("grab", t.grab_strength);
+        json.member("attacks");
+        json.start_object();
+        for (const auto& [id, attack] : t.special_attacks) {
+            if (id != "GRAB" && id != "SHRIEK" && id != "bite" && id != "BITE" && id != "scratch") {
+                continue;
+            }
+            json.member(to_lower_case(id));
+            json.start_object();
+            json.member("cooldown", attack->cooldown);
+            if (const auto* melee = dynamic_cast<const melee_actor*>(attack.get())) {
+                json.member("cost", melee->move_cost);
+            }
+            json.end_object();
+        }
+        json.end_object();
+        json.member("life");
+        json.start_object();
+        json.member("weight_mg", units::to_milligram(t.weight));
+        json.member("harvest", t.harvest ? std::optional(t.harvest.str()) : std::nullopt);
+        json.member("upgrade");
+        if (t.upgrades) {
+            json.start_object();
+            json.member("days", t.age_grow > 0 ? t.age_grow : t.half_life);
+            json.member("half_life", t.age_grow <= 0);
+            json.member("group", !t.upgrade_into);
+            json.member("target", t.upgrade_into ? t.upgrade_into.str() : t.upgrade_group.str());
+            json.end_object();
+        } else {
+            json.write_null();
+        }
+        json.end_object();
+        json.end_object();
+    }
+    json.end_object();
+    json.member("harvest");
+    json.start_object();
+    for (const auto& [id, list] : harvest_list::all()) {
+        json.member(id.str());
+        json.start_array();
+        for (const auto& e : list) {
+            if (e.mass_ratio > 0
+                && (e.type == "flesh" || e.type == "bone" || e.type == "skin"
+                    || e.type == "offal")) {
+                json.start_object();
+                json.member("drop", e.drop);
+                json.member("ratio_millionths", std::lround(e.mass_ratio * 1'000'000));
+                json.end_object();
+            }
+        }
+        json.end_array();
+    }
+    json.end_object();
+}
+
+/// Emit identifiers as sorted strings even when a native list preserves
+/// input order and CRT treats the same relationship as a set.
+auto sorted_reference_ids(const auto& values) -> std::set<std::string> {
+    namespace ranges = std::ranges;
+    using namespace std::views;
+    return values | transform([](const auto& id) { return id.str(); })
+         | ranges::to<std::set<std::string>>();
+}
+
+/// Visit every technique available from a style or weapon. Include unbound
+/// techniques explicitly as BN does not expose the technique factory.
+auto write_martial(JsonOut& json) -> void {
+    namespace ranges = std::ranges;
+    auto techniques = std::set<matec_id>{};
+    json.member("styles");
+    json.start_object();
+    for (const auto& id : all_martialart_types()) {
+        json.member(id.str());
+        json.start_object();
+        json.member("techniques", sorted_reference_ids(id->techniques));
+        json.member("weapons", sorted_reference_ids(id->weapons));
+        json.member("weapon_category", sorted_reference_ids(id->weapon_category));
+        json.member("arm_block", id->arm_block);
+        json.member("leg_block", id->leg_block);
+        json.member("strictly_melee", id->strictly_melee);
+        json.member("allow_melee", id->allow_melee);
+        const auto& skills = id->autolearn_skills;
+        json.member(
+            "autolearn_melee",
+            skills.size() == 1 && skills.front().first == "melee"
+                ? std::optional(skills.front().second)
+                : std::nullopt);
+        json.end_object();
+        techniques.insert(id->techniques.begin(), id->techniques.end());
+    }
+    json.end_object();
+    for (const auto* type : item_controller->all()) {
+        techniques.insert(type->techniques.begin(), type->techniques.end());
+    }
+    for (const auto* id :
+         {"tec_none", "tec_break", "tec_counter", "tec_feint", "tec_precise", "GRAB", "VORPAL",
+          "WHIP_DISARM"}) {
+        techniques.emplace(id);
+    }
+    json.member("techniques");
+    json.start_object();
+    const auto& you = get_avatar();
+    for (const auto& id : techniques) {
+        const auto& req = id->reqs;
+        const auto skill = [&](const auto* name) {
+            const auto it = ranges::find_if(req.min_skill, [&](const auto& entry) {
+                return entry.first.str() == name;
+            });
+            return it == req.min_skill.end() ? 0 : it->second;
+        };
+        json.member(id.str());
+        json.start_object();
+        json.member("melee", skill("melee"));
+        json.member("unarmed", skill("unarmed"));
+        json.member("melee_allowed", req.melee_allowed);
+        json.member("unarmed_allowed", req.unarmed_allowed);
+        json.member("unarmed_weapons_allowed", req.unarmed_weapons_allowed);
+        json.member("force_unarmed", id->force_unarmed);
+        json.member("dodge_counter", id->dodge_counter);
+        json.member("block_counter", id->block_counter);
+        json.member("grab_break", id->grab_break);
+        json.member("knockback", id->knockback_dist);
+        json.member("cost_percent", std::lround(id->move_cost_multiplier(you) * 100));
+        json.member("damage_percent");
+        json.start_array();
+        for (const auto kind : {DT_BASH, DT_CUT, DT_STAB}) {
+            json.write(std::lround(id->damage_multiplier(you, kind) * 100));
+        }
+        json.end_array();
+        json.end_object();
+    }
+    json.end_object();
+}
+
 } // namespace
 
 /// Run explicitly with just crt-compare to check the Rust port against a freshly loaded BN world.
@@ -2163,6 +2312,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_access(json);
     write_community(json);
     write_vehicle_rules(json);
+    write_tactics(json);
+    write_martial(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());
