@@ -302,6 +302,9 @@ impl Area {
                 if let Some(state) = &restored.timers.lua {
                     let def = scripted.context("unexpected Lua actor state")?;
                     state.validate(&def.lua_ai, self.paused_at)?;
+                    if def.id == "mon_lua_dancer" {
+                        state.validate_dance_anchor(&initial.map)?;
+                    }
                 }
             }
             monsters.push(restored);

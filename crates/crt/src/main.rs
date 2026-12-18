@@ -1639,6 +1639,13 @@ fn main() -> Result<()> {
             autosave.save(&session)?;
             if matches!(command, Command::Replay(_)) {
                 let mut state = report(&session.mission);
+                #[cfg(feature = "lua")]
+                if let Some((_, q, yes)) = session
+                    .menu
+                    .pending_callback(&session.mission.world, session.mode)
+                {
+                    state["lua_item_prompt"] = serde_json::json!({"question":q,"yes_allows":yes});
+                }
                 if session.mission.campaign.is_some() {
                     state["guide_exit"] = serde_json::to_value(session.guide_exit)?;
                     if session.mode == Mode::Weather {

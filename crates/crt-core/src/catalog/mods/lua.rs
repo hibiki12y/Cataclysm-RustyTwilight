@@ -69,6 +69,13 @@ impl Catalog {
             let program = Program::read(info)?;
             hash.record(&program.id)?;
             hash.record(&program.scripts)?;
+            if program.callback_test() {
+                hash.record(&(
+                    self.callback_stick()
+                        .context("missing callback stick attack")?,
+                    self.test_generation()?,
+                ))?;
+            }
             programs.push(program);
         }
         ensure!(remaining.is_empty(), "Lua mod is not active: {remaining:?}");
@@ -82,7 +89,7 @@ impl Catalog {
         for program in &mut programs {
             let lua = program.start()?;
             program.iuse = events::item_actions(&lua)?;
-            program.ai = events::validate_ai(&lua, self, &mut claimed)?;
+            program.ai = events::validate_ai(&lua, self, &mut claimed, program.drone_mod())?;
             for &name in events::HOOKS {
                 let hooks: Table = checked(lua.named_registry_value(name))?;
                 if hooks.raw_len() != 0 {
@@ -90,16 +97,27 @@ impl Catalog {
                 }
             }
             ensure!(
-                !program.hooks.iter().any(|h| matches!(
-                    h.as_str(),
-                    "on_try_npc_interaction"
-                        | "on_npc_interaction"
-                        | "on_dialogue_start"
-                        | "on_dialogue_option"
-                        | "on_dialogue_end"
-                )),
+                !program
+                    .hooks
+                    .iter()
+                    .any(|h| !(program.rpg() && h == "on_dialogue_end")
+                        && matches!(
+                            h.as_str(),
+                            "on_try_npc_interaction"
+                                | "on_npc_interaction"
+                                | "on_dialogue_start"
+                                | "on_dialogue_option"
+                                | "on_dialogue_end"
+                        )),
                 "NPC callbacks must be registered through a Lua startup menu"
             );
+            program.check_device_mod()?;
+            if program.callback_test() {
+                events::callbacks::validate(&lua, program)?;
+            }
+            if program.civilians() {
+                events::civilians::validate(&lua, program)?;
+            }
             let log: Table = checked(lua.named_registry_value("crt.log"))?;
             for line in log.sequence_values::<String>() {
                 startup_log.push(format!("{}: {}", program.id, checked(line)?));
@@ -137,15 +155,32 @@ impl Program {
             info.id
         );
         let mut scripts = vec![];
-        for name in ["preload.lua", "main.lua", "finalize.lua"] {
+        let auxiliary = match info.id.as_str() {
+            "civilians" => Some("options.lua"),
+            events::drones::ID => Some("ai_behaviors.lua"),
+            events::rpg::ID => Some("rpg_mutations.lua"),
+            _ => None,
+        };
+        for name in ["preload.lua", "main.lua", "finalize.lua"]
+            .into_iter()
+            .chain(auxiliary)
+            .chain((info.id == events::drones::ID).then_some("lib/utils.lua"))
+        {
             let path = info.root.join(name);
+            if name == "lib/utils.lua" {
+                let lib = info.root.join("lib");
+                ensure!(
+                    lib.symlink_metadata()?.is_dir() && lib.canonicalize()? == lib,
+                    "invalid Lua module directory"
+                );
+            }
             let attr = match path.symlink_metadata() {
                 Ok(attr) => attr,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e.into()),
             };
             ensure!(
-                attr.is_file() && path.canonicalize()?.parent() == Some(&info.root),
+                attr.is_file() && path.canonicalize()? == path,
                 "invalid Lua entry point {}",
                 path.display()
             );
@@ -171,8 +206,39 @@ impl Program {
     }
     fn start(&self) -> Result<Lua> {
         let lua = checked(sandbox(&self.id))?;
+        if self.rpg() {
+            events::rpg::start(&lua, self)?;
+            return Ok(lua);
+        }
+        if self.drone_mod() {
+            events::drones::start(&lua, self)?;
+            return Ok(lua);
+        }
+        if self.callback_test() {
+            checked(events::callbacks::install(&lua))?;
+        }
+        if self.civilians() {
+            checked(events::civilians::preload(&lua))?;
+        }
         for (name, text) in &self.scripts {
+            if *name == "options.lua" {
+                continue;
+            }
             if *name == "main.lua" {
+                if self.civilians() {
+                    let (_, src) = self
+                        .scripts
+                        .iter()
+                        .find(|(name, _)| *name == "options.lua")
+                        .context("missing frozen civilians/options.lua")?;
+                    let options = checked(
+                        lua.load(src)
+                            .set_mode(ChunkMode::Text)
+                            .set_name("civilians/options.lua")
+                            .eval::<Table>(),
+                    )?;
+                    checked(events::civilians::options(&lua, options))?;
+                }
                 checked(events::prepare_ui(&lua))?;
                 events::item_actions(&lua)?;
             }
@@ -193,9 +259,9 @@ impl LuaRuntime {
         self.catalog
     }
     pub fn requires_vehicles(&self) -> bool {
-        self.programs
-            .iter()
-            .any(|p| p.hooks.contains("on_mapgen_postprocess"))
+        self.programs.iter().any(|p| {
+            !p.house_remote() && !p.civilians() && p.hooks.contains("on_mapgen_postprocess")
+        })
     }
     pub fn hash(&self) -> u64 {
         self.hash
@@ -206,7 +272,7 @@ impl LuaRuntime {
     pub fn speed_bonus(&self, dexterity: u8) -> Result<i16> {
         ensure!((1..=20).contains(&dexterity), "invalid survivor dexterity");
         let mut total = 0_i16;
-        for program in &self.programs {
+        for program in self.programs.iter().filter(|p| !p.rpg()) {
             let lua = program.start()?;
             let character = checked(lua.create_userdata(Character {
                 dexterity,

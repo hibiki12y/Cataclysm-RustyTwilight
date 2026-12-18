@@ -267,6 +267,15 @@ impl World<'_> {
     }
 
     pub fn item_definition(&self, item: Item) -> Option<&ItemDefinition> {
+        #[cfg(feature = "lua")]
+        if self.item_id(item) == "stick_long"
+            && self
+                .lua_session
+                .as_ref()
+                .is_some_and(crate::mods::Session::has_callbacks)
+        {
+            return self.map.catalog().callback_stick();
+        }
         self.map.catalog().definition_for_item(item)
     }
 
@@ -761,6 +770,15 @@ impl World<'_> {
     }
 
     pub fn weapon_stats(&self, item: Item) -> Option<WeaponStats> {
+        #[cfg(feature = "lua")]
+        if self.item_id(item) == "stick_long"
+            && self
+                .lua_session
+                .as_ref()
+                .is_some_and(crate::mods::Session::has_callbacks)
+        {
+            return WeaponStats::melee(self.item_definition(item)?, false).ok();
+        }
         if self.ranged_enabled() && self.map.catalog().gun_stats(item).is_some() {
             let def = self.item_definition(item)?;
             return WeaponStats::melee(def, def.weight_mg == 0 && def.volume_ml == 0).ok();

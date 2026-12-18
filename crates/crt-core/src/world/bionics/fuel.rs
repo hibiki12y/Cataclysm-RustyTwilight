@@ -15,6 +15,8 @@ impl World<'_> {
             .sum()
     }
     pub(in crate::world) fn implant_strength(&self, base: u8) -> u8 {
+        #[cfg(feature = "lua")]
+        let base = base.saturating_add(self.rpg_bonus(0)).min(40);
         if !self.surgery_enabled() {
             return base;
         }

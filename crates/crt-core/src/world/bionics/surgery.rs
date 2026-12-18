@@ -484,6 +484,17 @@ impl<'a> World<'a> {
             .expect("enabled")
             .history
             .push(r.clone());
+        #[cfg(feature = "lua")]
+        if !removing || r.success {
+            next.lua_bionic_callback(
+                &b.id,
+                if removing {
+                    "on_removed"
+                } else {
+                    "on_installed"
+                },
+            )?;
+        }
         next.invalidate_visibility();
         next.observe();
         *self = next;

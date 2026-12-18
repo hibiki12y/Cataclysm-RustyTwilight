@@ -16,6 +16,15 @@ pub struct WeaponCondition {
 
 impl World<'_> {
     pub(in crate::world) fn weapon_durability(&self, kind: Item) -> Option<DurabilityStats> {
+        #[cfg(feature = "lua")]
+        if self.item_id(kind) == "stick_long"
+            && self
+                .lua_session
+                .as_ref()
+                .is_some_and(crate::mods::Session::has_callbacks)
+        {
+            return self.item_definition(kind)?.durability;
+        }
         if self.combat_enabled() {
             self.map.catalog().combat_durability(kind)
         } else {
@@ -62,6 +71,11 @@ impl World<'_> {
         let weapon = self.items.isolate(id);
         if weapon.damage < limit {
             weapon.damage += 1;
+            #[cfg(feature = "lua")]
+            {
+                let n = weapon.damage;
+                self.lua_durability(item.kind, n - 1, n);
+            }
             return Some(false);
         }
         if self.items.weapon == Some(id) {

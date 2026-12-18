@@ -86,6 +86,10 @@ impl World<'_> {
 
     pub(in crate::world) fn set_armor_damage(&mut self, id: u64, damage: u32) {
         debug_assert!(self.worn_armor_ids().any(|worn| worn == id));
+        #[cfg(feature = "lua")]
+        if let Some(item) = self.instance(id) {
+            self.lua_durability(item.kind, self.armor_damage(id).unwrap_or_default(), damage);
+        }
         self.items.isolate(id).damage = damage;
     }
 

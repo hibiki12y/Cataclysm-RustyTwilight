@@ -14,7 +14,15 @@ pub(in crate::catalog::mods::lua) fn item_actions(lua: &Lua) -> anyhow::Result<B
     let mut result = BTreeSet::new();
     for pair in t.pairs::<String, Function>() {
         let (id, _) = checked(pair)?;
-        ensure!(id == HAIRCUT, "unsupported Lua item action: {id}");
+        ensure!(
+            id == HAIRCUT
+                || id == super::rpg::ACTION
+                || super::drones::ACTIONS.contains(&id.as_str())
+                || id == super::ebook::ACTION
+                || id == super::remote::ACTION
+                || super::devices::device_mod(&id).is_some(),
+            "unsupported Lua item action: {id}"
+        );
         result.insert(id);
     }
     Ok(result)
@@ -76,7 +84,7 @@ impl UserData for Appearance {
     }
 }
 #[derive(Clone, Default)]
-struct List(LuaMenu);
+pub(super) struct List(pub(super) LuaMenu);
 impl UserData for List {
     fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
         m.add_method_mut("title", |_, l, name: String| {
@@ -93,7 +101,7 @@ impl UserData for List {
         m.add_method("query", |lua, l, ()| {
             let asked: Table = lua.named_registry_value("crt.asked")?;
             let answers: Table = lua.named_registry_value("crt.answers")?;
-            if asked.raw_len() >= 2 || l.0.title.is_empty() || l.0.options.is_empty() {
+            if asked.raw_len() >= 3 || l.0.title.is_empty() || l.0.options.is_empty() {
                 return Err(Error::runtime("invalid item menu"));
             }
             asked.raw_push(l.clone())?;
@@ -157,7 +165,7 @@ impl UserData for User {
         );
     }
 }
-fn install(lua: &Lua, choices: &[i32], entries: &[Appearance]) -> Result<()> {
+pub(super) fn install_menu(lua: &Lua, choices: &[i32]) -> Result<()> {
     lua.set_named_registry_value(
         "crt.answers",
         lua.create_sequence_from(choices.iter().copied())?,
@@ -170,6 +178,11 @@ fn install(lua: &Lua, choices: &[i32], entries: &[Appearance]) -> Result<()> {
     let list = lua.create_table()?;
     list.raw_set("new", lua.create_function(|_, ()| Ok(List::default()))?)?;
     globals.raw_set("UiList", list)?;
+    Ok(())
+}
+fn install(lua: &Lua, choices: &[i32], entries: &[Appearance]) -> Result<()> {
+    install_menu(lua, choices)?;
+    let globals = lua.globals();
     let raw = lua.create_table()?;
     lua.set_named_registry_value(
         "crt.cosmetics",

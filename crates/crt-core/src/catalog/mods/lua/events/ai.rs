@@ -108,6 +108,7 @@ pub(in crate::catalog::mods::lua) fn validate_ai(
     lua: &Lua,
     data: &Catalog,
     claimed: &mut BTreeSet<String>,
+    debug: bool,
 ) -> anyhow::Result<BTreeSet<String>> {
     let ids = |key| -> anyhow::Result<BTreeSet<String>> {
         let table: Table = checked(lua.named_registry_value(key))?;
@@ -139,6 +140,24 @@ pub(in crate::catalog::mods::lua) fn validate_ai(
         {
             found = true;
             let ai = &def.lua_ai;
+            if debug {
+                ensure!(
+                    matches!(
+                        (def.id.as_str(), name.as_str(), ai.attitude.as_deref()),
+                        (
+                            "mon_lua_ai_debug",
+                            "lua_ai_debug_seek",
+                            Some("lua_attitude_debug_mode")
+                        ) | ("mon_lua_dancer", "lua_ai_dance", Some("lua_attitude_dance"))
+                    ) && def.speed == 110
+                        && !ai.unsupported
+                        && ai.attacks.is_empty(),
+                    "invalid Lua debug robot"
+                );
+                let attitude = ai.attitude.as_ref().expect("validated");
+                ensure!(attitudes.remove(attitude), "missing debug attitude");
+                continue;
+            }
             ensure!(
                 def.flags.contains("IMMOBILE")
                     && def.speed == 100
@@ -163,12 +182,13 @@ pub(in crate::catalog::mods::lua) fn validate_ai(
 #[derive(Clone, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AiState {
-    values: BTreeMap<String, String>,
+    pub(super) values: BTreeMap<String, String>,
     ready: BTreeMap<String, u64>,
     disabled: BTreeSet<String>,
 }
 impl AiState {
     pub(crate) fn validate(&self, def: &AiDefinition, now: u64) -> anyhow::Result<()> {
+        super::drones::validate_actor(&self.values, &def.action)?;
         ensure!(
             self.values.len() <= 16
                 && self.values.iter().all(|(k, v)| !k.is_empty()

@@ -468,6 +468,8 @@ impl World<'_> {
         self.clear_action_feedback();
         self.last_hit = Some((part, 0));
         self.receive_damage(part, damage, kind);
+        #[cfg(feature = "lua")]
+        self.lua_death();
         Ok(self.damage_taken)
     }
 
@@ -553,6 +555,20 @@ impl World<'_> {
         self.sync_injuries();
         gained
     }
+    #[cfg(feature = "lua")]
+    pub(super) fn revive_at_anchor(&mut self) -> Result<()> {
+        let health = self
+            .injuries
+            .as_mut()
+            .context("resurrection needs injury rules")?;
+        for state in &mut health.parts {
+            state.hp = 10.min(state.max_hp);
+            state.fractured = false;
+        }
+        self.sync_injuries();
+        Ok(())
+    }
+
     fn sync_injuries(&mut self) {
         let injuries = self.injuries.as_ref().expect("enabled");
         self.hp = injuries.vital_health();

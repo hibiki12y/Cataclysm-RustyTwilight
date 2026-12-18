@@ -168,6 +168,17 @@ impl View {
         let mut details = Vec::new();
         let help = match menu.page {
             #[cfg(feature = "lua")]
+            Mutations if menu.device.is_some() => {
+                if let Ok((title, rows)) = menu.device.expect("checked").rows(w) {
+                    lines[1] = line(&title);
+                    entries = rows;
+                }
+                tr(
+                    ". 장치 사용 또는 항목 선택 · 0 취소",
+                    ". use device or select option · 0 cancel",
+                )
+            }
+            #[cfg(feature = "lua")]
             Mutations if menu.hair.is_some() => {
                 let hair = menu.hair.expect("checked");
                 if let Ok((title, rows)) = hair.rows(w) {
@@ -189,6 +200,21 @@ impl View {
                 }
             }
             Mutations => {
+                #[cfg(feature = "lua")]
+                if let Some(enabled) = w.lua_civilian_pulping() {
+                    details.push(
+                        if enabled {
+                            tr("C 민간인 시체 처리 끄기", "C disable civilian pulping")
+                        } else {
+                            tr("C 민간인 시체 처리 켜기", "C enable civilian pulping")
+                        }
+                        .into(),
+                    );
+                }
+                #[cfg(feature = "lua")]
+                if w.has_lua_devices() {
+                    details.push(tr("U Lua 장치 사용", "U use Lua device").into());
+                }
                 #[cfg(feature = "lua")]
                 if w.has_lua_haircut() {
                     details.push(tr("H 이발 도구 사용", "H use haircut tool").into());

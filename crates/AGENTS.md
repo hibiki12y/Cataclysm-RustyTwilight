@@ -220,3 +220,6 @@
   Upgrade NIGHTVISION with FEL_EYE still present, then reload. The
   prerequisite remains in the history after promotion. Removing it
   entirely from a checkpoint must fail.
+- Spawn a Lua drone while tactical combat is enabled. A freshly created
+  drone has no captured equipment. Verify the held items and loot seed
+  independently when rebuilding the same drone after a reload.

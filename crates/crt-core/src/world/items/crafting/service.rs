@@ -124,7 +124,14 @@ impl World<'_> {
             self.advance_time(moves)?;
             if self.hp > 0 && self.instance(id).is_some() {
                 let copy = self.items.isolate(id);
+                #[cfg(feature = "lua")]
+                let old = copy.damage;
                 copy.damage = copy.damage.saturating_sub(1);
+                #[cfg(feature = "lua")]
+                {
+                    let (kind, n) = (copy.kind, copy.damage);
+                    self.lua_durability(kind, old, n);
+                }
                 report.practice = self.practice(skill, 10, 5);
                 report.completed = true;
             }

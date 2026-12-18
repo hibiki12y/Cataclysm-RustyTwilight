@@ -259,6 +259,11 @@ impl<'a> Session<'a> {
 
     fn act(&mut self, key: char, action: Action) {
         let mode = self.mode;
+        #[cfg(feature = "lua")]
+        let answer = self
+            .menu
+            .pending_callback(&self.mission.world, mode)
+            .map(|(_, _, yes)| if yes { 'y' } else { 'n' });
         self.cancel();
         if self.mission.phase.finished() {
             return;
@@ -314,6 +319,10 @@ impl<'a> Session<'a> {
             _ => {}
         }
         self.commands.push(key);
+        #[cfg(feature = "lua")]
+        if let Some(answer) = answer {
+            self.commands.push(answer);
+        }
         // Paid aiming leaves the live sight open. Close it in the action
         // history so every following action starts in ordinary movement mode.
         if matches!(action, Action::Aim(_)) {

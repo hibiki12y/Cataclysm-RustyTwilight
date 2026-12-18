@@ -703,3 +703,283 @@ fn imported_spell_experience_and_knowledge_survive_without_source() {
     assert_eq!(later, crt.replay(&["--load", SAVE, "--replay", ""]));
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", "r"]));
 }
+
+/// A selected BN controller and its submenu must survive a separate process.
+/// No charge is consumed for preview, and loading still requires permission.
+#[cfg(feature = "lua")]
+#[test]
+fn device_menu_and_battery_survive_resume() {
+    let crt = Sandbox::new("");
+    let source = write_survivor(&crt, "devices.sav");
+    let mut data: Value = serde_json::from_str(source.split_once('\n').unwrap().1).unwrap();
+    data["player"]["inv"][0] = json!({"typeid":"teleporter_controller"});
+    data["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    fs::write(crt.dir.join("devices.sav"), format!("# version 30\n{data}")).unwrap();
+    let id = "teleportation_tech";
+    let opened = crt.replay(&[
+        "--import-bn",
+        "devices.sav",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(opened["powers_menu"]["title"], "Do what?");
+    assert_eq!(opened["elapsed_moves"], 0);
+    let load = ["--load", SAVE, "--lua-mods", id, "--replay"];
+    assert_eq!(opened, crt.replay(&[&load[..], &[""]].concat()));
+    let status = crt.replay(&[&load[..], &["3.", "--save", "status.json"]].concat());
+    assert!(status["elapsed_moves"].as_u64().unwrap() > 0);
+    assert!(status["lua_messages"].to_string().contains("Stations"));
+    let next = crt.replay(&["--load", "status.json", "--lua-mods", id, "--replay", ""]);
+    assert_eq!(status["elapsed_moves"], next["elapsed_moves"]);
+    assert_eq!(status["inventory"], next["inventory"]);
+    crt.reject(&["--load", "status.json", "--replay", ""]);
+}
+
+/// Import a physical reader and a book, stop at confirmation, then verify
+/// that a second process reads the scanned title from that same device.
+#[cfg(feature = "lua")]
+#[test]
+fn tablet_scan_and_library_follow_the_imported_device() {
+    let crt = Sandbox::new("");
+    let source = write_survivor(&crt, "reader.sav");
+    let mut data: Value = serde_json::from_str(source.split_once('\n').unwrap().1).unwrap();
+    data["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    data["player"]["inv"] = json!([{"typeid":"eink_tablet_pc"},{"typeid":"phonebook"}]);
+    fs::write(crt.dir.join("reader.sav"), format!("# version 30\n{data}")).unwrap();
+    let id = "tablet_ebook";
+    let opened = crt.replay(&[
+        "--import-bn",
+        "reader.sav",
+        "--include-obsolete",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.1.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(opened["powers_menu"]["options"][0], "Scan all");
+    let scanned = crt.replay(&[
+        "--load",
+        SAVE,
+        "--lua-mods",
+        id,
+        "--replay",
+        "1.",
+        "--save",
+        "scanned.json",
+    ]);
+    assert!(scanned["lua_messages"].to_string().contains("scanned 1"));
+    let listed = crt.replay(&[
+        "--load",
+        "scanned.json",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.4.1.",
+    ]);
+    assert!(listed["lua_messages"].to_string().contains("phone book"));
+    assert_eq!(scanned["inventory"], listed["inventory"]);
+    assert_eq!(scanned["elapsed_moves"], listed["elapsed_moves"]);
+    crt.reject(&["--load", "scanned.json", "--replay", ""]);
+}
+
+/// Toggle the original mod option and resume a generated campaign twice.
+/// Saving the choice must neither advance the clock nor respawn civilians.
+#[cfg(feature = "lua")]
+#[test]
+fn civilian_options_persist_across_replay() {
+    let crt = Sandbox::new("");
+    let flags = ["--lua-mods", "civilians"];
+    let start = crt.replay(
+        &[
+            &flags[..],
+            &["--campaign", "--replay", "0c0", "--save", SAVE],
+        ]
+        .concat(),
+    );
+    assert_eq!(start["powers_menu"]["civilian_pulping"], false);
+    assert_eq!(start["elapsed_moves"], 0);
+    let load = [&flags[..], &["--load", SAVE, "--replay"]].concat();
+    assert_eq!(start, crt.replay(&[&load[..], &[""]].concat()));
+    let enabled = crt.replay(&[&load[..], &["c0"]].concat());
+    assert_eq!(enabled["powers_menu"]["civilian_pulping"], true);
+    assert_eq!(start["monsters"], enabled["monsters"]);
+}
+
+/// Ask the real script about one physical stick. Resume mid-prompt, reject
+/// without spending a turn, then accept and confirm the same weapon survives.
+#[cfg(feature = "lua")]
+#[test]
+fn callback_questions_resume_without_granting_items_twice() {
+    let crt = Sandbox::new("");
+    let id = "callback_lua_test";
+    let first = crt.replay(&[
+        "--campaign",
+        "--include-obsolete",
+        "--lua-mods",
+        id,
+        "--replay",
+        "",
+        "--save",
+        "kit.json",
+    ]);
+    let stick = first["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|it| it["id"] == "stick_long" && it["position"].is_null())
+        .unwrap()["instance"]
+        .as_u64()
+        .unwrap();
+    let prompt = crt.replay(&[
+        "--load",
+        "kit.json",
+        "--lua-mods",
+        id,
+        "--replay",
+        &format!(";{stick}e"),
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(
+        prompt["lua_item_prompt"]["question"],
+        "TEST | Equip this item?"
+    );
+    assert_eq!(prompt["elapsed_moves"], 0);
+    let load = ["--load", SAVE, "--lua-mods", id, "--replay"];
+    let rejected = crt.replay(&[&load[..], &["n"]].concat());
+    assert_eq!(rejected["elapsed_moves"], 0);
+    assert_eq!(rejected["inventory"], first["inventory"]);
+    assert!(rejected["equipment"]["weapon"].is_null());
+    let allowed = crt.replay(&[&load[..], &["y", "--save", "held.json"]].concat());
+    assert_eq!(allowed["equipment"]["weapon"], "stick_long");
+    assert!(allowed["lua_messages"].to_string().contains("You wield"));
+    let drop = crt.replay(&[
+        "--load",
+        "held.json",
+        "--lua-mods",
+        id,
+        "--replay",
+        &format!(";{stick}."),
+        "--save",
+        "drop.json",
+    ]);
+    assert_eq!(drop["lua_item_prompt"]["yes_allows"], false);
+    let done = crt.replay(&["--load", "drop.json", "--lua-mods", id, "--replay", "n"]);
+    assert!(done["equipment"]["weapon"].is_null());
+    assert!(done["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|it| it["instance"] == stick && !it["position"].is_null()));
+    crt.reject(&["--load", "held.json", "--replay", ""]);
+}
+
+/// Import both real controllers, stop at the mode list and resume twice.
+/// The second controller must switch the first drone without cloning it.
+#[cfg(feature = "lua")]
+#[test]
+fn drone_controller_and_actor_survive_resume() {
+    let crt = Sandbox::new("");
+    let source = write_survivor(&crt, "drones.sav");
+    let mut data: Value = serde_json::from_str(source.split_once('\n').unwrap().1).unwrap();
+    data["player"]["inv"] =
+        json!([{"typeid":"lua_ai_debug_remote"},{"typeid":"lua_ai_debug_selector"}]);
+    data["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    fs::write(crt.dir.join("drones.sav"), format!("# version 30\n{data}")).unwrap();
+    let id = "lua_ai_attitude_debug";
+    let menu = crt.replay(&[
+        "--import-bn",
+        "drones.sav",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(menu["powers_menu"]["title"], "Select Lua AI debug mode");
+    assert_eq!(menu["elapsed_moves"], 0);
+    let idle = crt.replay(&[
+        "--load",
+        SAVE,
+        "--lua-mods",
+        id,
+        "--replay",
+        "3.",
+        "--save",
+        "idle.json",
+    ]);
+    assert!(idle["lua_messages"].to_string().contains("mode 'ignore'"));
+    let follow = crt.replay(&[
+        "--load",
+        "idle.json",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u2.2.",
+        "--save",
+        "follow.json",
+    ]);
+    assert!(follow["lua_messages"].to_string().contains("to 'follow'"));
+    assert_eq!(
+        idle["monsters"].as_array().unwrap().len(),
+        follow["monsters"].as_array().unwrap().len()
+    );
+    let next = crt.replay(&["--load", "follow.json", "--lua-mods", id, "--replay", ""]);
+    assert_eq!(next["monsters"], follow["monsters"]);
+    crt.reject(&["--load", "follow.json", "--replay", ""]);
+}
+
+/// Replay an open class list in a different process. The Lua hash order
+/// must not change which row selects the scout or issue a second interface.
+#[cfg(feature = "lua")]
+#[test]
+fn rpg_class_menu_survives_a_process_boundary() {
+    let crt = Sandbox::new("");
+    let id = "rpg_system";
+    let pending = crt.replay(&[
+        "--campaign",
+        "--include-obsolete",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.1.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(pending["powers_menu"]["title"], "=== Select Class ===");
+    assert_eq!(pending["elapsed_moves"], 0);
+    assert_eq!(pending["lua_rpg"]["level"], 0);
+    let before = crt.replay(&["--load", SAVE, "--lua-mods", id, "--replay", ""]);
+    assert_eq!(before["powers_menu"], pending["powers_menu"]);
+    let chosen = crt.replay(&[
+        "--load",
+        SAVE,
+        "--lua-mods",
+        id,
+        "--replay",
+        "4.",
+        "--save",
+        "class.json",
+    ]);
+    assert_eq!(chosen["lua_rpg"]["class"], "RPG_SCOUT");
+    assert!(chosen["elapsed_moves"].as_u64().unwrap() > 0);
+    let after = crt.replay(&["--load", "class.json", "--lua-mods", id, "--replay", ""]);
+    assert_eq!(chosen["lua_rpg"], after["lua_rpg"]);
+    assert_eq!(
+        after["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|it| it["id"] == "system_interface")
+            .count(),
+        1
+    );
+    crt.reject(&["--load", "class.json", "--replay", ""]);
+}

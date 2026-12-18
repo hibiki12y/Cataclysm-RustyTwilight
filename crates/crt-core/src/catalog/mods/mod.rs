@@ -5,9 +5,12 @@ mod load;
 mod lua;
 pub use load::ModAudit;
 #[cfg(feature = "lua")]
-pub(crate) use lua::events::{AiDefinition, AiState, AiTurn, Event, Session, Storage, HAIRCUT};
+pub(crate) use lua::events::{
+    AiDefinition, AiState, AiTurn, Callback, CivilianTurn, DeviceEffect, DeviceUse, DroneBirth,
+    DroneOrder, Event, Session, Storage, HAIRCUT,
+};
 #[cfg(feature = "lua")]
-pub use lua::events::{LuaConversation, LuaMenu, SkillDisplay};
+pub use lua::events::{LuaConversation, LuaMenu, RpgProgress, SkillDisplay};
 #[cfg(feature = "lua")]
 pub use lua::LuaRuntime;
 

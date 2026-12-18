@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.48.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.49.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -506,6 +506,19 @@ cargo run --quiet --locked -- --load cold-v048.json --replay ']'
 `region.z`가 −2에서 −3으로 바뀌며 기온이 −27°C에서 −32°C로 떨어집니다. 복귀 지점은 지하 2층의 남동쪽 계단입니다.
 열린 계단 너머로 소리가 전달되고 가까운 적이 따라올 수 있습니다.
 
+## Lua 직업 선택 중에 저장하기
+
+신뢰하는 스크립트에만 실행을 허용하세요. 아래 예제는 구형 모드 목록에서 `rpg_system`을 선택해 직업 선택 화면에서 저장합니다.
+다음 명령에서 같은 모드를 다시 승인하고 첫 번째 직업인 전사를 고릅니다.
+
+```sh
+cargo run --quiet --locked --features lua -- --campaign --include-obsolete --lua-mods rpg_system --replay '0u1.1.' --save class-v049.json
+cargo run --quiet --locked --features lua -- --load class-v049.json --lua-mods rpg_system --replay '1.'
+```
+
+`lua_rpg.class`가 `RPG_WARRIOR`가 됩니다. 시작 또는 재개 직후의 `lua_messages`는 그때 실행된 스크립트의 출력입니다.
+다른 모드에서도 **0**을 누르고 **U**로 소지한 장치를 확인할 수 있습니다.
+
 ## 대피소에서 다른 구역으로 가기
 
 생존 임무에 `--sector cave`를 붙이고 대피소에서 **>**를 누르면 동굴로 들어갑니다.
@@ -982,7 +995,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.48.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.49.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

@@ -602,3 +602,129 @@ fn registration_and_turn_errors_cannot_install_inert_or_partial_actor_effects() 
     let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     assert_eq!(saved["lua_storage"]["test"], json!({}));
 }
+
+/// Freeze the approved sibling module with the entry points. Changed bytes
+/// must fail before evaluation, and require must never open another path.
+#[test]
+fn civilian_options_are_fingerprinted_and_confined() {
+    let fixture = Fixture::new();
+    let root = fixture.0.join("test");
+    let info = root.join("modinfo.json");
+    fs::write(
+        &info,
+        fs::read_to_string(&info)
+            .unwrap()
+            .replace("test", "civilians"),
+    )
+    .unwrap();
+    let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods/Civilians");
+    for name in ["preload.lua", "main.lua", "options.lua"] {
+        fs::copy(original.join(name), root.join(name)).unwrap();
+    }
+    let ids = ["civilians"];
+    let data = ModIndex::discover(&fixture.0)
+        .unwrap()
+        .resolve(&ids)
+        .unwrap()
+        .load_with_maps()
+        .unwrap()
+        .0;
+    let runtime = data.start_lua(&ids).unwrap();
+    let options = root.join("options.lua");
+    fs::write(&options, "error('must not evaluate')").unwrap();
+    let different = data
+        .start_lua_checked(&ids, Some(runtime.hash()))
+        .unwrap_err();
+    assert!(format!("{different:#}").contains("fingerprint mismatch"));
+    fs::copy(original.join("options.lua"), &options).unwrap();
+    fixture.script("require('../outside')");
+    let denied = data.start_lua(&ids).unwrap_err();
+    assert!(format!("{denied:#}").contains("only the frozen options"));
+    #[cfg(unix)]
+    {
+        fs::copy(original.join("main.lua"), root.join("main.lua")).unwrap();
+        fs::remove_file(&options).unwrap();
+        std::os::unix::fs::symlink(original.join("options.lua"), options).unwrap();
+        let link = data.start_lua(&ids).unwrap_err();
+        assert!(format!("{link:#}").contains("invalid Lua entry point"));
+    }
+}
+
+/// A fixed nested helper is part of the approved module. An outside lib
+/// directory or linked file must fail the source check before any execution.
+#[cfg(unix)]
+#[test]
+fn drone_helper_paths_cannot_cross_the_package_boundary() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    let root = fixture.0.join("test");
+    let info = root.join("modinfo.json");
+    let id = "lua_ai_attitude_debug";
+    fs::write(
+        &info,
+        fs::read_to_string(&info).unwrap().replace("test", id),
+    )
+    .unwrap();
+    let original =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods/lua_ai_attitude_debug");
+    for file in ["preload.lua", "main.lua", "ai_behaviors.lua"] {
+        fs::copy(original.join(file), root.join(file)).unwrap();
+    }
+    let data = ModIndex::discover(&fixture.0)
+        .unwrap()
+        .resolve(&[id])
+        .unwrap()
+        .load_with_maps()
+        .unwrap()
+        .0;
+    let lib = root.join("lib");
+    symlink(original.join("lib"), &lib).unwrap();
+    let e = data.start_lua_checked(&[id], Some(0)).unwrap_err();
+    assert!(format!("{e:#}").contains("invalid Lua module directory"));
+    fs::remove_file(&lib).unwrap();
+    fs::create_dir(&lib).unwrap();
+    let helper = lib.join("utils.lua");
+    symlink(original.join("lib/utils.lua"), &helper).unwrap();
+    let e = data.start_lua_checked(&[id], Some(0)).unwrap_err();
+    assert!(format!("{e:#}").contains("invalid Lua entry point"));
+    fs::remove_file(&helper).unwrap();
+    fs::write(&helper, "error('not authorized')").unwrap();
+    let e = data.start_lua_checked(&[id], Some(0)).unwrap_err();
+    assert!(format!("{e:#}").contains("fingerprint mismatch"));
+}
+
+/// Only RPG's frozen definitions may use the prototype adapter. The
+/// callback environment must never recover a module loader or metatables.
+#[test]
+fn only_the_approved_rpg_helper_can_use_the_prototype_adapter() {
+    let fixture = Fixture::new();
+    let root = fixture.0.join("test");
+    let info = root.join("modinfo.json");
+    let id = "rpg_system";
+    fs::write(
+        &info,
+        fs::read_to_string(&info).unwrap().replace("test", id),
+    )
+    .unwrap();
+    let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods/rpg_system");
+    for file in ["preload.lua", "main.lua", "rpg_mutations.lua"] {
+        fs::copy(original.join(file), root.join(file)).unwrap();
+    }
+    let data = ModIndex::discover(&fixture.0)
+        .unwrap()
+        .resolve(&[id])
+        .unwrap()
+        .load_with_maps()
+        .unwrap()
+        .0;
+    let expected = data.start_lua(&[id]).unwrap().hash();
+    let helper = root.join("rpg_mutations.lua");
+    fs::write(&helper, "error('changed helper')").unwrap();
+    let err = data.start_lua_checked(&[id], Some(expected)).unwrap_err();
+    assert!(format!("{err:#}").contains("fingerprint mismatch"));
+    fs::copy(original.join("rpg_mutations.lua"), &helper).unwrap();
+    for text in ["setmetatable({}, {})", "require('io')", "getmetatable({})"] {
+        fs::write(root.join("main.lua"), text).unwrap();
+        assert!(data.start_lua(&[id]).is_err(), "{text}");
+    }
+}

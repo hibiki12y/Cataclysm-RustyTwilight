@@ -147,7 +147,20 @@ impl<'a> World<'a> {
             // world's Lua hooks. Notify only for fresh arrivals, and delay
             // committing hook state until item registration succeeds.
             #[cfg(feature = "lua")]
-            let session = self.lua_entering_zone(&new)?;
+            let new = {
+                let mut initial = new;
+                self.prepare_civilians(&mut initial, id, self.elapsed_moves)?;
+                ensure!(
+                    initial
+                        .monsters()
+                        .iter()
+                        .all(|actor| actor.position != landing),
+                    "civilian blocking arrival"
+                );
+                initial
+            };
+            #[cfg(feature = "lua")]
+            let session = self.lua_entering_zone(id, &new)?;
             let ground = self.items.register_ground(new.items)?;
             #[cfg(feature = "lua")]
             {

@@ -151,7 +151,7 @@ impl<'a> World<'a> {
             .expect("visited zone")
     }
 
-    fn edit_site(&mut self, p: Point, cell: Cell<'a>) {
+    pub(super) fn edit_site(&mut self, p: Point, cell: Cell<'a>) {
         self.set_site_tile(p, cell);
         self.refresh_senses();
     }

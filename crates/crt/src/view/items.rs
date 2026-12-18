@@ -198,6 +198,16 @@ impl View {
             },
             rule.clone(),
         ];
+        #[cfg(feature = "lua")]
+        if let Some((_, q, yes)) = menu.pending_callback(world, session.mode) {
+            let help = if yes {
+                tr("Y 진행  N 취소", "Y proceed  N cancel")
+            } else {
+                tr("Y 중단  N 놓기", "Y veto  N drop")
+            };
+            lines[1] = self.paint(AMBER, line(&q));
+            lines[2] = self.paint(WATER, line(help));
+        }
         // Reserve one line for contents or battery controls without changing
         // pages as the cursor moves.
         let show_details = menu.pour_from.is_some()

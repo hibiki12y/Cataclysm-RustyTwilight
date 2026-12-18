@@ -82,6 +82,9 @@ pub struct PowersMenu {
     #[cfg(feature = "lua")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hair: Option<HairMenu>,
+    #[cfg(feature = "lua")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceMenu>,
     pub index: usize,
     pub target: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -127,6 +130,52 @@ impl HairMenu {
             })
             .collect();
         Ok(("Haircut tool".into(), rows))
+    }
+}
+#[cfg(feature = "lua")]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceMenu {
+    tool: Option<u64>,
+    choices: [i32; 2],
+}
+#[cfg(feature = "lua")]
+impl DeviceMenu {
+    fn answers(&self) -> Result<&[i32]> {
+        let n = self.choices.iter().take_while(|&&n| n > 0).count();
+        ensure!(
+            self.choices[n..].iter().all(|&n| n == 0),
+            "invalid device choices"
+        );
+        Ok(&self.choices[..n])
+    }
+    pub fn rows(self, w: &World) -> Result<(String, Vec<String>)> {
+        ensure!(w.has_lua_devices(), "Lua devices unavailable");
+        let choices = self.answers()?;
+        if let Some(id) = self.tool {
+            let menu = w
+                .clone()
+                .lua_use_device(id, choices)?
+                .context("invalid saved Lua submenu")?;
+            return Ok((
+                menu.title,
+                menu.options.into_values().map(|(s, _)| s).collect(),
+            ));
+        }
+        ensure!(choices.is_empty(), "missing Lua device");
+        Ok((
+            "Lua devices".into(),
+            w.lua_devices()
+                .iter()
+                .map(|it| {
+                    let mut label = format!("#{}  {}", it.id, w.item_id(it.kind));
+                    if let Some(p) = it.position {
+                        label.push_str(&format!("  ({}, {})", p.x, p.y));
+                    }
+                    label
+                })
+                .collect(),
+        ))
     }
 }
 impl PowersReport {
@@ -251,6 +300,10 @@ impl PowersMenu {
 
     pub fn len(self, world: &World) -> usize {
         #[cfg(feature = "lua")]
+        if let Some(d) = self.device {
+            return d.rows(world).map_or(0, |(_, rows)| rows.len());
+        }
+        #[cfg(feature = "lua")]
         if let Some(h) = self.hair {
             return h.rows(world).map_or(0, |(_, rows)| rows.len());
         }
@@ -273,6 +326,12 @@ impl PowersMenu {
         #[cfg(feature = "lua")]
         if let Some(h) = self.hair {
             if self.page != PowersPage::Mutations || h.rows(w).is_err() {
+                return false;
+            }
+        }
+        #[cfg(feature = "lua")]
+        if let Some(d) = self.device {
+            if self.hair.is_some() || self.page != PowersPage::Mutations || d.rows(w).is_err() {
                 return false;
             }
         }
@@ -486,7 +545,84 @@ impl Session<'_> {
         };
         Ok(())
     }
+    #[cfg(feature = "lua")]
+    fn device_key(&mut self, mut d: DeviceMenu) -> Result<()> {
+        let w = &mut self.mission.world;
+        let devices = w.lua_devices();
+        let row = self.powers.index;
+        let mut choices = d.answers()?.to_vec();
+        let id = if let Some(id) = d.tool {
+            choices.push(i32::try_from(row + 1)?);
+            id
+        } else {
+            devices.get(row).context("no available device")?.id
+        };
+        let number = devices
+            .iter()
+            .position(|it| it.id == id)
+            .context("missing Lua device")?
+            + 1;
+        let start = w.elapsed_moves();
+        if w.lua_use_device(id, &choices)?.is_some() {
+            ensure!(choices.len() <= d.choices.len(), "too many device choices");
+            d.tool = Some(id);
+            d.choices[..choices.len()].copy_from_slice(&choices);
+            self.powers = PowersMenu {
+                device: Some(d),
+                ..Default::default()
+            };
+            return Ok(());
+        }
+        if w.elapsed_moves() > start {
+            if w.hp() == 0 {
+                self.mission.phase = Phase::Dead;
+            }
+            self.mission.last = None;
+            self.mission.clear_work_reports();
+            self.legacy_pickup = None;
+            self.commands.truncate(self.committed);
+            self.commands.push_str(&format!("0u{number}."));
+            for n in choices {
+                self.commands.push_str(&format!("{n}."));
+            }
+            self.commit_commands();
+        }
+        self.cancel();
+        Ok(())
+    }
     pub(super) fn powers_key(&mut self, key: char) -> Result<()> {
+        #[cfg(feature = "lua")]
+        if key == 'c'
+            && self.powers.page == PowersPage::Mutations
+            && self.powers.device.is_none()
+            && self.powers.hair.is_none()
+        {
+            if let Some(enabled) = self.mission.world.lua_civilian_pulping() {
+                self.mission.world.set_lua_civilian_pulping(!enabled)?;
+                self.commands.truncate(self.committed);
+                self.commands.push_str("0c");
+                self.commit_commands();
+                self.cancel();
+                return Ok(());
+            }
+        }
+        #[cfg(feature = "lua")]
+        if key == 'u'
+            && self.powers.page == PowersPage::Mutations
+            && self.mission.world.has_lua_devices()
+        {
+            self.powers = PowersMenu {
+                device: Some(DeviceMenu::default()),
+                ..Default::default()
+            };
+            return Ok(());
+        }
+        #[cfg(feature = "lua")]
+        if let ('.', Some(d)) = (key, self.powers.device) {
+            let result = self.device_key(d);
+            self.powers.blocked = result.is_err();
+            return result;
+        }
         #[cfg(feature = "lua")]
         if key == 'h'
             && self.powers.page == PowersPage::Mutations
@@ -532,6 +668,8 @@ impl Session<'_> {
                     page: menu.page,
                     #[cfg(feature = "lua")]
                     hair: menu.hair,
+                    #[cfg(feature = "lua")]
+                    device: menu.device,
                     index,
                     ..Default::default()
                 };
@@ -616,6 +754,20 @@ impl PowersMenu {
         use PowersPage::*;
         let mut menu = json!(self);
         menu["matches"] = json!(self.len(world));
+        #[cfg(feature = "lua")]
+        if self.page == Mutations {
+            if let Some(enabled) = world.lua_civilian_pulping() {
+                menu["civilian_pulping"] = json!(enabled);
+            }
+        }
+        #[cfg(feature = "lua")]
+        if let Some(d) = self.device {
+            if let Ok((title, rows)) = d.rows(world) {
+                menu["title"] = json!(title);
+                menu["options"] = json!(rows);
+            }
+            return menu;
+        }
         #[cfg(feature = "lua")]
         if let Some(h) = self.hair {
             if let Ok((title, rows)) = h.rows(world) {

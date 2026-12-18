@@ -1,8 +1,9 @@
+use super::devices::Network;
 use super::{checked, ensure, BTreeMap, Context, Lua, Result, Table};
 use mlua::{MetaMethod, UserData, UserDataFields, UserDataMethods, Value};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(super) struct Tripoint(pub(super) i32, pub(super) i32, pub(super) i32);
 
 impl UserData for Tripoint {
@@ -12,6 +13,31 @@ impl UserData for Tripoint {
         fields.add_field_method_get("z", |_, p| Ok(p.2));
     }
     fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(methods: &mut M) {
+        methods.add_method("raw", |_, p, ()| Ok(*p));
+        methods.add_method("to_ms", |_, p, ()| {
+            Ok(Self(
+                p.0.checked_mul(24)
+                    .ok_or_else(|| mlua::Error::runtime("coordinate overflow"))?,
+                p.1.checked_mul(24)
+                    .ok_or_else(|| mlua::Error::runtime("coordinate overflow"))?,
+                p.2,
+            ))
+        });
+        methods.add_meta_method(MetaMethod::Add, |_, a, b: mlua::AnyUserData| {
+            let b = b.borrow::<Self>()?;
+            let add = |x: i32, y| {
+                x.checked_add(y)
+                    .ok_or_else(|| mlua::Error::runtime("coordinate overflow"))
+            };
+            Ok(Self(add(a.0, b.0)?, add(a.1, b.1)?, add(a.2, b.2)?))
+        });
+        methods.add_method("to_omt", |_, p, ()| Ok(p.omt()));
+        methods.add_method("rl_dist", |_, p, q: mlua::AnyUserData| {
+            Ok(p.distance(*q.borrow::<Tripoint>()?))
+        });
+        methods.add_meta_method(MetaMethod::Eq, |_, p, q: mlua::AnyUserData| {
+            Ok(p == &*q.borrow::<Tripoint>()?)
+        });
         methods.add_meta_method(MetaMethod::ToString, |_, p, ()| {
             Ok(format!("({},{},{})", p.0, p.1, p.2))
         });
@@ -25,6 +51,7 @@ enum Stored {
     Text(String),
     Boolean(bool),
     Tripoint(Tripoint),
+    Networks(BTreeMap<String, Network>),
 }
 type Fields = BTreeMap<String, Stored>;
 
@@ -47,6 +74,98 @@ fn check(fields: &Fields) -> Result<()> {
     Ok(())
 }
 impl Storage {
+    pub(super) fn civilian_setting(&self) -> Option<bool> {
+        let fields = self.0.get("civilians")?;
+        match fields.get("PULPING_ENABLED") {
+            Some(Stored::Boolean(b)) if fields.len() == 1 => Some(*b),
+            _ => None,
+        }
+    }
+    pub(super) fn save_books(&mut self, id: u64, books: &str) -> Result<()> {
+        let fields = self
+            .0
+            .get_mut(super::ebook::ID)
+            .context("missing tablet storage")?;
+        fields.insert(id.to_string(), Stored::Text(books.to_owned()));
+        check(fields)?;
+        self.size_limit()
+    }
+    pub(super) fn libraries(&self) -> Result<BTreeMap<u64, &str>> {
+        let mut result = BTreeMap::new();
+        if let Some(fields) = self.0.get(super::ebook::ID) {
+            for (key, value) in fields {
+                let id = key.parse::<u64>()?;
+                let Stored::Text(books) = value else {
+                    anyhow::bail!("invalid tablet library")
+                };
+                ensure!(
+                    id > 0 && key == &id.to_string() && !books.is_empty(),
+                    "invalid tablet key"
+                );
+                result.insert(id, books.as_str());
+            }
+        }
+        Ok(result)
+    }
+    pub(super) fn bind_remote(&mut self, id: u64, zone: &str, base: Tripoint) -> Result<()> {
+        let fields = self
+            .0
+            .get_mut(super::remote::ID)
+            .context("missing smart remote storage")?;
+        ensure!(
+            fields
+                .insert(
+                    id.to_string(),
+                    Stored::Text(serde_json::to_string(&(zone, base))?)
+                )
+                .is_none(),
+            "duplicate remote"
+        );
+        check(fields)?;
+        self.size_limit()
+    }
+    pub(super) fn remotes(&self) -> Result<BTreeMap<u64, (String, Tripoint)>> {
+        let mut result = BTreeMap::new();
+        if let Some(fields) = self.0.get(super::remote::ID) {
+            for (key, value) in fields {
+                let id = key.parse::<u64>()?;
+                let Stored::Text(text) = value else {
+                    anyhow::bail!("invalid remote data")
+                };
+                let (zone, base): (String, Tripoint) = serde_json::from_str(text)?;
+                ensure!(
+                    id > 0 && key == &id.to_string() && !zone.is_empty() && zone.len() <= 256,
+                    "invalid remote binding"
+                );
+                result.insert(id, (zone, base));
+            }
+        }
+        Ok(result)
+    }
+    pub(super) fn init_network(&mut self, id: &str) {
+        self.0.insert(
+            id.into(),
+            BTreeMap::from([("@devices".into(), Stored::Networks(BTreeMap::new()))]),
+        );
+    }
+    pub(super) fn networks(&self, id: &str) -> Option<&BTreeMap<String, Network>> {
+        match self.0.get(id)?.get("@devices")? {
+            Stored::Networks(n) => Some(n),
+            _ => None,
+        }
+    }
+    pub(super) fn set_network(&mut self, id: &str, zone: &str, net: Network) -> Result<()> {
+        net.validate(id)?;
+        let Some(Stored::Networks(zones)) = self
+            .0
+            .get_mut(id)
+            .and_then(|fields| fields.get_mut("@devices"))
+        else {
+            anyhow::bail!("unauthorized device storage")
+        };
+        zones.insert(zone.into(), net);
+        self.size_limit()
+    }
     pub(super) fn set_choice(&mut self, choice: Option<i32>) -> Result<()> {
         let mut fields = Fields::new();
         if let Some(n) = choice {
@@ -71,13 +190,43 @@ impl Storage {
             self.0.keys().eq(expected.0.keys()),
             "unexpected Lua storage modules"
         );
+        ensure!(
+            self.civilian_setting().is_some() == expected.civilian_setting().is_some(),
+            "invalid civilian options"
+        );
+        if let Some(fields) = self.0.get(super::drones::ID) {
+            let Some(Stored::Text(mode)) = fields.get("mode") else {
+                anyhow::bail!("missing drone mode")
+            };
+            self.debug_mode(mode)?;
+            for id in self.drone_zones() {
+                self.drone_births(id)?;
+            }
+        }
         if let Some(values) = self.0.get("@avatar") {
             ensure!(
                 values.values().all(|v| matches!(v, Stored::Text(_))),
                 "non-text avatar value"
             );
         }
-        for fields in self.0.values() {
+        for (id, fields) in &self.0 {
+            ensure!(
+                id != super::callbacks::ID || fields.is_empty(),
+                "unexpected test callback storage"
+            );
+            let typed = expected.networks(id).is_some();
+            ensure!(
+                typed == self.networks(id).is_some()
+                    && (typed || fields.values().all(|v| !matches!(v, Stored::Networks(_)))),
+                "unexpected Lua device data"
+            );
+            if typed {
+                ensure!(fields.len() == 1, "invalid Lua device storage");
+                for (zone, net) in self.networks(id).expect("typed network") {
+                    ensure!(!zone.is_empty() && zone.len() <= 256, "invalid device zone");
+                    net.validate(id)?;
+                }
+            }
             check(fields)?;
         }
         self.size_limit()
@@ -138,6 +287,7 @@ impl Storage {
         checked(table.clear())?;
         for (key, value) in self.0.get(id).context("missing Lua storage")? {
             checked(match value {
+                Stored::Networks(_) => anyhow::bail!("device data requires typed access"),
                 Stored::Boolean(b) => table.raw_set(key.as_str(), *b),
                 Stored::Integer(n) => table.raw_set(key.as_str(), *n),
                 Stored::Number(n) => table.raw_set(key.as_str(), *n),
@@ -146,5 +296,97 @@ impl Storage {
             })?;
         }
         Ok(())
+    }
+}
+
+impl Storage {
+    pub(super) fn init_drones(&mut self) {
+        self.0.insert("@drones".into(), Fields::new());
+    }
+    pub(super) fn debug_mode(&self, mode: &str) -> Result<()> {
+        let fields = self
+            .0
+            .get(super::drones::ID)
+            .context("missing drone settings")?;
+        ensure!(
+            matches!(mode, "attack" | "follow" | "ignore")
+                && fields.contains_key("mode")
+                && fields.contains_key("mine_center"),
+            "invalid drone settings"
+        );
+        for (k, v) in fields {
+            let Stored::Text(s) = v else {
+                anyhow::bail!("invalid drone value")
+            };
+            ensure!(
+                match k.as_str() {
+                    "mode" => s == mode,
+                    "fetch_item" | "fetch_target" | "drop_target" | "mine_center"
+                    | "attack_target" => s.is_empty(),
+                    _ => false,
+                },
+                "invalid drone field"
+            );
+        }
+        Ok(())
+    }
+    pub(crate) fn drone_births(&self, id: &str) -> Result<Vec<super::DroneBirth>> {
+        let Some(value) = self.0.get("@drones").and_then(|m| m.get(id)) else {
+            return Ok(vec![]);
+        };
+        let Stored::Text(text) = value else {
+            anyhow::bail!("invalid drone roster")
+        };
+        ensure!(text.len() <= 2048, "oversize drone roster");
+        let rows: Vec<super::DroneBirth> = serde_json::from_str(text)?;
+        ensure!(
+            (1..=16).contains(&rows.len())
+                && rows
+                    .windows(2)
+                    .all(|p| p[0].slot.checked_add(1) == Some(p[1].slot) && p[0].time < p[1].time),
+            "invalid drone origin"
+        );
+        Ok(rows)
+    }
+    pub(crate) fn drone_zones(&self) -> impl Iterator<Item = &str> {
+        self.0
+            .get("@drones")
+            .into_iter()
+            .flat_map(|r| r.keys().map(String::as_str))
+    }
+}
+impl super::Session {
+    pub(crate) fn record_drone(&mut self, id: &str, birth: super::DroneBirth) -> Result<()> {
+        let mut births = self.storage.drone_births(id)?;
+        births.push(birth);
+        let entries = self
+            .storage
+            .0
+            .get_mut("@drones")
+            .context("unauthorized drone spawn")?;
+        entries.insert(id.into(), Stored::Text(serde_json::to_string(&births)?));
+        check(entries)?;
+        self.storage.drone_births(id)?;
+        self.storage.size_limit()
+    }
+}
+
+impl Storage {
+    pub(super) fn write_progress(&mut self, r: &super::RpgProgress) -> Result<()> {
+        let fields = self
+            .0
+            .get_mut(super::rpg::ID)
+            .context("RPG system not approved")?;
+        fields.insert("avatar".into(), Stored::Text(serde_json::to_string(r)?));
+        check(fields)?;
+        self.size_limit()
+    }
+    pub(super) fn read_progress(&self) -> Result<super::RpgProgress> {
+        let fields = self.0.get(super::rpg::ID).context("missing RPG storage")?;
+        ensure!(fields.len() == 1, "invalid RPG storage");
+        let Some(Stored::Text(saved)) = fields.get("avatar") else {
+            anyhow::bail!("missing RPG progress")
+        };
+        Ok(serde_json::from_str(saved)?)
     }
 }

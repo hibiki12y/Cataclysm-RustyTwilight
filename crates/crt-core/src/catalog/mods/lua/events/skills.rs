@@ -41,7 +41,18 @@ pub(in crate::catalog::mods::lua) fn prepare_ui(lua: &Lua) -> Result<()> {
     if start.raw_len() > 0 {
         super::dialogue::install(lua)?;
     }
-    if skills.raw_len() == 0 && info.raw_len() == 0 && start.raw_len() == 0 {
+    let actions: Table = lua.named_registry_value("crt.iuse")?;
+    let tablet = actions.contains_key(super::ebook::ACTION)?;
+    if tablet {
+        super::ebook::install_types(lua)?;
+    }
+    if skills.raw_len() == 0
+        && !tablet
+        && info.raw_len() == 0
+        && start.raw_len() == 0
+        && !actions.contains_key("teleporter_controller_use")?
+        && !actions.contains_key(super::remote::ACTION)?
+    {
         return Ok(());
     }
     let globals = lua.globals();

@@ -24,6 +24,20 @@ impl MonsterDefinition {
 impl Monster<'_> {
     /// The survivor's actual position matters for monsters that keep their distance.
     pub fn attitude(&self, player: Point) -> MonsterAttitude {
+        #[cfg(feature = "lua")]
+        match (self.kind.id(), self.lua_value("lua_ai_mode")) {
+            ("mon_lua_ai_debug", Some("ignore")) => return MonsterAttitude::Ignore,
+            ("mon_lua_ai_debug", Some("follow")) => return MonsterAttitude::Follow,
+            ("mon_lua_ai_debug", Some("attack")) => return MonsterAttitude::Attack,
+            ("mon_lua_dancer", _) if self.timers.lua.is_some() => {
+                return if self.lua_value("lua_dance_angry") == Some("1") {
+                    MonsterAttitude::Attack
+                } else {
+                    MonsterAttitude::Ignore
+                }
+            }
+            _ => (),
+        }
         self.definition.map_or(MonsterAttitude::Attack, |def| {
             let distance = player
                 .x

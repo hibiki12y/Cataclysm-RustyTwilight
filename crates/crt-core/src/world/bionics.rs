@@ -15,6 +15,10 @@ pub use surgery::{SurgeryPreview, SurgeryReport};
 #[serde(deny_unknown_fields)]
 pub(super) struct Bionics {
     rules: u64,
+    // This capability comes exclusively from the approved initial world.
+    #[cfg(feature = "lua")]
+    #[serde(skip)]
+    callback_kit: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     surgery: Option<Operations>,
     installed: BTreeMap<String, u16>,
@@ -34,6 +38,7 @@ impl Bionics {
             &self.active,
             self.power,
             self.surgery.is_some(),
+            |b| self.test_module(b),
         )?;
         Ok(())
     }
@@ -44,7 +49,7 @@ impl Bionics {
         active: &BTreeSet<String>,
         power: u64,
     ) -> Result<u64> {
-        Ok(Self::check_modules(data, installed, active, power, true)?.0)
+        Ok(Self::check_modules(data, installed, active, power, true, |_| false)?.0)
     }
 
     fn check_modules(
@@ -53,17 +58,20 @@ impl Bionics {
         active: &BTreeSet<String>,
         power: u64,
         surgical: bool,
+        test_module: impl Fn(&Bionic) -> bool,
     ) -> Result<(u64, BTreeMap<String, u16>)> {
         let mut slots = BTreeMap::<String, u16>::new();
         let mut capacity = 0u64;
         for (id, &n) in installed {
             let b = data.bionic(id).context("unknown bionic")?;
             ensure!(
-                (if surgical {
-                    b.surgical()
-                } else {
-                    b.supported()
-                }) && n != 0
+                (test_module(b)
+                    || if surgical {
+                        b.surgical()
+                    } else {
+                        b.supported()
+                    })
+                    && n != 0
                     && (n == 1 || b.flags.contains("MULTIINSTALL")),
                 "unsupported bionic or duplicate installation: {id}"
             );
@@ -89,17 +97,30 @@ impl Bionics {
         ensure!(power <= capacity, "energy exceeds installed storage");
         ensure!(
             active.iter().all(|id| installed.contains_key(id)
-                && data.bionic(id).is_some_and(|b| if surgical {
-                    b.surgical_switch()
-                } else {
-                    b.switchable()
-                })),
+                && data.bionic(id).is_some_and(|b| test_module(b)
+                    || if surgical {
+                        b.surgical_switch()
+                    } else {
+                        b.switchable()
+                    })),
             "invalid active bionic"
         );
         Ok((capacity, slots))
     }
 
+    fn test_module(&self, b: &Bionic) -> bool {
+        #[cfg(feature = "lua")]
+        if self.callback_kit && matches!(b.id.as_str(), "bio_perpetual_test" | "bio_taste_blocker")
+        {
+            return b.flags.contains("BIONIC_TOGGLED");
+        }
+        let _ = b;
+        false
+    }
     fn switchable(&self, b: &Bionic) -> bool {
+        if self.test_module(b) {
+            return true;
+        }
         if self.surgery.is_some() {
             b.surgical_switch()
         } else {
@@ -175,6 +196,8 @@ impl<'a> World<'a> {
         );
         let mut state = Bionics {
             rules: self.map.catalog().bionic_hash()?,
+            #[cfg(feature = "lua")]
+            callback_kit: false,
             surgery,
             installed: BTreeMap::new(),
             active: BTreeSet::new(),
@@ -240,6 +263,19 @@ impl<'a> World<'a> {
     pub fn bionic_switchable(&self, b: &Bionic) -> bool {
         self.bionics.as_ref().is_some_and(|s| s.switchable(b))
     }
+    #[cfg(feature = "lua")]
+    pub(super) fn install_test_bionic(&mut self, id: &str) -> Result<()> {
+        let s = self.bionics.as_mut().context("missing implant system")?;
+        ensure!(
+            matches!(id, "bio_perpetual_test" | "bio_taste_blocker")
+                && self.elapsed_moves == 0
+                && !s.installed.contains_key(id),
+            "invalid test implant"
+        );
+        s.callback_kit = true;
+        s.installed.insert(id.into(), 1);
+        s.validate(self.map.catalog())
+    }
     pub fn set_bionic(&mut self, id: &str, on: bool) -> Result<()> {
         let b = self.map.catalog().bionic(id).context("unknown bionic")?;
         ensure!(
@@ -253,10 +289,16 @@ impl<'a> World<'a> {
                     && state.power >= u64::from(b.activation_j.max(b.trigger_j)),
                 "already active or insufficient power"
             );
+            #[cfg(feature = "lua")]
+            self.lua_bionic_callback(id, "on_activate")?;
+            let state = self.bionics.as_mut().expect("installed");
             state.power -= u64::from(b.activation_j);
             state.active.insert(id.into());
         } else {
-            ensure!(state.active.remove(id), "inactive bionic");
+            ensure!(state.active.contains(id), "inactive bionic");
+            #[cfg(feature = "lua")]
+            self.lua_bionic_callback(id, "on_deactivate")?;
+            self.bionics.as_mut().expect("installed").active.remove(id);
         }
         self.invalidate_visibility();
         self.observe();
@@ -368,6 +410,17 @@ impl<'a> World<'a> {
         } else {
             s.advance(data, turns);
         }
+        #[cfg(feature = "lua")]
+        if s.callback_kit && s.installed.contains_key("bio_perpetual_test") {
+            let rates = data
+                .test_generation()
+                .expect("validated callback generator");
+            let unit = u64::from(rates[usize::from(s.active.contains("bio_perpetual_test"))]);
+            s.power = s
+                .power
+                .saturating_add(turns.saturating_mul(unit))
+                .min(s.capacity);
+        }
         if count != s.active.len() {
             self.invalidate_visibility();
         }
@@ -435,6 +488,10 @@ impl<'a> World<'a> {
             );
         }
         let mut next = saved.clone();
+        #[cfg(feature = "lua")]
+        {
+            next.callback_kit = initial.callback_kit;
+        }
         next.validate(self.map.catalog())?;
         self.bionics = Some(next);
         Ok(())

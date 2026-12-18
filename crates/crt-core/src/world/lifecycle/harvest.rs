@@ -21,7 +21,7 @@ impl World<'_> {
             .context("unreachable corpse")
     }
 
-    fn body_mut(&mut self, slot: usize) -> Result<&mut Option<Corpse>> {
+    pub(in crate::world) fn body_mut(&mut self, slot: usize) -> Result<&mut Option<Corpse>> {
         let id = self.zones.active.as_deref().unwrap_or("valley");
         Ok(&mut self
             .lifecycle

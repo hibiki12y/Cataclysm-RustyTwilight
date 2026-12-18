@@ -50,6 +50,9 @@ pub struct Bionic {
     pub fuel_options: BTreeSet<String>,
     #[serde(skip_serializing)]
     pub fuel_efficiency: f64,
+    #[cfg(feature = "lua")]
+    #[serde(skip_serializing)]
+    pub(crate) passive_fuel_efficiency: f64,
     #[serde(skip_serializing)]
     pub can_uninstall: Option<bool>,
     #[serde(skip_serializing)]

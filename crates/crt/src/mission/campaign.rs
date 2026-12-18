@@ -62,8 +62,9 @@ pub enum CampaignRules {
     AdvancedTactics,
     Neighborhood,
     Heritage,
-    #[default]
     LayeredLabs,
+    #[default]
+    LuaDevices,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

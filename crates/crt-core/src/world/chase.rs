@@ -49,6 +49,12 @@ impl World<'_> {
                     return;
                 }
             }
+            #[cfg(feature = "lua")]
+            let civilians = if now / (10 * SCALE) != (now - u64::from(slice)) / (10 * SCALE) {
+                self.lua_civilian_turn(now)
+            } else {
+                Default::default()
+            };
             // A counterattack can kill the actor, shifting its successor left.
             let mut index = 0;
             while index < self.zombies.len() {
@@ -65,6 +71,10 @@ impl World<'_> {
                 }
                 if until < now {
                     self.zombies[index].credit += (now - start.max(until)) * u64::from(speed);
+                    #[cfg(feature = "lua")]
+                    if let Some(order) = civilians.get(&slot) {
+                        self.civilian_action(index, *order);
+                    }
                     self.act(index, now);
                 }
                 if self
@@ -238,7 +248,7 @@ impl World<'_> {
         unreachable!("a positive weight must contain the ticket")
     }
 
-    fn take_hit(&mut self, stats: ZombieStats) {
+    pub(super) fn take_hit(&mut self, stats: ZombieStats) {
         let damage = self.roll_melee_dice(stats);
         let part = self.roll_hit_part();
         // Roll even when unarmored, so changing equipment never changes future hit locations.
@@ -305,7 +315,7 @@ impl World<'_> {
 
     /// Search a bounded neighborhood with terrain costs and live occupancy. Stop behind
     /// the leader in a narrow corridor when all squares next to the player are occupied.
-    fn pursuit_step(&self, actor: &Zombie, target: Point) -> Option<(Point, u32)> {
+    pub(super) fn pursuit_step(&self, actor: &Zombie, target: Point) -> Option<(Point, u32)> {
         const RADIUS: u16 = 6;
         const SIDE: usize = RADIUS as usize * 2 + 1;
         let origin = actor.position;

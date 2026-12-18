@@ -4,9 +4,21 @@ mod ai;
 mod bindings;
 pub(super) use ai::{install_ai, validate_ai};
 pub(crate) use ai::{AiDefinition, AiState, AiTurn};
+pub(super) mod callbacks;
+pub(crate) use callbacks::Callback;
+pub(super) mod civilians;
+pub(crate) use civilians::CivilianTurn;
+pub(super) mod drones;
+pub(crate) use drones::{DroneBirth, DroneOrder};
+mod devices;
+mod ebook;
 mod item_use;
+mod remote;
+pub(super) mod rpg;
+pub(crate) use devices::{DeviceEffect, DeviceUse};
 pub(crate) use item_use::HAIRCUT;
 pub(super) use item_use::{appearance, item_actions, Appearance};
+pub use rpg::RpgProgress;
 mod dialogue;
 pub use dialogue::{LuaConversation, LuaMenu};
 mod skills;
@@ -51,8 +63,8 @@ pub(super) const HOOKS: &[&str] = &[
 
 #[derive(Copy, Clone)]
 pub(crate) enum Event<'a> {
-    Save,
-    Load,
+    Save(u64),
+    Load(u64),
     Monster(&'a str, bool),
     Npc(&'a str, bool),
     Killed(&'a str, i32, i32),
@@ -63,8 +75,8 @@ pub(crate) enum Event<'a> {
 impl Event<'_> {
     fn names(self) -> &'static [&'static str] {
         match self {
-            Self::Save => &["on_game_save"],
-            Self::Load => &["on_game_load"],
+            Self::Save(_) => &["on_game_save"],
+            Self::Load(_) => &["on_game_load"],
             Self::Monster(_, false) => &["on_creature_spawn", "on_monster_spawn"],
             Self::Monster(_, true) => &["on_creature_loaded", "on_monster_loaded"],
             Self::Npc(_, false) => &["on_creature_spawn", "on_npc_spawn"],
@@ -81,6 +93,7 @@ pub(crate) struct Session {
     programs: Arc<[Program]>,
     weather: Arc<[Program]>,
     storage: Storage,
+    pub(crate) rpg: Option<RpgProgress>,
     messages: VecDeque<String>,
     pub(crate) skills: Arc<[String]>,
     pub(crate) no_practice: bool,
@@ -110,12 +123,26 @@ impl Session {
                 continue;
             }
             let lua = p.start()?;
-            if p.hooks.contains("on_game_started") {
+            if p.hooks.contains("on_game_started") && !p.callback_test() && !p.rpg() {
                 ensure!(menu.is_none(), "multiple startup menus are unsupported");
                 menu = Some(dialogue::startup(&lua, &p.id, None)?);
                 storage.set_choice(None)?;
             }
-            storage.capture(&p.id, &lua)?;
+            if p.drone_mod() {
+                storage.init_drones();
+            }
+            if p.device_mod() {
+                storage.init_network(&p.id);
+                devices::Network::default().check_storage(&lua, &p.id)?;
+            } else {
+                if p.civilians() {
+                    civilians::defaults(&lua)?;
+                }
+                if p.ebook() {
+                    ebook::verify_cache(&lua)?;
+                }
+                storage.capture(&p.id, &lua)?;
+            }
             programs.push(p.clone());
         }
         if !runtime.skills.is_empty() {
@@ -129,6 +156,7 @@ impl Session {
             no_practice: runtime.no_practice,
             programs: programs.into(),
             storage,
+            rpg: None,
             messages: VecDeque::new(),
         }))
     }
@@ -138,12 +166,15 @@ impl Session {
     pub(crate) fn has_storage(&self) -> bool {
         !self.programs.is_empty()
     }
-    pub(crate) fn save(&self) -> Result<Storage> {
+    pub(crate) fn save(&self, now: u64) -> Result<Storage> {
         let mut next = self.clone();
-        next.emit(Event::Save)?;
+        next.emit(Event::Save(now))?;
+        if let Some(progress) = &next.rpg {
+            next.storage.write_progress(progress)?;
+        }
         Ok(next.storage)
     }
-    pub(crate) fn load(&mut self, saved: &Storage) -> Result<()> {
+    pub(crate) fn load(&mut self, saved: &Storage, now: u64) -> Result<()> {
         saved.check(&self.storage)?;
         if let Some(menu) = &self.menu {
             if let Some(choice) = saved.choice()? {
@@ -152,7 +183,7 @@ impl Session {
         }
         self.messages.clear();
         self.storage = saved.clone();
-        self.emit(Event::Load)?;
+        self.emit(Event::Load(now))?;
         Ok(())
     }
     pub(crate) fn messages(&self) -> &VecDeque<String> {
@@ -182,9 +213,12 @@ impl Session {
         ));
     }
     pub(crate) fn accepts(&self, event: Event<'_>) -> bool {
-        self.programs
-            .iter()
-            .any(|p| event.names().iter().any(|&h| p.hooks.contains(h)))
+        self.programs.iter().any(|p| {
+            !p.house_remote()
+                && !p.civilians()
+                && !p.rpg()
+                && event.names().iter().any(|&h| p.hooks.contains(h))
+        })
     }
     pub(crate) fn emit(&mut self, event: Event<'_>) -> Result<BTreeMap<u32, String>> {
         if !self.accepts(event) {
@@ -194,7 +228,22 @@ impl Session {
         let mut messages = vec![];
         let mut vehicles = BTreeMap::new();
         for p in self.programs.iter() {
-            if !event.names().iter().any(|&h| p.hooks.contains(h)) {
+            if p.house_remote()
+                || p.civilians()
+                || p.rpg()
+                || !event.names().iter().any(|&h| p.hooks.contains(h))
+            {
+                continue;
+            }
+            if p.ebook() {
+                let Event::Load(now) = event else {
+                    anyhow::bail!("unexpected tablet hook")
+                };
+                ebook::load(p, now)?;
+                continue;
+            }
+            if p.device_mod() {
+                devices::passive(&mut storage, p, event, &mut messages)?;
                 continue;
             }
             let lua = p.start()?;

@@ -12,6 +12,16 @@ impl Monster<'_> {
 }
 impl World<'_> {
     pub(in crate::world) fn lua_ai_turn(&mut self, index: usize, now: u64) -> bool {
+        if matches!(
+            self.zombies[index].kind.id(),
+            "mon_lua_ai_debug" | "mon_lua_dancer"
+        ) && self
+            .lua_session
+            .as_ref()
+            .is_some_and(crate::mods::Session::has_drones)
+        {
+            return self.lua_drone_turn(index, now);
+        }
         let actor = &mut self.zombies[index];
         let (Some(def), Some(session)) = (actor.definition, self.lua_session.as_mut()) else {
             return false;

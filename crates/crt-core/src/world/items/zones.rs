@@ -69,3 +69,11 @@ impl Items {
         }
     }
 }
+
+#[cfg(feature = "lua")]
+impl Ground {
+    pub(in crate::world) fn parked_kind(&self, id: u64) -> Option<Item> {
+        let (&first, batch) = self.batches.range(..=id).next_back()?;
+        (id - first < u64::from(batch.units())).then_some(batch.kind)
+    }
+}

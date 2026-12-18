@@ -608,6 +608,12 @@ impl<'a> World<'a> {
         if self.hp == 0 {
             return Outcome::Blocked;
         }
+        #[cfg(feature = "lua")]
+        let previous_gear = self.lua_previous_gear(action);
+        #[cfg(feature = "lua")]
+        if !self.allow_lua_item(action) {
+            return Outcome::Blocked;
+        }
         self.clear_action_feedback();
         let load = self.load();
         // A point-blank blast can change pain during this action. Apply the
@@ -787,6 +793,8 @@ impl<'a> World<'a> {
             cost = cost.saturating_add(self.stumble_cost());
         }
         let elapsed = movement::elapsed_at_speed(cost, speed);
+        #[cfg(feature = "lua")]
+        self.lua_after_item(action, result, previous_gear);
         self.advance_clock(result, cost, elapsed, load);
         result
     }
@@ -799,7 +807,11 @@ impl<'a> World<'a> {
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
         self.regenerate_mana(turns);
         self.advance_bionics(result, turns);
+        #[cfg(feature = "lua")]
+        self.lua_item_ticks(turns);
         self.advance_stamina(result, cost, turns, load);
+        #[cfg(feature = "lua")]
+        self.lua_rpg_clock(start);
         // The breaking blow still uses the weapon's original damage, time,
         // weight and stamina cost. Only later attacks are made bare-handed.
         if matches!(result, Outcome::Hit | Outcome::Killed) {
@@ -823,6 +835,8 @@ impl<'a> World<'a> {
         self.advance_vehicle_power(start);
         self.advance_training(start, result);
         self.expire_spells(turns);
+        #[cfg(feature = "lua")]
+        self.lua_death();
         if self.hp == 0 {
             self.cancel_pursuits();
         }
@@ -865,6 +879,8 @@ impl<'a> World<'a> {
         let damage = damage.min(self.zombies[index].hp);
         let target = self.zombies[index].kind;
         let outcome = if damage == self.zombies[index].hp {
+            #[cfg(feature = "lua")]
+            let maximum = self.zombies[index].stats.hp;
             if !self.kill_monster(index) {
                 return Outcome::Blocked;
             }
@@ -877,6 +893,7 @@ impl<'a> World<'a> {
                     .monster_definition(id)
                     .map_or((0, 0), |m| (m.difficulty, m.difficulty_base));
                 session.notify_death(crate::mods::Event::Killed(id, difficulty, base));
+                session.rpg_kill(maximum);
             }
             Outcome::Killed
         } else {

@@ -2,6 +2,11 @@
 //! replaced on a candidate fleet and validated by the normal placement code.
 mod ai;
 mod appearance;
+mod callbacks;
+mod civilians;
+mod devices;
+mod drones;
+mod rpg;
 use super::World;
 use crate::mods::{Event, LuaRuntime, Session, Storage};
 use anyhow::{ensure, Result};
@@ -44,7 +49,13 @@ impl World<'_> {
             "Lua haircut tools require a campaign with mutations"
         );
         let mut next = self.clone();
+        let mut session = session;
+        let zone = next.active_zone().to_owned();
+        session.populate_civilians(&mut next, &zone, self.civilian_seed(), 0)?;
+        session.bind_remotes(next.active_zone(), &next, 0)?;
         next.lua_session = Some(session);
+        next.start_callback_kit()?;
+        next.start_rpg()?;
         next.lua_actors(false)?;
         let ids = next
             .vehicles()
@@ -62,7 +73,10 @@ impl World<'_> {
             (None, None) => Ok(()),
             (Some(session), None) if !session.has_storage() => Ok(()),
             (Some(session), Some(data)) => {
-                session.load(data)?;
+                session.load(data, self.elapsed_moves / 100)?;
+                self.validate_lua_devices()?;
+                self.validate_drone_history(data)?;
+                self.restore_rpg()?;
                 self.lua_actors(true)
             }
             _ => anyhow::bail!("changed Lua storage modules"),
@@ -86,10 +100,11 @@ impl World<'_> {
         }
         Ok(())
     }
-    pub(super) fn lua_entering_zone(&self, new: &World) -> Result<Option<Session>> {
+    pub(super) fn lua_entering_zone(&self, id: &str, new: &World) -> Result<Option<Session>> {
         let Some(mut session) = self.lua_session.clone() else {
             return Ok(None);
         };
+        session.bind_remotes(id, new, self.items.last_id)?;
         for actor in &new.zombies {
             session.emit(Event::Monster(actor.kind.id(), false))?;
         }

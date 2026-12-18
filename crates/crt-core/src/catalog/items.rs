@@ -1,6 +1,8 @@
 //! Resolve the common BN item fields before interpreting mission-specific slots.
 //! As in Item_factory::load_definition, a copy observes the parent at load time.
 
+#[cfg(feature = "lua")]
+mod callbacks;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -171,6 +173,8 @@ pub(super) struct ItemCatalog {
     pub(super) ranged: ranged::Items,
     pub(super) kinds: BTreeMap<String, Item>,
     definitions: BTreeMap<Item, ItemDefinition>,
+    #[cfg(feature = "lua")]
+    callback_stick: Option<Box<ItemDefinition>>,
     pub(super) weapons: BTreeMap<Item, WeaponStats>,
     pub(super) armor: BTreeMap<Item, ArmorStats>,
     pub(super) garments: BTreeMap<Item, ArmorStats>,
@@ -541,6 +545,20 @@ impl Sources {
             if let Some(stats) = loaded.food.resolve(def) {
                 catalog.food.insert(item, stats);
             }
+            #[cfg(feature = "lua")]
+            if id == "stick_long" && def.kind == "GENERIC" && def.bashing == 0 {
+                let components = def
+                    .materials
+                    .iter()
+                    .filter_map(|m| materials.get(m).copied())
+                    .collect::<Vec<_>>();
+                let durability = DurabilityStats {
+                    max_damage: loaded.max_damage.unwrap_or(4),
+                    chip_resistance: chip_resistance(&components, true),
+                };
+                catalog.callback_stick =
+                    callbacks::near_stick(def, &loaded.slot["attacks"], durability);
+            }
             catalog.kinds.insert(id, item);
             catalog.definitions.insert(item, loaded.definition);
         }
@@ -615,6 +633,10 @@ impl Loaded {
         let def = &mut self.definition;
         id.clone_into(&mut def.id);
         kind.clone_into(&mut def.kind);
+        #[cfg(feature = "lua")]
+        if id == "stick_long" && record.get("attacks").is_some() {
+            self.slot["attacks"] = record["attacks"].clone();
+        }
         if kind == "BIONIC_ITEM" {
             if let Some(d) = record.get("difficulty") {
                 def.cbm_difficulty = Some(serde_json::from_value(d.clone())?);
@@ -754,6 +776,18 @@ impl Loaded {
         if let Some(container) = record.get("container").and_then(Value::as_str) {
             def.default_container = (container != "null").then(|| container.to_owned());
         }
+        // BN also registers item actions on GENERIC objects, including
+        // the non-powered system interface. Battery slots remain tool-only.
+        #[cfg(feature = "lua")]
+        if let Some(actions) = record.get("use_action") {
+            def.use_actions = actions
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(actions), Vec::as_slice)
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+        }
         if matches!(kind, "TOOL" | "TOOL_ARMOR") {
             #[cfg(feature = "lua")]
             if let Some(mags) = record.get("magazines").and_then(Value::as_array) {
@@ -767,16 +801,6 @@ impl Loaded {
                     .collect();
             }
             if let Some(actions) = record.get("use_action") {
-                #[cfg(feature = "lua")]
-                {
-                    def.use_actions = actions
-                        .as_array()
-                        .map_or_else(|| std::slice::from_ref(actions), Vec::as_slice)
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect();
-                }
                 def.firestarter_moves = actions
                     .as_array()
                     .map_or_else(|| std::slice::from_ref(actions), Vec::as_slice)

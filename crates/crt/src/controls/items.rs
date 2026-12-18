@@ -43,6 +43,10 @@ pub struct ItemMenu {
     /// An empty amount means all available charge or space. Zero is an unfinished input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub amount: Option<u32>,
+    /// Persist the action key only. Recompute its script and physical id on resume.
+    #[cfg(feature = "lua")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub callback_key: Option<char>,
 }
 
 impl ItemMenu {
@@ -82,6 +86,10 @@ impl ItemMenu {
 
     /// The source must still be on the original list after replaying a checkpoint.
     pub fn valid_source(&self, world: &World, mode: Mode) -> bool {
+        #[cfg(feature = "lua")]
+        if self.callback_key.is_some() {
+            return self.pending_callback(world, mode).is_some();
+        }
         if self.power.is_some() {
             return mode == Mode::Carried
                 && world.survivor().is_some()
@@ -96,6 +104,35 @@ impl ItemMenu {
             && world
                 .instance(from)
                 .is_some_and(|it| Self::on_list(world, mode, it))
+    }
+
+    #[cfg(feature = "lua")]
+    pub fn pending_callback(&self, world: &World, mode: Mode) -> Option<(Action, String, bool)> {
+        let key = self.callback_key?;
+        if !mode.item_list() || self.pour_from.is_some() || self.editing || self.power.is_some() {
+            return None;
+        }
+        let rows = self.rows(world, mode);
+        let it = rows[self.index(&rows)?];
+        let action = match (mode, self.aiming, key) {
+            (Mode::Nearby, false, '.') => Action::Pickup(it.id),
+            (Mode::Carried, false, 'e') => Action::ToggleInstance(it.id),
+            (Mode::Carried, aiming, key) if aiming || key == '.' => {
+                let position = if aiming {
+                    world.player().neighbor(direction_for_key(key)?)?
+                } else {
+                    world.player()
+                };
+                Action::Drop {
+                    id: it.id,
+                    count: self.count.unwrap_or(it.count),
+                    position,
+                }
+            }
+            _ => return None,
+        };
+        let (q, yes) = world.lua_item_question(action).ok()??;
+        Some((action, q, yes))
     }
 
     pub fn rows(&self, world: &World, mode: Mode) -> Vec<ItemInstance> {
@@ -209,10 +246,34 @@ impl Session<'_> {
         self.notice = None;
     }
 
+    fn request_item(&mut self, key: char, action: Action) -> Result<()> {
+        #[cfg(feature = "lua")]
+        if self.mission.world.lua_item_question(action)?.is_some() {
+            self.menu.callback_key = Some(key);
+            return Ok(());
+        }
+        self.act(key, action);
+        Ok(())
+    }
+
     pub(super) fn item_key(&mut self, key: char) -> Result<()> {
         let carried = self.mode == Mode::Carried;
         if matches!((self.mode, key), (Mode::Carried, ';') | (Mode::Nearby, ',')) {
             self.cancel();
+            return Ok(());
+        }
+        #[cfg(feature = "lua")]
+        if let Some(original) = self.menu.callback_key {
+            let (action, _, yes) = self
+                .menu
+                .pending_callback(&self.mission.world, self.mode)
+                .context("changed Lua equipment prompt")?;
+            ensure!(matches!(key, 'y' | 'n'), "answer Y or N");
+            if (key == 'y') == yes {
+                self.act(original, action);
+            } else {
+                self.cancel();
+            }
             return Ok(());
         }
         if let Some(mode) = self.menu.power {
@@ -244,7 +305,7 @@ impl Session<'_> {
             let position = world.player().neighbor(direction).context("outside map")?;
             let it = selected()?;
             let count = self.menu.count.unwrap_or(it.count);
-            self.act(
+            return self.request_item(
                 step_key(direction),
                 Action::Drop {
                     id: it.id,
@@ -252,7 +313,6 @@ impl Session<'_> {
                     position,
                 },
             );
-            return Ok(());
         }
         match (key, self.menu.pour_from) {
             ('w' | 'k' | 's' | 'j', _) => {
@@ -393,9 +453,9 @@ impl Session<'_> {
                     world.gear_change(id) != Outcome::Blocked,
                     "item cannot be equipped"
                 );
-                self.act(key, Action::ToggleInstance(id));
+                self.request_item(key, Action::ToggleInstance(id))?;
             }
-            ('.', None) if !carried => self.act(key, Action::Pickup(selected()?.id)),
+            ('.', None) if !carried => self.request_item(key, Action::Pickup(selected()?.id))?,
             ('.' | 'd', None) if carried => {
                 let it = selected()?;
                 let count = self.menu.count.unwrap_or(it.count);
@@ -403,14 +463,14 @@ impl Session<'_> {
                 if key == 'd' {
                     self.menu.aiming = true;
                 } else {
-                    self.act(
+                    self.request_item(
                         key,
                         Action::Drop {
                             id: it.id,
                             count,
                             position: world.player(),
                         },
-                    );
+                    )?;
                 }
             }
             _ => bail!("expected an item selection or the menu key to cancel"),

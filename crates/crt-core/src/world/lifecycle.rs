@@ -210,6 +210,17 @@ impl World<'_> {
         Ok(())
     }
 
+    #[cfg(feature = "lua")]
+    pub(super) fn civilian_seed(&self) -> u64 {
+        self.lifecycle.as_ref().map_or(0, |s| s.seed)
+    }
+    #[cfg(feature = "lua")]
+    pub(super) fn civilian_arrival(&self, id: &str) -> u64 {
+        self.lifecycle
+            .as_ref()
+            .and_then(|s| s.zones.get(id))
+            .map_or(0, |z| z.arrived)
+    }
     pub fn lifecycle_enabled(&self) -> bool {
         self.lifecycle.is_some()
     }

@@ -160,7 +160,7 @@ impl<'a> World<'a> {
                 .lua_session
                 .as_ref()
                 .filter(|s| s.has_storage())
-                .map(crate::mods::Session::save)
+                .map(|session| session.save(self.elapsed_moves / 100))
                 .transpose()?,
             community: self.community.as_ref().map(|c| c.state.clone()),
             vehicles: self.fleet.as_ref().map(|f| f.state.clone()),
@@ -267,8 +267,28 @@ impl<'a> World<'a> {
             let initial = if area.id == "valley" {
                 self.clone()
             } else {
-                load_zone(&area.id)?
+                #[cfg(not(feature = "lua"))]
+                {
+                    load_zone(&area.id)?
+                }
+                #[cfg(feature = "lua")]
+                {
+                    let mut initial = load_zone(&area.id)?;
+                    next.prepare_civilians(
+                        &mut initial,
+                        &area.id,
+                        next.civilian_arrival(&area.id),
+                    )?;
+                    initial
+                }
             };
+            #[cfg(feature = "lua")]
+            let initial = next.rebuild_drones(
+                initial,
+                &area.id,
+                s.lua_storage.as_ref(),
+                s.inventory.last_id,
+            )?;
             tiles = tiles
                 .checked_add(usize::from(initial.map.width()) * usize::from(initial.map.height()))
                 .context("zone area overflow")?;

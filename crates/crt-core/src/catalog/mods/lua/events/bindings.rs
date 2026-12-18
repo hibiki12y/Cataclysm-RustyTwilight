@@ -159,7 +159,7 @@ pub(super) fn parameters<'a>(
             params.raw_set("map", map.clone())?;
             return Ok(Some(map));
         }
-        Event::Save | Event::Load => {}
+        Event::Save(_) | Event::Load(_) => {}
     }
     Ok(None)
 }
