@@ -117,7 +117,8 @@ auto write_maps(JsonOut& json) -> void {
     const auto scope = rng_scope(42U);
     json.start_object();
     for (const auto* id :
-         {"mil_barracks_roof", "craft_shop_upper_roof", "water_tower_-1zl", "water_tower_4zl"}) {
+         {"mil_barracks_roof", "craft_shop_upper_roof", "water_tower_-1zl", "water_tower_4zl",
+          "Bastion_Fort_roof_SW", "urban_20_1", "urban_20_2", "lumbermill_1_1_roof"}) {
         CAPTURE(id);
         auto buffer = mapbuffer();
         auto local = mapgen_constructor(buffer);
@@ -125,7 +126,7 @@ auto write_maps(JsonOut& json) -> void {
             tripoint_abs_omt(0, 0, 0), ter_id("t_dirt"), furn_id("f_null"), trap_id("tr_null"));
         auto settings = mapgendata(local, mapgendata::dummy_settings);
         REQUIRE(run_mapgen_func(id, settings));
-        // Every sample has multiple terrain types. Catch defaults to a uniform test field.
+        // The samples all start on non-grass terrain. Catch defaults to a uniform grass field.
         REQUIRE(local.ter(point_omt_ms(0, 0)) != ter_id("t_grass"));
         json.member(id);
         json.start_array();

@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
-use crt_core::{Catalog, Definition, Distance, MapSpec, Point};
+use crt_core::{Catalog, Definition, Distance, MapLibrary, MapSpec, Point};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -92,31 +92,14 @@ fn compare_step(data: &Catalog, step: &Step) -> Result<()> {
 }
 
 /// Compare both layers, including placements inherited from a palette and null furniture.
-fn compare_maps(data: &Catalog, reference: &Reference) -> Result<usize> {
-    let samples = [
-        ("mil_barracks_roof", "barracks.json"),
-        ("craft_shop_upper_roof", "Glassblower.json"),
-        ("water_tower_-1zl", "water_tower/water_tower_-1zl.json"),
-        ("water_tower_4zl", "water_tower/water_tower_4zl.json"),
-    ];
+fn compare_maps(data: &Catalog, maps: &MapLibrary, reference: &Reference) -> Result<usize> {
     ensure!(
-        samples.len() == reference.maps.len(),
-        "unexpected number of reference maps"
+        reference.maps.len() == 8,
+        "expected eight BN reference maps"
     );
     let mut squares = 0;
-    for (id, name) in samples {
-        let path = Path::new("data/json/mapgen").join(name);
-        let records: Vec<Value> = serde_json::from_slice(&fs::read(&path)?)?;
-        let mut record = records
-            .into_iter()
-            .find(|entry| entry["om_terrain"] == id)
-            .with_context(|| format!("missing {id} in {}", path.display()))?;
-        let spec: MapSpec = serde_json::from_value(record["object"].take())?;
-        let map = spec.build(data)?;
-        let cells = reference
-            .maps
-            .get(id)
-            .with_context(|| format!("BN missing map {id}"))?;
+    for (id, cells) in &reference.maps {
+        let map = maps.build(data, id, 0)?;
         ensure!(
             map.width() == 24 && map.height() == 24 && cells.len() == 24 * 24,
             "{id} size mismatch"
@@ -147,7 +130,7 @@ fn main() -> Result<()> {
         .context("run just crt-compare from the repository root")?;
     let reference: Reference = serde_json::from_slice(&fs::read(&path)?)
         .with_context(|| format!("invalid reference {path:?}"))?;
-    let data = Catalog::load(Path::new("data/json"))?;
+    let (data, maps) = Catalog::load_with_maps(Path::new("data/json"))?;
     compare_layer(&reference.terrain, data.terrains(), "t_null")?;
     compare_layer(&reference.furniture, data.furnishings(), "f_null")?;
     ensure!(
@@ -165,7 +148,7 @@ fn main() -> Result<()> {
     for step in &reference.steps {
         compare_step(&data, step)?;
     }
-    let squares = compare_maps(&data, &reference)?;
+    let squares = compare_maps(&data, &maps, &reference)?;
     println!(
         "Matched BN on {} terrain, {} furniture, {} lines, {} steps and {squares} map squares.",
         reference.terrain.len(),
