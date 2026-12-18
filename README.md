@@ -3,11 +3,12 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.4** you can check your inventory, treat wounds with bandages and save a mission to resume later.
+In **v0.5.0** you can wield a baseball bat and wear a leather jacket against three kinds of zombies.
 
 In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
-then cross the river to send a rescue signal from the radio tower `>`. Eight zombies guard
-the buildings and bridges. Time advances only when you act.
+then cross the river to send a rescue signal from the radio tower `>`. Five regular zombies `Z`
+guard the shelter, depot and cabins, two decayed zombies `z` guard the bridges and one tough zombie `B`
+guards the tower. Time advances only when you act.
 
 ## Play survival mode
 
@@ -18,30 +19,49 @@ and 21 rows. The client reads the BN data in this checkout and runs without SDL 
 cargo run --locked -- --survival --lang en
 ```
 
-The default seed is **42**, with a 279-second limit. In the E4 shelter, press `s` once to pick up
-three bandages `!`. Press `s` three more times to open the south door and reveal a zombie `Z`.
-Press `s` again to step into the doorway and twice more to kill the zombie. You have 91 HP left.
+The default seed is **42**, with a 285-second limit. Start in the E4 shelter.
 
-Press **I** to open your inventory and **F** to use one bandage. This brings you back to 100 HP.
+1. Type `aeddva` (or `4e66v4`) to gear up in six seconds. Step left onto the bat `/` and press **E**
+   to wield it. Step right twice onto the jacket `[` and press **V** to put it on. Step left to return
+   to the starting square.
+2. Press `s` seven times. You pick up three bandages `!`, open the south door, step into the doorway
+   and strike the zombie twice. You have **97 HP** after the kill.
+3. Press **I** to open your inventory and **F** to use one bandage. This brings you back to **100 HP**.
+
 A bandage restores up to 20 missing HP, then three seconds pass. Zombies can attack during that time.
 Each of the three cabins also has a pack of three bandages.
 
 Press **M** to find the depot in B4 and the tower in E2. Press **M** again, then **G** to
-mark a route to the next objective. Allow extra time for fighting and healing. Stepping onto `*` picks
-up the battery. Reaching `>` installs it in the relay and sends the signal.
+mark a route to the next objective. Allow extra time for gear changes, fighting and healing.
+Stepping onto `*` picks up the battery. Reaching `>` installs it in the relay and sends the signal.
 
-| Keys                        | Action                                                        |
-| --------------------------- | ------------------------------------------------------------- |
-| Arrows, WASD, hjkl, numpad  | Move. Bump a closed door to open it, then step through.       |
-| 7/9/1/3 or y/u/b/n          | Move diagonally                                               |
-| Move toward an adjacent `Z` | Strike in place for 40 damage in one second                   |
-| O or C, then a direction    | Open or close a door. Esc cancels.                            |
-| M / G                       | Toggle the overmap / route guidance in Dusk Valley            |
-| I                           | Open or close the inventory. Time pauses. Esc closes it.      |
-| F                           | Use a bandage in survival mode, including from the inventory. |
-| P                           | Save the current mission                                      |
-| . or 5                      | Wait one turn                                                 |
-| R / Q                       | Restart with the same map / quit                              |
+| Keys                        | Action                                                       |
+| --------------------------- | ------------------------------------------------------------ |
+| Arrows, WASD, hjkl, numpad  | Move. Bump a closed door to open it, then step through.      |
+| 7/9/1/3 or y/u/b/n          | Move diagonally                                              |
+| Move toward `Z`, `z` or `B` | Strike an adjacent enemy for 40 damage, or 66 with the bat   |
+| O or C, then a direction    | Open or close a door. Esc cancels.                           |
+| M / G                       | Toggle the overmap / route guidance in Dusk Valley           |
+| I                           | Open or close the inventory. Time pauses. Esc closes it.     |
+| E                           | Wield or stow the bat                                        |
+| V                           | Wear or remove the jacket. It blocks up to 3 damage per hit. |
+| F                           | Use a bandage                                                |
+| P                           | Save the current mission                                     |
+| . or 5                      | Wait one turn                                                |
+| R / Q                       | Restart with the same map / quit                             |
+
+In survival mode, **E**, **V** and **F** also work from the inventory. Each strike and each
+gear change takes one second. Trying to equip an item you do not have costs no time.
+
+<details>
+<summary>Watch a v0.5 run with the bat, jacket and three zombie types (24 seconds, Korean)</summary>
+
+![The survivor equips both items, fights at the shelter and crosses the bridge to reach the tower.](crates/docs/gear.ko.webp)
+
+On seed 42 the player kills the shelter guard and uses one bandage, then slips past a decayed zombie
+on the bridge and a tough one at the tower. They send the signal in 208.06 seconds with 68 HP and three kills.
+
+</details>
 
 <details>
 <summary>Watch the player save, resume and use a bandage in v0.4 (19.2 seconds, Korean)</summary>
@@ -76,13 +96,23 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
+**Upgrading from v0.4?** CRT v0.5.0 refuses to load or overwrite saves from other versions.
+If `crt-save.json` holds an older mission, start a new one with a separate save path.
+
 ```sh
-cargo run --quiet --locked -- --survival --replay sssssss --save demo.json
-cargo run --quiet --locked -- --load demo.json --replay if
+cargo run --locked -- --survival --save crt-v05.json --lang en
 ```
 
-The first command saves just after the first kill. The second opens your inventory, uses a bandage
-and prints the result as JSON. You have 100 HP and two bandages. Omitting `--save` leaves `demo.json` unchanged.
+To try saving and resuming without an interactive terminal, run these two commands.
+
+```sh
+cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v05.json
+cargo run --quiet --locked -- --load demo-v05.json --replay if
+```
+
+The first command saves just after the first kill with both items equipped. The second opens your
+inventory, uses a bandage and prints the result as JSON. You have 100 HP and two bandages.
+Omitting `--save` leaves `demo-v05.json` unchanged.
 
 `--load` and `--save` work only with regular play or `--replay`. A save includes its seed and mode,
 so omit `--seed` and `--survival` when loading. The replay input cannot contain `p`.
@@ -114,16 +144,22 @@ prints the first frame and exits.
 ## Inspect a map or replay a route
 
 ```sh
+cargo run --locked -- --help
 cargo run --locked -- --survival --overmap --lang en
 cargo run --locked -- --survival --demo --lang en
 keys=$(cargo run --quiet --locked -- --survival --route)
 cargo run --quiet --locked -- --survival --replay "$keys"
 ```
 
-`--overmap` prints the regional map. `--demo` shows the final frame of a winning run.
-`--route` prints the input sequence, including attacks, and reports the seed and mode on standard error.
-Pass the keys to `--replay` with the same mode and seed for a JSON result.
-The result includes an `inventory` object with counts by item ID only when you are carrying items.
+`--help` lists the options and controls. `--overmap` prints the regional map. `--demo` shows the
+final frame of a winning run. `--route` prints the keys for that run, including gear changes and
+attacks, and reports the seed and mode on standard error. On seed 42 this route sends the signal
+in **203.06 seconds** with **65 HP**, two kills and three bandages left.
+
+Pass the keys to `--replay` with the same mode and seed to get the final state as JSON.
+In survival mode, `equipment` shows the weapon, armor, attack damage and protection. Each entry in
+`zombies` gives a surviving enemy's BN ID, position and HP. When you carry items, `inventory`
+lists counts by BN ID, including equipped gear. Every 100 `elapsed_moves` is one game second.
 
 ```sh
 cargo run --locked -- --list-maps
@@ -136,8 +172,9 @@ The preview shows a 24×24 section of BN terrain and furniture. Use `--data-dir 
 another BN `data/json` directory. With the [BN build dependencies](docs/en/dev/building/cmake.md)
 and [just](https://just.systems/), run `just crt-compare` to compare Rust results with the C++ engine.
 
-CRT supports single-level missions with doors, zombie pursuit, melee combat, batteries and bandages. Full BN world
-generation, the complete BN combat rules, mods and BN save files remain outside this version.
+CRT supports single-level missions with doors, zombie pursuit, melee combat, gear, batteries and
+bandages. Full BN world generation, the complete BN combat rules, mods and BN save files remain
+outside this version.
 The Rust code and missions follow the Cataclysm and Bright
 Nights contributors’ [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) license.
 See [LICENSE.txt](LICENSE.txt) for component-specific terms.

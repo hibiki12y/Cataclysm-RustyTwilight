@@ -5,6 +5,8 @@
 - Keep BN map rules in `crt-core`. Keep terminal I/O, controls and the relay scenario in `crt`.
 - Check CLI defaults against `--help` when combining modes. For example, `--overmap` uses seed 0
   on its own and seed 42 with `--survival`. An explicit `--seed` takes precedence in both modes.
+- Check both languages at 56×21 and 80×24 after sidebar changes. At the minimum size only
+  14 map rows are visible, so assert that key hints appear as well as checking line widths.
 - Test saves with a separate data directory. The catalog scans every JSON file under its root,
   so keep checkpoints outside it and check explicit autosave paths before entering the terminal.
 - Check data-dependent assumptions against the checkout. In particular, passability and
