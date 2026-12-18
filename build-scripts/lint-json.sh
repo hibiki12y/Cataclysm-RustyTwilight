@@ -1,5 +1,7 @@
 #!/bin/sh
-find . -name ".*" -not -name "." -prune -o -name "*.json" -type f -print0 |
+# CMake fetches third-party test fixtures under out/build. Cargo writes metadata in target.
+find . \( -name ".*" ! -name "." -o -path "./out/build" -o -path "./target" \) -prune \
+    -o -name "*.json" -type f -print0 |
 python3 -c '
 import json
 import sys
