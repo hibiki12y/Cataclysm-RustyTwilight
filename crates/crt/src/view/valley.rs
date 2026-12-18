@@ -79,6 +79,18 @@ fn arrow(direction: Direction) -> char {
 }
 
 impl View {
+    pub(super) fn combat_stats(&self, game: &Mission) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &game.world;
+        format!(
+            "{} {}  {} {}",
+            tr("공격", "ATK"),
+            world.attack_damage(),
+            tr("방어", "Armor"),
+            world.protection(),
+        )
+    }
+
     pub(super) fn health(&self, game: &Mission) -> String {
         if !game.survival {
             return String::new();
@@ -178,24 +190,34 @@ impl View {
                 String::new(),
             ]);
         }
-        if game.survival && !game.phase.finished() {
-            let distance = |p: Point| here.x.abs_diff(p.x).max(here.y.abs_diff(p.y));
+        if game.survival {
+            labels.push(self.paint(WATER, self.combat_stats(game)));
+            if !game.phase.finished() {
+                let distance = |p: Point| here.x.abs_diff(p.x).max(here.y.abs_diff(p.y));
+                if let Some(zombie) = visible.iter().min_by_key(|z| distance(z.position)) {
+                    let (symbol, color, name) = self.enemy(zombie.kind);
+                    labels.push(self.paint(color, name));
+                    labels.push(self.paint(
+                        color,
+                        format!(
+                            "{symbol}  {}  HP {}",
+                            offset(self.language, here, zombie.position),
+                            zombie.hp
+                        ),
+                    ));
+                } else {
+                    labels.push(self.paint(DIM, tr("보이는 좀비 없음", "No zombies in view")));
+                }
+            }
+            // At 21 rows the shelter has room for the equipment key or the enemy legend.
+            labels.push(self.paint(WATER, tr("/ 방망이  [ 재킷", "/ Bat  [ Jacket")));
+            if visible.is_empty() && !game.phase.finished() {
+                labels.push(tr("Z 일반  z 부패  B 강인", "Z Basic  z Rot  B Tough").into());
+            }
+        } else {
             labels.push(String::new());
-            labels.push(match visible.iter().min_by_key(|z| distance(z.position)) {
-                Some(zombie) => self.paint(
-                    DANGER,
-                    format!(
-                        "Z  {}  HP {}",
-                        offset(self.language, here, zombie.position),
-                        zombie.hp
-                    ),
-                ),
-                None => self.paint(DIM, tr("보이는 좀비 없음", "No zombies in view")),
-            });
-            labels.push(tr("Z 쪽으로 이동해 공격", "Move into Z to attack").into());
         }
         labels.extend([
-            String::new(),
             tr("♣ 나무  ~ 물  = 다리", "♣ Tree  ~ Water = Bridge").into(),
             tr("+ 문   \" 창문  ░ 도로", "+ Door  \" Glass  ░ Road").into(),
         ]);

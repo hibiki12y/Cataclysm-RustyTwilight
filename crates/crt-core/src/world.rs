@@ -3,10 +3,10 @@
 mod chase;
 mod items;
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 pub use items::Item;
 
-use crate::{random::Random, Cell, Direction, Distance, Map, Point, ZombieStats};
+use crate::{random::Random, Cell, Direction, Distance, Map, Point, ZombieKind, ZombieStats};
 
 /// src/calendar.h converts one turn to 100 movement points.
 pub const MOVES_PER_TURN: u32 = 100;
@@ -20,6 +20,8 @@ pub enum Action {
     Close(Direction),
     Wait,
     Bandage,
+    ToggleBat,
+    ToggleJacket,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,10 +36,17 @@ pub enum Outcome {
     Bandaged,
     FullHealth,
     NoBandage,
+    Wielded,
+    Stowed,
+    Worn,
+    Removed,
+    NoBat,
+    NoJacket,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Zombie {
+    pub kind: ZombieKind,
     pub position: Point,
     pub hp: u16,
     stats: ZombieStats,
@@ -56,7 +65,9 @@ pub struct World<'a> {
     hp: u16,
     kills: u32,
     damage_taken: u16,
+    blocked_damage: u16,
     damage_dealt: u16,
+    last_target: Option<ZombieKind>,
     items: items::Items,
     last_pickup: Option<Item>,
     healed: u16,
@@ -78,7 +89,9 @@ impl<'a> World<'a> {
             hp: PLAYER_MAX_HP,
             kills: 0,
             damage_taken: 0,
+            blocked_damage: 0,
             damage_dealt: 0,
+            last_target: None,
             items: items::Items::default(),
             last_pickup: None,
             healed: 0,
@@ -111,9 +124,19 @@ impl<'a> World<'a> {
         self.damage_taken
     }
 
+    /// Damage stopped by the jacket across all hits during the last action.
+    pub fn blocked_damage(&self) -> u16 {
+        self.blocked_damage
+    }
+
     /// Actual damage dealt by the player's last strike, excluding overkill.
     pub fn damage_dealt(&self) -> u16 {
         self.damage_dealt
+    }
+
+    /// The enemy struck on this action, including one removed by a killing blow.
+    pub fn last_target(&self) -> Option<ZombieKind> {
+        self.last_target
     }
 
     /// Living enemies in their deterministic turn order.
@@ -127,6 +150,20 @@ impl<'a> World<'a> {
     }
 
     pub fn spawn_zombie(&mut self, position: Point, stats: ZombieStats) -> Result<()> {
+        self.spawn(position, ZombieKind::Basic, stats)
+    }
+
+    /// Spawn the selected monster with the map catalog's combat stats.
+    pub fn spawn_enemy(&mut self, position: Point, kind: ZombieKind) -> Result<()> {
+        let stats = self
+            .map
+            .catalog()
+            .zombie_stats(kind)
+            .with_context(|| format!("missing {} definition", kind.id()))?;
+        self.spawn(position, kind, stats)
+    }
+
+    fn spawn(&mut self, position: Point, kind: ZombieKind, stats: ZombieStats) -> Result<()> {
         stats.validate()?;
         ensure!(
             self.map.at(position).and_then(Cell::move_cost).is_some(),
@@ -137,6 +174,7 @@ impl<'a> World<'a> {
             "occupied zombie position {position:?}"
         );
         self.zombies.push(Zombie {
+            kind,
             position,
             hp: stats.hp,
             stats,
@@ -159,12 +197,36 @@ impl<'a> World<'a> {
             return Outcome::Blocked;
         }
         self.damage_dealt = 0;
+        self.last_target = None;
         self.damage_taken = 0;
+        self.blocked_damage = 0;
         self.last_pickup = None;
         self.healed = 0;
         let mut cost = MOVES_PER_TURN;
         let result = match action {
             Action::Wait => Outcome::Waited,
+            Action::ToggleBat => {
+                if self.count(Item::Bat) == 0 {
+                    return Outcome::NoBat;
+                }
+                self.items.bat_equipped = !self.items.bat_equipped;
+                if self.bat_equipped() {
+                    Outcome::Wielded
+                } else {
+                    Outcome::Stowed
+                }
+            }
+            Action::ToggleJacket => {
+                if self.count(Item::Jacket) == 0 {
+                    return Outcome::NoJacket;
+                }
+                self.items.jacket_equipped = !self.items.jacket_equipped;
+                if self.jacket_equipped() {
+                    Outcome::Worn
+                } else {
+                    Outcome::Removed
+                }
+            }
             Action::Bandage => {
                 let Some(stats) = self.bandage_stats() else {
                     return Outcome::NoBandage;
@@ -220,8 +282,9 @@ impl<'a> World<'a> {
     }
 
     fn strike(&mut self, index: usize) -> Outcome {
+        self.last_target = Some(self.zombies[index].kind);
+        self.damage_dealt = self.attack_damage().min(self.zombies[index].hp);
         let hp = &mut self.zombies[index].hp;
-        self.damage_dealt = PLAYER_DAMAGE.min(*hp);
         *hp -= self.damage_dealt;
         if *hp > 0 {
             return Outcome::Hit;

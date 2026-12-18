@@ -1,4 +1,4 @@
-//! Render the normal controller state in a small arena. Fixed 5d1 attacks make HP predictable.
+//! Fixed 5d1 attacks keep HP predictable. Gear bonuses differ from BN to catch hardcoded labels.
 
 use std::sync::OnceLock;
 
@@ -22,6 +22,12 @@ fn arena(enemy_x: u16, door: bool, supplies: Option<Point>) -> Session<'static> 
                 {"type":"terrain","id":"closed","name":"door","symbol":"+","move_cost":0,"open":"open"},
                 {"type":"terrain","id":"open","copy-from":"floor","symbol":"'","close":"closed"},
                 {"type":"MAGAZINE","id":"medium_battery_cell","capacity":425},
+                {"type":"GENERIC","id":"bat","bashing":19},
+                {"type":"ARMOR","id":"jacket_leather","material_thickness":2},
+                {"type":"MONSTER","id":"mon_zombie_rot","hp":55,"speed":70,
+                 "vision_night":3,"melee_dice":3,"melee_dice_sides":2},
+                {"type":"MONSTER","id":"mon_zombie_tough","hp":100,"speed":85,
+                 "vision_night":3,"melee_dice":4,"melee_dice_sides":3,"attack_cost":115},
                 {"type":"COMESTIBLE","id":"bandages","charges":3,
                  "use_action":{"type":"heal","bandages_power":3,"move_cost":300}}
             ]"#,
@@ -218,6 +224,125 @@ fn visible_zombie_covers_supplies() {
     assert!(frame(&session, Language::En).contains("@.Z...*"));
     session.key('.').unwrap();
     assert!(frame(&session, Language::En).contains("@Z!...*"));
+}
+
+/// Open a door and follow the route to ensure gear respects sight and stays visible over guidance.
+#[test]
+fn equipment_pickups_and_toggles_update_both_views() {
+    let mut session = encounter(34, true);
+    for (x, item) in [(2, Item::Bat), (3, Item::Jacket)] {
+        session
+            .mission
+            .world
+            .place_item(Point { x, y: 0 }, item, 1)
+            .unwrap();
+    }
+    let start = frame(&session, Language::Ko);
+    assert!(start.contains("@+....*") && start.contains("/ 방망이  [ 재킷"));
+    assert!(frame(&session, Language::En).contains("/ Bat  [ Jacket"));
+    session.replay("dg").unwrap();
+    assert!(frame(&session, Language::Ko).contains("@•/[••*"));
+    session.replay("dd").unwrap();
+    assert!(frame(&session, Language::Ko).contains("야구 방망이 획득"));
+    session.key('d').unwrap();
+    assert!(frame(&session, Language::En).contains("Picked up a jacket."));
+
+    session.key('i').unwrap();
+    let bag = frame(&session, Language::En);
+    assert!(bag.contains("/  Baseball bat × 1") && bag.contains("ATK +19"));
+    assert!(bag.contains("[  Leather jacket × 1") && bag.contains("Armor +2"));
+    assert!(bag.contains("E  Wield  /  1.00 s") && bag.contains("V  Wear  /  1.00 s"));
+    assert_eq!(bag.matches("In bag").count(), 2);
+    session.key('e').unwrap();
+    let armed = frame(&session, Language::En);
+    assert!(armed.contains("Wielding the bat.") && armed.contains("ATK 59  Armor 0"));
+    session.replay("iv").unwrap();
+    let armored = frame(&session, Language::Ko);
+    assert!(armored.contains("재킷을 입었습니다.") && armored.contains("공격 59  방어 2"));
+    session.key('i').unwrap();
+    let equipped = frame(&session, Language::Ko);
+    assert!(equipped.contains("야구 방망이 × 1") && equipped.contains("가죽 재킷 × 1"));
+    assert!(equipped.contains("E  넣기") && equipped.contains("V  벗기"));
+    assert_eq!(equipped.matches("장착 중").count(), 2);
+    session.replay("ev").unwrap();
+    let unarmed = frame(&session, Language::En);
+    assert!(unarmed.contains("Took off the jacket.") && unarmed.contains("ATK 40  Armor 0"));
+}
+
+/// Empty slots explain why toggling gear from the map or inventory spends no time.
+#[test]
+fn missing_equipment_is_visible_and_costs_nothing() {
+    let mut session = encounter(1, false);
+    session.key('e').unwrap();
+    assert!(frame(&session, Language::Ko).contains("방망이가 없습니다."));
+    session.key('i').unwrap();
+    assert_eq!(
+        frame(&session, Language::En).matches("Not carried").count(),
+        2
+    );
+    session.key('v').unwrap();
+    let map = frame(&session, Language::En);
+    assert!(map.contains("No jacket in inventory.") && map.contains("0.00 s"));
+    assert_eq!(session.mission.world.elapsed_moves(), 0);
+}
+
+/// Heal through three fixed attacks to separate the jacket's total absorption from actual HP loss.
+#[test]
+fn a_worn_jacket_reports_damage_prevented_during_treatment() {
+    let mut session = arena(1, false, Some(Point { x: 1, y: 1 }));
+    session
+        .mission
+        .world
+        .place_item(Point { x: 0, y: 1 }, Item::Jacket, 1)
+        .unwrap();
+    session.replay("svdif").unwrap();
+    let ko = frame(&session, Language::Ko);
+    assert!(ko.contains("+11 HP") && ko.contains("피격 -9 HP") && ko.contains("막음 6"));
+    let en = frame(&session, Language::En);
+    assert!(en.contains("HP 91/100") && en.contains("You -9 HP") && en.contains("Block 6"));
+    session.key('w').unwrap();
+    let hit = frame(&session, Language::En);
+    assert!(hit.contains("Z -40 HP") && hit.contains("You -3 HP") && hit.contains("Block 2"));
+}
+
+/// Strike each variant until it dies. Its last hit must retain the same symbol as the map and HP panel.
+#[test]
+fn enemy_kinds_agree_across_the_map_panel_and_killing_blow() {
+    for (kind, symbol, ko, en, hp, keys, last_hit) in [
+        (
+            ZombieKind::Decayed,
+            'z',
+            "부패한 좀비",
+            "Decayed zombie",
+            55,
+            "dd",
+            15,
+        ),
+        (
+            ZombieKind::Tough,
+            'B',
+            "강인한 좀비",
+            "Tough zombie",
+            100,
+            "ddd",
+            20,
+        ),
+    ] {
+        let mut session = encounter(34, false);
+        session
+            .mission
+            .world
+            .spawn_enemy(Point { x: 1, y: 0 }, kind)
+            .unwrap();
+        let panel = frame(&session, Language::Ko);
+        assert!(panel.contains(&format!("@{symbol}....*")) && panel.contains(ko));
+        assert!(panel.contains(&format!("{symbol}  동 1  HP {hp}")));
+        assert!(frame(&session, Language::En).contains(en));
+        session.replay(keys).unwrap();
+        let kill = frame(&session, Language::En);
+        assert!(kill.contains(&format!("Zombie killed!  {symbol} -{last_hit} HP")));
+        assert!(kill.contains("No zombies in view"));
+    }
 }
 
 /// The terminal reports save results without replacing the active map, inventory or objective.

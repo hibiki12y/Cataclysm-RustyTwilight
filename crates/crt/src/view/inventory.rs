@@ -1,9 +1,9 @@
 //! The inventory is a paused view of the current mission, including supplies still needed.
 
-use crt_core::{Item, PLAYER_MAX_HP};
+use crt_core::{Item, MOVES_PER_TURN, PLAYER_MAX_HP};
 use unicode_width::UnicodeWidthStr;
 
-use super::{seconds, View, AMBER, DIM, MINT, PALE, RUST};
+use super::{seconds, View, AMBER, DIM, MINT, PALE, RUST, WATER};
 use crate::mission::{Mission, Phase};
 
 impl View {
@@ -40,7 +40,11 @@ impl View {
                     seconds(game.remaining())
                 ),
             ),
-            format!("  {}", self.health(game)),
+            if game.survival {
+                format!("  {}    {}", self.health(game), self.combat_stats(game))
+            } else {
+                String::new()
+            },
             String::new(),
             self.paint(
                 AMBER,
@@ -100,7 +104,7 @@ impl View {
                     "     Zombies can attack while you heal.",
                 )
             };
-            lines.extend([hint.into(), String::new()]);
+            lines.push(hint.into());
             if !game.phase.finished() {
                 let action = tr("  F  붕대 사용", "  F  Apply a bandage");
                 lines.push(if count > 0 && gain > 0 {
@@ -110,8 +114,55 @@ impl View {
                 });
             }
         }
+        if game.survival {
+            lines.push(String::new());
+            let gear = [
+                (
+                    Item::Bat,
+                    tr("/  야구 방망이", "/  Baseball bat"),
+                    world
+                        .bat_damage()
+                        .map(|v| format!("{} +{v}", tr("공격", "ATK"))),
+                    world.bat_equipped(),
+                    tr("E  들기", "E  Wield"),
+                    tr("E  넣기", "E  Stow"),
+                ),
+                (
+                    Item::Jacket,
+                    tr("[  가죽 재킷", "[  Leather jacket"),
+                    world
+                        .jacket_protection()
+                        .map(|v| format!("{} +{v}", tr("방어", "Armor"))),
+                    world.jacket_equipped(),
+                    tr("V  입기", "V  Wear"),
+                    tr("V  벗기", "V  Take off"),
+                ),
+            ];
+            for (item, name, bonus, equipped, put_on, take_off) in gear {
+                let Some(bonus) = bonus else { continue };
+                let count = world.count(item);
+                let status = if equipped {
+                    tr("장착 중", "Equipped")
+                } else if count > 0 {
+                    tr("가방 안", "In bag")
+                } else {
+                    tr("미보유", "Not carried")
+                };
+                let action = if game.phase.finished() {
+                    String::new()
+                } else if count == 0 {
+                    format!("   {put_on}")
+                } else {
+                    let key = if equipped { take_off } else { put_on };
+                    format!("   {key}  /  {} s", seconds(u64::from(MOVES_PER_TURN)))
+                };
+                lines.push(self.paint(WATER, row(&format!("{name} × {count}"), &bonus)));
+                lines.push(self.paint(if count == 0 { DIM } else { PALE }, row(&action, status)));
+            }
+        } else {
+            lines.push(String::new());
+        }
         lines.extend([
-            String::new(),
             rule,
             tr(
                 "  I / Esc 닫기    P 저장    R 재시작    Q 종료",

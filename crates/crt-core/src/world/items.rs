@@ -4,19 +4,23 @@ use std::collections::HashMap;
 
 use anyhow::{ensure, Result};
 
-use super::World;
+use super::{World, PLAYER_DAMAGE};
 use crate::{BandageStats, Cell, Point};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Item {
     Battery,
     Bandage,
+    Bat,
+    Jacket,
 }
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Items {
     ground: HashMap<Point, (Item, u16)>,
     carried: HashMap<Item, u16>,
+    pub(super) bat_equipped: bool,
+    pub(super) jacket_equipped: bool,
 }
 
 impl Items {
@@ -37,10 +41,18 @@ impl World<'_> {
             "invalid item position {pos:?}"
         );
         ensure!(self.item_at(pos).is_none(), "item already at {pos:?}");
-        ensure!(
-            item != Item::Bandage || self.bandage_stats().is_some(),
-            "missing bandages definition"
-        );
+        match item {
+            Item::Battery => {}
+            Item::Bandage => ensure!(
+                self.bandage_stats().is_some(),
+                "missing bandages definition"
+            ),
+            Item::Bat => ensure!(self.bat_damage().is_some(), "missing bat definition"),
+            Item::Jacket => ensure!(
+                self.jacket_protection().is_some(),
+                "missing jacket_leather definition"
+            ),
+        }
         let mut room = u16::MAX - self.count(item);
         for &(kind, quantity) in self.items.ground.values() {
             if kind == item {
@@ -56,16 +68,22 @@ impl World<'_> {
         self.items.ground.get(&pos).map(|&(item, _)| item)
     }
 
+    /// Includes the equipped unit, if any.
     pub fn count(&self, item: Item) -> u16 {
         self.items.carried.get(&item).copied().unwrap_or_default()
     }
 
-    /// Remove one carried unit, for example when installing a battery at the relay.
+    /// Remove one unequipped unit, for example when installing a battery at the relay.
     pub fn consume(&mut self, item: Item) -> bool {
+        let equipped = match item {
+            Item::Bat => self.bat_equipped(),
+            Item::Jacket => self.jacket_equipped(),
+            Item::Battery | Item::Bandage => false,
+        };
         let Some(count) = self.items.carried.get_mut(&item) else {
             return false;
         };
-        if self.hp == 0 || *count == 0 {
+        if self.hp == 0 || *count <= u16::from(equipped) {
             return false;
         }
         *count -= 1;
@@ -87,5 +105,40 @@ impl World<'_> {
 
     pub fn battery_capacity(&self) -> Option<u16> {
         self.map.catalog().battery_capacity()
+    }
+
+    pub fn bat_equipped(&self) -> bool {
+        self.items.bat_equipped
+    }
+
+    pub fn jacket_equipped(&self) -> bool {
+        self.items.jacket_equipped
+    }
+
+    pub fn bat_damage(&self) -> Option<u16> {
+        self.map.catalog().bat_damage()
+    }
+
+    pub fn jacket_protection(&self) -> Option<u16> {
+        self.map.catalog().jacket_protection()
+    }
+
+    /// Damage per strike before limiting the hit to the target's remaining HP.
+    pub fn attack_damage(&self) -> u16 {
+        if self.bat_equipped() {
+            PLAYER_DAMAGE.saturating_add(self.bat_damage().expect("placed bat requires stats"))
+        } else {
+            PLAYER_DAMAGE
+        }
+    }
+
+    /// Damage prevented per hit, applied separately to each enemy attack.
+    pub fn protection(&self) -> u16 {
+        if self.jacket_equipped() {
+            self.jacket_protection()
+                .expect("placed jacket requires stats")
+        } else {
+            0
+        }
     }
 }

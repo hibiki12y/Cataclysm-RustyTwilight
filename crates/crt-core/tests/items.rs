@@ -4,7 +4,7 @@ use crt_core::{
     Action::{self, Step, Wait},
     Catalog,
     Direction::{East, West},
-    Item::{Bandage, Battery},
+    Item::{Bandage, Bat, Battery, Jacket},
     MapSpec, Outcome, Point, World, ZombieStats, PLAYER_MAX_HP,
 };
 use serde_json::{json, Value};
@@ -63,6 +63,10 @@ fn optional_definitions_are_selected_by_type_and_id() {
     let mut w = world(&data);
     assert_eq!(w.battery_capacity(), None);
     assert_eq!(w.bandage_stats(), None);
+    assert_eq!(w.bat_damage(), None);
+    assert_eq!(w.jacket_protection(), None);
+    assert!(w.place_item(p(1), Bat, 1).is_err());
+    assert!(w.place_item(p(1), Jacket, 1).is_err());
     assert!(w.place_item(p(1), Bandage, 1).is_err());
     assert_eq!(w.apply(Action::Bandage), Outcome::NoBandage);
     w.place_item(p(1), Battery, 1).unwrap();

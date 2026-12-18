@@ -3,7 +3,8 @@
 use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{Landscape, Overmap, Site, REGION_SIZE, SECTOR_SIZE};
 use crt_core::{
-    Action, Catalog, Cell, Direction, Item, MapSpec, Outcome, Point, World, MOVES_PER_TURN,
+    Action, Catalog, Cell, Direction, Item, MapSpec, Outcome, Point, World, ZombieKind,
+    MOVES_PER_TURN,
 };
 use serde::Deserialize;
 
@@ -36,7 +37,7 @@ impl Phase {
 #[derive(Clone)]
 pub struct Valley {
     pub region: Overmap,
-    pub solution: Vec<Direction>,
+    pub solution: Vec<Action>,
 }
 
 #[derive(Clone)]
@@ -112,6 +113,25 @@ impl<'a> Mission<'a> {
         }
         let mut trial = world.clone();
         let mut solution = Vec::new();
+        if survival {
+            // Include the detour and both equip actions in the same simulation as the route.
+            use Direction::{East, West};
+            for action in [
+                Action::Step(West),
+                Action::ToggleBat,
+                Action::Step(East),
+                Action::Step(East),
+                Action::ToggleJacket,
+                Action::Step(West),
+            ] {
+                trial.apply(action);
+                solution.push(action);
+            }
+            ensure!(
+                trial.player() == start && trial.bat_equipped() && trial.jacket_equipped(),
+                "could not collect shelter gear on seed {seed}"
+            );
+        }
         for target in [battery, relay] {
             let route = trial
                 .map()
@@ -124,7 +144,7 @@ impl<'a> Mission<'a> {
                     let outcome = trial.apply(Action::Step(step));
                     ensure!(trial.hp() > 0, "lethal route on seed {seed}");
                     ensure!(outcome != Outcome::Blocked, "blocked route on seed {seed}");
-                    solution.push(step);
+                    solution.push(Action::Step(step));
                     if !matches!(outcome, Outcome::Hit | Outcome::Killed) {
                         break;
                     }
@@ -192,32 +212,49 @@ impl<'a> Mission<'a> {
 /// Each building has a guard just outside its main door. A zombie occupies one lane of
 /// each bridge. Row-major spawn order also fixes the order of simultaneous enemy actions.
 fn populate(region: &Overmap, world: &mut World, catalog: &Catalog) -> Result<()> {
-    let stats = catalog
-        .zombie()
-        .context("survival requires the BN mon_zombie definition")?;
     let bandage = catalog
         .bandage()
         .context("survival requires the BN bandages definition")?;
     world.seed_combat(region.seed());
+    for (direction, item) in [
+        (Direction::West, Item::Bat),
+        (Direction::East, Item::Jacket),
+    ] {
+        let pos = world
+            .player()
+            .neighbor(direction)
+            .context("missing shelter floor")?;
+        world.place_item(pos, item, 1)?;
+    }
     for y in 0..REGION_SIZE {
         for x in 0..REGION_SIZE {
             let sector = Point { x, y };
             if let Some(square) = region.supply_square(sector) {
                 world.place_item(square, Item::Bandage, bandage.charges)?;
             }
-            let position = match region
+            let (position, kind) = match region
                 .sector(sector)
                 .context("missing valley sector")?
                 .landscape
             {
-                Landscape::Building(_) => region.doorstep(sector).context("missing doorstep")?,
-                Landscape::Bridge => Point {
-                    x: x * SECTOR_SIZE + SECTOR_SIZE / 2,
-                    y: y * SECTOR_SIZE + SECTOR_SIZE / 2,
-                },
+                Landscape::Building(site) => {
+                    let kind = if site == Site::Tower {
+                        ZombieKind::Tough
+                    } else {
+                        ZombieKind::Basic
+                    };
+                    (region.doorstep(sector).context("missing doorstep")?, kind)
+                }
+                Landscape::Bridge => (
+                    Point {
+                        x: x * SECTOR_SIZE + SECTOR_SIZE / 2,
+                        y: y * SECTOR_SIZE + SECTOR_SIZE / 2,
+                    },
+                    ZombieKind::Decayed,
+                ),
                 _ => continue,
             };
-            world.spawn_zombie(position, stats)?;
+            world.spawn_enemy(position, kind)?;
         }
     }
     Ok(())

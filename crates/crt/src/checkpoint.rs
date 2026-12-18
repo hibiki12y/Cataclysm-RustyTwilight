@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
-use crt_core::{Catalog, Point};
+use crt_core::{Catalog, Point, ZombieKind};
 use serde::{Deserialize, Serialize};
 
 use crate::controls::{Mode, Session};
@@ -52,7 +52,9 @@ fn rules(data: &Catalog, initial: &Mission) -> Result<u64> {
         data.furnishings().collect::<Vec<_>>(),
         data.battery_capacity(),
         data.bandage(),
-        data.zombie(),
+        data.bat_damage(),
+        data.jacket_protection(),
+        ZombieKind::ALL.map(|kind| (kind.id(), data.zombie_stats(kind))),
         map.width(),
         map.height(),
         initial.limit,
@@ -107,7 +109,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     ensure!(
         game.actions
             .bytes()
-            .all(|b| b"123456789wasdhjklyubnoc.f".contains(&b)),
+            .all(|b| b"123456789wasdhjklyubnoc.fev".contains(&b)),
         "invalid saved action"
     );
     Ok(game)

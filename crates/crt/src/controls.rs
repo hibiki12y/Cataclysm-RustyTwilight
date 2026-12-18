@@ -23,6 +23,20 @@ pub enum Notice {
     SaveFailed,
 }
 
+fn step_key(direction: Direction) -> char {
+    use Direction::*;
+    match direction {
+        North => '8',
+        NorthEast => '9',
+        East => '6',
+        SouthEast => '3',
+        South => '2',
+        SouthWest => '1',
+        West => '4',
+        NorthWest => '7',
+    }
+}
+
 /// The terminal and headless replays share the same key-to-action mapping.
 pub struct Session<'a> {
     pub(crate) initial: Mission<'a>,
@@ -70,26 +84,31 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// Numpad digits can be passed straight back to --replay.
+    /// Replay the same actions used to determine the time budget.
     pub fn solution(&self) -> String {
-        use Direction::*;
         let Some(valley) = &self.initial.valley else {
             return DEMO.into();
         };
-        valley
-            .solution
-            .iter()
-            .map(|step| match step {
-                North => '8',
-                NorthEast => '9',
-                East => '6',
-                SouthEast => '3',
-                South => '2',
-                SouthWest => '1',
-                West => '4',
-                NorthWest => '7',
-            })
-            .collect()
+        let mut keys = String::with_capacity(valley.solution.len());
+        for &action in &valley.solution {
+            let key = match action {
+                Action::Step(d) => step_key(d),
+                Action::Open(d) => {
+                    keys.push('o');
+                    step_key(d)
+                }
+                Action::Close(d) => {
+                    keys.push('c');
+                    step_key(d)
+                }
+                Action::Wait => '5',
+                Action::Bandage => 'f',
+                Action::ToggleBat => 'e',
+                Action::ToggleJacket => 'v',
+            };
+            keys.push(key);
+        }
+        keys
     }
 
     pub fn key(&mut self, key: char) -> Result<()> {
@@ -99,7 +118,7 @@ impl<'a> Session<'a> {
         if self.mode == Mode::Overmap && !matches!(key, 'm' | 'r') {
             bail!("close the overmap with m first");
         }
-        if self.mode == Mode::Inventory && !matches!(key, 'i' | 'f' | 'r') {
+        if self.mode == Mode::Inventory && !matches!(key, 'i' | 'f' | 'e' | 'v' | 'r') {
             bail!("close the inventory with i first");
         }
         let direction = match key {
@@ -109,6 +128,14 @@ impl<'a> Session<'a> {
                 } else {
                     Mode::Inventory
                 };
+                return Ok(());
+            }
+            'e' if self.mission.survival => {
+                self.act(key, Action::ToggleBat);
+                return Ok(());
+            }
+            'v' if self.mission.survival => {
+                self.act(key, Action::ToggleJacket);
                 return Ok(());
             }
             'f' if self.mission.survival => {

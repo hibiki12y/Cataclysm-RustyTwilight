@@ -49,7 +49,7 @@ impl World<'_> {
             };
 
             if distance == 1 {
-                if !zombie.spend(MOVES_PER_TURN) {
+                if !zombie.spend(u32::from(zombie.stats.attack_cost)) {
                     return;
                 }
                 let stats = zombie.stats;
@@ -57,7 +57,9 @@ impl World<'_> {
                 for _ in 0..stats.melee_dice {
                     damage += 1 + self.combat.below(u64::from(stats.melee_dice_sides)) as u16;
                 }
-                let lost = damage.min(self.hp);
+                let blocked = damage.min(self.protection());
+                self.blocked_damage = self.blocked_damage.saturating_add(blocked);
+                let lost = (damage - blocked).min(self.hp);
                 self.hp -= lost;
                 self.damage_taken += lost;
                 if self.hp == 0 {

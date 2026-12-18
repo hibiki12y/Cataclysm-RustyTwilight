@@ -231,7 +231,7 @@ fn overmap_defaults_follow_the_selected_mode() {
     assert!(!preview.contains("HP "));
     let survival = success(&["--overmap", "--survival", "--lang", "en"]);
     assert!(survival.lines().next().unwrap().ends_with("Seed 42"));
-    assert!(survival.contains("HP 100/100") && survival.contains("279.00 s"));
+    assert!(survival.contains("HP 100/100") && survival.contains("285.00 s"));
     let explicit = success(&["--survival", "--seed", "0", "--overmap", "--lang", "en"]);
     assert!(explicit.lines().next().unwrap().ends_with("Seed 0"));
     assert!(explicit.contains("HP 100/100"));
@@ -251,8 +251,16 @@ fn survival_opening_and_death() {
     assert_eq!(wounded["elapsed_moves"], 600);
     let enemies = wounded["zombies"].as_array().unwrap();
     assert_eq!(enemies.len(), 8);
-    assert!(enemies.contains(&json!({"position":[101,82], "hp":40})));
+    assert!(enemies.contains(&json!({"id":"mon_zombie", "position":[101,82], "hp":40})));
 
+    assert!(enemies.contains(&json!({"id":"mon_zombie_tough", "position":[114,34], "hp":100})));
+    assert!(enemies.contains(&json!({"id":"mon_zombie_rot", "position":[36,60], "hp":55})));
+    assert_eq!(
+        wounded["equipment"],
+        json!({
+            "weapon":null, "armor":null, "attack_damage":40, "protection":0
+        })
+    );
     let kill = state("sssssss");
     assert_eq!(kill["kills"], 1);
     assert_eq!(kill["player"], wounded["player"]);
@@ -284,14 +292,25 @@ fn survival_restart_restores_combat_and_replay() {
         ]))
         .unwrap()
     };
+    assert!(keys.starts_with("4e66v4"));
     let won = replay(&keys);
     let restarted = replay(&format!("ssss{}rmmg{keys}", ".".repeat(40)));
     assert_eq!(won, restarted);
+    assert_eq!(
+        won["equipment"],
+        json!({
+            "weapon":"bat", "armor":"jacket_leather", "attack_damage":66, "protection":3
+        })
+    );
+    assert_eq!(
+        won["inventory"],
+        json!({"bat":1, "jacket_leather":1, "bandages":3})
+    );
     assert_eq!(won["phase"], "transmitted");
     assert_eq!(won["player"], json!([114, 29]));
-    assert_eq!(won["elapsed_moves"], 19906);
-    assert_eq!(won["remaining_moves"], 7994);
-    assert_eq!(won["hp"], 53);
-    assert_eq!(won["kills"], 3);
-    assert_eq!(won["zombies"].as_array().unwrap().len(), 5);
+    assert_eq!(won["elapsed_moves"], 20306);
+    assert_eq!(won["remaining_moves"], 8194);
+    assert_eq!(won["hp"], 65);
+    assert_eq!(won["kills"], 2);
+    assert_eq!(won["zombies"].as_array().unwrap().len(), 6);
 }

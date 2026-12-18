@@ -9,7 +9,7 @@ use std::fmt::Display;
 
 use valley::Guide;
 
-use crt_core::{Cell, Direction, Item, Map, Outcome, Point, MOVES_PER_TURN, PLAYER_DAMAGE};
+use crt_core::{Cell, Direction, Item, Map, Outcome, Point, ZombieKind, MOVES_PER_TURN};
 
 use crate::controls::{Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
@@ -52,6 +52,19 @@ fn seconds(moves: u64) -> String {
 }
 
 impl View {
+    /// The map, nearest-enemy panel and combat log share the same symbols.
+    fn enemy(&self, kind: ZombieKind) -> (char, u8, &'static str) {
+        match kind {
+            ZombieKind::Basic => ('Z', DANGER, self.language.text("좀비", "Zombie")),
+            ZombieKind::Decayed => (
+                'z',
+                RUST,
+                self.language.text("부패한 좀비", "Decayed zombie"),
+            ),
+            ZombieKind::Tough => ('B', 197, self.language.text("강인한 좀비", "Tough zombie")),
+        }
+    }
+
     fn paint(&self, color: u8, text: impl Display) -> String {
         if self.color {
             format!("\x1b[38;5;{color}m{text}\x1b[0m")
@@ -73,6 +86,8 @@ impl View {
         match game.world.item_at(pos) {
             Some(Item::Battery) => return self.paint(AMBER, '*'),
             Some(Item::Bandage) if visible => return self.paint(MINT, '!'),
+            Some(Item::Bat) if visible => return self.paint(WATER, '/'),
+            Some(Item::Jacket) if visible => return self.paint(WATER, '['),
             _ => {}
         }
         let symbol = match cell.furniture {
@@ -205,11 +220,15 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         let taken = game.world.damage_taken();
-        let wound = if taken > 0 {
+        let mut wound = if taken > 0 {
             self.paint(DANGER, format!("  {} -{taken} HP", tr("피격", "You")))
         } else {
             String::new()
         };
+        let blocked = game.world.blocked_damage();
+        if blocked > 0 {
+            wound.push_str(&self.paint(WATER, format!("  {} {blocked}", tr("막음", "Block"))));
+        }
         if game.phase.finished() {
             return format!(
                 "{}  {} s{wound}",
@@ -236,12 +255,13 @@ impl View {
         }
         let Some((outcome, cost)) = game.last else {
             if game.survival {
+                let damage = game.world.attack_damage();
                 return match self.language {
                     Language::Ko => {
-                        format!("Z 쪽으로 이동해 공격하세요.  피해 {PLAYER_DAMAGE}  /  1초")
+                        format!("적 쪽으로 이동해 공격하세요.  피해 {damage}  /  1초")
                     }
                     Language::En => {
-                        format!("Move into Z to attack.  {PLAYER_DAMAGE} damage  /  1 s")
+                        format!("Move into an enemy to attack.  {damage} damage  /  1 s")
                     }
                 };
             }
@@ -255,6 +275,8 @@ impl View {
             Outcome::Moved => match game.world.last_pickup() {
                 Some(Item::Battery) => tr("배터리 획득", "Picked up the battery."),
                 Some(Item::Bandage) => tr("붕대 획득", "Picked up bandages."),
+                Some(Item::Bat) => tr("야구 방망이 획득", "Picked up a bat."),
+                Some(Item::Jacket) => tr("가죽 재킷 획득", "Picked up a jacket."),
                 None => tr("이동", "Moved"),
             },
             Outcome::Opened => tr("문을 열었습니다.", "Opened the door."),
@@ -266,10 +288,17 @@ impl View {
             Outcome::Bandaged => tr("붕대 사용", "Bandaged"),
             Outcome::FullHealth => tr("체력이 가득 찼습니다.", "Already at full health."),
             Outcome::NoBandage => tr("붕대가 없습니다.", "No bandages left."),
+            Outcome::Wielded => tr("방망이를 들었습니다.", "Wielding the bat."),
+            Outcome::Stowed => tr("방망이를 넣었습니다.", "Stowed the bat."),
+            Outcome::Worn => tr("재킷을 입었습니다.", "Put on the jacket."),
+            Outcome::Removed => tr("재킷을 벗었습니다.", "Took off the jacket."),
+            Outcome::NoBat => tr("방망이가 없습니다.", "No bat in inventory."),
+            Outcome::NoJacket => tr("재킷이 없습니다.", "No jacket in inventory."),
         };
-        let dealt = game.world.damage_dealt();
-        let effect = if dealt > 0 {
-            self.paint(AMBER, format!("  Z -{dealt} HP"))
+        let effect = if let Some(kind) = game.world.last_target() {
+            let (symbol, _, _) = self.enemy(kind);
+            let dealt = game.world.damage_dealt();
+            self.paint(AMBER, format!("  {symbol} -{dealt} HP"))
         } else if game.world.healed() > 0 {
             self.paint(MINT, format!("  +{} HP", game.world.healed()))
         } else {
@@ -314,8 +343,9 @@ impl View {
                 let pos = Point { x, y };
                 let cell = map.at(pos).expect("coordinates within map bounds");
                 let guided = guide.as_ref().is_some_and(|g| g.path.contains(&pos));
-                if visible.iter().any(|z| z.position == pos) {
-                    row.push_str(&self.paint(DANGER, 'Z'));
+                if let Some(zombie) = visible.iter().find(|z| z.position == pos) {
+                    let (symbol, color, _) = self.enemy(zombie.kind);
+                    row.push_str(&self.paint(color, symbol));
                 } else {
                     row.push_str(&self.tile(game, pos, cell, guided));
                 }
@@ -396,30 +426,42 @@ impl View {
             lines.extend(self.local_map(session, cols, rows));
             lines.push(String::new());
             lines.push(format!(" {}", self.paint(PALE, self.message(session))));
-            let keys = if game.survival {
-                tr(
-                    " WASD/방향키 이동   M 지도   G 경로   I 소지품   F 붕대",
-                    " WASD/arrows   M map   G route   I inventory   F bandage",
-                )
-            } else if game.valley.is_some() {
-                tr(
-                    " WASD/방향키 이동   M 지역 지도   G 경로   I 소지품",
-                    " WASD/arrows move   M overmap   G route   I inventory",
-                )
+            if game.survival {
+                lines.push(
+                    tr(
+                        " WASD/방향키  O/C 문  . 대기  M 지도  G 경로  I 소지품",
+                        " WASD/arrows  O/C doors  . wait  M map  G route  I bag",
+                    )
+                    .into(),
+                );
+                lines.push(
+                    tr(
+                        " F 붕대  E 방망이  V 재킷    P 저장  R 재시작  Q 종료",
+                        " F bandage  E bat  V jacket  P save  R restart  Q quit",
+                    )
+                    .into(),
+                );
             } else {
-                tr(
-                    " WASD/방향키 이동   숫자패드 8방향   I 소지품",
-                    " WASD/arrows move   Numpad 8-way   I inventory",
-                )
-            };
-            lines.push(keys.into());
-            lines.push(
-                tr(
-                    " O/C 문 열기·닫기   . 대기   P 저장   R 재시작   Q 종료",
-                    " O/C doors   . wait   P save   R restart   Q quit",
-                )
-                .into(),
-            );
+                let keys = if game.valley.is_some() {
+                    tr(
+                        " WASD/방향키 이동   M 지역 지도   G 경로   I 소지품",
+                        " WASD/arrows move   M overmap   G route   I inventory",
+                    )
+                } else {
+                    tr(
+                        " WASD/방향키 이동   숫자패드 8방향   I 소지품",
+                        " WASD/arrows move   Numpad 8-way   I inventory",
+                    )
+                };
+                lines.push(keys.into());
+                lines.push(
+                    tr(
+                        " O/C 문 열기·닫기   . 대기   P 저장   R 재시작   Q 종료",
+                        " O/C doors   . wait   P save   R restart   Q quit",
+                    )
+                    .into(),
+                );
+            }
         }
         lines.join("\n")
     }

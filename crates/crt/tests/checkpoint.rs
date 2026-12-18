@@ -73,21 +73,42 @@ impl Drop for Sandbox {
 fn survival_resume_preserves_combat_and_supplies() {
     let crt = Sandbox::new("");
     let route = crt.success(&["--survival", "--route"]);
-    let remaining = route.trim().strip_prefix("22222").unwrap();
-    let wounded = crt.replay(&["--survival", "--replay", "ssssss", "--save", SAVE]);
-    assert_eq!(wounded["inventory"], json!({"bandages": 3}));
-    assert_eq!(wounded["hp"], 91);
+    // The standard route goes around the first guard after stepping into the doorway.
+    // Stop to fight it instead and resume the route from the same square.
+    let remaining = route.trim().strip_prefix("4e66v422222").unwrap();
+    let wounded = crt.replay(&["--survival", "--replay", "aieddiva ssssss", "--save", SAVE]);
+    assert_eq!(
+        wounded["inventory"],
+        json!({"bat":1, "jacket_leather":1, "bandages":3})
+    );
+    assert_eq!(wounded["hp"], 97);
+    assert_eq!(wounded["equipment"]["weapon"], "bat");
+    assert_eq!(wounded["equipment"]["armor"], "jacket_leather");
+    assert!(wounded["zombies"].as_array().unwrap().contains(&json!({
+        "id":"mon_zombie", "position":[101,82], "hp":14
+    })));
     assert_eq!(wounded["kills"], 0);
     let healed = crt.replay(&["--load", SAVE, "--replay", "sif", "--save", SAVE]);
-    assert_eq!(healed["inventory"], json!({"bandages": 2}));
+    assert_eq!(
+        healed["inventory"],
+        json!({"bat":1, "jacket_leather":1, "bandages":2})
+    );
     assert_eq!(healed["hp"], 100);
     assert_eq!(healed["kills"], 1);
-    assert_eq!(healed["elapsed_moves"], 1000);
+    assert_eq!(healed["elapsed_moves"], 1600);
+    assert_eq!(healed["equipment"], wounded["equipment"]);
     let resumed = crt.replay(&["--load", SAVE, "--replay", remaining]);
-    let direct = crt.replay(&["--survival", "--replay", &format!("sssssssif{remaining}")]);
+    let direct = crt.replay(&[
+        "--survival",
+        "--replay",
+        &format!("aeddvasssssssif{remaining}"),
+    ]);
     assert_eq!(resumed, direct);
     assert_eq!(resumed["phase"], "transmitted");
-    assert_eq!(resumed["inventory"], json!({"bandages": 2}));
+    assert_eq!(
+        resumed["inventory"],
+        json!({"bat":1, "jacket_leather":1, "bandages":2})
+    );
 }
 
 /// The relay consumes the saved battery once. Restarting the same save returns to the original map.

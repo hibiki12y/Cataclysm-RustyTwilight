@@ -31,7 +31,7 @@ const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--su
   --data-dir PATH  BN JSON directory (data/json by default)
   --lang ko|en     Display language (Korean by default)
   --seed N|random  Choose a valley or map preview seed (u64)
-  --survival       Add zombies to the valley (default seed 42). Step into Z to strike.
+  --survival       Start the valley with gear and three zombie types (default seed 42).
   --load PATH      Resume a CRT checkpoint, including its seed and mode
   --save PATH      Save on exit or after replay. Also sets the manual save path.
   --overmap        Print the regional map (default seed 0, or 42 with --survival)
@@ -48,7 +48,9 @@ Run crt without arguments to play the fixed relay mission.
 Move with arrows, WASD, hjkl or numpad 1-9. Diagonals also use yubn.
 Bump a door to open it, or type o/c followed by a direction to open/close.
 In the valley, m toggles the overmap and g toggles guidance to the next goal.
-Step on * or ! to pick up items. Press i for inventory, f to bandage in survival.
+Step on items to collect them, including * batteries and ! bandages. Press i for inventory.
+In survival, step into Z (zombie), z (decayed) or B (tough) to strike.
+Press e to wield/stow the bat (/), v to wear/remove the jacket ([), f to bandage.
 Press p in live play to save to --save, --load or crt-save.json, in that order.
 Use --load and --save only with play or --replay. Omit --seed and --survival on load.
 Wait with . or 5, restart with r, quit with q. Spaces in a replay are ignored.";
@@ -219,8 +221,10 @@ fn main() -> Result<()> {
             let mut suffix = seed.map(|n| format!(" seed={n}")).unwrap_or_default();
             if survival {
                 suffix.push_str(&format!(
-                    " survival=true zombies={}",
-                    mission.world.zombies().len()
+                    " survival=true zombies={} bat_damage={} jacket_protection={}",
+                    mission.world.zombies().len(),
+                    data.bat_damage().context("missing bat")?,
+                    data.jacket_protection().context("missing jacket")?
                 ));
             }
             println!(
@@ -316,16 +320,24 @@ fn report(game: &Mission) -> serde_json::Value {
         result["survival"] = true.into();
         result["hp"] = game.world.hp().into();
         result["kills"] = game.world.kills().into();
+        result["equipment"] = json!({
+            "weapon": game.world.bat_equipped().then_some("bat"),
+            "armor": game.world.jacket_equipped().then_some("jacket_leather"),
+            "attack_damage": game.world.attack_damage(),
+            "protection": game.world.protection(),
+        });
         result["zombies"] = game
             .world
             .zombies()
             .iter()
-            .map(|z| json!({"position": [z.position.x, z.position.y], "hp": z.hp}))
+            .map(|z| json!({"id": z.kind.id(), "position": [z.position.x, z.position.y], "hp": z.hp}))
             .collect();
     }
     for (item, id) in [
         (Item::Battery, "medium_battery_cell"),
         (Item::Bandage, "bandages"),
+        (Item::Bat, "bat"),
+        (Item::Jacket, "jacket_leather"),
     ] {
         let count = game.world.count(item);
         if count > 0 {

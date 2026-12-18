@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use crt_core::{Catalog, Item};
+use crt_core::{Catalog, Item, ZombieKind};
 use unicode_width::UnicodeWidthStr;
 
 use crate::checkpoint;
@@ -117,7 +117,7 @@ fn valley_seed_sweep() {
 /// The opening places monsters on all six doorsteps and both bridge decks, never indoors.
 #[test]
 fn survival_guards_cover_buildings_and_bridges() {
-    use crt_core::overmap::{Landscape, Overmap};
+    use crt_core::overmap::{Landscape, Overmap, Site};
     use std::collections::HashSet;
 
     for seed in [0, 1, 42, u64::MAX] {
@@ -132,12 +132,19 @@ fn survival_guards_cover_buildings_and_bridges() {
             assert!(sectors.insert(sector));
             let cell = game.world.map().at(square).unwrap();
             match region.sector(sector).unwrap().landscape {
-                Landscape::Building(_) => {
+                Landscape::Building(site) => {
+                    let expected = if site == Site::Tower {
+                        ZombieKind::Tough
+                    } else {
+                        ZombieKind::Basic
+                    };
+                    assert_eq!(zombie.kind, expected);
                     assert_eq!(cell.terrain.id, "t_sidewalk");
                     assert_eq!(region.doorstep(sector), Some(square));
                     buildings += 1;
                 }
                 Landscape::Bridge => {
+                    assert_eq!(zombie.kind, ZombieKind::Decayed);
                     assert_eq!(cell.terrain.id, "t_bridge");
                     assert_eq!(region.doorstep(sector), None);
                     bridges += 1;
@@ -222,14 +229,74 @@ fn checkpoints_preserve_free_actions_and_pending_doors() {
     );
 }
 
-/// A route that narrowly survived the wider seed sweep guards against extra enemy turns.
+/// Carried gear can be toggled from paused inventory. Restart restores both items to the floor.
 #[test]
-fn survival_route_finishes_with_single_digit_health() {
+fn shelter_gear_can_be_removed_re_equipped_and_reset() {
+    use crt_core::Outcome;
+    let mut run = survival(42);
+    let initial = crate::report(&run.mission);
+    for (key, outcome) in [('E', Outcome::NoBat), ('V', Outcome::NoJacket)] {
+        run.key('i').unwrap();
+        run.key(key).unwrap();
+        assert_eq!(run.mode, Mode::Move);
+        assert_eq!(run.mission.last, Some((outcome, 0)));
+        assert_eq!(crate::report(&run.mission), initial);
+        let bytes = checkpoint::encode(catalog(), &run).unwrap();
+        run = checkpoint::decode(&bytes, catalog()).unwrap();
+        assert_eq!(run.mission.last, Some((outcome, 0)));
+    }
+    run.replay("a iE dd iV a").unwrap();
+    assert_eq!(run.commands(), "aeddva");
+    assert_eq!(run.mission.world.elapsed_moves(), 600);
+    for (keys, damage, protection) in [("ie", 40, 3), ("iv", 40, 0), ("v", 40, 3), ("e", 66, 3)] {
+        run.replay(keys).unwrap();
+        assert_eq!(run.mode, Mode::Move);
+        let world = &run.mission.world;
+        assert_eq!(
+            (world.attack_damage(), world.protection()),
+            (damage, protection)
+        );
+        assert_eq!((world.count(Item::Bat), world.count(Item::Jacket)), (1, 1));
+        let bytes = checkpoint::encode(catalog(), &run).unwrap();
+        let restored = checkpoint::decode(&bytes, catalog()).unwrap();
+        assert_eq!(
+            crate::report(&restored.mission),
+            crate::report(&run.mission)
+        );
+        run = restored;
+    }
+    assert_eq!(run.mission.world.elapsed_moves(), 1000);
+    run.key('r').unwrap();
+    assert_eq!(crate::report(&run.mission), initial);
+    run.replay("aeddva").unwrap();
+    assert!(run.mission.world.bat_equipped() && run.mission.world.jacket_equipped());
+}
+
+/// Fixed and peaceful missions keep their original controls and inventory.
+#[test]
+fn gear_commands_require_survival() {
+    for mut run in [Session::new(Mission::new(catalog()).unwrap()), valley(42)] {
+        for key in ['e', 'v'] {
+            assert!(run.key(key).is_err());
+            run.key('i').unwrap();
+            assert!(run.key(key).is_err());
+            assert_eq!(run.mode, Mode::Inventory);
+            run.key('i').unwrap();
+        }
+        assert_eq!(run.commands(), "");
+        assert_eq!(run.mission.world.elapsed_moves(), 0);
+        assert!(crate::report(&run.mission).get("equipment").is_none());
+    }
+}
+
+/// Pin a route with many incoming hits to catch changes in enemy timing and protection.
+#[test]
+fn survival_route_through_sustained_attacks() {
     let mut run = survival(2_608_802_322_797_945_366);
     run.replay(&run.solution()).unwrap();
     assert_eq!(run.mission.phase, Phase::Transmitted);
-    assert_eq!(run.mission.world.hp(), 9);
-    assert_eq!(run.mission.world.elapsed_moves(), 21_934);
+    assert_eq!(run.mission.world.hp(), 51);
+    assert_eq!(run.mission.world.elapsed_moves(), 22_534);
 }
 
 /// Interrupt every seed at a different point and compare the resumed run with uninterrupted play.
@@ -238,6 +305,12 @@ fn survival_route_finishes_with_single_digit_health() {
 fn survival_seed_sweep() {
     for seed in 0..1024 {
         let mut run = survival(seed);
+        for kind in ZombieKind::ALL {
+            assert!(
+                run.mission.world.zombies().iter().any(|z| z.kind == kind),
+                "seed {seed}"
+            );
+        }
         let keys = run.solution();
         let (before, after) = keys.split_at(seed as usize % keys.len());
         run.replay(before).unwrap();
@@ -248,6 +321,11 @@ fn survival_seed_sweep() {
             resumed.mission.world.zombies(),
             "seed {seed}"
         );
+        assert_eq!(
+            crate::report(&run.mission),
+            crate::report(&resumed.mission),
+            "seed {seed}"
+        );
         run.replay(after).unwrap();
         resumed.replay(after).unwrap();
         assert_eq!(
@@ -256,6 +334,10 @@ fn survival_seed_sweep() {
             "seed {seed}"
         );
         let game = run.mission;
+        assert!(
+            game.world.bat_equipped() && game.world.jacket_equipped(),
+            "seed {seed}"
+        );
         assert_eq!(game.world.count(Item::Battery), 0);
         assert_eq!(game.phase, Phase::Transmitted, "seed {seed}");
         assert_eq!(game.world.player(), game.relay);
