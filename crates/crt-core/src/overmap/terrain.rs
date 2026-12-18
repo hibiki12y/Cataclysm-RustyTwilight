@@ -34,11 +34,16 @@ impl Overmap {
         if !matches!(sector.landscape, Landscape::Building(_)) {
             return None;
         }
-        let local = sector.orient(5, 10);
-        Some(Point {
-            x: pos.x * SECTOR_SIZE + local.x,
-            y: pos.y * SECTOR_SIZE + local.y,
-        })
+        Some(sector.square(pos, 5, 10))
+    }
+
+    /// The shelter and each cabin share a clear floor square one step toward the exit.
+    pub fn supply_square(&self, pos: Point) -> Option<Point> {
+        let sector = self.sector(pos)?;
+        match sector.landscape {
+            Landscape::Building(Site::Shelter | Site::Cabin) => Some(sector.square(pos, 5, 6)),
+            _ => None,
+        }
     }
 
     /// Construct all sectors in one contiguous map so a step across a seam is a normal action.

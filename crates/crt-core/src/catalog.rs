@@ -7,13 +7,46 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::mapgen::{validate_palettes, MapLibrary, NamedPalette, Palette, Region, RegionSettings};
 
+/// Number of applications in a pack and the fields of its BN heal action.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct BandageStats {
+    pub charges: u16,
+    pub power: u16,
+    pub move_cost: u32,
+}
+
+impl BandageStats {
+    /// CRT uses one health bar and grants five HP per point of bandaging power.
+    pub fn healing(self) -> u16 {
+        self.power.saturating_mul(5).min(crate::PLAYER_MAX_HP)
+    }
+
+    fn read(record: &serde_json::Value) -> Result<Self> {
+        let action = &record["use_action"];
+        ensure!(action["type"] == "heal", "expected heal use_action");
+        Ok(Self {
+            charges: positive(record, "charges")?,
+            power: positive(action, "bandages_power")?,
+            move_cost: positive(action, "move_cost")?,
+        })
+    }
+}
+
+fn positive<T: TryFrom<u64>>(record: &serde_json::Value, field: &str) -> Result<T> {
+    record[field]
+        .as_u64()
+        .filter(|&n| n > 0)
+        .and_then(|n| n.try_into().ok())
+        .with_context(|| format!("expected a positive integer in range for {field}"))
+}
+
 /// Combat fields read from the base game's standalone `mon_zombie` definition.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct ZombieStats {
     pub hp: u16,
     pub speed: u16,
@@ -23,26 +56,17 @@ pub struct ZombieStats {
 }
 
 impl ZombieStats {
-    fn read(text: &str) -> Result<Self> {
-        fn field<'a, T: Deserialize<'a>>(record: &'a serde_json::Value, name: &str) -> Result<T> {
-            let value = record
-                .get(name)
-                .with_context(|| format!("mon_zombie missing {name}"))?;
-            T::deserialize(value).with_context(|| format!("mon_zombie {name}"))
-        }
-        let record = serde_json::from_str(text)?;
-        let stats = Self {
-            hp: field(&record, "hp")?,
-            speed: field(&record, "speed")?,
-            vision_night: field(&record, "vision_night")?,
-            melee_dice: field(&record, "melee_dice")?,
-            melee_dice_sides: field(&record, "melee_dice_sides")?,
-        };
-        stats.validate()?;
-        Ok(stats)
+    fn read(record: &serde_json::Value) -> Result<Self> {
+        Ok(Self {
+            hp: positive(record, "hp")?,
+            speed: positive(record, "speed")?,
+            vision_night: positive(record, "vision_night")?,
+            melee_dice: positive(record, "melee_dice")?,
+            melee_dice_sides: positive(record, "melee_dice_sides")?,
+        })
     }
 
-    /// Check data on both the catalog and direct spawn paths.
+    /// Also check stats constructed directly by simulation clients.
     pub(crate) fn validate(self) -> Result<()> {
         ensure!(self.hp > 0, "mon_zombie hp must be positive");
         ensure!(self.speed > 0, "mon_zombie speed must be positive");
@@ -63,7 +87,7 @@ impl ZombieStats {
 }
 
 /// A concrete terrain or furniture definition after inheritance and reference checks.
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Definition {
     pub id: String,
     pub name: String,
@@ -82,6 +106,8 @@ pub struct Catalog {
     terrain: Definitions,
     furniture: Definitions,
     zombie: Option<ZombieStats>,
+    bandage: Option<BandageStats>,
+    battery_capacity: Option<u16>,
     pub(crate) palettes: BTreeMap<String, Palette>,
     pub(crate) region: Region,
 }
@@ -157,6 +183,14 @@ impl Catalog {
     /// Terrain-only data sets can still be used for missions without enemies.
     pub fn zombie(&self) -> Option<ZombieStats> {
         self.zombie
+    }
+
+    pub fn bandage(&self) -> Option<BandageStats> {
+        self.bandage
+    }
+
+    pub fn battery_capacity(&self) -> Option<u16> {
+        self.battery_capacity
     }
 
     pub fn palette_names(&self) -> impl ExactSizeIterator<Item = &str> {
@@ -251,6 +285,8 @@ struct Sources {
     terrain: Table,
     furniture: Table,
     zombie: Option<ZombieStats>,
+    bandage: Option<BandageStats>,
+    battery_capacity: Option<u16>,
     palettes: BTreeMap<String, Palette>,
     region: Option<RegionSettings>,
     maps: Option<MapLibrary>,
@@ -274,16 +310,39 @@ impl Sources {
     fn add_record(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
         let header: Header = serde_json::from_str(text)?;
         let table = match header.kind.as_ref() {
-            "MONSTER" => {
-                // Other monsters may be abstract or inherit stats outside this projection.
+            kind @ ("MONSTER" | "MAGAZINE" | "COMESTIBLE") => {
+                // Only decode fields for the standalone definitions used by CRT.
                 #[derive(Deserialize)]
-                struct MonsterId {
+                struct RecordId {
                     #[serde(default)]
                     id: serde_json::Value,
                 }
-                if serde_json::from_str::<MonsterId>(text)?.id == "mon_zombie" {
-                    ensure!(self.zombie.is_none(), "duplicate MONSTER mon_zombie");
-                    self.zombie = Some(ZombieStats::read(text)?);
+                let record = serde_json::from_str::<RecordId>(text)?;
+                match (kind, record.id.as_str()) {
+                    ("MONSTER", Some("mon_zombie")) => {
+                        ensure!(self.zombie.is_none(), "duplicate MONSTER mon_zombie");
+                        self.zombie = Some(
+                            ZombieStats::read(&serde_json::from_str(text)?)
+                                .context("mon_zombie")?,
+                        );
+                    }
+                    ("MAGAZINE", Some("medium_battery_cell")) => {
+                        ensure!(
+                            self.battery_capacity.is_none(),
+                            "duplicate MAGAZINE medium_battery_cell"
+                        );
+                        self.battery_capacity = Some(
+                            positive(&serde_json::from_str(text)?, "capacity")
+                                .context("medium_battery_cell")?,
+                        );
+                    }
+                    ("COMESTIBLE", Some("bandages")) => {
+                        ensure!(self.bandage.is_none(), "duplicate COMESTIBLE bandages");
+                        self.bandage = Some(
+                            BandageStats::read(&serde_json::from_str(text)?).context("bandages")?,
+                        );
+                    }
+                    _ => {}
                 }
                 return Ok(());
             }
@@ -342,6 +401,8 @@ impl Sources {
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             zombie: self.zombie,
+            bandage: self.bandage,
+            battery_capacity: self.battery_capacity,
             palettes: self.palettes,
             region: Region::default(),
         };

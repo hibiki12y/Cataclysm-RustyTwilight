@@ -1,7 +1,9 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use crt_core::{Action, Catalog, Direction, Distance, Map, MapSpec, Outcome, Point, World};
+use crt_core::{
+    Action, BandageStats, Catalog, Direction, Distance, Map, MapSpec, Outcome, Point, World,
+};
 
 fn catalog() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
@@ -39,6 +41,57 @@ fn loads_checkout() {
     assert_eq!(catalog.furniture("f_bench").unwrap().cost, 1);
     assert!(catalog.furniture("f_minifridge_base").is_none());
     assert_eq!(catalog.furniture("f_minifridge_off").unwrap().cost, -1);
+}
+
+/// Pin the battery capacity and the pack size, potency and duration used in survival mode.
+#[test]
+fn reads_mission_supplies_from_bn() {
+    assert_eq!(catalog().battery_capacity(), Some(500));
+    let stats = catalog().bandage().unwrap();
+    assert_eq!(
+        stats,
+        BandageStats {
+            charges: 3,
+            power: 4,
+            move_cost: 300
+        }
+    );
+    assert_eq!(stats.healing(), 20);
+}
+
+/// Supplies belong on an empty indoor floor even when the building faces the other way.
+#[test]
+fn supplies_follow_shelter_and_cabin_orientation() {
+    use crt_core::overmap::{Landscape, Overmap, Site, REGION_SIZE};
+    for seed in [0, 1, 2, 42, u64::MAX] {
+        let region = Overmap::new(seed);
+        let map = region.generate(catalog()).unwrap();
+        let mut supplies = 0;
+        for y in 0..REGION_SIZE {
+            for x in 0..REGION_SIZE {
+                let pos = p(x, y);
+                let square = region.supply_square(pos);
+                if matches!(
+                    region.sector(pos).unwrap().landscape,
+                    Landscape::Building(Site::Shelter | Site::Cabin)
+                ) {
+                    let square = square.unwrap();
+                    let cell = map.at(square).unwrap();
+                    assert_eq!(cell.terrain.id, "t_floor");
+                    assert!(cell.furniture.is_none());
+                    assert_eq!(Overmap::sector_of(square), pos);
+                    let exit = region.doorstep(pos).unwrap();
+                    assert_eq!(exit.x, square.x);
+                    assert_eq!(exit.y.abs_diff(square.y), 4);
+                    supplies += 1;
+                } else {
+                    assert!(square.is_none());
+                }
+            }
+        }
+        assert_eq!(supplies, 4);
+        assert!(region.supply_square(p(REGION_SIZE, 0)).is_none());
+    }
 }
 
 /// A real static BN mapgen object uses fill_ter for unmapped squares and preserves spaces.

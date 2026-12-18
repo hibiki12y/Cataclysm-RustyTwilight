@@ -63,6 +63,15 @@ impl Sector {
             y: flip(y, 2),
         }
     }
+
+    /// Convert a square in the unmirrored template to its absolute world position.
+    fn square(self, sector: Point, x: u16, y: u16) -> Point {
+        let local = self.orient(x, y);
+        Point {
+            x: sector.x * SECTOR_SIZE + local.x,
+            y: sector.y * SECTOR_SIZE + local.y,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -161,11 +170,11 @@ impl Overmap {
         for (y, row) in self.sectors.iter().enumerate() {
             for (x, sector) in row.iter().enumerate() {
                 if sector.landscape == Landscape::Building(site) {
-                    let center = sector.orient(5, 5);
-                    return Some(Point {
-                        x: x as u16 * SECTOR_SIZE + center.x,
-                        y: y as u16 * SECTOR_SIZE + center.y,
-                    });
+                    let pos = Point {
+                        x: x as u16,
+                        y: y as u16,
+                    };
+                    return Some(sector.square(pos, 5, 5));
                 }
             }
         }
