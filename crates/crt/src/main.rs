@@ -22,7 +22,7 @@ const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--check-data | --demo 
 
   --data-dir PATH  BN JSON directory (data/json by default)
   --lang ko|en     Display language (Korean by default)
-  --check-data     Validate terrain, furniture and the relay map
+  --check-data     Validate tiles, palettes, supported maps and the mission
   --demo           Play a winning route and print the final map
   --replay KEYS    Simulate keys and print the final state as JSON
   -h, --help       Show help
@@ -97,18 +97,23 @@ fn main() -> Result<()> {
     }
 
     let data_dir = data_dir.unwrap_or_else(default_data_dir);
-    let data = Catalog::load(&data_dir)
-        .context("could not load BN data. Use --data-dir PATH to select data/json")?;
+    let (data, checked) = if matches!(command, Command::CheckData) {
+        Catalog::check(&data_dir)
+    } else {
+        Catalog::load(&data_dir).map(|data| (data, 0))
+    }
+    .context("could not load BN data. Use --data-dir PATH to select data/json")?;
     let mut session = Session::new(Mission::new(&data)?);
     match command {
         Command::CheckData => {
             let map = session.mission.world.map();
             println!(
-                "{NAME} | terrain={} furniture={} relay={}x{}",
+                "{NAME} | terrain={} furniture={} relay={}x{} palettes={} row_maps={checked}",
                 data.terrains().len(),
                 data.furnishings().len(),
                 map.width(),
-                map.height()
+                map.height(),
+                data.palette_names().len()
             );
         }
         Command::Replay(keys) => {

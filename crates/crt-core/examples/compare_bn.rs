@@ -70,13 +70,10 @@ fn compare_step(data: &Catalog, step: &Step) -> Result<()> {
             furniture.insert(symbol, extra.clone());
         }
     }
-    let map = MapSpec {
-        rows: vec!["ab".into(), "ab".into()],
-        fill_ter: None,
-        terrain,
-        furniture,
-    }
-    .build(data)?;
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["ab", "ab"], "terrain": terrain, "furniture": furniture
+    }))?;
+    let map = spec.build(data)?;
     let distance = if step.circular {
         Distance::Circular
     } else {

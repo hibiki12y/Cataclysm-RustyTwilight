@@ -1,21 +1,4 @@
-use std::collections::BTreeMap;
-
-use anyhow::{ensure, Context, Result};
-use serde::Deserialize;
-
 use crate::{Catalog, Definition, Direction, Point};
-
-/// The fixed, single-level subset of a BN JSON mapgen `object`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MapSpec {
-    pub rows: Vec<String>,
-    pub fill_ter: Option<String>,
-    #[serde(default)]
-    pub terrain: BTreeMap<char, String>,
-    #[serde(default)]
-    pub furniture: BTreeMap<char, String>,
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Cell<'a> {
@@ -55,63 +38,22 @@ pub struct Map<'a> {
     cells: Vec<Cell<'a>>,
 }
 
-impl MapSpec {
-    pub fn build<'a>(&self, catalog: &'a Catalog) -> Result<Map<'a>> {
-        let height = u16::try_from(self.rows.len()).context("map too tall")?;
-        let width = u16::try_from(
-            self.rows
-                .first()
-                .context("map has no rows")?
-                .chars()
-                .count(),
-        )
-        .context("map too wide")?;
-        ensure!(width > 0, "empty map row");
-        let lookup = |id: &str| {
-            catalog
-                .terrain(id)
-                .with_context(|| format!("unknown terrain {id}"))
-        };
-        let fill = self.fill_ter.as_deref().map(lookup).transpose()?;
-        let mut terrain = BTreeMap::new();
-        let mut furniture = BTreeMap::new();
-        for (&key, id) in &self.terrain {
-            terrain.insert(key, lookup(id)?);
-        }
-        for (&key, id) in &self.furniture {
-            let def = catalog
-                .furniture(id)
-                .with_context(|| format!("unknown furniture {id}"))?;
-            furniture.insert(key, def);
-        }
-        let mut cells = Vec::new();
-        for (y, row) in self.rows.iter().enumerate() {
-            ensure!(
-                row.chars().count() == usize::from(width),
-                "uneven map row at y={y}"
-            );
-            for (x, key) in row.chars().enumerate() {
-                let ground = terrain
-                    .get(&key)
-                    .copied()
-                    .or(fill)
-                    .with_context(|| format!("undefined terrain for {key:?} at ({x}, {y})"))?;
-                cells.push(Cell {
-                    terrain: ground,
-                    furniture: furniture.get(&key).copied(),
-                });
-            }
-        }
-        Ok(Map {
+impl<'a> Map<'a> {
+    pub(crate) fn from_cells(
+        catalog: &'a Catalog,
+        width: u16,
+        height: u16,
+        cells: Vec<Cell<'a>>,
+    ) -> Self {
+        assert_eq!(cells.len(), usize::from(width) * usize::from(height));
+        Self {
             catalog,
             width,
             height,
             cells,
-        })
+        }
     }
-}
 
-impl<'a> Map<'a> {
     pub fn width(&self) -> u16 {
         self.width
     }

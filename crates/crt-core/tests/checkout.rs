@@ -157,3 +157,63 @@ fn legacy_mapgen_ids_resolve_to_canonical_tiles() {
         "f_punching_bag"
     );
 }
+
+/// Rebuild a BN cabin from nested palettes and weighted local overrides, checking both layers.
+#[test]
+fn real_cabin_is_reproducible_per_seed() {
+    let data = catalog();
+    assert_eq!(data.palette_names().len(), 207);
+    let file = include_str!("../../../data/json/mapgen/cabin.json");
+    let records: Vec<serde_json::Value> = serde_json::from_str(file).unwrap();
+    let record = records
+        .into_iter()
+        .find(|m| m["om_terrain"] == "cabin_3")
+        .unwrap();
+    let spec: MapSpec = serde_json::from_value(record["object"].clone()).unwrap();
+    let generate = |seed| {
+        let map = spec.build_seeded(data, seed).unwrap();
+        assert_eq!((map.width(), map.height()), (24, 24));
+        assert_eq!(map.at(p(10, 5)).unwrap().terrain.id, "t_wall_log");
+        assert_eq!(
+            map.at(p(11, 6)).unwrap().furniture.unwrap().id,
+            "f_cupboard"
+        );
+        assert_eq!(map.at(p(11, 15)).unwrap().terrain.id, "t_grass");
+        assert_eq!(map.at(p(11, 15)).unwrap().furniture.unwrap().id, "f_bench");
+        let mut cells = Vec::new();
+        for y in 0..map.height() {
+            for x in 0..map.width() {
+                let cell = map.at(p(x, y)).unwrap();
+                cells.push((
+                    cell.terrain.id.as_str(),
+                    cell.furniture.map(|f| f.id.as_str()),
+                ));
+            }
+        }
+        cells
+    };
+    let a = generate(42);
+    let b = generate(43);
+    assert_eq!(a, generate(42));
+    assert_ne!(a, b);
+}
+
+/// An entire fence shares one sampled parameter and the gate must match the selected material.
+#[test]
+fn map_parameters_are_shared_across_tiles() {
+    let spec: MapSpec =
+        serde_json::from_str(r#"{"rows":["$$f$$"],"palettes":["farm_dairy_palette"]}"#).unwrap();
+    for seed in [0, 1, 2, 3, 42, u64::MAX] {
+        let map = spec.build_seeded(catalog(), seed).unwrap();
+        let id = |x| map.at(p(x, 0)).unwrap().terrain.id.as_str();
+        assert!([1, 3, 4].into_iter().all(|x| id(x) == id(0)));
+        let gate = match id(0) {
+            "t_splitrail_fence" => "t_splitrail_fencegate_c",
+            "t_chainfence" => "t_chaingate_c",
+            "t_fence_barbed" => "t_gate_metal_c",
+            "t_privacy_fence" => "t_privacy_fencegate_c",
+            other => panic!("unexpected fence {other}"),
+        };
+        assert_eq!(id(2), gate);
+    }
+}

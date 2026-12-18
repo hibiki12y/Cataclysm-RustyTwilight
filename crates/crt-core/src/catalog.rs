@@ -10,6 +10,8 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
+use crate::mapgen::{validate_palettes, MapSpec, NamedPalette, Palette};
+
 /// A concrete terrain or furniture definition after inheritance and reference checks.
 #[derive(Debug)]
 pub struct Definition {
@@ -29,6 +31,7 @@ pub struct Definition {
 pub struct Catalog {
     terrain: Definitions,
     furniture: Definitions,
+    pub(crate) palettes: BTreeMap<String, Palette>,
 }
 
 /// Legacy mapgen ids point to the same object and never count as separate tiles.
@@ -48,19 +51,38 @@ impl Definitions {
 impl Catalog {
     /// Read regular .json files recursively. Symlinks and non-JSON files are skipped.
     pub fn load(root: &Path) -> Result<Self> {
+        Self::read(root, false).map(|(catalog, _)| catalog)
+    }
+
+    /// Additionally build the terrain/furniture layers of every supported standalone row map.
+    /// This is an opt-in data audit, so checking hundreds of unused maps never delays gameplay.
+    pub fn check(root: &Path) -> Result<(Self, usize)> {
+        Self::read(root, true)
+    }
+
+    fn read(root: &Path, check_maps: bool) -> Result<(Self, usize)> {
         let mut files = Vec::new();
         collect_files(root, &mut files)?;
         files.sort();
-        let mut sources = Sources::default();
+        let mut sources = Sources {
+            maps: check_maps.then(Vec::new),
+            ..Sources::default()
+        };
         for file in files {
             let text = fs::read_to_string(&file).with_context(|| file.display().to_string())?;
             sources
                 .add(&text, &file)
                 .with_context(|| file.display().to_string())?;
         }
-        sources
+        let maps = sources.maps.take().unwrap_or_default();
+        let catalog = sources
             .resolve()
-            .with_context(|| format!("loading {}", root.display()))
+            .with_context(|| format!("loading {}", root.display()))?;
+        for (file, index, spec) in &maps {
+            spec.build(&catalog)
+                .with_context(|| format!("{}: mapgen entry {index}", file.display()))?;
+        }
+        Ok((catalog, maps.len()))
     }
 
     /// Load a single JSON object or array, useful for tools and small test worlds.
@@ -76,6 +98,10 @@ impl Catalog {
 
     pub fn furniture(&self, id: &str) -> Option<&Definition> {
         self.furniture.get(id)
+    }
+
+    pub fn palette_names(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.palettes.keys().map(String::as_str)
     }
 
     pub fn terrains(&self) -> impl ExactSizeIterator<Item = &Definition> {
@@ -160,6 +186,8 @@ type Table = BTreeMap<String, Source>;
 struct Sources {
     terrain: Table,
     furniture: Table,
+    palettes: BTreeMap<String, Palette>,
+    maps: Option<Vec<(PathBuf, usize, MapSpec)>>,
 }
 
 impl Sources {
@@ -171,15 +199,30 @@ impl Sources {
             vec![serde_json::from_str(text)?]
         };
         for (index, record) in records.into_iter().enumerate() {
-            self.add_record(record.get(), file)
+            self.add_record(record.get(), file, index + 1)
                 .with_context(|| format!("entry {}", index + 1))?;
         }
         Ok(())
     }
 
-    fn add_record(&mut self, text: &str, file: &Path) -> Result<()> {
+    fn add_record(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
         let header: Header = serde_json::from_str(text)?;
         let table = match header.kind.as_ref() {
+            "mapgen" => {
+                if let Some(maps) = &mut self.maps {
+                    if let Some(spec) = MapSpec::standalone(text)? {
+                        maps.push((file.to_owned(), index, spec));
+                    }
+                }
+                return Ok(());
+            }
+            "palette" => {
+                let NamedPalette { id, palette } = serde_json::from_str(text)?;
+                ensure!(!id.is_empty(), "empty palette id");
+                ensure!(!self.palettes.contains_key(&id), "duplicate palette {id}");
+                self.palettes.insert(id, palette);
+                return Ok(());
+            }
             "terrain" => &mut self.terrain,
             "furniture" => &mut self.furniture,
             _ => return Ok(()),
@@ -211,10 +254,13 @@ impl Sources {
             !self.terrain.is_empty() || !self.furniture.is_empty(),
             "no terrain or furniture definitions"
         );
-        Ok(Catalog {
+        let catalog = Catalog {
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
-        })
+            palettes: self.palettes,
+        };
+        validate_palettes(&catalog)?;
+        Ok(catalog)
     }
 }
 

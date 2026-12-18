@@ -39,7 +39,7 @@ fn replay(keys: &str) -> Value {
 fn checks_game_data() {
     let stats = success(&["--check-data"]);
     assert!(
-        stats.contains("terrain=815 furniture=495 relay=24x14"),
+        stats.contains("terrain=815 furniture=495 relay=24x14 palettes=207 row_maps=634"),
         "{stats}"
     );
 }
