@@ -1,0 +1,129 @@
+#include "cached_options.h"
+#include "cata_utility.h"
+#include "catch/catch.hpp"
+#include "game.h"
+#include "json.h"
+#include "map/map.h"
+#include "map/mapdata.h"
+#include "math/line.h"
+#include "options_helpers.h"
+#include "output.h"
+#include "state_helpers.h"
+#include "utils/path_info.h"
+
+#include <array>
+#include <fstream>
+#include <string>
+
+namespace {
+
+/// Export only concrete base-game entries. Catch also loads a separate test_data mod.
+auto write_layer(JsonOut& json, const auto& definitions) -> void {
+    json.start_object();
+    for (const auto& entry : definitions) {
+        if (!entry.id || (!entry.src.empty() && entry.src.back().second == mod_id("test_data"))) {
+            continue;
+        }
+        auto symbol = entry.symbol();
+        if (symbol == LINE_OXOX) { symbol = LINE_OXOX_UNICODE; }
+        if (symbol == LINE_XOXO) { symbol = LINE_XOXO_UNICODE; }
+        json.member(entry.id.str());
+        json.start_object();
+        json.member("cost", entry.movecost);
+        json.member("symbol", symbol);
+        json.member("open", entry.open.str());
+        json.member("close", entry.close.str());
+        json.member("flags", entry.get_flags());
+        json.end_object();
+    }
+    json.end_object();
+}
+
+/// Cover every octant and a zero-length ray with the default initial slope.
+auto write_lines(JsonOut& json) -> void {
+    const auto center = point(24, 24);
+    json.start_array();
+    for (auto y = 0; y <= 48; ++y) {
+        for (auto x = 0; x <= 48; ++x) {
+            const auto target = point(x, y);
+            json.start_object();
+            json.member("from", center);
+            json.member("to", target);
+            json.member("path", line_to(center, target));
+            json.end_object();
+        }
+    }
+    json.end_array();
+}
+
+struct square {
+    std::string terrain;
+    std::string furniture = "f_null";
+};
+
+/// Compare legal steps, including the passability check before combined_movecost.
+auto write_steps(JsonOut& json) -> void {
+    const auto samples = std::array{
+        square{.terrain = "t_floor"},
+        square{.terrain = "t_floor", .furniture = "f_bench"},
+        square{.terrain = "t_water_sh"},
+        square{.terrain = "t_floor", .furniture = "f_table"},
+        square{.terrain = "t_door_o"},
+        square{.terrain = "t_floor", .furniture = "f_crate_c"},
+        square{.terrain = "t_wall", .furniture = "f_bench"}};
+    auto& here = get_map();
+    const auto place = [&](const tripoint_bub_ms& pos, const square& tile) {
+        here.ter_set(pos, ter_id(tile.terrain));
+        here.furn_set(pos, furn_id(tile.furniture));
+    };
+    const auto restore_distance = restore_on_out_of_scope(trigdist);
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    json.start_array();
+    for (const auto circular : {false, true}) {
+        const auto option = override_option("CIRCLEDIST", circular ? "true" : "false");
+        trigdist = circular;
+        for (const auto& from : samples) {
+            place(origin, from);
+            for (const auto& to : samples) {
+                for (const auto diagonal : {false, true}) {
+                    const auto target = tripoint_bub_ms(61, diagonal ? 61 : 60, 0);
+                    place(target, to);
+                    const auto allowed =
+                        here.passable_ter_furn(origin) && here.passable_ter_furn(target);
+                    json.start_object();
+                    json.member("from", std::array{from.terrain, from.furniture});
+                    json.member("to", std::array{to.terrain, to.furniture});
+                    json.member("circular", circular);
+                    json.member("diagonal", diagonal);
+                    json.member("moves", allowed ? here.combined_movecost(origin, target) : 0);
+                    json.end_object();
+                }
+            }
+        }
+    }
+    json.end_array();
+}
+
+} // namespace
+
+/// Run explicitly with just crt-compare to check the Rust port against a freshly loaded BN world.
+/// The fixture stays in the test user directory so normal Cargo builds need no C++ toolchain.
+TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
+    clear_all_state();
+    const auto cleanup = on_out_of_scope([]() { clear_all_state(); });
+    auto file = std::ofstream(PATH_INFO::user_dir() + "crt-reference.json");
+    REQUIRE(file.is_open());
+    auto json = JsonOut(file);
+    json.start_object();
+    json.member("terrain");
+    write_layer(json, ter_t::get_all());
+    json.member("furniture");
+    write_layer(json, furn_t::get_all());
+    json.member("lines");
+    write_lines(json);
+    json.member("steps");
+    write_steps(json);
+    json.end_object();
+    file.close();
+    REQUIRE(file.good());
+}

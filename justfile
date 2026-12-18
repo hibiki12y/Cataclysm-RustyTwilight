@@ -121,3 +121,8 @@ pull-po *LANGS:
     tx pull --force {{ if LANGS == '' { '--all' } else { '--languages ' + replace(LANGS, ' ', ',') } }}
 
 check: lint
+
+# Compare Rust terrain, furniture, sight lines and step costs with the BN test executable.
+crt-compare:
+    {{ quote(just_executable()) }} test tiles '[crt]' --user-dir=./test_user_dir_crt/
+    cargo run --locked -p crt-core --example compare_bn -- test_user_dir_crt/crt-reference.json
