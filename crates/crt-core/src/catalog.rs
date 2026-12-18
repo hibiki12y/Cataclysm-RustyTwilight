@@ -144,6 +144,11 @@ pub struct Definition {
     pub connect_group: Option<String>,
     /// Base cost for terrain, additive modifier for furniture. Negative furniture blocks travel.
     pub cost: i16,
+    /// Opt-in perception binds roof cover and emitted light separately in saves.
+    #[serde(skip)]
+    pub roof: Option<String>,
+    #[serde(skip)]
+    pub light_emitted: u16,
     pub flags: BTreeSet<String>,
     pub open: Option<String>,
     pub close: Option<String>,
@@ -451,6 +456,8 @@ struct Source {
     parent: Option<String>,
     name: Option<String>,
     symbol: Option<String>,
+    roof: Option<String>,
+    light_emitted: Option<u16>,
     move_cost: Option<i16>,
     move_cost_mod: Option<i16>,
     connects_to: Option<String>,
@@ -631,6 +638,8 @@ enum Layer {
 struct Fields {
     name: Option<String>,
     symbol: Option<String>,
+    roof: Option<String>,
+    light_emitted: u16,
     cost: Option<i16>,
     flags: BTreeSet<String>,
     open: Option<String>,
@@ -650,6 +659,12 @@ impl Fields {
             Layer::Furniture => (source.move_cost_mod, "f_null"),
         };
         self.cost = cost.or(self.cost);
+        if let Some(id) = &source.roof {
+            self.roof = (id != "t_null").then(|| id.clone());
+        }
+        if let Some(level) = source.light_emitted {
+            self.light_emitted = level;
+        }
         if let Some(flags) = &source.flags {
             self.flags.clone_from(flags);
         }
@@ -696,6 +711,8 @@ impl Fields {
             connect_group,
             cost,
             flags: self.flags,
+            roof: self.roof,
+            light_emitted: self.light_emitted,
             open: self.open,
             close: self.close,
         })

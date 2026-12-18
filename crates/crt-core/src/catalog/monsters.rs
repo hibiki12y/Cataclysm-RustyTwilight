@@ -23,6 +23,9 @@ pub struct MonsterDefinition {
     pub hp: u16,
     pub speed: u16,
     pub vision_night: u16,
+    /// Only worlds with light-dependent perception use daytime vision.
+    #[serde(skip)]
+    pub vision_day: u16,
     pub melee_dice: u8,
     pub melee_dice_sides: u8,
     pub attack_cost: u16,
@@ -63,6 +66,7 @@ impl MonsterDefinition {
             hp: 0,
             speed: 0,
             vision_night: 1,
+            vision_day: 40,
             melee_dice: 0,
             melee_dice_sides: 0,
             attack_cost: 100,
@@ -117,6 +121,7 @@ impl MonsterDefinition {
         }
         number(record, "speed", &mut self.speed)?;
         number(record, "vision_night", &mut self.vision_night)?;
+        number(record, "vision_day", &mut self.vision_day)?;
         number(record, "melee_dice", &mut self.melee_dice)?;
         number(record, "melee_dice_sides", &mut self.melee_dice_sides)?;
         number(record, "attack_cost", &mut self.attack_cost)?;

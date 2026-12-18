@@ -1,0 +1,141 @@
+//! Validate sparse observations against regenerated geometry and rebuild the
+//! derived illumination, sound paths and scent gradient only after validation.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use unicode_width::UnicodeWidthChar;
+
+use super::{points, Senses, Trace, MAX_NOISES};
+use crate::{fingerprint::Fingerprint, World};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct SenseSave {
+    rules: u64,
+    light_on: bool,
+    battery_moves: u32,
+    zones: BTreeMap<String, Trace>,
+}
+
+impl World<'_> {
+    /// Keep rules that affect only perception out of legacy fingerprints.
+    fn sense_rules(&self, s: &Senses) -> Result<u64> {
+        let mut hash = Fingerprint::new();
+        hash.record(&s.calendar)?;
+        let mut definitions = BTreeMap::new();
+        let mut actors = BTreeSet::new();
+        for id in self.visited_zones() {
+            let map = self.zone_map(id).context("missing perception map")?;
+            for p in points(map) {
+                let tile = map.at(p).expect("zone tile");
+                definitions.insert((false, &tile.terrain.id), tile.terrain);
+                if let Some(f) = tile.furniture {
+                    definitions.insert((true, &f.id), f);
+                }
+            }
+            let monsters = self
+                .zones
+                .parked
+                .get(id)
+                .map_or(&self.zombies, |z| &z.monsters);
+            actors.extend(monsters.iter().map(|m| m.kind.id()));
+        }
+        for (key, d) in definitions {
+            hash.record(&(key, d.light_emitted, &d.roof, d.symbol, d.cost, &d.flags))?;
+        }
+        for id in actors {
+            hash.record(&(
+                id,
+                self.map
+                    .catalog()
+                    .monster_definition(id)
+                    .map(|d| (d.vision_day, &d.flags)),
+            ))?;
+        }
+        Ok(hash.finish())
+    }
+
+    pub(in crate::world) fn save_senses(&self) -> Result<Option<SenseSave>> {
+        let Some(s) = &self.senses else {
+            return Ok(None);
+        };
+        let mut zones: BTreeMap<_, _> = s
+            .parked
+            .iter()
+            .map(|(id, trace)| (id.clone(), trace.as_ref().clone()))
+            .collect();
+        zones.insert(self.active_zone().to_owned(), s.here.clone());
+        Ok(Some(SenseSave {
+            rules: self.sense_rules(s)?,
+            light_on: s.light_on,
+            battery_moves: s.battery_moves,
+            zones,
+        }))
+    }
+
+    pub(in crate::world) fn restore_senses(&mut self, saved: Option<&SenseSave>) -> Result<()> {
+        let Some(saved) = saved else { return Ok(()) };
+        let mut s = self.senses.take().context("perception disabled")?;
+        ensure!(
+            saved.rules == self.sense_rules(&s)?,
+            "saved perception rules changed"
+        );
+        ensure!(
+            saved
+                .zones
+                .keys()
+                .map(String::as_str)
+                .eq(self.visited_zones()),
+            "invalid remembered zones"
+        );
+        for (id, trace) in &saved.zones {
+            let map = self.zone_map(id).context("missing remembered zone")?;
+            let size = u32::from(map.width()) * u32::from(map.height());
+            let now = self
+                .zones
+                .parked
+                .get(id)
+                .map_or(self.elapsed_moves, |z| z.paused_at);
+            ensure!(
+                trace
+                    .memory
+                    .iter()
+                    .all(|(&i, &c)| i < size && !c.is_control() && c.width() == Some(1)),
+                "invalid map memory"
+            );
+            ensure!(
+                trace.trail.iter().all(|(&i, &at)| i < size && at <= now),
+                "invalid scent trail"
+            );
+            ensure!(
+                trace.sounds.len() <= MAX_NOISES
+                    && trace
+                        .sounds
+                        .iter()
+                        .all(|n| n.at <= now && n.volume > 0 && map.at(n.position).is_some()),
+                "invalid sound"
+            );
+            if id == self.active_zone() {
+                s.here = trace.clone();
+            } else {
+                s.parked.insert(id.clone(), Arc::new(trace.clone()));
+            }
+        }
+        ensure!(
+            saved.battery_moves <= super::LAMP_CAPACITY
+                && (!saved.light_on || saved.battery_moves > 0),
+            "invalid lamp charge"
+        );
+        s.battery_moves = saved.battery_moves;
+        s.light_on = saved.light_on;
+        s.rebuild(&self.map, self.player, self.elapsed_moves);
+        self.senses = Some(s);
+        self.observe();
+        Ok(())
+    }
+}

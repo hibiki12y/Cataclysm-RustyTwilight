@@ -203,7 +203,11 @@ impl View {
                 self.paint(AMBER, extra)
             ));
         }
-        rows.push(rule);
+        rows.push(if game.world.senses_enabled() {
+            self.paint(WATER, line(&self.senses_summary(&game.world)))
+        } else {
+            rule
+        });
         if game.world.needs().is_some() {
             rows.push(self.paint(
                 AMBER,

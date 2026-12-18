@@ -41,7 +41,7 @@ pub struct Needs {
     pub death: Option<NeedDeath>,
     rolls: Random,
     #[serde(skip)]
-    sleeping: bool,
+    pub(super) sleeping: bool,
 }
 
 fn rounded(rolls: &mut Random, value: f32) -> i32 {
@@ -234,6 +234,7 @@ impl World<'_> {
         self.needs.as_mut().expect("needs enabled").sleeping = true;
         let result = self.advance_time(moves);
         self.needs.as_mut().expect("needs enabled").sleeping = false;
+        self.observe();
         result
     }
 

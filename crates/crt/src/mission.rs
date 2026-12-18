@@ -182,6 +182,9 @@ impl Start<'_> {
                 game.world.enable_needs()?;
                 campaign::stock_provisions(&mut game.world)?;
             }
+            if self.campaign_rules >= CampaignRules::Senses {
+                game.world.enable_senses(self.clock.resolve()?)?;
+            }
             return Ok(game);
         }
         ensure!(

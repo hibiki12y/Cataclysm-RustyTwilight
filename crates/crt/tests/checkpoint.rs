@@ -10,6 +10,8 @@ mod clock;
 mod direct;
 #[path = "checkpoint/needs.rs"]
 mod needs;
+#[path = "checkpoint/senses.rs"]
+mod senses;
 
 use std::fs;
 use std::path::{Path, PathBuf};

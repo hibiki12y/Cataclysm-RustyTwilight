@@ -1,6 +1,7 @@
 //! Exercise the campaign through ordinary keys and rendered terminal frames.
 
 mod needs;
+mod senses;
 
 use super::*;
 use crate::mission::Start;

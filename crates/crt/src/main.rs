@@ -45,6 +45,8 @@ const HELP: &str =
                    Open m for the region map. Use g to select east, south, west,
                    north or off. Use > to walk to the selected exit. Step outward
                    to cross. Try --campaign --replay 'aeddva g>>>>>>>da'
+                   Press ^ for the lamp and & to shout. Moving, fighting and
+                   gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
                    Food and drinking water are north of the shelter start.
                    Select an item with , or ; and press ! to eat or drink.
                    In the ~ menu press z to switch between waiting and sleeping.
@@ -1121,6 +1123,15 @@ fn report(game: &Mission) -> serde_json::Value {
     if game.campaign.is_some() {
         result["campaign"] = true.into();
         result["clock"] = json!(game.clock());
+        if game.world.senses_enabled() {
+            let world = &game.world;
+            result["senses"] = json!({
+                "light_on": world.light_on(), "lamp_seconds": world.lamp_seconds(),
+                "ambient_light": world.ambient_light(), "light": world.light_at(point),
+                "sound": world.sound_at(point), "scent": world.scent_at(point),
+                "known_tiles": world.known_tiles(),
+            });
+        }
         if let Some(needs) = game.world.needs() {
             let mut visible = json!(needs);
             visible
@@ -1300,6 +1311,11 @@ fn report(game: &Mission) -> serde_json::Value {
                 if game.encounter.is_some() || game.in_sector() || game.campaign.is_some() {
                     actor["attitude"] = json!(m.attitude(point));
                 }
+                if world.senses_enabled() {
+                    actor["visible"] = world.can_see(m.position).into();
+                    actor["sound"] = world.sound_at(m.position).into();
+                    actor["scent"] = world.scent_at(m.position).into();
+                }
                 if world.combat_enabled() {
                     actor["bleeding"] = m.bleeding.into();
                     actor["bleed_seconds"] = m.bleed_seconds.into();
@@ -1342,6 +1358,10 @@ fn report(game: &Mission) -> serde_json::Value {
                             );
                         }
                     }
+                }
+                if game.world.senses_enabled() {
+                    instance["visible"] =
+                        it.position.map_or(true, |p| game.world.can_see(p)).into();
                 }
                 if let Some(food) = game.world.food(it.id) {
                     let mut value = json!(food);

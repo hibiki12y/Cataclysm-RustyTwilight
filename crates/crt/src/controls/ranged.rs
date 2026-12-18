@@ -22,7 +22,7 @@ fn targets(world: &World) -> Vec<Point> {
         .monsters()
         .iter()
         .map(|monster| monster.position)
-        .filter(|&point| world.map().sees(here, point))
+        .filter(|&point| world.can_see(point))
         .collect();
     targets.sort_unstable_by_key(|point| {
         let dx = u64::from(point.x.abs_diff(here.x));

@@ -1,0 +1,530 @@
+//! Optional calendar light, local terrain memory and sensory pursuit.
+//! Fields are derived from the current map. Only observations and dated
+//! stimuli are persistent, so a parked zone never uses another zone's trail.
+
+mod field;
+mod save;
+
+use std::{collections::BTreeMap, sync::Arc};
+
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+
+use self::field::{Field, Light, Signal};
+use super::{Monster, Outcome, World, MOVES_PER_TURN};
+use crate::{Calendar, Direction, Map, Point};
+pub(super) use save::SenseSave;
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
+const ACOUSTIC_WINDOW: u64 = SECOND * 3;
+const MAX_NOISES: usize = 8;
+const SCENT: u8 = 160;
+const VIEW: u16 = 60;
+// flashlight_on emits LIGHT_300 and draws 10000 mW. The supplied
+// light battery holds 100 kJ. One charge powers a 10 W lamp for 100 s.
+const LAMP: u16 = 300;
+const CHARGE: u32 = 100 * MOVES_PER_TURN;
+const LAMP_CAPACITY: u32 = 100 * CHARGE;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Visibility {
+    Unseen,
+    Remembered,
+    Visible,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Noise {
+    position: Point,
+    volume: u8,
+    at: u64,
+    #[serde(skip)]
+    field: Arc<Field>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Trace {
+    memory: BTreeMap<u32, char>,
+    trail: BTreeMap<u32, u64>,
+    sounds: Vec<Noise>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Senses {
+    calendar: Calendar,
+    light_on: bool,
+    battery_moves: u32,
+    here: Trace,
+    parked: BTreeMap<String, Arc<Trace>>,
+    // Transient, recomputed after loading or changing a door.
+    lights: Arc<Vec<Light>>,
+    // Once seen, the glyph cannot change until the next map rebuild.
+    recorded: Vec<bool>,
+    scent: Arc<Field>,
+    old_scent: Arc<Field>,
+    scent_at: u64,
+    /// A stationary survivor only needs to rescan when the light changes.
+    observed: Option<(Point, bool, u8)>,
+}
+
+fn points(map: &Map<'_>) -> impl Iterator<Item = Point> {
+    let width = map.width();
+    (0..map.height()).flat_map(move |y| (0..width).map(move |x| Point { x, y }))
+}
+
+fn square(map: &Map<'_>, p: Point, range: u16) -> impl Iterator<Item = Point> {
+    let xs = p.x.saturating_sub(range)..=p.x.saturating_add(range).min(map.width() - 1);
+    let ys = p.y.saturating_sub(range)..=p.y.saturating_add(range).min(map.height() - 1);
+    ys.flat_map(move |y| xs.clone().map(move |x| Point { x, y }))
+}
+
+fn distance(a: Point, b: Point) -> u16 {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
+}
+
+fn index(map: &Map<'_>, p: Point) -> u32 {
+    u32::from(p.y) * u32::from(map.width()) + u32::from(p.x)
+}
+
+fn age(now: u64, then: u64) -> u8 {
+    ((now / SECOND).saturating_sub(then / SECOND)).min(255) as u8
+}
+
+impl Senses {
+    fn new(calendar: Calendar) -> Self {
+        Self {
+            calendar,
+            light_on: false,
+            battery_moves: LAMP_CAPACITY,
+            here: Trace::default(),
+            parked: BTreeMap::new(),
+            lights: Arc::default(),
+            recorded: Vec::new(),
+            scent: Arc::default(),
+            old_scent: Arc::default(),
+            scent_at: 0,
+            observed: None,
+        }
+    }
+
+    fn update_trail(&mut self, map: &Map<'_>, player: Point, now: u64) {
+        let width = u32::from(map.width());
+        self.scent_at = now;
+        self.here.trail.retain(|_, at| age(now, *at) < SCENT);
+        let trail = self.here.trail.iter().map(|(&i, &at)| {
+            (
+                Point {
+                    x: (i % width) as u16,
+                    y: (i / width) as u16,
+                },
+                SCENT - age(now, at),
+            )
+        });
+        self.old_scent = Arc::new(Signal::Scent.spread(map, trail));
+        self.scent = Arc::new(Signal::Scent.spread(map, [(player, SCENT)]));
+    }
+
+    fn rebuild(&mut self, map: &Map<'_>, player: Point, now: u64) {
+        self.observed = None;
+        self.lights = Arc::new(field::lighting(map));
+        self.recorded = vec![false; self.lights.len()];
+        self.update_trail(map, player, now);
+        self.here
+            .sounds
+            .retain(|n| now.saturating_sub(n.at) < ACOUSTIC_WINDOW);
+        for n in &mut self.here.sounds {
+            n.field = Arc::new(Signal::Sound.spread(map, [(n.position, n.volume)]));
+        }
+    }
+
+    fn heard(&self, p: Point, now: u64) -> Option<(u8, Point)> {
+        self.here
+            .sounds
+            .iter()
+            .filter(|n| now >= n.at && now - n.at < ACOUSTIC_WINDOW)
+            .filter_map(|n| Some((*n.field.get(&p)?, n.position)))
+            .max_by_key(|(value, _)| *value)
+    }
+
+    fn smell(&self, p: Point, now: u64) -> u8 {
+        let old = self
+            .old_scent
+            .get(&p)
+            .copied()
+            .unwrap_or(0)
+            .saturating_sub(age(now, self.scent_at));
+        self.scent.get(&p).copied().unwrap_or(0).max(old)
+    }
+
+    // Use the same rasterization and opaque-endpoint rule as Map::sees.
+    // The cached flag avoids two string lookups per intervening square.
+    fn unobstructed(&self, map: &Map<'_>, from: Point, to: Point) -> bool {
+        from.line_to(to)
+            .all(|p| p == to || self.lights[index(map, p) as usize].transparent)
+    }
+
+    fn light(&self, map: &Map<'_>, player: Point, p: Point, sky: u8) -> u8 {
+        let cell = self.lights[index(map, p) as usize];
+        let mut light = cell
+            .emitted
+            .max((u16::from(sky) * u16::from(cell.sky) / 100) as u8);
+        let d = distance(player, p);
+        if self.light_on && d <= 12 && self.unobstructed(map, player, p) {
+            light = light.max(field::falloff(LAMP, d));
+        }
+        light
+    }
+
+    fn visible(&self, map: &Map<'_>, player: Point, p: Point, sky: u8) -> bool {
+        let d = distance(player, p);
+        if d > VIEW || map.at(p).is_none() {
+            return false;
+        }
+        let light = self.light(map, player, p, sky);
+        let range = 2 + u16::from(light) * (VIEW - 2) / 100;
+        d <= range && self.unobstructed(map, player, p)
+    }
+}
+
+impl World<'_> {
+    /// Enable perception before the first turn. The same calendar must be
+    /// supplied on restoration. This leaves legacy sessions fully unchanged.
+    pub fn enable_senses(&mut self, calendar: Calendar) -> Result<()> {
+        ensure!(
+            self.hp > 0
+                && self.elapsed_moves == 0
+                && self.zones.parked.is_empty()
+                && self.senses.is_none(),
+            "perception requires a new world"
+        );
+        let mut senses = Senses::new(calendar);
+        senses.rebuild(&self.map, self.player, self.elapsed_moves);
+        self.senses = Some(senses);
+        self.observe();
+        Ok(())
+    }
+
+    pub fn senses_enabled(&self) -> bool {
+        self.senses.is_some()
+    }
+
+    /// Squares seen at least once on the current map, including those
+    /// currently in view. No monster or loose item is stored in memory.
+    pub fn known_tiles(&self) -> usize {
+        self.senses.as_ref().map_or(0, |s| s.here.memory.len())
+    }
+
+    pub fn light_on(&self) -> bool {
+        self.senses.as_ref().is_some_and(|s| s.light_on)
+    }
+
+    /// Remaining portable light runtime, rounded up to whole seconds.
+    pub fn lamp_seconds(&self) -> u32 {
+        self.senses
+            .as_ref()
+            .map_or(0, |s| s.battery_moves.div_ceil(MOVES_PER_TURN))
+    }
+
+    /// The supplied lamp uses its own reserve. An explicit attempt to turn
+    /// an exhausted lamp back on draws from one compatible carried light cell.
+    pub(super) fn toggle_light(&mut self) -> Result<Outcome, Outcome> {
+        let s = self.senses.as_ref().ok_or(Outcome::Blocked)?;
+        let mut reserve = s.battery_moves;
+        if reserve == 0 {
+            let cell = self
+                .instances()
+                .find(|it| {
+                    it.position.is_none()
+                        && matches!(
+                            self.item_id(it.kind),
+                            "light_battery_cell"
+                                | "light_minus_battery_cell"
+                                | "light_disposable_cell"
+                        )
+                        && self.battery(it.id).is_some_and(|b| b.charges > 0)
+                })
+                .ok_or(Outcome::BatteryEmpty)?;
+            let Outcome::Discharged(units) =
+                self.change_battery(cell.id, LAMP_CAPACITY / CHARGE, false)?
+            else {
+                unreachable!("discharge returns the spent charges")
+            };
+            reserve = units * CHARGE;
+        }
+        let s = self.senses.as_mut().expect("senses enabled");
+        s.light_on = !s.light_on;
+        s.battery_moves = reserve;
+        Ok(if s.light_on {
+            Outcome::LightOn
+        } else {
+            Outcome::LightOff
+        })
+    }
+
+    pub(super) fn spend_lamp_power(&mut self, elapsed: u32) {
+        if let Some(s) = &mut self.senses {
+            if s.light_on {
+                s.battery_moves = s.battery_moves.saturating_sub(elapsed);
+                s.light_on = s.battery_moves > 0;
+            }
+        }
+    }
+
+    /// Unobstructed ambient light. The BN equinox daylight baseline is 100.
+    pub fn ambient_light(&self) -> u8 {
+        self.senses
+            .as_ref()
+            .map_or(100, |s| s.calendar.at(self.elapsed_moves).light as u8)
+    }
+
+    pub fn light_at(&self, p: Point) -> u8 {
+        if self.map.at(p).is_none() {
+            return 0;
+        }
+        self.senses.as_ref().map_or(100, |s| {
+            s.light(&self.map, self.player, p, self.ambient_light())
+        })
+    }
+
+    pub fn can_see(&self, p: Point) -> bool {
+        self.senses.as_ref().map_or_else(
+            || self.map.sees(self.player, p),
+            |s| s.visible(&self.map, self.player, p, self.ambient_light()),
+        )
+    }
+
+    /// Only the terrain or furniture glyph is remembered. A creature, item
+    /// or projectile on this square never becomes part of map memory.
+    pub fn remembered(&self, p: Point) -> Option<char> {
+        self.map.at(p)?;
+        self.senses
+            .as_ref()?
+            .here
+            .memory
+            .get(&index(&self.map, p))
+            .copied()
+    }
+
+    pub fn visibility(&self, p: Point) -> Visibility {
+        if self.can_see(p) {
+            Visibility::Visible
+        } else if self.remembered(p).is_some() {
+            Visibility::Remembered
+        } else {
+            Visibility::Unseen
+        }
+    }
+
+    pub fn sound_at(&self, p: Point) -> u8 {
+        self.senses
+            .as_ref()
+            .and_then(|s| s.heard(p, self.elapsed_moves))
+            .map_or(0, |(v, _)| v)
+    }
+
+    pub fn scent_at(&self, p: Point) -> u8 {
+        self.senses
+            .as_ref()
+            .map_or(0, |s| s.smell(p, self.elapsed_moves))
+    }
+
+    /// Introduce a noise at its true source. Hearing monsters investigate
+    /// that point even if the survivor is somewhere else.
+    pub fn emit_sound(&mut self, p: Point, volume: u8) -> Result<()> {
+        ensure!(
+            self.senses_enabled() && self.map.at(p).is_some() && volume > 0,
+            "invalid sound"
+        );
+        self.noise(p, volume, self.elapsed_moves);
+        Ok(())
+    }
+
+    pub(super) fn noise(&mut self, position: Point, volume: u8, at: u64) {
+        let Some(s) = &mut self.senses else { return };
+        let sounds = &mut s.here.sounds;
+        sounds.retain(|n| at.saturating_sub(n.at) < ACOUSTIC_WINDOW);
+        if sounds.len() == MAX_NOISES {
+            sounds.remove(0);
+        }
+        sounds.push(Noise {
+            position,
+            volume,
+            at,
+            field: Arc::new(Signal::Sound.spread(&self.map, [(position, volume)])),
+        });
+    }
+
+    pub(super) fn leave_scent(&mut self) {
+        if let Some(s) = &mut self.senses {
+            s.here
+                .trail
+                .insert(index(&self.map, self.player), self.elapsed_moves);
+        }
+    }
+
+    pub(super) fn action_stimulus(&mut self, result: Outcome) {
+        let Some(s) = &mut self.senses else { return };
+        let now = self.elapsed_moves;
+        let mut source = self.player;
+        let volume = match result {
+            Outcome::Moved => {
+                s.update_trail(&self.map, self.player, now);
+                if self.running {
+                    70
+                } else {
+                    60
+                }
+            }
+            Outcome::Opened | Outcome::Closed => {
+                s.rebuild(&self.map, self.player, now);
+                65
+            }
+            Outcome::Hit | Outcome::Killed | Outcome::Missed => 75,
+            Outcome::Shouted => 65 + 2 * self.survivor.map_or(8, |p| p.strength),
+            Outcome::Fired => {
+                if self
+                    .wielded_ranged()
+                    .and_then(|w| self.map.catalog().gun_stats(w.weapon))
+                    .is_some_and(|g| g.str_draw)
+                {
+                    45
+                } else {
+                    130
+                }
+            }
+            Outcome::Thrown => {
+                let Some(report) = self.ranged_report() else {
+                    return;
+                };
+                source = report.impact;
+                55
+            }
+            _ => return,
+        };
+        self.noise(source, volume, now);
+    }
+
+    pub(super) fn change_senses_zone(&mut self, old: &str, new: &str) {
+        let Some(s) = &mut self.senses else { return };
+        let mut past = std::mem::take(&mut s.here);
+        for n in &mut past.sounds {
+            n.field = Arc::default();
+        }
+        s.parked.insert(old.to_owned(), Arc::new(past));
+        if let Some(previous) = s.parked.remove(new) {
+            s.here = Arc::try_unwrap(previous).unwrap_or_else(|shared| (*shared).clone());
+        }
+        s.rebuild(&self.map, self.player, self.elapsed_moves);
+        self.observe();
+    }
+
+    /// A day-long wait should see the same daylight as shorter waits. Hour
+    /// boundaries include full daylight even on the shortest winter day.
+    pub(super) fn until_light_tick(&self, moves: u32) -> u32 {
+        let Some(s) = &self.senses else { return moves };
+        let moves = if s.light_on {
+            moves.min(s.battery_moves)
+        } else {
+            moves
+        };
+        let until = s.calendar.next_tick(self.elapsed_moves, 3600);
+        until.map_or(moves, |tick| {
+            (tick - self.elapsed_moves).min(u64::from(moves)) as u32
+        })
+    }
+
+    pub(super) fn observe(&mut self) {
+        let Some(s) = &mut self.senses else { return };
+        s.here
+            .sounds
+            .retain(|n| self.elapsed_moves.saturating_sub(n.at) < ACOUSTIC_WINDOW);
+        s.here
+            .trail
+            .retain(|_, at| age(self.elapsed_moves, *at) < SCENT);
+        if self.needs.as_ref().is_some_and(|n| n.sleeping) {
+            return;
+        }
+        let sky = s.calendar.at(self.elapsed_moves).light as u8;
+        let key = (self.player, s.light_on, sky);
+        if s.observed == Some(key) {
+            return;
+        }
+        s.observed = Some(key);
+        for p in square(&self.map, self.player, VIEW) {
+            let i = index(&self.map, p);
+            if s.recorded[i as usize] || !s.visible(&self.map, self.player, p, sky) {
+                continue;
+            }
+            let cell = self.map.at(p).expect("visible tile");
+            let symbol = cell
+                .furniture
+                .map(|f| f.symbol)
+                .or_else(|| self.map.terrain_symbol(p))
+                .expect("terrain");
+            s.here.memory.insert(i, symbol);
+            s.recorded[i as usize] = true;
+        }
+    }
+
+    pub(super) fn perceived_target(&self, actor: &Monster<'_>, now: u64) -> Option<Point> {
+        // Creature::sees handles adjacent actors even for a blind monster.
+        let pos = actor.position;
+        let d = distance(pos, self.player);
+        if d <= 1 {
+            return Some(self.player);
+        }
+        let Some(s) = &self.senses else {
+            return (d <= actor.stats.vision_night
+                && actor
+                    .definition
+                    .map_or(true, |def| def.flags.contains("SEES"))
+                && self.map.sees(pos, self.player))
+            .then_some(self.player);
+        };
+        let def = actor
+            .definition
+            .or_else(|| self.monster_definition(actor.kind));
+        let has = |flag: &str| def.is_some_and(|d| d.flags.contains(flag));
+        if def.is_none() || has("SEES") {
+            let day = def.map_or(actor.stats.vision_night, |d| d.vision_day);
+            let light = s
+                .light(
+                    &self.map,
+                    self.player,
+                    self.player,
+                    s.calendar.at(now).light as u8,
+                )
+                .min(100);
+            let range = (u32::from(light) * u32::from(day)
+                + u32::from(100 - light) * u32::from(actor.stats.vision_night))
+                / 100;
+            if u32::from(d) <= range && self.map.sees(pos, self.player) {
+                return Some(self.player);
+            }
+        }
+        if has("HEARS") {
+            if let Some((volume, source)) = s.heard(pos, now) {
+                if volume >= if has("GOODHEARING") { 20 } else { 40 } {
+                    return Some(source);
+                }
+            }
+        }
+        if has("SMELLS") {
+            let here = s.smell(pos, now);
+            if here >= if has("KEENNOSE") { 1 } else { 10 } {
+                return Direction::ALL
+                    .into_iter()
+                    .filter_map(|dir| pos.neighbor(dir))
+                    .filter(|p| {
+                        s.smell(*p, now) > here
+                            && self.map.at(*p).is_some_and(|c| c.move_cost().is_some())
+                    })
+                    .max_by_key(|p| s.smell(*p, now));
+            }
+        }
+        None
+    }
+}

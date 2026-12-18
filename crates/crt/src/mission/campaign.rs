@@ -33,8 +33,9 @@ pub(crate) const SIDES: [Direction; 4] = [
 #[serde(rename_all = "snake_case")]
 pub enum CampaignRules {
     Original,
-    #[default]
     Provisions,
+    #[default]
+    Senses,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

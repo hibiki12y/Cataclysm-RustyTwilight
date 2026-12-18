@@ -498,6 +498,18 @@ fn stack_ids_are_disjoint_across_all_zones() {
 #[test]
 #[ignore = "extended release check for live snapshots on every BN encounter"]
 fn snapshot_encounter_sweep() {
+    sweep(false);
+}
+
+/// Exercise perception and metabolism against every playable encounter.
+/// A second turn checks that restored scent and noise do not change pursuit.
+#[test]
+#[ignore = "extended release check for survival and perception in every BN encounter"]
+fn snapshot_perception_sweep() {
+    sweep(true);
+}
+
+fn sweep(perception: bool) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
     let (data, maps) = Catalog::load_with_maps(&path).unwrap();
     let mut playable = 0;
@@ -518,8 +530,17 @@ fn snapshot_encounter_sweep() {
         let mut original =
             World::from_encounter(generated, 42).unwrap_or_else(|e| panic!("{id}: {e:#}"));
         arm(&mut original, &data);
+        if perception {
+            original.enable_needs().unwrap();
+            original
+                .enable_senses(crt_core::Calendar::new(0, 0, 30).unwrap())
+                .unwrap();
+        }
         let mut restored = original.clone();
-        for _ in 0..3 {
+        if perception {
+            original.apply(crt_core::Action::Shout);
+        }
+        for _ in 0..if perception { 1 } else { 3 } {
             original.apply(Wait);
         }
         let saved = bytes(&original);

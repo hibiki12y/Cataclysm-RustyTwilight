@@ -76,15 +76,22 @@ impl<'a> World<'a> {
                 && !actors.iter().any(|actor| actor.position == arrival),
             "blocked frontier entrance {arrival:?}"
         );
-        self.enter_zone(id, destination)?;
-        self.player = arrival;
-        Ok(())
+        self.change_zone(id, destination, Some(arrival))
     }
 
     /// Enter a newly generated map with Some(world), or resume a parked
     /// map with None. This swap is free. The client prices travel separately.
     /// A rejected transition never changes the clock, inventory or map.
     pub fn enter_zone(&mut self, id: &str, destination: Option<Self>) -> Result<()> {
+        self.change_zone(id, destination, None)
+    }
+
+    fn change_zone(
+        &mut self,
+        id: &str,
+        destination: Option<Self>,
+        arrival: Option<Point>,
+    ) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         ensure!(!id.trim().is_empty(), "empty zone id");
         ensure!(id != self.active_zone(), "already in zone {id}");
@@ -136,7 +143,7 @@ impl<'a> World<'a> {
         }
         let previous = Zone {
             map: replace(&mut self.map, next.map),
-            player: replace(&mut self.player, next.player),
+            player: replace(&mut self.player, arrival.unwrap_or(next.player)),
             ground: self.items.change_ground(next.ground),
             monsters: replace(&mut self.zombies, next.monsters),
             unplaced: replace(&mut self.unplaced_monsters, next.unplaced),
@@ -148,6 +155,7 @@ impl<'a> World<'a> {
             .active
             .replace(id.to_owned())
             .unwrap_or_else(|| "valley".to_owned());
+        self.change_senses_zone(&old, id);
         self.zones.parked.insert(old, Arc::new(previous));
         self.clear_action_feedback();
         self.reset_aim();

@@ -62,6 +62,8 @@ pub struct WorldSnapshot {
     survivor: Option<Survivor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     needs: Option<super::Needs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    senses: Option<super::senses::SenseSave>,
     hp: u16,
     injuries: Option<Injuries>,
     running: bool,
@@ -128,6 +130,7 @@ impl<'a> World<'a> {
             item_rules: self.item_rules()?,
             survivor: self.survivor,
             needs: self.needs.clone(),
+            senses: self.save_senses()?,
             hp: self.hp,
             injuries: self.injuries.clone(),
             running: self.running,
@@ -222,6 +225,7 @@ impl<'a> World<'a> {
         );
         next.kills = s.kills;
         next.restore_feedback(s)?;
+        next.restore_senses(s.senses.as_ref())?;
         ensure!(
             next.item_rules()? == s.item_rules,
             "saved item rules changed"
@@ -235,6 +239,7 @@ impl<'a> World<'a> {
         ensure!(
             s.survivor.is_some() == self.survivor.is_some()
                 && s.needs.is_some() == self.needs.is_some()
+                && s.senses.is_some() == self.senses.is_some()
                 && s.injuries.is_some() == self.injuries.is_some()
                 && s.combat.is_some() == self.combat_enabled()
                 && s.ranged.is_some() == self.ranged_enabled()

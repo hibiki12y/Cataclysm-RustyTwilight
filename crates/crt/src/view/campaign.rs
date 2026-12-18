@@ -116,6 +116,9 @@ impl View {
         if game.phase.finished() {
             return lines;
         }
+        if game.world.senses_enabled() {
+            lines.extend(self.senses_hud(&game.world));
+        }
         let selected = exits
             .iter()
             .find(|exit| Some(exit.direction) == session.guide_exit);

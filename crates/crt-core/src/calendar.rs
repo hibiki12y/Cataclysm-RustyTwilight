@@ -46,7 +46,7 @@ pub struct ClockReading {
     pub solar_light: f32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct Calendar {
     start_seconds: u64,
     season_days: u8,

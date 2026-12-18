@@ -10,6 +10,7 @@ mod needs;
 mod preview;
 mod ranged;
 mod rest;
+mod senses;
 #[cfg(test)]
 mod tests;
 mod treatment;
@@ -228,7 +229,7 @@ impl View {
         }
     }
 
-    fn tile(&self, game: &Mission, pos: Point, cell: Cell, guided: bool) -> String {
+    fn tile(&self, game: &Mission, pos: Point, cell: Cell, guided: bool, visible: bool) -> String {
         let player = game.world.player();
         if pos == player {
             return self.paint(AMBER, '@');
@@ -238,7 +239,6 @@ impl View {
             return self.paint(MINT, '>');
         }
         // The battery is a known objective. Other supplies are revealed by line of sight.
-        let visible = game.world.map().sees(player, pos);
         match game.world.items_at(pos) {
             [(Item::Battery, _), ..] if !populated || game.sector_battery == Some(pos) => {
                 return self.paint(AMBER, '*')
@@ -873,6 +873,9 @@ impl View {
             Outcome::Blocked => tr("그 방향은 막혀 있습니다.", "Blocked in that direction."),
             Outcome::NoTarget if game.world.reach() < 2 => longer_weapon,
             Outcome::NoTarget => tr("사거리 안에 적이 없습니다.", "No enemy within reach."),
+            Outcome::LightOn => tr("손전등을 켰습니다.", "Flashlight on."),
+            Outcome::LightOff => tr("손전등을 껐습니다.", "Flashlight off."),
+            Outcome::Shouted => tr("크게 소리쳤습니다.", "You shouted."),
             Outcome::Waited => tr("잠시 기다렸습니다.", "Waited."),
             Outcome::Slept => tr("잠에서 깼습니다.", "Woke up."),
             Outcome::Consumed(item) => {
@@ -1082,7 +1085,7 @@ impl View {
             .filter(|z| {
                 (left..left + width).contains(&z.position.x)
                     && (top..top + height).contains(&z.position.y)
-                    && map.sees(player, z.position)
+                    && game.world.can_see(z.position)
             })
             .collect();
         let panel = match (sight, &game.valley) {
@@ -1101,13 +1104,17 @@ impl View {
             for x in left..left + width {
                 let pos = Point { x, y };
                 let cell = map.at(pos).expect("coordinates within map bounds");
+                let in_sight = game.world.can_see(pos);
+                let hidden = game.world.senses_enabled() && !in_sight;
                 let guided = guide.as_ref().is_some_and(|g| g.path.contains(&pos));
                 let monster = visible.iter().find(|m| m.position == pos);
                 let marker = sight
-                    .filter(|_| pos != player)
+                    .filter(|s| pos != player && (!hidden || pos == s.target))
                     .and_then(|s| s.marker(pos, monster.is_some()));
                 if let Some((color, symbol)) = marker {
                     row.push_str(&self.paint(color, symbol));
+                } else if hidden {
+                    row.push_str(&self.memory_tile(&game.world, pos));
                 } else if let Some(monster) = monster {
                     let (symbol, color, _) = self.live_monster(game, monster);
                     row.push_str(&self.paint(color, symbol));
@@ -1129,11 +1136,16 @@ impl View {
                         valley::arrow(exit.direction),
                     ));
                 } else {
-                    row.push_str(&self.tile(game, pos, cell, guided));
+                    row.push_str(&self.tile(game, pos, cell, guided, in_sight));
                 }
                 if wide {
-                    if cell.terrain.connect_group.as_deref() == Some("WALL")
+                    if !hidden
+                        && cell.terrain.connect_group.as_deref() == Some("WALL")
                         && map.connects(pos, Direction::East)
+                        && (!game.world.senses_enabled()
+                            || pos
+                                .neighbor(Direction::East)
+                                .is_some_and(|p| game.world.can_see(p)))
                     {
                         row.push_str(&self.paint(DIM, '─'));
                     } else {

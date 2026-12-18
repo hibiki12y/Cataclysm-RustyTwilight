@@ -34,7 +34,7 @@ impl Sight {
                     .monsters()
                     .iter()
                     .any(|monster| monster.position == position)
-                && world.map().sees(world.player(), position)
+                && world.can_see(position)
         });
         Self {
             target,
@@ -78,11 +78,14 @@ impl View {
             .min_by_key(|it| it.detonate_at)
             .expect("active explosive");
         let left = seconds(next.detonate_at.saturating_sub(world.elapsed_moves()));
+        let location = if world.senses_enabled() && !world.can_see(next.position) {
+            tr("시야 밖", "Unseen").to_owned()
+        } else {
+            format!("({},{})", next.position.x, next.position.y)
+        };
         let mut warning = format!(
-            " ^ {} {left}s   ({},{})   {} {}",
+            " ^ {} {left}s   {location}   {} {}",
             tr("폭발까지", "Blast in"),
-            next.position.x,
-            next.position.y,
             tr("반경", "Radius"),
             next.stats.radius
         );
@@ -130,6 +133,19 @@ impl View {
     pub(super) fn impact_line(&self, game: &Mission, cols: u16) -> Option<String> {
         let shot = game.world.ranged_report()?;
         let tr = |ko, en| self.language.text(ko, en);
+        if game.world.senses_enabled() && !game.world.can_see(shot.impact) {
+            return Some(if shot.pellets == 0 && shot.explosion_radius > 0 {
+                self.paint(
+                    DANGER,
+                    tr("  시야 밖에서 폭발", "  Detonation out of sight"),
+                )
+            } else {
+                self.paint(
+                    AMBER,
+                    tr("  착탄 지점이 보이지 않습니다.", "  Impact out of sight."),
+                )
+            });
+        }
         if shot.pellets == 0 && shot.explosion_radius > 0 {
             let detonation = format!(
                 "  {} ({},{})   {} {}   {}",
@@ -408,7 +424,10 @@ impl View {
                             point.y
                         )),
                     )
-                } else if let Some(point) = preview.blocked_at {
+                } else if let Some(point) = preview
+                    .blocked_at
+                    .filter(|&point| !world.senses_enabled() || world.can_see(point))
+                {
                     self.paint(
                         DANGER,
                         label(&format!(
@@ -418,6 +437,8 @@ impl View {
                             point.y
                         )),
                     )
+                } else if world.senses_enabled() && sight.path.iter().any(|&p| !world.can_see(p)) {
+                    self.paint(AMBER, tr("사선 미확인", "Line uncertain"))
                 } else {
                     self.paint(MINT, tr("사선 확보", "Clear line"))
                 });
@@ -443,14 +464,14 @@ impl View {
         if let Some(monster) = world
             .monsters()
             .iter()
-            .find(|monster| monster.position == target && world.map().sees(world.player(), target))
+            .find(|monster| monster.position == target && world.can_see(target))
         {
             let (symbol, tint, name) = self.live_monster(game, monster);
             rows.push(self.paint(tint, label(&format!("{symbol} {name}"))));
             rows.push(format!("HP {}", monster.hp));
         } else if target == world.player() {
             rows.push(self.paint(AMBER, tr("@ 생존자", "@ You")));
-        } else if !world.map().sees(world.player(), target) {
+        } else if !world.can_see(target) {
             rows.push(self.paint(DIM, tr("보이지 않음", "Out of sight")));
         }
         rows.push(self.health(game));

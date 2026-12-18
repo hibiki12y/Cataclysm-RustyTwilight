@@ -55,6 +55,88 @@ fn loaded() -> Session<'static> {
     session
 }
 
+fn dark_range() -> Session<'static> {
+    let mut mission = range().mission;
+    mission
+        .world
+        .place_item(Point { x: 10, y: 4 }, Item::Bandage, 1)
+        .unwrap();
+    mission
+        .world
+        .enable_senses(crt_core::Calendar::new(0, 0, 30).unwrap())
+        .unwrap();
+    let mut game = Session::new(mission);
+    game.replay("d;1e:").unwrap();
+    game
+}
+
+/// The range has a bandage and a zombie on adjacent floor tiles. Reveal
+/// both by light, then check that only the floor remains in the dark.
+#[test]
+fn darkness_hides_live_occupants_but_keeps_remembered_floor() {
+    let mut game = dark_range();
+    let supplies = Point { x: 10, y: 4 };
+    // These squares lie near the top left of the range, so the viewport
+    // stays at its map boundary in both the single and double cell layouts.
+    for (toggle, item, monster) in [(false, ' ', ' '), (true, '!', 'Z'), (true, '.', '.')] {
+        if toggle {
+            game.mission.apply(crt_core::Action::ToggleLight);
+        }
+        for lang in [Language::Ko, Language::En] {
+            for (cols, rows, stride) in [(MIN_COLS, MIN_ROWS, 1), (80, 24, 2)] {
+                let screen = sized_frame(&game, lang, cols, rows);
+                let glyph = |p: Point| {
+                    screen
+                        .lines()
+                        .nth(3 + usize::from(p.y))
+                        .unwrap()
+                        .chars()
+                        .nth(1 + stride * usize::from(p.x))
+                        .unwrap_or(' ')
+                };
+                assert_eq!(glyph(supplies), item, "{screen}");
+                assert_eq!(glyph(EAST), monster, "{screen}");
+            }
+        }
+    }
+}
+
+/// An unlit firing lane still permits a manual target. Hidden creatures
+/// and obstacles must neither be selected automatically nor identified.
+#[test]
+fn aiming_in_the_dark_keeps_targets_interceptors_and_obstacles_hidden() {
+    let mut game = dark_range();
+    game.replay("*]").unwrap();
+    assert_eq!(game.aim.unwrap().target, game.mission.world.player());
+    game.replay("dddddw").unwrap();
+    assert_eq!(game.aim.unwrap().target, EAST);
+    for keys in ["", "d", "sdd"] {
+        game.replay(keys).unwrap();
+        check_views(
+            &game,
+            &[
+                ("보이지 않음", "Out of sight"),
+                ("사선 미확인", "Line uncertain"),
+            ],
+        );
+        for lang in [Language::Ko, Language::En] {
+            let screen = frame(&game, lang);
+            for label in [
+                "HP 1000",
+                lang.text("사선에 생물", "In the way"),
+                lang.text("장애물 12,6", "Blocked 12,6"),
+            ] {
+                assert!(!screen.contains(label), "{screen}");
+            }
+        }
+    }
+    game.key('*').unwrap();
+    game.mission.apply(crt_core::Action::ToggleLight);
+    game.key('*').unwrap();
+    assert_eq!(game.aim.unwrap().target, EAST);
+    check_views(&game, &[("좀비", "Zombie"), ("HP 1000", "HP 1000")]);
+}
+
 fn check_views(game: &Session, labels: &[(&str, &str)]) {
     for lang in [Language::Ko, Language::En] {
         for (cols, rows) in [(MIN_COLS, MIN_ROWS), (76, 21), (80, 24)] {

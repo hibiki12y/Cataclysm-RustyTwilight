@@ -580,3 +580,31 @@ fn payload_mass_and_volume_change_the_throw() {
     assert_eq!(w.contents(skin).unwrap().id, water);
     assert_eq!(w.instance(skin).unwrap().position, Some(p(1)));
 }
+
+/// A thrown explosive makes two sounds at the impact site. Verify that the
+/// delayed blast overtakes the impact and the sound ages on the world clock.
+#[test]
+fn ranged_noise_uses_the_real_source_and_detonation_time() {
+    let data = fixture(vec![]);
+    let mut w = world(&data, "............");
+    w.enable_senses(crt_core::Calendar::default()).unwrap();
+    let bomb = take(&mut w, "bomb");
+    assert_eq!(
+        w.apply(Throw {
+            id: bomb,
+            target: p(7)
+        }),
+        Outcome::Thrown
+    );
+    let impact = w.ranged_report().unwrap().impact;
+    assert_ne!(impact, w.player());
+    assert_eq!(w.sound_at(impact), 55);
+    let remaining = w.active_explosives()[0].detonate_at - w.elapsed_moves();
+    w.advance_time(remaining as u32).unwrap();
+    assert_eq!(w.sound_at(impact), 150);
+    w.advance_time(300).unwrap();
+    assert_eq!(w.sound_at(impact), 0);
+    load(&mut w, "round");
+    assert_eq!(w.apply(Shoot(p(7))), Outcome::Fired);
+    assert_eq!(w.sound_at(w.player()), 130);
+}

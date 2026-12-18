@@ -41,6 +41,7 @@ enum Revision {
     Campaign,
     Calendar,
     Provisions,
+    Senses,
 }
 
 impl Revision {
@@ -60,6 +61,7 @@ impl Revision {
             "0.20.0" => Self::Campaign,
             "0.21.0" => Self::Calendar,
             "0.22.0" => Self::Provisions,
+            "0.23.0" => Self::Senses,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -359,6 +361,18 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         game.campaign_rules.is_some() == (game.campaign && revision >= Revision::Provisions),
         "invalid campaign rules version"
     );
+    if let Some(rules) = game.campaign_rules {
+        use crate::mission::CampaignRules;
+        let introduced = match rules {
+            CampaignRules::Original => Revision::Campaign,
+            CampaignRules::Provisions => Revision::Provisions,
+            CampaignRules::Senses => Revision::Senses,
+        };
+        ensure!(
+            introduced <= revision,
+            "campaign rules are newer than the save"
+        );
+    }
     ensure!(
         !game.sleeping
             || game.mode == Mode::Rest
@@ -503,6 +517,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             .chars()
             .all(|key| "0123456789wasdhjklyubnoc.,;*".contains(key)
                 || (game.clock.is_some() && key == '~')
+                || (game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Senses)
+                    && matches!(key, '^' | '&'))
                 || (game.sector.is_some() && matches!(key, '>' | '<'))
                 || (game.ranged && matches!(key, '@' | ':' | '+' | '-'))
                 || (game.survival

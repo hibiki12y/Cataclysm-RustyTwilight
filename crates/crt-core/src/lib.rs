@@ -27,8 +27,8 @@ pub use world::{
     Action, ActiveExplosive, ArmorDamage, AttackReport, AttackSource, BatteryState, CombatReport,
     Combatant, DamageReport, FoodState, Freshness, HitResult, Injuries, InjuryKind, Item,
     ItemInstance, LiquidStack, Load, Monster, NeedDeath, Needs, Outcome, PartHealth, RangedPreview,
-    RangedReport, RangedWeaponState, Survivor, WeaponCondition, WeaponWear, WeaponWearEvent, World,
-    WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
+    RangedReport, RangedWeaponState, Survivor, Visibility, WeaponCondition, WeaponWear,
+    WeaponWearEvent, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

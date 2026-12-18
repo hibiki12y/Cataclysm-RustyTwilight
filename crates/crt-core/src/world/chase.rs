@@ -56,6 +56,7 @@ impl World<'_> {
                 && self
                     .monster_definition(self.zombies[index].kind)
                     .is_some_and(|def| def.combat.melee_damage.iter().any(|unit| unit.amount > 0));
+            let clue = self.perceived_target(&self.zombies[index], now);
             let zombie = &mut self.zombies[index];
             let pos = zombie.position;
             let distance = range(pos, self.player);
@@ -72,15 +73,8 @@ impl World<'_> {
                 zombie.credit = 0;
                 return;
             }
-            // Creature::sees checks adjacent actors before applying night vision.
-            if distance <= 1
-                || (distance <= zombie.stats.vision_night
-                    && zombie
-                        .definition
-                        .map_or(true, |def| def.flags.contains("SEES"))
-                    && self.map.sees(pos, self.player))
-            {
-                zombie.last_seen = Some((self.player, now.saturating_add(MEMORY)));
+            if let Some(target) = clue {
+                zombie.last_seen = Some((target, now.saturating_add(MEMORY)));
             }
             let Some((target, _)) = zombie
                 .last_seen

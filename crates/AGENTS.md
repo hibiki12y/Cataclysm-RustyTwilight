@@ -119,3 +119,6 @@
   UNSAFE_CONSUME flag from its COMESTIBLE parent.
 - Test sleep against a thrown grenade beyond fragment range. The fuse
   must wake the player on time even if the attack deals no damage.
+- Register new input in both the live controls and the saved action
+  allowlist. Reopen the slot in another process and save to the same path
+  again. A first write alone does not exercise the overwrite check.

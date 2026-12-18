@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.22.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.23.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -81,6 +81,21 @@ cargo run --quiet --locked -- --item-info crackers
 On seed 42 the first command waits eight hours, takes a drink, eats some crackers and saves at the sleep prompt.
 The second allows up to eight hours of sleep. You wake rested at 20:00 with five drinks and seven portions of crackers left.
 Campaigns started in v0.20.0 or v0.21.0 keep their original rules.
+
+## Explore in the dark
+
+In a new campaign, press **^** to toggle the lamp and **&** to shout. Nearby creatures can investigate sounds.
+Open **~** to check the light, noise and scent at your position. On a square hidden by darkness or a door,
+you see the last terrain and furniture you observed. Items and monsters reappear when you can see them again.
+Automatic aiming cycles through visible enemies.
+
+```sh
+cargo run --quiet --locked -- --campaign --start-hour 0 --replay '^&~' --save light-v023.json
+cargo run --quiet --locked -- --load light-v023.json --replay '1^'
+```
+
+On seed 42 you start at midnight, switch on the lamp, shout and save with the time panel open.
+Wait a minute and switch off the lamp. The shout has faded, the lamp has 9,938 seconds left and you remember the ground you saw.
 
 ## Take a side trip
 
@@ -573,7 +588,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.22.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.23.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

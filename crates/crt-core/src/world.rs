@@ -10,6 +10,7 @@ mod items;
 mod movement;
 mod needs;
 mod ranged;
+mod senses;
 mod snapshot;
 mod survivor;
 mod wear;
@@ -27,6 +28,7 @@ pub use items::{
 };
 pub use needs::{NeedDeath, Needs};
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
+pub use senses::Visibility;
 pub use snapshot::WorldSnapshot;
 pub use survivor::Survivor;
 pub use wear::{WeaponWear, WeaponWearEvent};
@@ -64,6 +66,8 @@ pub enum Action {
     Bandage,
     Treat(BodyPart),
     ToggleRun,
+    ToggleLight,
+    Shout,
     ToggleGear(Item),
     ToggleInstance(u64),
     SetShieldSide(u64, Side),
@@ -100,6 +104,9 @@ pub enum Outcome<I = Item> {
     Opened,
     Closed,
     Waited,
+    LightOn,
+    LightOff,
+    Shouted,
     Running,
     Walking,
     TooTired,
@@ -164,6 +171,9 @@ impl<I> Outcome<I> {
             Self::Opened => Outcome::Opened,
             Self::Closed => Outcome::Closed,
             Self::Waited => Outcome::Waited,
+            Self::LightOn => Outcome::LightOn,
+            Self::LightOff => Outcome::LightOff,
+            Self::Shouted => Outcome::Shouted,
             Self::Running => Outcome::Running,
             Self::Walking => Outcome::Walking,
             Self::TooTired => Outcome::TooTired,
@@ -250,6 +260,7 @@ pub struct World<'a> {
     elapsed_moves: u64,
     survivor: Option<Survivor>,
     needs: Option<Needs>,
+    senses: Option<senses::Senses>,
     running: bool,
     stopped_running: bool,
     pub distance: Distance,
@@ -295,6 +306,7 @@ impl<'a> World<'a> {
             elapsed_moves: 0,
             survivor: None,
             needs: None,
+            senses: None,
             running: false,
             stopped_running: false,
             distance: Distance::default(),
@@ -466,6 +478,8 @@ impl<'a> World<'a> {
     pub fn navigation_copy(&self) -> Self {
         let mut copy = self.clone();
         copy.zombies.clear();
+        // Terrain-only previews never draw or track a pursuer.
+        copy.senses = None;
         copy
     }
 
@@ -521,6 +535,16 @@ impl<'a> World<'a> {
         let mut cost = MOVES_PER_TURN;
         let result = match action {
             Action::Wait => Outcome::Waited,
+            Action::ToggleLight => match self.toggle_light() {
+                Ok(light) => light,
+                Err(reason) => return reason,
+            },
+            Action::Shout => {
+                if !self.senses_enabled() {
+                    return Outcome::Blocked;
+                }
+                Outcome::Shouted
+            }
             Action::Aim(_)
             | Action::Shoot(_)
             | Action::Throw { .. }
@@ -629,6 +653,7 @@ impl<'a> World<'a> {
                         (Action::Step(_), Some(moves)) => {
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
                             cost = self.movement_cost(moves, diagonal, self.running);
+                            self.leave_scent();
                             self.player = target;
                             if !self.manual_pickup && self.can_access_items(target) {
                                 self.last_pickups = self.items.take_at(target);
@@ -673,6 +698,7 @@ impl<'a> World<'a> {
     }
 
     fn advance_clock(&mut self, result: Outcome, cost: u32, elapsed: u32, load: Load) {
+        self.action_stimulus(result);
         let start = self.elapsed_moves;
         let previous_turn = start / u64::from(MOVES_PER_TURN);
         self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(elapsed));
@@ -689,7 +715,9 @@ impl<'a> World<'a> {
         if self.hp > 0 && (!self.zombies.is_empty() || self.injuries.is_some()) {
             self.advance_zombies(elapsed);
         }
+        self.spend_lamp_power(elapsed);
         self.advance_needs(start);
+        self.observe();
     }
 
     /// A reach attack stops at the first enemy and never opens doors or crosses obstacles.

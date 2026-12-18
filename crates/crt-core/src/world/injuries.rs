@@ -554,6 +554,7 @@ impl World<'_> {
                 moves.min(MOVES_PER_TURN - partial as u32)
             };
             let slice = self.until_needs_tick(slice);
+            let slice = self.until_light_tick(slice);
             let slice = self.until_detonation(self.elapsed_moves, slice);
             self.advance_clock(Outcome::Waited, 0, slice, load);
             moves -= slice;

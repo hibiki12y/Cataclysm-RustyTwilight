@@ -208,8 +208,7 @@ impl World<'_> {
             * 6.5;
         let mut limit =
             f64::from(sight) + 14.0 + f64::from(self.clothing_encumbrance(BodyPart::Eyes) / 2);
-        if !self.map.sees(self.player, target) || !self.zombies.iter().any(|z| z.position == target)
-        {
+        if !self.can_see(target) || !self.zombies.iter().any(|z| z.position == target) {
             let distance = f64::from(self.distance_to(self.player, target));
             limit = limit.max(1.0_f64.atan2(distance).to_degrees() * 60.0);
         }
@@ -377,7 +376,7 @@ impl World<'_> {
         let dodge = self
             .zombies
             .iter()
-            .find(|z| z.position == target && self.map.sees(self.player, target))
+            .find(|z| z.position == target && self.can_see(target))
             .and_then(|z| self.monster_definition(z.kind))
             .map_or(0, |d| u64::from(d.combat.dodge));
         let dex = (2.0 + f32::from(profile.dexterity) / 4.0 - hands as f32 / 40.0).max(1.0);

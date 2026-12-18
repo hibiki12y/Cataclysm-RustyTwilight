@@ -94,7 +94,7 @@ impl World<'_> {
                 pellets: 0,
                 thrown: None,
             });
-            self.blast(bomb.position, bomb.stats);
+            self.blast_at(bomb.position, bomb.stats, now);
         }
     }
 
@@ -112,6 +112,11 @@ impl World<'_> {
     }
 
     pub(super) fn blast(&mut self, center: Point, stats: ExplosionStats) {
+        self.blast_at(center, stats, self.elapsed_moves);
+    }
+
+    fn blast_at(&mut self, center: Point, stats: ExplosionStats, now: u64) {
+        self.noise(center, 150, now);
         let extent = stats.radius.max(stats.fragment_range);
         let mut index = 0;
         while index < self.zombies.len() {

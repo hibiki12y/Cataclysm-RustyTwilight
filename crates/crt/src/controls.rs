@@ -305,6 +305,8 @@ impl<'a> Session<'a> {
                 }
                 Action::Wait => '5',
                 Action::ToggleRun => '!',
+                Action::ToggleLight => '^',
+                Action::Shout => '&',
                 Action::Bandage => 'f',
                 Action::Reload => ':',
                 Action::Unload => '-',
@@ -363,6 +365,17 @@ impl<'a> Session<'a> {
             return self.rest_key(key);
         }
         if self.mission.campaign.is_some() && self.mode == Mode::Move {
+            if self.mission.world.senses_enabled() && matches!(key, '^' | '&') {
+                self.act(
+                    key,
+                    if key == '^' {
+                        Action::ToggleLight
+                    } else {
+                        Action::Shout
+                    },
+                );
+                return Ok(());
+            }
             if key == '~' {
                 self.begin_rest();
                 return Ok(());
