@@ -23,13 +23,14 @@ use view::{Language, View};
 const NAME: &str = "Cataclysm: Rusty Twilight";
 const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select data/json";
 
-const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random]
+const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival]
     [--check-data | --list-maps | --mapgen ID | --overmap | --route | --demo | --replay KEYS]
 
   --data-dir PATH  BN JSON directory (data/json by default)
   --lang ko|en     Display language (Korean by default)
-  --seed N|random  Seed a valley or map preview (u64), omit to play the fixed relay
-  --overmap        Print the regional map (default seed 0)
+  --seed N|random  Choose a valley or map preview seed (u64)
+  --survival       Add zombies to the valley (default seed 42). Step into Z to strike.
+  --overmap        Print the regional map (default seed 0, or 42 with --survival)
   --route          Print a winning sequence for --replay
   --check-data     Validate tiles, palettes, supported maps and the mission
   --list-maps      List available BN mapgen ids, one per line
@@ -39,6 +40,7 @@ const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random]
   -h, --help       Show help
   -V, --version    Print the version
 
+Run crt without arguments to play the fixed relay mission.
 Move with arrows, WASD, hjkl or numpad 1-9. Diagonals also use yubn.
 Bump a door to open it, or type o/c followed by a direction to open/close.
 In the valley, m toggles the overmap and g toggles guidance to the next goal.
@@ -71,6 +73,7 @@ fn main() -> Result<()> {
     let mut command = Command::Play;
     let mut language = Language::default();
     let mut seed = None;
+    let mut survival = false;
     let mut data_dir = None;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
@@ -95,6 +98,11 @@ fn main() -> Result<()> {
                     Some("ko") => Language::Ko,
                     _ => bail!("--lang requires ko or en"),
                 };
+                continue;
+            }
+            Some("--survival") => {
+                ensure!(!survival, "--survival can only be used once");
+                survival = true;
                 continue;
             }
             Some("--seed") => {
@@ -138,7 +146,13 @@ fn main() -> Result<()> {
     }
 
     let data_dir = data_dir.unwrap_or_else(default_data_dir);
-    if matches!(command, Command::Overmap) {
+    if survival {
+        ensure!(
+            !matches!(command, Command::Mapgen(_) | Command::ListMaps),
+            "--survival is only available for valley missions"
+        );
+        seed.get_or_insert(42);
+    } else if matches!(command, Command::Overmap) {
         seed.get_or_insert(0);
     }
     let load = || Catalog::load(&data_dir).context(DATA_HINT);
@@ -167,10 +181,16 @@ fn main() -> Result<()> {
         }
         Command::CheckData => {
             let (data, checked) = Catalog::check(&data_dir).context(DATA_HINT)?;
-            let mission = load_mission(&data, seed)?;
+            let mission = load_mission(&data, seed, survival)?;
             let map = mission.world.map();
             let label = if seed.is_some() { "valley" } else { "relay" };
-            let suffix = seed.map(|n| format!(" seed={n}")).unwrap_or_default();
+            let mut suffix = seed.map(|n| format!(" seed={n}")).unwrap_or_default();
+            if survival {
+                suffix.push_str(&format!(
+                    " survival=true zombies={}",
+                    mission.world.zombies().len()
+                ));
+            }
             println!(
                 "{NAME} | terrain={} furniture={} {label}={}x{} palettes={} row_maps={checked} regional_templates={}{suffix}",
                 data.terrains().len(),
@@ -183,15 +203,16 @@ fn main() -> Result<()> {
         }
         Command::Route => {
             let data = load()?;
-            let session = Session::new(load_mission(&data, seed)?);
+            let session = Session::new(load_mission(&data, seed, survival)?);
             if let Some(seed) = seed {
-                eprintln!("seed={seed}");
+                let mode = if survival { " survival=true" } else { "" };
+                eprintln!("seed={seed}{mode}");
             }
             println!("{}", session.solution());
         }
         Command::Replay(keys) => {
             let data = load()?;
-            let mut session = Session::new(load_mission(&data, seed)?);
+            let mut session = Session::new(load_mission(&data, seed, survival)?);
             session.replay(&keys)?;
             let game = &session.mission;
             let point = game.world.player();
@@ -206,11 +227,19 @@ fn main() -> Result<()> {
                 result["world_size"] =
                     serde_json::json!([game.world.map().width(), game.world.map().height()]);
             }
+            if survival {
+                result["survival"] = true.into();
+                result["hp"] = game.world.hp().into();
+                result["kills"] = game.world.kills().into();
+                result["zombies"] = game.world.zombies().iter().map(|z| {
+                    serde_json::json!({"position": [z.position.x, z.position.y], "hp": z.hp})
+                }).collect();
+            }
             println!("{result}");
         }
         Command::Play | Command::Demo | Command::Overmap => {
             let data = load()?;
-            let mut session = Session::new(load_mission(&data, seed)?);
+            let mut session = Session::new(load_mission(&data, seed, survival)?);
             if matches!(command, Command::Play)
                 && io::stdin().is_terminal()
                 && io::stdout().is_terminal()
@@ -241,10 +270,15 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn load_mission(data: &Catalog, seed: Option<u64>) -> Result<Mission<'_>> {
+fn load_mission(data: &Catalog, seed: Option<u64>, survival: bool) -> Result<Mission<'_>> {
     match seed {
         Some(n) => {
-            Mission::generate(data, n).with_context(|| format!("generating valley seed {n}"))
+            let generate = if survival {
+                Mission::survival
+            } else {
+                Mission::generate
+            };
+            generate(data, n).with_context(|| format!("generating valley seed {n}"))
         }
         None => Mission::new(data),
     }

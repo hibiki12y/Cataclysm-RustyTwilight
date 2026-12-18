@@ -1,12 +1,14 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
+#[cfg(test)]
+mod tests;
 mod valley;
 
 use std::fmt::Display;
 
 use valley::Guide;
 
-use crt_core::{Cell, Direction, Map, Outcome, Point, MOVES_PER_TURN};
+use crt_core::{Cell, Direction, Map, Outcome, Point, MOVES_PER_TURN, PLAYER_DAMAGE};
 
 use crate::controls::{Mode, Session};
 use crate::mission::{Mission, Phase};
@@ -17,6 +19,7 @@ const MINT: u8 = 115;
 const WATER: u8 = 81;
 const PALE: u8 = 252;
 const DIM: u8 = 243;
+const DANGER: u8 = 203;
 
 pub const MIN_COLS: u16 = 56;
 pub const MIN_ROWS: u16 = 21;
@@ -141,6 +144,13 @@ impl View {
                     "Time expired. The relay went dark.",
                 ),
             ),
+            Phase::Dead => (
+                DANGER,
+                tr(
+                    "사망했습니다. R을 눌러 다시 도전하세요.",
+                    "You died. Press R to try again.",
+                ),
+            ),
         };
         self.paint(color, text)
     }
@@ -186,19 +196,21 @@ impl View {
         labels
     }
 
-    fn message_time(&self, game: &Mission) -> String {
-        format!(
-            "{}  {} s",
-            self.language.text("소요 시간", "Elapsed"),
-            seconds(game.world.elapsed_moves())
-        )
-    }
-
     fn message(&self, session: &Session) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
+        let taken = game.world.damage_taken();
+        let wound = if taken > 0 {
+            self.paint(DANGER, format!("  {} -{taken} HP", tr("피격", "You")))
+        } else {
+            String::new()
+        };
         if game.phase.finished() {
-            return self.message_time(game);
+            return format!(
+                "{}  {} s{wound}",
+                tr("소요 시간", "Elapsed"),
+                seconds(game.world.elapsed_moves())
+            );
         }
         match session.mode {
             Mode::Open => {
@@ -218,6 +230,16 @@ impl View {
             Mode::Move | Mode::Overmap => {}
         }
         let Some((outcome, cost)) = game.last else {
+            if game.survival {
+                return match self.language {
+                    Language::Ko => {
+                        format!("Z 쪽으로 이동해 공격하세요.  피해 {PLAYER_DAMAGE}  /  1초")
+                    }
+                    Language::En => {
+                        format!("Move into Z to attack.  {PLAYER_DAMAGE} damage  /  1 s")
+                    }
+                };
+            }
             return tr(
                 "행동할 때만 시간이 흐릅니다.",
                 "Time advances only when you act.",
@@ -230,18 +252,22 @@ impl View {
             Outcome::Closed => tr("문을 닫았습니다.", "Closed the door."),
             Outcome::Blocked => tr("그 방향은 막혀 있습니다.", "Blocked in that direction."),
             Outcome::Waited => tr("잠시 기다렸습니다.", "Waited."),
+            Outcome::Hit => tr("좀비 공격", "Hit zombie"),
+            Outcome::Killed => tr("좀비 처치!", "Zombie killed!"),
         };
-        format!("{text}  {} s", seconds(cost))
+        let dealt = game.world.damage_dealt();
+        let strike = if dealt > 0 {
+            self.paint(AMBER, format!("  Z -{dealt} HP"))
+        } else {
+            String::new()
+        };
+        format!("{text}{strike}{wound}  {} s", seconds(cost))
     }
 
     fn local_map(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
         let game = &session.mission;
         let map = game.world.map();
         let guide = session.guide.then(|| Guide::plan(game)).flatten();
-        let panel = match &game.valley {
-            Some(valley) => self.valley_sidebar(game, &valley.region, guide.as_ref()),
-            None => self.sidebar(game),
-        };
         // Preserve the original relay view. Follow the player on larger maps and clamp at edges.
         let wide = cols >= 76;
         let width = (cols.saturating_sub(28) / if wide { 2 } else { 1 }).min(map.width());
@@ -252,6 +278,21 @@ impl View {
             .y
             .saturating_sub(height / 2)
             .min(map.height() - height);
+        // Use the same visibility test for the map and the nearest enemy readout.
+        let visible: Vec<_> = game
+            .world
+            .zombies()
+            .iter()
+            .filter(|z| {
+                (left..left + width).contains(&z.position.x)
+                    && (top..top + height).contains(&z.position.y)
+                    && map.sees(player, z.position)
+            })
+            .collect();
+        let panel = match &game.valley {
+            Some(valley) => self.valley_sidebar(game, &valley.region, guide.as_ref(), &visible),
+            None => self.sidebar(game),
+        };
         let mut lines = Vec::new();
         for y in top..top + height {
             let mut row = String::from(" ");
@@ -259,7 +300,11 @@ impl View {
                 let pos = Point { x, y };
                 let cell = map.at(pos).expect("coordinates within map bounds");
                 let guided = guide.as_ref().is_some_and(|g| g.path.contains(&pos));
-                row.push_str(&self.tile(game, pos, cell, guided));
+                if visible.iter().any(|z| z.position == pos) {
+                    row.push_str(&self.paint(DANGER, 'Z'));
+                } else {
+                    row.push_str(&self.tile(game, pos, cell, guided));
+                }
                 if wide {
                     if cell.terrain.connect_group.as_deref() == Some("WALL")
                         && map.connects(pos, Direction::East)

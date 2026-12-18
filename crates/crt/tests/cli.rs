@@ -129,6 +129,9 @@ fn invalid_arguments_return_failure() {
         (&["--seed", "18446744073709551616"], "unsigned"),
         (&["--seed", "42", "--seed", "43"], "only be used once"),
         (&["--overmap", "--route"], "choose one"),
+        (&["--survival", "--survival"], "only be used once"),
+        (&["--survival", "--list-maps"], "only available"),
+        (&["--mapgen", "cabin_3", "--survival"], "only available"),
         (&["--mapgen"], "requires a map id"),
         (&["--mapgen", "--seed", "42"], "requires a map id"),
         (&["--list-maps", "--seed", "42"], "--list-maps"),
@@ -218,4 +221,77 @@ fn random_overmap_reports_a_reusable_seed() {
         snapshot,
         success(&["--overmap", "--lang", "en", "--seed", seed])
     );
+}
+
+/// With no explicit seed, the overmap should match the mode the player is about to start.
+#[test]
+fn overmap_defaults_follow_the_selected_mode() {
+    let preview = success(&["--overmap", "--lang", "en"]);
+    assert!(preview.lines().next().unwrap().ends_with("Seed 0"));
+    assert!(!preview.contains("HP "));
+    let survival = success(&["--overmap", "--survival", "--lang", "en"]);
+    assert!(survival.lines().next().unwrap().ends_with("Seed 42"));
+    assert!(survival.contains("HP 100/100") && survival.contains("279.00 s"));
+    let explicit = success(&["--survival", "--seed", "0", "--overmap", "--lang", "en"]);
+    assert!(explicit.lines().next().unwrap().ends_with("Seed 0"));
+    assert!(explicit.contains("HP 100/100"));
+}
+
+/// The default survival valley has eight guards. Striking twice kills the guard without moving.
+#[test]
+fn survival_opening_and_death() {
+    let state = |keys| -> Value {
+        serde_json::from_str(&success(&["--survival", "--replay", keys])).unwrap()
+    };
+    let wounded = state("ssssss");
+    assert_eq!(wounded["seed"], 42);
+    assert_eq!(wounded["survival"], true);
+    assert_eq!(wounded["player"], json!([101, 81]));
+    assert_eq!(wounded["hp"], 91);
+    assert_eq!(wounded["elapsed_moves"], 600);
+    let enemies = wounded["zombies"].as_array().unwrap();
+    assert_eq!(enemies.len(), 8);
+    assert!(enemies.contains(&json!({"position":[101,82], "hp":40})));
+
+    let kill = state("sssssss");
+    assert_eq!(kill["kills"], 1);
+    assert_eq!(kill["player"], wounded["player"]);
+    assert_eq!(kill["zombies"].as_array().unwrap().len(), 7);
+    let dead = state(&format!("ssss{}sssssss", ".".repeat(40)));
+    assert_eq!(dead["phase"], "dead");
+    assert_eq!(dead["hp"], 0);
+    assert_eq!(dead["elapsed_moves"], 2900);
+    assert_eq!(dead["kills"], 0);
+}
+
+/// The same solution wins after a fatal encounter and restart. Replay output stays valid JSON.
+#[test]
+fn survival_restart_restores_combat_and_replay() {
+    let output = run(&["--seed", "42", "--survival", "--route"]);
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim(),
+        "seed=42 survival=true"
+    );
+    let keys = String::from_utf8(output.stdout).unwrap();
+    let replay = |inputs| -> Value {
+        serde_json::from_str(&success(&[
+            "--survival",
+            "--seed",
+            "42",
+            "--replay",
+            inputs,
+        ]))
+        .unwrap()
+    };
+    let won = replay(&keys);
+    let restarted = replay(&format!("ssss{}rmmg{keys}", ".".repeat(40)));
+    assert_eq!(won, restarted);
+    assert_eq!(won["phase"], "transmitted");
+    assert_eq!(won["player"], json!([114, 29]));
+    assert_eq!(won["elapsed_moves"], 19906);
+    assert_eq!(won["remaining_moves"], 7994);
+    assert_eq!(won["hp"], 53);
+    assert_eq!(won["kills"], 3);
+    assert_eq!(won["zombies"].as_array().unwrap().len(), 5);
 }

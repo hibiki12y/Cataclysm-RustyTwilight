@@ -3,10 +3,10 @@
 use std::collections::HashSet;
 
 use crt_core::overmap::{Landscape, Overmap, Sector, Site, REGION_SIZE};
-use crt_core::{Action, Direction, Point};
+use crt_core::{Action, Direction, Point, Zombie, PLAYER_MAX_HP};
 use unicode_width::UnicodeWidthStr;
 
-use super::{seconds, Language, View, AMBER, DIM, MINT, PALE, RUST, WATER};
+use super::{seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
 use crate::mission::{Mission, Phase};
 
 pub(super) struct Guide {
@@ -22,7 +22,8 @@ impl Guide {
             .map()
             .route(world.player(), game.target()?, world.distance)?;
         let first = *route.steps.first()?;
-        let mut trial = world.clone();
+        // Guidance prices walking and opening doors. Enemies may move before we get there.
+        let mut trial = world.navigation_copy();
         let mut path = HashSet::new();
         for direction in route.steps {
             trial.apply(Action::Step(direction));
@@ -78,6 +79,26 @@ fn arrow(direction: Direction) -> char {
 }
 
 impl View {
+    fn health(&self, game: &Mission) -> String {
+        if !game.survival {
+            return String::new();
+        }
+        let hp = game.world.hp();
+        let color = if hp <= PLAYER_MAX_HP / 4 {
+            DANGER
+        } else if hp <= PLAYER_MAX_HP / 2 {
+            AMBER
+        } else {
+            MINT
+        };
+        format!(
+            "{}  {} {}",
+            self.paint(color, format!("HP {hp}/{PLAYER_MAX_HP}")),
+            self.language.text("처치", "Kills"),
+            game.world.kills()
+        )
+    }
+
     fn location(&self, region: &Overmap, here: Point) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let label = match region.sector(Overmap::sector_of(here)).unwrap().landscape {
@@ -100,12 +121,18 @@ impl View {
         game: &Mission,
         region: &Overmap,
         guide: Option<&Guide>,
+        visible: &[&Zombie],
     ) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let here = game.world.player();
-        let mut labels = self.clock(game, tr("황혼 계곡", "DUSK VALLEY"));
+        let title = if game.survival {
+            tr("황혼 계곡  /  생존", "DUSK VALLEY  /  SURVIVAL")
+        } else {
+            tr("황혼 계곡", "DUSK VALLEY")
+        };
+        let mut labels = self.clock(game, title);
         labels.extend([
-            String::new(),
+            self.health(game),
             self.paint(PALE, self.location(region, here)),
             format!("@  ({}, {})", here.x, here.y),
             String::new(),
@@ -125,7 +152,11 @@ impl View {
                     format!(
                         "{}  {}  {} s",
                         arrow(plan.first),
-                        tr("경로", "Route"),
+                        if game.survival {
+                            tr("도보", "Walk")
+                        } else {
+                            tr("경로", "Route")
+                        },
                         seconds(plan.moves)
                     ),
                 ),
@@ -138,6 +169,22 @@ impl View {
                 tr("M  지역 지도", "M  Overmap").into(),
                 String::new(),
             ]);
+        }
+        if game.survival && !game.phase.finished() {
+            let distance = |p: Point| here.x.abs_diff(p.x).max(here.y.abs_diff(p.y));
+            labels.push(String::new());
+            labels.push(match visible.iter().min_by_key(|z| distance(z.position)) {
+                Some(zombie) => self.paint(
+                    DANGER,
+                    format!(
+                        "Z  {}  HP {}",
+                        offset(self.language, here, zombie.position),
+                        zombie.hp
+                    ),
+                ),
+                None => self.paint(DIM, tr("보이는 좀비 없음", "No zombies in view")),
+            });
+            labels.push(tr("Z 쪽으로 이동해 공격", "Move into Z to attack").into());
         }
         labels.extend([
             String::new(),
@@ -230,7 +277,7 @@ impl View {
         let labels = [
             self.paint(PALE, self.location(region, here)),
             format!("@  ({}, {})", here.x, here.y),
-            String::new(),
+            self.health(game),
             self.paint(
                 AMBER,
                 format!("*  {}  {}", address(game.battery), tr("창고", "Depot")),

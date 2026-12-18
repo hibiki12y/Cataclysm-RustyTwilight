@@ -10,12 +10,19 @@ use crate::controls::{Mode, Session};
 use crate::mission::{Mission, Phase};
 use crate::view::{Language, View};
 
-fn valley(seed: u64) -> Session<'static> {
+fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
-    let data = CATALOG.get_or_init(|| {
+    CATALOG.get_or_init(|| {
         Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
-    });
-    Session::new(Mission::generate(data, seed).unwrap())
+    })
+}
+
+fn valley(seed: u64) -> Session<'static> {
+    Session::new(Mission::generate(catalog(), seed).unwrap())
+}
+
+fn survival(seed: u64) -> Session<'static> {
+    Session::new(Mission::survival(catalog(), seed).unwrap())
 }
 
 fn assert_fits(session: &Session, cols: u16, rows: u16) {
@@ -103,5 +110,97 @@ fn valley_seed_sweep() {
         let moves = session.mission.world.elapsed_moves();
         assert_eq!(session.mission.limit, (moves * 7).div_ceil(500) * 100);
         assert!(session.mission.remaining() > 0);
+    }
+}
+
+/// The opening places monsters on all six doorsteps and both bridge decks, never indoors.
+#[test]
+fn survival_guards_cover_buildings_and_bridges() {
+    use crt_core::overmap::{Landscape, Overmap};
+    use std::collections::HashSet;
+
+    for seed in [0, 1, 42, u64::MAX] {
+        let game = survival(seed).mission;
+        let region = &game.valley.as_ref().unwrap().region;
+        let mut sectors = HashSet::new();
+        let mut bridges = 0;
+        let mut buildings = 0;
+        for zombie in game.world.zombies() {
+            let square = zombie.position;
+            let sector = Overmap::sector_of(square);
+            assert!(sectors.insert(sector));
+            let cell = game.world.map().at(square).unwrap();
+            match region.sector(sector).unwrap().landscape {
+                Landscape::Building(_) => {
+                    assert_eq!(cell.terrain.id, "t_sidewalk");
+                    assert_eq!(region.doorstep(sector), Some(square));
+                    buildings += 1;
+                }
+                Landscape::Bridge => {
+                    assert_eq!(cell.terrain.id, "t_bridge");
+                    assert_eq!(region.doorstep(sector), None);
+                    bridges += 1;
+                }
+                other => panic!("unexpected guard in {other:?}"),
+            }
+            assert_ne!(square, game.battery);
+            assert_ne!(square, game.relay);
+            assert_ne!(square, game.world.player());
+        }
+        assert_eq!((buildings, bridges), (6, 2));
+    }
+}
+
+/// A lethal response on the last step takes precedence over both transmission and expiry.
+#[test]
+fn death_precedes_transmission_and_timeout() {
+    use crt_core::{Action, Direction, Point, World};
+    let mut game = survival(42).mission;
+    let mut stats = catalog().zombie().unwrap();
+    stats.speed = 100;
+    stats.melee_dice = 100;
+    stats.melee_dice_sides = 1;
+    game.world = World::new(game.world.map().clone(), game.world.player()).unwrap();
+    game.world
+        .spawn_zombie(Point { x: 101, y: 79 }, stats)
+        .unwrap();
+    game.relay = Point { x: 101, y: 78 };
+    game.phase = Phase::ReachRelay;
+    game.limit = 100;
+    game.apply(Action::Step(Direction::South));
+    assert_eq!(game.world.player(), game.relay);
+    assert_eq!(game.world.hp(), 0);
+    assert_eq!(game.phase, Phase::Dead);
+    assert_eq!(game.target(), None);
+    game.apply(Action::Wait);
+    assert_eq!(game.world.elapsed_moves(), 100);
+}
+
+/// A route that narrowly survived the wider seed sweep guards against extra enemy turns.
+#[test]
+fn survival_route_finishes_with_single_digit_health() {
+    let mut run = survival(2_608_802_322_797_945_366);
+    run.replay(&run.solution()).unwrap();
+    assert_eq!(run.mission.phase, Phase::Transmitted);
+    assert_eq!(run.mission.world.hp(), 9);
+    assert_eq!(run.mission.world.elapsed_moves(), 21_934);
+}
+
+/// Replay the generated commands against live enemies, including all automated strikes.
+#[test]
+#[ignore = "extended release check for 1024 survival missions"]
+fn survival_seed_sweep() {
+    for seed in 0..1024 {
+        let mut run = survival(seed);
+        run.replay(&run.solution()).unwrap();
+        let game = run.mission;
+        assert_eq!(game.phase, Phase::Transmitted, "seed {seed}");
+        assert_eq!(game.world.player(), game.relay);
+        assert!(game.world.hp() > 0);
+        assert_eq!(game.world.kills() as usize + game.world.zombies().len(), 8);
+        assert_eq!(
+            game.limit,
+            (game.world.elapsed_moves() * 7).div_ceil(500) * 100
+        );
     }
 }

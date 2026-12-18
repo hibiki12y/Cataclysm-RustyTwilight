@@ -27,6 +27,20 @@ impl Tileset {
 type Grid = [[&'static str; SIZE]; SIZE];
 
 impl Overmap {
+    /// Return the outside square immediately in front of a building's main door.
+    /// This uses the same orientation as the doorway and sidewalk in the local map.
+    pub fn doorstep(&self, pos: Point) -> Option<Point> {
+        let sector = self.sector(pos)?;
+        if !matches!(sector.landscape, Landscape::Building(_)) {
+            return None;
+        }
+        let local = sector.orient(5, 10);
+        Some(Point {
+            x: pos.x * SECTOR_SIZE + local.x,
+            y: pos.y * SECTOR_SIZE + local.y,
+        })
+    }
+
     /// Construct all sectors in one contiguous map so a step across a seam is a normal action.
     pub fn generate<'a>(&self, catalog: &'a Catalog) -> Result<Map<'a>> {
         let kit = Tileset::load()?;

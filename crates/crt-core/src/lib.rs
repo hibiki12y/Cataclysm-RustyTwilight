@@ -12,4 +12,4 @@ pub use catalog::{Catalog, Definition, ZombieStats};
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, Map, Route};
 pub use mapgen::{MapLibrary, MapSpec};
-pub use world::{Action, Outcome, World, MOVES_PER_TURN};
+pub use world::{Action, Outcome, World, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP};

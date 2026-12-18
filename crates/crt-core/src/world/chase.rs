@@ -1,0 +1,150 @@
+//! Local pursuit. Monsters cannot use the player's pathfinder, which can open doors.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+use super::{World, Zombie, MOVES_PER_TURN};
+use crate::{Direction, Point};
+
+const MEMORY: u64 = 5 * MOVES_PER_TURN as u64;
+const SCALE: u64 = MOVES_PER_TURN as u64;
+
+fn range(a: Point, b: Point) -> u16 {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
+}
+
+impl World<'_> {
+    /// A slow step can let several actors act more than once. Resolve each second in spawn order.
+    pub(super) fn advance_zombies(&mut self, mut remaining: u32) {
+        while remaining != 0 {
+            let slice = remaining.min(MOVES_PER_TURN);
+            remaining -= slice;
+            let now = self.elapsed_moves - u64::from(remaining);
+            for index in 0..self.zombies.len() {
+                let speed = self.zombies[index].stats.speed;
+                self.zombies[index].credit += u64::from(slice) * u64::from(speed);
+                self.act(index, now);
+                if self.hp == 0 {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn act(&mut self, index: usize, now: u64) {
+        loop {
+            let zombie = &mut self.zombies[index];
+            let pos = zombie.position;
+            let distance = range(pos, self.player);
+            if distance <= zombie.stats.vision_night && self.map.sees(pos, self.player) {
+                zombie.last_seen = Some((self.player, now.saturating_add(MEMORY)));
+            }
+            let Some((target, _)) = zombie
+                .last_seen
+                .filter(|&(p, until)| p != pos && now <= until)
+            else {
+                zombie.last_seen = None;
+                zombie.credit = 0;
+                return;
+            };
+
+            if distance == 1 {
+                if !zombie.spend(MOVES_PER_TURN) {
+                    return;
+                }
+                let stats = zombie.stats;
+                let mut damage = 0;
+                for _ in 0..stats.melee_dice {
+                    damage += 1 + self.combat.below(u64::from(stats.melee_dice_sides)) as u16;
+                }
+                let lost = damage.min(self.hp);
+                self.hp -= lost;
+                self.damage_taken += lost;
+                if self.hp == 0 {
+                    return;
+                }
+            } else {
+                // The cheapest terrain has move cost one, or 50 points for a cardinal step.
+                if zombie.credit < 50 * SCALE {
+                    return;
+                }
+                let Some((next, cost)) = self.pursuit_step(pos, target) else {
+                    self.zombies[index].credit = 0;
+                    return;
+                };
+                let zombie = &mut self.zombies[index];
+                if !zombie.spend(cost) {
+                    return;
+                }
+                zombie.position = next;
+            }
+        }
+    }
+
+    /// Search a bounded neighborhood with terrain costs and live occupancy. Stop behind
+    /// the leader in a narrow corridor when all squares next to the player are occupied.
+    fn pursuit_step(&self, origin: Point, target: Point) -> Option<(Point, u32)> {
+        const RADIUS: u16 = 6;
+        const SIDE: usize = RADIUS as usize * 2 + 1;
+        let x0 = origin.x.saturating_sub(RADIUS);
+        let y0 = origin.y.saturating_sub(RADIUS);
+        let index = |p: Point| usize::from(p.y - y0) * SIDE + usize::from(p.x - x0);
+        let mut spent = [u32::MAX; SIDE * SIDE];
+        let mut first = [origin; SIDE * SIDE];
+        let mut queue = BinaryHeap::new();
+        spent[index(origin)] = 0;
+        queue.push(Reverse((0_u32, origin.y, origin.x)));
+        let mut best = (range(origin, target), 0, origin.y, origin.x);
+        let attacking = target == self.player;
+        while let Some(Reverse((cost, y, x))) = queue.pop() {
+            let pos = Point { x, y };
+            if spent[index(pos)] != cost {
+                continue;
+            }
+            let gap = range(pos, target);
+            // Every popped position has its final cost. Prefer the closest reachable
+            // alternative if the goal is blocked or outside this window.
+            best = best.min((gap, cost, y, x));
+            if gap == 0 || (attacking && gap == 1) {
+                break;
+            }
+            for dir in Direction::ALL {
+                let Some(next) = pos.neighbor(dir) else {
+                    continue;
+                };
+                if range(origin, next) > RADIUS || next == self.player || spent[index(next)] <= cost
+                {
+                    continue;
+                }
+                let Some(step) = self.map.step_cost(pos, next, self.distance) else {
+                    continue;
+                };
+                let price = cost + step;
+                if price >= spent[index(next)] || self.zombies.iter().any(|z| z.position == next) {
+                    continue;
+                }
+                spent[index(next)] = price;
+                first[index(next)] = if pos == origin {
+                    next
+                } else {
+                    first[index(pos)]
+                };
+                queue.push(Reverse((price, next.y, next.x)));
+            }
+        }
+        let (_, _, y, x) = best;
+        let next = first[index(Point { x, y })];
+        (next != origin).then_some((next, spent[index(next)]))
+    }
+}
+
+impl Zombie {
+    fn spend(&mut self, moves: u32) -> bool {
+        let price = u64::from(moves) * SCALE;
+        if self.credit < price {
+            return false;
+        }
+        self.credit -= price;
+        true
+    }
+}
