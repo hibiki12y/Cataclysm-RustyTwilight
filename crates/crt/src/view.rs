@@ -8,6 +8,7 @@ mod inventory;
 mod items;
 mod preview;
 mod ranged;
+mod rest;
 #[cfg(test)]
 mod tests;
 mod treatment;
@@ -702,6 +703,7 @@ impl View {
             | Mode::Nearby
             | Mode::Carried
             | Mode::Treat
+            | Mode::Rest
             | Mode::Combat
             | Mode::Aim => {}
         }
@@ -1128,6 +1130,12 @@ impl View {
             Some(seed) => format!("{} {seed}", tr("시드", "Seed")),
             None => format!("v{}", env!("CARGO_PKG_VERSION")),
         };
+        let subtitle = if let Some(now) = game.clock() {
+            let can_wait = session.mode == Mode::Move && !game.phase.finished();
+            self.clock_title(now, can_wait, &subtitle, cols)
+        } else {
+            subtitle
+        };
         let mut lines = vec![
             format!(
                 " {}  {}    {}",
@@ -1161,12 +1169,12 @@ impl View {
                     self.sector_hint(game, cols)
                 }
                 None if session.mode == Mode::Combat => self.combat_totals(game, cols),
-                None if session.mode == Mode::Treat => self.paused_clock(game),
-                None if matches!(session.mode, Mode::Move | Mode::Aim)
+                None if matches!(session.mode, Mode::Move | Mode::Aim | Mode::Rest)
                     && !game.world.active_explosives().is_empty() =>
                 {
                     self.explosive_warning(game, cols)
                 }
+                None if matches!(session.mode, Mode::Treat | Mode::Rest) => self.paused_clock(game),
                 None if game.world.injuries().is_some()
                     && matches!(
                         session.mode,
@@ -1202,6 +1210,8 @@ impl View {
         ];
         if session.mode == Mode::Combat {
             lines.extend(self.combat_panel(session, cols));
+        } else if session.mode == Mode::Rest {
+            lines.extend(self.rest_panel(session, cols));
         } else if session.mode == Mode::Treat {
             lines.extend(self.treatment_panel(game, cols));
         } else if session.mode.item_list() {

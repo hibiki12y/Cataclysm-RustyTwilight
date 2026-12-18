@@ -18,14 +18,21 @@ pub(crate) const SIDES: [Direction; 4] = [
 
 #[derive(Clone)]
 pub struct Campaign<'a> {
-    pub(super) maps: &'a MapLibrary,
+    pub(crate) calendar: crt_core::Calendar,
+    pub(crate) clock_start: super::ClockStart,
+    maps: &'a MapLibrary,
     plan: Frontier,
     gates: [Point; 4],
     names: BTreeMap<RegionCoord, String>,
 }
 
 impl<'a> Campaign<'a> {
-    pub(super) fn new(seed: u64, maps: &'a MapLibrary, valley: &Map) -> Result<Self> {
+    pub(super) fn new(
+        seed: u64,
+        maps: &'a MapLibrary,
+        valley: &Map,
+        clock_start: super::ClockStart,
+    ) -> Result<Self> {
         let plan = Frontier::new(seed);
         let mut gates = [Point { x: 0, y: 0 }; 4];
         for (gate, dir) in gates.iter_mut().zip(SIDES) {
@@ -34,6 +41,8 @@ impl<'a> Campaign<'a> {
                 .with_context(|| format!("no valley exit toward {dir:?}"))?;
         }
         Ok(Self {
+            calendar: clock_start.resolve()?,
+            clock_start,
             maps,
             plan,
             gates,

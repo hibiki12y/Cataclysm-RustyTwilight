@@ -204,3 +204,132 @@ fn campaign_inventory_treatment_and_aim_have_no_deadline() {
         assert_eq!(game.mission.world.elapsed_moves(), elapsed);
     }
 }
+
+/// Open the wait menu from the starting shelter. The default date, light,
+/// moon and all eight choices must fit without advancing the game clock.
+#[test]
+fn clock_and_wait_previews_fit_while_the_shelter_is_paused() {
+    let mut game = campaign(None);
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("봄 16일 08:00:00 ~ 시간", "Spring 16 08:00:00 ~ Wait")),
+            "{screen}"
+        );
+    });
+    let initial = frame(&game, Language::En);
+    game.key('~').unwrap();
+    screens(&game, |lang, screen| {
+        for (ko, en) in [
+            ("시간과 대기", "TIME & WAIT"),
+            ("일시 정지", "PAUSED"),
+            ("1년   봄 16일", "Year 1   Spring 16"),
+            ("일출 05:30", "Sunrise 05:30"),
+            ("일몰 20:00", "Sunset 20:00"),
+            ("보름달", "Full moon"),
+            ("주변 광량 112.50", "Ambient light 112.50"),
+            ("태양광 112.50", "Sunlight 112.50"),
+            ("~ / Esc 취소", "~ / Esc back"),
+        ] {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        }
+        for (key, time) in [
+            ('1', "08:01:00"),
+            ('2', "08:05:00"),
+            ('3', "09:00:00"),
+            ('4', "05:28:00"),
+            ('5', "20:00:00"),
+            ('6', "00:00:00"),
+            ('7', "08:00:00"),
+            ('8', "16:00:00"),
+        ] {
+            let row = screen
+                .lines()
+                .find(|line| line.starts_with(&format!("  {key}   ")))
+                .unwrap();
+            assert!(row.contains(time), "{row}");
+            assert_eq!(
+                row.contains(lang.text("+1일", "+1d")),
+                matches!(key, '4' | '6' | '7'),
+                "{row}"
+            );
+        }
+    });
+    game.key('~').unwrap();
+    assert_eq!(frame(&game, Language::En), initial);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
+}
+
+/// A completed wait must immediately refresh both clocks. Reopening the
+/// panel prices the next sunset relative to the new local time.
+#[test]
+fn a_one_minute_wait_updates_the_hud_and_next_sunset() {
+    let mut game = campaign(None);
+    game.replay("~1").unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), 6_000);
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("08:01:00 ~ 시간", "08:01:00 ~ Wait")),
+            "{screen}"
+        );
+    });
+    game.key('~').unwrap();
+    screens(&game, |lang, screen| {
+        let sunset = screen
+            .lines()
+            .find(|line| line.contains(lang.text("다음 일몰", "Next sunset")))
+            .unwrap();
+        assert!(
+            sunset.contains("11:59:00") && sunset.contains("20:00:00"),
+            "{sunset}"
+        );
+    });
+    game.key('r').unwrap();
+    assert!(frame(&game, Language::En).contains("08:00:00 ~ Wait"));
+}
+
+/// A diagonal step lasts 1.41 seconds. The display rounds down local
+/// time but must deduct the entire partial turn from a wait to midnight.
+#[test]
+fn a_partial_turn_is_included_in_the_midnight_preview() {
+    let mut game = campaign(None);
+    game.replay("y~").unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), 141);
+    screens(&game, |lang, screen| {
+        assert!(screen.contains("08:00:01"), "{screen}");
+        let row = screen
+            .lines()
+            .find(|line| line.contains(lang.text("다음 자정", "Midnight")))
+            .unwrap();
+        assert!(
+            row.contains("15:59:58.59") && row.contains("00:00:00"),
+            "{row}"
+        );
+    });
+}
+
+/// An armed grenade keeps its warning in the paused panel. A minute-long
+/// wait stops at the blast and immediately returns to the local map.
+#[test]
+fn wait_screen_does_not_hide_an_armed_grenade() {
+    let mut game = campaign(Some("glock_19"));
+    game.replay(";/grenade.@ddddd.~").unwrap();
+    let detonation = game.mission.world.active_explosives()[0].detonate_at;
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("^ 폭발까지", "^ Blast in")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text("일시 정지", "PAUSED")),
+            "{screen}"
+        );
+    });
+    game.key('1').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.elapsed_moves(), detonation);
+    assert!(game.mission.world.active_explosives().is_empty());
+    screens(&game, |lang, screen| {
+        assert!(screen.contains(lang.text("폭발", "Detonation")), "{screen}");
+    });
+}

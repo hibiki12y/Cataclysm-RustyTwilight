@@ -7,9 +7,9 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    Action, ArmorStats, BodyPart, Catalog, DamageType, DamageUnit, Definition, Direction, Distance,
-    FactionRelation, InjuryKind, Item, Load, MapLibrary, MapSpec, MonsterAttitude, Outcome, Point,
-    Side, SpawnKind, Survivor, World, ZombieKind,
+    Action, ArmorStats, BodyPart, Calendar, Catalog, DamageType, DamageUnit, Definition, Direction,
+    Distance, FactionRelation, InjuryKind, Item, Load, MapLibrary, MapSpec, MonsterAttitude,
+    Outcome, Point, Side, SpawnKind, Survivor, World, ZombieKind,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -29,6 +29,7 @@ struct Reference {
     injuries: BTreeMap<String, Value>,
     combat: BTreeMap<String, Value>,
     ranged: BTreeMap<String, Value>,
+    calendar: Vec<Value>,
     item_access: BTreeMap<String, bool>,
     carry: BTreeMap<String, Value>,
     containers: BTreeMap<String, Value>,
@@ -1784,12 +1785,68 @@ fn compare_spawns(
     Ok(total)
 }
 
+/// Recreate the sampling schedule independently so a missing day or a
+/// duplicate boundary cannot silently reduce coverage. Compare both BN
+/// light floats by their bits, avoiding JSON decimal rounding.
+fn compare_calendar(samples: &[Value]) -> Result<()> {
+    let calendar = Calendar::default();
+    let turn = u64::from(crt_core::MOVES_PER_TURN);
+    let mut times = vec![0, 1, 59, 60, 3600];
+    for day in 0..120 {
+        let midnight = 16 * 3600 + day * 86_400;
+        let date = calendar.at(midnight * turn);
+        let twilight = |minutes| {
+            let event = midnight + u64::from(minutes) * 60;
+            [
+                event - 1,
+                event,
+                event + 1,
+                event + 1800,
+                event + 3599,
+                event + 3600,
+                event + 3601,
+            ]
+        };
+        times.push(midnight);
+        times.extend(twilight(date.sunrise_minutes));
+        times.extend([43_199, 43_200, 43_201].map(|offset| midnight + offset));
+        times.extend(twilight(date.sunset_minutes));
+        times.push(midnight + 86_399);
+    }
+    ensure!(
+        samples.len() == times.len(),
+        "unexpected BN calendar sample count"
+    );
+    let mut previous = 0;
+    for (bn, seconds) in samples.iter().zip(times) {
+        let moves = seconds * turn;
+        let clock = calendar.at(moves);
+        let ticks =
+            [60, 420, 3600, 86_400].map(|period| calendar.ticks_between(previous, moves, period));
+        let rust = json!({
+            "seconds": seconds,
+            "days": clock.days, "year": clock.year, "season": clock.season as u8,
+            "day": clock.day, "hour": clock.hour, "minute": clock.minute, "second": clock.second,
+            "sunrise_minutes": clock.sunrise_minutes, "sunset_minutes": clock.sunset_minutes,
+            "moon_phase": clock.moon_phase,
+            "is_day": clock.is_day, "is_night": clock.is_night,
+            "is_dawn": clock.is_dawn, "is_dusk": clock.is_dusk,
+            "light_bits": clock.light.to_bits(), "solar_light_bits": clock.solar_light.to_bits(),
+            "ticks": ticks,
+        });
+        ensure!(bn == &rust, "calendar at {seconds}s: BN {bn}, Rust {rust}");
+        previous = moves;
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let path = env::args_os()
         .nth(1)
         .context("run just crt-compare from the repository root")?;
     let reference: Reference = serde_json::from_slice(&fs::read(&path)?)
         .with_context(|| format!("invalid reference {path:?}"))?;
+    compare_calendar(&reference.calendar)?;
     let (data, maps) = Catalog::load_with_maps(Path::new("data/json"))?;
     compare_layer(&reference.terrain, data.terrains(), "t_null")?;
     compare_layer(&reference.furniture, data.furnishings(), "f_null")?;
@@ -1826,7 +1883,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} calendar readings, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
@@ -1839,6 +1896,7 @@ fn main() -> Result<()> {
         reference.injuries.len(),
         reference.combat.len(),
         reference.ranged.len(),
+        reference.calendar.len(),
         reference.item_access.len(),
         reference.carry.len(),
         reference.containers.len(),

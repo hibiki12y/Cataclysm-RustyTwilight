@@ -1,0 +1,203 @@
+//! Campaign clock and paused wait menu. Derive every projected arrival
+//! from the same duration the controller will apply to the survivor.
+
+use crt_core::{ClockReading, Season, MOVES_PER_TURN};
+use unicode_width::UnicodeWidthStr;
+
+use super::{fit_name, Language, View, AMBER, DIM, MINT, PALE, RUST, WATER};
+use crate::controls::Session;
+
+fn wall_time(now: ClockReading) -> String {
+    format!("{:02}:{:02}:{:02}", now.hour, now.minute, now.second)
+}
+
+fn sun_time(minutes: u16) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+fn duration(moves: u32) -> String {
+    let seconds = moves / MOVES_PER_TURN;
+    let fraction = moves % MOVES_PER_TURN;
+    let mut text = format!(
+        "{:02}:{:02}:{:02}",
+        seconds / 3600,
+        seconds / 60 % 60,
+        seconds % 60
+    );
+    if fraction != 0 {
+        text.push_str(&format!(".{fraction:02}"));
+    }
+    text
+}
+
+impl Language {
+    fn calendar_date(self, now: ClockReading) -> String {
+        let season = match now.season {
+            Season::Spring => self.text("봄", "Spring"),
+            Season::Summer => self.text("여름", "Summer"),
+            Season::Autumn => self.text("가을", "Autumn"),
+            Season::Winter => self.text("겨울", "Winter"),
+        };
+        format!("{season} {}{}", now.day, self.text("일", ""))
+    }
+
+    fn daylight(self, now: ClockReading) -> &'static str {
+        // At the exact boundaries BN also reports day or night.
+        if now.is_dawn {
+            self.text("새벽", "Dawn")
+        } else if now.is_dusk {
+            self.text("황혼", "Dusk")
+        } else if now.is_day {
+            self.text("낮", "Day")
+        } else {
+            self.text("밤", "Night")
+        }
+    }
+
+    fn moon(self, phase: u8) -> &'static str {
+        match phase {
+            0 => self.text("삭", "New moon"),
+            1 => self.text("초승달", "Waxing crescent"),
+            2 => self.text("상현달", "First quarter"),
+            3 => self.text("차오르는 달", "Waxing gibbous"),
+            4 => self.text("보름달", "Full moon"),
+            5 => self.text("기우는 달", "Waning gibbous"),
+            6 => self.text("하현달", "Last quarter"),
+            7 => self.text("그믐달", "Waning crescent"),
+            _ => unreachable!("calendar has eight moon phases"),
+        }
+    }
+}
+
+impl View {
+    /// Keep the date, time and wait binding together on the narrowest
+    /// display. The wait panel also lists the seed when the header is full.
+    pub(super) fn clock_title(
+        &self,
+        now: ClockReading,
+        can_wait: bool,
+        seed: &str,
+        cols: u16,
+    ) -> String {
+        let hint = if can_wait {
+            self.language.text(" ~ 시간", " ~ Wait")
+        } else {
+            ""
+        };
+        let text = format!(
+            "{} {}{hint}",
+            self.language.calendar_date(now),
+            wall_time(now)
+        );
+        let available = usize::from(cols).saturating_sub(" CATACLYSM  RUSTY TWILIGHT    ".len());
+        let full = format!("{text}   {seed}");
+        if full.width() <= available {
+            full
+        } else {
+            text
+        }
+    }
+
+    pub(super) fn rest_panel(&self, session: &Session, cols: u16) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let game = &session.mission;
+        let calendar = game.calendar().expect("campaign clock");
+        let elapsed = game.world.elapsed_moves();
+        let now = calendar.at(elapsed);
+        let seed = game.seed().expect("campaign seed");
+        let width = usize::from(cols.saturating_sub(4));
+        let line = |text: &str| format!("  {}", fit_name(text, width));
+        let rule = self.paint(DIM, line(&"─".repeat(width.min(64))));
+        let year = match self.language {
+            Language::Ko => format!("{}년", now.year),
+            Language::En => format!("Year {}", now.year),
+        };
+        let mut rows = vec![
+            self.paint(
+                RUST,
+                line(&format!(
+                    "{}   {}   {} {seed}",
+                    tr("시간과 대기", "TIME & WAIT"),
+                    tr("일시 정지", "PAUSED"),
+                    tr("시드", "Seed")
+                )),
+            ),
+            self.paint(
+                AMBER,
+                line(&format!(
+                    "{year}   {}   {}   {}",
+                    self.language.calendar_date(now),
+                    wall_time(now),
+                    self.language.daylight(now)
+                )),
+            ),
+            line(&format!(
+                "{} {}   {} {}   {}",
+                tr("일출", "Sunrise"),
+                sun_time(now.sunrise_minutes),
+                tr("일몰", "Sunset"),
+                sun_time(now.sunset_minutes),
+                self.language.moon(now.moon_phase)
+            )),
+            self.paint(
+                WATER,
+                line(&format!(
+                    "{} {:.2}    {} {:.2}",
+                    tr("주변 광량", "Ambient light"),
+                    now.light,
+                    tr("태양광", "Sunlight"),
+                    now.solar_light
+                )),
+            ),
+            rule.clone(),
+            self.paint(
+                PALE,
+                line(tr(
+                    "    대기 선택      소요 시간      종료 시각",
+                    "    Wait for       Duration       Until",
+                )),
+            ),
+        ];
+        for (key, label) in [
+            ('1', tr("1분", "1 minute")),
+            ('2', tr("5분", "5 minutes")),
+            ('3', tr("1시간", "1 hour")),
+            ('4', tr("다음 일출", "Next sunrise")),
+            ('5', tr("다음 일몰", "Next sunset")),
+            ('6', tr("다음 자정", "Midnight")),
+            ('7', tr("24시간", "24 hours")),
+            ('8', tr("8시간", "8 hours")),
+        ] {
+            let Some(moves) = session.wait_moves(key) else {
+                continue;
+            };
+            let end = calendar.at(elapsed.saturating_add(u64::from(moves)));
+            let days = end.days - now.days;
+            let extra = if days == 0 {
+                String::new()
+            } else {
+                format!(" +{days}{}", tr("일", "d"))
+            };
+            let gap = " ".repeat(15 - label.width());
+            rows.push(format!(
+                "  {}   {label}{gap}{:<15}{}{}",
+                self.paint(MINT, key),
+                duration(moves),
+                wall_time(end),
+                self.paint(AMBER, extra)
+            ));
+        }
+        rows.extend([
+            rule,
+            line(tr(
+                "전투, 피격, 폭발 시 대기가 중단됩니다.",
+                "Combat, a hit or a blast interrupts waiting.",
+            )),
+            line(tr(
+                "~ / Esc 취소   P 저장   R 재시작   Q 종료",
+                "~ / Esc back   P save   R restart   Q quit",
+            )),
+        ]);
+        rows
+    }
+}

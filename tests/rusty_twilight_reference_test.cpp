@@ -57,7 +57,9 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -1595,6 +1597,69 @@ auto write_placements(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Export a full year of BN solar transitions. Day, dawn, dusk and night
+/// overlap at their endpoints. Preserve both single-precision light values
+/// exactly, including moonlight for vision and zero solar power at night.
+auto write_calendar(JsonOut& json) -> void {
+    REQUIRE_FALSE(calendar::eternal_season());
+    REQUIRE(
+        calendar::season_length() == time_duration::from_days(get_option<int>("SEASON_LENGTH")));
+    const auto days = get_option<int>("INITIAL_DAY") + get_option<int>("SPAWN_DELAY");
+    const auto start =
+        calendar::turn_zero + days * 1_days + get_option<int>("INITIAL_TIME") * 1_hours;
+    const auto midnight = start - time_past_midnight(start);
+    auto previous = start;
+    const auto sample = [&](const time_point& now) {
+        json.start_object();
+        json.member("seconds", to_seconds<int>(now - start));
+        json.member("days", to_days<int>(now - calendar::turn_zero));
+        json.member("year", to_turn<int>(now) / to_turns<int>(calendar::year_length()) + 1);
+        json.member("season", static_cast<int>(season_of_year(now)));
+        json.member("day", day_of_season<int>(now) + 1);
+        json.member("hour", hour_of_day<int>(now));
+        json.member("minute", minute_of_hour<int>(now));
+        json.member("second", to_seconds<int>(time_past_midnight(now) % 1_minutes));
+        json.member("sunrise_minutes", to_minutes<int>(time_past_midnight(sunrise(now))));
+        json.member("sunset_minutes", to_minutes<int>(time_past_midnight(sunset(now))));
+        json.member("moon_phase", static_cast<int>(get_moon_phase(now)));
+        json.member("is_day", is_day(now));
+        json.member("is_night", is_night(now));
+        json.member("is_dawn", is_dawn(now));
+        json.member("is_dusk", is_dusk(now));
+        json.member("light_bits", std::bit_cast<std::uint32_t>(sunlight(now)));
+        json.member("solar_light_bits", std::bit_cast<std::uint32_t>(sunlight(now, false)));
+        json.member("ticks");
+        json.start_array();
+        for (const auto period : {1_minutes, 7_minutes, 1_hours, 1_days}) {
+            json.write(calendar::ticks_between(previous, now, period));
+        }
+        json.end_array();
+        json.end_object();
+        previous = now;
+    };
+    const auto twilight = [&](const time_point& event) {
+        for (const auto offset :
+             {-1_seconds, 0_seconds, 1_seconds, 30_minutes, 1_hours - 1_seconds, 1_hours,
+              1_hours + 1_seconds}) {
+            sample(event + offset);
+        }
+    };
+    json.start_array();
+    for (const auto offset : {0_seconds, 1_seconds, 59_seconds, 1_minutes, 1_hours}) {
+        sample(start + offset);
+    }
+    for (auto day = midnight + 1_days; day <= midnight + calendar::year_length(); day += 1_days) {
+        sample(day);
+        twilight(sunrise(day));
+        sample(day + 12_hours - 1_seconds);
+        sample(day + 12_hours);
+        sample(day + 12_hours + 1_seconds);
+        twilight(sunset(day));
+        sample(day + 1_days - 1_seconds);
+    }
+    json.end_array();
+}
+
 } // namespace
 
 /// Run explicitly with just crt-compare to check the Rust port against a freshly loaded BN world.
@@ -1658,6 +1723,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_combat(json);
     json.member("ranged");
     write_ranged(json);
+    json.member("calendar");
+    write_calendar(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

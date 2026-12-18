@@ -1,0 +1,605 @@
+{
+  "game": {
+    "format": "crt-save-v2",
+    "version": "0.20.0",
+    "seed": 42,
+    "campaign": true,
+    "guide_exit": "east",
+    "survival": true,
+    "survivor": {
+      "strength": 8,
+      "dexterity": 8,
+      "melee": 0,
+      "stamina": 10000
+    },
+    "shelter_item": "bat_metal_bolted",
+    "pickup": "automatic",
+    "weapon_wear": "normal",
+    "injury_start": {
+      "wound": null
+    },
+    "combat": true,
+    "ranged": true,
+    "actions": "aeddva2222236669888888888989888888888888888888996663636336",
+    "menu": {
+      "sort": "id",
+      "filter": "",
+      "editing": false,
+      "id": null,
+      "typing_id": false,
+      "count": null,
+      "aiming": false
+    },
+    "mode": "move",
+    "guide": true,
+    "rules": 11074836828884594057,
+    "state": {
+      "world": {
+        "active": "frontier/1/0",
+        "zones": [
+          {
+            "id": "frontier/1/0",
+            "map": {
+              "width": 24,
+              "height": 24,
+              "initial": 12394914643226384141,
+              "changes": []
+            },
+            "player": {
+              "x": 0,
+              "y": 10
+            },
+            "charger": null,
+            "paused_at": 6809,
+            "unplaced": 0,
+            "monsters": [],
+            "ground": [
+              {
+                "object": {
+                  "id": 14,
+                  "kind": "rock",
+                  "count": 1,
+                  "position": {
+                    "x": 8,
+                    "y": 9
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 15,
+                  "kind": "rock",
+                  "count": 1,
+                  "position": {
+                    "x": 14,
+                    "y": 10
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 16,
+                  "kind": "rock",
+                  "count": 1,
+                  "position": {
+                    "x": 10,
+                    "y": 11
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 17,
+                  "kind": "rock",
+                  "count": 1,
+                  "position": {
+                    "x": 9,
+                    "y": 12
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 18,
+                  "kind": "rock",
+                  "count": 1,
+                  "position": {
+                    "x": 14,
+                    "y": 12
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 19,
+                  "kind": "rock",
+                  "count": 1,
+                  "position": {
+                    "x": 8,
+                    "y": 13
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 20,
+                  "kind": "rock",
+                  "count": 1,
+                  "position": {
+                    "x": 12,
+                    "y": 13
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 21,
+                  "kind": "rock",
+                  "count": 1,
+                  "position": {
+                    "x": 13,
+                    "y": 15
+                  },
+                  "damage": 0
+                }
+              }
+            ]
+          },
+          {
+            "id": "valley",
+            "map": {
+              "width": 120,
+              "height": 120,
+              "initial": 3117290470330440776,
+              "changes": [
+                {
+                  "position": {
+                    "x": 101,
+                    "y": 81
+                  },
+                  "terrain": "t_door_o",
+                  "furniture": null
+                }
+              ]
+            },
+            "player": {
+              "x": 119,
+              "y": 58
+            },
+            "charger": {
+              "x": 101,
+              "y": 77
+            },
+            "paused_at": 6704,
+            "unplaced": 0,
+            "monsters": [
+              {
+                "slot": 0,
+                "kind": {
+                  "id": "mon_zombie",
+                  "dynamic": false
+                },
+                "rules": 7078117450037034601,
+                "position": {
+                  "x": 66,
+                  "y": 10
+                },
+                "hp": 80,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 1,
+                "kind": {
+                  "id": "mon_zombie",
+                  "dynamic": false
+                },
+                "rules": 7078117450037034601,
+                "position": {
+                  "x": 5,
+                  "y": 34
+                },
+                "hp": 80,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 2,
+                "kind": {
+                  "id": "mon_zombie_tough",
+                  "dynamic": false
+                },
+                "rules": 2847560461451205207,
+                "position": {
+                  "x": 114,
+                  "y": 34
+                },
+                "hp": 100,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 3,
+                "kind": {
+                  "id": "mon_zombie_rot",
+                  "dynamic": false
+                },
+                "rules": 6651725931696180569,
+                "position": {
+                  "x": 36,
+                  "y": 60
+                },
+                "hp": 55,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 5,
+                "kind": {
+                  "id": "mon_zombie",
+                  "dynamic": false
+                },
+                "rules": 7078117450037034601,
+                "position": {
+                  "x": 42,
+                  "y": 82
+                },
+                "hp": 80,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 6,
+                "kind": {
+                  "id": "mon_zombie",
+                  "dynamic": false
+                },
+                "rules": 7078117450037034601,
+                "position": {
+                  "x": 53,
+                  "y": 82
+                },
+                "hp": 80,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 7,
+                "kind": {
+                  "id": "mon_zombie",
+                  "dynamic": false
+                },
+                "rules": 7078117450037034601,
+                "position": {
+                  "x": 106,
+                  "y": 77
+                },
+                "hp": 80,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              }
+            ],
+            "ground": [
+              {
+                "object": {
+                  "id": 1,
+                  "kind": "medium_battery_cell",
+                  "count": 1,
+                  "position": {
+                    "x": 42,
+                    "y": 77
+                  },
+                  "charges": 0,
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 3,
+                  "kind": "cudgel",
+                  "count": 1,
+                  "position": {
+                    "x": 99,
+                    "y": 77
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 4,
+                  "kind": "2h_flail_wood",
+                  "count": 1,
+                  "position": {
+                    "x": 98,
+                    "y": 77
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 6,
+                  "kind": "kevlar",
+                  "count": 1,
+                  "position": {
+                    "x": 103,
+                    "y": 77
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 7,
+                  "kind": "bandages",
+                  "count": 3,
+                  "position": {
+                    "x": 66,
+                    "y": 6
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 8,
+                  "kind": "bandages",
+                  "count": 3,
+                  "position": {
+                    "x": 5,
+                    "y": 30
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 9,
+                  "kind": "bandages",
+                  "count": 3,
+                  "position": {
+                    "x": 53,
+                    "y": 78
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 11,
+                  "kind": "bat",
+                  "count": 1,
+                  "position": {
+                    "x": 53,
+                    "y": 78
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 12,
+                  "kind": "bat_metal_bolted",
+                  "count": 1,
+                  "position": {
+                    "x": 101,
+                    "y": 76
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 13,
+                  "kind": "bat_metal_bolted",
+                  "count": 1,
+                  "position": {
+                    "x": 101,
+                    "y": 76
+                  },
+                  "damage": 0
+                }
+              }
+            ]
+          }
+        ],
+        "elapsed_moves": 6809,
+        "inventory": {
+          "last_id": 21,
+          "carried": [
+            {
+              "object": {
+                "id": 2,
+                "kind": "bat",
+                "count": 1,
+                "position": null,
+                "damage": 0
+              }
+            },
+            {
+              "object": {
+                "id": 5,
+                "kind": "jacket_leather",
+                "count": 1,
+                "position": null,
+                "damage": 0
+              }
+            },
+            {
+              "object": {
+                "id": 10,
+                "kind": "bandages",
+                "count": 3,
+                "position": null,
+                "damage": 0
+              }
+            }
+          ],
+          "weapon": 2,
+          "worn": [
+            5
+          ],
+          "shield_side": null
+        },
+        "item_rules": 8500653373473565370,
+        "survivor": {
+          "strength": 8,
+          "dexterity": 8,
+          "melee": 0,
+          "stamina": 9399
+        },
+        "hp": 96,
+        "injuries": {
+          "parts": [
+            {
+              "hp": 80,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 79,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 80,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            }
+          ],
+          "pain": 9
+        },
+        "running": false,
+        "square_distance": false,
+        "manual_pickup": false,
+        "dangerous_pickups": false,
+        "weapon_wear": "normal",
+        "kills": 1,
+        "streams": {
+          "combat": 4990025626462012773,
+          "drops": 42,
+          "hits": 16233043735628964530,
+          "wear": 10266731682504039094,
+          "shields": 8316012596270756420,
+          "injuries": 11951812239021730414
+        },
+        "combat": {
+          "rolls": 2350155083282318149,
+          "armor": 15731166224325370520,
+          "dodge_turn": 42,
+          "dodges": 0,
+          "report": null
+        },
+        "ranged": {
+          "rolls": 8241990183426486852,
+          "aim": null,
+          "recoil": 4658815484840378368,
+          "explosives": [],
+          "report": null
+        },
+        "feedback": {
+          "damage_taken": 0,
+          "blocked_damage": 0,
+          "damage_dealt": 0,
+          "last_hit": null,
+          "target": null,
+          "pickups": [],
+          "wear": null,
+          "healed": 0,
+          "treated": null,
+          "stopped_running": false
+        }
+      },
+      "phase": "exploring",
+      "battery": {
+        "x": 42,
+        "y": 77
+      },
+      "last": [
+        "moved",
+        105
+      ],
+      "committed": 58
+    }
+  },
+  "checksum": 328729920845434296
+}

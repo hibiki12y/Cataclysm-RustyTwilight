@@ -4,6 +4,8 @@
 mod autosave;
 #[path = "checkpoint/campaign.rs"]
 mod campaign;
+#[path = "checkpoint/clock.rs"]
+mod clock;
 #[path = "checkpoint/direct.rs"]
 mod direct;
 

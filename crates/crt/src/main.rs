@@ -26,6 +26,7 @@ const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select d
 
 const HELP: &str =
     "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--campaign] [--encounter MAP_ID]
+    [--start-day N] [--start-hour N] [--season-days N]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
@@ -44,6 +45,12 @@ const HELP: &str =
                    Open m for the region map. Use g to select east, south, west,
                    north or off. Use > to walk to the selected exit. Step outward
                    to cross. Try --campaign --replay 'aeddva g>>>>>>>da'
+                   Use ~ for the calendar and longer waits. Choose 1 for a minute,
+                   2 for five minutes, 3 for an hour, 4 sunrise, 5 sunset, 6 midnight,
+                   7 for a day or 8 for eight hours. Press ~ again to cancel.
+  --start-day N    Campaign day offset from the first spring (0-65535, default 15)
+  --start-hour N   Campaign starting hour (0-23, default 8)
+  --season-days N  Campaign days per season (14-127, default 30)
   --sector MAP_ID  Connect a BN sector to the survival shelter. Press > at the
                    shelter to enter, < at the arrival tile to return. G marks the exit.
                    The relay clock keeps running. Try --survival --sector cave --replay '><'
@@ -225,6 +232,7 @@ fn main() -> Result<()> {
     let mut spawns = None;
     let mut survival = false;
     let mut campaign = false;
+    let mut clock = mission::ClockStart::default();
     let mut injuries = false;
     let mut combat = false;
     let mut ranged = false;
@@ -329,6 +337,26 @@ fn main() -> Result<()> {
                     text.parse::<Wound>()
                         .context("--wound requires PART:TYPE:DAMAGE")?,
                 );
+                continue;
+            }
+            Some(flag @ ("--start-day" | "--start-hour" | "--season-days")) => {
+                let number = args
+                    .next()
+                    .and_then(|s| s.into_string().ok())
+                    .and_then(|v| v.parse::<u16>().ok())
+                    .with_context(|| format!("{flag} requires an unsigned integer"))?;
+                let duplicate = match flag {
+                    "--start-day" => clock.day.replace(number).is_some(),
+                    "--start-hour" => clock
+                        .hour
+                        .replace(number.try_into().context("invalid starting hour")?)
+                        .is_some(),
+                    _ => clock
+                        .season_days
+                        .replace(number.try_into().context("invalid season length")?)
+                        .is_some(),
+                };
+                ensure!(!duplicate, "{flag} can only be used once");
                 continue;
             }
             Some("--campaign") => {
@@ -476,6 +504,11 @@ fn main() -> Result<()> {
         !expanded || matches!(command, Command::ListMaps),
         "--expanded requires --list-maps"
     );
+    ensure!(
+        campaign || clock == mission::ClockStart::default(),
+        "--start-day, --start-hour and --season-days require --campaign"
+    );
+    clock.resolve()?;
     if campaign {
         ensure!(
             matches!(
@@ -612,6 +645,7 @@ fn main() -> Result<()> {
     let load_maps = || Catalog::load_with_maps(&data_dir).context(DATA_HINT);
     let start = |data: &Catalog| Start {
         campaign,
+        clock,
         seed,
         encounter: encounter.as_deref(),
         sector: sector.as_deref(),
@@ -947,6 +981,9 @@ fn main() -> Result<()> {
                 let mut state = report(&session.mission);
                 if session.mission.campaign.is_some() {
                     state["guide_exit"] = serde_json::to_value(session.guide_exit)?;
+                    if session.mode == Mode::Rest {
+                        state["waiting"] = true.into();
+                    }
                 }
                 if let Some(aim) = session.aim {
                     state["aim"] = serde_json::to_value(aim)?;
@@ -1072,6 +1109,12 @@ fn report(game: &Mission) -> serde_json::Value {
     }
     if game.campaign.is_some() {
         result["campaign"] = true.into();
+        result["clock"] = json!(game.clock());
+        if let Some(calendar) = game.calendar() {
+            let now = game.world.elapsed_moves();
+            result["clock"]["partial_moves"] = (now % u64::from(crt_core::MOVES_PER_TURN)).into();
+            result["ticks"] = json!({"minutes":calendar.ticks_between(0,now,60), "hours":calendar.ticks_between(0,now,3600), "midnights":calendar.ticks_between(0,now,86400)});
+        }
         result["active_zone"] = game.world.active_zone().into();
         result["visited_zones"] = json!(game.world.visited_zones().collect::<Vec<_>>());
         let coord = game.region_coord();

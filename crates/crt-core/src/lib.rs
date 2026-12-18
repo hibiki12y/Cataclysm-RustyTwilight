@@ -1,6 +1,7 @@
 //! Data-driven maps and simulation for Cataclysm: Rusty Twilight.
 
 mod attitude;
+mod calendar;
 mod catalog;
 mod fingerprint;
 mod geometry;
@@ -11,6 +12,7 @@ mod random;
 mod world;
 
 pub use attitude::{FactionRelation, MonsterAttitude};
+pub use calendar::{Calendar, ClockReading, Season};
 pub use catalog::{
     AmmoStats, ArmorLayer, ArmorProfile, ArmorStats, BandageStats, BandageTreatment, BatteryStats,
     BodyPart, Catalog, ContainerStats, DamageType, DamageUnit, Definition, DurabilityStats,

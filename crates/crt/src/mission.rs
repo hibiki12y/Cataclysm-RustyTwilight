@@ -1,6 +1,8 @@
 //! Relay missions have a time budget. Mapgen encounters allow free exploration.
 
 mod campaign;
+mod clock;
+pub use clock::ClockStart;
 mod ranged;
 mod sector;
 
@@ -137,6 +139,7 @@ pub struct InjuryStart {
 #[derive(Clone, Copy, Default)]
 pub struct Start<'s> {
     pub campaign: bool,
+    pub clock: ClockStart,
     pub seed: Option<u64>,
     pub encounter: Option<&'s str>,
     pub sector: Option<&'s str>,
@@ -171,9 +174,14 @@ impl Start<'_> {
                 seed,
                 maps.context("missing campaign maps")?,
                 game.world.map(),
+                self.clock,
             )?);
             return Ok(game);
         }
+        ensure!(
+            self.clock == ClockStart::default(),
+            "a custom calendar requires a campaign"
+        );
         ensure!(
             self.sector.is_none()
                 || (self.encounter.is_none() && self.survivor.is_some() && self.seed.is_some()),

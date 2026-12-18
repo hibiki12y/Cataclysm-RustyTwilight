@@ -39,6 +39,7 @@ enum Revision {
     Sectors,
     Snapshot,
     Campaign,
+    Calendar,
 }
 
 impl Revision {
@@ -56,6 +57,7 @@ impl Revision {
             "0.18.0" => Self::Sectors,
             "0.19.0" => Self::Snapshot,
             "0.20.0" => Self::Campaign,
+            "0.21.0" => Self::Calendar,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -74,6 +76,8 @@ pub(crate) struct Checkpoint {
     seed: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) campaign: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clock: Option<crate::mission::ClockStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     guide_exit: Option<crt_core::Direction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -337,6 +341,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         stored == checksum(&serde_json::to_vec(&game)?),
         "save checksum mismatch"
     );
+    ensure!(
+        game.clock.is_some() == (game.campaign && revision >= Revision::Calendar),
+        "invalid campaign calendar"
+    );
+    ensure!(
+        game.mode != Mode::Rest || game.clock.is_some(),
+        "invalid wait panel"
+    );
     if game.campaign {
         ensure!(
             revision >= Revision::Campaign
@@ -472,6 +484,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         game.actions
             .chars()
             .all(|key| "0123456789wasdhjklyubnoc.,;*".contains(key)
+                || (game.clock.is_some() && key == '~')
                 || (game.sector.is_some() && matches!(key, '>' | '<'))
                 || (game.ranged && matches!(key, '@' | ':' | '+' | '-'))
                 || (game.survival
@@ -564,6 +577,7 @@ pub fn restore<'a>(
     let mission = Start {
         seed: saved.seed,
         campaign: saved.campaign,
+        clock: saved.clock.unwrap_or_default(),
         encounter: saved.encounter.as_deref(),
         sector: saved.sector.as_deref(),
         survivor: saved.survivor,
@@ -595,7 +609,7 @@ pub fn restore<'a>(
         replay_actions(&mut session, &saved, revision)?;
     }
     ensure!(
-        saved.mode != Mode::Treat || !session.mission.phase.finished(),
+        !matches!(saved.mode, Mode::Treat | Mode::Rest) || !session.mission.phase.finished(),
         "cannot treat after the mission has ended"
     );
     ensure!(
@@ -637,6 +651,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         version: VERSION.to_owned(),
         seed: session.initial.seed(),
         campaign: session.initial.campaign.is_some(),
+        clock: session.initial.campaign.as_ref().map(|c| c.clock_start),
         guide_exit: session.guide_exit,
         encounter: session.initial.encounter.as_ref().map(|e| e.id.clone()),
         sector: session.initial.sector_id().map(str::to_owned),

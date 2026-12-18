@@ -2,6 +2,7 @@ mod campaign;
 mod combat;
 mod items;
 mod ranged;
+mod rest;
 
 pub(crate) use combat::CombatPage;
 pub use items::{ItemMenu, PowerMode, Sort};
@@ -21,6 +22,7 @@ const TO_RELAY: &str = "dddddd dddddd dddddd";
 pub enum Mode {
     #[default]
     Move,
+    Rest,
     Open,
     Close,
     Reach,
@@ -348,7 +350,14 @@ impl<'a> Session<'a> {
         if self.mode == Mode::Aim && key != 'r' {
             return self.aim_key(key);
         }
+        if self.mode == Mode::Rest && key != 'r' {
+            return self.rest_key(key);
+        }
         if self.mission.campaign.is_some() && self.mode == Mode::Move {
+            if key == '~' {
+                self.begin_rest();
+                return Ok(());
+            }
             if key == '>' {
                 return self.approach_exit();
             }
@@ -513,6 +522,7 @@ impl<'a> Session<'a> {
             Mode::Open => Action::Open(direction),
             Mode::Close => Action::Close(direction),
             Mode::Overmap
+            | Mode::Rest
             | Mode::Inventory
             | Mode::Reach
             | Mode::Treat
