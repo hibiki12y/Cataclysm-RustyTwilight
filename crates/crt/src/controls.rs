@@ -123,6 +123,7 @@ impl<'a> Session<'a> {
     }
 
     fn act(&mut self, key: char, action: Action) {
+        let mode = self.mode;
         self.cancel();
         if self.mission.phase.finished() {
             return;
@@ -133,6 +134,11 @@ impl<'a> Session<'a> {
             Action::Close(_) => self.commands.push('c'),
             Action::Reach(_) => self.commands.push('/'),
             Action::Pickup(id) => self.commands.push_str(&format!(",{id}")),
+            Action::Pour { from, to } => {
+                // The destination can be on either list. Reopen the source's list.
+                let list = if mode == Mode::Carried { ';' } else { ',' };
+                self.commands.push_str(&format!("{list}{from}f{to}"));
+            }
             Action::ToggleInstance(id) => self.commands.push_str(&format!(";{id}")),
             Action::Drop { id, count, .. } => {
                 self.commands.push_str(&format!(";{id}*{count}"));
@@ -196,7 +202,9 @@ impl<'a> Session<'a> {
                     keys.push_str(&format!(";{id}"));
                     'e'
                 }
-                Action::Drop { .. } => unreachable!("relay routes never discard supplies"),
+                Action::Drop { .. } | Action::Pour { .. } => {
+                    unreachable!("relay routes never discard or pour supplies")
+                }
             };
             keys.push(key);
         }

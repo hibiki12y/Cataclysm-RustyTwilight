@@ -1,5 +1,9 @@
 //! Stable item identities and their aggregate views on the ground and in inventory.
 
+mod liquids;
+
+pub use liquids::LiquidStack;
+
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{ensure, Context, Result};
@@ -66,14 +70,16 @@ pub struct ItemInstance {
 /// One placement reserves consecutive ids without allocating per unit. A selected
 /// physical item can be detached without renumbering either side of the range.
 #[derive(Clone, Copy, Debug)]
-struct Batch {
-    kind: Item,
-    position: Option<Point>,
-    count: u16,
+pub(super) struct Batch {
+    pub(super) kind: Item,
+    pub(super) position: Option<Point>,
+    pub(super) count: u16,
+    /// A filled vessel always occupies a batch of its own.
+    pub(super) contents: Option<LiquidStack>,
 }
 
 impl Batch {
-    fn units(&self) -> u16 {
+    pub(super) fn units(&self) -> u16 {
         if self.kind == Item::Bandage {
             1
         } else {
@@ -121,19 +127,9 @@ pub(super) struct Items {
 }
 
 impl Items {
-    /// Keep separate packs distinct when rounding their volumes.
-    pub(super) fn carried_batches(&self) -> impl Iterator<Item = (Item, u16)> + '_ {
-        self.batches
-            .values()
-            .filter(|b| b.position.is_none())
-            .map(|b| (b.kind, b.count))
-    }
-
-    pub(super) fn ground_totals(&self) -> impl Iterator<Item = (Item, u16)> + '_ {
-        self.quantities
-            .iter()
-            .filter(|(_, q)| q.total > q.carried)
-            .map(|(&kind, q)| (kind, q.total - q.carried))
+    /// Keep separate packs and individual filled containers distinct.
+    pub(super) fn batches(&self) -> impl Iterator<Item = (u64, Batch)> + '_ {
+        self.batches.iter().map(|(&first, &batch)| (first, batch))
     }
 
     fn batch(&self, id: u64) -> Option<(u64, Batch)> {
@@ -234,6 +230,13 @@ impl World<'_> {
         self.place_item(pos, item, count)
     }
 
+    /// Return the newly assigned physical id so a scenario can initialize
+    /// this copy's contents even when the square already holds identical items.
+    pub fn place_single_by_id(&mut self, pos: Point, id: &str) -> Result<u64> {
+        self.place_item_by_id(pos, id, 1)?;
+        Ok(self.items.last_id)
+    }
+
     /// Initial placements can include objects inside locked storage. Check
     /// accessibility separately when attempting to move the contents.
     pub fn place_item(&mut self, pos: Point, item: Item, count: u16) -> Result<()> {
@@ -271,6 +274,7 @@ impl World<'_> {
             kind: item,
             position: Some(pos),
             count,
+            contents: None,
         };
         let last = self
             .items
@@ -323,7 +327,7 @@ impl World<'_> {
         Some(batch.instance(id, self.items.equipped(id)))
     }
 
-    /// Live items in placement order, regardless of the order they were collected.
+    /// Outer items in placement order. Query `contents` on each id for nested liquid.
     pub fn instances(&self) -> impl Iterator<Item = ItemInstance> + '_ {
         let items = &self.items;
         items.batches.iter().flat_map(move |(&first, batch)| {
@@ -449,7 +453,7 @@ impl World<'_> {
         }
         if self.armor_instance() == Some(id) {
             if self.limited_inventory()
-                && !self.fits_equipment(self.weapon(), None, Some(item.kind))
+                && !self.fits_equipment(self.weapon_instance(), None, Some(id))
             {
                 return Err(Outcome::NoStorage);
             }
@@ -483,6 +487,7 @@ impl World<'_> {
                     kind,
                     position: Some(position),
                     count,
+                    contents: None,
                 },
             );
         } else {
@@ -504,7 +509,7 @@ impl World<'_> {
     }
 
     /// Prefer the active id even when an earlier copy has since been picked up.
-    fn shortcut_id(&self, item: Item) -> Result<u64, Outcome> {
+    pub(super) fn shortcut_id(&self, item: Item) -> Result<u64, Outcome> {
         if self.hp == 0
             || matches!(item, Item::Battery | Item::Bandage)
             || (matches!(item, Item::Dynamic(_)) && self.weapon_stats(item).is_none())
@@ -551,9 +556,9 @@ impl World<'_> {
             return Outcome::Blocked;
         };
         let kind = item.kind;
-        let next = (!item.equipped).then_some(kind);
+        let next = (!item.equipped).then_some(id);
         if self.weapon_stats(kind).is_some() {
-            if self.limited_inventory() && !self.fits_equipment(next, self.armor(), None) {
+            if self.limited_inventory() && !self.fits_equipment(next, self.armor_instance(), None) {
                 return Outcome::NoStorage;
             }
             if item.equipped {
@@ -562,7 +567,8 @@ impl World<'_> {
                 Outcome::Wielded(kind)
             }
         } else if self.armor_stats(kind).is_some() {
-            if self.limited_inventory() && !self.fits_equipment(self.weapon(), next, None) {
+            if self.limited_inventory() && !self.fits_equipment(self.weapon_instance(), next, None)
+            {
                 return Outcome::NoStorage;
             }
             if item.equipped {

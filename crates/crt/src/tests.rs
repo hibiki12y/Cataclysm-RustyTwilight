@@ -767,3 +767,4 @@ fn new_collectible_is_carried_without_a_weapon_action() {
 }
 
 mod pickup;
+mod pouring;

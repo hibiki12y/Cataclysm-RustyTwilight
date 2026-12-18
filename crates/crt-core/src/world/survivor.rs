@@ -120,9 +120,30 @@ impl World<'_> {
         self.stamina_cost_for(self.weapon())
     }
 
+    /// Preview the specific copy in hand or the one the shortcut would wield.
+    /// The catalog describes the empty shell, independent of its current liquid.
+    fn swing_stats(&self, item: Item) -> Option<WeaponStats> {
+        let base = self.weapon_stats(item)?;
+        if self.item_definition(item)?.container.is_none() {
+            return Some(base);
+        }
+        // A final combat report can still show the weapon after death,
+        // when the equipment shortcut no longer accepts input.
+        let id = if self.weapon() == Some(item) {
+            self.weapon_instance()
+        } else {
+            self.shortcut_id(item).ok()
+        };
+        let Some(id) = id.filter(|&id| self.contents(id).is_some()) else {
+            return Some(base);
+        };
+        let (weight, volume) = self.dimensions(self.instance(id)?);
+        Some(base.with_dimensions(weight, volume))
+    }
+
     /// Preview a weapon or bare hands with the currently worn armor.
     pub fn attack_cost_for(&self, weapon: Option<Item>) -> u32 {
-        let weapon = weapon.and_then(|i| self.weapon_stats(i));
+        let weapon = weapon.and_then(|i| self.swing_stats(i));
         match self.survivor {
             Some(s) => s.attack_cost(
                 weapon,
@@ -137,7 +158,7 @@ impl World<'_> {
     pub fn stamina_cost_for(&self, weapon: Option<Item>) -> u32 {
         self.survivor.map_or(0, |s| {
             s.stamina_cost(
-                weapon.and_then(|i| self.weapon_stats(i)),
+                weapon.and_then(|i| self.swing_stats(i)),
                 self.armor().and_then(|i| self.armor_stats(i)),
             )
         })

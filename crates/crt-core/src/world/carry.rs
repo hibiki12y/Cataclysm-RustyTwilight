@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use super::{Item, ItemInstance, Survivor, World, MOVES_PER_TURN};
+use super::{Item, ItemInstance, LiquidStack, Survivor, World, MOVES_PER_TURN};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct Load {
@@ -81,10 +81,15 @@ impl World<'_> {
     /// Actual milligrams and milliliters for one instance, including the
     /// remaining uses of a partially consumed or split bandage pack.
     pub fn dimensions(&self, instance: ItemInstance) -> (u64, u64) {
-        self.batch_dimensions(instance.kind, instance.count)
+        self.batch_dimensions(instance.kind, instance.count, self.contents(instance.id))
     }
 
-    fn batch_dimensions(&self, item: Item, count: u16) -> (u64, u64) {
+    fn batch_dimensions(
+        &self,
+        item: Item,
+        count: u16,
+        contents: Option<LiquidStack>,
+    ) -> (u64, u64) {
         let Some(def) = self.item_definition(item) else {
             // Terrain-only fixtures may omit the mission battery definition.
             return (0, 0);
@@ -96,16 +101,22 @@ impl World<'_> {
         } else {
             (def.default_charges.max(1), u64::from(count))
         };
-        (
-            def.weight_for(charges).saturating_mul(units),
-            def.volume_for(charges).saturating_mul(units),
-        )
+        let mut weight = def.weight_for(charges).saturating_mul(units);
+        let mut volume = def.volume_for(charges).saturating_mul(units);
+        if let Some(stack) = contents {
+            let liquid = self.item_definition(stack.kind).expect("placed liquid");
+            weight = weight.saturating_add(liquid.weight_for(stack.charges));
+            if def.container.is_some_and(|slot| !slot.rigid) {
+                volume = volume.saturating_add(liquid.volume_for(stack.charges));
+            }
+        }
+        (weight, volume)
     }
 
     /// Count each carried batch once. Pack volumes round independently, so
     /// summing the total number of applications first would lose precision.
     pub fn load(&self) -> Load {
-        self.load_with(self.weapon(), self.armor(), None)
+        self.load_with(self.weapon_instance(), self.armor_instance(), None)
     }
 
     /// An upper bound avoids replaying routes on maps where even collecting
@@ -115,31 +126,39 @@ impl World<'_> {
             return false;
         }
         let mut full = load;
-        for (item, count) in self.items.ground_totals() {
-            full.weight_mg = full
-                .weight_mg
-                .saturating_add(self.batch_dimensions(item, count).0);
+        for (_, batch) in self.items.batches().filter(|(_, b)| b.position.is_some()) {
+            full.weight_mg = full.weight_mg.saturating_add(
+                self.batch_dimensions(batch.kind, batch.count, batch.contents)
+                    .0,
+            );
         }
         full.speed() < load.speed()
     }
 
-    fn load_with(&self, weapon: Option<Item>, armor: Option<Item>, dropped: Option<Item>) -> Load {
+    fn load_with(&self, weapon: Option<u64>, armor: Option<u64>, dropped: Option<u64>) -> Load {
         let mut load = Load {
             capacity_mg: self.survivor.map_or(u64::MAX, Survivor::weight_capacity_mg),
             storage_ml: armor
-                .and_then(|kind| self.item_definition(kind))
+                .and_then(|id| self.instance(id))
+                .and_then(|it| self.item_definition(it.kind))
                 .map_or(0, |def| def.storage_ml),
             ..Load::default()
         };
-        let mut excluded = [weapon, armor, dropped];
-        for (kind, count) in self.items.carried_batches() {
-            let (weight, mut volume) = self.batch_dimensions(kind, count);
+        for (first, batch) in self.items.batches().filter(|(_, b)| b.position.is_none()) {
+            if dropped == Some(first) {
+                continue;
+            }
+            let (weight, mut volume) =
+                self.batch_dimensions(batch.kind, batch.count, batch.contents);
             load.weight_mg = load.weight_mg.saturating_add(weight);
-            // Dedicated slots exclude one physical unit each. The equipped
-            // copy need not be the first one collected.
-            if let Some(slot) = excluded.iter_mut().find(|slot| **slot == Some(kind)) {
-                *slot = None;
-                volume = self.batch_dimensions(kind, count - 1).1;
+            // A proposed swap can pick a unit in the middle of a batch.
+            // Filled containers and already equipped units have their own batch.
+            if [weapon, armor]
+                .into_iter()
+                .flatten()
+                .any(|id| id >= first && id - first < u64::from(batch.units()))
+            {
+                volume = self.batch_dimensions(batch.kind, batch.count - 1, None).1;
             }
             load.volume_ml = load.volume_ml.saturating_add(volume);
         }
@@ -150,9 +169,9 @@ impl World<'_> {
     /// jacket removes its storage without moving the jacket into the inventory.
     pub(super) fn fits_equipment(
         &self,
-        weapon: Option<Item>,
-        armor: Option<Item>,
-        dropped: Option<Item>,
+        weapon: Option<u64>,
+        armor: Option<u64>,
+        dropped: Option<u64>,
     ) -> bool {
         if self.survivor.is_none() {
             return true;
@@ -161,18 +180,18 @@ impl World<'_> {
         projected.volume_ml <= projected.storage_ml
     }
 
-    /// Check weight alone for a pickup that goes straight into a free slot.
+    /// Check the base kind without contents. Use `pickup_preview` for a physical item.
     pub fn can_lift(&self, kind: Item, count: u16, dangerous: bool) -> bool {
         self.survivor.is_none()
             || self
                 .load()
-                .can_lift(self.batch_dimensions(kind, count).0, dangerous)
+                .can_lift(self.batch_dimensions(kind, count, None).0, dangerous)
     }
 
-    /// Check both carried mass and inventory volume. Scenarios without a
+    /// Check base mass and volume without contents. Scenarios without a
     /// survivor keep their unlimited inventory.
     pub fn can_store(&self, kind: Item, count: u16, dangerous: bool) -> bool {
-        let (weight, volume) = self.batch_dimensions(kind, count);
+        let (weight, volume) = self.batch_dimensions(kind, count, None);
         self.survivor.is_none() || self.load().can_store(weight, volume, dangerous)
     }
 }

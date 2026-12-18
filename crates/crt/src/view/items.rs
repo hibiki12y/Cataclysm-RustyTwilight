@@ -6,8 +6,30 @@ use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, grams, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
 use crate::controls::{Mode, Session, Sort};
+use crate::mission::Mission;
 
 impl View {
+    /// Show the liquid separately from the container's external dimensions.
+    fn liquid_label(&self, game: &Mission, id: u64) -> Option<String> {
+        let world = &game.world;
+        let kind = world.instance(id)?.kind;
+        let capacity = world.item_definition(kind)?.container.as_ref()?.capacity_ml;
+        let Some(stack) = world.contents(id) else {
+            return Some(format!(
+                "{}   0/{capacity}ml",
+                self.language.text("비어 있음", "Empty")
+            ));
+        };
+        let volume = world.item_definition(stack.kind)?.volume_for(stack.charges);
+        let (_, name) = self.item(game, stack.kind);
+        Some(format!(
+            "#{} {} ×{}   {volume}/{capacity}ml",
+            stack.id,
+            fit_name(name, 14),
+            stack.charges
+        ))
+    }
+
     pub(super) fn items(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &session.mission.world;
@@ -19,7 +41,9 @@ impl View {
         let items = menu.rows(world, session.mode);
         let index = menu.index(&items);
         let selected = index.map(|i| items[i]);
-        let title = if nearby {
+        let title = if menu.pour_from.is_some() {
+            tr("받을 용기", "POUR INTO")
+        } else if nearby {
             tr("주변 물건", "NEARBY")
         } else {
             tr("소지품", "CARRIED")
@@ -68,15 +92,29 @@ impl View {
             )),
             rule.clone(),
         ];
-        let page = usize::from(rows.saturating_sub(13)).max(1);
+        // Reserve one line for contents without changing pages as the cursor moves.
+        let containers = menu.pour_from.is_some()
+            || items.iter().any(|it| {
+                world
+                    .item_definition(it.kind)
+                    .is_some_and(|def| def.container.is_some())
+            });
+        let page = usize::from(rows.saturating_sub(13 + u16::from(containers))).max(1);
         let start = index.unwrap_or(0) / page * page;
         for i in start..start + page {
             let Some(it) = items.get(i) else {
-                lines.push(if i == 0 {
-                    line(tr("표시할 물건이 없습니다.", "No matching items."))
-                } else {
-                    String::new()
-                });
+                lines.push(
+                    if i == 0 && menu.pour_from.is_some() && menu.filter.is_empty() {
+                        line(tr(
+                            "가까이에 받을 용기가 없습니다.",
+                            "No suitable container in reach.",
+                        ))
+                    } else if i == 0 {
+                        line(tr("표시할 물건이 없습니다.", "No matching items."))
+                    } else {
+                        String::new()
+                    },
+                );
                 continue;
             };
             let active = Some(i) == index;
@@ -111,7 +149,13 @@ impl View {
         lines.push(rule);
         let detail = if let Some(it) = selected {
             let count = menu.count.unwrap_or(it.count);
-            let (action, cost) = if nearby {
+            let (action, cost) = if let Some(from) = menu.pour_from {
+                let cost = match world.pour_preview(from, it.id) {
+                    Outcome::Poured(_) => Ok(MOVES_PER_TURN),
+                    reason => Err(reason),
+                };
+                (tr("따르기", "Pour"), cost)
+            } else if nearby {
                 let take = tr("줍기", "Take");
                 match world.pickup_preview(it.id) {
                     Outcome::Wielded(_) => (tr("집어 들기", "Wield"), Ok(MOVES_PER_TURN)),
@@ -128,6 +172,7 @@ impl View {
                 Err(Outcome::CannotDrop) => tr("내려놓기 불가", "Cannot drop").into(),
                 Err(Outcome::NoStorage) => tr("수납 불가", "No room").into(),
                 Err(Outcome::TooHeavy) => tr("무게 초과", "Too heavy").into(),
+                Err(Outcome::ContainerFull) => tr("용량 초과", "Container full").into(),
                 Err(_) => tr("수량 오류", "Invalid count").into(),
             };
             format!(
@@ -141,10 +186,38 @@ impl View {
             String::new()
         };
         lines.push(self.paint(WATER, line(&detail)));
+        if containers {
+            let mut contents = selected
+                .and_then(|it| self.liquid_label(&session.mission, it.id))
+                .unwrap_or_default();
+            if menu.pour_from.is_none() && !menu.editing && !menu.aiming {
+                if let Some(stack) = selected.and_then(|it| world.contents(it.id)) {
+                    let ml = world
+                        .item_definition(stack.kind)
+                        .expect("liquid definition")
+                        .volume_for(1);
+                    contents.push_str(&format!("   F {} {ml}ml", tr("따르기", "pour")));
+                } else if contents.is_empty()
+                    && items.iter().any(|it| world.contents(it.id).is_some())
+                {
+                    contents = tr(
+                        "액체가 든 용기를 선택하고 F로 따르기",
+                        "Select a filled container and press F to pour.",
+                    )
+                    .into();
+                }
+            }
+            lines.push(self.paint(MINT, line(&contents)));
+        }
         let action = if menu.editing {
             tr(
                 "BN ID·영문 이름 입력   Enter / . 검색",
                 "Type BN id or name   Enter / . to filter",
+            )
+        } else if menu.pour_from.is_some() {
+            tr(
+                "Enter / . 따르기   W/S 선택   숫자 번호 입력",
+                "Enter / . pour   W/S select   Type item ID",
             )
         } else if menu.aiming {
             tr(
@@ -178,7 +251,14 @@ impl View {
             }
         };
         lines.push(self.paint(AMBER, line(action)));
-        let hint = if !nearby {
+        let source;
+        let hint = if let Some(from) = menu.pour_from {
+            let contents = self
+                .liquid_label(&session.mission, from)
+                .unwrap_or_default();
+            source = format!("{} #{from}   {contents}", tr("출발 용기", "From"));
+            &source
+        } else if !nearby {
             tr(
                 "W/S 선택   숫자 번호 입력   * 수량   +/- 조절",
                 "W/S select   Type item ID   * count   +/- adjust",

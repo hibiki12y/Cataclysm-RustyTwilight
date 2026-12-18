@@ -8,6 +8,28 @@ use crate::controls::gear_key;
 use crate::mission::{Mission, Phase};
 
 impl View {
+    /// Keep an empty vessel (0 ml) distinct from one left on the ground.
+    fn water_supply(&self, game: &Mission, id: &str, width: usize) -> String {
+        let world = &game.world;
+        let Some(it) = world.instances().find(|it| world.item_id(it.kind) == id) else {
+            return String::new();
+        };
+        let amount = if it.position.is_some() {
+            "—".to_owned()
+        } else {
+            let ml = world.contents(it.id).map_or(0, |stack| {
+                world
+                    .item_definition(stack.kind)
+                    .expect("liquid definition")
+                    .volume_for(stack.charges)
+            });
+            format!("{ml}ml")
+        };
+        let (_, name) = self.item(game, it.kind);
+        let name = fit_name(name, width.saturating_sub(amount.width() + 1));
+        format!("{name} {amount}")
+    }
+
     /// Combine matching left/right limbs without hiding asymmetric coverage in custom data.
     fn covered_parts(&self, armor: ArmorStats) -> String {
         use BodyPart::*;
@@ -51,6 +73,7 @@ impl View {
         let load = world.load();
         let action_time = |moves| seconds(u64::from(load.elapsed(moves)));
         let extra = game.extra_item();
+        let water_kit = game.has_water_kit();
         let pos = world.player();
         let batteries = world.count(Item::Battery);
         let capacity = world
@@ -105,8 +128,8 @@ impl View {
             ),
         ]);
         // Keep the objective count and capacity. Its explanatory line makes room
-        // for a sixth equipment row on a 21-line terminal.
-        if extra.is_none() || rows > super::MIN_ROWS {
+        // for extra shelter supplies on a 21-line terminal.
+        if (extra.is_none() && !water_kit) || rows > super::MIN_ROWS {
             lines.push(
                 match game.phase {
                     Phase::Transmitted => tr(
@@ -175,7 +198,21 @@ impl View {
             let usable = !game.phase.finished() && count > 0 && gain > 0;
             lines.push(self.paint(if usable { PALE } else { DIM }, treatment));
         }
-        let rule_height = if extra.is_some() { 25 } else { 23 };
+        if water_kit {
+            let room = width.saturating_sub(1) / 2;
+            lines.push(self.paint(
+                WATER,
+                row(
+                    &self.water_supply(game, "bottle_plastic", room),
+                    &self.water_supply(game, "bag_iv", room),
+                ),
+            ));
+        }
+        let rule_height = if extra.is_some() {
+            25
+        } else {
+            23 + u16::from(water_kit)
+        };
         let show_rules = !game.survival || rows >= rule_height;
         if game.survival {
             // At minimum height the item menus provide the full load readout.

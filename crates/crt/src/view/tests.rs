@@ -80,6 +80,7 @@ fn arena_with_data(
             solution: vec![],
             cache: None,
             shelter_item: None,
+            water_kit: false,
         }),
         survival: true,
         battery,

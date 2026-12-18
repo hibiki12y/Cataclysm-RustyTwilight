@@ -17,7 +17,23 @@ pub struct WeaponStats {
     pub always_two_handed: bool,
 }
 
+/// BN's item::attack_cost truncates the weight and volume terms separately.
+fn attack_moves(weight_mg: u64, volume_ml: u64) -> Option<u16> {
+    let cost = 65 + u128::from(weight_mg) / 60_000 + u128::from(volume_ml) * 2 / 125;
+    u16::try_from(cost).ok()
+}
+
 impl WeaponStats {
+    /// An already wielded container can grow beyond the catalog's swing
+    /// limits when filled. Saturate both fields instead of wrapping them.
+    pub(crate) fn with_dimensions(self, weight_mg: u64, volume_ml: u64) -> Self {
+        Self {
+            attack_cost: u32::from(attack_moves(weight_mg, volume_ml).unwrap_or(u16::MAX)),
+            weight_mg: u32::try_from(weight_mg).unwrap_or(u32::MAX),
+            ..self
+        }
+    }
+
     pub(super) fn read(item: &ItemDefinition, dimensionless: bool) -> Result<Self> {
         let bashing = u16::try_from(item.bashing).context("bashing exceeds 65535")?;
         ensure!(bashing > 0, "expected positive bashing");
@@ -27,10 +43,8 @@ impl WeaponStats {
         } else {
             ensure!(item.weight_mg > 0, "invalid or missing weight");
             ensure!(item.volume_ml > 0, "invalid or missing volume");
-            // item::attack_cost truncates the weight and volume terms separately.
-            let cost =
-                65 + i128::from(item.weight_mg) / 60_000 + i128::from(item.volume_ml) * 2 / 125;
-            let moves = u16::try_from(cost).context("weapon attack cost exceeds 65535 moves")?;
+            let moves = attack_moves(item.weight_mg as u64, item.volume_ml as u64)
+                .context("weapon attack cost exceeds 65535 moves")?;
             (
                 u32::from(moves),
                 u32::try_from(item.weight_mg).context("weight exceeds u32 milligrams")?,

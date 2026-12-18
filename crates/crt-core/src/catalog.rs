@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 pub use body::{ArmorStats, BodyPart};
-pub use items::ItemDefinition;
+pub use items::{ContainerStats, ItemDefinition};
 pub use stamina::StaminaRules;
 pub use weapon::WeaponStats;
 

@@ -2,7 +2,7 @@
 //! quantity enter the action history, independent of filtering and scrolling.
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, ItemInstance, World};
+use crt_core::{Action, ItemInstance, Outcome, World};
 use serde::{Deserialize, Serialize};
 
 use super::{direction_for_key, step_key, Mode, Session};
@@ -28,6 +28,9 @@ pub struct ItemMenu {
     typing_id: bool,
     pub count: Option<u16>,
     pub aiming: bool,
+    /// The list mode still identifies the source. The cursor now selects a destination.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pour_from: Option<u64>,
 }
 
 impl ItemMenu {
@@ -42,25 +45,62 @@ impl ItemMenu {
                 .all(|ch| ch == ' ' || ch.is_ascii_graphic())
             && (mode == Mode::Carried || (!self.aiming && self.count.is_none()))
             && !(self.editing && self.aiming)
+            && (self.pour_from.is_none()
+                || (self.pour_from != Some(0) && !self.aiming && self.count.is_none()))
+    }
+
+    fn on_list(world: &World, mode: Mode, it: ItemInstance) -> bool {
+        match it.position {
+            None => mode == Mode::Carried,
+            Some(pos) => mode == Mode::Nearby && world.can_access_items(pos),
+        }
+    }
+
+    /// The source must still be on the original list after replaying a checkpoint.
+    pub fn valid_source(&self, world: &World, mode: Mode) -> bool {
+        let Some(from) = self.pour_from else {
+            return true;
+        };
+        world.survivor().is_some()
+            && world.contents(from).is_some()
+            && world
+                .instance(from)
+                .is_some_and(|it| Self::on_list(world, mode, it))
     }
 
     pub fn rows(&self, world: &World, mode: Mode) -> Vec<ItemInstance> {
+        let matches_filter = |kind| {
+            world
+                .item_id(kind)
+                .to_ascii_lowercase()
+                .contains(&self.filter)
+                || world
+                    .item_definition(kind)
+                    .is_some_and(|def| def.name.to_ascii_lowercase().contains(&self.filter))
+        };
         let mut items: Vec<_> = world
             .instances()
             .filter(|it| {
-                let available = match it.position {
-                    None => mode == Mode::Carried,
-                    Some(pos) => mode == Mode::Nearby && world.can_access_items(pos),
+                let available = if let Some(from) = self.pour_from {
+                    // Ground and carried targets share one list. Keep compatible
+                    // containers that cannot fit another charge so we can say why.
+                    it.id != from
+                        && matches!(
+                            world.pour_preview(from, it.id),
+                            Outcome::Poured(_)
+                                | Outcome::TooHeavy
+                                | Outcome::NoStorage
+                                | Outcome::ContainerFull
+                        )
+                } else {
+                    Self::on_list(world, mode, *it)
                 };
                 available
                     && (self.filter.is_empty()
+                        || matches_filter(it.kind)
                         || world
-                            .item_id(it.kind)
-                            .to_ascii_lowercase()
-                            .contains(&self.filter)
-                        || world.item_definition(it.kind).is_some_and(|def| {
-                            def.name.to_ascii_lowercase().contains(&self.filter)
-                        }))
+                            .contents(it.id)
+                            .is_some_and(|stack| matches_filter(stack.kind)))
             })
             .collect();
         match self.sort {
@@ -131,8 +171,8 @@ impl Session<'_> {
             );
             return Ok(());
         }
-        match key {
-            'w' | 'k' | 's' | 'j' => {
+        match (key, self.menu.pour_from) {
+            ('w' | 'k' | 's' | 'j', _) => {
                 if !rows.is_empty() {
                     let i = match index {
                         None => 0,
@@ -144,7 +184,7 @@ impl Session<'_> {
                     self.menu.count = None;
                 }
             }
-            't' => {
+            ('t', _) => {
                 self.menu.sort = match self.menu.sort {
                     Sort::Id => Sort::Name,
                     Sort::Name => Sort::Weight,
@@ -152,14 +192,15 @@ impl Session<'_> {
                     Sort::Volume => Sort::Id,
                 };
             }
-            '/' => {
+            ('/', pour_from) => {
                 self.menu = ItemMenu {
                     sort: self.menu.sort,
+                    pour_from,
                     editing: true,
                     ..Default::default()
                 };
             }
-            '0'..='9' => {
+            ('0'..='9', _) => {
                 let digit = u64::from(key as u8 - b'0');
                 if let Some(n) = self.menu.count {
                     let n =
@@ -179,12 +220,31 @@ impl Session<'_> {
                     self.menu.typing_id = true;
                 }
             }
-            '\u{8}' => {
+            ('\u{8}', _) => {
                 if self.menu.count.take().is_none() {
                     self.menu.id = self.menu.id.map(|id| id / 10).filter(|&id| id > 0);
                 }
             }
-            '*' | '+' | '-' if carried => {
+            ('.', Some(from)) => {
+                self.act(
+                    key,
+                    Action::Pour {
+                        from,
+                        to: selected()?.id,
+                    },
+                );
+            }
+            (_, Some(_)) => bail!("select a destination container"),
+            ('f', None) if self.mission.survival => {
+                let from = selected()?.id;
+                ensure!(world.contents(from).is_some(), "select a filled container");
+                self.menu = ItemMenu {
+                    pour_from: Some(from),
+                    sort: self.menu.sort,
+                    ..Default::default()
+                };
+            }
+            ('*' | '+' | '-', None) if carried => {
                 let it = selected()?;
                 // Bind the quantity to the highlighted item before a sort can
                 // change which item occupies the implicit first row.
@@ -196,16 +256,16 @@ impl Session<'_> {
                     _ => n.saturating_sub(1).clamp(1, it.count),
                 });
             }
-            'e' if carried && self.mission.survival => {
+            ('e', None) if carried && self.mission.survival => {
                 let id = selected()?.id;
                 ensure!(
-                    world.gear_change(id) != crt_core::Outcome::Blocked,
+                    world.gear_change(id) != Outcome::Blocked,
                     "item cannot be equipped"
                 );
                 self.act(key, Action::ToggleInstance(id));
             }
-            '.' if !carried => self.act(key, Action::Pickup(selected()?.id)),
-            '.' | 'd' if carried => {
+            ('.', None) if !carried => self.act(key, Action::Pickup(selected()?.id)),
+            ('.' | 'd', None) if carried => {
                 let it = selected()?;
                 let count = self.menu.count.unwrap_or(it.count);
                 ensure!((1..=it.count).contains(&count), "invalid drop quantity");

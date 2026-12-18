@@ -131,10 +131,12 @@ impl View {
                 } else {
                     '?'
                 };
-                let name = if def.id == "bat_metal_bolted" {
-                    self.language.text("볼트 방망이", &def.name)
-                } else {
-                    &def.name
+                let name = match def.id.as_str() {
+                    "bat_metal_bolted" => self.language.text("볼트 방망이", &def.name),
+                    "bottle_plastic" => self.language.text("플라스틱 병", &def.name),
+                    "bag_iv" => self.language.text("수액 주머니", &def.name),
+                    "water_clean" => self.language.text("깨끗한 물", &def.name),
+                    _ => &def.name,
                 };
                 (symbol, name)
             }
@@ -514,6 +516,13 @@ impl View {
             .into();
         };
         let text = match outcome {
+            Outcome::Poured(_) => tr("액체를 옮겨 담았습니다.", "Poured the liquid."),
+            Outcome::NotContainer => tr("액체를 담을 수 없습니다.", "Cannot hold liquid."),
+            Outcome::EmptyContainer => tr("용기가 비어 있습니다.", "The container is empty."),
+            Outcome::ContainerFull => tr("용기에 공간이 부족합니다.", "The container is full."),
+            Outcome::IncompatibleLiquid => {
+                tr("다른 액체와 섞을 수 없습니다.", "Cannot mix these liquids.")
+            }
             Outcome::TooHeavy => tr("운반 무게 한도를 초과합니다.", "Over the weight limit."),
             Outcome::NeedsContainer => tr(
                 "용기 없이는 주울 수 없습니다.",

@@ -11,6 +11,36 @@ use serde_json::Value;
 use super::{positive, string_set, weapon, ArmorStats, BandageStats, Catalog, WeaponStats};
 use crate::Item;
 
+/// Internal capacity and the properties used when carrying liquid.
+/// Flexible containers grow with their contents, rigid ones keep their outer volume.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct ContainerStats {
+    pub capacity_ml: u64,
+    pub rigid: bool,
+    pub watertight: bool,
+    pub seals: bool,
+}
+
+impl ContainerStats {
+    fn apply(&mut self, slot: &Value) -> Result<()> {
+        for key in ["relative", "proportional"] {
+            if let Some(value) = slot.get(key) {
+                ensure!(value.is_object(), "invalid {key} object");
+            }
+        }
+        if let Some(ml) = assigned(slot, "contains", self.capacity_ml as i64, weapon::volume_ml)? {
+            self.capacity_ml = u64::try_from(ml).context("negative contains")?;
+        }
+        if let Some(value) = slot.get("watertight") {
+            self.watertight = value.as_bool().context("invalid watertight")?;
+        }
+        if let Some(value) = slot.get("seals") {
+            self.seals = value.as_bool().context("invalid seals")?;
+        }
+        Ok(())
+    }
+}
+
 /// Shared data for one concrete item type. Charged items specify mass per
 /// charge but volume per stack, independently of the initial charge count.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -28,6 +58,11 @@ pub struct ItemDefinition {
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
     pub storage_ml: u64,
+    /// The item's own container slot, distinct from its default packaging.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub container: Option<ContainerStats>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub liquid: bool,
     pub bashing: i32,
     pub cutting: i32,
     pub to_hit: i32,
@@ -116,6 +151,8 @@ struct Loaded {
     definition: ItemDefinition,
     has_weight: bool,
     has_volume: bool,
+    // A parent can set rigid before a child introduces the container slot.
+    rigid: Option<bool>,
     // Armor, medicine and battery fields retained for the existing mission rules.
     slot: Value,
     location: String,
@@ -261,9 +298,17 @@ impl Sources {
             // BN finalizes volume after inheritance, so a zero-volume parent
             // still contributes zero to a child's relative volume.
             loaded.definition.volume_ml = loaded.definition.volume_ml.max(1);
+            let def = &mut loaded.definition;
+            if let Some(container) = &mut def.container {
+                container.rigid = loaded.rigid.unwrap_or(true);
+                ensure!(
+                    container.capacity_ml > 0,
+                    "{}: {id} expected positive contains for container",
+                    loaded.location
+                );
+            }
             // Item_factory::finalize_pre sets the implicit denominator only
             // after inheritance. A child can change its default charge count.
-            let def = &mut loaded.definition;
             if def.count_by_charges {
                 def.default_charges = def.default_charges.max(1);
                 def.stack_size = if def.stack_size == 0 {
@@ -358,6 +403,33 @@ impl Loaded {
         }
         if let Some(ml) = assigned(record, "storage", def.storage_ml as i64, weapon::volume_ml)? {
             def.storage_ml = u64::try_from(ml).context("negative storage")?;
+        }
+        if let Some(phase) = record.get("phase") {
+            def.liquid = match phase.as_str() {
+                Some("liquid") => true,
+                Some("solid" | "gas" | "plasma" | "null") => false,
+                _ => bail!("invalid phase"),
+            };
+        }
+        if let Some(value) = record.get("rigid") {
+            self.rigid = Some(value.as_bool().context("invalid rigid")?);
+        }
+        // Item_factory loads CONTAINER's own slot first, then container_data
+        // for any item type. Both edit the same inherited slot.
+        if kind == "CONTAINER" || record.get("container_data").is_some() {
+            let slot = def.container.get_or_insert(ContainerStats {
+                capacity_ml: 0,
+                rigid: true,
+                watertight: false,
+                seals: false,
+            });
+            if kind == "CONTAINER" {
+                slot.apply(record)?;
+            }
+            if let Some(data) = record.get("container_data") {
+                ensure!(data.is_object(), "invalid container_data object");
+                slot.apply(data).context("container_data")?;
+            }
         }
         if let Some(stackable) = record.get("stackable") {
             def.count_by_charges = stackable.as_bool().context("invalid stackable")?;

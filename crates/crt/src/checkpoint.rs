@@ -14,6 +14,7 @@ use crate::mission::{Mission, PickupMode};
 
 const FORMAT: &str = "crt-save-v1";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const BEFORE_LIQUIDS: &str = "0.13.0";
 const MAX_BYTES: u64 = 64 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -25,6 +26,8 @@ struct Checkpoint {
     survival: bool,
     survivor: Option<Survivor>,
     shelter_item: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    water_kit: bool,
     #[serde(default)]
     pickup: PickupMode,
     actions: String,
@@ -51,7 +54,7 @@ fn checksum(bytes: &[u8]) -> u64 {
 }
 
 /// Include every potential door replacement, the generated tiles and the initial ground supplies.
-fn rules(data: &Catalog, initial: &Mission) -> Result<u64> {
+fn rules(data: &Catalog, initial: &Mission, version: &str) -> Result<u64> {
     let map = initial.world.map();
     let mut bytes = serde_json::to_vec(&(
         data.terrains().collect::<Vec<_>>(),
@@ -83,6 +86,18 @@ fn rules(data: &Catalog, initial: &Mission) -> Result<u64> {
     for it in initial.world.instances() {
         let pos = it.position.map(|p| (p.x, p.y));
         let id = data.item_id(it.kind);
+        // v0.13.0 could place empty vessels and loose liquids as ordinary loot.
+        // Verify their original fields in exactly the old serialization order.
+        let mut legacy;
+        let mut definition = data.item_definition(id);
+        if version == BEFORE_LIQUIDS {
+            legacy = definition.cloned();
+            if let Some(def) = &mut legacy {
+                def.container = None;
+                def.liquid = false;
+            }
+            definition = legacy.as_ref();
+        }
         serde_json::to_writer(
             &mut bytes,
             &(
@@ -90,10 +105,23 @@ fn rules(data: &Catalog, initial: &Mission) -> Result<u64> {
                 pos,
                 id,
                 it.count,
-                data.item_definition(id),
+                definition,
                 data.weapon_stats(it.kind),
             ),
         )?;
+        if let Some(stack) = initial.world.contents(it.id) {
+            let liquid = data.item_id(stack.kind);
+            serde_json::to_writer(
+                &mut bytes,
+                &(
+                    it.id,
+                    stack.id,
+                    liquid,
+                    stack.charges,
+                    data.item_definition(liquid),
+                ),
+            )?;
+        }
     }
     Ok(checksum(&bytes))
 }
@@ -118,7 +146,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     } = serde_json::from_slice(bytes).context("invalid CRT save file")?;
     ensure!(game.format == FORMAT, "unsupported save format");
     ensure!(
-        game.version == VERSION,
+        game.version == VERSION || game.version == BEFORE_LIQUIDS,
         "save requires CRT {}",
         game.version
     );
@@ -139,6 +167,11 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     ensure!(
         game.survival || game.shelter_item.is_none(),
         "invalid saved shelter item"
+    );
+    ensure!(
+        !game.water_kit
+            || (game.survival && game.shelter_item.is_none() && game.version == VERSION),
+        "invalid saved water kit"
     );
     ensure!(
         game.survival || game.mode != Mode::Reach,
@@ -173,9 +206,10 @@ pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
         saved.survivor,
         saved.shelter_item.as_deref(),
         saved.pickup,
+        saved.water_kit,
     )?;
     ensure!(
-        rules(data, &mission)? == saved.rules,
+        rules(data, &mission, &saved.version)? == saved.rules,
         "save data mismatch. Use the original BN data directory"
     );
     let mut session = Session::new(mission);
@@ -187,6 +221,10 @@ pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
     ensure!(
         saved.mode != Mode::Reach || !session.mission.phase.finished(),
         "cannot aim after the mission has ended"
+    );
+    ensure!(
+        saved.menu.valid_source(&session.mission.world, saved.mode),
+        "invalid saved pour source"
     );
     session.mode = saved.mode;
     session.menu = saved.menu;
@@ -208,11 +246,12 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .and_then(|v| v.shelter_item)
             .map(|item| data.item_id(item).to_owned()),
         pickup: PickupMode::of(&session.initial.world),
+        water_kit: session.initial.has_water_kit(),
         actions: session.commands().to_owned(),
         menu: session.menu.clone(),
         mode: session.mode,
         guide: session.guide,
-        rules: rules(data, &session.initial)?,
+        rules: rules(data, &session.initial, VERSION)?,
     };
     let contents = FileContents {
         checksum: checksum(&serde_json::to_vec(&game)?),

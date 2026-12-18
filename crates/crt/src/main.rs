@@ -26,7 +26,7 @@ const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select d
 
 const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival]
     [--strength N] [--dexterity N] [--melee N] [--stamina N]
-    [--shelter-item ID] [--manual-pickup [--dangerous-pickups]]
+    [--shelter-item ID | --water-kit] [--manual-pickup [--dangerous-pickups]]
     [--load PATH] [--save PATH]
     [--check-data | --list-items | --item-info ID | --list-maps |
      --mapgen ID [--spawns map|json] |
@@ -42,6 +42,8 @@ const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--su
   --stamina N      Starting stamina, 0 to the data maximum (default full, normally 10000)
   --shelter-item ID  Place two copies one square north of the survival start
                      (default bat_metal_bolted if present in the BN data)
+  --water-kit      Start survival with a bottle of clean water and an empty IV bag
+                   in place of the two bats north of the shelter start.
   --manual-pickup  Select nearby items with , instead of collecting them on a step.
                    In survival, check weight and storage. First gear can go straight on.
   --dangerous-pickups  With --survival --manual-pickup, allow up to 4x safe weight.
@@ -71,6 +73,9 @@ Press i for inventory. Use , for nearby items or ; for carried items.
 Move with W/S or type an item number. Enter or . picks up or drops here.
 For carried items use e to equip, * then a count to split, d then a direction
 to drop nearby. T sorts, / searches by BN id or name (. ends search).
+In either list press F on a filled container, then choose a target and press Enter
+to pour one charge. With --survival --water-kit try ,12f13. twice at the start,
+or ;12f13. if carrying the bottle. F outside the lists still uses a bandage.
 Esc or the menu key cancels. Try --survival --replay \",12. ;12e ;12d6\".
 In survival, step into Z (zombie), z (decayed) or B (tough) to strike.
 Press ! in movement mode to toggle running for free. Running needs over 10%
@@ -170,6 +175,7 @@ fn main() -> Result<()> {
     let mut dangerous = false;
     let mut stats = SurvivorOptions::default();
     let mut shelter_item = None;
+    let mut water_kit = false;
     let mut data_dir = None;
     let mut load_path = None;
     let mut save_path = None;
@@ -225,6 +231,11 @@ fn main() -> Result<()> {
             Some("--survival") => {
                 ensure!(!survival, "--survival can only be used once");
                 survival = true;
+                continue;
+            }
+            Some("--water-kit") => {
+                ensure!(!water_kit, "--water-kit can only be used once");
+                water_kit = true;
                 continue;
             }
             Some(flag @ ("--item-info" | "--shelter-item")) => {
@@ -310,8 +321,13 @@ fn main() -> Result<()> {
     );
     let custom_stats = stats != SurvivorOptions::default();
     ensure!(
-        load_path.is_none() || (seed.is_none() && !survival && !custom_stats && shelter_item.is_none() && !manual && !dangerous),
-        "--load restores its own seed, mode and survivor. Omit --seed, --survival, --shelter-item, pickup and survivor options"
+        load_path.is_none() || (seed.is_none() && !survival && !custom_stats && shelter_item.is_none() && !water_kit && !manual && !dangerous),
+        "--load restores its own seed, mode and survivor. Omit --seed, --survival, --shelter-item, --water-kit, pickup and survivor options"
+    );
+    ensure!(!water_kit || survival, "--water-kit requires --survival");
+    ensure!(
+        !water_kit || shelter_item.is_none(),
+        "choose either --water-kit or --shelter-item"
     );
     ensure!(
         !dangerous || (manual && survival),
@@ -392,7 +408,14 @@ fn main() -> Result<()> {
         }
         Command::CheckData => {
             let (data, checked) = Catalog::check(&data_dir).context(DATA_HINT)?;
-            let mission = load_mission(&data, seed, survivor(&data), shelter_item, pickup)?;
+            let mission = load_mission(
+                &data,
+                seed,
+                survivor(&data),
+                shelter_item,
+                pickup,
+                water_kit,
+            )?;
             let map = mission.world.map();
             let label = if seed.is_some() { "valley" } else { "relay" };
             let mut suffix = seed.map(|n| format!(" seed={n}")).unwrap_or_default();
@@ -444,7 +467,14 @@ fn main() -> Result<()> {
         Command::Route => {
             let data = load()?;
             let profile = survivor(&data);
-            let session = Session::new(load_mission(&data, seed, profile, shelter_item, pickup)?);
+            let session = Session::new(load_mission(
+                &data,
+                seed,
+                profile,
+                shelter_item,
+                pickup,
+                water_kit,
+            )?);
             if let Some(seed) = seed {
                 match profile {
                     Some(p) if custom_stats => eprintln!(
@@ -457,6 +487,9 @@ fn main() -> Result<()> {
             }
             if let Some(id) = shelter_item {
                 eprintln!("shelter_item={id}");
+            }
+            if water_kit {
+                eprintln!("water_kit=true");
             }
             if manual {
                 eprintln!("manual_pickup=true dangerous_pickups={dangerous}");
@@ -474,6 +507,7 @@ fn main() -> Result<()> {
                     survivor(&data),
                     shelter_item,
                     pickup,
+                    water_kit,
                 )?),
             };
             let interactive = matches!(command, Command::Play)
@@ -544,6 +578,9 @@ fn report(game: &Mission) -> serde_json::Value {
         result["dangerous_pickups"] = game.world.dangerous_pickups().into();
         result["battery"] = json!([game.battery.x, game.battery.y]);
     }
+    if game.has_water_kit() {
+        result["water_kit"] = true.into();
+    }
     if let Some(survivor) = game.world.survivor() {
         let load = game.world.load();
         result["load"] = json!({
@@ -599,13 +636,38 @@ fn report(game: &Mission) -> serde_json::Value {
             .world
             .instances()
             .map(|it| {
-                json!({
+                let mut instance = json!({
                     "instance": it.id,
                     "id": game.world.item_id(it.kind),
                     "position": it.position.map(|p| [p.x, p.y]),
                     "count": it.count,
                     "equipped": it.equipped,
-                })
+                });
+                if let Some(slot) = game
+                    .world
+                    .item_definition(it.kind)
+                    .and_then(|d| d.container)
+                {
+                    let (weight, volume) = game.world.dimensions(it);
+                    instance["weight_mg"] = weight.into();
+                    instance["volume_ml"] = volume.into();
+                    instance["capacity_ml"] = slot.capacity_ml.into();
+                    instance["contents"] = game
+                        .world
+                        .contents(it.id)
+                        .map(|s| {
+                            let liquid = game.world.item_definition(s.kind).expect("placed liquid");
+                            json!({
+                                "instance": s.id,
+                                "id": game.world.item_id(s.kind),
+                                "charges": s.charges,
+                                "volume_ml": liquid.volume_for(s.charges),
+                                "weight_mg": liquid.weight_for(s.charges),
+                            })
+                        })
+                        .into();
+                }
+                instance
             })
             .collect();
     }
@@ -621,8 +683,16 @@ fn load_mission<'a>(
     survivor: Option<Survivor>,
     shelter_item: Option<&str>,
     pickup: PickupMode,
+    water_kit: bool,
 ) -> Result<Mission<'a>> {
     match seed {
+        Some(n) if water_kit => Mission::water_kit(
+            data,
+            n,
+            survivor.context("water kit requires survival")?,
+            pickup,
+        )
+        .with_context(|| format!("generating water kit on valley seed {n}")),
         Some(n) => Mission::valley(data, n, survivor, shelter_item, pickup)
             .with_context(|| format!("generating valley seed {n}")),
         None => {

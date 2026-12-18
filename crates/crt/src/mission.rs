@@ -68,6 +68,7 @@ pub struct Valley {
     pub cache: Option<Point>,
     /// Two copies from the BN catalog on the floor north of the starting square.
     pub shelter_item: Option<Item>,
+    pub water_kit: bool,
 }
 
 #[derive(Clone)]
@@ -122,13 +123,38 @@ impl<'a> Mission<'a> {
         })
     }
 
-    /// Test both legs on one copy. Door, monster and RNG state carry over to the second leg.
     pub fn valley(
         catalog: &'a Catalog,
         seed: u64,
         survivor: Option<Survivor>,
         requested_item: Option<&str>,
         pickup: PickupMode,
+    ) -> Result<Self> {
+        Self::build_valley(catalog, seed, survivor, requested_item, pickup, false)
+    }
+
+    /// Replace the optional northern pair. Standard starts and their ids stay unchanged.
+    pub fn water_kit(
+        catalog: &'a Catalog,
+        seed: u64,
+        survivor: Survivor,
+        pickup: PickupMode,
+    ) -> Result<Self> {
+        Self::build_valley(catalog, seed, Some(survivor), None, pickup, true)
+    }
+
+    pub fn has_water_kit(&self) -> bool {
+        self.valley.as_ref().is_some_and(|valley| valley.water_kit)
+    }
+
+    /// Test both legs on one copy. Door, monster and RNG state carry over to the second leg.
+    fn build_valley(
+        catalog: &'a Catalog,
+        seed: u64,
+        survivor: Option<Survivor>,
+        requested_item: Option<&str>,
+        pickup: PickupMode,
+        water_kit: bool,
     ) -> Result<Self> {
         let region = Overmap::new(seed);
         let start = region.landmark(Site::Shelter).context("no shelter")?;
@@ -144,7 +170,7 @@ impl<'a> Mission<'a> {
         let (cache, shelter_item) = if let Some(player) = survivor {
             world.set_survivor(player)?;
             let cache = populate(&region, &mut world, catalog)?;
-            let extra = stock_shelter(&mut world, catalog, requested_item)?;
+            let extra = stock_shelter(&mut world, catalog, requested_item, water_kit)?;
             (Some(cache), extra)
         } else {
             (None, None)
@@ -223,6 +249,7 @@ impl<'a> Mission<'a> {
                 solution,
                 cache,
                 shelter_item,
+                water_kit,
             }),
             survival,
             phase: Phase::FindBattery,
@@ -306,7 +333,27 @@ fn stock_shelter(
     world: &mut World,
     catalog: &Catalog,
     requested: Option<&str>,
+    water_kit: bool,
 ) -> Result<Option<Item>> {
+    let square = world
+        .player()
+        .neighbor(Direction::North)
+        .context("missing shelter floor")?;
+    if water_kit {
+        let water = catalog
+            .item_kind("water_clean")
+            .context("missing water_clean")?;
+        let bottle = world.place_single_by_id(square, "bottle_plastic")?;
+        let bag = world.place_single_by_id(square, "bag_iv")?;
+        ensure!(
+            world.remaining_charges(bag, water) >= 2,
+            "bag_iv must hold two charges of water_clean"
+        );
+        world
+            .place_liquid(bottle, water, 2)
+            .context("filling bottle_plastic with water_clean")?;
+        return Ok(None);
+    }
     let item = if let Some(id) = requested {
         catalog
             .item_kind(id)
@@ -320,10 +367,6 @@ fn stock_shelter(
         item != Item::Battery,
         "the mission battery must stay at the depot"
     );
-    let square = world
-        .player()
-        .neighbor(Direction::North)
-        .context("missing shelter floor")?;
     let units = if item == Item::Bandage {
         catalog.bandage().context("missing bandages")?.charges
     } else {

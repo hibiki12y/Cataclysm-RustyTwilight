@@ -216,13 +216,7 @@ fn shelter_weapon_instances_survive_reload_and_restart() {
     assert_eq!(crt.replay(&["--load", SAVE, "--replay", "r"]), initial);
 }
 
-/// Give the shelter a new item without changing Rust. Adding an unrelated
-/// earlier id may change the compact index. Inherited weapon or pocket changes
-/// and changes to the bandage stack size must invalidate the original save.
-#[test]
-fn checkpoints_bind_the_resolved_definition_not_the_catalog_index() {
-    let crt = Sandbox::with_local_tiles();
-    let path = crt.data.join("supplies.json");
+fn survival_records() -> Value {
     let mut records = json!([
         {"type":"palette","id":"cabin_palette_common"},
         {"type":"GENERIC","id":"bat","bashing":26},
@@ -242,6 +236,17 @@ fn checkpoints_bind_the_resolved_definition_not_the_catalog_index() {
             "melee_dice":1,"melee_dice_sides":1
         }));
     }
+    records
+}
+
+/// Give the shelter a new item without changing Rust. Adding an unrelated
+/// earlier id may change the compact index. Inherited weapon or pocket changes
+/// and changes to the bandage stack size must invalidate the original save.
+#[test]
+fn checkpoints_bind_the_resolved_definition_not_the_catalog_index() {
+    let crt = Sandbox::with_local_tiles();
+    let path = crt.data.join("supplies.json");
+    let mut records = survival_records();
     fs::write(&path, records.to_string()).unwrap();
     let state = crt.replay(&[
         "--survival",
@@ -285,6 +290,142 @@ fn checkpoints_bind_the_resolved_definition_not_the_catalog_index() {
         );
         assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
     }
+}
+
+/// Suspend while typing the second target, then transfer the remaining water
+/// and drop and recover the filled bag. The water must never become loose loot.
+#[test]
+fn water_kit_round_trips_across_processes() {
+    let crt = Sandbox::new("");
+    let start = ",5.,12.,13.;12f13.;12.,12f1";
+    let half = crt.replay(&[
+        "--survival",
+        "--manual-pickup",
+        "--water-kit",
+        "--replay",
+        start,
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(half["water_kit"], true);
+    assert_eq!(half["elapsed_moves"], 525);
+    assert_eq!(instance(&half, 12)["contents"]["instance"], 14);
+    assert_eq!(instance(&half, 12)["volume_ml"], 500);
+    assert_eq!(instance(&half, 13)["contents"]["instance"], 15);
+    assert_eq!(instance(&half, 13)["volume_ml"], 300);
+    let end = "3.;13.,13.";
+    let recovered = crt.replay(&["--load", SAVE, "--replay", end]);
+    assert_eq!(
+        recovered,
+        crt.replay(&[
+            "--survival",
+            "--manual-pickup",
+            "--water-kit",
+            "--replay",
+            &format!("{start}{end}"),
+        ])
+    );
+    assert_eq!(recovered["elapsed_moves"], 852);
+    assert_eq!(
+        recovered["inventory"],
+        json!({"jacket_leather":1,"bag_iv":1})
+    );
+    assert_eq!(recovered["load"]["weight_mg"], 1_960_000);
+    assert_eq!(recovered["load"]["volume_ml"], 550);
+    assert!(instance(&recovered, 12)["contents"].is_null());
+    let bag = instance(&recovered, 13);
+    assert_eq!(bag["weight_mg"], 510_000);
+    assert_eq!(bag["capacity_ml"], 500);
+    assert_eq!(
+        bag["contents"],
+        json!({
+            "instance":15,"id":"water_clean","charges":2,"volume_ml":500,"weight_mg":500_000
+        })
+    );
+}
+
+/// Container and content definitions both participate in the rules hash.
+/// Moving the catalog indexes alone must still allow replay of the same pour.
+#[test]
+fn water_kit_checks_both_vessel_and_liquid_rules() {
+    let crt = Sandbox::with_local_tiles();
+    let path = crt.data.join("supplies.json");
+    let mut records = survival_records();
+    let kit = json!([
+        {"type":"CONTAINER","id":"bottle_plastic","contains":"500 ml","volume":"500 ml","seals":true,"watertight":true},
+        {"type":"CONTAINER","id":"bag_iv","copy-from":"bottle_plastic","volume":"50 ml","rigid":false},
+        {"type":"COMESTIBLE","id":"water","phase":"liquid","volume":"250 ml","weight":"250 g"},
+        {"type":"COMESTIBLE","id":"water_clean","copy-from":"water"}
+    ]);
+    records
+        .as_array_mut()
+        .unwrap()
+        .extend(kit.as_array().unwrap().iter().cloned());
+    fs::write(&path, records.to_string()).unwrap();
+    let state = crt.replay(&[
+        "--survival",
+        "--water-kit",
+        "--replay",
+        ",12f13.",
+        "--save",
+        SAVE,
+    ]);
+    let original = fs::read(crt.dir.join(SAVE)).unwrap();
+    records
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"GENERIC","id":"a_decoy"}));
+    fs::write(&path, records.to_string()).unwrap();
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), state);
+    for (id, field, value) in [
+        ("water", "weight", json!("245 g")),
+        ("bottle_plastic", "contains", json!("750 ml")),
+        ("bag_iv", "rigid", json!(true)),
+    ] {
+        let mut changed = records.clone();
+        let def = changed
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|d| d["id"] == id)
+            .unwrap();
+        def[field] = value;
+        fs::write(&path, changed.to_string()).unwrap();
+        let out = crt.run(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("save data mismatch"),
+            "{out:?}"
+        );
+        assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
+    }
+}
+
+/// This checkpoint came from the unmodified 0.13.0 binary with the bottle
+/// selected as an ordinary shelter item. Its original rules omit container fields.
+#[test]
+fn a_pre_liquid_bottle_save_resumes_as_an_empty_container() {
+    let crt = Sandbox::new("");
+    let old = json!({
+        "game": {
+            "format":"crt-save-v1","version":"0.13.0","seed":42,"survival":true,
+            "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+            "shelter_item":"bottle_plastic","pickup":"manual","actions":",5.,12.",
+            "menu":{"sort":"id","filter":"","editing":false,"id":null,"typing_id":false,"count":null,"aiming":false},
+            "mode":"carried","guide":false,"rules":11076131391353063938_u64
+        },
+        "checksum":7760212729999824525_u64
+    });
+    fs::write(crt.dir.join(SAVE), old.to_string()).unwrap();
+    let next = crt.replay(&["--load", SAVE, "--replay", "12.", "--save", "next.json"]);
+    assert_eq!(instance(&next, 12)["position"], json!([101, 77]));
+    assert_eq!(instance(&next, 12)["contents"], Value::Null);
+    assert_eq!(instance(&next, 12)["capacity_ml"], 500);
+    assert_eq!(crt.replay(&["--load", "next.json", "--replay", ""]), next);
+    assert_eq!(
+        fs::read_to_string(crt.dir.join(SAVE)).unwrap(),
+        old.to_string()
+    );
 }
 
 /// Save between strikes, bandage from the inventory, then compare later combat with an unbroken run.

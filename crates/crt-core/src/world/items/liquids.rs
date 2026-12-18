@@ -1,0 +1,169 @@
+//! One homogeneous stack inside a watertight, resealable vessel. The parent
+//! determines location, so a child never appears as loose loot or equipment.
+
+use anyhow::{ensure, Context, Result};
+
+use super::{Item, ItemInstance, Outcome, World};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LiquidStack {
+    /// Shares the instance id space with the outer items.
+    pub id: u64,
+    pub kind: Item,
+    pub charges: u16,
+}
+
+struct Pour {
+    source: Option<LiquidStack>,
+    destination: LiquidStack,
+}
+
+impl World<'_> {
+    pub fn contents(&self, container: u64) -> Option<LiquidStack> {
+        self.items.batch(container)?.1.contents
+    }
+
+    /// Size the entire stack before rounding. Seven charges of a 250 ml
+    /// stack fit in 250 ml even if one charge displays as 36 ml.
+    fn capacity_for(&self, container: u64, liquid: Item) -> Result<u16, Outcome> {
+        let host = self.instance(container).ok_or(Outcome::Blocked)?;
+        let slot = self
+            .item_definition(host.kind)
+            .filter(|def| !def.count_by_charges)
+            .and_then(|def| def.container)
+            .ok_or(Outcome::NotContainer)?;
+        let def = self
+            .item_definition(liquid)
+            .filter(|def| def.liquid && def.count_by_charges)
+            .ok_or(Outcome::IncompatibleLiquid)?;
+        if !slot.seals
+            || !slot.watertight
+            || self.contents(container).is_some_and(|s| s.kind != liquid)
+        {
+            return Err(Outcome::IncompatibleLiquid);
+        }
+        let limit =
+            u128::from(slot.capacity_ml) * u128::from(def.stack_size) / def.volume_ml as u128;
+        let used = self.contents(container).map_or(0, |s| s.charges);
+        Ok(u16::try_from(limit)
+            .unwrap_or(u16::MAX)
+            .saturating_sub(used))
+    }
+
+    /// The vessel's remaining capacity alone, before reach and carry checks.
+    pub fn remaining_charges(&self, container: u64, liquid: Item) -> u16 {
+        self.capacity_for(container, liquid).unwrap_or(0)
+    }
+
+    /// Initialize an empty vessel on the map. Gameplay transfers use Action::Pour.
+    pub fn place_liquid(&mut self, container: u64, liquid: Item, charges: u16) -> Result<u64> {
+        let host = self
+            .instance(container)
+            .context("unknown liquid container")?;
+        ensure!(
+            host.position.is_some() && self.contents(container).is_none(),
+            "expected an empty container on the map"
+        );
+        ensure!(
+            charges > 0 && charges <= self.remaining_charges(container, liquid),
+            "container {container} cannot hold {charges} charges of {liquid:?}"
+        );
+        let id = self
+            .items
+            .last_id
+            .checked_add(1)
+            .context("item instance ids exhausted")?;
+        self.items.isolate(container).contents = Some(LiquidStack {
+            id,
+            kind: liquid,
+            charges,
+        });
+        self.items.last_id = id;
+        Ok(id)
+    }
+
+    fn accessible_vessel(&self, id: u64) -> Result<ItemInstance, Outcome> {
+        let it = self.instance(id).ok_or(Outcome::Blocked)?;
+        if it.position.is_some_and(|pos| !self.can_access_items(pos)) {
+            return Err(Outcome::Blocked);
+        }
+        if !self
+            .item_definition(it.kind)
+            .is_some_and(|def| def.container.is_some())
+        {
+            return Err(Outcome::NotContainer);
+        }
+        Ok(it)
+    }
+
+    fn plan_pour(&self, from: u64, to: u64) -> Result<Pour, Outcome> {
+        if self.hp == 0 || from == to {
+            return Err(Outcome::Blocked);
+        }
+        let source = self.accessible_vessel(from)?;
+        let target = self.accessible_vessel(to)?;
+        let mut stack = self.contents(from).ok_or(Outcome::EmptyContainer)?;
+        if self.capacity_for(to, stack.kind)? == 0 {
+            return Err(Outcome::ContainerFull);
+        }
+        if self.limited_inventory() && target.position.is_none() {
+            let load = self.load();
+            let def = self.item_definition(stack.kind).expect("placed liquid");
+            if source.position.is_some()
+                && !load.can_lift(def.weight_for(1), self.dangerous_pickups)
+            {
+                return Err(Outcome::TooHeavy);
+            }
+            // As in BN, the flexible target must have space to expand
+            // before the source shrinks. A wielded item uses no pocket space.
+            let slot = self
+                .item_definition(target.kind)
+                .and_then(|d| d.container)
+                .expect("checked vessel");
+            if !target.equipped
+                && !slot.rigid
+                && def.volume_for(1) > load.storage_ml.saturating_sub(load.volume_ml)
+            {
+                return Err(Outcome::NoStorage);
+            }
+        }
+        stack.charges -= 1;
+        let destination = match self.contents(to) {
+            Some(mut existing) => {
+                existing.charges += 1;
+                existing
+            }
+            None => LiquidStack {
+                // Moving the last charge preserves the id. Only a split
+                // into an empty vessel creates a new physical stack.
+                id: if stack.charges == 0 {
+                    stack.id
+                } else {
+                    self.items.last_id.checked_add(1).ok_or(Outcome::Blocked)?
+                },
+                kind: stack.kind,
+                charges: 1,
+            },
+        };
+        Ok(Pour {
+            source: (stack.charges > 0).then_some(stack),
+            destination,
+        })
+    }
+
+    /// Preview exactly the same one-charge transfer used by the action.
+    pub fn pour_preview(&self, from: u64, to: u64) -> Outcome {
+        match self.plan_pour(from, to) {
+            Ok(pour) => Outcome::Poured(pour.destination.kind),
+            Err(reason) => reason,
+        }
+    }
+
+    pub(in crate::world) fn pour(&mut self, from: u64, to: u64) -> Result<Item, Outcome> {
+        let pour = self.plan_pour(from, to)?;
+        self.items.isolate(from).contents = pour.source;
+        self.items.isolate(to).contents = Some(pour.destination);
+        self.items.last_id = self.items.last_id.max(pour.destination.id);
+        Ok(pour.destination.kind)
+    }
+}

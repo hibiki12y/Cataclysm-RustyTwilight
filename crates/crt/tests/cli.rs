@@ -90,6 +90,44 @@ fn item_queries_expose_playable_stats() {
     assert_eq!(weapon["weapon"]["attack_cost"], 107);
     assert_eq!(weapon["weapon"]["bashing"], 33);
     assert_eq!(item("digital_urbex_map")["weapon"], Value::Null);
+    assert_eq!(item("water_clean")["liquid"], true);
+    assert_eq!(
+        item("bag_iv")["container"],
+        json!({
+            "capacity_ml":500, "rigid":false, "watertight":true, "seals":true
+        })
+    );
+}
+
+/// Ground transfers must update the contents later picked up automatically.
+/// Both pickup modes should still generate a route that reaches the relay.
+#[test]
+fn water_kit_preserves_automatic_pickup_and_relay_routes() {
+    let state: Value = serde_json::from_str(&success(&[
+        "--survival",
+        "--water-kit",
+        "--replay",
+        ",12f13.,12f13.w",
+    ]))
+    .unwrap();
+    assert_eq!(state["inventory"], json!({"bag_iv":1,"bottle_plastic":1}));
+    assert_eq!(state["elapsed_moves"], 300);
+    assert_eq!(state["load"]["volume_ml"], 1050);
+    assert_eq!(state["load"]["weight_mg"], 523_000);
+    for manual in [false, true] {
+        let mut args = vec!["--survival", "--water-kit"];
+        if manual {
+            args.push("--manual-pickup");
+        }
+        args.push("--route");
+        let route = success(&args);
+        args.pop();
+        args.extend(["--replay", route.trim()]);
+        let result: Value = serde_json::from_str(&success(&args)).unwrap();
+        assert_eq!(result["phase"], "transmitted");
+        assert_eq!(result["water_kit"], true);
+        assert_eq!(result["elapsed_moves"], if manual { 19985 } else { 20285 });
+    }
 }
 
 /// A script can read one supported id per line without duplicates or blank grid sections.
@@ -403,6 +441,16 @@ fn invalid_arguments_return_failure() {
         (&["--item-info", "bat", "--seed", "42"], "--item-info"),
         (&["--item-info", "--list-items"], "requires a BN item id"),
         (&["--shelter-item", "bat"], "requires --survival"),
+        (&["--water-kit"], "requires --survival"),
+        (
+            &["--survival", "--water-kit", "--shelter-item", "bat"],
+            "choose either",
+        ),
+        (
+            &["--survival", "--water-kit", "--water-kit"],
+            "only be used once",
+        ),
+        (&["--load", "unused", "--water-kit"], "--load restores"),
         (
             &["--survival", "--shelter-item", "rag_abstract"],
             "unknown shelter item",
@@ -453,6 +501,7 @@ fn invalid_arguments_return_failure() {
     assert!(help.contains("Cataclysm: Rusty Twilight"));
     assert!(help.contains("--list-items") && help.contains("--shelter-item ID"));
     assert!(help.contains("--manual-pickup") && help.contains("--dangerous-pickups"));
+    assert!(help.contains("--water-kit") && help.contains(",12f13.") && help.contains(";12f13."));
     assert!(help.contains(", for nearby items") && help.contains("; for carried items"));
     assert!(help.contains("--mapgen ID [--spawns map|json]"));
     assert!(help.contains("place_loot") && help.contains("& mixed supplies"));

@@ -8,7 +8,7 @@ mod survivor;
 
 use anyhow::{ensure, Context, Result};
 pub use carry::Load;
-pub use items::{Item, ItemInstance};
+pub use items::{Item, ItemInstance, LiquidStack};
 pub use survivor::Survivor;
 
 use crate::{
@@ -35,6 +35,11 @@ pub enum Action {
     ToggleGear(Item),
     ToggleInstance(u64),
     Pickup(u64),
+    /// Move one liquid charge between two accessible physical containers.
+    Pour {
+        from: u64,
+        to: u64,
+    },
     Drop {
         id: u64,
         count: u16,
@@ -67,6 +72,11 @@ pub enum Outcome {
     Dropped(Item),
     TooHeavy,
     NeedsContainer,
+    Poured(Item),
+    NotContainer,
+    EmptyContainer,
+    ContainerFull,
+    IncompatibleLiquid,
     CannotDrop,
     NoStorage,
 }
@@ -282,6 +292,10 @@ impl<'a> World<'a> {
             Action::ToggleGear(item) => self.toggle_gear(item),
             Action::ToggleInstance(id) => self.toggle_instance(id),
             Action::Pickup(id) => self.pickup(id),
+            Action::Pour { from, to } => match self.pour(from, to) {
+                Ok(liquid) => Outcome::Poured(liquid),
+                Err(reason) => return reason,
+            },
             Action::Drop {
                 id,
                 count,
