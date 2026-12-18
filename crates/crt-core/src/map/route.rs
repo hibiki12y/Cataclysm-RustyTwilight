@@ -1,0 +1,102 @@
+//! A* for the single-level movement rules supported by World::apply.
+
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+use super::{Distance, Map};
+use crate::{Direction, Point, MOVES_PER_TURN};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Route {
+    /// Each direction is one Step action. Closed doors require a bump and a second step.
+    pub steps: Vec<Direction>,
+    pub moves: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Passage {
+    cost: u16,
+    opens: bool,
+}
+
+impl Map<'_> {
+    /// Plan a least-cost walk, allowing one ordinary door transition per visited square.
+    /// The live map is unchanged. A second leg should be planned after playing the first.
+    pub fn route(&self, from: Point, to: Point, distance: Distance) -> Option<Route> {
+        let origin = self.index(from)?;
+        let target = self.index(to)?;
+        self.cells[origin].move_cost()?;
+        let passable: Vec<_> = self
+            .cells
+            .iter()
+            .map(|&cell| {
+                if let Some(cost) = cell.move_cost() {
+                    Some(Passage { cost, opens: false })
+                } else {
+                    let cost = self.door_transition(cell, true)?.move_cost()?;
+                    Some(Passage { cost, opens: true })
+                }
+            })
+            .collect();
+        passable[target]?;
+        // Even the unobstructed route must pay the cheapest tile cost on every step.
+        let min = passable.iter().flatten().map(|p| p.cost).min()?;
+        let estimate = |p: Point| {
+            let (dx, dy) = (p.x.abs_diff(to.x), p.y.abs_diff(to.y));
+            u64::from(dx.min(dy)) * u64::from(distance.cost(min, min, true))
+                + u64::from(dx.abs_diff(dy)) * u64::from(distance.cost(min, min, false))
+        };
+        let width = usize::from(self.width);
+        let mut costs = vec![u64::MAX; self.cells.len()];
+        let mut previous = vec![None; self.cells.len()];
+        let mut queue = BinaryHeap::new();
+        costs[origin] = 0;
+        queue.push(Reverse((estimate(from), 0, origin)));
+        while let Some(Reverse((_, spent, current))) = queue.pop() {
+            if spent != costs[current] {
+                continue;
+            }
+            if current == target {
+                let mut steps = Vec::new();
+                let mut at = target;
+                while at != origin {
+                    let (parent, dir) = previous[at]?;
+                    steps.push(dir);
+                    if passable[at]?.opens {
+                        steps.push(dir);
+                    }
+                    at = parent;
+                }
+                steps.reverse();
+                return Some(Route {
+                    steps,
+                    moves: spent,
+                });
+            }
+            let pos = Point {
+                x: (current % width) as u16,
+                y: (current / width) as u16,
+            };
+            let start = passable[current]?;
+            for dir in Direction::ALL {
+                let Some(next) = pos.neighbor(dir) else {
+                    continue;
+                };
+                let Some(index) = self.index(next) else {
+                    continue;
+                };
+                let Some(end) = passable[index] else { continue };
+                let diagonal = next.x != pos.x && next.y != pos.y;
+                let step = distance.cost(start.cost, end.cost, diagonal);
+                let price = step + if end.opens { MOVES_PER_TURN } else { 0 };
+                let new_cost = spent + u64::from(price);
+                if new_cost < costs[index] {
+                    costs[index] = new_cost;
+                    previous[index] = Some((current, dir));
+                    queue.push(Reverse((new_cost + estimate(next), new_cost, index)));
+                }
+            }
+        }
+        None
+    }
+}

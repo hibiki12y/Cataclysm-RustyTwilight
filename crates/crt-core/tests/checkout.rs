@@ -292,3 +292,76 @@ fn road_and_river_seams_are_continuous() {
         }
     }
 }
+
+/// A route through closed doors must be playable with ordinary step keys and no hidden mutations.
+#[test]
+fn route_prices_each_door_only_when_opening_it() {
+    use Direction::*;
+    let mut world = World::new(map(&[".+.D."]), p(0, 0)).unwrap();
+    let outward = world
+        .map()
+        .route(world.player(), p(4, 0), world.distance)
+        .unwrap();
+    assert_eq!(outward.steps, [East; 6]);
+    assert_eq!(outward.moves, 650);
+    assert_eq!(world.map().at(p(1, 0)).unwrap().terrain.id, "t_door_c");
+    for step in outward.steps {
+        assert_ne!(world.apply(Action::Step(step)), Outcome::Blocked);
+    }
+    assert_eq!(world.elapsed_moves(), outward.moves);
+    let back = world
+        .map()
+        .route(world.player(), p(0, 0), world.distance)
+        .unwrap();
+    assert_eq!(back.steps, [West; 4]);
+    assert_eq!(back.moves, 450);
+}
+
+/// The two diagonal steps around the water are cheaper than the direct route through it.
+#[test]
+fn route_uses_the_selected_metric_and_handles_impossible_goals() {
+    use Direction::*;
+    let terrace = map(&[".~.#.", "...#."]);
+    for (distance, moves) in [(Distance::Circular, 284), (Distance::Square, 200)] {
+        let route = terrace.route(p(0, 0), p(2, 0), distance).unwrap();
+        assert_eq!(route.steps, [SouthEast, NorthEast]);
+        assert_eq!(route.moves, moves);
+        for end in [p(3, 0), p(4, 0), p(5, 0)] {
+            assert!(terrace.route(p(0, 0), end, distance).is_none());
+        }
+        let stay = terrace.route(p(0, 0), p(0, 0), distance).unwrap();
+        assert_eq!(stay.moves, 0);
+        assert!(stay.steps.is_empty());
+    }
+}
+
+/// Exercise both legs in a real World, including door bumps, on different river orientations.
+#[test]
+fn generated_routes_can_be_walked() {
+    use crt_core::overmap::{Overmap, Site};
+    for seed in [0, 1, 2, 3, 7, 42, 2026, u64::MAX] {
+        let plan = Overmap::new(seed);
+        let mut world = World::new(
+            plan.generate(catalog()).unwrap(),
+            plan.landmark(Site::Shelter).unwrap(),
+        )
+        .unwrap();
+        for site in [Site::Depot, Site::Tower] {
+            let target = plan.landmark(site).unwrap();
+            let before = world.elapsed_moves();
+            let route = world
+                .map()
+                .route(world.player(), target, world.distance)
+                .unwrap();
+            for step in route.steps {
+                assert_ne!(
+                    world.apply(Action::Step(step)),
+                    Outcome::Blocked,
+                    "seed {seed}"
+                );
+            }
+            assert_eq!(world.player(), target);
+            assert_eq!(world.elapsed_moves() - before, route.moves);
+        }
+    }
+}

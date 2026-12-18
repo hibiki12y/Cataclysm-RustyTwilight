@@ -1,3 +1,7 @@
+mod route;
+
+pub use route::Route;
+
 use crate::{Catalog, Definition, Direction, Point};
 
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +32,18 @@ pub enum Distance {
     #[default]
     Circular,
     Square,
+}
+
+impl Distance {
+    fn cost(self, start: u16, end: u16, diagonal: bool) -> u32 {
+        // map::combined_movecost multiplies before dividing, including on odd sums.
+        let factor = if diagonal && self == Self::Circular {
+            71
+        } else {
+            50
+        };
+        (u32::from(start) + u32::from(end)) * factor / 2
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -133,15 +149,11 @@ impl<'a> Map<'a> {
         if dx.max(dy) != 1 {
             return None;
         }
-        let start = u32::from(self.at(from)?.move_cost()?);
-        let end = u32::from(self.at(to)?.move_cost()?);
-        // map::combined_movecost multiplies before dividing, including on odd sums.
-        let factor = if dx == 1 && dy == 1 && distance == Distance::Circular {
-            71
-        } else {
-            50
-        };
-        Some((start + end) * factor / 2)
+        Some(distance.cost(
+            self.at(from)?.move_cost()?,
+            self.at(to)?.move_cost()?,
+            dx == 1 && dy == 1,
+        ))
     }
 
     /// Regular door transitions on the current floor. Terrain has priority over furniture.
@@ -149,7 +161,14 @@ impl<'a> Map<'a> {
         let Some(index) = self.index(point) else {
             return false;
         };
-        let cell = &mut self.cells[index];
+        let Some(changed) = self.door_transition(self.cells[index], open) else {
+            return false;
+        };
+        self.cells[index] = changed;
+        true
+    }
+
+    fn door_transition(&self, mut cell: Cell<'a>, open: bool) -> Option<Cell<'a>> {
         let target = if open {
             cell.terrain.open.as_deref()
         } else if cell.furniture.is_none() {
@@ -159,7 +178,7 @@ impl<'a> Map<'a> {
         };
         if let Some(def) = target.and_then(|id| self.catalog.terrain(id)) {
             cell.terrain = def;
-            return true;
+            return Some(cell);
         }
         let target = cell.furniture.and_then(|f| {
             if open {
@@ -168,10 +187,7 @@ impl<'a> Map<'a> {
                 f.close.as_deref()
             }
         });
-        if let Some(def) = target.and_then(|id| self.catalog.furniture(id)) {
-            cell.furniture = Some(def);
-            return true;
-        }
-        false
+        cell.furniture = Some(self.catalog.furniture(target?)?);
+        Some(cell)
     }
 }

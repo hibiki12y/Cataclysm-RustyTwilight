@@ -20,6 +20,19 @@ pub enum Direction {
     NorthWest,
 }
 
+impl Direction {
+    pub const ALL: [Self; 8] = [
+        Self::North,
+        Self::NorthEast,
+        Self::East,
+        Self::SouthEast,
+        Self::South,
+        Self::SouthWest,
+        Self::West,
+        Self::NorthWest,
+    ];
+}
+
 impl Point {
     pub fn neighbor(self, direction: Direction) -> Option<Self> {
         use Direction::*;

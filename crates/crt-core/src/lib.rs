@@ -10,6 +10,6 @@ mod world;
 
 pub use catalog::{Catalog, Definition};
 pub use geometry::{Direction, Point};
-pub use map::{Cell, Distance, Map};
+pub use map::{Cell, Distance, Map, Route};
 pub use mapgen::MapSpec;
 pub use world::{Action, Outcome, World, MOVES_PER_TURN};
