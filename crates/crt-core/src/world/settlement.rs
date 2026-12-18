@@ -206,6 +206,7 @@ impl<'a> World<'a> {
 
     fn work_site_clear(&self, p: Point) -> bool {
         self.npc_at(p).is_none()
+            && self.vehicle_at(p).is_none()
             && self.camp().map_or(true, |camp| camp.position != p)
             && !self.zombies.iter().any(|m| m.position == p)
     }

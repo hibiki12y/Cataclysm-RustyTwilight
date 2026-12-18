@@ -90,7 +90,7 @@ impl World<'_> {
         )
     }
 
-    fn physical_dimensions(
+    pub(super) fn physical_dimensions(
         &self,
         id: u64,
         kind: Item,

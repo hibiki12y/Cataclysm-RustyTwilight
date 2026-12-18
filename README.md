@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.30.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.31.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -239,6 +239,29 @@ cargo run --quiet --locked -- --load farm-v030.json --replay '|6'
 
 The final two commands explore the shelter basement with a companion, build a chair, defend a garden and spend a week tending it on seed 42.
 The saved garden holds three zucchini. `--replay-file` reads multiple lines of UTF-8 keystrokes and preserves spaces inside searches.
+
+## Drive and service a vehicle
+
+Stand beside a `V` on the map and press **$**. Press **B** to board, **E** to start the engine and **L** to toggle the headlights.
+Drive with **W/S** for forward or reverse, **A/D** to steer by 45 degrees, and **.** to coast.
+Press **5** to brake, then **$E** to stop the engine and **$B** to get out. Nearby followers board if there is a free seat.
+
+In the vehicle menu, use **O** to stow cargo and **T** to retrieve it. Use **F** to refuel, **C** to charge a portable cell or **U** to power the vehicle from a cell.
+Turn off the lights and engine and get out before working. Use **M** to repair or **X** to remove a part. Use **I** to choose a mount and **/** to enter a part ID.
+
+```sh
+cargo run --quiet --locked -- --vehicle-info bicycle_electric
+cargo run --quiet --locked -- --vehicle-part-info horn_bicycle
+cargo run --quiet --locked -- --vehicle-group-info FUNERAL
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssss1aaa$x3.$i1/horn_bicycle..'
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssss1aaa$o1.$l$b$ew' --save bike-v031.json
+cargo run --quiet --locked -- --load bike-v031.json --replay '5$e$b$t1.'
+cargo run --quiet --locked -- --campaign --seed 4 --strength 20 --dexterity 20 --melee 10 --replay-file crates/crt/data/road-trip.keys --save road-v031.json
+cargo run --quiet --locked -- --load road-v031.json --replay '5s5$e$b$t1.'
+```
+
+The first three commands inspect a model, a part and a spawn group. The next three reinstall a bicycle horn, save a moving bike with bandages on board, then brake and recover the bandages.
+The last two take a companion west by car and reverse back home. Keep single quotes around the keys to protect `$` from shell expansion.
 
 ## Take a side trip
 
@@ -731,7 +754,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.30.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.31.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

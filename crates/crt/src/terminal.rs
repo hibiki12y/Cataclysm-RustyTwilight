@@ -83,22 +83,29 @@ pub fn play(
                 if session.mode.item_list()
                     || matches!(
                         session.mode,
-                        Mode::Aim | Mode::Crafting | Mode::Homestead | Mode::Community
+                        Mode::Aim
+                            | Mode::Crafting
+                            | Mode::Homestead
+                            | Mode::Vehicle
+                            | Mode::Community
                     ) =>
             {
                 '.'
             }
             KeyCode::Backspace
                 if session.mode.item_list()
-                    || matches!(session.mode, Mode::Crafting | Mode::Homestead) =>
+                    || matches!(
+                        session.mode,
+                        Mode::Crafting | Mode::Homestead | Mode::Vehicle
+                    ) =>
             {
                 '\u{8}'
             }
             _ if session.editing() => continue,
-            KeyCode::Up if session.mode == Mode::Community => 'k',
-            KeyCode::Down if session.mode == Mode::Community => 'j',
-            KeyCode::Left if session.mode == Mode::Community => '[',
-            KeyCode::Right if session.mode == Mode::Community => ']',
+            KeyCode::Up if matches!(session.mode, Mode::Community | Mode::Vehicle) => 'k',
+            KeyCode::Down if matches!(session.mode, Mode::Community | Mode::Vehicle) => 'j',
+            KeyCode::Left if matches!(session.mode, Mode::Community | Mode::Vehicle) => '[',
+            KeyCode::Right if matches!(session.mode, Mode::Community | Mode::Vehicle) => ']',
             KeyCode::Up if session.mode == Mode::Mobility => '8',
             KeyCode::Left if session.mode == Mode::Mobility => '4',
             KeyCode::Down if session.mode == Mode::Mobility => '2',

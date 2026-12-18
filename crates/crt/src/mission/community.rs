@@ -61,7 +61,58 @@ impl Mission<'_> {
                 }
             }
         }
-        self.populate_residents()
+        self.populate_residents()?;
+        if self.world.vehicles_enabled() {
+            let region = &self.valley.as_ref().context("missing valley")?.region;
+            let bike = region
+                .shelter_parking()
+                .context("missing shelter parking")?;
+            let dir = if bike.x > home.x {
+                Direction::East
+            } else {
+                Direction::West
+            };
+            // An occupied curb must not prevent a scenario from starting.
+            // Keep a tool at the saddle, within reach from either side.
+            if self
+                .world
+                .spawn_vehicle("bicycle_electric", bike, dir, 60)
+                .is_ok()
+                && data.item_kind("screwdriver").is_some()
+            {
+                self.world.place_single_by_id(bike, "screwdriver")?;
+            }
+            self.park_roadside_vehicle();
+            self.world.finish_start_observation()?;
+        }
+        Ok(())
+    }
+
+    /// Prefer the east road, leaving room to walk through the gate.
+    /// If a generated obstacle occupies a mount, try the next lane or road.
+    fn park_roadside_vehicle(&mut self) {
+        for (dir, inward) in [
+            (Direction::East, Direction::West),
+            (Direction::West, Direction::East),
+            (Direction::South, Direction::North),
+            (Direction::North, Direction::South),
+        ] {
+            let Some(mut p) = self.region_exit(dir) else {
+                continue;
+            };
+            for distance in 1..=11 {
+                let Some(next) = p.neighbor(inward) else {
+                    break;
+                };
+                p = next;
+                if distance < 5 {
+                    continue;
+                }
+                if self.world.spawn_vehicle("car", p, dir, 60).is_ok() {
+                    return;
+                }
+            }
+        }
     }
 
     pub(super) fn populate_residents(&mut self) -> Result<()> {
@@ -79,6 +130,9 @@ impl Mission<'_> {
             .and_then(|building| building.sections(self.world.elevation()));
         let seed = self.seed().context("missing campaign seed")?;
         self.world.populate_residents(sections, seed)?;
+        if self.world.vehicles_enabled() {
+            self.world.populate_vehicle_sections(sections, seed)?;
+        }
         Ok(())
     }
 }

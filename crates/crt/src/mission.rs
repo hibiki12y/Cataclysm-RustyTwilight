@@ -366,6 +366,10 @@ impl Start<'_> {
             if self.campaign_rules >= CampaignRules::Senses {
                 game.world.enable_senses(self.clock.resolve()?)?;
             }
+            if self.campaign_rules >= CampaignRules::Vehicles {
+                game.world
+                    .enable_vehicles(data.vehicle_catalog()?, campaign.calendar)?;
+            }
             if self.campaign_rules >= CampaignRules::Community {
                 game.start_community(data)?;
             }

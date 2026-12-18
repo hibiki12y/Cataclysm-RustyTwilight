@@ -1,0 +1,175 @@
+//! Exercise actual campaign vehicles, parts, passengers and cargo across processes.
+use super::*;
+
+const BIKE: &str = "aeddvawssssssssssss1aaa";
+
+/// Match the displayed bicycle with the data available to a mechanic.
+/// The model and reusable horn both retain the original BN mount order.
+#[test]
+fn part_queries_match_a_real_bicycle_and_spawn_group() {
+    let crt = Sandbox::new("");
+    for (mode, expected) in [
+        ("--list-vehicles", 266),
+        ("--list-vehicle-parts", 823),
+        ("--list-vehicle-groups", 78),
+    ] {
+        assert_eq!(crt.success(&[mode]).lines().count(), expected);
+        crt.reject(&[mode, "--seed", "1"]);
+        crt.reject(&[mode, "--survival"]);
+    }
+    let catalog = crt.replay(&["--vehicle-info", "bicycle_electric"]);
+    let part = crt.replay(&["--vehicle-part-info", "horn_bicycle"]);
+    let active = crt.replay(&["--campaign", "--replay", ""]);
+    let bike = &active["vehicles"][0];
+    assert_eq!(bike["prototype"], catalog["id"]);
+    let parts = bike["parts"].as_array().unwrap();
+    assert_eq!(parts.len(), 17);
+    for (i, mounted) in parts.iter().enumerate() {
+        let template = &catalog["parts"][i];
+        assert_eq!(mounted["offset"], template["offset"]);
+        assert_eq!(mounted["part"], template["part"]);
+    }
+    assert_eq!(part["id"], parts[2]["part"]);
+    assert_eq!(part["durability"], parts[2]["hp"]);
+    assert!(part["flags"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("FOLDABLE")));
+    assert_eq!(part["requirements"]["install"]["time"], "150 s");
+    let group = crt.replay(&["--vehicle-group-info", "FUNERAL"]);
+    assert_eq!(group["members"][0], json!({"vehicle":"car","weight":300}));
+    for mode in [
+        "--vehicle-info",
+        "--vehicle-part-info",
+        "--vehicle-group-info",
+    ] {
+        crt.reject(&[mode]);
+        crt.reject(&[mode, "missing"]);
+    }
+}
+
+/// Save on the last valley square, cross one road with both passengers
+/// and a bandage pack, then reverse through the same gate and recover it.
+#[test]
+fn a_driver_a_follower_and_cargo_cross_and_return_together() {
+    let crt = Sandbox::new("");
+    let args = [
+        "--campaign",
+        "--seed",
+        "4",
+        "--strength",
+        "20",
+        "--dexterity",
+        "20",
+        "--melee",
+        "10",
+    ];
+    let script = include_str!("../../data/road-trip.keys");
+    let keys = script.lines().collect::<String>();
+    let outbound = keys.strip_suffix('.').unwrap();
+    let home = "5s5$e$b$t1.";
+    let depart = crt.replay(&[&args[..], &["--replay", outbound, "--save", SAVE]].concat());
+    assert_eq!(depart["active_zone"], "valley");
+    assert_eq!(depart["boarded_vehicle"], 2);
+    assert_eq!(depart["passengers"], json!([1]));
+    assert_eq!(depart["vehicles"][1]["cargo"], json!([7]));
+    let before = fs::read(crt.dir.join(SAVE)).unwrap();
+    for key in ["_", "|", "\"", "~7", "$b", "$e", "$t1."] {
+        crt.reject(&["--load", SAVE, "--replay", key, "--save", SAVE]);
+    }
+    assert_eq!(before, fs::read(crt.dir.join(SAVE)).unwrap());
+    let arrived = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(arrived["active_zone"], "frontier/-1/0");
+    assert_eq!(arrived["npcs"][0]["zone"], arrived["active_zone"]);
+    assert_eq!(arrived["passengers"], json!([1]));
+    assert_eq!(arrived["vehicle_report"]["moved"], 6);
+    assert_eq!(arrived["vehicle_report"]["moves"], 600);
+    assert_eq!(arrived["vehicles"][1]["cargo"], json!([7]));
+    assert!(arrived["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["instance"] != 7));
+    assert_eq!(arrived, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let back = crt.replay(&["--load", SAVE, "--replay", home, "--save", SAVE]);
+    assert_eq!(back["active_zone"], "valley");
+    assert!(back["boarded_vehicle"].is_null());
+    assert_eq!(back["passengers"], json!([]));
+    assert_eq!(back["vehicles"][1]["cargo"], json!([]));
+    assert_eq!(back["vehicles"][1]["speed"], 0);
+    assert_eq!(back["npcs"][0]["duty"], "follow");
+    assert_eq!(instance(&back, 7)["id"], "bandages");
+    assert_eq!(instance(&back, 7)["count"], 3);
+    assert_eq!(
+        back,
+        crt.replay(&[&args[..], &["--replay", &format!("{keys}{home}")]].concat())
+    );
+}
+
+/// Reopen a bike with its horn on the ground halfway through choosing
+/// the replacement. Installation spends 150 s and leaves the tool intact.
+#[test]
+fn horn_removal_and_installation_survive_a_saved_search() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&["--campaign", "--replay", BIKE]);
+    let prefix = format!("{BIKE}$x3.$i1/horn_bi");
+    let edit = crt.replay(&["--campaign", "--replay", &prefix, "--save", SAVE]);
+    assert_eq!(edit["vehicle"]["part"], "horn_bi");
+    assert_eq!(edit["vehicle"]["editing"], true);
+    assert_eq!(edit["vehicles"][0]["parts"].as_array().unwrap().len(), 16);
+    assert_eq!(edit, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let installed = crt.replay(&["--load", SAVE, "--replay", "cycle..", "--save", SAVE]);
+    assert_eq!(installed["vehicle_report"]["moves"], 15_000);
+    assert_eq!(
+        installed["vehicles"][0]["parts"][16],
+        start["vehicles"][0]["parts"][2]
+    );
+    assert_eq!(
+        installed,
+        crt.replay(&["--campaign", "--replay", &format!("{prefix}cycle..")])
+    );
+}
+
+/// A submerged start prepares two other maps. Its surface needs a
+/// vehicle population record even if no actual vehicle was generated.
+#[test]
+fn tower_before_first_move_has_no_unregistered_surface() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&[
+        "--campaign",
+        "--freeform",
+        "--start-location",
+        "water_tower",
+        "--replay",
+        "",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(start["region"]["z"], -1);
+    assert_eq!(
+        start,
+        crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE])
+    );
+    let surface = crt.replay(&["--load", SAVE, "--replay", "]", "--save", SAVE]);
+    assert_eq!(surface["region"]["z"], 0);
+    assert_eq!(surface, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Finish an older chair using two more work sessions. That world
+/// retains its original supply numbers and has no vehicle menu.
+#[test]
+fn an_existing_job_finishes_without_adding_vehicles() {
+    let crt = Sandbox::new("");
+    fs::write(
+        crt.dir.join(SAVE),
+        include_bytes!("fixtures/chair-030.json"),
+    )
+    .unwrap();
+    let start = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(start["current_build"]["worked"], 60_000);
+    let done = crt.replay(&["--load", SAVE, "--replay", "|>|>|1", "--save", SAVE]);
+    assert_eq!(done["homestead"]["furniture"], "f_chair");
+    assert!(done.get("vehicles").is_none());
+    crt.reject(&["--load", SAVE, "--replay", "|$", "--save", SAVE]);
+    assert_eq!(done, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

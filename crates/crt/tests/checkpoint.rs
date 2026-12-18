@@ -24,6 +24,8 @@ mod mobility;
 mod needs;
 #[path = "checkpoint/senses.rs"]
 mod senses;
+#[path = "checkpoint/vehicles.rs"]
+mod vehicles;
 #[path = "checkpoint/weather.rs"]
 mod weather;
 

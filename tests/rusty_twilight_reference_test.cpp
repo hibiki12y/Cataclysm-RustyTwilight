@@ -72,6 +72,7 @@
 #include "utils/enum_conversions.h"
 #include "utils/path_info.h"
 #include "utils/string_formatter.h"
+#include "vehicle/veh_type.h"
 #include "weather/weather_type.h"
 
 #include <algorithm>
@@ -2050,6 +2051,43 @@ auto write_community(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Compare the resolved vehicle definitions rather than random wear, fuel
+/// levels or cargo on a newly spawned vehicle.
+auto write_vehicle_rules(JsonOut& json) -> void {
+    json.member("vehicle_parts");
+    json.start_object();
+    for (const auto& part : vpart_info::get_all()) {
+        json.member(part.id.str());
+        json.start_object();
+        json.member("item", part.item.str());
+        json.member("location", part.location);
+        json.member("durability", part.durability);
+        json.member("size_ml", units::to_milliliter(part.size));
+        json.member("power", part.power);
+        json.member("epower", part.epower);
+        json.member("consumption", part.energy_consumption);
+        json.member("flags", part.get_flags());
+        json.end_object();
+    }
+    json.end_object();
+    json.member("vehicle_mounts");
+    json.start_object();
+    for (const auto& id : vehicle_prototype::get_all()) {
+        json.member(id.str());
+        json.start_array();
+        for (const auto& mount : id->parts) {
+            json.start_array();
+            json.write(mount.part.str());
+            json.write(mount.pos.x());
+            json.write(mount.pos.y());
+            json.write(mount.fuel.str());
+            json.end_array();
+        }
+        json.end_array();
+    }
+    json.end_object();
+}
+
 } // namespace
 
 /// Run explicitly with just crt-compare to check the Rust port against a freshly loaded BN world.
@@ -2124,6 +2162,7 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_climate(json);
     write_access(json);
     write_community(json);
+    write_vehicle_rules(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

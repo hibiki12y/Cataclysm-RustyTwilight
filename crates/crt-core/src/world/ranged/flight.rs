@@ -58,7 +58,7 @@ fn partial_dodge(dodge: u16, speed: u16, rolls: &mut Random) -> f64 {
 
 impl World<'_> {
     pub(super) fn obstacle(&self, p: Point) -> bool {
-        self.map.at(p).and_then(|c| c.move_cost()).is_none()
+        self.vehicle_opaque(p) || self.map.at(p).and_then(|c| c.move_cost()).is_none()
     }
 
     /// Include the first solid obstacle. A transparent window can stop a shot,
@@ -162,7 +162,7 @@ impl World<'_> {
             }
         }
         if !flight.path.contains(&target)
-            && self.map.sees(from, target)
+            && self.sees(from, target)
             && self.blocked_at(target).is_none()
         {
             if let Some(index) = self.zombies.iter().position(|m| m.position == target) {

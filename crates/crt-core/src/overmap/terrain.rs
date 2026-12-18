@@ -46,6 +46,13 @@ impl Overmap {
         }
     }
 
+    /// The three curb squares beyond the solar array remain open in
+    /// every mirrored version of the shelter. Return the bicycle's center.
+    pub fn shelter_parking(&self) -> Option<Point> {
+        let pos = Self::sector_of(self.landmark(Site::Shelter)?);
+        Some(self.sector(pos)?.square(pos, 1, 10))
+    }
+
     /// Construct all sectors in one contiguous map so a step across a seam is a normal action.
     pub fn generate<'a>(&self, catalog: &'a Catalog) -> Result<Map<'a>> {
         let kit = Tileset::load()?;

@@ -151,6 +151,7 @@ impl World<'_> {
     fn shift_furniture(&mut self, d: Direction, pull: bool) -> Result<()> {
         ensure!(
             self.mobility_enabled()
+                && self.boarded_vehicle().is_none()
                 && self.posture() == crate::Posture::Standing
                 && !self.swimming(),
             "stand on firm ground"

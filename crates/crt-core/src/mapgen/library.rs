@@ -201,6 +201,7 @@ impl MapLibrary {
             index.generate_extra(&index.extra[section.record], catalog, seed)?;
         Self::crop(&mut generated, section.origin)?;
         nested::rotate_section(&mut generated, turns)?;
+        generated.map.section_seed = Some(seed);
         generated.map.section = Some(super::SiteSection {
             map: id.into(),
             origin: Point { x: 0, y: 0 },
@@ -249,6 +250,7 @@ impl MapLibrary {
         };
         Self::crop(&mut result, section.origin)?;
         nested::rotate_section(&mut result, turns)?;
+        result.map.section_seed = Some(seed);
         result.map.section = Some(super::SiteSection {
             map: id.into(),
             origin: Point { x: 0, y: 0 },

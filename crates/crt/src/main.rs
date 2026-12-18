@@ -3,6 +3,7 @@
 mod checkpoint;
 mod controls;
 mod creation;
+mod garage;
 mod mission;
 mod residents;
 mod terminal;
@@ -92,6 +93,13 @@ const HELP: &str =
                    I talks, M shows the mission, A accepts, C completes, X abandons.
                    F follows, G guards, T settles, V forages. S sells, B buys, D donates.
                    Select a row with J/K or a number and confirm with . or Enter.
+                   Press $ near a vehicle. B boards or exits, E toggles the engine,
+                   L toggles lights, O stores cargo, T retrieves it, F refuels,
+                   C charges a cell and U charges the vehicle. M repairs, X removes
+                   and I installs a part by /id. W/S throttle, A/D steer, 5 brakes.
+  --list-vehicles       List vehicles. Use --vehicle-info ID for the ordered mounts.
+  --list-vehicle-parts  List parts. Use --vehicle-part-info ID for tools and flags.
+  --list-vehicle-groups List spawn groups. Use --vehicle-group-info ID for weights.
   --list-npcs      List survivor and hostile NPC templates. Use --npc-info ID for details.
   --list-missions  List BN quests. Use --mission-info ID for the goal and rewards.
   --list-factions  List factions. Use --faction-info ID for starting relations.
@@ -225,6 +233,7 @@ enum Command {
     ListMaps,
     ListSites,
     Residents(residents::Query),
+    Garage(garage::Query),
     Mapgen(String),
     Overmap,
     Route,
@@ -576,6 +585,9 @@ fn main() -> Result<()> {
             Some("--list-constructions") => Command::ListConstructions,
             Some("--list-recipes") => Command::ListRecipes,
             Some("--list-monsters") => Command::ListMonsters,
+            Some("--list-vehicles") => Command::Garage(garage::Query::Models(None)),
+            Some("--list-vehicle-parts") => Command::Garage(garage::Query::Parts(None)),
+            Some("--list-vehicle-groups") => Command::Garage(garage::Query::Groups(None)),
             Some("--list-npcs") => Command::Residents(residents::Query::Npcs(None)),
             Some("--list-missions") => Command::Residents(residents::Query::Missions(None)),
             Some("--list-factions") => Command::Residents(residents::Query::Factions(None)),
@@ -588,6 +600,9 @@ fn main() -> Result<()> {
                 flag @ ("--construction-info"
                 | "--recipe-info"
                 | "--monster-info"
+                | "--vehicle-info"
+                | "--vehicle-part-info"
+                | "--vehicle-group-info"
                 | "--npc-info"
                 | "--mission-info"
                 | "--faction-info"
@@ -614,6 +629,9 @@ fn main() -> Result<()> {
                 match flag {
                     "--construction-info" => Command::ConstructionInfo(id),
                     "--recipe-info" => Command::RecipeInfo(id),
+                    "--vehicle-info" => Command::Garage(garage::Query::Models(Some(id))),
+                    "--vehicle-part-info" => Command::Garage(garage::Query::Parts(Some(id))),
+                    "--vehicle-group-info" => Command::Garage(garage::Query::Groups(Some(id))),
                     "--npc-info" => Command::Residents(residents::Query::Npcs(Some(id))),
                     "--faction-info" => Command::Residents(residents::Query::Factions(Some(id))),
                     "--mission-info" => Command::Residents(residents::Query::Missions(Some(id))),
@@ -771,6 +789,7 @@ fn main() -> Result<()> {
                 Command::Mapgen(_)
                     | Command::ListMaps
                     | Command::ListSites
+                    | Command::Garage(_)
                     | Command::Residents(_)
                     | Command::ListItems
                     | Command::ItemInfo(_)
@@ -812,6 +831,7 @@ fn main() -> Result<()> {
                 Command::Mapgen(_)
                     | Command::ListMaps
                     | Command::ListSites
+                    | Command::Garage(_)
                     | Command::Residents(_)
                     | Command::ListItems
                     | Command::ItemInfo(_)
@@ -852,6 +872,10 @@ fn main() -> Result<()> {
     };
     match command {
         Command::Character(query) => query.run(&data_dir, character.as_ref(), seed)?,
+        Command::Garage(query) => {
+            ensure!(seed.is_none(), "vehicle queries do not take a seed");
+            query.run(load()?.vehicle_catalog()?)?;
+        }
         Command::Residents(query) => {
             ensure!(seed.is_none(), "NPC and mission queries do not take a seed");
             query.run(load()?.community_catalog()?)?;
@@ -1231,6 +1255,9 @@ fn main() -> Result<()> {
                     if session.mode == Mode::Weather {
                         state["forecast"] = serde_json::json!(session.mission.forecast());
                     }
+                    if session.mode == Mode::Vehicle {
+                        state["vehicle"] = session.vehicle_info();
+                    }
                     if session.mode == Mode::Community {
                         state["community"] = session.community_info();
                     }
@@ -1390,6 +1417,17 @@ fn report(game: &Mission) -> serde_json::Value {
                 .world
                 .fields_at(point)
                 .collect::<std::collections::BTreeMap<_, _>>());
+        }
+        if game.world.vehicles_enabled() {
+            result["vehicles"] = json!(game.world.vehicles().collect::<Vec<_>>());
+            result["boarded_vehicle"] = json!(game.world.boarded_vehicle().map(|v| v.id));
+            result["passengers"] = json!(game
+                .world
+                .npcs()
+                .filter(|n| game.world.is_vehicle_passenger(n.id))
+                .map(|n| n.id)
+                .collect::<Vec<_>>());
+            result["vehicle_report"] = json!(game.vehicle_report());
         }
         if game.world.community_enabled() {
             result["npcs"] = json!(game.world.npcs().collect::<Vec<_>>());

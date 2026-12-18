@@ -94,6 +94,9 @@ impl World<'_> {
     }
 
     pub(super) fn toggle_run(&mut self) -> Outcome {
+        if self.boarded_vehicle().is_some() {
+            return Outcome::Blocked;
+        }
         if self.running {
             self.running = false;
             Outcome::Walking
@@ -152,12 +155,15 @@ impl World<'_> {
     pub fn walking_route_avoiding(&self, to: Point, avoid: Option<Point>) -> Option<Route> {
         let load = self.load();
         let speed = self.speed_with_load(load);
+        if self.boarded_vehicle().is_some() {
+            return None;
+        }
         let mut route = self.map.route_with(
             self.player,
             to,
             self.distance,
             elapsed_at_speed(MOVES_PER_TURN, speed),
-            avoid,
+            avoid.into_iter().chain(self.occupied_mounts()),
             |base, diagonal| elapsed_at_speed(self.movement_cost(base, diagonal, false), speed),
         )?;
         if self.hp > 0

@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.30.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
+**v0.31.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
 [대피소와 BN 구역을 오가고](#대피소에서-다른-구역으로-가기) [총과 활을 쏘거나 물건을 던질 수 있습니다](#사격과-투척).
 [다친 부위를 골라 치료할 수 있습니다](#부상-치료하기).
 [BN 구역을 탐험하고 몬스터와 싸워 전리품을 챙길 수 있습니다](#bn-구역-탐험하기).
@@ -233,6 +233,29 @@ cargo run --quiet --locked -- --load farm-v030.json --replay '|6'
 
 마지막 두 명령은 시드 42에서 동료와 대피소 지하를 탐험한 뒤 의자를 만들고 텃밭을 지키며 일주일을 보냅니다.
 저장된 밭에 애호박 3개가 있습니다. `--replay-file`은 여러 줄의 UTF-8 키 입력을 읽습니다. 검색어 안의 공백은 유지합니다.
+
+## 차량 운전과 정비
+
+지도에서 `V` 옆에 서서 **$**를 누르세요. **B**로 타고 **E**로 시동을 겁니다. **L**로 전조등을 켜거나 끕니다.
+운전할 때 **W/S**로 가속하거나 후진하고, **A/D**로 45도씩 방향을 바꿉니다. **.**으로 계속 달립니다.
+**5**로 정지한 뒤 **$E**로 시동을 끄고 **$B**로 내리세요. 가까운 동료는 빈 좌석이 있으면 함께 탑니다.
+
+차량 메뉴에서 **O**로 물건을 싣고 **T**로 꺼냅니다. **F**로 연료를 넣고 **C**로 휴대 전지를 충전합니다. **U**는 차량에 전기를 돌려줍니다.
+정비할 때는 차에서 내려 조명과 엔진을 끄세요. **M**으로 수리하고 **X**로 부품을 분리합니다. **I**로 장착 위치를 고르고 **/**로 부품 ID를 입력합니다.
+
+```sh
+cargo run --quiet --locked -- --vehicle-info bicycle_electric
+cargo run --quiet --locked -- --vehicle-part-info horn_bicycle
+cargo run --quiet --locked -- --vehicle-group-info FUNERAL
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssss1aaa$x3.$i1/horn_bicycle..'
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssss1aaa$o1.$l$b$ew' --save bike-v031.json
+cargo run --quiet --locked -- --load bike-v031.json --replay '5$e$b$t1.'
+cargo run --quiet --locked -- --campaign --seed 4 --strength 20 --dexterity 20 --melee 10 --replay-file crates/crt/data/road-trip.keys --save road-v031.json
+cargo run --quiet --locked -- --load road-v031.json --replay '5s5$e$b$t1.'
+```
+
+첫 세 명령은 차량, 부품, 배치 그룹을 조회합니다. 다음 세 명령은 전기자전거의 경적을 분리해 다시 장착하고, 붕대를 실은 채 주행 중에 저장한 뒤 재개해서 붕대를 꺼냅니다.
+마지막 두 명령은 동료와 자동차로 서쪽 구역에 갔다가 후진으로 돌아옵니다. 셸에서 `$`가 바뀌지 않도록 작은따옴표를 사용하세요.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -710,7 +733,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.30.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.31.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

@@ -1,0 +1,388 @@
+//! Rotations sweep each mount in 45 degree steps before travelling.
+//! Every traversed square is checked, even at top speed or in reverse.
+use super::{road, Vehicle, VehicleCatalog, World, FACINGS};
+use crate::{BodyPart, Direction, InjuryKind, Outcome, Point, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+use serde::Serialize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VehicleAction {
+    Board,
+    Exit,
+    Start,
+    Stop,
+    /// Both inputs range from -1 to 1. Positive steer turns clockwise.
+    Drive {
+        steer: i8,
+        throttle: i8,
+    },
+    Brake,
+    Store(u64),
+    Retrieve(u64),
+    Refuel {
+        item: u64,
+        amount: u16,
+    },
+    /// Charge a portable cell from the vehicle, or feed its charge back.
+    Charge {
+        item: u64,
+        amount: u32,
+    },
+    Discharge {
+        item: u64,
+        amount: u32,
+    },
+    ToggleLights,
+}
+
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct VehicleReport {
+    pub moved: u8,
+    pub collision: bool,
+    /// Reached a map edge. Local-only drives brake there without damage.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edge: Option<Direction>,
+    /// BN map id on first arrival. The destination zone is World::active_zone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_region: Option<String>,
+    pub transferred: u32,
+    pub produced: Vec<u64>,
+    pub elapsed: u64,
+}
+
+impl World<'_> {
+    pub fn vehicle_action(&mut self, id: u32, action: VehicleAction) -> Result<VehicleReport> {
+        self.act_vehicle(id, action, None)
+    }
+
+    pub(super) fn act_vehicle(
+        &mut self,
+        id: u32,
+        action: VehicleAction,
+        route: Option<super::travel::Roads<'_>>,
+    ) -> Result<VehicleReport> {
+        use VehicleAction::*;
+        let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
+        let aboard = self.boarded_vehicle().map(|v| v.id);
+        ensure!(
+            self.hp > 0 && self.nearby(&v) && aboard.map_or(true, |active| active == id),
+            "vehicle out of reach"
+        );
+        ensure!(
+            v.speed == 0 || matches!(action, Drive { .. } | Brake),
+            "brake first"
+        );
+        let data = self.fleet.as_ref().expect("enabled").data.clone();
+        let mut next = self.clone();
+        next.clear_action_feedback();
+        next.reset_aim();
+        let mut report = VehicleReport::default();
+        let mut turns = 1;
+        match action {
+            Board => {
+                ensure!(aboard.is_none(), "already aboard");
+                next.player = v.seat(&data).context("no working driver's seat")?;
+                next.running = false;
+                if let Some(mobility) = &mut next.mobility {
+                    mobility.posture = crate::Posture::Standing;
+                }
+                next.enter_water();
+                next.fleet.as_mut().expect("enabled").state.boarded = Some(id);
+                next.board_followers(&v, &data);
+            }
+            Exit => {
+                ensure!(
+                    aboard == Some(id) && !v.engine_on,
+                    "stop engine before leaving"
+                );
+                next.leave_with_passengers(&v)?;
+            }
+            Start => {
+                ensure!(
+                    aboard == Some(id)
+                        && !v.engine_on
+                        && v.seat(&data) == Some(self.player)
+                        && v.source(&data, 2).is_some(),
+                    "engine unavailable"
+                );
+                v.engine_on = true;
+            }
+            Stop => {
+                ensure!(aboard == Some(id) && v.engine_on, "engine stopped");
+                v.engine_on = false;
+            }
+            Brake => {
+                ensure!(aboard == Some(id) && v.speed != 0, "vehicle stationary");
+                turns = next.drive(&mut v, &data, None, &mut report, route)?;
+            }
+            Drive { steer, throttle } => {
+                ensure!(aboard == Some(id) && v.engine_on, "start the engine first");
+                turns = next.drive(&mut v, &data, Some((steer, throttle)), &mut report, route)?;
+            }
+            Store(item) => {
+                next.store_cargo(item)?;
+                v.cargo.push(item);
+                let available = v
+                    .working(&data)
+                    .filter(|(_, d)| d.flags.contains("CARGO"))
+                    .fold(0_u64, |n, (_, d)| n.saturating_add(d.size_ml));
+                ensure!(
+                    available > 0 && next.cargo_volume(&v).is_some_and(|n| n <= available),
+                    "cargo space exhausted"
+                );
+            }
+            Retrieve(item) => {
+                let i = v
+                    .cargo
+                    .iter()
+                    .position(|n| *n == item)
+                    .context("item not in vehicle")?;
+                next.retrieve_cargo(item)?;
+                v.cargo.remove(i);
+            }
+            Refuel { item, amount } => {
+                ensure!(!v.engine_on, "stop engine before refuelling");
+                report.transferred = v.refill(&mut next, &data, item, amount)?;
+            }
+            Charge { item, amount } | Discharge { item, amount } => {
+                report.transferred = v.transfer(
+                    &mut next,
+                    &data,
+                    item,
+                    amount,
+                    matches!(action, Charge { .. }),
+                )?;
+            }
+            ToggleLights => {
+                ensure!(
+                    v.lights_on || v.lamp_watts(&data) > 0 && v.battery_j > 0,
+                    "lights unavailable"
+                );
+                v.lights_on = !v.lights_on;
+            }
+        }
+        if v.battery_j == 0 {
+            v.lights_on = false;
+        }
+        if next.boarded_vehicle().is_some() {
+            next.move_passengers(&v);
+        }
+        *next.vehicle_mut(id) = v;
+        next.refresh_vehicle_sight();
+        if next.active_zone() == self.active_zone() && next.player != self.player {
+            next.rider_scent(self.player);
+        }
+        let load = next.load();
+        let elapsed = turns * MOVES_PER_TURN;
+        next.advance_clock(Outcome::Waited, elapsed, elapsed, load);
+        report.elapsed = next.elapsed_moves - self.elapsed_moves;
+        *self = next;
+        Ok(report)
+    }
+    fn drive(
+        &mut self,
+        v: &mut Vehicle,
+        data: &VehicleCatalog,
+        input: Option<(i8, i8)>,
+        report: &mut VehicleReport,
+        route: Option<super::travel::Roads<'_>>,
+    ) -> Result<u32> {
+        let (steer, throttle) = input.unwrap_or_default();
+        ensure!(
+            (-1..=1).contains(&steer) && (-1..=1).contains(&throttle),
+            "invalid driver input"
+        );
+        let speed = if input.is_none() {
+            // Service brakes remove two squares per turn, without driving
+            // the motor. A fast vehicle still has a stopping distance.
+            v.speed.signum() * (v.speed.abs() - 2).max(0)
+        } else {
+            (v.speed + throttle).clamp(-2, 4)
+        };
+        ensure!(speed != 0 || v.speed != 0, "no movement requested");
+        v.speed = speed;
+        if speed == 0 {
+            return Ok(1);
+        }
+        ensure!(
+            v.working(data)
+                .filter(|(_, d)| d.flags.contains("WHEEL"))
+                .count()
+                >= 2
+                && v.seat(data) == Some(self.player),
+            "vehicle cannot roll"
+        );
+        ensure!(
+            steer == 0 || v.working(data).any(|(_, d)| d.flags.contains("STEERABLE")),
+            "steering unavailable"
+        );
+        let mut heading = FACINGS
+            .iter()
+            .position(|&dir| dir == v.facing)
+            .expect("heading");
+        let mut impact = None;
+        let mut cost = 2;
+        let mut candidate = v.clone();
+        if steer != 0 {
+            // Keep the original quarter-turn controls for local callers.
+            for _ in 0..if route.is_some() { 1 } else { 2 } {
+                heading = (heading + 8).wrapping_add_signed(isize::from(steer)) % 8;
+                candidate.facing = FACINGS[heading];
+                impact = self.obstruction(v, &candidate, &mut cost);
+                if impact.is_some() {
+                    break;
+                }
+                v.facing = candidate.facing;
+            }
+        }
+        let direction = FACINGS[(heading + if speed < 0 { 4 } else { 0 }) % 8];
+        for _ in 0..speed.unsigned_abs() {
+            if impact.is_some() {
+                break;
+            }
+            if self.crosses_edge(v, direction) {
+                if let Some(route) = route {
+                    report.moved +=
+                        self.transfer_vehicle(v, data, direction, route, &mut cost, report)?;
+                } else {
+                    v.speed = 0;
+                    report.edge = Some(direction);
+                }
+                break;
+            }
+            candidate.origin = v.origin.neighbor(direction).expect("inside map");
+            impact = self.obstruction(v, &candidate, &mut cost);
+            if impact.is_some() {
+                break;
+            }
+            v.origin = candidate.origin;
+            report.moved += 1;
+        }
+        let turns = u32::from(report.moved)
+            .div_ceil(u32::from(speed.unsigned_abs()))
+            .max(1);
+        if input.is_some() && (report.moved > 0 || impact.is_some()) {
+            for _ in 0..turns {
+                let source = v
+                    .source(data, cost)
+                    .context("insufficient fuel or charge")?;
+                v.run_engine(self, data, source)?;
+            }
+        }
+        self.player = v.seat(data).context("driver seat lost")?;
+        if let Some((i, point)) = impact {
+            let severity = u16::from(speed.unsigned_abs()).pow(2);
+            let damage = severity * 10;
+            if let Some(at) = point {
+                if let Some(index) = self.zombies.iter().position(|m| m.position == at) {
+                    ensure!(
+                        self.finish_strike(index, damage * 2) != Outcome::Blocked,
+                        "blocked collision loot"
+                    );
+                }
+                if let Some(other) = self.vehicle_at(at).filter(|o| o.id != v.id) {
+                    let mut other = other.clone();
+                    let j = other
+                        .parts
+                        .iter()
+                        .position(|p| other.position(p.offset) == Some(at))
+                        .expect("occupied");
+                    other.impact(data, self.map.catalog(), j, damage);
+                    let id = other.id;
+                    *self.vehicle_mut(id) = other;
+                }
+            }
+            let belt = v.working(data).any(|(p, d)| {
+                d.flags.contains("SEATBELT") && v.position(p.offset) == Some(self.player)
+            });
+            let seats = self
+                .fleet
+                .as_ref()
+                .expect("enabled")
+                .state
+                .passengers
+                .clone();
+            for (id, offset) in seats {
+                let buckled = v
+                    .working(data)
+                    .any(|(part, d)| part.offset == offset && d.flags.contains("SEATBELT"));
+                self.hurt_npc(id, if buckled { severity } else { severity * 2 });
+            }
+            v.impact(data, self.map.catalog(), i, damage);
+            self.receive_damage(
+                BodyPart::Torso,
+                if belt { severity } else { severity * 2 },
+                InjuryKind::Bash,
+            );
+            report.collision = true;
+        } else if v.source(data, 2).is_none() {
+            v.engine_on = false;
+            v.speed = 0;
+        }
+        Ok(turns)
+    }
+    pub(super) fn driving_obstacle(&self, at: Point, id: u32) -> bool {
+        !road(&self.map, at)
+            || self
+                .npc_at(at)
+                .is_some_and(|n| !self.is_vehicle_passenger(n.id))
+            || self.zombies.iter().any(|z| z.position == at)
+            || self.vehicle_at(at).is_some_and(|other| other.id != id)
+    }
+    fn obstruction(
+        &self,
+        from: &Vehicle,
+        to: &Vehicle,
+        cost: &mut u16,
+    ) -> Option<(usize, Option<Point>)> {
+        for (index, part) in from.parts.iter().enumerate() {
+            let Some(target) = to.position(part.offset) else {
+                return Some((index, None));
+            };
+            let origin = from.position(part.offset).expect("registered mount");
+            let mut previous = origin;
+            for at in origin.line_to(target) {
+                if previous.x != at.x && previous.y != at.y {
+                    // A diagonal move sweeps the corners on both sides.
+                    for side in [
+                        Point {
+                            x: previous.x,
+                            y: at.y,
+                        },
+                        Point {
+                            x: at.x,
+                            y: previous.y,
+                        },
+                    ] {
+                        if self.driving_obstacle(side, from.id) {
+                            return Some((index, Some(side)));
+                        }
+                    }
+                }
+                previous = at;
+                if self.driving_obstacle(at, from.id) {
+                    return Some((index, Some(at)));
+                }
+                *cost = (*cost).max(self.map.standing_cost(at).expect("road"));
+            }
+        }
+        None
+    }
+}
+impl Vehicle {
+    fn impact(&mut self, data: &VehicleCatalog, items: &crate::Catalog, index: usize, damage: u16) {
+        let offset = self.parts[index].offset;
+        for part in self.parts.iter_mut().filter(|p| p.offset == offset) {
+            part.hp = part.hp.saturating_sub(damage);
+            if part.hp == 0 {
+                part.charges = 0;
+            }
+        }
+        self.speed = 0;
+        self.engine_on = false;
+        self.battery_j = self.battery_j.min(self.capacity(data, items));
+        if self.battery_j == 0 || self.lamp_watts(data) == 0 {
+            self.lights_on = false;
+        }
+    }
+}

@@ -20,6 +20,7 @@ mod senses;
 mod tests;
 mod treatment;
 mod valley;
+mod vehicles;
 mod weather;
 
 use std::fmt::Display;
@@ -313,8 +314,10 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         let phase = game.phase;
-        let show_toggle =
-            game.world.survivor().is_some() && session.mode == Mode::Move && !phase.finished();
+        let show_toggle = game.world.survivor().is_some()
+            && game.world.boarded_vehicle().is_none()
+            && session.mode == Mode::Move
+            && !phase.finished();
         let compact = show_toggle && cols < 64;
         let location;
         let (color, text) = match phase {
@@ -510,6 +513,9 @@ impl View {
     /// Wear and pickup are mutually exclusive. Use this row for either
     /// event so the hit, retaliation and elapsed time keep their own line.
     fn pickup_line(&self, game: &Mission, cols: u16) -> String {
+        if let Some(feedback) = self.vehicle_feedback(game, usize::from(cols).saturating_sub(2)) {
+            return self.paint(WATER, format!("  {feedback}"));
+        }
         if let Some(feedback) = self.community_feedback(game, usize::from(cols).saturating_sub(2)) {
             return self.paint(WATER, format!("  {feedback}"));
         }
@@ -741,9 +747,31 @@ impl View {
             | Mode::Mobility
             | Mode::Homestead
             | Mode::Community
+            | Mode::Vehicle
             | Mode::Weather
             | Mode::Combat
             | Mode::Aim => {}
+        }
+        if session.mode == Mode::Move
+            && !game.phase.finished()
+            && game.world.boarded_vehicle().is_some()
+        {
+            return tr(
+                "$E 시동 전환   $L 조명   $B 하차",
+                "$E engine   $L lights   $B exit",
+            )
+            .into();
+        }
+        if session.mode == Mode::Move
+            && !game.phase.finished()
+            && !crate::controls::VehicleMenu::nearby(&game.world).is_empty()
+            && game.last.map_or(true, |(o, _)| matches!(o, Outcome::Moved))
+        {
+            return tr(
+                "V 차량   $ 조작   $B 탑승",
+                "V vehicle   $ controls   $B board",
+            )
+            .into();
         }
         let Some((outcome, cost)) = game.last else {
             if session.mode == Mode::Aim {
@@ -1163,6 +1191,8 @@ impl View {
                         if hostile { DANGER } else { MINT },
                         if hostile { 'X' } else { 'N' },
                     ));
+                } else if pos != player && in_sight && game.world.vehicle_at(pos).is_some() {
+                    row.push_str(&self.paint(WATER, 'V'));
                 } else if let Some(exit) = exits
                     .iter()
                     .find(|exit| exit.position == pos && pos != player)
@@ -1256,6 +1286,7 @@ impl View {
                         | Mode::Mobility
                         | Mode::Homestead
                         | Mode::Community
+                        | Mode::Vehicle
                         | Mode::Weather
                 ) && !game.world.active_explosives().is_empty() =>
                 {
@@ -1270,6 +1301,7 @@ impl View {
                         | Mode::Mobility
                         | Mode::Homestead
                         | Mode::Community
+                        | Mode::Vehicle
                         | Mode::Weather
                 ) =>
                 {
@@ -1314,6 +1346,8 @@ impl View {
             lines.extend(self.character_panel(session, cols, rows));
         } else if session.mode == Mode::Weather {
             lines.extend(self.weather_panel(game, cols));
+        } else if session.mode == Mode::Vehicle {
+            lines.extend(self.vehicle_panel(session, cols, rows));
         } else if session.mode == Mode::Community {
             lines.extend(self.community_panel(session, cols, rows));
         } else if session.mode == Mode::Mobility {
@@ -1429,6 +1463,21 @@ impl View {
                             " I inventory   P save   R restart   Q quit",
                         )
                     }
+                    .into(),
+                );
+            } else if session.mode == Mode::Move && game.world.boarded_vehicle().is_some() {
+                lines.push(
+                    tr(
+                        " W/S 가속·후진   A/D 회전   5 제동   . 관성 주행",
+                        " W/S accelerate/reverse   A/D turn   5 brake   . coast",
+                    )
+                    .into(),
+                );
+                lines.push(
+                    tr(
+                        " $ 차량   I 소지품   P 저장   R 재시작   Q 종료",
+                        " $ vehicle   I inventory   P save   R restart   Q quit",
+                    )
                     .into(),
                 );
             } else if game.world.ranged_enabled() {

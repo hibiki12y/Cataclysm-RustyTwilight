@@ -1,0 +1,327 @@
+//! Optional grid vehicles. Parts retain BN mount coordinates while the vehicle
+//! rotates. All state, including parked vehicles, belongs to the campaign.
+mod data;
+mod drive;
+mod place;
+mod power;
+mod riders;
+mod save;
+mod travel;
+mod vision;
+pub(super) use vision::VehicleSight;
+mod work;
+pub use data::{Mount, PartDefinition, VehicleCatalog, VehiclePrototype};
+pub use drive::{VehicleAction, VehicleReport};
+pub use work::VehicleWork;
+
+use super::World;
+use crate::{Calendar, Catalog, Direction, Map, Point};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+const FACINGS: [Direction; 8] = [
+    Direction::East,
+    Direction::SouthEast,
+    Direction::South,
+    Direction::SouthWest,
+    Direction::West,
+    Direction::NorthWest,
+    Direction::North,
+    Direction::NorthEast,
+];
+const MAX_VEHICLES: usize = 4096;
+const MAX_PARTS: usize = 4096;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct VehiclePart {
+    pub part: String,
+    pub offset: [i16; 2],
+    pub hp: u16,
+    pub fuel: Option<String>,
+    pub charges: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Vehicle {
+    pub id: u32,
+    pub prototype: String,
+    pub zone: String,
+    pub origin: Point,
+    pub facing: Direction,
+    /// Signed squares travelled by one driving action.
+    pub speed: i8,
+    pub engine_on: bool,
+    pub lights_on: bool,
+    pub parts: Vec<VehiclePart>,
+    pub cargo: Vec<u64>,
+    /// Store joules so a 10 watt lamp draws a full kJ after 100 seconds.
+    pub battery_j: u64,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct State {
+    rules: u64,
+    vehicles: Vec<Vehicle>,
+    boarded: Option<u32>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    passengers: BTreeMap<u32, [i16; 2]>,
+    populated: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Fleet {
+    data: VehicleCatalog,
+    calendar: Calendar,
+    pub(super) sight: vision::VehicleSight,
+    pub(super) state: State,
+}
+
+impl Vehicle {
+    pub fn position(&self, [x, y]: [i16; 2]) -> Option<Point> {
+        // Advance each square ring by one eighth. Unlike independent
+        // rounding of sin/cos, this is a bijection on integer mount points.
+        let (x, y) = (i32::from(x), i32::from(y));
+        let r = x.abs().max(y.abs());
+        let (a, b) = ((x - y).clamp(-r, r), (x + y).clamp(-r, r));
+        use Direction::*;
+        let (dx, dy) = match self.facing {
+            East => (x, y),
+            SouthEast => (a, b),
+            South => (-y, x),
+            SouthWest => (-b, a),
+            West => (-x, -y),
+            NorthWest => (-a, -b),
+            North => (y, -x),
+            NorthEast => (b, -a),
+        };
+        Some(Point {
+            x: (i32::from(self.origin.x) + dx).try_into().ok()?,
+            y: (i32::from(self.origin.y) + dy).try_into().ok()?,
+        })
+    }
+    pub fn occupies(&self, at: Point) -> bool {
+        self.parts
+            .iter()
+            .any(|p| self.position(p.offset) == Some(at))
+    }
+    pub fn charge(&self) -> u64 {
+        self.battery_j / 1000
+    }
+    pub fn fuel(&self, id: &str) -> u64 {
+        self.parts
+            .iter()
+            .filter(|p| p.hp > 0 && p.fuel.as_deref() == Some(id))
+            .map(|p| u64::from(p.charges))
+            .sum()
+    }
+    fn working<'a>(
+        &'a self,
+        data: &'a VehicleCatalog,
+    ) -> impl Iterator<Item = (&'a VehiclePart, &'a PartDefinition)> {
+        self.parts
+            .iter()
+            .filter(|p| p.hp > 0)
+            .map(|p| (p, &data.parts()[&p.part]))
+    }
+    fn seat(&self, data: &VehicleCatalog) -> Option<Point> {
+        self.working(data)
+            .filter(|(_, d)| d.flags.contains("BOARDABLE"))
+            .filter_map(|(p, _)| {
+                self.working(data)
+                    .any(|(q, d)| q.offset == p.offset && d.flags.contains("CONTROLS"))
+                    .then(|| self.position(p.offset))
+                    .flatten()
+            })
+            .next()
+    }
+    fn storage(&self, data: &VehicleCatalog) -> u64 {
+        // A damaged cargo compartment can still be unloaded.
+        self.parts
+            .iter()
+            .map(|p| &data.parts()[&p.part])
+            .filter(|d| d.flags.contains("CARGO"))
+            .fold(0_u64, |n, d| n.saturating_add(d.size_ml))
+    }
+}
+fn road(map: &Map<'_>, p: Point) -> bool {
+    map.standing_cost(p).is_some()
+        && map.at(p).is_some_and(|c| {
+            !c.terrain.flags.contains("DEEP_WATER") && !c.terrain.flags.contains("NO_FLOOR")
+        })
+}
+
+impl World<'_> {
+    pub fn enable_vehicles(&mut self, data: &VehicleCatalog, calendar: Calendar) -> Result<()> {
+        ensure!(
+            self.fleet.is_none() && self.elapsed_moves == 0 && self.hp > 0,
+            "vehicles need a live new world"
+        );
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&(data.0.hash, calendar))?;
+        let items = self.map.catalog();
+        for part in data.parts().values() {
+            if let Some(item) = items.item_definition(&part.item) {
+                hash.record(&(&part.item, item.battery, item.container))?;
+            }
+        }
+        self.fleet = Some(Fleet {
+            data: data.clone(),
+            calendar,
+            sight: Default::default(),
+            state: State {
+                rules: hash.finish(),
+                ..State::default()
+            },
+        });
+        Ok(())
+    }
+    pub fn vehicles_enabled(&self) -> bool {
+        self.fleet.is_some()
+    }
+    pub fn vehicles(&self) -> impl Iterator<Item = &Vehicle> {
+        self.fleet.iter().flat_map(|f| &f.state.vehicles)
+    }
+    pub fn vehicle(&self, id: u32) -> Option<&Vehicle> {
+        self.fleet
+            .as_ref()?
+            .state
+            .vehicles
+            .get(id.checked_sub(1)? as usize)
+    }
+    fn vehicle_mut(&mut self, id: u32) -> &mut Vehicle {
+        &mut self.fleet.as_mut().expect("enabled").state.vehicles[id as usize - 1]
+    }
+    pub(in crate::world) fn occupied_mounts(&self) -> impl Iterator<Item = Point> + '_ {
+        self.vehicles()
+            .filter(|v| v.zone == self.active_zone())
+            .flat_map(|v| v.parts.iter().filter_map(move |p| v.position(p.offset)))
+    }
+    pub fn vehicle_at(&self, p: Point) -> Option<&Vehicle> {
+        self.vehicle_in_zone(self.active_zone(), p)
+    }
+    pub(super) fn vehicle_in_zone(&self, zone: &str, p: Point) -> Option<&Vehicle> {
+        self.vehicles().find(|v| v.zone == zone && v.occupies(p))
+    }
+    pub fn boarded_vehicle(&self) -> Option<&Vehicle> {
+        self.vehicle(self.fleet.as_ref()?.state.boarded?)
+    }
+    pub fn vehicle_capacity(&self, id: u32) -> Option<u64> {
+        Some(
+            self.vehicle(id)?
+                .capacity(&self.fleet.as_ref()?.data, self.map.catalog())
+                / 1000,
+        )
+    }
+    pub fn vehicle_storage(&self, id: u32) -> Option<(u64, u64)> {
+        let v = self.vehicle(id)?;
+        Some((self.cargo_volume(v)?, v.storage(&self.fleet.as_ref()?.data)))
+    }
+    fn cargo_volume(&self, v: &Vehicle) -> Option<u64> {
+        v.cargo
+            .iter()
+            .try_fold(0u64, |n, &id| n.checked_add(self.cargo_size(id)?))
+    }
+    fn nearby(&self, v: &Vehicle) -> bool {
+        v.zone == self.active_zone()
+            && v.parts
+                .iter()
+                .filter_map(|p| v.position(p.offset))
+                .any(|p| p.x.abs_diff(self.player.x) <= 1 && p.y.abs_diff(self.player.y) <= 1)
+    }
+    fn vacant(&self, at: Point) -> bool {
+        self.player != at
+            && road(&self.map, at)
+            && self.npc_at(at).is_none()
+            && !self.zombies.iter().any(|z| z.position == at)
+            && self.vehicle_at(at).is_none()
+    }
+
+    pub fn spawn_vehicle(
+        &mut self,
+        prototype: &str,
+        origin: Point,
+        facing: Direction,
+        fuel_pct: u8,
+    ) -> Result<u32> {
+        let fleet = self.fleet.as_ref().context("vehicles disabled")?;
+        ensure!(
+            self.hp > 0
+                && fleet.state.vehicles.len() < MAX_VEHICLES
+                && fuel_pct <= 100
+                && self.map.at(origin).is_some(),
+            "invalid vehicle placement"
+        );
+        let template = fleet
+            .data
+            .prototypes()
+            .get(prototype)
+            .context("unknown vehicle")?;
+        ensure!(!template.parts.is_empty(), "empty vehicle");
+        let id = fleet.state.vehicles.len() as u32 + 1;
+        let mut vehicle = Vehicle {
+            id,
+            prototype: prototype.into(),
+            zone: self.active_zone().into(),
+            origin,
+            facing,
+            speed: 0,
+            engine_on: false,
+            lights_on: false,
+            battery_j: 0,
+            cargo: vec![],
+            parts: vec![],
+        };
+        for mount in &template.parts {
+            let def = &fleet.data.parts()[&mount.part];
+            let at = vehicle
+                .position(mount.offset)
+                .context("vehicle outside map")?;
+            ensure!(self.vacant(at), "blocked vehicle mount {at:?}");
+            let fuel = mount
+                .fuel
+                .as_deref()
+                .filter(|fuel| tank_capacity(self.map.catalog(), def, fuel) > 0);
+            let charges = fuel.map_or(0, |fuel| {
+                u64::from(tank_capacity(self.map.catalog(), def, fuel)) * u64::from(fuel_pct) / 100
+            });
+            vehicle.parts.push(VehiclePart {
+                part: mount.part.clone(),
+                offset: mount.offset,
+                hp: def.durability,
+                fuel: fuel.map(str::to_owned),
+                charges: charges as u32,
+            });
+        }
+        vehicle.battery_j =
+            vehicle.capacity(&fleet.data, self.map.catalog()) * u64::from(fuel_pct) / 100;
+        self.fleet
+            .as_mut()
+            .expect("enabled")
+            .state
+            .vehicles
+            .push(vehicle);
+        self.refresh_vehicle_sight();
+        Ok(id)
+    }
+}
+fn tank_capacity(items: &Catalog, def: &PartDefinition, fuel: &str) -> u32 {
+    if !def.flags.contains("FLUIDTANK") {
+        return 0;
+    }
+    let Some(liquid) = items
+        .item_definition(fuel)
+        .filter(|l| l.liquid && l.count_by_charges && l.volume_ml > 0)
+    else {
+        return 0;
+    };
+    let Some(container) = items.item_definition(&def.item).and_then(|it| it.container) else {
+        return 0;
+    };
+    let capacity = u128::from(container.capacity_ml) * u128::from(liquid.stack_size)
+        / liquid.volume_ml as u128;
+    u32::try_from(capacity).unwrap_or(u32::MAX)
+}

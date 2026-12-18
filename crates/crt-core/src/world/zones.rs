@@ -92,6 +92,17 @@ impl<'a> World<'a> {
         destination: Option<Self>,
         arrival: Option<Point>,
     ) -> Result<()> {
+        self.transition(id, destination, arrival, None)
+    }
+
+    /// Only a vehicle transfer may move the driver onto a reserved mount.
+    pub(super) fn transition(
+        &mut self,
+        id: &str,
+        destination: Option<Self>,
+        arrival: Option<Point>,
+        driver: Option<u32>,
+    ) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         ensure!(!id.trim().is_empty(), "empty zone id");
         ensure!(id != self.active_zone(), "already in zone {id}");
@@ -107,6 +118,11 @@ impl<'a> World<'a> {
             self.npc_in_zone(id, landing).is_none(),
             "NPC blocking arrival"
         );
+        ensure!(
+            self.boarded_vehicle().map(|v| v.id) == driver
+                && self.vehicle_in_zone(id, landing).map(|v| v.id) == driver,
+            "vehicle blocking transition"
+        );
         let mut next = if let Some(new) = destination {
             ensure!(
                 !self.zones.parked.contains_key(id),
@@ -120,6 +136,7 @@ impl<'a> World<'a> {
                 new.elapsed_moves == 0
                     && new.hp > 0
                     && new.community.is_none()
+                    && new.fleet.is_none()
                     && new.zones.parked.is_empty()
                     && new.active_explosives().is_empty(),
                 "expected a fresh map for zone {id}"
@@ -167,6 +184,7 @@ impl<'a> World<'a> {
         self.enter_environment(&old, id, next.paused_at);
         self.enter_settlement(next.paused_at);
         self.enter_water();
+        self.refresh_vehicle_sight();
         self.change_senses_zone(&old, id);
         self.follow_across(&old, previous.player);
         self.zones.parked.insert(old, Arc::new(previous));

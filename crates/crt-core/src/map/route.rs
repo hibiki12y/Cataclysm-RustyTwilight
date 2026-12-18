@@ -77,15 +77,16 @@ impl<'a> Map<'a> {
         to: Point,
         distance: Distance,
         open_cost: u32,
-        avoid: Option<Point>,
+        avoid: impl IntoIterator<Item = Point>,
         adjust: impl Fn(u32, bool) -> u32,
     ) -> Option<Route> {
         let origin = self.index(from)?;
         let target = self.index(to)?;
         self.walk_cost(self.cells[origin])?;
         let mut passable: Vec<_> = self.cells.iter().map(|&cell| self.passage(cell)).collect();
-        if let Some(index) = avoid
-            .and_then(|pos| self.index(pos))
+        for index in avoid
+            .into_iter()
+            .filter_map(|pos| self.index(pos))
             .filter(|i| *i != origin)
         {
             passable[index] = None;

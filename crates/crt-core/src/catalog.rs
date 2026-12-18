@@ -37,6 +37,7 @@ pub use protection::{ArmorLayer, ArmorProfile};
 pub use ranged::{AmmoStats, ExplosionStats, GunStats, MagazineStats, ShotStats};
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
+pub(crate) use weapon::volume_ml;
 pub use weapon::{DurabilityStats, WeaponStats};
 
 use crate::mapgen::{
@@ -168,6 +169,7 @@ pub struct Catalog {
     source: Option<PathBuf>,
     recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
     community: std::sync::OnceLock<crate::community::CommunityCatalog>,
+    vehicles: std::sync::OnceLock<crate::vehicles::VehicleCatalog>,
     terrain: Definitions,
     furniture: Definitions,
     items: items::ItemCatalog,
@@ -307,6 +309,16 @@ impl Catalog {
             .context("community data directory is missing")?;
         let catalog = crate::community::CommunityCatalog::load(root)?;
         Ok(self.community.get_or_init(|| catalog))
+    }
+
+    /// Share vehicle assemblies and placement rules across games using this data root.
+    pub fn vehicle_catalog(&self) -> Result<&crate::vehicles::VehicleCatalog> {
+        if let Some(catalog) = self.vehicles.get() {
+            return Ok(catalog);
+        }
+        let root = self.source().context("vehicle data directory is missing")?;
+        let catalog = crate::vehicles::VehicleCatalog::load(root)?;
+        Ok(self.vehicles.get_or_init(|| catalog))
     }
 
     pub fn terrain(&self, id: &str) -> Option<&Definition> {
@@ -705,6 +717,7 @@ impl Sources {
             source: None,
             recipes: Default::default(),
             community: Default::default(),
+            vehicles: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             groups: self.groups,

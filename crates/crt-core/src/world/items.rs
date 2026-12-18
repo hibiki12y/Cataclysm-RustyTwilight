@@ -11,6 +11,7 @@ mod food;
 mod liquids;
 mod profile;
 pub(super) mod snapshot;
+mod vehicle;
 mod zones;
 
 pub use ammunition::RangedWeaponState;
@@ -140,6 +141,7 @@ struct Quantities {
 pub(super) struct Items {
     /// First instance id to batch. As items move, only their location changes.
     batches: BTreeMap<u64, Batch>,
+    pub(super) cargo: BTreeMap<u64, Batch>,
     last_id: u64,
     /// Cached totals for rendering each visible square.
     ground: HashMap<Point, Vec<(Item, u16)>>,

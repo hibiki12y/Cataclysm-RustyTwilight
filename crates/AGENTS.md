@@ -172,3 +172,8 @@
   door without advancing the player. Compare both dry land and a final
   swim with the price of the actual steps. Check NPC occupancy at both
   ends of a vault, push or pull before committing the action.
+- Initialize residents and vehicles on every staged floor, including the
+  water tower surface. Save before the first ascent. At a road crossing
+  check the driver, passenger and cargo on both sides, with the same
+  population order as an arrival on foot. Do not allow a vehicle to be
+  displaced by a vault or furniture or to block a forager indefinitely.

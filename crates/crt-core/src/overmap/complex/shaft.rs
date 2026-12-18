@@ -57,6 +57,9 @@ impl<'a> Building<'a> {
         if next.community_enabled() {
             next.populate_residents(self.sections(0), self.seed)?;
         }
+        if next.vehicles_enabled() {
+            next.populate_vehicle_sections(self.sections(0), self.seed)?;
+        }
         next.enter_zone_at(&lower.zone_id(), Some(shaft), at)?;
         *w = next;
         Ok(())

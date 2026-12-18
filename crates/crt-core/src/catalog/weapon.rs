@@ -195,7 +195,7 @@ pub(super) fn mass_mg(value: &Value) -> Option<i64> {
     Some(total)
 }
 
-pub(super) fn volume_ml(value: &Value) -> Option<i64> {
+pub(crate) fn volume_ml(value: &Value) -> Option<i64> {
     if let Some(units) = value.as_i64() {
         return units.checked_mul(250);
     }

@@ -49,6 +49,7 @@ enum Revision {
     Levels,
     Community,
     Mobility,
+    Vehicles,
 }
 
 impl Revision {
@@ -76,6 +77,7 @@ impl Revision {
             "0.28.0" => Self::Levels,
             "0.29.0" => Self::Community,
             "0.30.0" => Self::Mobility,
+            "0.31.0" => Self::Vehicles,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -116,6 +118,8 @@ pub(crate) struct Checkpoint {
     community: Option<crate::controls::CommunityMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mobility: Option<crate::controls::MobilityMenu>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vehicle: Option<crate::controls::VehicleMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     clock: Option<crate::mission::ClockStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -364,6 +368,25 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Vehicle installation records a literal BN part id. Letters such as
+/// restart and quit are text only inside the bounded /id. input field.
+fn vehicle_keys(actions: &str) -> std::borrow::Cow<'_, str> {
+    if !actions.contains('$') || !actions.contains('/') {
+        return std::borrow::Cow::Borrowed(actions);
+    }
+    let mut segments = actions.split('$');
+    let mut keys = segments.next().unwrap_or_default().to_owned();
+    for command in segments {
+        keys.push('$');
+        if let Some(tail) = crate::controls::install_suffix(command) {
+            keys.push_str(tail);
+        } else {
+            keys.push_str(command);
+        }
+    }
+    std::borrow::Cow::Owned(keys)
+}
+
 fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     let FileContents {
         game,
@@ -409,6 +432,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Levels => Revision::Levels,
             CampaignRules::Community => Revision::Community,
             CampaignRules::Mobility => Revision::Mobility,
+            CampaignRules::Vehicles => Revision::Vehicles,
         };
         ensure!(
             introduced <= revision,
@@ -615,12 +639,25 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Community)),
         "invalid community menu"
     );
+    let vehicles = game
+        .campaign_rules
+        .is_some_and(|r| r >= crate::mission::CampaignRules::Vehicles);
+    ensure!(
+        game.vehicle.is_some() == (game.mode == Mode::Vehicle)
+            && (game.vehicle.is_none() || vehicles),
+        "invalid vehicle menu"
+    );
     ensure!(game.menu.valid(game.mode), "invalid saved item menu");
     // In particular, reject restart commands before replaying any untrusted input.
+    let keys = if vehicles {
+        vehicle_keys(&game.actions)
+    } else {
+        std::borrow::Cow::Borrowed(game.actions.as_str())
+    };
     ensure!(
-        game.actions
-            .chars()
+        keys.chars()
             .all(|key| "0123456789wasdhjklyubnoc.,;*".contains(key)
+                || (vehicles && matches!(key, '$' | 'e'))
                 || (game
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Crafting)
@@ -826,6 +863,13 @@ pub fn restore<'a>(
         );
         session.crafting = menu;
     }
+    if let Some(menu) = saved.vehicle {
+        ensure!(
+            menu.valid(&session.mission, saved.mode),
+            "invalid vehicle selection"
+        );
+        session.vehicle = menu;
+    }
     if let Some(menu) = saved.community {
         ensure!(
             menu.valid(&session.mission, saved.mode),
@@ -881,6 +925,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         homestead: (session.mode == Mode::Homestead).then(|| session.homestead.clone()),
         community: (session.mode == Mode::Community).then(|| session.community.clone()),
         mobility: (session.mode == Mode::Mobility).then_some(session.mobility),
+        vehicle: (session.mode == Mode::Vehicle).then(|| session.vehicle.clone()),
         hazard: session.initial.campaign.as_ref().and_then(|c| c.hazard),
         site: session
             .initial

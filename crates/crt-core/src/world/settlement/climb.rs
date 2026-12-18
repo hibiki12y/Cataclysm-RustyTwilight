@@ -83,7 +83,9 @@ impl World<'_> {
         // The tower's escape route includes a fall. An injured survivor can
         // still climb a chain-link fence slowly even when unable to run.
         ensure!(
-            self.posture() != crate::Posture::Prone && !self.swimming(),
+            self.boarded_vehicle().is_none()
+                && self.posture() != crate::Posture::Prone
+                && !self.swimming(),
             "cannot climb in this state"
         );
         let cell = self.work_square(fence)?;
@@ -104,6 +106,7 @@ impl World<'_> {
             .context("no landing past the fence")?;
         ensure!(
             self.npc_at(landing).is_none()
+                && self.vehicle_at(landing).is_none()
                 && !self.monsters().iter().any(|m| m.position == landing),
             "blocked landing"
         );

@@ -23,6 +23,7 @@ impl MobilityMenu {
         }
         !game.phase.finished()
             && game.world.mobility_enabled()
+            && game.world.boarded_vehicle().is_none()
             && self.direction.map_or(true, |dir| {
                 game.world
                     .player()
@@ -57,7 +58,9 @@ impl Mission<'_> {
 impl Session<'_> {
     pub(super) fn begin_mobility(&mut self) -> Result<()> {
         ensure!(
-            self.mission.world.mobility_enabled() && !self.mission.phase.finished(),
+            self.mission.world.mobility_enabled()
+                && self.mission.world.boarded_vehicle().is_none()
+                && !self.mission.phase.finished(),
             "movement options unavailable"
         );
         self.cancel();

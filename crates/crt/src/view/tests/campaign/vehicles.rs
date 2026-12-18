@@ -1,0 +1,201 @@
+//! Operate BN vehicles from the map and console. Only the ordinary key
+//! path builds the action history, including numbered parts and cargo.
+
+use super::*;
+use crt_core::vehicles::VehicleCatalog;
+
+fn garage(model: &str, fuel: u8) -> Mission<'static> {
+    let mut game = campaign(None).mission;
+    let (data, _) = populated_catalog();
+    static VEHICLES: OnceLock<VehicleCatalog> = OnceLock::new();
+    let cars = VEHICLES.get_or_init(|| VehicleCatalog::load(data.source().unwrap()).unwrap());
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows":vec![".".repeat(32);32],"fill_ter":"t_pavement"
+    }))
+    .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 9, y: 9 }).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_training(game.character().unwrap()).unwrap();
+    world
+        .enable_vehicles(cars, game.calendar().unwrap())
+        .unwrap();
+    world
+        .spawn_vehicle(model, Point { x: 10, y: 10 }, Direction::East, fuel)
+        .unwrap();
+    game.world = world;
+    game
+}
+
+/// Start a bicycle, turn from the map, block a moving exit and then
+/// brake, stop and dismount. The same movement must replay exactly.
+#[test]
+fn map_driving_requires_power_and_a_stationary_exit() {
+    let initial = garage("bicycle", 0);
+    let mut game = Session::new(initial.clone());
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("$ 조작", "$ controls")),
+            "{screen}"
+        )
+    });
+    game.key('$').unwrap();
+    assert!(game.key('e').is_err());
+    assert!(game.commands().is_empty());
+    screens(&game, |lang, screen| {
+        for label in [
+            "bicycle",
+            "0/20000 ml",
+            lang.text("B 승하차", "B board / exit"),
+            lang.text("M 수리", "M repair"),
+        ] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    });
+    game.replay("b$ewd").unwrap();
+    let world = &game.mission.world;
+    assert_eq!(
+        world.boarded_vehicle().unwrap().facing,
+        Direction::SouthEast
+    );
+    let now = world.elapsed_moves();
+    screens(&game, |lang, screen| {
+        assert!(screen.contains(lang.text("5 제동", "5 brake")), "{screen}")
+    });
+    game.key('$').unwrap();
+    assert!(game.key('b').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), now);
+    game.replay("5$e$b").unwrap();
+    assert!(game.mission.world.boarded_vehicle().is_none());
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(
+        game.mission.world.vehicle(1),
+        replay.mission.world.vehicle(1)
+    );
+    assert_eq!(
+        game.mission.world.elapsed_moves(),
+        replay.mission.world.elapsed_moves()
+    );
+}
+
+/// Correct a typed transfer amount and verify that charge flows in both
+/// directions. A powered lamp then consumes the actual vehicle energy.
+#[test]
+fn vehicle_and_portable_power_use_identical_transfer_rows() {
+    let mut initial = garage("bicycle_electric", 50);
+    let kind = populated_catalog()
+        .0
+        .item_kind("light_battery_cell")
+        .unwrap();
+    let cell = initial.world.give_starting_item(kind).unwrap();
+    let mut game = Session::new(initial.clone());
+    game.replay("$c*41\u{8}0").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("* 수량 40", "* amount 40")),
+            "{screen}"
+        );
+        assert!(screen.contains("light_battery_cell"), "{screen}");
+    });
+    assert!(game.vehicle.valid(&game.mission, game.mode));
+    game.replay(".$u*13.").unwrap();
+    assert_eq!(game.mission.world.battery(cell).unwrap().charges, 27);
+    let before = game.mission.world.vehicle(1).unwrap().battery_j;
+    assert_eq!(before, 223000);
+    game.replay("$l").unwrap();
+    assert!(game.mission.world.vehicle(1).unwrap().battery_j < before);
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(
+        game.mission.world.vehicle(1),
+        replay.mission.world.vehicle(1)
+    );
+}
+
+/// Empty fuel cannot start the engine. Transfer from a nearby filled
+/// jerrycan, then check its remaining contents and the starting engine.
+#[test]
+fn refuelling_takes_only_the_confirmed_amount() {
+    let mut initial = garage("motorcycle_cross", 0);
+    let item = initial
+        .world
+        .place_single_by_id(Point { x: 10, y: 9 }, "jerrycan")
+        .unwrap();
+    let kind = populated_catalog().0.item_kind("gasoline").unwrap();
+    initial.world.place_liquid(item, kind, 500).unwrap();
+    let mut game = Session::new(initial);
+    game.replay("$b$").unwrap();
+    assert!(game.key('e').is_err());
+    game.replay("f*113.").unwrap();
+    assert_eq!(game.mission.world.contents(item).unwrap().charges, 387);
+    assert_eq!(game.mission.vehicle_report().unwrap().transferred, 113);
+    game.replay("$e").unwrap();
+    assert!(game.mission.world.boarded_vehicle().unwrap().engine_on);
+}
+
+/// Stow a filled bottle taken from the ground and retrieve it to a worn
+/// jacket. The vessel and its nested liquid must retain their original ids.
+#[test]
+fn cargo_round_trip_preserves_both_physical_ids() {
+    let mut initial = garage("bicycle", 0);
+    let data = &populated_catalog().0;
+    let jacket = initial
+        .world
+        .give_starting_item(data.item_kind("jacket_leather").unwrap())
+        .unwrap();
+    let bottle = initial
+        .world
+        .place_single_by_id(Point { x: 10, y: 9 }, "bottle_plastic")
+        .unwrap();
+    let liquid = initial
+        .world
+        .place_liquid(bottle, data.item_kind("water_clean").unwrap(), 2)
+        .unwrap();
+    initial
+        .world
+        .apply(crt_core::Action::ToggleInstance(jacket));
+    let mut game = Session::new(initial);
+    game.replay("$o.").unwrap();
+    assert!(game.mission.world.instance(bottle).is_none());
+    assert!(game.mission.world.cargo_item(bottle).is_some());
+    game.replay("$t.").unwrap();
+    assert_eq!(game.mission.world.contents(bottle).unwrap().id, liquid);
+    assert!(game.mission.world.cargo_item(bottle).is_none());
+}
+
+/// Remove an actual bicycle horn using a nearby screwdriver. Enter the
+/// part id and reinstall it on the original mount without using a new horn.
+#[test]
+fn workbench_part_selection_and_id_entry_survive_replay() {
+    let mut initial = garage("bicycle", 0);
+    initial
+        .world
+        .place_single_by_id(Point { x: 10, y: 9 }, "screwdriver")
+        .unwrap();
+    let mut game = Session::new(initial.clone());
+    game.replay("$x3").unwrap();
+    screens(&game, |_, screen| {
+        assert!(screen.contains("horn_bicycle"), "{screen}")
+    });
+    game.replay(".$i").unwrap();
+    let index = game
+        .mission
+        .world
+        .vehicle(1)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.offset == [0, 0])
+        .unwrap()
+        + 1;
+    game.replay(&format!("{index}/horn_bicycle.")).unwrap();
+    assert!(game.vehicle.valid(&game.mission, game.mode));
+    game.key('.').unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), 30_000);
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(
+        game.mission.world.vehicle(1),
+        replay.mission.world.vehicle(1)
+    );
+}

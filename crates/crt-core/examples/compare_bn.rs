@@ -27,6 +27,8 @@ struct Reference {
     missions: BTreeMap<String, Value>,
     npc_classes: BTreeMap<String, String>,
     npc_templates: BTreeMap<String, Value>,
+    vehicle_parts: BTreeMap<String, Value>,
+    vehicle_mounts: BTreeMap<String, Vec<Value>>,
     terrain: BTreeMap<String, Value>,
     furniture: BTreeMap<String, Value>,
     zombies: BTreeMap<String, BTreeMap<String, u16>>,
@@ -2362,6 +2364,58 @@ fn compare_community(r: &Reference) -> Result<()> {
     Ok(())
 }
 
+/// Keep directional variants distinct. Ordered mounts are compared one by
+/// one so a matching total cannot mask misplaced seats or a changed fuel id.
+fn compare_vehicle_rules(r: &Reference) -> Result<()> {
+    let data = crt_core::vehicles::VehicleCatalog::load(Path::new("data/json"))?;
+    ensure!(!data.parts().is_empty(), "missing vehicle parts");
+    for (id, p) in data.parts() {
+        let rule = json!({"item":p.item, "location":p.location, "durability":p.durability,
+            "size_ml":p.size_ml, "power":p.power, "epower":p.epower, "consumption":p.consumption,
+            "flags":p.flags});
+        compare_record("vehicle part", id, rule, r.vehicle_parts.get(id))?;
+    }
+    let mut models = 0;
+    let mut mounts = 0;
+    for (id, model) in data.prototypes() {
+        let expected = r
+            .vehicle_mounts
+            .get(id)
+            .with_context(|| format!("missing BN vehicle {id}"))?;
+        // The BN test runner always loads TEST_DATA/vehicles.jsonc, which
+        // replaces these two ids from data/json/vehicles/test.json.
+        if matches!(id.as_str(), "scooter_test" | "scooter_electric_test") {
+            continue;
+        }
+        ensure!(
+            model.parts.len() == expected.len(),
+            "vehicle {id} mount count: BN {}, Rust {}",
+            expected.len(),
+            model.parts.len()
+        );
+        for (index, (m, bn)) in model.parts.iter().zip(expected).enumerate() {
+            let actual = json!([
+                m.part,
+                m.offset[0],
+                m.offset[1],
+                m.fuel.as_deref().unwrap_or("null")
+            ]);
+            ensure!(
+                bn == &actual,
+                "vehicle {id} mount {index}: BN {bn}, Rust {actual}"
+            );
+        }
+        mounts += expected.len();
+        models += 1;
+    }
+    ensure!(models > 0 && mounts > 0, "missing vehicle models");
+    println!(
+        "Matched BN on {} vehicle parts and {mounts} ordered mounts across {models} models.",
+        data.parts().len()
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let path = env::args_os()
         .nth(1)
@@ -2376,6 +2430,7 @@ fn main() -> Result<()> {
     compare_climate(&data, &reference)?;
     compare_access(&data, &maps, &reference)?;
     compare_community(&reference)?;
+    compare_vehicle_rules(&reference)?;
     compare_stats(&data, &reference)?;
     compare_food(&data, &reference.food)?;
     compare_training(&data, &reference.training)?;

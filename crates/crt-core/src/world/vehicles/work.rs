@@ -1,0 +1,206 @@
+//! Reuse the crafting planner for BN install, removal and repair materials.
+//! A successful operation consumes the base item only on installation.
+use super::{Vehicle, VehicleCatalog, VehiclePart, VehicleReport, World, MAX_PARTS};
+use crate::{
+    catalog::duration,
+    crafting::{Component, RecipeCatalog},
+    MOVES_PER_TURN,
+};
+use anyhow::{ensure, Context, Result};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum VehicleWork {
+    Install { part: String, offset: [i16; 2] },
+    Remove(usize),
+    Repair(usize),
+}
+
+impl Vehicle {
+    fn mounts(&self, data: &VehicleCatalog, offset: [i16; 2], flag: &str) -> bool {
+        self.working(data)
+            .any(|(p, d)| p.offset == offset && d.flags.contains(flag))
+    }
+    fn supports(&self, data: &VehicleCatalog, part: &VehiclePart) -> bool {
+        data.parts()[&part.part]
+            .flags
+            .iter()
+            .filter_map(|f| f.strip_prefix("NEEDS_"))
+            .filter(|f| f.contains("MOUNT"))
+            .all(|mount| self.mounts(data, part.offset, mount))
+    }
+    fn connected(&self) -> bool {
+        let mut cells: BTreeSet<_> = self.parts.iter().map(|p| p.offset).collect();
+        let Some(first) = cells.pop_first() else {
+            return false;
+        };
+        let mut check = vec![first];
+        while let Some([x, y]) = check.pop() {
+            for [dx, dy] in [[-1, 0], [1, 0], [0, -1], [0, 1]] {
+                if let (Some(a), Some(b)) = (x.checked_add(dx), y.checked_add(dy)) {
+                    if cells.remove(&[a, b]) {
+                        check.push([a, b]);
+                    }
+                }
+            }
+        }
+        cells.is_empty()
+    }
+}
+
+impl World<'_> {
+    pub fn vehicle_work(
+        &mut self,
+        id: u32,
+        work: VehicleWork,
+        recipes: &RecipeCatalog,
+        skills: &BTreeMap<String, u8>,
+    ) -> Result<VehicleReport> {
+        use VehicleWork::*;
+        let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
+        ensure!(
+            self.hp > 0
+                && self.boarded_vehicle().is_none()
+                && self.nearby(&v)
+                && !v.engine_on
+                && !v.lights_on,
+            "park and leave vehicle before working"
+        );
+        let data = &self.fleet.as_ref().expect("enabled").data;
+        let (name, offset, key) = match &work {
+            Install { part, offset } => (part.as_str(), *offset, "install"),
+            Repair(i) | Remove(i) => {
+                let current = v.parts.get(*i).context("unknown part index")?;
+                (
+                    current.part.as_str(),
+                    current.offset,
+                    if matches!(work, Repair(_)) {
+                        "repair"
+                    } else {
+                        "removal"
+                    },
+                )
+            }
+        };
+        let def = data.parts().get(name).context("unknown vehicle part")?;
+        let rule = def
+            .requirements
+            .get(key)
+            .filter(|v| v.is_object())
+            .context("unsupported vehicle work")?;
+        for pair in rule["skills"].as_array().into_iter().flatten() {
+            let skill = pair[0].as_str().context("invalid vehicle skill")?;
+            let level = pair[1].as_u64().context("invalid vehicle skill level")?;
+            ensure!(
+                u64::from(*skills.get(skill).unwrap_or(&0)) >= level,
+                "requires {skill} {level}"
+            );
+        }
+        let moves = match rule.get("time") {
+            None => MOVES_PER_TURN,
+            Some(v) if v.is_u64() => u32::try_from(v.as_u64().expect("number"))?,
+            Some(v) => u32::try_from(duration(v).context("invalid work time")?)?
+                .checked_mul(MOVES_PER_TURN)
+                .context("work time overflow")?,
+        };
+        let at = v.position(offset).context("part outside map")?;
+        ensure!(self.can_access_items(at), "mount out of reach");
+        let mut requirements = recipes.resolve(rule)?;
+        let mut next = self.clone();
+        let mut report = VehicleReport::default();
+        let mut recover = false;
+        match work {
+            Install { part, .. } => {
+                ensure!(
+                    v.parts.len() < MAX_PARTS && (self.vacant(at) || v.occupies(at)),
+                    "invalid mount position"
+                );
+                let frame = def.location == "structure";
+                ensure!(
+                    frame || v.mounts(data, offset, "MOUNTABLE"),
+                    "frame required"
+                );
+                ensure!(
+                    !v.parts.iter().any(|p| p.offset == offset
+                        && (p.part == part
+                            || !def.location.is_empty()
+                                && data.parts()[&p.part].location == def.location)),
+                    "mount occupied"
+                );
+                let new = VehiclePart {
+                    part,
+                    offset,
+                    hp: def.durability,
+                    fuel: None,
+                    charges: 0,
+                };
+                ensure!(v.supports(data, &new), "missing support");
+                v.parts.push(new);
+                ensure!(!frame || v.connected(), "detached frame");
+                requirements.components.push(vec![Component {
+                    id: def.item.clone(),
+                    count: 1,
+                    recoverable: false,
+                }]);
+                if self
+                    .map
+                    .catalog()
+                    .item_definition(&def.item)
+                    .is_some_and(|it| it.battery.is_some())
+                {
+                    let plan = self.check_requirements(recipes, &requirements, 1)?;
+                    let item = plan.components.last().context("missing battery")?.id;
+                    v.battery_j +=
+                        u64::from(self.battery(item).context("missing battery")?.charges) * 1000;
+                }
+            }
+            Remove(i) => {
+                let old = v.parts.remove(i);
+                ensure!(
+                    !v.parts.is_empty() && old.charges == 0,
+                    "empty tank or retain a frame"
+                );
+                if def.location == "structure" {
+                    ensure!(
+                        !v.occupies(at) && v.connected(),
+                        "removal would disconnect the frame"
+                    );
+                }
+                ensure!(
+                    v.parts
+                        .iter()
+                        .filter(|p| p.offset == offset)
+                        .all(|p| v.supports(data, p)),
+                    "remove dependents first"
+                );
+                ensure!(
+                    v.battery_j <= v.capacity(data, self.map.catalog()),
+                    "discharge battery before removal"
+                );
+                ensure!(
+                    self.cargo_volume(&v).is_some_and(|n| n <= v.storage(data)),
+                    "empty cargo before removal"
+                );
+                if old.hp > 0 {
+                    ensure!(self.can_drop_at(self.player), "no room for removed part");
+                    recover = true;
+                }
+            }
+            Repair(i) => {
+                ensure!(v.parts[i].hp < def.durability, "part undamaged");
+                v.parts[i].hp = def.durability;
+            }
+        }
+        next.consume_requirements(recipes, &requirements, 1)?;
+        *next.vehicle_mut(id) = v;
+        next.refresh_vehicle_sight();
+        next.reset_aim();
+        next.advance_time(moves.max(1))?;
+        if recover && next.hp > 0 {
+            next.make_product(&def.item, 1, self.player, None, &mut report.produced)?;
+        }
+        report.elapsed = next.elapsed_moves - self.elapsed_moves;
+        *self = next;
+        Ok(report)
+    }
+}

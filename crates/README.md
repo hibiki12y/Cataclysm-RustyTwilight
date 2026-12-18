@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.30.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.31.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -284,6 +284,34 @@ cargo run --quiet --locked -- --load farm-v030.json --replay '|6'
 한 시간 동안 축적한 전력과 기존 전력으로 휴대 전지를 100에서 320으로 충전합니다. 여섯 잔씩 13번 정수한 뒤 전지에 86이 남습니다.
 동료에게 음식과 물을 건네면 마지막 날 갈증은 29이며 캠프의 물이 13만큼 남습니다. 수영과 자세는 [이동 규칙](crt-core/src/world/mobility.rs)을 사용합니다.
 일반 등반은 한 칸 너비의 장애물을 넘어 착지할 공간이 필요합니다. 물탑 철망은 기존 미끄러짐과 부상 규칙을 사용합니다.
+
+## 차량 운전과 정비
+
+지도에서 `V` 옆에 서서 **$**를 누르세요. **B**로 타고 **E**로 시동을 겁니다. **L**로 전조등을 켜거나 끕니다.
+운전할 때 **W/S**로 가속하거나 후진하고, **A/D**로 45도씩 방향을 바꿉니다. **.**으로 계속 달립니다.
+**5**로 정지한 뒤 **$E**로 시동을 끄고 **$B**로 내리세요. 가까운 동료는 빈 좌석이 있으면 함께 탑니다.
+
+차량 메뉴에서 **O**로 물건을 싣고 **T**로 꺼냅니다. **F**로 연료를 넣고 **C**로 휴대 전지를 충전합니다. **U**는 차량에 전기를 돌려줍니다.
+정비할 때는 차에서 내려 조명과 엔진을 끄세요. **M**으로 수리하고 **X**로 부품을 분리합니다. **I**로 장착 위치를 고르고 **/**로 부품 ID를 입력합니다.
+
+```sh
+cargo run --quiet --locked -- --vehicle-info bicycle_electric
+cargo run --quiet --locked -- --vehicle-part-info horn_bicycle
+cargo run --quiet --locked -- --vehicle-group-info FUNERAL
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssss1aaa$x3.$i1/horn_bicycle..'
+cargo run --quiet --locked -- --campaign --replay 'aeddvawssssssssssss1aaa$o1.$l$b$ew' --save bike-v031.json
+cargo run --quiet --locked -- --load bike-v031.json --replay '5$e$b$t1.'
+cargo run --quiet --locked -- --campaign --seed 4 --strength 20 --dexterity 20 --melee 10 --replay-file crates/crt/data/road-trip.keys --save road-v031.json
+cargo run --quiet --locked -- --load road-v031.json --replay '5s5$e$b$t1.'
+```
+
+첫 세 명령은 차량, 부품, 배치 그룹을 조회합니다. 다음 세 명령은 전기자전거의 경적을 분리해 다시 장착하고, 붕대를 실은 채 주행 중에 저장한 뒤 재개해서 붕대를 꺼냅니다.
+마지막 두 명령은 동료와 자동차로 서쪽 구역에 갔다가 후진으로 돌아옵니다. 셸에서 `$`가 바뀌지 않도록 작은따옴표를 사용하세요.
+
+`--list-vehicles`, `--list-vehicle-parts`, `--list-vehicle-groups`로 모델 266종, 부품 823종과 그룹 78개를 찾습니다.
+[동승 경로](crt/data/road-trip.keys)는 시드 4에서 동료 1번, 자동차 2번과 화물 7번을 서쪽 옷가게 구역으로 옮깁니다.
+돌아오면 붕대 3회분과 원래 물품 번호를 확인할 수 있습니다. 같은 자리에 다른 탑승자나 차체를 놓을 수 없습니다.
+타일 단위 회전, 가속, 충돌 피해와 연료 소모는 CRT의 [주행 규칙](crt-core/src/world/vehicles/drive.rs)을 따릅니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -863,7 +891,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.30.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.29.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.31.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.30.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

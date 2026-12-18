@@ -1,0 +1,260 @@
+//! Vehicle power values come from the same live cells used by the engine,
+//! portable chargers and lights. Cargo and work rows show physical ids.
+
+use super::{
+    fit_name, seconds, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
+};
+use crate::controls::{Session, VehicleInput, VehicleMenu};
+use crate::mission::Mission;
+use crt_core::{vehicles::Vehicle, World};
+
+impl Language {
+    fn vehicle_tab(self, input: VehicleInput) -> &'static str {
+        use VehicleInput::*;
+        match input {
+            Drive => self.text("운전", "Drive"),
+            Store => self.text("싣기", "Store"),
+            Take => self.text("꺼내기", "Retrieve"),
+            Charge => self.text("전지 충전", "Charge cell"),
+            Discharge => self.text("차량 충전", "Discharge cell"),
+            Refuel => self.text("주유", "Refuel"),
+            Repair => self.text("수리", "Repair"),
+            Remove => self.text("분리", "Remove"),
+            Install => self.text("설치", "Install"),
+        }
+    }
+
+    fn vehicle_state(self, world: &World, v: &Vehicle) -> String {
+        let tr = |ko, en| self.text(ko, en);
+        let engine = if v.engine_on {
+            tr("시동 켬", "Engine on")
+        } else {
+            tr("시동 끔", "Engine off")
+        };
+        let lights = if v.lights_on {
+            tr("조명 켬", "Lit")
+        } else {
+            tr("조명 끔", "Dark")
+        };
+        format!(
+            "{} {:+}   {engine}   {lights}   {}/{} kJ",
+            arrow(v.facing),
+            v.speed,
+            v.charge(),
+            world.vehicle_capacity(v.id).unwrap_or_default()
+        )
+    }
+}
+
+impl View {
+    pub(super) fn vehicle_feedback(&self, game: &Mission, width: usize) -> Option<String> {
+        let world = &game.world;
+        let lang = self.language;
+        let tr = |ko, en| lang.text(ko, en);
+        if let Some(report) = game.vehicle_report() {
+            let v = world.vehicle(report.id)?;
+            let time = seconds(report.moves);
+            if report.collision {
+                return Some(format!(
+                    "{}   {}   {time}s",
+                    tr("충돌", "Collision"),
+                    arrow(v.facing)
+                ));
+            }
+            if report.input != VehicleInput::Drive {
+                let detail = if report.input.transfer() {
+                    format!(" +{}", report.transferred)
+                } else {
+                    String::new()
+                };
+                return Some(fit_name(
+                    &format!(
+                        "$ {}{detail}   {time}s   {} kJ",
+                        lang.vehicle_tab(report.input),
+                        v.charge()
+                    ),
+                    width,
+                ));
+            }
+        }
+        if let Some(v) = world.boarded_vehicle() {
+            return Some(fit_name(
+                &format!("$  {}", lang.vehicle_state(world, v)),
+                width,
+            ));
+        }
+        None
+    }
+
+    pub(super) fn vehicle_panel(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
+        use VehicleInput::*;
+        let game = &session.mission;
+        let world = &game.world;
+        let lang = self.language;
+        let tr = |ko, en| lang.text(ko, en);
+        let menu = &session.vehicle;
+        let vehicles = VehicleMenu::nearby(world);
+        let width = usize::from(cols.saturating_sub(4));
+        let line = |s: &str| format!("  {}", fit_name(s, width));
+        let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
+        let close = line(tr(
+            "$ / Esc 닫기   P 저장   R 재시작   Q 종료",
+            "$ / Esc back   P save   R restart   Q quit",
+        ));
+        let title = self.paint(
+            RUST,
+            line(&format!(
+                "{}   {}   {}",
+                tr("차량", "VEHICLE"),
+                lang.vehicle_tab(menu.input),
+                tr("일시 정지", "PAUSED")
+            )),
+        );
+        let Some(v) = vehicles.get(menu.vehicle) else {
+            return vec![
+                title,
+                rule,
+                line(tr(
+                    "차량(V) 옆으로 이동하세요.",
+                    "Stand next to a vehicle (V).",
+                )),
+                close,
+            ];
+        };
+        let (used, storage) = world.vehicle_storage(v.id).unwrap_or_default();
+        let fuel = v
+            .parts
+            .iter()
+            .filter_map(|part| part.fuel.as_deref())
+            .next()
+            .map_or(String::new(), |id| format!("   {id} {}", v.fuel(id)));
+        let mut lines = vec![
+            title,
+            self.paint(
+                MINT,
+                line(&format!(
+                    "[ ] {}/{}   #{}   {}",
+                    menu.vehicle + 1,
+                    vehicles.len(),
+                    v.id,
+                    v.prototype
+                )),
+            ),
+            line(&lang.vehicle_state(world, v)),
+            line(&format!(
+                "{} {used}/{storage} ml{fuel}",
+                tr("적재", "Cargo")
+            )),
+            rule.clone(),
+        ];
+        if menu.input == Drive {
+            lines.extend([
+                self.paint(
+                    AMBER,
+                    line(tr(
+                        "B 승하차   E 시동 전환   L 조명",
+                        "B board / exit   E engine   L lights",
+                    )),
+                ),
+                line(tr(
+                    "W/S 가속·후진   A/D 회전   . 관성 주행",
+                    "W/S accelerate/reverse   A/D turn   . coast",
+                )),
+                line(tr(
+                    "5 제동   정차 후에만 차량 작업 가능",
+                    "5 brake   Stop before working on the vehicle.",
+                )),
+                rule.clone(),
+                line(tr(
+                    "O 싣기   T 꺼내기   F 주유",
+                    "O store   T retrieve   F refuel",
+                )),
+                line(tr(
+                    "C 차량 → 전지   U 전지 → 차량",
+                    "C vehicle → cell   U cell → vehicle",
+                )),
+                line(tr(
+                    "M 수리   X 분리   I 설치",
+                    "M repair   X remove   I install",
+                )),
+            ]);
+        } else {
+            let page = usize::from(rows.saturating_sub(15)).max(1);
+            let start = menu.index / page * page;
+            let mut row = |i: usize, text: String| {
+                let (marker, color) = if i == menu.index {
+                    ('>', AMBER)
+                } else {
+                    (' ', WATER)
+                };
+                lines.push(self.paint(color, line(&format!("{marker} {}   {text}", i + 1))));
+            };
+            if menu.input.work() {
+                for (i, part) in v.parts.iter().enumerate().skip(start).take(page) {
+                    let [x, y] = part.offset;
+                    row(i, format!("({x},{y})  HP {}   {}", part.hp, part.part));
+                }
+            } else {
+                let items = menu.items(world, v);
+                for (i, it) in items.iter().enumerate().skip(start).take(page) {
+                    let id = it.id;
+                    let name = world.item_id(it.kind);
+                    let detail = if let Some(cell) = world.battery(id) {
+                        format!(" {}/{} kJ", cell.charges, cell.capacity)
+                    } else if let Some(liquid) = world.contents(id) {
+                        format!(" {} ×{}", world.item_id(liquid.kind), liquid.charges)
+                    } else {
+                        String::new()
+                    };
+                    row(i, format!("#{id}  {name}{detail}"));
+                }
+                if items.is_empty() {
+                    lines.push(line(tr("사용할 물품이 없습니다.", "No eligible items.")));
+                }
+            }
+            if menu.input == Install {
+                let cursor = if menu.editing { "_" } else { "" };
+                let offset = menu.part.len().saturating_sub(width.saturating_sub(16));
+                lines.push(line(&format!(
+                    "{} {}{cursor}",
+                    tr("/ 부품 ID", "/ part ID"),
+                    &menu.part[offset..]
+                )));
+            } else if menu.input.transfer() {
+                let amount = menu
+                    .amount
+                    .map_or_else(|| tr("최대", "Max").into(), |n| n.to_string());
+                lines.push(line(&format!("{} {amount}", tr("* 수량", "* amount"))));
+            }
+        }
+        if menu.blocked {
+            lines.push(self.paint(
+                DANGER,
+                line(tr(
+                    "위치·차량 상태·필요 물품을 확인하세요.",
+                    "Check position, vehicle state and supplies.",
+                )),
+            ));
+        }
+        lines.push(rule);
+        if menu.editing {
+            lines.push(line(tr(
+                "부품 ID 입력   Enter / . 확정",
+                "Enter a part ID   Enter / . confirm",
+            )));
+            lines.push(line(tr(
+                "Backspace 지우기   Esc 취소",
+                "Backspace erase   Esc cancel",
+            )));
+        } else {
+            if menu.input != Drive {
+                lines.push(line(tr(
+                    "J/K 선택   숫자 행   . 실행   G 운전",
+                    "J/K select   number row   . confirm   G drive",
+                )));
+            }
+            lines.push(close);
+        }
+        lines
+    }
+}

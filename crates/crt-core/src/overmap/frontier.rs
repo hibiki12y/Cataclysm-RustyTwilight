@@ -181,6 +181,10 @@ impl Frontier {
         Self { seed }
     }
 
+    pub(crate) fn world_seed(&self) -> u64 {
+        self.seed
+    }
+
     pub fn region_seed(&self, coord: RegionCoord) -> u64 {
         if coord == RegionCoord::VALLEY {
             return self.seed;

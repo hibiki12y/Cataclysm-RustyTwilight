@@ -1,0 +1,84 @@
+//! Cargo lives outside carried/ground indexes. Detaching a single batch
+//! preserves nested liquid, ammunition, age, damage and the instance id.
+use super::{Outcome, World};
+use crate::ItemInstance;
+use anyhow::{ensure, Context, Result};
+
+impl World<'_> {
+    pub fn cargo_item(&self, id: u64) -> Option<ItemInstance> {
+        Some(self.items.cargo.get(&id)?.instance(id, false))
+    }
+    pub(in crate::world) fn cargo_size(&self, id: u64) -> Option<u64> {
+        let b = self.items.cargo.get(&id)?;
+        Some(self.physical_dimensions(id, b.kind, b.count, b.contents).1)
+    }
+    pub(in crate::world) fn store_cargo(&mut self, id: u64) -> Result<()> {
+        let item = self.instance(id).context("unknown cargo")?;
+        ensure!(
+            !item.equipped && item.position.map_or(true, |p| self.can_access_items(p)),
+            "inaccessible cargo"
+        );
+        let mut batch = *self.items.isolate(id);
+        self.items.batches.remove(&id);
+        if let Some(p) = batch.position.take() {
+            self.items.remove_ground(p, batch.kind, batch.count);
+        } else {
+            self.items
+                .quantities
+                .get_mut(&batch.kind)
+                .expect("item")
+                .carried -= batch.count;
+        }
+        self.items.cargo.insert(id, batch);
+        Ok(())
+    }
+    pub(in crate::world) fn retrieve_cargo(&mut self, id: u64) -> Result<()> {
+        let mut batch = self.items.cargo.remove(&id).context("missing cargo")?;
+        batch.position = Some(self.player);
+        self.items.add_ground(self.player, batch.kind, batch.count);
+        self.items.batches.insert(id, batch);
+        ensure!(
+            matches!(self.pickup(id), Outcome::PickedUp(_)),
+            "cannot carry cargo"
+        );
+        Ok(())
+    }
+    pub(in crate::world) fn transfer_cell(
+        &mut self,
+        id: u64,
+        amount: u32,
+        charge: bool,
+    ) -> Result<()> {
+        let cell = self.battery(id).context("unknown battery")?;
+        ensure!(
+            self.instance(id).is_some_and(|it| it.position.is_none()),
+            "battery must be carried"
+        );
+        let level = if charge {
+            ensure!(
+                cell.rechargeable && amount <= cell.capacity - cell.charges,
+                "incompatible battery"
+            );
+            cell.charges + amount
+        } else {
+            cell.charges.checked_sub(amount).context("battery empty")?
+        };
+        self.items.isolate(id).stored_charges = Some(level);
+        Ok(())
+    }
+    pub(in crate::world) fn drain_vessel(&mut self, id: u64, n: u16) -> Result<()> {
+        let it = self.instance(id).context("missing vessel")?;
+        ensure!(
+            it.position.map_or(true, |p| self.can_access_items(p)),
+            "inaccessible vessel"
+        );
+        let b = self.items.isolate(id);
+        let stack = b.contents.as_mut().context("empty vessel")?;
+        stack.charges = stack.charges.checked_sub(n).context("insufficient fuel")?;
+        if stack.charges == 0 {
+            b.contents = None;
+            b.born_at = 0;
+        }
+        Ok(())
+    }
+}

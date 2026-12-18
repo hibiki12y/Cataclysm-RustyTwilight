@@ -19,6 +19,7 @@ mod snapshot;
 mod start_site;
 mod survivor;
 mod training;
+pub mod vehicles;
 mod wear;
 mod zones;
 
@@ -267,6 +268,7 @@ pub struct World<'a> {
     map: Map<'a>,
     zones: zones::Zones<'a>,
     community: Option<community::Community>,
+    fleet: Option<vehicles::Fleet>,
     player: Point,
     elapsed_moves: u64,
     survivor: Option<Survivor>,
@@ -318,6 +320,7 @@ impl<'a> World<'a> {
             map,
             zones: zones::Zones::default(),
             community: None,
+            fleet: None,
             player,
             elapsed_moves: 0,
             survivor: None,
@@ -477,6 +480,7 @@ impl<'a> World<'a> {
         ensure!(
             self.player != position
                 && self.npc_at(position).is_none()
+                && self.vehicle_at(position).is_none()
                 && self.zombies.iter().all(|z| z.position != position),
             "occupied zombie position {position:?}"
         );
@@ -664,6 +668,9 @@ impl<'a> World<'a> {
                 let Some(target) = self.player.neighbor(direction) else {
                     return Outcome::Blocked;
                 };
+                if self.boarded_vehicle().is_some() || self.vehicle_at(target).is_some() {
+                    return Outcome::Blocked;
+                }
                 let npc = self.npc_at(target);
                 if npc.is_some() && !matches!(action, Action::Step(_)) {
                     return Outcome::Blocked;
@@ -753,6 +760,7 @@ impl<'a> World<'a> {
         self.spend_lamp_power(elapsed);
         self.advance_needs(start);
         self.advance_settlements(start);
+        self.advance_vehicle_power(start);
         self.advance_training(start, result);
         self.observe();
     }
@@ -766,6 +774,9 @@ impl<'a> World<'a> {
         let mut pos = self.player;
         for _ in 0..reach {
             pos = pos.neighbor(direction)?;
+            if self.vehicle_at(pos).is_some() {
+                return None;
+            }
             let cell = self.map.at(pos)?;
             cell.move_cost()?;
             if let Some(index) = self.zombies.iter().position(|z| z.position == pos) {

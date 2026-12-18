@@ -1,0 +1,243 @@
+//! A crossing is committed only after the last mount has cleared the seam.
+//! No intermediate state can put half a vehicle on a parked map.
+use super::{road, Vehicle, VehicleAction, VehicleCatalog, VehicleReport, World};
+use crate::{
+    overmap::{Building, Frontier, RegionCoord},
+    Direction, MapLibrary, Point, WorldSnapshot,
+};
+use anyhow::{ensure, Context, Result};
+
+const SIDES: [Direction; 4] = [
+    Direction::North,
+    Direction::East,
+    Direction::South,
+    Direction::West,
+];
+
+/// A generated building can have a wider floor and missing exits. Preserve
+/// the original gates on both sides of a crossing, including in reverse.
+#[derive(Clone, Copy)]
+pub(super) struct Roads<'a> {
+    plan: &'a Frontier,
+    maps: &'a MapLibrary,
+    gates: Option<[Option<Point>; 4]>,
+}
+
+impl Roads<'_> {
+    fn gate(&self, at: RegionCoord, map: &crate::Map, dir: Direction) -> Option<Point> {
+        if at == Building::REGION {
+            if let Some(gates) = self.gates {
+                return gates[SIDES.iter().position(|&d| d == dir)?];
+            }
+        }
+        self.plan.exit(at, map, dir)
+    }
+}
+
+impl Frontier {
+    /// Drive the boarded vehicle one action. Positive steering turns clockwise
+    /// in 45 degree increments. Only a road gate permits regional travel.
+    pub fn drive_vehicle(
+        &self,
+        world: &mut World<'_>,
+        maps: &MapLibrary,
+        steer: i8,
+        throttle: i8,
+    ) -> Result<VehicleReport> {
+        self.drive_with_site(world, maps, None, VehicleAction::Drive { steer, throttle })
+    }
+
+    /// Drive or brake along the same roads and original building entrances
+    /// available to this campaign's on-foot traveler.
+    pub fn drive_with_site(
+        &self,
+        world: &mut World<'_>,
+        maps: &MapLibrary,
+        building: Option<&Building>,
+        action: VehicleAction,
+    ) -> Result<VehicleReport> {
+        ensure!(
+            matches!(action, VehicleAction::Drive { .. } | VehicleAction::Brake),
+            "expected driving input"
+        );
+        let id = world.boarded_vehicle().context("no driver")?.id;
+        let route = Roads {
+            plan: self,
+            maps,
+            gates: building.map(|b| SIDES.map(|d| b.gate(d))),
+        };
+        world.act_vehicle(id, action, Some(route))
+    }
+}
+
+impl World<'_> {
+    pub(super) fn crosses_edge(&self, v: &Vehicle, direction: Direction) -> bool {
+        std::iter::once(v.origin)
+            .chain(v.parts.iter().filter_map(|p| v.position(p.offset)))
+            .any(|at| {
+                at.neighbor(direction)
+                    .and_then(|p| self.map.at(p))
+                    .is_none()
+            })
+    }
+
+    pub(super) fn transfer_vehicle(
+        &mut self,
+        v: &mut Vehicle,
+        data: &VehicleCatalog,
+        direction: Direction,
+        route: Roads<'_>,
+        cost: &mut u16,
+        report: &mut VehicleReport,
+    ) -> Result<u8> {
+        use Direction::*;
+        let (frontier, maps) = (route.plan, route.maps);
+        let from =
+            RegionCoord::from_zone_id(self.active_zone()).context("not on a surface road")?;
+        let to = from
+            .neighbor(direction)
+            .context("align vehicle with a cardinal road")?;
+        ensure!(frontier.road(from, direction), "no road across boundary");
+        let gate = route
+            .gate(from, &self.map, direction)
+            .context("no open road gate")?;
+        ensure!(v.occupies(gate), "align leading edge with road gate");
+        ensure!(
+            self.active_explosives().is_empty(),
+            "active explosive aboard"
+        );
+        let id = to.zone_id();
+        let mut fresh = None;
+        let mut population = None;
+        let entrance = if let Some(map) = self.zone_map(&id) {
+            let side = SIDES
+                .iter()
+                .position(|&dir| dir == direction)
+                .expect("cardinal road");
+            route
+                .gate(to, map, SIDES[(side + 2) % 4])
+                .context("blocked road entrance")?
+        } else {
+            ensure!(
+                to != RegionCoord::VALLEY
+                    && (to != Building::REGION || route.gates.is_none())
+                    && self.visited_zones().count() < WorldSnapshot::MAX_ZONES,
+                "invalid destination or too many regions"
+            );
+            let region = frontier.generate(self.map.catalog(), maps, to)?;
+            let entrance = frontier
+                .entry(to, &region.generated.map, direction)
+                .context("missing road entrance")?;
+            fresh = Some(World::from_frontier(
+                region.generated,
+                region.seed,
+                entrance,
+            )?);
+            population = Some((region.map_id, region.seed));
+            entrance
+        };
+        let (map, monsters) = match &fresh {
+            Some(world) => (world.map(), world.monsters()),
+            None => {
+                let parked = &self.zones.parked[&id];
+                (&parked.map, parked.monsters.as_slice())
+            }
+        };
+        // Retain the lane relative to the shared gate, even when one side
+        // is a 120-square valley and the other is a 24-square map.
+        let along = |p: Point| match direction {
+            East | West => p.x,
+            _ => p.y,
+        };
+        let extent = std::iter::once(v.origin)
+            .chain(v.parts.iter().filter_map(|part| v.position(part.offset)))
+            .map(|p| along(p).abs_diff(along(gate)))
+            .max()
+            .context("no mounts")?;
+        let depth = along(v.origin).abs_diff(along(gate));
+        let shift = i32::from(extent - depth);
+        let lane =
+            |a: u16, b: u16, c: u16| u16::try_from(i32::from(a) + i32::from(b) - i32::from(c));
+        let longitudinal = |e: u16, sign: i32| u16::try_from(i32::from(e) + sign * shift);
+        let mut next = v.clone();
+        next.origin = match direction {
+            East | West => Point {
+                x: longitudinal(entrance.x, if direction == East { 1 } else { -1 })?,
+                y: lane(entrance.y, v.origin.y, gate.y)?,
+            },
+            North | South => Point {
+                x: lane(entrance.x, v.origin.x, gate.x)?,
+                y: longitudinal(entrance.y, if direction == South { 1 } else { -1 })?,
+            },
+            _ => unreachable!("checked cardinal neighbor"),
+        };
+        ensure!(
+            map.at(next.origin).is_some(),
+            "vehicle origin outside region"
+        );
+        for part in &next.parts {
+            let end = next
+                .position(part.offset)
+                .context("vehicle outside region")?;
+            let start = match direction {
+                East | West => Point {
+                    x: entrance.x,
+                    ..end
+                },
+                _ => Point {
+                    y: entrance.y,
+                    ..end
+                },
+            };
+            for p in std::iter::once(start).chain(start.line_to(end)) {
+                let reason = if !road(map, p) {
+                    "terrain"
+                } else if self.vehicle_in_zone(&id, p).is_some() {
+                    "vehicle"
+                } else if self.npc_in_zone(&id, p).is_some() {
+                    "NPC"
+                } else if monsters.iter().any(|m| m.position == p) {
+                    "monster"
+                } else {
+                    *cost = (*cost).max(map.standing_cost(p).expect("checked road"));
+                    continue;
+                };
+                anyhow::bail!("blocked vehicle entrance by {reason} at {p:?}");
+            }
+        }
+        // Sweep the source half too. A narrow trailer must not drag an
+        // offset load through a wall just because its nose is at the gate.
+        for part in &v.parts {
+            let at = v.position(part.offset).context("invalid departure mount")?;
+            let end = match direction {
+                East | West => Point { x: gate.x, ..at },
+                _ => Point { y: gate.y, ..at },
+            };
+            for p in at.line_to(end) {
+                ensure!(
+                    !self.driving_obstacle(p, v.id),
+                    "blocked departure lane {p:?}"
+                );
+                *cost = (*cost).max(self.map.standing_cost(p).expect("checked road"));
+            }
+        }
+        self.player = v.seat(data).context("lost driver's seat")?;
+        next.zone.clone_from(&id);
+        let arrival = next.seat(data).context("missing arrival seat")?;
+        *self.vehicle_mut(v.id) = next.clone();
+        self.move_passengers(&next);
+        self.transition(&id, fresh, Some(arrival), Some(v.id))?;
+        if let Some((name, seed)) = population {
+            // Visiting on foot and driving in use the same seed and
+            // resolve resident positions before parked vehicles.
+            if self.community_enabled() {
+                self.populate_residents(None, frontier.world_seed())?;
+            }
+            self.populate_vehicle_sections(None, seed)?;
+            report.new_region = Some(name);
+        }
+        report.edge = Some(direction);
+        *v = next;
+        Ok(u8::try_from(u32::from(extent) + 1)?)
+    }
+}

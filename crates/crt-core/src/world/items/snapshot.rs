@@ -23,6 +23,8 @@ fn is_zero(n: &u64) -> bool {
 pub(in crate::world) struct Inventory {
     pub(in crate::world) last_id: u64,
     carried: Vec<Record>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cargo: Vec<Record>,
     weapon: Option<u64>,
     worn: Vec<u64>,
     shield_side: Option<Side>,
@@ -112,6 +114,7 @@ impl World<'_> {
             .items
             .batches
             .values()
+            .chain(self.items.cargo.values())
             .chain(parked.clone().flat_map(|z| z.ground.batches.values()))
             .chain(self.items.ammo.installed.values().map(|mag| &mag.batch))
         {
@@ -215,6 +218,12 @@ impl World<'_> {
                 .batches()
                 .filter(|(_, b)| b.position.is_none())
                 .map(|it| self.save_record(it))
+                .collect(),
+            cargo: self
+                .items
+                .cargo
+                .iter()
+                .map(|(&id, &b)| self.save_record((id, b)))
                 .collect(),
             weapon: self.items.weapon,
             worn: self.worn_armor_ids().collect(),
@@ -453,6 +462,19 @@ impl World<'_> {
             );
             let batch = self.restore_record(rec, ids)?;
             self.items.batches.insert(rec.object.id, batch);
+        }
+        for rec in &saved.cargo {
+            let b = self.restore_record(rec, ids)?;
+            ensure!(
+                b.position.is_none() && b.units() == 1,
+                "invalid cargo batch"
+            );
+            self.items
+                .quantities
+                .get_mut(&b.kind)
+                .expect("restored item")
+                .carried -= b.count;
+            self.items.cargo.insert(rec.object.id, b);
         }
         for &id in saved.weapon.iter().chain(&saved.worn) {
             let batch = self

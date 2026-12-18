@@ -214,13 +214,14 @@ impl World<'_> {
         let quest = self.npc(id)?.quest.as_ref()?;
         self.community.as_ref()?.data.missions().get(&quest.id)
     }
-    fn npc_mut(&mut self, id: u32) -> &mut Npc {
+    pub(in crate::world) fn npc_mut(&mut self, id: u32) -> &mut Npc {
         &mut self.community.as_mut().expect("registered NPC").state.npcs[id as usize - 1]
     }
     fn npc_square_free(&self, p: Point) -> bool {
         p != self.player
             && self.map.standing_cost(p).is_some()
             && self.npc_at(p).is_none()
+            && self.vehicle_at(p).is_none()
             && !self.zombies.iter().any(|z| z.position == p)
             && self
                 .map

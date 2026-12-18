@@ -1,0 +1,207 @@
+//! Roll a mapgen variant once per zone. A multi-section map shares its
+//! placement rolls. Only the section containing an origin attempts a spawn.
+use super::{data::Rules, World, FACINGS};
+use crate::{mapgen::weights::Weighted, overmap::SiteSection, random::Random, Point};
+use anyhow::{ensure, Context, Result};
+use serde::Serialize;
+use serde_json::Value;
+
+#[derive(Debug, Serialize)]
+pub(super) struct Variant {
+    origin: [u16; 2],
+    weight: u32,
+    entries: Vec<Placement>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct Placement {
+    id: String,
+    x: [u16; 2],
+    y: [u16; 2],
+    repeat: [u16; 2],
+    chance: u8,
+    angles: Vec<i32>,
+    fuel: Option<u8>,
+    status: i64,
+}
+
+fn range(v: &Value) -> Result<[u16; 2]> {
+    if let Some(n) = v.as_u64() {
+        return Ok([n.try_into()?; 2]);
+    }
+    let [a, b]: [u16; 2] = serde_json::from_value(v.clone())?;
+    Ok([a.min(b), a.max(b)])
+}
+fn pick([a, b]: [u16; 2], rng: &mut Random) -> u16 {
+    a + rng.below(u64::from(b - a) + 1) as u16
+}
+pub(super) fn read(rules: &mut Rules, row: &Value) -> Result<()> {
+    let weight = row["weight"].as_i64().unwrap_or(1000);
+    if row["disabled"] == true || weight <= 0 || row["om_terrain"].is_null() {
+        return Ok(());
+    }
+    let weight = weight.try_into()?;
+    let mut entries = vec![];
+    for e in row["object"]["place_vehicles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let repeat = e.get("repeat").map(range).transpose()?.unwrap_or([1, 1]);
+        ensure!(repeat[1] <= 256, "excessive vehicle repeat count");
+        let angles = match e.get("rotation") {
+            Some(v) if v.is_array() => serde_json::from_value(v.clone())?,
+            Some(v) => vec![serde_json::from_value(v.clone())?],
+            None => vec![0],
+        };
+        ensure!(!angles.is_empty(), "empty vehicle rotations");
+        entries.push(Placement {
+            id: e["vehicle"].as_str().context("missing vehicle")?.into(),
+            x: range(&e["x"])?,
+            y: range(&e["y"])?,
+            repeat,
+            angles,
+            chance: e["chance"].as_u64().unwrap_or(100).min(100) as u8,
+            fuel: e["fuel"].as_u64().map(|n| n.min(100) as u8),
+            status: e["status"].as_i64().unwrap_or(-1),
+        });
+    }
+    let mut register = |v: &Value, x: usize, y: usize| -> Result<()> {
+        if let Some(id) = v.as_str().filter(|s| *s != "null") {
+            let origin = [u16::try_from(x * 24)?, u16::try_from(y * 24)?];
+            rules
+                .placements
+                .entry(id.into())
+                .or_default()
+                .push(Variant {
+                    origin,
+                    weight,
+                    entries: entries.clone(),
+                });
+        }
+        Ok(())
+    };
+    match row["om_terrain"].as_array() {
+        Some(targets) => {
+            for (y, t) in targets.iter().enumerate() {
+                if let Some(cols) = t.as_array() {
+                    for (x, v) in cols.iter().enumerate() {
+                        register(v, x, y)?;
+                    }
+                } else {
+                    register(t, 0, 0)?;
+                }
+            }
+        }
+        None => register(&row["om_terrain"], 0, 0)?,
+    }
+    Ok(())
+}
+
+impl World<'_> {
+    pub fn populate_vehicles(&mut self, map_id: &str, seed: u64) -> Result<Vec<u32>> {
+        let section = SiteSection {
+            map: map_id.to_owned(),
+            origin: Point { x: 0, y: 0 },
+            turns: 0,
+        };
+        self.populate_vehicle_sections(Some(&[section]), seed)
+    }
+
+    /// Place the selected variant on the actual rotated, translated map.
+    /// A floor is marked populated only after all its sections are processed.
+    pub fn populate_vehicle_sections(
+        &mut self,
+        layout: Option<&[SiteSection]>,
+        seed: u64,
+    ) -> Result<Vec<u32>> {
+        let seed = if layout.is_some() {
+            seed
+        } else {
+            self.map.section_seed.unwrap_or(seed)
+        };
+        let fallback = self.map.section.clone();
+        let layout = layout.unwrap_or(fallback.as_slice());
+        let fleet = self.fleet.as_ref().context("vehicles disabled")?;
+        let zone = self.active_zone().to_owned();
+        if fleet.state.populated.contains(&zone) {
+            return Ok(vec![]);
+        }
+        let data = fleet.data.clone();
+        let mut ids = vec![];
+        for tile in layout {
+            let Some(variants) = data.0.placements.get(&tile.map) else {
+                continue;
+            };
+            let choices = Weighted::from_counts(variants.iter().map(|v| (v, v.weight)))
+                .map_err(anyhow::Error::msg)?;
+            let section = choices.pick(&mut Random(!seed));
+            let mut rng = Random(seed ^ 0x7665_6869_636c_6573);
+            for entry in &section.entries {
+                for _ in 0..pick(entry.repeat, &mut rng) {
+                    if rng.below(100) >= u64::from(entry.chance) {
+                        continue;
+                    }
+                    let x = pick(entry.x, &mut rng);
+                    let y = pick(entry.y, &mut rng);
+                    let angle = entry.angles[rng.below(entry.angles.len() as u64) as usize];
+                    let facing = ((angle.rem_euclid(360) + 22) / 45) as usize;
+                    let dir = FACINGS[(facing + 2 * usize::from(tile.turns)) % 8];
+                    let fuel = entry.fuel.unwrap_or_else(|| rng.below(51) as u8);
+                    let model = if let Some(group) = data.groups().get(&entry.id) {
+                        let choices = Weighted::from_counts(
+                            group.iter().map(|(name, n)| (name.as_str(), *n)),
+                        )
+                        .expect("validated group");
+                        *choices.pick(&mut rng)
+                    } else {
+                        &entry.id
+                    };
+                    let wear = match entry.status {
+                        0 => 100,
+                        1 => 20,
+                        _ => 40 + rng.below(61) as u16,
+                    };
+                    if [x / 24 * 24, y / 24 * 24] != section.origin {
+                        continue;
+                    }
+                    if let Ok(id) = self.spawn_vehicle(
+                        model,
+                        tile.translate(Point {
+                            x: x % 24,
+                            y: y % 24,
+                        })
+                        .context("invalid vehicle map coordinates")?,
+                        dir,
+                        fuel,
+                    ) {
+                        for part in &mut self.vehicle_mut(id).parts {
+                            part.hp = (u32::from(part.hp) * u32::from(wear) / 100).max(1) as u16;
+                        }
+                        ids.push(id);
+                    }
+                }
+            }
+        }
+        self.fleet
+            .as_mut()
+            .expect("enabled")
+            .state
+            .populated
+            .insert(zone);
+        Ok(ids)
+    }
+
+    /// Remember empty areas too. A missing record could duplicate a wreck
+    /// after driving it out of its original zone and returning on foot.
+    pub fn validate_vehicle_zones(&self) -> Result<()> {
+        if let Some(fleet) = &self.fleet {
+            ensure!(
+                self.visited_zones()
+                    .all(|z| fleet.state.populated.contains(z)),
+                "missing vehicle population record"
+            );
+        }
+        Ok(())
+    }
+}

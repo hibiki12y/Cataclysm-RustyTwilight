@@ -11,7 +11,9 @@ use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
 use self::field::{Field, Light, Signal};
-use super::{environment::Environment, Monster, Outcome, World, MOVES_PER_TURN};
+use super::{
+    environment::Environment, vehicles::VehicleSight, Monster, Outcome, World, MOVES_PER_TURN,
+};
 use crate::{Calendar, Direction, Map, Point};
 pub(super) use save::SenseSave;
 
@@ -173,13 +175,21 @@ impl Senses {
         p: Point,
         sky: u8,
         env: Option<&Environment>,
+        vehicles: Option<&VehicleSight>,
     ) -> u8 {
         let cell = self.lights[index(map, p) as usize];
         let mut light = cell
             .emitted
             .max((u16::from(sky) * u16::from(cell.sky) / 100) as u8);
         let d = distance(player, p);
-        if self.light_on && d <= 12 && self.unobstructed(map, player, p) {
+        if vehicles.is_some_and(|v| v.illuminates(map, p)) {
+            light = 100;
+        }
+        if self.light_on
+            && d <= 12
+            && self.unobstructed(map, player, p)
+            && vehicles.map_or(true, |v| v.clear(player, p))
+        {
             light = light.max(field::falloff(LAMP, d));
         }
         env.map_or(light, |e| light.max(e.fire_light(map, p)))
@@ -192,12 +202,13 @@ impl Senses {
         p: Point,
         sky: u8,
         env: Option<&Environment>,
+        vehicles: Option<&VehicleSight>,
     ) -> bool {
         let d = distance(player, p);
         if d > VIEW || map.at(p).is_none() {
             return false;
         }
-        let light = self.light(map, player, p, sky, env);
+        let light = self.light(map, player, p, sky, env, vehicles);
         let range = 2 + u16::from(light) * (VIEW - 2) / 100;
         let penalty = env
             .and_then(|e| e.current.as_ref())
@@ -206,6 +217,7 @@ impl Senses {
         // Opaque terrain and dense fields still obstruct those short rays.
         (d <= 2 || f32::from(d) * penalty <= f32::from(range))
             && self.unobstructed(map, player, p)
+            && vehicles.map_or(true, |v| v.clear(player, p))
             && env.map_or(true, |e| e.unobscured(map, player, p))
     }
 }
@@ -330,6 +342,7 @@ impl World<'_> {
                 p,
                 self.ambient_light(),
                 self.environment.as_ref(),
+                self.fleet.as_ref().map(|f| &f.sight),
             )
         })
     }
@@ -337,7 +350,7 @@ impl World<'_> {
     pub fn can_see(&self, p: Point) -> bool {
         self.senses.as_ref().map_or_else(
             || {
-                self.map.sees(self.player, p)
+                self.sees(self.player, p)
                     && self
                         .environment
                         .as_ref()
@@ -350,6 +363,7 @@ impl World<'_> {
                     p,
                     self.ambient_light(),
                     self.environment.as_ref(),
+                    self.fleet.as_ref().map(|f| &f.sight),
                 )
             },
         )
@@ -430,6 +444,17 @@ impl World<'_> {
             s.here
                 .trail
                 .insert(index(&self.map, self.player), self.elapsed_moves);
+        }
+    }
+
+    /// Riding moves the survivor without generating footstep noise or
+    /// walking fatigue. A zone transition already rebuilds the new field.
+    pub(super) fn rider_scent(&mut self, departure: Point) {
+        if let Some(s) = &mut self.senses {
+            s.here
+                .trail
+                .insert(index(&self.map, departure), self.elapsed_moves);
+            s.update_trail(&self.map, self.player, self.elapsed_moves);
         }
     }
 
@@ -546,7 +571,14 @@ impl World<'_> {
         for p in square(&self.map, self.player, VIEW) {
             let i = index(&self.map, p);
             if s.recorded[i as usize]
-                || !s.visible(&self.map, self.player, p, sky, self.environment.as_ref())
+                || !s.visible(
+                    &self.map,
+                    self.player,
+                    p,
+                    sky,
+                    self.environment.as_ref(),
+                    self.fleet.as_ref().map(|f| &f.sight),
+                )
             {
                 continue;
             }
@@ -574,7 +606,7 @@ impl World<'_> {
                 && actor
                     .definition
                     .map_or(true, |def| def.flags.contains("SEES"))
-                && self.map.sees(pos, self.player))
+                && self.sees(pos, self.player))
             .then_some(self.player);
         };
         let def = actor
@@ -590,6 +622,7 @@ impl World<'_> {
                     self.player,
                     self.ambient_light(),
                     self.environment.as_ref(),
+                    self.fleet.as_ref().map(|f| &f.sight),
                 )
                 .min(100);
             let range = (u32::from(light) * u32::from(day)
@@ -598,7 +631,7 @@ impl World<'_> {
             let range = range * self.posture().visibility() / 100;
             let penalty = self.weather().map_or(1., |w| w.sight_penalty);
             if f32::from(d) * penalty <= range as f32
-                && self.map.sees(pos, self.player)
+                && self.sees(pos, self.player)
                 && self
                     .environment
                     .as_ref()

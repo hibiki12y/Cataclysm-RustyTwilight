@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer};
 use crate::random::Random;
 
 #[derive(Debug)]
-pub(super) struct Weighted<T> {
+pub(crate) struct Weighted<T> {
     ends: Vec<(u64, T)>,
     total: u64,
 }

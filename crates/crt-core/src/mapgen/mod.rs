@@ -12,7 +12,7 @@ mod region;
 mod sites;
 mod spawn;
 mod start;
-mod weights;
+pub(crate) mod weights;
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -44,8 +44,9 @@ pub enum CampaignRules {
     Environment,
     Levels,
     Community,
-    #[default]
     Mobility,
+    #[default]
+    Vehicles,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -73,6 +74,7 @@ pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
 pub struct Campaign<'a> {
     pub(crate) rules: CampaignRules,
     pub(crate) hazard: Option<(crt_core::FieldKind, u8)>,
+    pub(crate) vehicle_report: Option<crate::controls::VehicleFeedback>,
     pub(crate) community_report: Option<crate::controls::CommunityReport>,
     pub(crate) homestead_report: Option<crate::controls::HomesteadReport>,
     pub(crate) recipes: Option<&'a crt_core::crafting::RecipeCatalog>,
@@ -112,6 +114,7 @@ impl<'a> Campaign<'a> {
             hazard: None,
             character: None,
             community_report: None,
+            vehicle_report: None,
             homestead_report: None,
             recipes: None,
             learned: BTreeSet::new(),
@@ -314,6 +317,7 @@ impl Mission<'_> {
             return false;
         };
         if !self.levels_enabled()
+            || self.world.boarded_vehicle().is_some()
             || self.phase.finished()
             || !self.world.active_explosives().is_empty()
         {
@@ -459,6 +463,25 @@ impl Mission<'_> {
         self.campaign
             .as_ref()
             .is_some_and(|c| c.plan.road(self.region_coord(), dir))
+    }
+
+    pub(crate) fn drive(
+        &mut self,
+        action: crt_core::vehicles::VehicleAction,
+    ) -> Result<crt_core::vehicles::VehicleReport> {
+        let campaign = self.campaign.as_mut().context("not a campaign")?;
+        let report = campaign.plan.drive_with_site(
+            &mut self.world,
+            campaign.maps,
+            campaign.building.as_deref(),
+            action,
+        )?;
+        if let Some(name) = &report.new_region {
+            let coord = RegionCoord::from_zone_id(self.world.active_zone())
+                .context("missing surface destination")?;
+            campaign.names.insert(coord, name.clone());
+        }
+        Ok(report)
     }
 
     pub(crate) fn cross_boundary(&mut self, dir: Direction) -> Result<()> {

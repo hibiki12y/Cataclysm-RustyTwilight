@@ -123,6 +123,14 @@ impl World<'_> {
     }
 
     fn perform_npc(&mut self, id: u32, action: NpcAction, report: &mut NpcReport) -> Result<()> {
+        ensure!(
+            !self.is_vehicle_passenger(id)
+                || !matches!(
+                    action,
+                    NpcAction::Guard | NpcAction::Settle | NpcAction::Forage
+                ),
+            "leave the vehicle before changing duties"
+        );
         let npc = self.npc(id).expect("registered");
         let zone = npc.zone.clone();
         let faction = npc.faction.clone();

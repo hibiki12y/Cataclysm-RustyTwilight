@@ -14,9 +14,10 @@ impl World<'_> {
         self.npcs().any(|n| {
             n.zone == self.active_zone()
                 && n.alive()
+                && !self.is_vehicle_passenger(n.id)
                 && ((n.hostile
                     && distance(n.position, self.player) <= 12
-                    && self.map.sees(n.position, self.player))
+                    && self.sees(n.position, self.player))
                     || n.duty == Duty::Forage
                     || (n.duty == Duty::Follow && distance(n.position, self.player) > 1))
         })
@@ -100,7 +101,7 @@ impl World<'_> {
             .map(|n| (n.id, n.position))
             .collect();
         for (id, at) in followers {
-            let landing = (distance(at, departure) <= 2)
+            let landing = (self.boarded_vehicle().is_none() && distance(at, departure) <= 2)
                 .then(|| self.near_free(self.player, 1))
                 .flatten();
             if let Some(point) = landing {
@@ -163,7 +164,7 @@ impl World<'_> {
         };
         for id in 1..=c.state.npcs.len() as u32 {
             let npc = self.npc(id).expect("actor");
-            if !npc.alive() || npc.zone != self.active_zone() {
+            if !npc.alive() || npc.zone != self.active_zone() || self.is_vehicle_passenger(id) {
                 continue;
             }
             let (at, hostile, duty, strength) = (npc.position, npc.hostile, npc.duty, npc.strength);
@@ -197,7 +198,7 @@ impl World<'_> {
             } else if duty == Duty::Forage {
                 self.forage(id, at);
             } else if (duty == Duty::Follow
-                || (hostile && distance(at, self.player) <= 12 && self.map.sees(at, self.player)))
+                || (hostile && distance(at, self.player) <= 12 && self.sees(at, self.player)))
                 && distance(at, self.player) > 1
             {
                 self.walk_npc(id, at, self.player);
@@ -210,7 +211,14 @@ impl World<'_> {
     fn walk_npc(&mut self, id: u32, from: Point, to: Point) {
         let Some(direction) = self
             .map
-            .route(from, to, self.distance)
+            .route_with(
+                from,
+                to,
+                self.distance,
+                MOVES_PER_TURN,
+                self.occupied_mounts(),
+                |cost, _| cost,
+            )
             .and_then(|route| route.steps.first().copied())
         else {
             self.npc_mut(id).moves = 0;
@@ -276,6 +284,7 @@ impl World<'_> {
                     || !seen.insert(q)
                     || q == self.player
                     || self.npc_at(q).is_some()
+                    || self.vehicle_at(q).is_some()
                     || self.zombies.iter().any(|z| z.position == q)
                     || !self.map.can_walk_or_open(q)
                     || self

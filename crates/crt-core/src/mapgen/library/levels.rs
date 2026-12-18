@@ -92,6 +92,7 @@ impl MapLibrary {
             .map_err(anyhow::Error::msg)?;
         let selected = choices.pick(&mut Random(!seed));
         let mut floor = selected.build_populated(data, seed)?;
+        floor.map.section_seed = Some(seed);
         floor.map.section = Some(crate::overmap::SiteSection {
             map: id.into(),
             origin: crate::Point { x: 0, y: 0 },

@@ -1,0 +1,134 @@
+//! Exercise vehicles through ordinary campaign keys and the real checkpoint codec.
+use super::*;
+use crate::controls::VehicleInput;
+use crt_core::community::Duty;
+
+fn at_bike() -> Session<'static> {
+    let (data, maps) = checkout();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    game.replay("aeddvawssssssssssss1aaa").unwrap();
+    game
+}
+
+/// Reinstall the actual horn removed at the shelter. Save halfway through
+/// typing its id and make sure the literal r cannot restart the campaign.
+#[test]
+fn saved_bike_work_keeps_the_mount_and_the_tool() {
+    let mut game = at_bike();
+    let w = &game.mission.world;
+    let original = w.vehicle(1).unwrap().parts[2].clone();
+    let before = w.elapsed_moves();
+    let tool = w
+        .instances()
+        .find(|i| {
+            w.item_id(i.kind) == "screwdriver" && i.position == Some(w.vehicle(1).unwrap().origin)
+        })
+        .unwrap();
+    game.replay("$x3.$i1/horn_bi").unwrap();
+    let mut game = resume(&game);
+    assert!(game.editing());
+    assert_eq!(game.vehicle.part, "horn_bi");
+    assert_eq!(game.mission.vehicle_report().unwrap().produced, 1);
+    let horn = game
+        .mission
+        .world
+        .instances()
+        .find(|i| game.mission.world.item_id(i.kind) == "horn_bicycle")
+        .unwrap()
+        .id;
+    game.replay("cycle..").unwrap();
+    let game = resume(&game);
+    let w = &game.mission.world;
+    assert_eq!(w.elapsed_moves() - before, 30_000);
+    assert_eq!(w.instance(tool.id), Some(tool));
+    assert!(w.instance(horn).is_none());
+    assert_eq!(w.vehicle(1).unwrap().parts.last(), Some(&original));
+    assert_eq!(
+        game.mission.vehicle_report().unwrap().input,
+        VehicleInput::Install
+    );
+}
+
+/// Carry a bandage pack on the electric bicycle. Confirm its physical id and
+/// charges survive loading, driving under lights and dismounting to retrieve it.
+#[test]
+fn bike_basket_and_headlight_survive_a_moving_save() {
+    let mut game = at_bike();
+    let initial = game.mission.world.instance(10).unwrap();
+    let charge = game.mission.world.vehicle(1).unwrap().battery_j;
+    game.replay("$o1.$l$b$ew").unwrap();
+    let mut game = resume(&game);
+    let w = &game.mission.world;
+    let bike = w.boarded_vehicle().unwrap();
+    assert_eq!((bike.speed, bike.facing), (1, Direction::West));
+    assert!(bike.lights_on && bike.engine_on && bike.battery_j < charge);
+    assert_eq!(w.cargo_item(10), Some(initial));
+    assert!(w.instance(10).is_none());
+    let before = crate::report(&game.mission);
+    for key in ['~', '>', '[', '|', '6'] {
+        assert!(game.key(key).is_err());
+    }
+    assert_eq!(before, crate::report(&game.mission));
+    game.replay("5$e$b$t1.").unwrap();
+    let game = resume(&game);
+    let w = &game.mission.world;
+    assert!(w.boarded_vehicle().is_none());
+    assert!(w.cargo_item(10).is_none());
+    assert_eq!(w.instance(10), Some(initial));
+}
+
+/// Recruit the shelter resident, walk to the west road and save on both sides
+/// of the gate. Reverse to the valley and verify that both riders dismount.
+#[test]
+fn companion_car_crosses_and_returns_from_a_moving_save() {
+    let mut game = start(4);
+    game.replay(concat!(
+        "aeddva\"f.88888888874444111221121222112222122222122222222222221323222111",
+        "....88....22222....88....221....$l$b$ew....."
+    ))
+    .unwrap();
+    let mut game = resume(&game);
+    let w = &game.mission.world;
+    let car = w.boarded_vehicle().unwrap();
+    assert_eq!(w.active_zone(), "valley");
+    assert_eq!(car.prototype, "car");
+    assert!(car.lights_on && car.engine_on && w.is_vehicle_passenger(1));
+    assert_eq!(car.speed, 1);
+    let id = car.id;
+    game.key('.').unwrap();
+    let mut resumed = resume(&game);
+    let w = &resumed.mission.world;
+    let car = w.boarded_vehicle().unwrap();
+    let npc = w.npc(1).unwrap();
+    assert_eq!(w.active_zone(), "frontier/-1/0");
+    assert_eq!(npc.zone, w.active_zone());
+    assert_eq!(car.id, id);
+    assert!(w.is_vehicle_passenger(1) && car.occupies(npc.position));
+    assert_eq!(car.speed, 1);
+    for trial in [&mut game, &mut resumed] {
+        trial.replay("5s5$e$b").unwrap();
+    }
+    assert_eq!(
+        crate::report(&game.mission),
+        crate::report(&resumed.mission)
+    );
+    let game = resume(&resumed);
+    let w = &game.mission.world;
+    assert_eq!(w.active_zone(), "valley");
+    assert!(w.boarded_vehicle().is_none() && !w.is_vehicle_passenger(1));
+    assert!(!w.vehicle(id).unwrap().engine_on);
+    let npc = w.npc(1).unwrap();
+    assert_eq!(npc.duty, Duty::Follow);
+    assert_eq!(npc.zone, "valley");
+    assert!(w.vehicle_at(npc.position).is_none() && w.vehicle_at(w.player()).is_none());
+    assert_eq!(game.mission.visited_regions().count(), 2);
+}

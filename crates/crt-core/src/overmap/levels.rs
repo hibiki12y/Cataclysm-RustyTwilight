@@ -147,6 +147,7 @@ impl World<'_> {
     pub fn can_travel_vertical(&self, dir: Vertical) -> bool {
         self.hp() > 0
             && self.active_explosives().is_empty()
+            && self.boarded_vehicle().is_none()
             && self.level_coord().and_then(|c| c.neighbor(dir)).is_some()
             && self
                 .map()

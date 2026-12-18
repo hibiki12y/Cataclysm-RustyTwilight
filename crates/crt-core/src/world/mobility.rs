@@ -86,6 +86,7 @@ impl World<'_> {
     /// how many movement points to spend at the selected pace.
     pub fn set_posture(&mut self, posture: Posture) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
+        ensure!(self.boarded_vehicle().is_none(), "leave the vehicle first");
         let state = self.mobility.as_mut().context("mobility disabled")?;
         if state.posture != posture || self.running {
             state.posture = posture;
@@ -248,6 +249,7 @@ impl World<'_> {
         ensure!(
             self.hp > 0
                 && self.mobility_enabled()
+                && self.boarded_vehicle().is_none()
                 && self.posture() != Posture::Prone
                 && !self.swimming(),
             "cannot cross in this state"
@@ -275,6 +277,8 @@ impl World<'_> {
             self.map.standing_cost(target).is_some()
                 && self.npc_at(target).is_none()
                 && self.npc_at(middle).is_none()
+                && self.vehicle_at(middle).is_none()
+                && self.vehicle_at(target).is_none()
                 && !self
                     .zombies
                     .iter()

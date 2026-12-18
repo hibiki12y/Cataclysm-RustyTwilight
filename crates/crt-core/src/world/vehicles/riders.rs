@@ -1,0 +1,102 @@
+//! Seat assignments last for the whole drive and refer to the same live NPCs.
+use super::{Vehicle, VehicleCatalog, World};
+use crate::{community::Duty, Direction, Point};
+use anyhow::{Context, Result};
+
+fn distance(a: Point, b: Point) -> u16 {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
+}
+
+impl World<'_> {
+    pub fn is_vehicle_passenger(&self, id: u32) -> bool {
+        self.fleet
+            .as_ref()
+            .is_some_and(|f| f.state.passengers.contains_key(&id))
+    }
+
+    /// Nearby recruited followers take the nearest spare working seat.
+    /// Unseated followers stay on foot and cannot teleport across a road.
+    pub(super) fn board_followers(&mut self, v: &Vehicle, data: &VehicleCatalog) {
+        let mut seats: Vec<_> = v
+            .working(data)
+            .filter_map(|(p, d)| {
+                let at = v.position(p.offset)?;
+                (d.flags.contains("BOARDABLE") && d.flags.contains("SEAT") && at != self.player)
+                    .then_some((p.offset, at))
+            })
+            .collect();
+        let mut assignments = std::collections::BTreeMap::new();
+        for n in self
+            .npcs()
+            .filter(|n| n.alive() && !n.hostile && n.zone == v.zone && n.duty == Duty::Follow)
+        {
+            if seats.is_empty() {
+                break;
+            }
+            if !v
+                .parts
+                .iter()
+                .filter_map(|p| v.position(p.offset))
+                .any(|at| distance(at, n.position) <= 1)
+            {
+                continue;
+            }
+            let &(chosen, _) = seats
+                .iter()
+                .min_by_key(|(_, at)| distance(*at, n.position))
+                .expect("available seat");
+            assignments.insert(n.id, chosen);
+            seats.retain(|(offset, _)| *offset != chosen);
+        }
+        self.fleet.as_mut().expect("enabled").state.passengers = assignments;
+        self.move_passengers(v);
+    }
+
+    pub(super) fn move_passengers(&mut self, v: &Vehicle) {
+        let seats = self
+            .fleet
+            .as_ref()
+            .expect("enabled")
+            .state
+            .passengers
+            .clone();
+        for (id, offset) in seats {
+            let n = self.npc_mut(id);
+            n.zone.clone_from(&v.zone);
+            n.position = v.position(offset).expect("registered passenger seat");
+        }
+    }
+
+    pub(super) fn exit_square(&self, v: &Vehicle, from: Point) -> Result<Point> {
+        v.parts
+            .iter()
+            .filter_map(|p| v.position(p.offset))
+            .flat_map(|at| {
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(move |dir| at.neighbor(dir))
+            })
+            .filter(|&p| self.vacant(p))
+            .min_by_key(|&p| {
+                (
+                    distance(from, p),
+                    u32::from(from.x.abs_diff(p.x)) + u32::from(from.y.abs_diff(p.y)),
+                    p.y,
+                    p.x,
+                )
+            })
+            .context("all vehicle exits blocked")
+    }
+
+    pub(super) fn leave_with_passengers(&mut self, v: &Vehicle) -> Result<()> {
+        self.player = self.exit_square(v, self.player)?;
+        let fleet = self.fleet.as_mut().expect("enabled");
+        fleet.state.boarded = None;
+        for (id, offset) in std::mem::take(&mut fleet.state.passengers) {
+            let from = v.position(offset).expect("registered seat");
+            let to = self.exit_square(v, from)?;
+            self.npc_mut(id).position = to;
+        }
+        Ok(())
+    }
+}

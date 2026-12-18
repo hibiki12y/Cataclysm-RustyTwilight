@@ -12,6 +12,9 @@ mod mobility;
 pub use mobility::MobilityMenu;
 mod ranged;
 mod rest;
+mod vehicles;
+pub(crate) use vehicles::install_suffix;
+pub use vehicles::{VehicleFeedback, VehicleInput, VehicleMenu};
 
 pub(crate) use combat::CombatPage;
 pub use items::{ItemMenu, PowerMode, Sort};
@@ -37,6 +40,7 @@ pub enum Mode {
     Homestead,
     Community,
     Mobility,
+    Vehicle,
     Weather,
     Open,
     Close,
@@ -124,6 +128,20 @@ fn direction_for_key(key: char) -> Option<Direction> {
 
 const COMMAND_TAIL: usize = 128 * 1024;
 
+/// Direct checkpoints keep a diagnostic suffix. Never emit a partial part id
+/// whose literal letters could be mistaken for commands during validation.
+fn history_offset(commands: &str) -> usize {
+    let offset = commands.len().saturating_sub(COMMAND_TAIL);
+    let Some(start) = commands[..offset].rfind('$') else {
+        return offset;
+    };
+    if let Some(tail) = install_suffix(&commands[start + 1..]) {
+        offset.max(commands.len() - tail.len())
+    } else {
+        offset
+    }
+}
+
 /// The terminal and headless replays share the same key-to-action mapping.
 pub struct Session<'a> {
     pub(crate) initial: Mission<'a>,
@@ -134,6 +152,7 @@ pub struct Session<'a> {
     pub homestead: HomesteadMenu,
     pub community: CommunityMenu,
     pub mobility: MobilityMenu,
+    pub vehicle: VehicleMenu,
     pub character_page: usize,
     pub character_offset: usize,
     pub aim: Option<AimCursor>,
@@ -160,6 +179,7 @@ impl<'a> Session<'a> {
             homestead: HomesteadMenu::default(),
             community: CommunityMenu::default(),
             mobility: MobilityMenu::default(),
+            vehicle: VehicleMenu::default(),
             character_page: 0,
             character_offset: 0,
             aim: None,
@@ -181,7 +201,7 @@ impl<'a> Session<'a> {
     /// A direct save needs the last successful boundary so the next action
     /// can replace failed feedback. Retain a bounded tail for diagnostics.
     pub(crate) fn recent_commands(&self) -> (&str, usize) {
-        let offset = self.committed.saturating_sub(COMMAND_TAIL);
+        let offset = history_offset(&self.commands[..self.committed]);
         (&self.commands[offset..], self.committed - offset)
     }
 
@@ -202,7 +222,7 @@ impl<'a> Session<'a> {
         // Older action-only files are limited to 1 MiB and must be compared
         // verbatim on upgrade. Trim longer live histories in blocks.
         if self.commands.len() > 1024 * 1024 {
-            self.commands.drain(..self.commands.len() - COMMAND_TAIL);
+            self.commands.drain(..history_offset(&self.commands));
         }
         self.committed = self.commands.len();
     }
@@ -406,12 +426,40 @@ impl<'a> Session<'a> {
     }
 
     pub fn editing(&self) -> bool {
-        self.menu.editing || self.crafting.editing || self.homestead.editing
+        self.menu.editing || self.crafting.editing || self.homestead.editing || self.vehicle.editing
     }
 
     pub fn key(&mut self, key: char) -> Result<()> {
         let key = key.to_ascii_lowercase();
         self.notice = None;
+        if self.mode == Mode::Vehicle && (key != 'r' || self.vehicle.editing) {
+            return self.vehicle_key(key);
+        }
+        if self.mode == Mode::Move && key == '$' {
+            return self.begin_vehicle();
+        }
+        if self.mode == Mode::Move
+            && self.mission.world.boarded_vehicle().is_some()
+            && matches!(key, 'w' | 's' | 'a' | 'd' | '5' | '.')
+        {
+            return self.vehicle_key(key);
+        }
+        if self
+            .mission
+            .world
+            .boarded_vehicle()
+            .is_some_and(|v| v.speed != 0)
+        {
+            // Inspection is free. Only driving and braking may advance the clock.
+            ensure!(
+                match self.mode {
+                    Mode::Move => matches!(key, 'm' | 'i' | '%' | '?' | '#' | 'r'),
+                    Mode::Inventory => matches!(key, 'i' | 'r'),
+                    _ => true,
+                },
+                "brake first"
+            );
+        }
         if self.mode == Mode::Community && key != 'r' {
             return self.community_key(key);
         }
@@ -649,6 +697,7 @@ impl<'a> Session<'a> {
             | Mode::Weather
             | Mode::Community
             | Mode::Mobility
+            | Mode::Vehicle
             | Mode::Homestead
             | Mode::Crafting
             | Mode::Inventory

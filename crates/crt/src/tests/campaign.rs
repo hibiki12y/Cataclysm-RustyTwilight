@@ -2,6 +2,7 @@
 //! survivor across a map boundary.
 
 mod community;
+mod vehicles;
 
 use super::*;
 use crate::mission::Start;

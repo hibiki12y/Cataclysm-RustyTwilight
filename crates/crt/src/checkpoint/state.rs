@@ -19,6 +19,8 @@ pub(super) struct MissionState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     community_report: Option<crate::controls::CommunityReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    vehicle_report: Option<crate::controls::VehicleFeedback>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     work_report: Option<crt_core::crafting::WorkReport>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
@@ -47,6 +49,7 @@ impl MissionState {
             craft_report: game.craft_report().cloned(),
             homestead_report: game.homestead_report().cloned(),
             community_report: game.community_report().cloned(),
+            vehicle_report: game.vehicle_report().copied(),
             work_report: game.work_report().cloned(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
@@ -93,6 +96,7 @@ impl MissionState {
         if let Some(campaign) = &game.campaign {
             campaign.validate()?;
             game.world.validate_resident_zones()?;
+            game.world.validate_vehicle_zones()?;
             if game.levels_enabled() {
                 game.world.validate_site_zones(campaign.stairs())?;
             }
@@ -103,6 +107,7 @@ impl MissionState {
                 self.craft_report.is_some(),
                 self.homestead_report.is_some(),
                 self.community_report.is_some(),
+                self.vehicle_report.is_some(),
                 self.last.is_some(),
             ]
             .into_iter()
@@ -114,6 +119,28 @@ impl MissionState {
         game.restore_work(self.work_report.clone(), &self.learned)?;
         game.restore_craft(self.craft_report.clone())?;
         let now = game.world.elapsed_moves();
+        if let Some(report) = self.vehicle_report {
+            use crate::controls::VehicleInput;
+            let v = game
+                .world
+                .vehicle(report.id)
+                .context("invalid reported vehicle")?;
+            ensure!(
+                v.zone == game.world.active_zone()
+                    && report.moves > 0
+                    && report.moves <= now
+                    && (report.input == VehicleInput::Drive
+                        || (!report.collision && report.moved == 0))
+                    && (report.input.transfer() || report.transferred == 0)
+                    && (report.produced == 0
+                        || (report.input == VehicleInput::Remove && report.produced == 1)),
+                "invalid vehicle report"
+            );
+            game.campaign
+                .as_mut()
+                .context("no vehicle campaign")?
+                .vehicle_report = Some(report);
+        }
         if let Some(report) = &self.community_report {
             use crate::controls::CommunityInput;
             let npc = game.world.npc(report.id).context("invalid reported NPC")?;

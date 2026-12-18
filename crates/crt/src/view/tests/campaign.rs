@@ -8,6 +8,7 @@ mod levels;
 mod mobility;
 mod needs;
 mod senses;
+mod vehicles;
 mod weather;
 
 use super::*;

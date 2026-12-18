@@ -56,6 +56,8 @@ pub struct WorldSnapshot {
     active: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     community: Option<super::community::State>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vehicles: Option<super::vehicles::State>,
     zones: Vec<Area>,
     elapsed_moves: u64,
     inventory: Inventory,
@@ -133,6 +135,7 @@ impl<'a> World<'a> {
         let s = WorldSnapshot {
             active: self.active_zone().to_owned(),
             community: self.community.as_ref().map(|c| c.state.clone()),
+            vehicles: self.fleet.as_ref().map(|f| f.state.clone()),
             zones: self
                 .visited_zones()
                 .map(|id| Area::save(self, id))
@@ -249,6 +252,7 @@ impl<'a> World<'a> {
         );
         next.kills = s.kills;
         next.restore_community(s.community.as_ref())?;
+        next.restore_vehicles(s.vehicles.as_ref())?;
         next.restore_feedback(s)?;
         next.restore_mobility(s.mobility.as_ref())?;
         next.restore_environment(s.environment.as_ref())?;
