@@ -22,7 +22,7 @@ impl World<'_> {
     }
 
     pub fn near_charger(&self) -> bool {
-        self.charger.is_some_and(|p| self.can_access_items(p))
+        self.charger.is_some_and(|p| self.can_access_items(p)) || self.grid_charge_available() > 0
     }
 
     /// Query an individual cell, including a discharged one lying on the ground.
@@ -76,7 +76,12 @@ impl World<'_> {
             if !self.near_charger() {
                 return Err(Outcome::NoCharger);
             }
-            let added = amount.min(cell.capacity - cell.charges);
+            let available = if self.charger.is_some_and(|p| self.can_access_items(p)) {
+                u32::MAX
+            } else {
+                self.grid_charge_available()
+            };
+            let added = amount.min(cell.capacity - cell.charges).min(available);
             Ok((cell.charges + added, Outcome::Charged(added)))
         } else {
             if cell.charges == 0 {
@@ -101,6 +106,11 @@ impl World<'_> {
         charge: bool,
     ) -> Result<Outcome, Outcome> {
         let (level, outcome) = self.plan_battery(id, amount, charge)?;
+        if let Outcome::Charged(added) = outcome {
+            if !self.charger.is_some_and(|p| self.can_access_items(p)) {
+                self.draw_grid_charge(added);
+            }
+        }
         self.items.isolate(id).stored_charges = Some(level);
         Ok(outcome)
     }

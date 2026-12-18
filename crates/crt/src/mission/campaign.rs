@@ -36,8 +36,9 @@ pub enum CampaignRules {
     Provisions,
     Senses,
     Character,
-    #[default]
     Crafting,
+    #[default]
+    Settlement,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -64,6 +65,7 @@ pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
 #[derive(Clone)]
 pub struct Campaign<'a> {
     pub(crate) rules: CampaignRules,
+    pub(crate) homestead_report: Option<crate::controls::HomesteadReport>,
     pub(crate) recipes: Option<&'a crt_core::crafting::RecipeCatalog>,
     pub(crate) learned: BTreeSet<String>,
     pub(crate) work_report: Option<crt_core::crafting::WorkReport>,
@@ -98,6 +100,7 @@ impl<'a> Campaign<'a> {
         Ok(Self {
             rules,
             character: None,
+            homestead_report: None,
             recipes: None,
             learned: BTreeSet::new(),
             work_report: None,

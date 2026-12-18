@@ -73,6 +73,11 @@ impl Calendar {
         })
     }
 
+    /// Growth scaling uses the selected season length relative to 14 days.
+    pub fn season_days(self) -> u8 {
+        self.season_days
+    }
+
     fn seconds(self, moves: u64) -> u64 {
         self.start_seconds + moves / SECOND
     }

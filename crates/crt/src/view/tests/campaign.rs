@@ -2,6 +2,7 @@
 
 mod character;
 mod crafting;
+mod homestead;
 mod needs;
 mod senses;
 

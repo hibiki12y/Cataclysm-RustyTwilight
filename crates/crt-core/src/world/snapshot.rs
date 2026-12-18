@@ -66,6 +66,8 @@ pub struct WorldSnapshot {
     needs: Option<super::Needs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     senses: Option<super::senses::SenseSave>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settlement: Option<super::settlement::Settlement>,
     hp: u16,
     injuries: Option<Injuries>,
     running: bool,
@@ -134,6 +136,7 @@ impl<'a> World<'a> {
             training: self.training.clone(),
             needs: self.needs.clone(),
             senses: self.save_senses()?,
+            settlement: self.settlement.clone(),
             hp: self.hp,
             injuries: self.injuries.clone(),
             running: self.running,
@@ -189,6 +192,7 @@ impl<'a> World<'a> {
         s.check_zones()?;
         let mut next = self.clone();
         next.restore_player(s)?;
+        next.restore_settlement(s.settlement.as_ref(), s.visited_zones())?;
         let mut ids = Ids::default();
         next.restore_inventory(&s.inventory, &mut ids)?;
         let mut tiles = 0usize;

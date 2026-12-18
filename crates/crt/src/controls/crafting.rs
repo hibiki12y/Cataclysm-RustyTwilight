@@ -86,14 +86,16 @@ impl CraftMenu {
     }
 
     pub fn detail_count(recipe: &Recipe) -> usize {
-        let req = &recipe.requirements;
+        Self::requirement_count(&recipe.requirements) + recipe.required_skills.len()
+    }
+
+    pub(super) fn requirement_count(req: &crt_core::crafting::Requirements) -> usize {
         req.components
             .iter()
             .chain(&req.tools)
             .map(Vec::len)
             .sum::<usize>()
             + req.qualities.iter().map(Vec::len).sum::<usize>()
-            + recipe.required_skills.len()
     }
 
     pub fn entering_batch(&self) -> bool {

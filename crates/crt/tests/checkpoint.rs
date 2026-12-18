@@ -12,6 +12,8 @@ mod clock;
 mod crafting;
 #[path = "checkpoint/direct.rs"]
 mod direct;
+#[path = "checkpoint/homestead.rs"]
+mod homestead;
 #[path = "checkpoint/needs.rs"]
 mod needs;
 #[path = "checkpoint/senses.rs"]

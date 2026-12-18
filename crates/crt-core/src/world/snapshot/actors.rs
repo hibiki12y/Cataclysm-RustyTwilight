@@ -213,6 +213,7 @@ impl Area {
                 && (!active || self.paused_at == world.elapsed_moves),
             "invalid zone clock"
         );
+        world.restore_site(&self.id, &mut initial.map, self.paused_at)?;
         initial.map.restore_delta(&self.map)?;
         ensure!(
             initial

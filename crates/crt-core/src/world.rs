@@ -11,6 +11,7 @@ mod movement;
 mod needs;
 mod ranged;
 mod senses;
+mod settlement;
 mod snapshot;
 mod start_site;
 mod survivor;
@@ -31,6 +32,7 @@ pub use items::{
 pub use needs::{NeedDeath, Needs};
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
 pub use senses::Visibility;
+pub use settlement::{BuildReport, Crop, CropStage, GridPower};
 pub use snapshot::WorldSnapshot;
 pub use start_site::StartSite;
 pub use survivor::Survivor;
@@ -265,6 +267,7 @@ pub struct World<'a> {
     training: Option<crate::character::Training>,
     needs: Option<Needs>,
     senses: Option<senses::Senses>,
+    settlement: Option<settlement::Settlement>,
     running: bool,
     stopped_running: bool,
     pub distance: Distance,
@@ -312,6 +315,7 @@ impl<'a> World<'a> {
             training: None,
             needs: None,
             senses: None,
+            settlement: None,
             running: false,
             stopped_running: false,
             distance: Distance::default(),
@@ -720,6 +724,7 @@ impl<'a> World<'a> {
         if self.hp > 0 && (!self.zombies.is_empty() || self.injuries.is_some()) {
             self.advance_zombies(elapsed);
         }
+        self.advance_settlement(start);
         self.spend_lamp_power(elapsed);
         self.advance_needs(start);
         self.advance_training(start, result);

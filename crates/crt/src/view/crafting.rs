@@ -1,11 +1,12 @@
 //! The recipe list and input handler share their selection. Only the
 //! selected recipe runs the full physical preview, including liquid storage.
 
-use crt_core::crafting::{Component, Recipe};
+use crt_core::crafting::{Component, Recipe, Requirements};
+use std::collections::BTreeMap;
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
-use crate::controls::{CraftMenu, Session};
+use crate::controls::Session;
 use crate::mission::Mission;
 
 impl Language {
@@ -71,10 +72,14 @@ impl Language {
 
     /// Each group must be met. Entries with the same group number are
     /// alternatives, so even long lists of substitute heat sources can be read.
-    fn craft_requirements(self, recipe: &Recipe, batch: u16) -> Vec<String> {
-        let req = &recipe.requirements;
-        let mut rows = Vec::with_capacity(CraftMenu::detail_count(recipe));
-        for (id, level) in &recipe.required_skills {
+    pub(super) fn requirement_rows(
+        self,
+        req: &Requirements,
+        skills: &BTreeMap<String, u8>,
+        batch: u16,
+    ) -> Vec<String> {
+        let mut rows = Vec::new();
+        for (id, level) in skills {
             rows.push(format!(
                 "{}   {} {level}",
                 self.text("기술", "Skill"),
@@ -270,7 +275,11 @@ impl View {
                 ),
             };
             lines.push(availability);
-            let details = self.language.craft_requirements(recipe, batch);
+            let details = self.language.requirement_rows(
+                &recipe.requirements,
+                &recipe.required_skills,
+                batch,
+            );
             let first = if details.is_empty() {
                 0
             } else {

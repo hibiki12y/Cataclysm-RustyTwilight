@@ -6,6 +6,7 @@ mod combat;
 mod crafting;
 mod encounter;
 mod hands;
+mod homestead;
 mod inventory;
 mod items;
 mod needs;
@@ -498,6 +499,9 @@ impl View {
     /// Wear and pickup are mutually exclusive. Use this row for either
     /// event so the hit, retaliation and elapsed time keep their own line.
     fn pickup_line(&self, game: &Mission, cols: u16) -> String {
+        if let Some(feedback) = self.homestead_feedback(game, usize::from(cols).saturating_sub(2)) {
+            return self.paint(WATER, format!("  {feedback}"));
+        }
         if let Some(feedback) = self.craft_feedback(game, usize::from(cols).saturating_sub(2)) {
             return self.paint(WATER, format!("  {feedback}"));
         }
@@ -720,6 +724,7 @@ impl View {
             | Mode::Rest
             | Mode::Character
             | Mode::Crafting
+            | Mode::Homestead
             | Mode::Combat
             | Mode::Aim => {}
         }
@@ -1219,14 +1224,19 @@ impl View {
                 None if session.mode == Mode::Combat => self.combat_totals(game, cols),
                 None if matches!(
                     session.mode,
-                    Mode::Move | Mode::Aim | Mode::Rest | Mode::Character | Mode::Crafting
+                    Mode::Move
+                        | Mode::Aim
+                        | Mode::Rest
+                        | Mode::Character
+                        | Mode::Crafting
+                        | Mode::Homestead
                 ) && !game.world.active_explosives().is_empty() =>
                 {
                     self.explosive_warning(game, cols)
                 }
                 None if matches!(
                     session.mode,
-                    Mode::Treat | Mode::Rest | Mode::Character | Mode::Crafting
+                    Mode::Treat | Mode::Rest | Mode::Character | Mode::Crafting | Mode::Homestead
                 ) =>
                 {
                     self.paused_clock(game)
@@ -1268,6 +1278,8 @@ impl View {
             lines.extend(self.combat_panel(session, cols));
         } else if session.mode == Mode::Character {
             lines.extend(self.character_panel(session, cols, rows));
+        } else if session.mode == Mode::Homestead {
+            lines.extend(self.homestead_panel(session, cols, rows));
         } else if session.mode == Mode::Crafting {
             lines.extend(self.crafting_panel(session, cols, rows));
         } else if session.mode == Mode::Rest {

@@ -44,6 +44,7 @@ enum Revision {
     Senses,
     Character,
     Crafting,
+    Settlement,
 }
 
 impl Revision {
@@ -66,6 +67,7 @@ impl Revision {
             "0.23.0" => Self::Senses,
             "0.24.0" => Self::Character,
             "0.25.0" => Self::Crafting,
+            "0.26.0" => Self::Settlement,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -96,6 +98,8 @@ pub(crate) struct Checkpoint {
     character_offset: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     crafting: Option<crate::controls::CraftMenu>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    homestead: Option<crate::controls::HomesteadMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     clock: Option<crate::mission::ClockStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -384,6 +388,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Senses => Revision::Senses,
             CampaignRules::Character => Revision::Character,
             CampaignRules::Crafting => Revision::Crafting,
+            CampaignRules::Settlement => Revision::Settlement,
         };
         ensure!(
             introduced <= revision,
@@ -550,6 +555,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Crafting)),
         "invalid crafting menu"
     );
+    ensure!(
+        game.homestead.is_some() == (game.mode == Mode::Homestead)
+            && (game.homestead.is_none()
+                || game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Settlement)),
+        "invalid homestead menu"
+    );
     ensure!(game.menu.valid(game.mode), "invalid saved item menu");
     // In particular, reject restart commands before replaying any untrusted input.
     ensure!(
@@ -560,6 +573,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Crafting)
                     && matches!(key, '>' | 'x' | 'b' | 'm' | 'z'))
+                || (game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Settlement)
+                    && "|vibtshmx".contains(key))
                 || (game.clock.is_some() && key == '~')
                 || (game
                     .campaign_rules
@@ -734,6 +751,13 @@ pub fn restore<'a>(
         );
         session.crafting = menu;
     }
+    if let Some(menu) = saved.homestead {
+        ensure!(
+            menu.valid(&session.mission, saved.mode),
+            "invalid homestead selection"
+        );
+        session.homestead = menu;
+    }
     session.mode = saved.mode;
     session.menu = saved.menu;
     session.guide = saved.guide;
@@ -759,6 +783,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         character_page: session.character_page,
         character_offset: session.character_offset,
         crafting: (session.mode == Mode::Crafting).then(|| session.crafting.clone()),
+        homestead: (session.mode == Mode::Homestead).then(|| session.homestead.clone()),
         clock: session.initial.campaign.as_ref().map(|c| c.clock_start),
         guide_exit: session.guide_exit,
         encounter: session.initial.encounter.as_ref().map(|e| e.id.clone()),

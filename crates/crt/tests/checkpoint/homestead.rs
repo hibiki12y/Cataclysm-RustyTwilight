@@ -1,0 +1,176 @@
+//! Drive permanent map edits and local power through the same save slot.
+use super::*;
+
+const CARPENTER: &[&str] = &["--campaign", "--skill", "fabrication:2"];
+const GARDEN: &str = "aeddvawssssssssssss|6t.|6s*2.";
+
+/// A search includes reserved keys. Resume while entering its last letters,
+/// then move the newly built chair and bash it to verify both changed cells.
+#[test]
+fn restore_a_search_then_build_move_and_break_a_chair() {
+    let crt = Sandbox::new("");
+    let mut args = CARPENTER.to_vec();
+    args.extend(["--replay", "aeddva|1b/constr_ch", "--save", SAVE]);
+    let search = crt.replay(&args);
+    assert_eq!(search["homestead"]["editing"], true);
+    assert_eq!(search["elapsed_moves"], 600);
+    assert_eq!(search, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let built = crt.replay(&["--load", SAVE, "--replay", "air..|1", "--save", SAVE]);
+    assert_eq!(built["homestead"]["furniture"], "f_chair");
+    assert_eq!(built["homestead_report"]["moves"], 180_000);
+    assert_eq!(built["grid"]["stored_kj"], 162);
+    assert!(built["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["id"] != "2x4"));
+    let moved = crt.replay(&["--load", SAVE, "--replay", "m4.|4", "--save", SAVE]);
+    assert_eq!(moved["homestead"]["furniture"], "f_chair");
+    assert_eq!(
+        moved["homestead_report"]["destination"],
+        moved["homestead"]["position"]
+    );
+    assert_eq!(moved["homestead_report"]["moves"], 200);
+    assert_eq!(moved, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let debris = crt.replay(&["--load", SAVE, "--replay", "x.|4", "--save", SAVE]);
+    assert!(debris["homestead"]["furniture"].is_null());
+    assert_eq!(debris["homestead_report"]["completed"], true);
+    assert_eq!(debris, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let mut args = CARPENTER.to_vec();
+    args.extend(["--replay", "aeddva|1b/constr_chair..|1m4.|4x.|4"]);
+    assert_eq!(debris, crt.replay(&args));
+}
+
+/// In daylight a panel supplies 54 kJ in ten minutes. The ceiling lamp
+/// waits for power and turning it off must stop the scheduled drain.
+#[test]
+fn real_shelter_panel_lamp_and_charger_have_one_shared_balance() {
+    let crt = Sandbox::new("");
+    let on = crt.replay(&["--campaign", "--replay", "|7v.~2~2|7", "--save", SAVE]);
+    assert_eq!(on["homestead"]["furniture"], "f_olight_on");
+    assert_eq!(on["grid"]["capacity_kj"], 10_000);
+    assert_eq!(on["grid"]["stored_kj"], 54);
+    let off = crt.replay(&["--load", SAVE, "--replay", "v.~2|7", "--save", SAVE]);
+    assert_eq!(off["homestead"]["furniture"], "f_olight_off");
+    assert_eq!(off["grid"]["stored_kj"], 54);
+    let charged = crt.replay(&["--load", SAVE, "--replay", "|w;57c50.", "--save", SAVE]);
+    assert_eq!(instance(&charged, 57)["battery"]["charges"], 150);
+    assert_eq!(charged["grid"]["stored_kj"], 4);
+    let last = crt.replay(&["--load", SAVE, "--replay", ";57c50.", "--save", SAVE]);
+    assert_eq!(instance(&last, 57)["battery"]["charges"], 154);
+    assert_eq!(last["grid"]["stored_kj"], 0);
+    assert_eq!(last, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let dark = crt.replay(&["--campaign", "--start-hour", "0", "--replay", "|7v.~3|7"]);
+    assert_eq!(dark["homestead"]["furniture"], "f_olight");
+    assert_eq!(dark["grid"]["stored_kj"], 0);
+}
+
+/// After the fight outside the shelter, plant a carried seed. A premature
+/// harvest or a fill attempt with no free capacity must not rewrite the slot.
+#[test]
+fn the_east_plot_and_west_pump_survive_a_round_trip() {
+    let crt = Sandbox::new("");
+    let planted = crt.replay(&[
+        "--campaign",
+        "--season-days",
+        "14",
+        "--replay",
+        &format!("{GARDEN}|6"),
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(planted["player"], json!([101, 82]));
+    assert_eq!(planted["kills"], 1);
+    assert_eq!(planted["homestead"]["crop"]["stage"], "seed");
+    assert_eq!(planted["homestead"]["crop"]["seed"], "seed_zucchini");
+    let bytes = fs::read(crt.dir.join(SAVE)).unwrap();
+    for keys in ["h.", "4f."] {
+        crt.reject(&["--load", SAVE, "--replay", keys, "--save", SAVE]);
+        assert_eq!(bytes, fs::read(crt.dir.join(SAVE)).unwrap());
+    }
+    let pump = crt.replay(&["--load", SAVE, "--replay", "4f", "--save", SAVE]);
+    assert_eq!(pump["homestead"]["terrain"], "t_water_pump");
+    assert_eq!(pump["homestead"]["matches"], 0);
+    assert_eq!(pump, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Grow a real zucchini across a week. Draw and purify 24 servings,
+/// reusing the same canteen, then collect and reload the actual harvest.
+#[test]
+#[ignore = "seven days of field work and four restarts"]
+fn seven_days_from_planting_to_a_saved_harvest() {
+    let crt = Sandbox::new("");
+    let mut keys = format!("{GARDEN}~7");
+    crt.replay(&[
+        "--campaign",
+        "--season-days",
+        "14",
+        "--replay",
+        &keys,
+        "--save",
+        SAVE,
+    ]);
+    for i in 0..4 {
+        let work = format!("~7;{}!{}|4f.+/water_clean.*6.+>", 71 + i, ";14!".repeat(6));
+        keys.push_str(&work);
+        let night = crt.replay(&["--load", SAVE, "--replay", &work, "--save", SAVE]);
+        assert_eq!(instance(&night, 14)["contents"]["id"], "water_clean");
+        assert_eq!(instance(&night, 14)["contents"]["charges"], 6);
+        assert_eq!(instance(&night, 58)["contents"]["instance"], 59);
+        assert_eq!(
+            instance(&night, 57)["battery"]["charges"],
+            100 - 18 * (i + 1)
+        );
+        assert!(night["current_craft"].is_null());
+    }
+    let end = "~7;75!~7|6h.";
+    keys.push_str(end);
+    let harvest = crt.replay(&["--load", SAVE, "--replay", end, "--save", SAVE]);
+    assert_eq!(harvest["phase"], "exploring");
+    assert_eq!(harvest["homestead_report"]["harvested"], 3);
+    for name in ["zucchini", "seed_zucchini", "withered"] {
+        assert!(harvest["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == name && i["position"] == json!([102, 82])));
+    }
+    assert_eq!(harvest, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(
+        harvest,
+        crt.replay(&["--campaign", "--season-days", "14", "--replay", &keys])
+    );
+}
+
+/// Check the CLI against the real carpentry plan. A previous checkpoint
+/// can finish its batch but cannot retroactively acquire a power grid.
+#[test]
+fn previous_workbench_and_construction_queries_use_distinct_rules() {
+    let crt = Sandbox::new("");
+    assert_eq!(crt.success(&["--list-constructions"]).lines().count(), 549);
+    let plan = crt.replay(&["--construction-info", "constr_chair"]);
+    assert_eq!(plan["duration_moves"], 180_000);
+    assert_eq!(plan["skills"]["fabrication"], 2);
+    assert_eq!(plan["post_furniture"], "f_chair");
+    for args in [
+        vec!["--construction-info", "missing"],
+        vec!["--campaign", "--list-constructions"],
+        vec!["--survival", "--replay", "|"],
+    ] {
+        crt.reject(&args);
+    }
+    fs::write(
+        crt.dir.join(SAVE),
+        include_bytes!("fixtures/craft-025.json"),
+    )
+    .unwrap();
+    let old = crt.replay(&["--load", SAVE, "--replay", "+>", "--save", SAVE]);
+    assert!(old.get("grid").is_none());
+    assert_eq!(old["craft_report"]["moves"], 2400);
+    assert_eq!(
+        old["craft_report"]["produced"].as_array().unwrap().len(),
+        13
+    );
+    crt.reject(&["--load", SAVE, "--replay", "|"]);
+    assert_eq!(old, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

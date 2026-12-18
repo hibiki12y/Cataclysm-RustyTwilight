@@ -81,11 +81,14 @@ pub fn play(
             }
             KeyCode::Enter
                 if session.mode.item_list()
-                    || matches!(session.mode, Mode::Aim | Mode::Crafting) =>
+                    || matches!(session.mode, Mode::Aim | Mode::Crafting | Mode::Homestead) =>
             {
                 '.'
             }
-            KeyCode::Backspace if session.mode.item_list() || session.mode == Mode::Crafting => {
+            KeyCode::Backspace
+                if session.mode.item_list()
+                    || matches!(session.mode, Mode::Crafting | Mode::Homestead) =>
+            {
                 '\u{8}'
             }
             _ if session.editing() => continue,

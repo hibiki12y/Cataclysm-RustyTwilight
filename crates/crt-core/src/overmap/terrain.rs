@@ -65,6 +65,51 @@ impl Overmap {
         Ok(Map::from_cells(catalog, WORLD, WORLD, cells))
     }
 
+    /// Install a small solar grid and two garden plots around the same
+    /// shelter template in all four orientations. These are part of the
+    /// initial map fingerprint, distinct from later construction edits.
+    pub fn generate_homestead<'a>(&self, data: &'a Catalog) -> Result<Map<'a>> {
+        let mut map = self.generate(data)?;
+        let home = self.landmark(Site::Shelter).context("no shelter")?;
+        let pos = Point {
+            x: home.x / SECTOR_SIZE,
+            y: home.y / SECTOR_SIZE,
+        };
+        let sector = self.sector(pos).context("missing shelter sector")?;
+        for (x, y, furniture) in [
+            (4, 4, Some("f_olight_off")),
+            (4, 3, Some("f_charger")),
+            (7, 4, Some("f_battery")),
+            (3, 10, Some("f_solar_unit")),
+            (6, 10, None),
+            (7, 10, None),
+        ] {
+            let p = sector.square(pos, x, y);
+            let mut cell = map.at(p).context("missing shelter tile")?;
+            ensure!(
+                cell.furniture.is_none() && cell.move_cost().is_some(),
+                "occupied shelter utility tile {p:?}"
+            );
+            if let Some(id) = furniture {
+                cell.furniture = Some(
+                    data.furniture(id)
+                        .with_context(|| format!("missing {id}"))?,
+                );
+            } else {
+                cell.terrain = data.terrain("t_dirt").context("missing garden soil")?;
+            }
+            map.rebuild_tile(p, cell);
+        }
+        map.rebuild_tile(
+            sector.square(pos, 4, 10),
+            crate::Cell {
+                terrain: data.terrain("t_water_pump").context("missing well pump")?,
+                furniture: None,
+            },
+        );
+        Ok(map)
+    }
+
     /// Generate one sector independently of the order in which its neighbors are visited.
     pub fn generate_sector<'a>(&self, catalog: &'a Catalog, pos: Point) -> Result<Map<'a>> {
         self.render(catalog, pos, &Tileset::load()?)

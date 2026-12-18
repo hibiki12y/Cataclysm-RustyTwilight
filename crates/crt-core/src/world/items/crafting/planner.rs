@@ -55,6 +55,18 @@ impl Plan {
     }
 
     fn consume(&mut self, stock: &[Source<'_>], input: &Component, mut remaining: u32) -> bool {
+        // Empty whole vessels first. Taking two portions from a bottle and
+        // four from a six-portion canteen leaves nowhere for six clean ones.
+        if let Some(vessels) = self.whole_vessels(stock, &input.id, remaining) {
+            for s in vessels {
+                let used = self.left(s);
+                self.spent.insert(s.id, s.available);
+                self.report
+                    .components
+                    .push(s.usage(used, input.recoverable));
+            }
+            return true;
+        }
         for s in stock.iter().filter(|s| s.component && s.name == input.id) {
             let used = self.left(s).min(remaining);
             if used == 0 {
@@ -70,6 +82,57 @@ impl Plan {
             }
         }
         false
+    }
+
+    /// Find an exact subset without depending on item creation order. Bound
+    /// the dynamic program for unusually large or modded inventories, then
+    /// fall back to the ordinary partial-stack allocator.
+    fn whole_vessels<'a, 'd>(
+        &self,
+        stock: &'a [Source<'d>],
+        id: &str,
+        amount: u32,
+    ) -> Option<Vec<&'a Source<'d>>> {
+        let mut available = stock
+            .iter()
+            .filter(|s| s.component && s.vessel.is_some() && s.name == id && self.left(s) > 0)
+            .peekable();
+        available.peek()?;
+        let mut vessels = Vec::new();
+        for source in available {
+            let n = self.left(source);
+            if n == amount {
+                return Some(vec![source]);
+            }
+            if n < amount {
+                vessels.push(source);
+            }
+        }
+        let target = usize::from(u16::try_from(amount).ok()?);
+        if vessels.len() < 2 || vessels.len().saturating_mul(target) > 65_536 {
+            return None;
+        }
+        let mut previous = vec![None; target + 1];
+        for (i, source) in vessels.iter().enumerate() {
+            let n = self.left(source) as usize;
+            for sum in (n..=target).rev() {
+                if previous[sum].is_none() && (sum == n || previous[sum - n].is_some()) {
+                    previous[sum] = Some(i);
+                }
+            }
+            if previous[target].is_some() {
+                break;
+            }
+        }
+        let mut result = Vec::new();
+        let mut required = target;
+        while required > 0 {
+            let s = vessels[previous[required]?];
+            result.push(s);
+            required -= self.left(s) as usize;
+        }
+        result.reverse();
+        Some(result)
     }
 
     fn reusable(

@@ -255,7 +255,7 @@ impl World<'_> {
         Ok(report)
     }
 
-    fn make_product(
+    pub(in crate::world) fn make_product(
         &mut self,
         name: &str,
         amount: u32,
@@ -322,43 +322,57 @@ impl World<'_> {
         for vessel in candidates {
             let id = vessel.id;
             let n = left.min(self.remaining_charges(id, kind));
-            let old = self.contents(id);
-            let liquid = match old {
-                Some(mut existing) => {
-                    existing.charges += n;
-                    existing
-                }
-                None => {
-                    self.items.last_id = self
-                        .items
-                        .last_id
-                        .checked_add(1)
-                        .context("item ids exhausted")?;
-                    LiquidStack {
-                        id: self.items.last_id,
-                        kind,
-                        charges: n,
-                    }
-                }
-            };
-            let host = self.items.isolate(id);
-            if self.needs.is_some() {
-                host.born_at = if let Some(old) = old {
-                    ((u128::from(host.born_at) * u128::from(old.charges)
-                        + u128::from(self.elapsed_moves) * u128::from(n))
-                        / u128::from(liquid.charges)) as u64
-                } else {
-                    self.elapsed_moves
-                };
-            }
-            host.contents = Some(liquid);
-            out.push(liquid.id);
+            out.push(self.add_liquid(id, kind, n)?);
             left -= n;
             if left == 0 {
                 break;
             }
         }
         ensure!(left == 0, "not enough liquid storage");
+        self.validate_liquid_load(before)
+    }
+
+    /// Reuse the same stack identity and age calculation for cooking and
+    /// collection from a fixed source. Callers check capacity first.
+    pub(in crate::world) fn add_liquid(&mut self, id: u64, kind: Item, n: u16) -> Result<u64> {
+        ensure!(
+            n > 0 && n <= self.remaining_charges(id, kind),
+            "invalid liquid quantity"
+        );
+        let old = self.contents(id);
+        let liquid = match old {
+            Some(mut existing) => {
+                existing.charges += n;
+                existing
+            }
+            None => {
+                self.items.last_id = self
+                    .items
+                    .last_id
+                    .checked_add(1)
+                    .context("item ids exhausted")?;
+                LiquidStack {
+                    id: self.items.last_id,
+                    kind,
+                    charges: n,
+                }
+            }
+        };
+        let host = self.items.isolate(id);
+        if self.needs.is_some() {
+            host.born_at = if let Some(old) = old {
+                ((u128::from(host.born_at) * u128::from(old.charges)
+                    + u128::from(self.elapsed_moves) * u128::from(n))
+                    / u128::from(liquid.charges)) as u64
+            } else {
+                self.elapsed_moves
+            };
+        }
+        host.contents = Some(liquid);
+        Ok(liquid.id)
+    }
+
+    pub(in crate::world) fn validate_liquid_load(&self, before: crate::Load) -> Result<()> {
         if self.limited_inventory() {
             let after = self.load();
             ensure!(

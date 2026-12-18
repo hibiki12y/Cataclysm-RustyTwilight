@@ -91,6 +91,7 @@ impl<'a> Mission<'a> {
         if let Some(c) = self.campaign.as_mut() {
             c.craft_report = None;
             c.work_report = None;
+            c.homestead_report = None;
         }
     }
 

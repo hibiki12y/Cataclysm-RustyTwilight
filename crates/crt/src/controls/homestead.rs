@@ -1,0 +1,483 @@
+//! Adjacent work is confirmed explicitly. Browsing and search take no time,
+//! and the history stores an unfiltered row so it is independent of the UI.
+
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::{Construction, Direction, ItemInstance, Point};
+use serde::{Deserialize, Serialize};
+
+use super::{direction_for_key, step_key, Mode, Session};
+use crate::mission::{Mission, Phase};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HomesteadInput {
+    #[default]
+    Inspect,
+    Build,
+    Till,
+    Sow,
+    Harvest,
+    Fill,
+    Switch,
+    Move,
+    Bash,
+}
+
+impl HomesteadInput {
+    fn key(self) -> char {
+        match self {
+            Self::Inspect => 'i',
+            Self::Build => 'b',
+            Self::Till => 't',
+            Self::Sow => 's',
+            Self::Harvest => 'h',
+            Self::Fill => 'f',
+            Self::Switch => 'v',
+            Self::Move => 'm',
+            Self::Bash => 'x',
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomesteadReport {
+    pub input: HomesteadInput,
+    pub target: Point,
+    pub destination: Option<Point>,
+    pub moves: u64,
+    pub completed: bool,
+    pub harvested: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct HomesteadMenu {
+    pub input: HomesteadInput,
+    pub target: Direction,
+    pub destination: Option<Direction>,
+    pub filter: String,
+    pub editing: bool,
+    pub index: usize,
+    pub detail: usize,
+    number: Option<usize>,
+    #[serde(skip)]
+    pub blocked: bool,
+}
+
+impl Default for HomesteadMenu {
+    fn default() -> Self {
+        Self {
+            input: HomesteadInput::Inspect,
+            target: Direction::North,
+            destination: None,
+            filter: String::new(),
+            editing: false,
+            index: 0,
+            detail: 0,
+            number: None,
+            blocked: false,
+        }
+    }
+}
+
+fn neighbor(game: &Mission, direction: Direction) -> Option<Point> {
+    game.world
+        .player()
+        .neighbor(direction)
+        .filter(|&p| game.world.map().at(p).is_some())
+}
+
+impl HomesteadMenu {
+    pub fn square(&self, game: &Mission) -> Option<Point> {
+        neighbor(game, self.target)
+    }
+
+    pub fn destination_square(&self, game: &Mission) -> Option<Point> {
+        neighbor(game, self.destination?)
+    }
+
+    pub fn plans<'a>(&self, game: &'a Mission) -> Vec<&'a Construction> {
+        let mut rows: Vec<_> = game
+            .world
+            .map()
+            .catalog()
+            .constructions()
+            .filter(|plan| {
+                self.filter.is_empty()
+                    || [
+                        Some(&plan.id),
+                        plan.post_terrain.as_ref(),
+                        plan.post_furniture.as_ref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|id| id.to_ascii_lowercase().contains(&self.filter))
+            })
+            .collect();
+        if !self.filter.is_empty() {
+            if let Some(i) = rows
+                .iter()
+                .position(|row| row.id.eq_ignore_ascii_case(&self.filter))
+            {
+                rows[..=i].rotate_right(1);
+            }
+        }
+        rows
+    }
+
+    pub fn seeds(&self, game: &Mission) -> Vec<ItemInstance> {
+        game.world
+            .instances()
+            .filter(|it| {
+                it.position.is_none()
+                    && !it.equipped
+                    && game
+                        .world
+                        .item_definition(it.kind)
+                        .is_some_and(|def| def.seed.is_some())
+            })
+            .collect()
+    }
+
+    pub fn vessels(&self, game: &Mission) -> Vec<ItemInstance> {
+        let Some(liquid) = self.square(game).and_then(|p| game.world.source_liquid(p)) else {
+            return Vec::new();
+        };
+        game.world
+            .instances()
+            .filter(|it| {
+                it.position.map_or(true, |p| game.world.can_access_items(p))
+                    && game.world.remaining_charges(it.id, liquid) > 0
+            })
+            .collect()
+    }
+
+    fn row_count(&self, game: &Mission) -> usize {
+        match self.input {
+            HomesteadInput::Build => self.plans(game).len(),
+            HomesteadInput::Sow => self.seeds(game).len(),
+            HomesteadInput::Fill => self.vessels(game).len(),
+            _ => 0,
+        }
+    }
+
+    fn detail_count(&self, game: &Mission) -> usize {
+        if self.input != HomesteadInput::Build {
+            return 0;
+        }
+        let plans = self.plans(game);
+        let Some(plan) = plans.get(self.index) else {
+            return 0;
+        };
+        let Some(req) = game
+            .recipes()
+            .and_then(|recipes| recipes.resolve(&plan.requirements).ok())
+        else {
+            return 0;
+        };
+        super::CraftMenu::requirement_count(&req) + plan.skills.len()
+    }
+
+    pub fn valid(&self, game: &Mission, mode: Mode) -> bool {
+        if mode != Mode::Homestead {
+            return *self == Self::default();
+        }
+        if !game.world.settlement_enabled()
+            || game.phase.finished()
+            || game.recipes().is_none()
+            || game.training().is_none()
+            || self.square(game).is_none()
+            || (self.destination.is_some()
+                && (self.input != HomesteadInput::Move || self.destination_square(game).is_none()))
+            || (self.input != HomesteadInput::Build && (self.editing || !self.filter.is_empty()))
+            || self.filter.len() > 64
+            || !self
+                .filter
+                .chars()
+                .all(|c| c == ' ' || c.is_ascii_graphic())
+            || (self.editing && (self.number.is_some() || self.index != 0 || self.detail != 0))
+        {
+            return false;
+        }
+        let count = self.row_count(game);
+        self.index < count.max(1)
+            && self.detail < self.detail_count(game).max(1)
+            && self.number.map_or(true, |n| {
+                count > 0 && self.detail == 0 && n.saturating_sub(1) == self.index
+            })
+    }
+
+    fn select(&mut self, input: HomesteadInput) {
+        *self = Self {
+            input,
+            target: self.target,
+            ..Self::default()
+        };
+    }
+
+    fn command(&self, game: &Mission) -> Result<String> {
+        let mut key = format!("|{}{}", step_key(self.target), self.input.key());
+        match self.input {
+            HomesteadInput::Build => {
+                let plan = *self
+                    .plans(game)
+                    .get(self.index)
+                    .context("no matching construction")?;
+                let number = game
+                    .world
+                    .map()
+                    .catalog()
+                    .constructions()
+                    .position(|p| p.id == plan.id)
+                    .context("unknown construction")?
+                    + 1;
+                key.push_str(&format!("*{number}"));
+            }
+            HomesteadInput::Sow | HomesteadInput::Fill => {
+                key.push_str(&format!("*{}", self.index + 1))
+            }
+            HomesteadInput::Move => {
+                key.push(step_key(self.destination.context("choose a destination")?))
+            }
+            HomesteadInput::Inspect => bail!("choose a task"),
+            _ => {}
+        }
+        key.push('.');
+        Ok(key)
+    }
+}
+
+impl Mission<'_> {
+    pub fn homestead_report(&self) -> Option<&HomesteadReport> {
+        self.campaign.as_ref()?.homestead_report.as_ref()
+    }
+
+    fn homestead(&mut self, menu: &HomesteadMenu) -> Result<()> {
+        use HomesteadInput::*;
+        let target = menu.square(self).context("invalid work site")?;
+        let destination = menu.destination_square(self);
+        let training = self.training().context("missing skills")?;
+        // Work can spend materials and time before its last fallible step.
+        // Commit the entire world only after that operation succeeds.
+        let mut next = self.world.clone();
+        let mut harvested = 0;
+        let completed = match menu.input {
+            Inspect => bail!("choose a task"),
+            Build => {
+                let plan = *menu
+                    .plans(self)
+                    .get(menu.index)
+                    .context("no matching construction")?;
+                next.construct(
+                    target,
+                    &plan.id,
+                    &training.skills,
+                    self.recipes().context("missing recipes")?,
+                )?
+                .completed
+            }
+            Till => {
+                next.till(target)?;
+                next.map()
+                    .at(target)
+                    .is_some_and(|c| c.terrain.id == "t_dirtmound")
+            }
+            Sow => {
+                let id = menu
+                    .seeds(self)
+                    .get(menu.index)
+                    .context("no carried seeds")?
+                    .id;
+                next.sow(target, id)?;
+                next.crop_at(target).is_some()
+            }
+            Fill => {
+                let vessel = menu
+                    .vessels(self)
+                    .get(menu.index)
+                    .context("no compatible vessel")?
+                    .id;
+                next.fill_from_source(target, vessel)?;
+                true
+            }
+            Harvest => {
+                harvested = next.harvest(target, training.level("survival"))?.len();
+                true
+            }
+            Move => {
+                next.move_furniture(target, destination.context("choose a destination")?)?;
+                true
+            }
+            Switch => {
+                next.switch_appliance(target)?;
+                true
+            }
+            Bash => next.bash_at(target)?,
+        };
+        let moves = next.elapsed_moves() - self.world.elapsed_moves();
+        self.clear_work_reports();
+        let campaign = self.campaign.as_mut().context("no campaign")?;
+        campaign.homestead_report = Some(HomesteadReport {
+            input: menu.input,
+            target,
+            destination,
+            moves,
+            completed,
+            harvested,
+        });
+        self.world = next;
+        self.last = None;
+        if self.world.hp() == 0 {
+            self.phase = Phase::Dead;
+        }
+        Ok(())
+    }
+}
+
+impl Session<'_> {
+    pub(crate) fn homestead_info(&self) -> serde_json::Value {
+        use serde_json::json;
+        let menu = &self.homestead;
+        let mut details = json!(menu);
+        let game = &self.mission;
+        if let Some(pos) = menu.square(game) {
+            let cell = game.world.map().at(pos).expect("validated menu square");
+            details["position"] = json!(pos);
+            details["terrain"] = json!(cell.terrain.id);
+            details["furniture"] = json!(cell.furniture.map(|f| &f.id));
+            details["crop"] = json!(game.world.crop_at(pos));
+        }
+        match menu.input {
+            HomesteadInput::Build => {
+                let plans = menu.plans(game);
+                details["matches"] = json!(plans.len());
+                details["plan"] = json!(plans.get(menu.index).map(|p| &p.id));
+            }
+            HomesteadInput::Fill => {
+                let vessels = menu.vessels(game);
+                details["matches"] = json!(vessels.len());
+                details["vessel"] = json!(vessels.get(menu.index).map(|v| v.id));
+                details["liquid"] = json!(menu
+                    .square(game)
+                    .and_then(|p| game.world.source_liquid(p))
+                    .map(|kind| game.world.item_id(kind)));
+            }
+            HomesteadInput::Sow => {
+                let seeds = menu.seeds(game);
+                details["matches"] = json!(seeds.len());
+                details["seed_instance"] = json!(seeds.get(menu.index).map(|seed| seed.id));
+            }
+            _ => {}
+        }
+        details
+    }
+
+    pub(super) fn begin_homestead(&mut self) -> Result<()> {
+        let game = &self.mission;
+        ensure!(
+            game.world.settlement_enabled()
+                && !game.phase.finished()
+                && game.recipes().is_some()
+                && game.training().is_some(),
+            "homestead unavailable"
+        );
+        let target = Direction::ALL
+            .into_iter()
+            .find(|&d| neighbor(game, d).is_some())
+            .context("no adjacent tile")?;
+        self.cancel();
+        self.mode = Mode::Homestead;
+        self.homestead.target = target;
+        Ok(())
+    }
+
+    pub(super) fn homestead_key(&mut self, key: char) -> Result<()> {
+        use HomesteadInput::*;
+        let menu = &mut self.homestead;
+        menu.blocked = false;
+        if menu.editing {
+            match key {
+                '.' | '/' => menu.editing = false,
+                '\u{8}' => {
+                    menu.filter.pop();
+                }
+                ch if (ch == ' ' || ch.is_ascii_graphic()) && menu.filter.len() < 64 => {
+                    menu.filter.push(ch)
+                }
+                _ => bail!("invalid construction search"),
+            }
+            return Ok(());
+        }
+        match key {
+            '|' => self.cancel(),
+            '/' => {
+                menu.select(Build);
+                menu.editing = true;
+            }
+            '*' => {
+                ensure!(menu.row_count(&self.mission) > 0, "no selectable rows");
+                menu.index = 0;
+                menu.detail = 0;
+                menu.number = Some(0);
+            }
+            '0'..='9' if menu.number.is_some() => {
+                let n = menu.number.unwrap() * 10 + (key as usize - '0' as usize);
+                ensure!(
+                    (1..=menu.row_count(&self.mission)).contains(&n),
+                    "invalid row number"
+                );
+                menu.index = n - 1;
+                menu.number = Some(n);
+            }
+            '1'..='9' => {
+                let direction = direction_for_key(key).context("select a neighboring direction")?;
+                ensure!(
+                    neighbor(&self.mission, direction).is_some(),
+                    "outside the map"
+                );
+                if menu.input == Move {
+                    menu.destination = Some(direction);
+                } else {
+                    if menu.input == Fill {
+                        menu.select(Fill);
+                    }
+                    menu.target = direction;
+                }
+            }
+            'j' | 'k' => {
+                let len = menu.row_count(&self.mission);
+                ensure!(len > 0, "no selectable rows");
+                menu.index = (menu.index + if key == 'k' { len - 1 } else { 1 }) % len;
+                menu.detail = 0;
+                menu.number = None;
+            }
+            'a' | 'd' if menu.input == Build => {
+                let len = menu.detail_count(&self.mission).max(1);
+                menu.detail = (menu.detail + if key == 'a' { len - 1 } else { 1 }) % len;
+                menu.number = None;
+            }
+            '.' => {
+                ensure!(menu.number != Some(0), "enter a row number");
+                let command = menu.command(&self.mission)?;
+                if let Err(error) = self.mission.homestead(menu) {
+                    menu.blocked = true;
+                    return Err(error);
+                }
+                self.cancel();
+                self.legacy_pickup = None;
+                self.commands.truncate(self.committed);
+                self.commands.push_str(&command);
+                self.commit_commands();
+            }
+            _ => {
+                let input = [Inspect, Build, Till, Sow, Harvest, Fill, Switch, Move, Bash]
+                    .into_iter()
+                    .find(|input| input.key() == key)
+                    .context("choose a task or close with |")?;
+                menu.select(input);
+            }
+        }
+        Ok(())
+    }
+}

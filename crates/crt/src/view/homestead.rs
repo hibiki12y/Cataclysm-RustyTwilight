@@ -1,0 +1,354 @@
+//! Adjacent site work. Only the selected blueprint needs a physical
+//! requirements preview, even on a map with hundreds of available plans.
+
+use crt_core::{CropStage, Point};
+use unicode_width::UnicodeWidthStr;
+
+use super::{
+    fit_name, seconds, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER,
+};
+use crate::controls::{HomesteadInput, Session};
+use crate::mission::Mission;
+
+impl Language {
+    fn work_name(self, input: HomesteadInput) -> &'static str {
+        use HomesteadInput::*;
+        match input {
+            Inspect => self.text("살펴보기", "Inspect"),
+            Build => self.text("건설", "Build"),
+            Till => self.text("경작", "Till"),
+            Sow => self.text("파종", "Sow"),
+            Harvest => self.text("수확", "Harvest"),
+            Fill => self.text("물 긷기", "Fill vessel"),
+            Move => self.text("가구 이동", "Move furniture"),
+            Bash => self.text("강타", "Bash"),
+            Switch => self.text("전원 전환", "Switch appliance"),
+        }
+    }
+
+    fn crop_name(self, stage: CropStage) -> &'static str {
+        match stage {
+            CropStage::Seed => self.text("씨앗", "Seed"),
+            CropStage::Seedling => self.text("새싹", "Seedling"),
+            CropStage::Mature => self.text("성장", "Mature"),
+            CropStage::Harvest => self.text("수확 가능", "Ready to harvest"),
+        }
+    }
+
+    fn build_problem(self, reason: &str) -> &'static str {
+        match reason {
+            "insufficient construction skills" => self.text(
+                "건설에 필요한 기술이 부족합니다.",
+                "Insufficient construction skills.",
+            ),
+            "wrong construction starting tile"
+            | "terrain flags do not match"
+            | "construction requires a flat surface" => self.text(
+                "이 지형이나 가구에는 건설할 수 없습니다.",
+                "Unsuitable terrain or furniture.",
+            ),
+            "site occupied" | "expected an unoccupied adjacent tile" => {
+                self.text("작업할 칸을 먼저 비우세요.", "Clear the work site first.")
+            }
+            "already built" => self.text("이미 설치되어 있습니다.", "Already built."),
+            "missing accessible materials, charged tools or required qualities" => self.text(
+                "주변에 필요한 재료·도구·전력이 부족합니다.",
+                "Missing materials, tool qualities or charges.",
+            ),
+            _ => self.text("이곳에는 건설할 수 없습니다.", "Cannot build here."),
+        }
+    }
+
+    fn site_name(self, game: &Mission, p: Point) -> String {
+        let world = &game.world;
+        if world.senses_enabled() && !world.can_see(p) {
+            return self.text("보이지 않음", "Out of sight").into();
+        }
+        let Some(cell) = world.map().at(p) else {
+            return String::new();
+        };
+        let mut name = cell.terrain.id.clone();
+        if let Some(f) = cell.furniture {
+            name.push_str("  ");
+            name.push_str(&f.id);
+        }
+        name
+    }
+}
+
+impl View {
+    pub(super) fn homestead_feedback(&self, game: &Mission, width: usize) -> Option<String> {
+        let report = game.homestead_report()?;
+        let lang = self.language;
+        let result = if report.completed {
+            lang.text("완료", "Done")
+        } else if report.input == HomesteadInput::Bash {
+            lang.text("파괴 실패", "Still intact")
+        } else {
+            lang.text("중단", "Interrupted")
+        };
+        let p = report.target;
+        let task = lang.work_name(report.input);
+        let time = seconds(report.moves);
+        let mut text = format!("{task}  {result}   {},{}   {time}s", p.x, p.y);
+        if report.harvested > 0 {
+            text.push_str(&format!("   +{}", report.harvested));
+        }
+        Some(fit_name(&text, width))
+    }
+
+    pub(super) fn homestead_panel(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
+        use HomesteadInput::*;
+        let game = &session.mission;
+        let world = &game.world;
+        let menu = &session.homestead;
+        let lang = self.language;
+        let tr = |ko, en| lang.text(ko, en);
+        let width = usize::from(cols.saturating_sub(4));
+        let line = |text: &str| format!("  {}", fit_name(text, width));
+        let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
+        let target = menu.square(game).expect("adjacent work site");
+        let grid = world.grid().expect("active settlement");
+        let mut lines = vec![
+            self.paint(
+                RUST,
+                line(&format!(
+                    "{}   {}   {}",
+                    tr("거점", "HOMESTEAD"),
+                    lang.work_name(menu.input),
+                    tr("일시 정지", "PAUSED")
+                )),
+            ),
+            line(&format!(
+                "{}  {},{}   {}",
+                arrow(menu.target),
+                target.x,
+                target.y,
+                lang.site_name(game, target)
+            )),
+            self.paint(
+                WATER,
+                line(&format!(
+                    "{} {}/{} kJ   ☀ {}W   {} {}W   {} {}",
+                    tr("전력망", "Grid"),
+                    grid.stored_kj,
+                    grid.capacity_kj,
+                    grid.solar_watts,
+                    tr("풍력", "Wind"),
+                    grid.wind_watts,
+                    tr("충전기", "Ports"),
+                    grid.chargers
+                )),
+            ),
+            line(tr(
+                "1–9 방향   I 살펴보기   B 건설   M 가구 이동",
+                "1–9 site   I inspect   B build   M move furniture",
+            )),
+            line(tr(
+                "T 경작  S 파종  H 수확  F 물  V 전원  X 강타",
+                "T till  S sow  H harvest  F fill  V switch  X bash",
+            )),
+            rule.clone(),
+        ];
+        if menu.input == Build {
+            let prefix = tr("/ 검색  ", "/ Filter  ");
+            let suffix = if menu.editing { "_" } else { "" };
+            let room = width.saturating_sub(prefix.width() + suffix.len());
+            let offset = menu.filter.len().saturating_sub(room);
+            lines.push(line(&format!("{prefix}{}{suffix}", &menu.filter[offset..])));
+            let plans = menu.plans(game);
+            if let Some(plan) = plans.get(menu.index) {
+                lines.push(self.paint(
+                    AMBER,
+                    line(&format!(
+                        "J/K {}/{}   {}",
+                        menu.index + 1,
+                        plans.len(),
+                        plan.id
+                    )),
+                ));
+                let result = plan
+                    .post_furniture
+                    .as_ref()
+                    .or(plan.post_terrain.as_ref())
+                    .expect("construction output");
+                lines.push(line(&format!(
+                    "{}s  →  {result}",
+                    seconds(u64::from(plan.duration_moves))
+                )));
+                let recipes = game.recipes().expect("settlement recipes");
+                let skills = &game.training().expect("construction skills").skills;
+                let available = match world.construction_preview(target, &plan.id, skills, recipes)
+                {
+                    Ok(_) => self.paint(MINT, line(tr("건설 가능", "Ready to build"))),
+                    Err(error) => self.paint(DANGER, line(lang.build_problem(&error.to_string()))),
+                };
+                lines.push(available);
+                if let Ok(req) = recipes.resolve(&plan.requirements) {
+                    let details = lang.requirement_rows(&req, &plan.skills, 1);
+                    let first = if details.is_empty() {
+                        0
+                    } else {
+                        menu.detail + 1
+                    };
+                    lines.push(self.paint(
+                        WATER,
+                        line(&format!(
+                            "A/D {first}/{}   {}",
+                            details.len(),
+                            tr("각 묶음마다 한 가지 필요", "One option required per group")
+                        )),
+                    ));
+                    for detail in details
+                        .iter()
+                        .skip(menu.detail)
+                        .take(usize::from(rows.saturating_sub(18)))
+                    {
+                        lines.push(line(detail));
+                    }
+                }
+            } else {
+                lines.push(line(tr(
+                    "일치하는 설계도가 없습니다.",
+                    "No matching blueprints.",
+                )));
+            }
+        } else {
+            lines.push(line("7 ↖   8 ↑   9 ↗"));
+            lines.push(line("4 ←    @    6 →"));
+            lines.push(line("1 ↙   2 ↓   3 ↘"));
+            if let Some(crop) = world.crop_at(target) {
+                lines.push(self.paint(
+                    MINT,
+                    line(&format!("{}   {}", lang.crop_name(crop.stage), crop.seed)),
+                ));
+            }
+            match menu.input {
+                Fill => {
+                    let vessels = menu.vessels(game);
+                    match (world.source_liquid(target), vessels.get(menu.index)) {
+                        (Some(kind), Some(it)) => {
+                            let n = world.remaining_charges(it.id, kind);
+                            lines.push(self.paint(
+                                AMBER,
+                                line(&format!(
+                                    "J/K {}/{}  #{}  {}",
+                                    menu.index + 1,
+                                    vessels.len(),
+                                    it.id,
+                                    world.item_id(it.kind)
+                                )),
+                            ));
+                            lines.push(line(&format!("+{n}  {}", world.item_id(kind))));
+                        }
+                        (Some(_), None) => lines.push(line(tr(
+                            "담을 수 있는 용기가 없습니다.",
+                            "No compatible vessel with room.",
+                        ))),
+                        _ => lines.push(line(tr(
+                            "이 칸에는 수원이 없습니다.",
+                            "No liquid source here.",
+                        ))),
+                    }
+                }
+                Sow => {
+                    let seeds = menu.seeds(game);
+                    if let Some(it) = seeds.get(menu.index) {
+                        let def = world.item_definition(it.kind).expect("seed definition");
+                        let data = def.seed.as_ref().expect("seed data");
+                        lines.push(self.paint(
+                            AMBER,
+                            line(&format!(
+                                "J/K {}/{}   #{}  {}",
+                                menu.index + 1,
+                                seeds.len(),
+                                it.id,
+                                def.id
+                            )),
+                        ));
+                        lines.push(line(&format!(
+                            "30s   {}   →   {}",
+                            data.required_flag, data.fruit
+                        )));
+                    } else {
+                        lines.push(line(tr(
+                            "사용할 씨앗을 소지하고 있지 않습니다.",
+                            "No carried seeds.",
+                        )));
+                    }
+                }
+                Move => {
+                    if let Some(dest) = menu.destination_square(game) {
+                        lines.push(line(&format!(
+                            "→  {},{}   {}",
+                            dest.x,
+                            dest.y,
+                            lang.site_name(game, dest)
+                        )));
+                    } else {
+                        lines.push(line(tr(
+                            "1–9 옮길 빈칸 선택   I 원래 위치 다시 선택",
+                            "1–9 choose an empty destination   I reset",
+                        )));
+                    }
+                }
+                _ => lines.push(line(match menu.input {
+                    Inspect => tr(
+                        "주변 한 칸을 선택하고 작업 키를 누르세요.",
+                        "Select an adjacent site, then choose a task.",
+                    ),
+                    Till => tr(
+                        "300s   경작할 수 있는 빈 흙이 필요합니다.",
+                        "300s   Requires empty, plowable soil.",
+                    ),
+                    Harvest => tr(
+                        "10s   다 자란 작물을 수확합니다.",
+                        "10s   Gather a crop ready for harvest.",
+                    ),
+                    Switch => tr(
+                        "설치된 전기 기기의 스위치를 전환합니다.",
+                        "Flip the switch on an installed appliance.",
+                    ),
+                    Bash => tr(
+                        "한 번 강타합니다. 실패해도 시간이 흐릅니다.",
+                        "One strike costs time even if it fails.",
+                    ),
+                    _ => unreachable!(),
+                })),
+            }
+        }
+        if menu.blocked && menu.input != Build {
+            lines.push(self.paint(
+                DANGER,
+                line(tr(
+                    "이 칸에서는 작업할 수 없습니다.",
+                    "Cannot perform this task here.",
+                )),
+            ));
+        }
+        lines.push(rule);
+        if menu.editing {
+            lines.push(line(tr(
+                "설계도·지형·가구 ID 입력   Enter / . 검색",
+                "Blueprint, terrain or furniture ID   Enter / .",
+            )));
+            lines.push(line(tr(
+                "Backspace 지우기   Esc 취소",
+                "Backspace erase   Esc cancel",
+            )));
+        } else {
+            lines.push(self.paint(
+                AMBER,
+                line(tr(
+                    "/ 설계도 검색   J/K 선택   . 실행",
+                    "/ find blueprint   J/K select   . confirm",
+                )),
+            ));
+            lines.push(line(tr(
+                "| / Esc 닫기   P 저장   R 재시작   Q 종료",
+                "| / Esc back   P save   R restart   Q quit",
+            )));
+        }
+        lines
+    }
+}

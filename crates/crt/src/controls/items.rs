@@ -196,6 +196,7 @@ impl Session<'_> {
         self.sleeping = false;
         self.combat_page = 0;
         self.crafting = Default::default();
+        self.homestead = Default::default();
         self.character_page = 0;
         self.character_offset = 0;
         self.aim = None;

@@ -10,6 +10,7 @@ mod monsters;
 pub(crate) mod optional;
 mod protection;
 mod ranged;
+mod settlement;
 mod stamina;
 mod weapon;
 
@@ -32,6 +33,7 @@ pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub use monsters::MonsterDefinition;
 pub use protection::{ArmorLayer, ArmorProfile};
 pub use ranged::{AmmoStats, ExplosionStats, GunStats, MagazineStats, ShotStats};
+pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
 pub use weapon::{DurabilityStats, WeaponStats};
 
@@ -151,6 +153,8 @@ pub struct Definition {
     pub roof: Option<String>,
     #[serde(skip)]
     pub light_emitted: u16,
+    #[serde(skip)]
+    pub site: SiteRules,
     pub flags: BTreeSet<String>,
     pub open: Option<String>,
     pub close: Option<String>,
@@ -169,6 +173,7 @@ pub struct Catalog {
     injuries: InjuryRules,
     stamina: StaminaRules,
     needs: NeedsRates,
+    builds: BTreeMap<String, Construction>,
     pub(crate) groups: MonsterGroups,
     pub(crate) item_groups: ItemGroups,
     pub(crate) palettes: BTreeMap<String, Palette>,
@@ -480,6 +485,8 @@ struct Source {
     symbol: Option<String>,
     roof: Option<String>,
     light_emitted: Option<u16>,
+    #[serde(flatten)]
+    site: settlement::Source,
     move_cost: Option<i16>,
     move_cost_mod: Option<i16>,
     connects_to: Option<String>,
@@ -509,6 +516,7 @@ struct Sources {
     injuries: injury::Sources,
     stamina: stamina::Options,
     needs: food::Options,
+    builds: BTreeMap<String, serde_json::Value>,
     groups: MonsterGroups,
     item_groups: ItemGroups,
     palettes: BTreeMap<String, Palette>,
@@ -542,6 +550,11 @@ impl Sources {
             | "TOOL" | "TOOLMOD" | "TOOL_ARMOR" | "BOOK" | "CONTAINER" | "ENGINE" | "WHEEL"
             | "FUEL" | "GUNMOD" | "BATTERY" | "BIONIC_ITEM" => {
                 return self.items.add(text, file, index)
+            }
+            "construction" => {
+                let row = serde_json::from_str(text)?;
+                self.builds.insert(optional::id(&row)?.to_owned(), row);
+                return Ok(());
             }
             "disease_type" => return self.needs.add(&serde_json::from_str(text)?),
             "EXTERNAL_OPTION" => {
@@ -625,6 +638,12 @@ impl Sources {
                 || !monsters.preview_only.is_empty(),
             "no terrain, furniture, concrete item or monster definitions"
         );
+        let mut builds = BTreeMap::new();
+        for (id, row) in optional::inherit(self.builds, optional::fill_missing)? {
+            if let Some(build) = Construction::read(row)? {
+                builds.insert(id, build);
+            }
+        }
         let mut catalog = Catalog {
             source: None,
             recipes: Default::default(),
@@ -638,6 +657,7 @@ impl Sources {
             hit_weights: self.hit_weights.resolve()?,
             stamina: self.stamina.resolve(),
             needs: self.needs.rates,
+            builds,
             palettes: self.palettes,
             region: Region::default(),
         };
@@ -664,6 +684,7 @@ struct Fields {
     symbol: Option<String>,
     roof: Option<String>,
     light_emitted: u16,
+    site: SiteRules,
     cost: Option<i16>,
     flags: BTreeSet<String>,
     open: Option<String>,
@@ -683,6 +704,7 @@ impl Fields {
             Layer::Furniture => (source.move_cost_mod, "f_null"),
         };
         self.cost = cost.or(self.cost);
+        self.site.apply(&source.site);
         if let Some(id) = &source.roof {
             self.roof = (id != "t_null").then(|| id.clone());
         }
@@ -737,6 +759,7 @@ impl Fields {
             flags: self.flags,
             roof: self.roof,
             light_emitted: self.light_emitted,
+            site: self.site,
             open: self.open,
             close: self.close,
         })

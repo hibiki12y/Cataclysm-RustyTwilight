@@ -137,3 +137,9 @@
 - Keep lumber on the mirrored shelter bench. On seed 42, walking north
   and drinking with `w;14!` should cost 350 moves. Putting the whole
   workshop on that square takes the survivor above 45 kg after pickup.
+- When testing purification, fill a six-portion canteen after a smaller
+  bottle already holds raw water. The recipe must leave the first bottle
+  alone if consuming it would block storage of the six clean portions.
+- Keep the main doorway and the adjacent diagonal floor clear when adding
+  shelter fixtures. On seed 42 the northwest step takes 141 moves, and
+  the eastern auto-walk first stops on the apron at (102,82).

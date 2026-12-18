@@ -262,6 +262,14 @@ impl Start<'_> {
                     .landmark(Site::Shelter)
                     .context("no shelter")?;
                 crafting::stock_workshop(&mut game.world, home)?;
+                if self.campaign_rules >= CampaignRules::Settlement {
+                    let north = home.neighbor(Direction::North).context("no seed shelf")?;
+                    for id in ["seed_carrot", "seed_zucchini", "seed_corn"] {
+                        game.world.place_single_by_id(north, id)?;
+                    }
+                    game.world.place_item_by_id(north, "pemmican", 6)?;
+                    game.world.enable_settlement(campaign.calendar)?;
+                }
             }
             if self.campaign_rules >= CampaignRules::Senses {
                 game.world.enable_senses(self.clock.resolve()?)?;
@@ -462,7 +470,13 @@ impl<'a> Mission<'a> {
         let start = region.landmark(Site::Shelter).context("no shelter")?;
         let battery = region.landmark(Site::Depot).context("no depot")?;
         let relay = region.landmark(Site::Tower).context("no tower")?;
-        let mut world = World::new(region.generate(catalog)?, start)?;
+        let homestead = options.campaign && options.campaign_rules >= CampaignRules::Settlement;
+        let map = if homestead {
+            region.generate_homestead(catalog)?
+        } else {
+            region.generate(catalog)?
+        };
+        let mut world = World::new(map, start)?;
         world.place_item(battery, Item::Battery, 1)?;
         let survival = survivor.is_some();
         ensure!(
@@ -471,7 +485,9 @@ impl<'a> Mission<'a> {
         );
         let (cache, shelter_item) = if let Some(player) = survivor {
             world.set_survivor(player)?;
-            world.set_charger(start)?;
+            if !homestead {
+                world.set_charger(start)?;
+            }
             world.set_weapon_wear(weapon_wear);
             let cache = populate(&region, &mut world, catalog)?;
             let extra = stock_shelter(&mut world, catalog, requested_item, kit)?;

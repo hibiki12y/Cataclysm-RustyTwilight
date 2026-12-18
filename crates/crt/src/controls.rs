@@ -2,6 +2,8 @@ mod campaign;
 mod combat;
 mod crafting;
 pub use crafting::CraftMenu;
+mod homestead;
+pub use homestead::{HomesteadInput, HomesteadMenu, HomesteadReport};
 mod items;
 mod ranged;
 mod rest;
@@ -27,6 +29,7 @@ pub enum Mode {
     Rest,
     Character,
     Crafting,
+    Homestead,
     Open,
     Close,
     Reach,
@@ -120,6 +123,7 @@ pub struct Session<'a> {
     pub mode: Mode,
     pub combat_page: usize,
     pub crafting: CraftMenu,
+    pub homestead: HomesteadMenu,
     pub character_page: usize,
     pub character_offset: usize,
     pub aim: Option<AimCursor>,
@@ -143,6 +147,7 @@ impl<'a> Session<'a> {
             mode: Mode::Move,
             combat_page: 0,
             crafting: CraftMenu::default(),
+            homestead: HomesteadMenu::default(),
             character_page: 0,
             character_offset: 0,
             aim: None,
@@ -389,12 +394,18 @@ impl<'a> Session<'a> {
     }
 
     pub fn editing(&self) -> bool {
-        self.menu.editing || self.crafting.editing
+        self.menu.editing || self.crafting.editing || self.homestead.editing
     }
 
     pub fn key(&mut self, key: char) -> Result<()> {
         let key = key.to_ascii_lowercase();
         self.notice = None;
+        if self.mode == Mode::Homestead && (key != 'r' || self.homestead.editing) {
+            return self.homestead_key(key);
+        }
+        if self.mode == Mode::Move && key == '|' {
+            return self.begin_homestead();
+        }
         if self.mode == Mode::Crafting && (key != 'r' || self.crafting.editing) {
             return self.craft_key(key);
         }
@@ -599,6 +610,7 @@ impl<'a> Session<'a> {
             Mode::Overmap
             | Mode::Rest
             | Mode::Character
+            | Mode::Homestead
             | Mode::Crafting
             | Mode::Inventory
             | Mode::Reach

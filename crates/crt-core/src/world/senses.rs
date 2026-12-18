@@ -407,6 +407,13 @@ impl World<'_> {
         self.noise(source, volume, now);
     }
 
+    pub(super) fn refresh_senses(&mut self) {
+        if let Some(s) = &mut self.senses {
+            s.rebuild(&self.map, self.player, self.elapsed_moves);
+            self.observe();
+        }
+    }
+
     pub(super) fn change_senses_zone(&mut self, old: &str, new: &str) {
         let Some(s) = &mut self.senses else { return };
         let mut past = std::mem::take(&mut s.here);

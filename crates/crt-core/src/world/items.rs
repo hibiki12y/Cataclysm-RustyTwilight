@@ -417,6 +417,16 @@ impl World<'_> {
         self.items.quantities.get(&item).map_or(0, |q| q.carried)
     }
 
+    pub(super) fn spend_seed(&mut self, id: u64) {
+        let count = self.pack_charges(id).unwrap_or(1);
+        self.items.isolate(id);
+        if count > 1 {
+            self.items.portions.insert(id, count - 1);
+        } else {
+            self.items.consume_one(id);
+        }
+    }
+
     /// Remove one unequipped unit, for example when installing a battery at the relay.
     pub fn consume(&mut self, item: Item) -> bool {
         if self.hp == 0 {

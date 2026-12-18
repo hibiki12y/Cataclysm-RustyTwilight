@@ -1,0 +1,325 @@
+//! BN's physical tile, appliance and seed slots. Keep them independent of
+//! presentation and of the rules used by earlier snapshot formats.
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{duration, Catalog};
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Seed {
+    pub fruit: String,
+    pub grow_seconds: u64,
+    pub required_flag: String,
+    pub byproducts: Vec<String>,
+    pub spawn_seeds: bool,
+    pub fruit_div: u16,
+}
+
+impl Seed {
+    pub(super) fn read(v: &Value) -> Result<Self> {
+        let growth = duration(&v["grow"])
+            .filter(|&n| n > 0)
+            .context("invalid seed growth")?;
+        let fruit_div = v
+            .get("fruit_div")
+            .map_or(Some(1), Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok())
+            .filter(|&n| n > 0)
+            .context("invalid fruit divisor")?;
+        Ok(Self {
+            fruit: v["fruit"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .context("missing fruit")?
+                .to_owned(),
+            grow_seconds: growth as u64,
+            required_flag: v["required_terrain_flag"]
+                .as_str()
+                .unwrap_or("PLANTABLE")
+                .to_owned(),
+            byproducts: v
+                .get("byproducts")
+                .map(|rows| serde_json::from_value(rows.clone()))
+                .transpose()?
+                .unwrap_or_default(),
+            spawn_seeds: v["spawn_seeds"].as_bool().unwrap_or(true),
+            fruit_div,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub enum Device {
+    Battery {
+        capacity: u32,
+    },
+    Solar {
+        watts: u32,
+    },
+    Wind {
+        watts: u32,
+    },
+    Charger {
+        watts: u32,
+    },
+    Steady {
+        kj: i32,
+        period: u32,
+        on_empty: Option<String>,
+    },
+    Watcher {
+        min_kj: u32,
+        powered: String,
+    },
+}
+
+impl Device {
+    fn read(active: &Value) -> Option<Self> {
+        let v = &active[1];
+        let power = |field: &str| u32::try_from(v[field].as_u64()?).ok();
+        let transform = || v["transform"]["id"].as_str().map(str::to_owned);
+        Some(match active[0].as_str()? {
+            "battery" => Self::Battery {
+                capacity: power("max_stored")?,
+            },
+            "solar" => Self::Solar {
+                watts: power("power")?,
+            },
+            "wind" => Self::Wind {
+                watts: power("power")?,
+            },
+            "charger" => Self::Charger {
+                watts: power("power")?,
+            },
+            "charge_watcher" => Self::Watcher {
+                min_kj: power("min_power")?,
+                powered: transform()?,
+            },
+            "steady_consumer" => Self::Steady {
+                kj: i32::try_from(v["power"].as_i64()?).ok()?,
+                period: u32::try_from(duration(&v["consume_every"])?)
+                    .ok()
+                    .filter(|&n| n > 0)?,
+                on_empty: transform(),
+            },
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Bash {
+    pub min: u16,
+    pub max: u16,
+    pub terrain: Option<String>,
+    pub furniture: Option<String>,
+    pub debris: Vec<Debris>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Debris {
+    pub item: String,
+    pub min: u16,
+    pub max: u16,
+    pub probability: u8,
+}
+
+impl Debris {
+    fn read(v: &Value) -> Option<Self> {
+        let quantity = &v["count"];
+        let n = |i: usize| {
+            u16::try_from(
+                quantity[i]
+                    .as_u64()
+                    .or_else(|| quantity.as_u64())
+                    .unwrap_or(1),
+            )
+            .ok()
+        };
+        let min = n(0)?;
+        let max = n(1)?;
+        (max >= min && max > 0).then_some(Self {
+            item: v["item"].as_str()?.to_owned(),
+            min,
+            max,
+            probability: v["prob"].as_u64().unwrap_or(100).min(100) as u8,
+        })
+    }
+}
+
+impl Bash {
+    fn read(v: &Value) -> Option<Self> {
+        let min = u16::try_from(v["str_min"].as_u64()?).ok()?;
+        let max = u16::try_from(v["str_max"].as_u64()?).ok()?;
+        (max >= min).then(|| Self {
+            min,
+            max,
+            terrain: v["ter_set"].as_str().map(str::to_owned),
+            furniture: v["furn_set"]
+                .as_str()
+                .filter(|&id| id != "f_null")
+                .map(str::to_owned),
+            debris: v["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Debris::read)
+                .collect(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub(super) struct Source {
+    examine_action: Option<Value>,
+    provides_liquids: Option<String>,
+    required_str: Option<i32>,
+    active: Option<Value>,
+    bash: Option<Value>,
+    transforms_into: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct SiteRules {
+    pub liquid_source: Option<String>,
+    pub required_strength: Option<u16>,
+    pub device: Option<Device>,
+    pub bash: Option<Bash>,
+    pub transforms_into: Option<String>,
+}
+
+impl SiteRules {
+    pub(super) fn apply(&mut self, s: &Source) {
+        if let Some(action) = &s.examine_action {
+            self.liquid_source = match action.as_str() {
+                Some("water_source") => Some("water".to_owned()),
+                Some("clean_water_source") => Some("water_clean".to_owned()),
+                Some("liquid_source") => s.provides_liquids.clone(),
+                _ => None,
+            };
+        }
+        if let Some(strength) = s.required_str {
+            self.required_strength = u16::try_from(strength).ok();
+        }
+        if let Some(active) = &s.active {
+            self.device = Device::read(active);
+        }
+        if let Some(bash) = &s.bash {
+            self.bash = Bash::read(bash);
+        }
+        if let Some(next) = &s.transforms_into {
+            self.transforms_into = Some(next.clone());
+        }
+    }
+}
+
+/// A single-floor construction. Operations requiring special C++ handlers
+/// are excluded rather than turning them into free terrain changes.
+#[derive(Clone, Debug, Serialize)]
+pub struct Construction {
+    pub id: String,
+    pub duration_moves: u32,
+    pub skills: BTreeMap<String, u8>,
+    pub pre_terrain: Option<String>,
+    pub pre_furniture: Option<String>,
+    pub flags: BTreeSet<String>,
+    pub check_empty: bool,
+    pub post_terrain: Option<String>,
+    pub post_furniture: Option<String>,
+    pub requirements: Value,
+}
+
+impl Construction {
+    pub(super) fn read(mut raw: Value) -> Result<Option<Self>> {
+        if raw.get("abstract").is_some()
+            || raw.get("post_special").is_some()
+            || !matches!(raw["pre_special"].as_str(), None | Some("check_empty"))
+            || raw
+                .get("post_terrain")
+                .or_else(|| raw.get("post_furniture"))
+                .is_none()
+        {
+            return Ok(None);
+        }
+        let id = raw["id"]
+            .as_str()
+            .context("construction without id")?
+            .to_owned();
+        let duration_moves = duration(&raw["time"])
+            .and_then(|n| u32::try_from(n).ok())
+            .and_then(|n| n.checked_mul(crate::MOVES_PER_TURN))
+            .with_context(|| format!("invalid duration in {id}"))?;
+        let mut skills = BTreeMap::new();
+        for row in raw["required_skills"].as_array().into_iter().flatten() {
+            skills.insert(
+                row[0].as_str().context("invalid skill")?.to_owned(),
+                u8::try_from(
+                    row[1]
+                        .as_u64()
+                        .context("invalid construction skill level")?,
+                )?,
+            );
+        }
+        let flags = raw
+            .get("pre_flags")
+            .map(super::string_set)
+            .transpose()?
+            .unwrap_or_default();
+        let check_empty = raw["pre_special"] == "check_empty";
+        let mut field = |key: &str| raw[key].take().as_str().map(str::to_owned);
+        let pre_terrain = field("pre_terrain");
+        let post_terrain = field("post_terrain");
+        let pre_furniture = field("pre_furniture");
+        let post_furniture = field("post_furniture");
+        ensure!(
+            post_terrain.is_some() || post_furniture.is_some(),
+            "invalid construction target"
+        );
+        raw.as_object_mut()
+            .expect("construction")
+            .retain(|k, _| matches!(k.as_str(), "using" | "tools" | "components" | "qualities"));
+        Ok(Some(Self {
+            id,
+            duration_moves,
+            skills,
+            pre_terrain,
+            pre_furniture,
+            flags,
+            check_empty,
+            post_terrain,
+            post_furniture,
+            requirements: raw,
+        }))
+    }
+}
+
+impl Catalog {
+    pub fn construction(&self, id: &str) -> Option<&Construction> {
+        self.builds.get(id)
+    }
+    pub fn constructions(&self) -> impl Iterator<Item = &Construction> {
+        self.builds.values()
+    }
+}
+
+impl Catalog {
+    pub(crate) fn site_hash(&self, clock: crate::Calendar) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&clock)?;
+        hash.record(&self.builds)?;
+        for table in [&self.terrain, &self.furniture] {
+            for (name, entry) in &table.entries {
+                hash.record(&(name, &entry.site, &entry.roof, entry.cost, &entry.flags))?;
+            }
+        }
+        for name in self.item_ids() {
+            if let Some(seed) = self.item_definition(name).and_then(|d| d.seed.as_ref()) {
+                hash.record(&(name, seed))?;
+            }
+        }
+        Ok(hash.finish())
+    }
+}

@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.25.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.26.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -137,6 +137,25 @@ Save while sharpening 13 sticks. After resuming, work for 24 more seconds to fin
 The cooking example boils two servings of water and cooks one piece of meat with supplies just north of the shelter start.
 Select a nearby item with **,** or a carried one with **;**. Press **B** to read, **Z** to dismantle or **M** to repair.
 In the last example the new recipe is still available after you turn the cookbook into paper.
+
+## Build, power the shelter and grow food
+
+In a new campaign, press **|** and use the numpad directions **1–9** except **5** to pick an adjacent tile.
+Use **B** for construction, **/** to search and **.** to finish the query. Use **J/K** to choose a plan and **A/D** to inspect its requirements.
+Confirm with **.**. Press **M** and a second direction to move furniture, or **X** to bash it.
+
+```sh
+cargo run --quiet --locked -- --construction-info constr_chair
+cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..|1m4.|4'
+cargo run --quiet --locked -- --campaign --replay '|7v.~2~2|7' --save grid-v026.json
+cargo run --quiet --locked -- --load grid-v026.json --replay 'v.~2|7'
+cargo run --quiet --locked -- --campaign --season-days 14 --replay 'aeddvawssssssssssss|6t.|6s*2.|6'
+```
+
+On seed 42, the construction example picks up a bat and jacket, builds a chair to the southwest and moves it west.
+Switch the ceiling light on to the northwest with **V** and wait ten minutes. The solar panel supplies 54 kJ to the battery.
+The last example collects supplies north of the start, defeats the guard outside the door, tills the soil to the east with **T** and sows zucchini with **S**.
+With 14-day seasons the crop is ready to harvest with **H** after seven days. Use **F** at the well pump to the west to refill a vessel, then boil the water with `water_clean`.
 
 ## Take a side trip
 
@@ -629,7 +648,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.25.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.26.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

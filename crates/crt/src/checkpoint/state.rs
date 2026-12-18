@@ -15,6 +15,8 @@ pub(super) struct MissionState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     craft_report: Option<crt_core::crafting::CraftReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    homestead_report: Option<crate::controls::HomesteadReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     work_report: Option<crt_core::crafting::WorkReport>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
@@ -41,6 +43,7 @@ impl MissionState {
             world: game.world.snapshot()?,
             phase: game.phase,
             craft_report: game.craft_report().cloned(),
+            homestead_report: game.homestead_report().cloned(),
             work_report: game.work_report().cloned(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
@@ -84,12 +87,45 @@ impl MissionState {
             campaign.validate()?;
         }
         ensure!(
-            self.work_report.is_none() || self.craft_report.is_none(),
-            "conflicting workshop reports"
+            [
+                self.work_report.is_some(),
+                self.craft_report.is_some(),
+                self.homestead_report.is_some(),
+                self.last.is_some(),
+            ]
+            .into_iter()
+            .filter(|&present| present)
+            .count()
+                <= 1,
+            "conflicting action reports"
         );
         game.restore_work(self.work_report.clone(), &self.learned)?;
         game.restore_craft(self.craft_report.clone())?;
         let now = game.world.elapsed_moves();
+        if let Some(report) = self.homestead_report {
+            use crate::controls::HomesteadInput;
+            let nearby = |p: Point| {
+                let player = game.world.player();
+                game.world.map().at(p).is_some()
+                    && p.x.abs_diff(player.x).max(p.y.abs_diff(player.y)) == 1
+            };
+            ensure!(
+                game.world.settlement_enabled()
+                    && nearby(report.target)
+                    && report.input != HomesteadInput::Inspect
+                    && report.moves <= now
+                    && (report.input == HomesteadInput::Move) == report.destination.is_some()
+                    && report
+                        .destination
+                        .map_or(true, |d| nearby(d) && d != report.target)
+                    && (report.input == HomesteadInput::Harvest) == (report.harvested > 0),
+                "invalid homestead report"
+            );
+            game.campaign
+                .as_mut()
+                .context("no settlement")?
+                .homestead_report = Some(report);
+        }
         let valid = if game.world.hp() == 0 {
             self.phase == Phase::Dead
         } else if game.encounter.is_some() || game.campaign.is_some() {

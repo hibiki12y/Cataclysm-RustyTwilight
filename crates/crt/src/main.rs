@@ -35,7 +35,8 @@ const HELP: &str =
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
     [--weapon-wear normal|always|off] [--load PATH] [--save PATH] [--autosave PATH]
     [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
-     --list-recipes | --recipe-info ID | --list-maps [--expanded] |
+     --list-recipes | --recipe-info ID | --list-constructions | --construction-info ID |
+     --list-maps [--expanded] |
      --mapgen ID [--spawns map|json] |
      --overmap | --route | --demo | --replay KEYS]
 
@@ -72,6 +73,12 @@ const HELP: &str =
                    Press . to work up to 10 minutes. Resume with +> or abandon with +x.
                    Try --campaign --replay '+/pointy_stick.*13.+>'
                    Select an item in , or ; and use B to read, M to mend, Z to dismantle.
+  --list-constructions   List building plans. Use --construction-info ID for details.
+                   In campaigns press | and a numpad direction, then B to build,
+                   / to filter, J/K to select, A/D for requirements and . to work.
+                   T tills, S sows a carried seed, H harvests, V switches power,
+                   F fills a nearby vessel from a pump or river. Boil raw water with +.
+                   M moves furniture to a second direction and X bashes the square.
   --start-day N    Campaign day offset from the first spring (0-65535, default 15)
   --start-hour N   Campaign starting hour (0-23, default 8)
   --season-days N  Campaign days per season (14-127, default 30)
@@ -180,6 +187,8 @@ enum Command {
     CheckData,
     Character(creation::Query),
     ListItems,
+    ListConstructions,
+    ConstructionInfo(String),
     ListRecipes,
     RecipeInfo(String),
     ListMonsters,
@@ -480,6 +489,7 @@ fn main() -> Result<()> {
                 continue;
             }
             Some("--list-items") => Command::ListItems,
+            Some("--list-constructions") => Command::ListConstructions,
             Some("--list-recipes") => Command::ListRecipes,
             Some("--list-monsters") => Command::ListMonsters,
             Some("--expanded") => {
@@ -487,7 +497,13 @@ fn main() -> Result<()> {
                 expanded = true;
                 continue;
             }
-            Some(flag @ ("--recipe-info" | "--monster-info" | "--encounter" | "--sector")) => {
+            Some(
+                flag @ ("--construction-info"
+                | "--recipe-info"
+                | "--monster-info"
+                | "--encounter"
+                | "--sector"),
+            ) => {
                 let id = args
                     .next()
                     .and_then(|v| v.into_string().ok())
@@ -505,7 +521,9 @@ fn main() -> Result<()> {
                     encounter = Some(id);
                     continue;
                 }
-                if flag == "--recipe-info" {
+                if flag == "--construction-info" {
+                    Command::ConstructionInfo(id)
+                } else if flag == "--recipe-info" {
                     Command::RecipeInfo(id)
                 } else {
                     Command::MonsterInfo(id)
@@ -540,7 +558,7 @@ fn main() -> Result<()> {
         };
         ensure!(
             matches!(command, Command::Play),
-            "choose one of --check-data, --list-items, --item-info, --list-recipes, --recipe-info, --list-monsters, --monster-info, --list-maps, --mapgen, --overmap, --route, --demo or --replay"
+            "choose one of --check-data, --list-items, --item-info, --list-recipes, --recipe-info, --list-constructions, --construction-info, --list-monsters, --monster-info, --list-maps, --mapgen, --overmap, --route, --demo or --replay"
         );
         command = selected;
     }
@@ -656,6 +674,8 @@ fn main() -> Result<()> {
                     | Command::ListMaps
                     | Command::ListItems
                     | Command::ItemInfo(_)
+                    | Command::ListConstructions
+                    | Command::ConstructionInfo(_)
                     | Command::ListRecipes
                     | Command::RecipeInfo(_)
                     | Command::ListMonsters
@@ -693,6 +713,8 @@ fn main() -> Result<()> {
                     | Command::ListMaps
                     | Command::ListItems
                     | Command::ItemInfo(_)
+                    | Command::ListConstructions
+                    | Command::ConstructionInfo(_)
                     | Command::ListRecipes
                     | Command::RecipeInfo(_)
                     | Command::ListMonsters
@@ -726,6 +748,21 @@ fn main() -> Result<()> {
     };
     match command {
         Command::Character(query) => query.run(&data_dir, character.as_ref(), seed)?,
+        Command::ListConstructions => {
+            ensure!(seed.is_none(), "--list-constructions does not take a seed");
+            print_ids(load()?.constructions().map(|c| c.id.as_str()))?;
+        }
+        Command::ConstructionInfo(id) => {
+            ensure!(seed.is_none(), "--construction-info does not take a seed");
+            let data = load()?;
+            let plan = data
+                .construction(&id)
+                .with_context(|| format!("unknown construction {id}"))?;
+            let mut value = serde_json::to_value(plan)?;
+            value["requirements"] =
+                serde_json::to_value(data.recipe_catalog()?.resolve(&plan.requirements)?)?;
+            println!("{value}");
+        }
         Command::ListRecipes => {
             ensure!(seed.is_none(), "--list-recipes does not take a seed");
             let recipes = crt_core::crafting::RecipeCatalog::load(&data_dir)?;
@@ -1064,6 +1101,9 @@ fn main() -> Result<()> {
                 let mut state = report(&session.mission);
                 if session.mission.campaign.is_some() {
                     state["guide_exit"] = serde_json::to_value(session.guide_exit)?;
+                    if session.mode == Mode::Homestead {
+                        state["homestead"] = session.homestead_info();
+                    }
                     if session.mode == Mode::Crafting {
                         let rows = session.crafting.rows(&session.mission);
                         state["crafting"] = serde_json::to_value(&session.crafting)?;
@@ -1206,6 +1246,10 @@ fn report(game: &Mission) -> serde_json::Value {
     }
     if game.campaign.is_some() {
         result["campaign"] = true.into();
+        if let Some(grid) = game.world.grid() {
+            result["grid"] = json!(grid);
+            result["homestead_report"] = json!(game.homestead_report());
+        }
         if game.recipes().is_some() {
             result["current_craft"] = json!(game.world.current_craft());
             result["craft_report"] = json!(game.craft_report());

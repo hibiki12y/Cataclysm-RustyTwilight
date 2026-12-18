@@ -96,6 +96,8 @@ pub struct ItemDefinition {
     /// Raw material ids used to choose a compatible repair actor and part.
     #[serde(skip)]
     pub materials: BTreeSet<String>,
+    #[serde(skip)]
+    pub seed: Option<super::Seed>,
     pub bashing: i32,
     pub cutting: i32,
     pub to_hit: i32,
@@ -631,6 +633,9 @@ impl Loaded {
         tags(record, "techniques", &mut def.techniques)?;
         if kind == "COMESTIBLE" {
             self.food.apply(record)?;
+            if let Some(seed) = record.get("seed_data") {
+                def.seed = Some(super::Seed::read(seed)?);
+            }
         }
         self.ranged.apply(record, kind, &mut self.slot)?;
         let slot_fields: &[&str] = if kind == "MAGAZINE" {

@@ -1,0 +1,435 @@
+//! Persistent work on an adjacent tile. Construction spends the same
+//! physical components and tool charges as crafting. Permanent edits are
+//! applied before replaying any subsequent door changes from a snapshot.
+
+mod crops;
+mod grid;
+mod save;
+
+use std::collections::BTreeMap;
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::{items::has_flag, World};
+use crate::{
+    crafting::{Consumption, RecipeCatalog},
+    random::Random,
+    Calendar, Cell, Construction, Device, Map, Point, MOVES_PER_TURN,
+};
+pub use crops::{Crop, CropStage};
+pub use grid::GridPower;
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Settlement {
+    #[serde(skip)]
+    calendar: Calendar,
+    rules: u64,
+    rolls: Random,
+    zones: BTreeMap<String, Site>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Site {
+    changes: BTreeMap<u32, Edit>,
+    crops: BTreeMap<u32, Crop>,
+    stored_kj: u64,
+    #[serde(skip)]
+    devices: BTreeMap<u32, Device>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Tile {
+    terrain: String,
+    furniture: Option<String>,
+}
+
+impl Tile {
+    fn from(cell: Cell<'_>) -> Self {
+        Self {
+            terrain: cell.terrain.id.clone(),
+            furniture: cell.furniture.map(|d| d.id.clone()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Edit {
+    original: Tile,
+    current: Tile,
+}
+
+#[derive(Clone, Debug)]
+pub struct BuildReport {
+    pub moves: u32,
+    pub consumed: Consumption,
+    pub completed: bool,
+}
+
+fn index(map: &Map<'_>, p: Point) -> u32 {
+    u32::from(p.y) * u32::from(map.width()) + u32::from(p.x)
+}
+
+fn point(map: &Map<'_>, i: u32) -> Point {
+    let width = u32::from(map.width());
+    Point {
+        x: (i % width) as u16,
+        y: (i / width) as u16,
+    }
+}
+
+fn range(a: Point, b: Point) -> u16 {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
+}
+
+impl Site {
+    fn set_tile<'a>(&mut self, map: &mut Map<'a>, p: Point, cell: Cell<'a>) {
+        let i = index(map, p);
+        let old = map.rebuild_tile(p, cell);
+        let entry = self.changes.entry(i).or_insert_with(|| Edit {
+            original: Tile::from(old),
+            current: Tile::from(cell),
+        });
+        entry.current = Tile::from(cell);
+        if entry.current == entry.original {
+            self.changes.remove(&i);
+        }
+        self.devices.remove(&i);
+        if let Some(d) = cell.furniture.and_then(|f| f.site.device.as_ref()) {
+            self.devices.insert(i, d.clone());
+        }
+    }
+}
+
+impl<'a> World<'a> {
+    pub fn enable_settlement(&mut self, calendar: Calendar) -> Result<()> {
+        ensure!(
+            self.hp > 0
+                && self.elapsed_moves == 0
+                && self.zones.parked.is_empty()
+                && self.settlement.is_none(),
+            "settlement requires a new world"
+        );
+        self.settlement = Some(Settlement {
+            calendar,
+            rules: self.map.catalog().site_hash(calendar)?,
+            rolls: Random(self.combat.0 ^ 0x6372_745f_6661_726d),
+            zones: BTreeMap::new(),
+        });
+        self.enter_settlement(0);
+        Ok(())
+    }
+
+    pub fn settlement_enabled(&self) -> bool {
+        self.settlement.is_some()
+    }
+
+    fn site(&self) -> Option<&Site> {
+        self.settlement.as_ref()?.zones.get(self.active_zone())
+    }
+
+    fn site_mut(&mut self) -> &mut Site {
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        self.settlement
+            .as_mut()
+            .expect("settlement enabled")
+            .zones
+            .get_mut(id)
+            .expect("visited zone")
+    }
+
+    fn edit_site(&mut self, p: Point, cell: Cell<'a>) {
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        let site = self
+            .settlement
+            .as_mut()
+            .expect("settlement enabled")
+            .zones
+            .get_mut(id)
+            .expect("visited zone");
+        site.set_tile(&mut self.map, p, cell);
+        site.stored_kj = site.stored_kj.min(site.capacity());
+        self.refresh_senses();
+    }
+
+    pub(super) fn enter_settlement(&mut self, start: u64) {
+        let Some(settlement) = &mut self.settlement else {
+            return;
+        };
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        settlement
+            .zones
+            .entry(id.to_owned())
+            .or_insert_with(|| Site::scan(&self.map));
+        self.tick_site(start);
+    }
+
+    pub(super) fn advance_settlement(&mut self, start: u64) {
+        if self.tick_site(start) {
+            self.refresh_senses();
+        }
+    }
+
+    fn tick_site(&mut self, start: u64) -> bool {
+        let Some(s) = &mut self.settlement else {
+            return false;
+        };
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        let site = s.zones.get_mut(id).expect("visited zone");
+        let mut changed = site.grow(&mut self.map, s.calendar, self.elapsed_moves);
+        changed |= site.advance_grid(&mut self.map, s.calendar, start, self.elapsed_moves);
+        changed
+    }
+
+    fn work_square(&self, p: Point) -> Result<Cell<'a>> {
+        ensure!(
+            self.settlement_enabled() && self.hp > 0,
+            "settlement work is disabled"
+        );
+        ensure!(
+            range(self.player, p) == 1 && !self.zombies.iter().any(|m| m.position == p),
+            "expected an unoccupied adjacent tile"
+        );
+        self.map.at(p).context("outside the map")
+    }
+
+    fn strength(&self) -> u16 {
+        self.survivor.map_or(8, |s| u16::from(s.strength))
+    }
+
+    fn work(&mut self, moves: u32) -> Result<()> {
+        self.reset_aim();
+        self.running = false;
+        self.advance_time(moves)
+    }
+
+    fn blueprint(
+        &self,
+        p: Point,
+        id: &str,
+        skills: &BTreeMap<String, u8>,
+    ) -> Result<(&'a Construction, Cell<'a>)> {
+        let mut cell = self.work_square(p)?;
+        let data = self.map.catalog();
+        let plan = data.construction(id).context("unsupported construction")?;
+        ensure!(
+            plan.skills
+                .iter()
+                .all(|(skill, &level)| skills.get(skill).copied().unwrap_or(0) >= level),
+            "insufficient construction skills"
+        );
+        ensure!(
+            plan.flags.iter().all(|flag| has_flag(cell, flag)),
+            "terrain flags do not match"
+        );
+        ensure!(
+            plan.pre_terrain
+                .as_ref()
+                .map_or(true, |t| t == &cell.terrain.id)
+                && plan.pre_furniture.as_deref() == cell.furniture.map(|f| f.id.as_str()),
+            "wrong construction starting tile"
+        );
+        ensure!(
+            !plan.check_empty || (has_flag(cell, "FLAT") && cell.move_cost().is_some()),
+            "construction requires a flat surface"
+        );
+        ensure!(
+            self.items_at(p).is_empty() && self.crop_at(p).is_none(),
+            "site occupied"
+        );
+        if let Some(id) = &plan.post_terrain {
+            cell.terrain = data.terrain(id).context("unknown construction terrain")?;
+        }
+        if let Some(id) = &plan.post_furniture {
+            cell.furniture = if id == "f_null" {
+                None
+            } else {
+                Some(
+                    data.furniture(id)
+                        .context("unknown construction furniture")?,
+                )
+            };
+        }
+        ensure!(
+            Tile::from(cell) != Tile::from(self.map.at(p).expect("site")),
+            "already built"
+        );
+        Ok((plan, cell))
+    }
+
+    pub fn construction_preview(
+        &self,
+        p: Point,
+        id: &str,
+        skills: &BTreeMap<String, u8>,
+        recipes: &RecipeCatalog,
+    ) -> Result<BuildReport> {
+        let (plan, _) = self.blueprint(p, id, skills)?;
+        let needs = recipes.resolve(&plan.requirements)?;
+        Ok(BuildReport {
+            moves: plan.duration_moves,
+            consumed: self.check_requirements(recipes, &needs, 1)?,
+            completed: false,
+        })
+    }
+
+    pub fn construct(
+        &mut self,
+        p: Point,
+        id: &str,
+        skills: &BTreeMap<String, u8>,
+        recipes: &RecipeCatalog,
+    ) -> Result<BuildReport> {
+        let (plan, cell) = self.blueprint(p, id, skills)?;
+        let needs = recipes.resolve(&plan.requirements)?;
+        let consumed = self.consume_requirements(recipes, &needs, 1)?;
+        let start = self.elapsed_moves;
+        self.noise(p, 72, start);
+        self.work(plan.duration_moves)?;
+        let completed = self.hp > 0 && !self.zombies.iter().any(|m| m.position == p);
+        if completed {
+            self.edit_site(p, cell);
+        }
+        Ok(BuildReport {
+            moves: (self.elapsed_moves - start) as u32,
+            consumed,
+            completed,
+        })
+    }
+
+    /// Resolve liquid sources in the same order as BN map::water_from.
+    pub fn source_liquid(&self, p: Point) -> Option<crate::Item> {
+        let cell = self.work_square(p).ok()?;
+        let terrain = cell.terrain;
+        let furn = cell.furniture.and_then(|f| f.site.liquid_source.as_deref());
+        let id = if has_flag(cell, "SALT_WATER") {
+            "salt_water"
+        } else if terrain.id == "t_sewage" {
+            "water_sewage"
+        } else if terrain.site.liquid_source.as_deref() == Some("water") || furn == Some("water") {
+            "water"
+        } else {
+            terrain.site.liquid_source.as_deref().or(furn)?
+        };
+        self.map.catalog().item_kind(id)
+    }
+
+    /// Fill a chosen rigid or flexible vessel. A rejected load must not
+    /// consume time or reserve a child id in the survivor's inventory.
+    pub fn fill_from_source(&mut self, p: Point, vessel: u64) -> Result<u16> {
+        let liquid = self.source_liquid(p).context("no liquid source")?;
+        let target = self.instance(vessel).context("missing vessel")?;
+        ensure!(
+            target.position.map_or(true, |q| self.can_access_items(q)),
+            "container out of reach"
+        );
+        let amount = self.remaining_charges(vessel, liquid);
+        ensure!(amount > 0, "no room for this liquid");
+        let before = self.load();
+        let mut next = self.clone();
+        next.add_liquid(vessel, liquid, amount)?;
+        next.validate_liquid_load(before)?;
+        next.work(self.elapsed_cost(100 * u32::from(amount)))?;
+        *self = next;
+        Ok(amount)
+    }
+
+    /// Move only ordinary furniture. Installed equipment, sealed containers
+    /// and a square occupied by another actor or loose contents are excluded.
+    pub fn move_furniture(&mut self, from: Point, to: Point) -> Result<()> {
+        let mut a = self.work_square(from)?;
+        let mut b = self.work_square(to)?;
+        let f = a.furniture.context("no furniture")?;
+        ensure!(
+            range(from, to) == 1
+                && b.furniture.is_none()
+                && b.move_cost().is_some()
+                && self.items_at(from).is_empty()
+                && self.items_at(to).is_empty()
+                && f.site.device.is_none()
+                && !f.flags.contains("SEALED")
+                && f.site
+                    .required_strength
+                    .is_some_and(|n| n <= self.strength()),
+            "cannot move furniture"
+        );
+        b.furniture = a.furniture.take();
+        self.edit_site(from, a);
+        self.edit_site(to, b);
+        self.noise(to, 65, self.elapsed_moves);
+        self.work(self.elapsed_cost(200))
+    }
+
+    /// One strike spends time even when the strength roll fails. Debris
+    /// placement and the permanent tile update commit together.
+    pub fn bash_at(&mut self, p: Point) -> Result<bool> {
+        let mut cell = self.work_square(p)?;
+        let target = cell.furniture.unwrap_or(cell.terrain);
+        let bash = target.site.bash.as_ref().context("nothing to bash")?;
+        if cell.furniture.is_some() {
+            cell.furniture = bash
+                .furniture
+                .as_deref()
+                .map(|id| {
+                    self.map
+                        .catalog()
+                        .furniture(id)
+                        .context("missing debris furniture")
+                })
+                .transpose()?;
+        } else {
+            let id = bash
+                .terrain
+                .as_deref()
+                .filter(|&id| id != "t_null")
+                .context("unsupported terrain collapse")?;
+            cell.terrain = self
+                .map
+                .catalog()
+                .terrain(id)
+                .context("unknown bash result")?;
+        }
+        let force = self.strength().saturating_add(
+            self.weapon_instance()
+                .and_then(|id| self.weapon_condition(id))
+                .map_or(0, |w| w.bashing),
+        );
+        let mut candidate = self.clone();
+        let rolls = &mut candidate.settlement.as_mut().expect("settlement").rolls;
+        let threshold = bash.min + rolls.below(1 + u64::from(bash.max - bash.min)) as u16;
+        let success = force >= threshold;
+        if success {
+            let drops: Vec<_> = bash
+                .debris
+                .iter()
+                .filter_map(|d| {
+                    if rolls.below(100) >= u64::from(d.probability) {
+                        return None;
+                    }
+                    let count = d.min + rolls.below(1 + u64::from(d.max - d.min)) as u16;
+                    (count > 0).then_some((&d.item, count))
+                })
+                .collect();
+            let i = index(&self.map, p);
+            candidate.site_mut().crops.remove(&i);
+            candidate.edit_site(p, cell);
+            if cell.terrain.cost > 0 {
+                for (name, count) in drops {
+                    if self.map.catalog().item_kind(name).is_some() {
+                        candidate.place_item_by_id(p, name, u32::from(count))?;
+                    }
+                }
+            }
+        }
+        candidate.noise(p, 95, self.elapsed_moves);
+        candidate.work(self.elapsed_cost(self.attack_cost()))?;
+        *self = candidate;
+        Ok(success)
+    }
+}

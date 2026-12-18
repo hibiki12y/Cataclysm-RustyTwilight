@@ -189,6 +189,14 @@ impl<'a> Map<'a> {
         ))
     }
 
+    /// A permanent edit becomes the new starting cell for door changes.
+    /// The settlement snapshot records what was here before the edit.
+    pub(crate) fn rebuild_tile(&mut self, point: Point, tile: Cell<'a>) -> Cell<'a> {
+        let i = self.index(point).expect("validated building site");
+        let prior = std::mem::replace(&mut self.cells[i], tile);
+        self.originals.remove(&i).unwrap_or(prior)
+    }
+
     /// Regular door transitions on the current floor. Terrain has priority over furniture.
     pub(crate) fn change_door(&mut self, point: Point, open: bool) -> bool {
         let Some(index) = self.index(point) else {
