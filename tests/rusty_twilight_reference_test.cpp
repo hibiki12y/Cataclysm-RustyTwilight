@@ -2,6 +2,7 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "game.h"
+#include "game/damage.h"
 #include "itype.h"
 #include "iuse_actor.h"
 #include "json.h"
@@ -30,10 +31,15 @@ namespace {
 auto write_items(JsonOut& json) -> void {
     const auto battery = itype_id("medium_battery_cell");
     const auto bandages = itype_id("bandages");
+    const auto bat = itype_id("bat");
+    const auto jacket = itype_id("jacket_leather");
     REQUIRE(battery.is_valid());
     REQUIRE(battery->magazine.get() != nullptr);
     REQUIRE(bandages.is_valid());
     REQUIRE(bandages->comestible.get() != nullptr);
+    REQUIRE(bat.is_valid());
+    REQUIRE(jacket.is_valid());
+    REQUIRE(jacket->armor.get() != nullptr);
     const auto* use = bandages->get_use("heal");
     REQUIRE(use != nullptr);
     const auto* heal = dynamic_cast<const heal_actor*>(use->get_actor_ptr());
@@ -43,20 +49,29 @@ auto write_items(JsonOut& json) -> void {
     json.member("bandages.charges", bandages->charges_default());
     json.member("bandages.use_action.bandages_power", heal->bandages_power);
     json.member("bandages.use_action.move_cost", heal->move_cost);
+    json.member("bat.bashing", bat->melee[DT_BASH]);
+    json.member("jacket_leather.material_thickness", jacket->armor->thickness);
     json.end_object();
 }
 
-/// Read the finalized base type before any spawned monster receives individual modifiers.
-auto write_zombie(JsonOut& json) -> void {
-    const auto id = mtype_id("mon_zombie");
-    REQUIRE(id.is_valid());
-    const auto& zombie = id.obj();
+/// Read finalized base types before any spawned monster receives individual modifiers.
+auto write_zombies(JsonOut& json) -> void {
     json.start_object();
-    json.member("hp", zombie.hp);
-    json.member("speed", zombie.speed);
-    json.member("vision_night", zombie.vision_night);
-    json.member("melee_dice", zombie.melee_dice);
-    json.member("melee_dice_sides", zombie.melee_sides);
+    for (const auto* name : {"mon_zombie", "mon_zombie_rot", "mon_zombie_tough"}) {
+        CAPTURE(name);
+        const auto id = mtype_id(name);
+        REQUIRE(id.is_valid());
+        const auto& zombie = id.obj();
+        json.member(name);
+        json.start_object();
+        json.member("hp", zombie.hp);
+        json.member("speed", zombie.speed);
+        json.member("vision_night", zombie.vision_night);
+        json.member("melee_dice", zombie.melee_dice);
+        json.member("melee_dice_sides", zombie.melee_sides);
+        json.member("attack_cost", zombie.attack_cost);
+        json.end_object();
+    }
     json.end_object();
 }
 
@@ -194,8 +209,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_layer(json, ter_t::get_all());
     json.member("furniture");
     write_layer(json, furn_t::get_all());
-    json.member("mon_zombie");
-    write_zombie(json);
+    json.member("zombies");
+    write_zombies(json);
     json.member("items");
     write_items(json);
     json.member("lines");
