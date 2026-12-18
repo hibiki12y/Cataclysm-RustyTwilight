@@ -45,6 +45,14 @@
   that changes to the mission's container or liquid definitions prevent a reload.
 - Replay a pre-v0.13.3 save with a custom `REDUCED_BASHING` weapon before and after
   upgrading it. Legacy missions keep raw bashing. New missions halve it even with wear off.
+- Resume an old manual save that ends with a failed glove or shield pickup. After
+  saving again, check that the item stays on the ground and the storage warning remains.
+  A previous hit, weapon wear or automatic stop must stay cleared. Retry at strength 1
+  with a bat in hand to check the current two-handed weapon warning.
+- Check `item::covers(part)` before `get_coverage(part)` in BN. A shield's template
+  coverage includes the other side. Keep hand coverage separate from the seven hit weights.
+- Test both orders of equipping a shield and a two-handed weapon. At strength 8,
+  adding liquid to a wielded container can take it across the 3,729,000 mg threshold.
 - Try seed 54 in survival with `--shelter-item large_storage_battery`. The automatic
   route and guide should avoid the two 150 kg batteries. Walking north directly must
   still collect them, and the guide can then cross the empty square.

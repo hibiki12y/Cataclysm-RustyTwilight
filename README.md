@@ -3,7 +3,8 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.13.3**, melee weapons can wear out and break in survival mode. [Check the condition of each weapon](#check-weapon-wear) before your next fight.
+In **v0.13.4**, you can [wear gloves and switch your shield between arms](#wear-gloves-and-a-shield) in survival mode.
+Melee weapons can wear out and break. [Check the condition of each weapon](#check-weapon-wear) before your next fight.
 You can also [charge and discharge individual batteries](#charge-and-discharge-batteries).
 Start with `--survival --water-kit` to [pour clean water between containers](#pour-water-between-containers).
 Use `--manual-pickup` to [pick up individual items, split bandages and manage your load](#pick-up-and-drop-items).
@@ -67,6 +68,7 @@ Pack 10 keeps two uses. The separated bandage gets its own number, 14.
 | `*` then a number, or `+` / `-` | Choose how many bandage uses to drop.                                            |
 | D then a direction              | Drop on an adjacent square.                                                      |
 | E                               | In survival mode, equip or stow an item from the carried list.                   |
+| `[` / `]`                       | Move the selected worn shield to your left / right arm.                          |
 | F                               | Choose where to pour water from the selected container.                          |
 | C / U                           | In survival mode, charge / discharge a battery from the carried list.            |
 | `/` then text and `.`           | Search by BN ID or English name.                                                 |
@@ -79,7 +81,7 @@ If you drop it, the objective moves to its new location.
 
 At strength 8 you can safely carry **45 kg**. Add `--dangerous-pickups` to `--survival --manual-pickup`
 to allow up to four times that weight. Storage limits still apply. Extra weight increases stamina use and
-can slow you down. At normal speed, picking up one item takes a second and dropping one bandage takes 1.01 seconds.
+can slow you down. At normal speed, picking up one item takes a second. With bare hands, dropping one bandage takes 1.01 seconds.
 
 Try taking a 54 kg anvil and walking one step east on seed 42.
 
@@ -116,7 +118,7 @@ The relay still requires the medium battery from the depot, even when you carry 
 ### Pour water between containers
 
 Start with `--survival --water-kit` to replace the two bolted bats one square north with a plastic bottle
-of clean water (12) and an empty IV bag (13). You cannot combine `--water-kit` with `--shelter-item`.
+of clean water (12) and an empty IV bag (13). Choose only one of `--water-kit`, `--armor-kit` and `--shelter-item`.
 
 ```sh
 cargo run --locked -- --survival --manual-pickup --water-kit --lang en
@@ -161,6 +163,35 @@ Use `--shelter-item ID` only when starting a survival mission. Abstract template
 are unavailable as shelter items. Press `=` for a wieldable `GENERIC` weapon from this square. The original gear and
 bandages keep their usual keys. With manual pickup, items marked `NO_DROP`, such as digital files, need a container.
 CRT does not yet simulate most item-specific actions, crafting, cutting damage or hit rolls.
+
+### Wear gloves and a shield
+
+Start a new survival mission with `--armor-kit` to replace the two bolted bats one square north of the start.
+The kit contains leather gloves (12), a wooden shield (13), a right-hand fencing glove (14),
+steel plating (15) and a wooden greatclub (16).
+
+```sh
+cargo run --quiet --locked -- --survival --armor-kit --replay "w;14e;13e;13]"
+```
+
+On seed 42, `w` collects all five items. Type `;14e` to put on the fencing glove, then `;13e` to wear the shield.
+The shield goes on the less encumbered side, choosing the left on a tie. With the glove on your right hand,
+the shield starts on your left. Type `;13]` to move it to the right or `;13[` to move it back.
+Switching sides takes **2.50 seconds** at normal speed. The whole replay takes **5.50 seconds**.
+Selecting the current side takes no time.
+Use `;` followed by the item number and **E** again to remove a piece of gear.
+
+The glove adds 4 encumbrance to your right hand. The shield adds 15 to the arm and hand on its side.
+Switching the shield to the right changes left/right hand encumbrance from **15/4 to 0/19**.
+One-handed tasks use the lower value, so handling the depot battery drops from **129 to 125 moves**.
+Two-handed tasks use the sum, so handling the steel plating still takes **269 moves**.
+Try adding `;15.` to the replay to drop the plating. The total time rises to **8.19 seconds**.
+
+Leather gloves cover both hands at 95% and add 10 encumbrance per hand. The wooden shield covers one arm
+and hand at 90% and can block up to 3 damage on that arm, independently of the jacket.
+It prevents you from wielding a two-handed weapon such as the greatclub. A wooden targe
+(`--shelter-item shield_targe_wooden`) covers one arm at 55% and leaves both hands free.
+CRT does not yet simulate direct hits to hands, active shield blocks or damage to worn armor.
 
 ### Check weapon wear
 
@@ -265,7 +296,7 @@ You finish at **13.13 seconds** with **1,174 stamina**. The next swing costs 136
 
 Press **I** to compare weapons with your current stats and armor.
 The table shows **seconds / stamina spent** per hit before recovery. It assumes weapons in perfect condition,
-default stats, normal speed and at least 25% stamina. The leather jacket protects your arms but makes swinging more tiring.
+default stats, normal speed, at least 25% stamina and no gloves or shield. The leather jacket protects your arms but makes swinging more tiring.
 
 | Weapon       | Damage | No armor   | Leather jacket | Kevlar vest |
 | ------------ | ------ | ---------- | -------------- | ----------- |
@@ -301,9 +332,9 @@ default stats, normal speed and at least 25% stamina. The leather jacket protect
 | R / Q                       | Restart with the same map / quit                                    |
 
 In survival mode, **E**, **T**, **Z**, `=`, **V**, **X** and **F** also work from the inventory. You can
-equip one weapon and one piece of armor at a time. For example, with the bat equipped and the
+equip one weapon, one jacket or vest, one set of gloves and one shield at a time. With the bat equipped and the
 cudgel in your bag, press **T** to switch to the cudgel. Press **T** again to stow it.
-At normal speed, each change takes one second. Trying to equip a missing item costs no time and leaves your gear in place.
+At normal speed, equipping, replacing or stowing gear takes one second. Trying to equip a missing item costs no time and leaves your gear in place.
 
 Each incoming hit lands on the torso, head, eyes, left or right arm, or left or right leg.
 The game checks coverage on each hit. The jacket has a 90% chance to block up to 3 damage on
@@ -354,8 +385,8 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-CRT v0.13.3 can load saves from v0.13.0 through v0.13.2 with the original BN data. Saving again upgrades the file.
-Those missions keep weapon wear set to `off` even after the upgrade.
+CRT v0.13.4 can load saves from v0.13.0 through v0.13.3 with the original BN data. Saving again upgrades the file.
+Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Missions from v0.13.3 keep their saved wear setting.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
 start a new one with a separate save path.
 
@@ -376,10 +407,10 @@ returns from 73 to 40. Omitting `--save` on the second command leaves `demo-v013
 
 `--load` and `--save` work only with regular play or `--replay`. Loading restores the seed, mode,
 survivor stats, stamina, movement and pickup modes, and each item's number, location, count and equipped state.
-Loading also restores the weapon wear setting, each weapon's condition, container contents and each battery's charge.
+Loading also restores the shield's side, the weapon wear setting, each weapon's condition, container contents and each battery's charge.
 You can resume while choosing where to pour or entering an amount to charge or discharge.
 **R** restarts at a walk with your original stamina.
-Omit `--seed`, `--survival`, `--shelter-item`, `--water-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
+Omit `--seed`, `--survival`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
 Use `--save` to save a replay.
 Resume with the same BN data you used to save. CRT checks the file for corruption
 before replaying your actions. It only replaces existing files that pass its save file checks.
@@ -424,7 +455,7 @@ in **202.85 seconds** with **59 HP**, two kills and three bandages left at the d
 Add `--manual-pickup` to `--route` or `--demo` to include the required pickups in the solution.
 On seed 42 the manual route takes **199.85 seconds** and ends with **49 HP** and two kills.
 Pass the keys to `--replay` with the same mode, pickup options, seed and starting stats to get the final state as JSON.
-Repeat any `--weapon-wear`, `--shelter-item ID` or `--water-kit` settings you used.
+Repeat any `--weapon-wear`, `--shelter-item ID`, `--water-kit` or `--armor-kit` settings you used.
 In survival mode, `survivor` shows strength, dexterity, melee skill, `stamina` and `stamina_max`.
 `load` reports carried weight and capacity in milligrams, stored volume and storage capacity in milliliters, and speed.
 `movement.mode` is `walk` or `run`. `movement.can_run` reports whether you have enough stamina to start running.
@@ -433,7 +464,7 @@ For example, `--survival --stamina 1116 --replay '!ad'` leaves you walking with 
 You reached exactly 1,000 on the second step, then recovered 20, so both flags are true.
 `equipment` shows the weapon, armor, attack damage, protection and the next attack's time
 and stamina costs (`attack_cost` and `stamina_cost`).
-It also gives the weapon's `reach` in squares, the body parts the armor `covers` and its
+It also gives the weapon's `reach` in squares, the body parts the jacket or vest `covers` and its
 `coverage` percentage. Both `equipment.attack_cost` and `elapsed_moves` use 100 moves per game second.
 If you were hit during the last action, `last_hit.part` identifies the last body part struck and
 `last_hit.blocked` gives the damage prevented on that hit. For example, `--survival --replay "aeddva ssssss"`
@@ -443,6 +474,17 @@ lists counts by BN ID, including equipped gear.
 In survival mode or with manual pickup, `item_instances` reports each item's unique number (`instance`), BN type (`id`),
 `position`, `count` and `equipped` status. Carried items have a `null` position. For a pack of bandages,
 `count` gives the remaining uses.
+
+With `--armor-kit`, the replay includes `"armor_kit": true`. In missions with gloves or a shield,
+`equipment.gloves` and `equipment.shield` give the BN IDs of the worn items.
+`equipment.shield_side` is `left` or `right` while wearing a shield. Check `equipment.encumbrance`
+for each hand and arm (`hand_l`, `hand_r`, `arm_l`, `arm_r`).
+
+In survival mode, `item_instances[].handling_cost` gives the handling cost in moves before speed adjustments.
+`two_handed` tells you whether the survivor needs both hands. For armor, `--item-info ID` and
+`item_instances[].armor` show the slot, covered parts (`covers`), coverage percentage, protection and encumbrance.
+For example, a wooden shield lists `arm_either` and `hand_either` until you wear it.
+The [shield replay](#wear-gloves-and-a-shield) shows `arm_r` and `hand_r`.
 
 For a weapon, `--item-info ID` shows the wear limit (`durability.max_damage`) and material resistance
 (`durability.chip_resistance`). A survival replay reports the setting in `weapon_wear`.
@@ -490,7 +532,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **9,394 checks** include
+run `just crt-compare` to compare Rust results with the C++ engine. The **9,685 checks** include
+291 checks of glove and shield coverage, side selection, encumbrance, handling costs, weapon compatibility and attack costs,
 209 checks of material resistance, damage levels, bashing damage, breakage and spare weapons across six BN weapons and three test weapons,
 109 checks covering 24 battery definitions and the effects of charging and discharging,
 42 checks of container capacity, weight, volume, liquid compatibility and storage space,
