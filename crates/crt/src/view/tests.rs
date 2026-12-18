@@ -78,6 +78,7 @@ fn arena_with_data(
         valley: Some(Valley {
             region: Overmap::new(u64::MAX),
             solution: vec![],
+            avoid_pickup: None,
             cache: None,
             shelter_item: None,
             water_kit: false,
@@ -193,6 +194,36 @@ fn forced_stop_preserves_supplies_and_recovery_hint() {
         session.replay("555!").unwrap();
         assert!(frame(&session, Language::En).contains("Started running.  0.00 s"));
     }
+}
+
+/// The guide should use the same detour as the demo until the player deliberately
+/// collects the heavy batteries. The tile remains ordinary floor throughout.
+#[test]
+fn guide_avoids_lethal_automatic_pickup_until_the_pile_is_gone() {
+    let data = crate::tests::catalog();
+    let game = Mission::valley(
+        data,
+        54,
+        Some(Survivor::new(data)),
+        Some("large_storage_battery"),
+        Default::default(),
+    )
+    .unwrap();
+    let mut run = Session::new(game);
+    let north = run
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::North)
+        .unwrap();
+    assert_eq!(
+        run.mission.valley.as_ref().unwrap().avoid_pickup,
+        Some(north)
+    );
+    assert!(!Guide::plan(&run.mission).unwrap().path.contains(&north));
+    run.replay("ws").unwrap();
+    assert!(run.mission.world.items_at(north).is_empty());
+    assert!(Guide::plan(&run.mission).unwrap().path.contains(&north));
 }
 
 /// The second running step drops below 10% before recovery. Include the remaining

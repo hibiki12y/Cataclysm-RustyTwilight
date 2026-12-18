@@ -22,7 +22,16 @@ impl Guide {
     pub fn plan(game: &Mission) -> Option<Self> {
         let world = &game.world;
         let target = game.target()?;
-        let route = world.walking_route(target).or_else(|| {
+        let avoid = game.valley.as_ref().and_then(|v| {
+            v.avoid_pickup.filter(|&pos| {
+                pos != target
+                    && world
+                        .items_at(pos)
+                        .iter()
+                        .any(|&(kind, _)| Some(kind) == v.shelter_item)
+            })
+        });
+        let route = world.walking_route_avoiding(target, avoid).or_else(|| {
             // Dropped batteries can sit on a rack. Guide to the closest reachable side.
             if game.phase != Phase::FindBattery {
                 return None;
@@ -30,7 +39,7 @@ impl Guide {
             Direction::ALL
                 .into_iter()
                 .filter_map(|dir| target.neighbor(dir))
-                .filter_map(|p| world.walking_route(p))
+                .filter_map(|p| world.walking_route_avoiding(p, avoid))
                 .min_by_key(|route| route.moves)
         })?;
         let first = *route.steps.first()?;

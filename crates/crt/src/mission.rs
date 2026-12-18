@@ -64,6 +64,8 @@ impl PickupMode {
 pub struct Valley {
     pub region: Overmap,
     pub solution: Vec<Action>,
+    /// A pile that made the automatic walking route lethal through overburden.
+    pub avoid_pickup: Option<Point>,
     /// Location of the survival cabin's extra equipment, even after it has been collected.
     pub cache: Option<Point>,
     /// Two copies from the BN catalog on the floor north of the starting square.
@@ -204,33 +206,35 @@ impl<'a> Mission<'a> {
                 "could not collect shelter gear on seed {seed}"
             );
         }
-        for target in [battery, relay] {
-            let route = trial
-                .walking_route(target)
-                .with_context(|| format!("seed {seed} has no route to {target:?}"))?;
-            let mut expected = trial.elapsed_moves() + route.moves;
-            for step in route.steps {
-                // A strike replaces this step. Retry the original direction once the way clears.
-                loop {
-                    // A hit can change stamina and therefore the cost of the next swing.
-                    let swing = trial.load().elapsed(trial.attack_cost());
-                    let outcome = trial.apply(Action::Step(step));
-                    ensure!(trial.hp() > 0, "lethal route on seed {seed}");
-                    ensure!(outcome != Outcome::Blocked, "blocked route on seed {seed}");
-                    solution.push(Action::Step(step));
-                    if !matches!(outcome, Outcome::Hit | Outcome::Killed) {
-                        break;
-                    }
-                    expected += u64::from(swing);
-                }
+        // Keep a winning route and its checkpoint time budget unchanged. If
+        // auto-pickup of the optional northern pair killed the survivor, retry
+        // from the same initial state with that square excluded from A*.
+        let setup = solution.len();
+        let mut avoid_pickup = None;
+        if !walk_to_relay(&mut trial, &mut solution, battery, relay, seed, None)? {
+            ensure!(
+                !world.manual_pickup()
+                    && shelter_item.is_some_and(|kind| trial.count(kind) > 0)
+                    && trial.load().speed() < MOVES_PER_TURN,
+                "lethal route on seed {seed}"
+            );
+            avoid_pickup = start.neighbor(Direction::North);
+            trial = world.clone();
+            solution.truncate(setup);
+            for &action in &solution {
+                trial.apply(action);
             }
             ensure!(
-                trial.player() == target && trial.elapsed_moves() == expected,
-                "route mismatch on seed {seed}"
+                walk_to_relay(
+                    &mut trial,
+                    &mut solution,
+                    battery,
+                    relay,
+                    seed,
+                    avoid_pickup
+                )?,
+                "lethal route on seed {seed}"
             );
-            if target == battery && world.manual_pickup() {
-                collect(&mut trial, &mut solution, Item::Battery)?;
-            }
         }
         ensure!(
             trial.count(Item::Battery) == 1,
@@ -247,6 +251,7 @@ impl<'a> Mission<'a> {
             valley: Some(Valley {
                 region,
                 solution,
+                avoid_pickup,
                 cache,
                 shelter_item,
                 water_kit,
@@ -302,6 +307,49 @@ impl<'a> Mission<'a> {
             self.phase = Phase::ReachRelay;
         }
     }
+}
+
+/// A lethal encounter can merit a detour. Structural routing errors must
+/// still fail immediately, including a disagreement with the time estimate.
+fn walk_to_relay(
+    trial: &mut World,
+    solution: &mut Vec<Action>,
+    battery: Point,
+    relay: Point,
+    seed: u64,
+    avoid: Option<Point>,
+) -> Result<bool> {
+    for target in [battery, relay] {
+        let route = trial
+            .walking_route_avoiding(target, avoid)
+            .with_context(|| format!("seed {seed} has no route to {target:?}"))?;
+        let mut expected = trial.elapsed_moves() + route.moves;
+        for step in route.steps {
+            // A strike replaces this step. Retry the original direction once the way clears.
+            loop {
+                // A hit can change stamina and therefore the cost of the next swing.
+                let swing = trial.load().elapsed(trial.attack_cost());
+                let outcome = trial.apply(Action::Step(step));
+                if trial.hp() == 0 {
+                    return Ok(false);
+                }
+                ensure!(outcome != Outcome::Blocked, "blocked route on seed {seed}");
+                solution.push(Action::Step(step));
+                if !matches!(outcome, Outcome::Hit | Outcome::Killed) {
+                    break;
+                }
+                expected += u64::from(swing);
+            }
+        }
+        ensure!(
+            trial.player() == target && trial.elapsed_moves() == expected,
+            "route mismatch on seed {seed}"
+        );
+        if target == battery && trial.manual_pickup() {
+            collect(trial, solution, Item::Battery)?;
+        }
+    }
+    Ok(true)
 }
 
 /// Use the same transfer and equipment checks as live input, including time and retaliation.

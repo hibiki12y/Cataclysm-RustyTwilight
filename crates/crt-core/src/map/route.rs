@@ -23,7 +23,7 @@ impl Map<'_> {
     /// Plan a least-cost walk, allowing one ordinary door transition per visited square.
     /// The live map is unchanged. A second leg should be planned after playing the first.
     pub fn route(&self, from: Point, to: Point, distance: Distance) -> Option<Route> {
-        self.route_with(from, to, distance, MOVES_PER_TURN, |base, _| base)
+        self.route_with(from, to, distance, MOVES_PER_TURN, None, |base, _| base)
     }
 
     /// Apply the same character modifiers to each edge and to the A* lower bound.
@@ -34,12 +34,13 @@ impl Map<'_> {
         to: Point,
         distance: Distance,
         open_cost: u32,
+        avoid: Option<Point>,
         adjust: impl Fn(u32, bool) -> u32,
     ) -> Option<Route> {
         let origin = self.index(from)?;
         let target = self.index(to)?;
         self.cells[origin].move_cost()?;
-        let passable: Vec<_> = self
+        let mut passable: Vec<_> = self
             .cells
             .iter()
             .map(|&cell| {
@@ -53,6 +54,12 @@ impl Map<'_> {
                 }
             })
             .collect();
+        if let Some(index) = avoid
+            .and_then(|pos| self.index(pos))
+            .filter(|i| *i != origin)
+        {
+            passable[index] = None;
+        }
         passable[target]?;
         // Even the unobstructed route must pay the cheapest tile cost on every step.
         let min = passable.iter().flatten().map(|p| p.cost).min()?;

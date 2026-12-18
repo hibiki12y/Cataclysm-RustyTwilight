@@ -11,7 +11,7 @@ use crate::controls::{Mode, Session};
 use crate::mission::{Mission, Phase};
 use crate::view::{Language, View};
 
-fn catalog() -> &'static Catalog {
+pub(crate) fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
         Catalog::load_for_mission(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))

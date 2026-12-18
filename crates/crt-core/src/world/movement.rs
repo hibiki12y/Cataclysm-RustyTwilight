@@ -99,12 +99,19 @@ impl World<'_> {
     /// Plan a walk at the current speed, then price the selected path with
     /// automatic pickups. To estimate running time, replay on a navigation copy.
     pub fn walking_route(&self, to: Point) -> Option<Route> {
+        self.walking_route_avoiding(to, None)
+    }
+
+    /// Omit a square from the search without changing terrain, supplies or
+    /// monster movement. The player can always walk off the starting square.
+    pub fn walking_route_avoiding(&self, to: Point, avoid: Option<Point>) -> Option<Route> {
         let load = self.load();
         let mut route = self.map.route_with(
             self.player,
             to,
             self.distance,
             load.elapsed(MOVES_PER_TURN),
+            avoid,
             |base, diagonal| load.elapsed(self.adjust_step(base, diagonal, false)),
         )?;
         if self.hp > 0 && self.pickups_can_slow(load) {
