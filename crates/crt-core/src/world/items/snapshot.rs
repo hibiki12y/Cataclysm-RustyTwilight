@@ -26,6 +26,8 @@ pub(in crate::world) struct Inventory {
     weapon: Option<u64>,
     worn: Vec<u64>,
     shield_side: Option<Side>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    craft: Option<crate::crafting::CraftActivity>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -217,6 +219,7 @@ impl World<'_> {
             weapon: self.items.weapon,
             worn: self.worn_armor_ids().collect(),
             shield_side: self.shield_side(),
+            craft: self.items.craft.clone(),
         }
     }
 
@@ -331,7 +334,6 @@ impl World<'_> {
                                 .food_stats(batch.kind)
                                 .is_some_and(|s| rounds <= s.portions))
                         || (batch.kind != Item::Bandage
-                            && data.ammo_stats(batch.kind).is_none()
                             && data.definition_for_item(batch.kind).is_some_and(|d| d
                                 .count_by_charges
                                 && rounds <= d.default_charges)))
@@ -425,7 +427,22 @@ impl World<'_> {
         saved: &Inventory,
         ids: &mut Ids,
     ) -> Result<()> {
+        if let Some(job) = &saved.craft {
+            ensure!(
+                job.batch > 0
+                    && !job.recipe.is_empty()
+                    && !job.zone.is_empty()
+                    && job.worked > 0
+                    && job.worked < job.total
+                    && job
+                        .started
+                        .checked_add(u64::from(job.worked))
+                        .is_some_and(|n| n <= self.elapsed_moves),
+                "invalid crafting progress"
+            );
+        }
         self.items = Items {
+            craft: saved.craft.clone(),
             last_id: saved.last_id,
             ..Default::default()
         };

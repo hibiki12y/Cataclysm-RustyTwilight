@@ -63,7 +63,7 @@ pub fn play(
             break;
         }
         let ch = match key.code {
-            KeyCode::Char(ch) if session.menu.editing && !small => ch,
+            KeyCode::Char(ch) if session.editing() && !small => ch,
             KeyCode::Char('q' | 'Q') => break,
             KeyCode::Char('p' | 'P') if !small => {
                 session.notice = Some(match slot.save(session) {
@@ -79,9 +79,16 @@ pub fn play(
                 session.cancel();
                 continue;
             }
-            KeyCode::Enter if session.mode.item_list() || session.mode == Mode::Aim => '.',
-            KeyCode::Backspace if session.mode.item_list() => '\u{8}',
-            _ if session.menu.editing => continue,
+            KeyCode::Enter
+                if session.mode.item_list()
+                    || matches!(session.mode, Mode::Aim | Mode::Crafting) =>
+            {
+                '.'
+            }
+            KeyCode::Backspace if session.mode.item_list() || session.mode == Mode::Crafting => {
+                '\u{8}'
+            }
+            _ if session.editing() => continue,
             KeyCode::Up => 'w',
             KeyCode::Left => 'a',
             KeyCode::Down => 's',

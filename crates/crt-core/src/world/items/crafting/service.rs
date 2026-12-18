@@ -1,0 +1,223 @@
+//! Paid work on a selected physical copy. Work on a clone until every
+//! required tool, charge, ingredient and destination has been validated.
+use super::World;
+use crate::{
+    crafting::{Consumption, ItemWork, RecipeCatalog, Usage, WorkReport},
+    Direction, MOVES_PER_TURN,
+};
+use anyhow::{bail, ensure, Context, Result};
+
+impl World<'_> {
+    pub fn item_work(
+        &mut self,
+        recipes: &RecipeCatalog,
+        item: u64,
+        action: ItemWork,
+    ) -> Result<WorkReport> {
+        ensure!(self.hp > 0, "the survivor is dead");
+        let it = self.instance(item).context("missing work item")?;
+        ensure!(
+            it.position.map_or(true, |p| self.can_access_items(p)),
+            "work item is out of reach"
+        );
+        let mut result = WorkReport {
+            action,
+            item,
+            kind: self.item_id(it.kind).to_owned(),
+            moves: 0,
+            produced: Vec::new(),
+            consumption: Consumption::default(),
+            completed: false,
+            skill: None,
+            practice: 0,
+            learned: Default::default(),
+        };
+        let mut next = self.clone();
+        match action {
+            ItemWork::Dismantle => next.dismantle(recipes, &mut result)?,
+            ItemWork::Study => next.study(recipes, &mut result)?,
+            ItemWork::Repair => next.repair(recipes, &mut result)?,
+        }
+        result.moves = u32::try_from(next.elapsed_moves - self.elapsed_moves)?;
+        *self = next;
+        Ok(result)
+    }
+
+    fn study(&mut self, recipes: &RecipeCatalog, report: &mut WorkReport) -> Result<()> {
+        let book = recipes
+            .chapter(&report.kind)
+            .context("select a readable book")?;
+        let student = self.training().context("reading requires a character")?;
+        ensure!(!student.has_trait("ILLITERATE"), "cannot read this book");
+        if let Some(skill) = &book.skill {
+            ensure!(
+                student.level(skill) >= book.required,
+                "this book requires more experience"
+            );
+        }
+        let deficit = book.intelligence.saturating_sub(student.stats.intelligence);
+        let time = book
+            .moves
+            .checked_add((book.moves / 10) * u32::from(deficit.min(10)))
+            .context("reading time overflow")?;
+        self.advance_time(time)?;
+        if self.hp == 0 {
+            return Ok(());
+        }
+        if let Some(skill) = &book.skill {
+            report.skill = Some(skill.clone());
+            if book.max_level > 0 {
+                report.practice = self.practice(
+                    skill,
+                    (book.moves / (MOVES_PER_TURN * 15)).clamp(5, 200),
+                    book.max_level - 1,
+                );
+            }
+        }
+        for recipe in recipes.recipes.values() {
+            let Some(&need) = recipe.book_learn.get(&report.kind) else {
+                continue;
+            };
+            let threshold = u8::try_from(need).unwrap_or(recipe.difficulty);
+            if !recipe.never_learn
+                && recipe
+                    .skill_used
+                    .as_ref()
+                    .map_or(true, |id| self.skill(id) >= threshold)
+                && recipe
+                    .required_skills
+                    .iter()
+                    .all(|(id, &level)| self.skill(id) >= level)
+            {
+                report.learned.insert(recipe.id.clone());
+            }
+        }
+        report.completed = true;
+        Ok(())
+    }
+
+    fn repair(&mut self, recipes: &RecipeCatalog, report: &mut WorkReport) -> Result<()> {
+        let id = report.item;
+        let (_, batch) = self.items.batch(id).context("missing item")?;
+        let def = self
+            .map
+            .catalog()
+            .definition_for_item(batch.kind)
+            .context("missing item definition")?;
+        ensure!(
+            batch.damage > 0
+                && !def.count_by_charges
+                && !def.flags.contains("NO_REPAIR")
+                && def.kind != "GUN",
+            "select a damaged, repairable weapon or garment"
+        );
+        for (skill, moves, needs) in recipes.repairs(def) {
+            let Ok(plan) = self.check_requirements(recipes, &needs, 1) else {
+                continue;
+            };
+            if plan.reusable.contains(&id) || plan.components.iter().any(|c| c.id == id) {
+                continue;
+            }
+            self.apply_consumption(&plan);
+            report.consumption = plan;
+            report.skill = Some(skill.to_owned());
+            self.advance_time(moves)?;
+            if self.hp > 0 && self.instance(id).is_some() {
+                let copy = self.items.isolate(id);
+                copy.damage = copy.damage.saturating_sub(1);
+                report.practice = self.practice(skill, 10, 5);
+                report.completed = true;
+            }
+            return Ok(());
+        }
+        bail!("no compatible repair tool, charges or spare material")
+    }
+
+    fn dismantle(&mut self, recipes: &RecipeCatalog, report: &mut WorkReport) -> Result<()> {
+        let id = report.item;
+        let it = self.instance(id).context("missing physical item")?;
+        let data = self.map.catalog();
+        let def = data
+            .definition_for_item(it.kind)
+            .context("unknown object")?;
+        ensure!(
+            !it.equipped
+                && !def.liquid
+                && self.contents(id).is_none()
+                && !self.items.ammo.loads.contains_key(&id)
+                && !self.items.ammo.installed.contains_key(&id)
+                && !def.flags.contains("NO_DROP")
+                && !def.flags.contains("NO_UNLOAD")
+                && !def.flags.contains("NO_DISASSEMBLE"),
+            "stow, empty and unload the item before taking it apart"
+        );
+        let pos = std::iter::once(self.player)
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| self.player.neighbor(d)),
+            )
+            .find(|&p| self.can_drop_at(p))
+            .context("no space for parts")?;
+        let mut results = Vec::new();
+        let count;
+        let time;
+        let mut cap = 0;
+        let mut needs = Default::default();
+        if let Some(recipe) = recipes.disassembly(&def.id) {
+            time = recipe.time_moves;
+            count = recipe.disassembly_batch_size(def);
+            report.skill = recipe.skill_used.clone();
+            cap = recipe.difficulty;
+            needs = recipe.requirements.reverse_tools();
+            for group in &recipe.requirements.components {
+                let Some(part) = group.iter().find(|part| {
+                    part.recoverable
+                        && data
+                            .item_definition(&part.id)
+                            .is_some_and(|d| !d.flags.contains("UNRECOVERABLE"))
+                }) else {
+                    continue;
+                };
+                results.push((part.id.as_str(), u32::try_from(part.count)?));
+            }
+        } else if let Some(pages) = recipes.paper_pages(def) {
+            results.push(("paper", pages));
+            time = pages
+                .checked_mul(10)
+                .context("book disassembly time overflow")?;
+            count = 1;
+        } else {
+            bail!("item has no disassembly recipe");
+        }
+        ensure!(
+            !results.is_empty()
+                && count > 0
+                && count <= u32::from(self.pack_charges(id).unwrap_or(1)),
+            "insufficient material to dismantle"
+        );
+        let mut source = Consumption::default();
+        source.components.push(Usage {
+            id,
+            kind: def.id.clone(),
+            holder: None,
+            count,
+            recoverable: false,
+        });
+        self.apply_consumption(&source);
+        report.consumption = self.consume_requirements(recipes, &needs, 1)?;
+        report.consumption.components.extend(source.components);
+        self.advance_time(time)?;
+        if self.hp == 0 {
+            return Ok(());
+        }
+        for (name, amount) in results {
+            self.make_product(name, amount, pos, None, &mut report.produced)?;
+        }
+        if let Some(skill) = &report.skill {
+            report.practice = self.practice(skill, (time / 1200).clamp(1, 100), cap);
+        }
+        report.completed = true;
+        Ok(())
+    }
+}

@@ -72,21 +72,28 @@ impl Catalog {
     }
 }
 
-fn duration(value: &Value) -> Option<i64> {
+pub(crate) fn duration(value: &Value) -> Option<i64> {
     if let Some(hours) = value.as_i64() {
         return hours.checked_mul(3600);
     }
-    let mut parts = value.as_str()?.split_whitespace();
+    let mut rest = value.as_str()?.trim();
     let mut total = 0i64;
     let mut found = false;
-    while let Some(quantity) = parts.next() {
-        let n = quantity.parse::<i64>().ok()?;
-        let unit = match parts.next()? {
-            "s" | "second" | "seconds" | "turn" | "turns" => 1,
+    while !rest.is_empty() {
+        let digits = rest.find(|c: char| !c.is_ascii_digit() && c != '-' && c != '+')?;
+        let n = rest[..digits].parse::<i64>().ok()?;
+        rest = rest[digits..].trim_start();
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        let (name, tail) = rest.split_at(end);
+        rest = tail.trim_start();
+        let unit = match name {
+            "s" | "t" | "second" | "seconds" | "turn" | "turns" => 1,
             "m" | "minute" | "minutes" => 60,
             "h" | "hour" | "hours" => 3600,
             "d" | "day" | "days" => 86400,
-            "week" | "weeks" => 604800,
+            "w" | "week" | "weeks" => 604800,
             _ => return None,
         };
         total = total.checked_add(n.checked_mul(unit)?)?;

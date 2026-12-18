@@ -35,8 +35,9 @@ pub enum CampaignRules {
     Original,
     Provisions,
     Senses,
-    #[default]
     Character,
+    #[default]
+    Crafting,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -63,6 +64,10 @@ pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
 #[derive(Clone)]
 pub struct Campaign<'a> {
     pub(crate) rules: CampaignRules,
+    pub(crate) recipes: Option<&'a crt_core::crafting::RecipeCatalog>,
+    pub(crate) learned: BTreeSet<String>,
+    pub(crate) work_report: Option<crt_core::crafting::WorkReport>,
+    pub(crate) craft_report: Option<crt_core::crafting::CraftReport>,
     pub(crate) start_site: Option<crt_core::StartSite>,
     pub(crate) character: Option<std::sync::Arc<crt_core::character::CharacterProfile>>,
     pub(crate) options: Option<crt_core::character::CharacterOptions>,
@@ -93,6 +98,10 @@ impl<'a> Campaign<'a> {
         Ok(Self {
             rules,
             character: None,
+            recipes: None,
+            learned: BTreeSet::new(),
+            work_report: None,
+            craft_report: None,
             start_site: None,
             options: None,
             ranged_kit: None,
@@ -246,6 +255,7 @@ impl Mission<'_> {
         if let Some(name) = name {
             campaign.names.insert(coord, name);
         }
+        self.clear_work_reports();
         self.world.advance_time(cost)?;
         self.last = Some((Outcome::Moved, self.world.elapsed_moves() - before));
         if self.world.hp() == 0 {

@@ -128,3 +128,12 @@
 - Verify location matchers against the available map ids. For PREFIX,
   `cemetery_4square` matches `cemetery_4square_00`, while `cemetery_small`
   alone cannot match the identical token. Some starts use hardcoded mapgen.
+- Check explicit disassembly rows against the finalized item table.
+  The old `xlsurvivor_suit` and `xlhsurvivor_suit` rows have migrations and
+  no concrete item. Compare generated book recipes separately by volume.
+- Read embedded `book_data` even on GENERIC martial manuals. For a
+  freshly cooked meal, check that drinking first can cause five minutes
+  of fullness. A refused portion must stay available for the next attempt.
+- Keep lumber on the mirrored shelter bench. On seed 42, walking north
+  and drinking with `w;14!` should cost 350 moves. Putting the whole
+  workshop on that square takes the survivor above 45 kg after pickup.

@@ -269,6 +269,13 @@ impl View {
             tr("주변", "Nearby"),
             tr("투척", "throw")
         );
+        if game.recipes().is_some() {
+            line.push_str(if world.current_craft().is_some() {
+                tr("  +> 계속", "  +> resume")
+            } else {
+                tr("  + 제작", "  + craft")
+            });
+        }
         if let Some(cost) = world.reload_cost() {
             let time = seconds(u64::from(world.elapsed_cost(cost)));
             line.push_str(&format!("   : {} {time}s", tr("장전", "Reload")));

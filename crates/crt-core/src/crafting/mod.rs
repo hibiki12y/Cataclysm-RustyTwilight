@@ -1,0 +1,236 @@
+//! BN recipes, reusable requirements, and the capabilities of real tools.
+//! These records are loaded only for sessions that use crafting.
+mod capabilities;
+mod recipe;
+mod service;
+pub use service::{Chapter, ItemWork, WorkReport};
+mod requirements;
+
+use crate::catalog::optional;
+use anyhow::{Context, Result};
+pub use recipe::Recipe;
+pub use requirements::{Component, Quality, Requirements};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+const KINDS: &[&str] = &[
+    "recipe",
+    "uncraft",
+    "material",
+    "MIGRATION",
+    "requirement",
+    "MAGAZINE",
+    "COMESTIBLE",
+    "GENERIC",
+    "ARMOR",
+    "AMMO",
+    "GUN",
+    "PET_ARMOR",
+    "TOOL",
+    "TOOLMOD",
+    "TOOL_ARMOR",
+    "BOOK",
+    "CONTAINER",
+    "ENGINE",
+    "WHEEL",
+    "FUEL",
+    "GUNMOD",
+    "BATTERY",
+    "BIONIC_ITEM",
+];
+
+#[derive(Default, Debug)]
+pub struct RecipeCatalog {
+    pub recipes: BTreeMap<String, Recipe>,
+    dismantle: BTreeMap<String, Recipe>,
+    repair_parts: BTreeMap<String, String>,
+    requirements: BTreeMap<String, Requirements>,
+    raw: BTreeMap<String, Value>,
+    tools: capabilities::Tools,
+}
+
+fn ensure_reversible(recipe: &Recipe) -> Result<()> {
+    anyhow::ensure!(
+        recipe.time_moves > 0 && recipe.byproducts.is_empty(),
+        "invalid disassembly recipe {}",
+        recipe.id
+    );
+    Ok(())
+}
+
+impl RecipeCatalog {
+    pub fn load(root: &Path) -> Result<Self> {
+        Self::build(optional::load(root, KINDS)?)
+    }
+    pub fn from_json(text: &str) -> Result<Self> {
+        Self::build(optional::parse(text, KINDS)?)
+    }
+    fn build(rows: Vec<Value>) -> Result<Self> {
+        let mut recipes = BTreeMap::new();
+        let mut explicit = BTreeMap::new();
+        let mut repair_parts = BTreeMap::new();
+        let mut raw = BTreeMap::new();
+        let mut items = BTreeMap::new();
+        let mut migrations = BTreeMap::new();
+        for row in rows {
+            match row["type"].as_str() {
+                Some("material") => {
+                    if let Some(part) = row["repaired_with"].as_str() {
+                        repair_parts.insert(optional::id(&row)?.to_owned(), part.to_owned());
+                    }
+                }
+                Some("uncraft") => {
+                    if row["obsolete"] != true {
+                        explicit.insert(recipe::id(&row)?, row);
+                    }
+                }
+                Some("recipe") => {
+                    if row["obsolete"] != true {
+                        recipes.insert(recipe::id(&row)?, row);
+                    }
+                }
+                Some("MIGRATION") => {
+                    let replacement = row["replace"]
+                        .as_str()
+                        .context("missing replacement item")?;
+                    let ids = crate::catalog::string_set(&row["id"])?;
+                    for old in ids {
+                        migrations.insert(old, replacement.to_owned());
+                    }
+                }
+                Some("requirement") => {
+                    raw.insert(optional::id(&row)?.to_owned(), row);
+                }
+                _ => {
+                    items.insert(optional::id(&row)?.to_owned(), capabilities::project(row));
+                }
+            }
+        }
+        // Obsolete suits can still have an uncraft row after the item has
+        // been migrated. BN drops these during dictionary finalization.
+        explicit.retain(|id, _| items.contains_key(id) || !migrations.contains_key(id));
+        let mut catalog = Self {
+            tools: capabilities::Tools::read(items)?,
+            repair_parts,
+            ..Self::default()
+        };
+        catalog.tools.migrations = migrations;
+        for (id, row) in &raw {
+            let needs = Requirements::read(row, &raw, &catalog.tools)
+                .with_context(|| format!("requirement {id}"))?;
+            catalog.requirements.insert(id.clone(), needs);
+        }
+        catalog.raw = raw;
+        for (id, row) in optional::inherit(recipes, recipe::inherit)? {
+            if row.get("abstract").is_some() {
+                continue;
+            }
+            let needs = catalog
+                .resolve(&row)
+                .with_context(|| format!("requirements for {id}"))?;
+            let reversible = row["reversible"] == true;
+            let recipe =
+                Recipe::read(id.clone(), row, needs).with_context(|| format!("recipe {id}"))?;
+            if reversible {
+                ensure_reversible(&recipe)?;
+                catalog
+                    .dismantle
+                    .entry(recipe.result.clone())
+                    .or_insert_with(|| recipe.clone());
+            }
+            catalog.recipes.insert(id, recipe);
+        }
+        for (id, row) in optional::inherit(explicit, recipe::inherit)? {
+            if row.get("abstract").is_some() {
+                continue;
+            }
+            let needs = catalog
+                .resolve(&row)
+                .with_context(|| format!("uncraft requirements for {id}"))?;
+            let recipe =
+                Recipe::read(id.clone(), row, needs).with_context(|| format!("uncraft {id}"))?;
+            ensure_reversible(&recipe)?;
+            catalog.dismantle.insert(id, recipe);
+        }
+        Ok(catalog)
+    }
+    pub fn get(&self, id: &str) -> Option<&Recipe> {
+        self.recipes.get(id)
+    }
+    pub fn for_result<'a>(&'a self, result: &'a str) -> impl Iterator<Item = &'a Recipe> + 'a {
+        self.recipes.values().filter(move |r| r.result == result)
+    }
+    pub fn requirements(&self, id: &str) -> Option<&Requirements> {
+        self.requirements.get(id)
+    }
+    pub fn quality(&self, item: &str, quality: &str) -> Option<i16> {
+        self.tools.qualities.get(item)?.get(quality).copied()
+    }
+    pub fn batteries(&self, tool: &str) -> Option<&BTreeSet<String>> {
+        self.tools.batteries.get(tool)
+    }
+    /// Character creation also teaches non-secret recipes whose regular
+    /// skill requirements are met, even without an autolearn entry.
+    pub fn known_at_start(&self, skills: &BTreeMap<String, u8>) -> BTreeSet<String> {
+        self.recipes
+            .values()
+            .filter(|r| r.can_learn(skills))
+            .map(|r| r.id.clone())
+            .collect()
+    }
+}
+
+/// A consumed input or a power source. A liquid id belongs to its host vessel.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Usage {
+    pub id: u64,
+    pub kind: String,
+    pub count: u32,
+    pub holder: Option<u64>,
+    pub recoverable: bool,
+}
+
+/// The exact physical choices for one operation. Reusable tools are never
+/// consumed as components, even when listed under both roles.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Consumption {
+    pub components: Vec<Usage>,
+    pub tools: Vec<Usage>,
+    pub reusable: BTreeSet<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CraftReport {
+    pub recipe: String,
+    pub moves: u32,
+    /// Output ids include loose objects and nested liquid stacks.
+    pub produced: Vec<u64>,
+    pub byproducts: Vec<u64>,
+    pub consumption: Consumption,
+    pub completed: bool,
+}
+
+/// Work done at a particular square. Ingredients remain physical and are
+/// rechecked at the work site on each continuation, then consumed once.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CraftActivity {
+    pub recipe: String,
+    pub batch: u16,
+    pub worked: u32,
+    pub total: u32,
+    pub zone: String,
+    pub origin: crate::Point,
+    pub(crate) started: u64,
+    pub(crate) rules: u64,
+}
+
+impl CraftActivity {
+    pub fn remaining(&self) -> u32 {
+        self.total.saturating_sub(self.worked)
+    }
+}

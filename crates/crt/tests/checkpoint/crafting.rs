@@ -1,0 +1,195 @@
+//! A new process must find the same table, physical components and knowledge.
+use super::*;
+
+/// Restore the menu in the middle of typing a batch. Move away during
+/// work, fail to resume and return to finish only the unpaid time.
+#[test]
+fn batch_menu_and_work_site_survive_a_file_rewrite() {
+    let crt = Sandbox::new("");
+    let menu = crt.replay(&[
+        "--campaign",
+        "--replay",
+        "+/pointy_stick.*1",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(menu["crafting"]["recipe"], "pointy_stick");
+    assert_eq!(menu["crafting"]["entry"], "batch");
+    assert_eq!(menu, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let partial = crt.replay(&["--load", SAVE, "--replay", "3.", "--save", SAVE]);
+    assert_eq!(partial["elapsed_moves"], 60_000);
+    assert_eq!(partial["current_craft"]["total"], 62_400);
+    assert_eq!(
+        partial["craft_report"]["consumption"]["components"],
+        json!([])
+    );
+    for id in 19..=31 {
+        assert_eq!(instance(&partial, id)["id"], "stick");
+    }
+    let before = fs::read(crt.dir.join(SAVE)).unwrap();
+    crt.reject(&["--load", SAVE, "--replay", "d+>", "--save", SAVE]);
+    assert_eq!(before, fs::read(crt.dir.join(SAVE)).unwrap());
+    let moved = crt.replay(&["--load", SAVE, "--replay", "d+", "--save", SAVE]);
+    assert_eq!(moved["current_craft"], partial["current_craft"]);
+    let finished = crt.replay(&["--load", SAVE, "--replay", "+a+>", "--save", SAVE]);
+    assert_eq!(finished["craft_report"]["moves"], 2400);
+    assert_eq!(finished["training"]["skills"]["fabrication"], 1);
+    assert!(finished["current_craft"].is_null());
+    let items = finished["craft_report"]["produced"].as_array().unwrap();
+    assert_eq!(items.len(), 13);
+    for id in items {
+        let product = instance(&finished, id.as_u64().unwrap());
+        assert_eq!(product["id"], "pointy_stick");
+        assert_eq!(product["position"], finished["player"]);
+    }
+    assert_eq!(finished, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(
+        finished,
+        crt.replay(&["--campaign", "--replay", "+/pointy_stick.*13.da+>"])
+    );
+}
+
+/// A cancelled job must leave no reserved ingredients behind. Continue
+/// in the same slot to exercise the history check before overwriting it.
+#[test]
+fn abandon_before_boiling_and_cooking_preserves_charge_counts() {
+    let crt = Sandbox::new("");
+    let keys = "+/pointy_stick.*13.+x+/water_clean.*2.";
+    let water = crt.replay(&["--campaign", "--replay", keys, "--save", SAVE]);
+    assert!(water["current_craft"].is_null());
+    assert_eq!(water["elapsed_moves"], 107_110);
+    assert_eq!(instance(&water, 19)["id"], "stick");
+    assert_eq!(instance(&water, 57)["battery"]["charges"], 94);
+    assert_eq!(instance(&water, 58)["contents"]["charges"], 2);
+    assert_eq!(instance(&water, 58)["contents"]["id"], "water_clean");
+    assert_ne!(instance(&water, 58)["contents"]["instance"], 59);
+    let pending = crt.replay(&[
+        "--load",
+        SAVE,
+        "--replay",
+        "+/meat_cooked..",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(pending["current_craft"]["worked"], 60_000);
+    assert_eq!(instance(&pending, 57)["battery"]["charges"], 94);
+    let cooked = crt.replay(&["--load", SAVE, "--replay", "+>", "--save", SAVE]);
+    let product = cooked["craft_report"]["produced"][0].as_u64().unwrap();
+    assert_eq!(instance(&cooked, product)["id"], "meat_cooked");
+    assert_eq!(instance(&cooked, product)["food"]["age_seconds"], 0);
+    assert_eq!(instance(&cooked, 57)["battery"]["charges"], 87);
+    assert_eq!(cooked, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let full = crt.replay(&[
+        "--load",
+        SAVE,
+        "--replay",
+        &format!(",58!,{product}!"),
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(instance(&full, product)["id"], "meat_cooked");
+    assert!(full["needs"]["bloated_seconds"].as_u64().unwrap() > 0);
+    let meal = crt.replay(&[
+        "--load",
+        SAVE,
+        "--replay",
+        &format!("~2,{product}!"),
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(instance(&meal, 58)["contents"]["charges"], 1);
+    assert!(meal["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["instance"] != product));
+    assert_eq!(meal, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Read a real chapter and disassemble the only copy. The acquired recipe
+/// must still be searchable when the book has been reduced to paper.
+#[test]
+fn reading_teaches_a_recipe_that_outlives_the_book() {
+    let crt = Sandbox::new("");
+    let unread = crt.replay(&["--campaign", "--replay", "+/liver_onion."]);
+    assert_eq!(unread["crafting"]["matches"], 0);
+    let read = crt.replay(&["--campaign", "--replay", ",56b", "--save", SAVE]);
+    assert_eq!(read["learned_recipes"], json!(["liver_onion"]));
+    assert_eq!(read["work_report"]["practice"], 40);
+    let recovered = crt.replay(&["--load", SAVE, "--replay", ",56z", "--save", SAVE]);
+    let first = recovered["work_report"]["produced"][0].as_u64().unwrap();
+    assert_eq!(instance(&recovered, first)["id"], "paper");
+    assert_eq!(recovered["elapsed_moves"], 60_800);
+    let learned = crt.replay(&["--load", SAVE, "--replay", "+/liver_onion.", "--save", SAVE]);
+    assert_eq!(learned["crafting"]["recipe"], "liver_onion");
+    assert_eq!(learned, crt.replay(&["--load", SAVE, "--replay", ""]));
+    crt.reject(&["--load", SAVE, "--replay", "+,56b"]);
+}
+
+/// Always wear a bat on contact. After returning to the shelf, check
+/// both the known charge decrement and the exact copy that was repaired.
+#[test]
+fn mend_a_weapon_damaged_by_real_combat() {
+    let crt = Sandbox::new("");
+    let route = "aeddva ssssssswwwwww";
+    let old = crt.replay(&[
+        "--campaign",
+        "--weapon-wear",
+        "always",
+        "--replay",
+        route,
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(instance(&old, 2)["weapon_condition"]["damage"], 2);
+    let new = crt.replay(&["--load", SAVE, "--replay", ";2m", "--save", SAVE]);
+    assert_eq!(instance(&new, 2)["weapon_condition"]["damage"], 1);
+    assert_eq!(instance(&new, 2)["equipped"], true);
+    assert_eq!(instance(&new, 66)["tool_charges"], 45);
+    assert_eq!(
+        new["work_report"]["consumption"]["components"][0]["kind"],
+        "splinter"
+    );
+    assert_eq!(new, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(
+        new,
+        crt.replay(&[
+            "--campaign",
+            "--weapon-wear",
+            "always",
+            "--replay",
+            &format!("{route};2m")
+        ])
+    );
+}
+
+/// The catalog command and live search must agree on the available
+/// recipe. A genuine v0.24 character keeps the older rules on restart.
+#[test]
+fn queries_and_previous_skill_sheet_use_the_right_revision() {
+    let crt = Sandbox::new("");
+    assert_eq!(crt.success(&["--list-recipes"]).lines().count(), 3235);
+    let recipe = crt.replay(&["--recipe-info", "water_clean"]);
+    assert_eq!(recipe["time_moves"], 30_000);
+    assert_eq!(recipe["requirements"]["qualities"][0][0]["id"], "BOIL");
+    for args in [
+        vec!["--recipe-info", "missing"],
+        vec!["--campaign", "--list-recipes"],
+        vec!["--survival", "--replay", "+"],
+        vec!["--campaign", "--replay", "+/pointy_stick.*0."],
+    ] {
+        crt.reject(&args);
+    }
+    fs::write(
+        crt.dir.join(SAVE),
+        include_bytes!("fixtures/skills-024.json"),
+    )
+    .unwrap();
+    let start = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(start["character_page"], 2);
+    assert!(start.get("current_craft").is_none());
+    let shot = crt.replay(&["--load", SAVE, "--replay", "%*d+.", "--save", SAVE]);
+    assert_eq!(shot["equipment"]["ranged"]["rounds"], 29);
+    crt.reject(&["--load", SAVE, "--replay", "+"]);
+    assert_eq!(shot, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

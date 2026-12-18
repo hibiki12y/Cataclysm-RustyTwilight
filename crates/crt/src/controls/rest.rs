@@ -44,6 +44,7 @@ impl Session<'_> {
         }
         self.cancel();
         let game = &mut self.mission;
+        game.clear_work_reports();
         let world = &mut game.world;
         let then = world.elapsed_moves();
         let end = then

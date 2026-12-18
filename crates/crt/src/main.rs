@@ -35,7 +35,7 @@ const HELP: &str =
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
     [--weapon-wear normal|always|off] [--load PATH] [--save PATH] [--autosave PATH]
     [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
-     --list-maps [--expanded] |
+     --list-recipes | --recipe-info ID | --list-maps [--expanded] |
      --mapgen ID [--spawns map|json] |
      --overmap | --route | --demo | --replay KEYS]
 
@@ -66,6 +66,12 @@ const HELP: &str =
                    Set strength, dexterity, intelligence and perception from 4 to 20.
                    Try --campaign --profession soldier --replay '%]'. Use % to open
                    or close the character sheet, [ ] to change page and j/k to scroll.
+  --list-recipes   List BN recipe IDs. Use --recipe-info ID for requirements.
+                   In a new campaign, open +, search with /, confirm with Enter or .
+                   Select with j/k, inspect with a/d and set a batch with *N or [ ].
+                   Press . to work up to 10 minutes. Resume with +> or abandon with +x.
+                   Try --campaign --replay '+/pointy_stick.*13.+>'
+                   Select an item in , or ; and use B to read, M to mend, Z to dismantle.
   --start-day N    Campaign day offset from the first spring (0-65535, default 15)
   --start-hour N   Campaign starting hour (0-23, default 8)
   --season-days N  Campaign days per season (14-127, default 30)
@@ -174,6 +180,8 @@ enum Command {
     CheckData,
     Character(creation::Query),
     ListItems,
+    ListRecipes,
+    RecipeInfo(String),
     ListMonsters,
     MonsterInfo(String),
     ItemInfo(String),
@@ -472,13 +480,14 @@ fn main() -> Result<()> {
                 continue;
             }
             Some("--list-items") => Command::ListItems,
+            Some("--list-recipes") => Command::ListRecipes,
             Some("--list-monsters") => Command::ListMonsters,
             Some("--expanded") => {
                 ensure!(!expanded, "--expanded can only be used once");
                 expanded = true;
                 continue;
             }
-            Some(flag @ ("--monster-info" | "--encounter" | "--sector")) => {
+            Some(flag @ ("--recipe-info" | "--monster-info" | "--encounter" | "--sector")) => {
                 let id = args
                     .next()
                     .and_then(|v| v.into_string().ok())
@@ -496,7 +505,11 @@ fn main() -> Result<()> {
                     encounter = Some(id);
                     continue;
                 }
-                Command::MonsterInfo(id)
+                if flag == "--recipe-info" {
+                    Command::RecipeInfo(id)
+                } else {
+                    Command::MonsterInfo(id)
+                }
             }
             Some("--list-maps") => Command::ListMaps,
             Some("--spawns") => {
@@ -527,7 +540,7 @@ fn main() -> Result<()> {
         };
         ensure!(
             matches!(command, Command::Play),
-            "choose one of --check-data, --list-items, --item-info, --list-monsters, --monster-info, --list-maps, --mapgen, --overmap, --route, --demo or --replay"
+            "choose one of --check-data, --list-items, --item-info, --list-recipes, --recipe-info, --list-monsters, --monster-info, --list-maps, --mapgen, --overmap, --route, --demo or --replay"
         );
         command = selected;
     }
@@ -643,6 +656,8 @@ fn main() -> Result<()> {
                     | Command::ListMaps
                     | Command::ListItems
                     | Command::ItemInfo(_)
+                    | Command::ListRecipes
+                    | Command::RecipeInfo(_)
                     | Command::ListMonsters
                     | Command::MonsterInfo(_)
             ),
@@ -678,6 +693,8 @@ fn main() -> Result<()> {
                     | Command::ListMaps
                     | Command::ListItems
                     | Command::ItemInfo(_)
+                    | Command::ListRecipes
+                    | Command::RecipeInfo(_)
                     | Command::ListMonsters
                     | Command::MonsterInfo(_)
             ),
@@ -709,6 +726,19 @@ fn main() -> Result<()> {
     };
     match command {
         Command::Character(query) => query.run(&data_dir, character.as_ref(), seed)?,
+        Command::ListRecipes => {
+            ensure!(seed.is_none(), "--list-recipes does not take a seed");
+            let recipes = crt_core::crafting::RecipeCatalog::load(&data_dir)?;
+            print_ids(recipes.recipes.keys().map(String::as_str))?;
+        }
+        Command::RecipeInfo(id) => {
+            ensure!(seed.is_none(), "--recipe-info does not take a seed");
+            let recipes = crt_core::crafting::RecipeCatalog::load(&data_dir)?;
+            let record = recipes
+                .get(&id)
+                .with_context(|| format!("unknown recipe {id}"))?;
+            println!("{}", serde_json::to_string(record)?);
+        }
         Command::ListMonsters => {
             ensure!(seed.is_none(), "--list-monsters does not take a seed");
             print_ids(load()?.monster_definitions().map(|def| def.id.as_str()))?;
@@ -1034,6 +1064,13 @@ fn main() -> Result<()> {
                 let mut state = report(&session.mission);
                 if session.mission.campaign.is_some() {
                     state["guide_exit"] = serde_json::to_value(session.guide_exit)?;
+                    if session.mode == Mode::Crafting {
+                        let rows = session.crafting.rows(&session.mission);
+                        state["crafting"] = serde_json::to_value(&session.crafting)?;
+                        state["crafting"]["matches"] = serde_json::json!(rows.len());
+                        state["crafting"]["recipe"] =
+                            serde_json::json!(rows.get(session.crafting.index).map(|r| &r.id));
+                    }
                     if session.mode == Mode::Character {
                         state["character_page"] = (session.character_page + 1).into();
                         state["character_offset"] = session.character_offset.into();
@@ -1169,6 +1206,12 @@ fn report(game: &Mission) -> serde_json::Value {
     }
     if game.campaign.is_some() {
         result["campaign"] = true.into();
+        if game.recipes().is_some() {
+            result["current_craft"] = json!(game.world.current_craft());
+            result["craft_report"] = json!(game.craft_report());
+            result["work_report"] = json!(game.work_report());
+            result["learned_recipes"] = json!(game.learned_recipes());
+        }
         result["clock"] = json!(game.clock());
         if let (Some(profile), Some(training)) = (game.character(), game.training()) {
             result["character"] = json!(profile);
@@ -1420,6 +1463,11 @@ fn report(game: &Mission) -> serde_json::Value {
                 if game.world.senses_enabled() {
                     instance["visible"] =
                         it.position.map_or(true, |p| game.world.can_see(p)).into();
+                }
+                if game.recipes().is_some() {
+                    if let Some(charges) = game.world.pack_charges(it.id) {
+                        instance["pack_charges"] = charges.into();
+                    }
                 }
                 if game.training().is_some() {
                     if let Some(charges) = game.world.tool_charges(it.id) {

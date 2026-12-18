@@ -3,6 +3,7 @@
 mod campaign;
 mod character;
 mod combat;
+mod crafting;
 mod encounter;
 mod hands;
 mod inventory;
@@ -497,6 +498,9 @@ impl View {
     /// Wear and pickup are mutually exclusive. Use this row for either
     /// event so the hit, retaliation and elapsed time keep their own line.
     fn pickup_line(&self, game: &Mission, cols: u16) -> String {
+        if let Some(feedback) = self.craft_feedback(game, usize::from(cols).saturating_sub(2)) {
+            return self.paint(WATER, format!("  {feedback}"));
+        }
         if let Some(event) = game.world.last_weapon_wear() {
             let tr = |ko, en| self.language.text(ko, en);
             let action = if event.destroyed {
@@ -715,6 +719,7 @@ impl View {
             | Mode::Treat
             | Mode::Rest
             | Mode::Character
+            | Mode::Crafting
             | Mode::Combat
             | Mode::Aim => {}
         }
@@ -1214,12 +1219,16 @@ impl View {
                 None if session.mode == Mode::Combat => self.combat_totals(game, cols),
                 None if matches!(
                     session.mode,
-                    Mode::Move | Mode::Aim | Mode::Rest | Mode::Character
+                    Mode::Move | Mode::Aim | Mode::Rest | Mode::Character | Mode::Crafting
                 ) && !game.world.active_explosives().is_empty() =>
                 {
                     self.explosive_warning(game, cols)
                 }
-                None if matches!(session.mode, Mode::Treat | Mode::Rest | Mode::Character) => {
+                None if matches!(
+                    session.mode,
+                    Mode::Treat | Mode::Rest | Mode::Character | Mode::Crafting
+                ) =>
+                {
                     self.paused_clock(game)
                 }
                 None if game.world.injuries().is_some()
@@ -1259,6 +1268,8 @@ impl View {
             lines.extend(self.combat_panel(session, cols));
         } else if session.mode == Mode::Character {
             lines.extend(self.character_panel(session, cols, rows));
+        } else if session.mode == Mode::Crafting {
+            lines.extend(self.crafting_panel(session, cols, rows));
         } else if session.mode == Mode::Rest {
             lines.extend(self.rest_panel(session, cols));
         } else if session.mode == Mode::Treat {

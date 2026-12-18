@@ -37,6 +37,21 @@ impl World<'_> {
         })
     }
 
+    /// Initialize one starter cell or an integral tool before the first turn.
+    pub fn set_initial_charge(&mut self, id: u64, charge: u32) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && (self.battery(id).is_some_and(|b| charge <= b.capacity)
+                    || self
+                        .instance(id)
+                        .and_then(|it| self.item_definition(it.kind))
+                        .is_some_and(|def| def.tool_capacity > 0 && charge <= def.tool_capacity)),
+            "invalid starting charge"
+        );
+        self.items.isolate(id).stored_charges = Some(charge);
+        Ok(())
+    }
+
     /// BN limits ammo_set to magazine capacity and ammo_consume to available ammo.
     /// Compute the new level before touching the batch so failed actions are free.
     fn plan_battery(&self, id: u64, amount: u32, charge: bool) -> Result<(u32, Outcome), Outcome> {

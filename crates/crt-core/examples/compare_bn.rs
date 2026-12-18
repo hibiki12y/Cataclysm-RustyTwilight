@@ -31,6 +31,11 @@ struct Reference {
     ranged: BTreeMap<String, Value>,
     calendar: Vec<Value>,
     training: Vec<Value>,
+    recipes: BTreeMap<String, Value>,
+    disassembly: BTreeMap<String, Value>,
+    professions: BTreeMap<String, Value>,
+    scenarios: BTreeMap<String, std::collections::BTreeSet<String>>,
+    traits: BTreeMap<String, bool>,
     food: BTreeMap<String, Value>,
     item_access: BTreeMap<String, bool>,
     carry: BTreeMap<String, Value>,
@@ -1813,6 +1818,146 @@ fn compare_food(data: &Catalog, reference: &BTreeMap<String, Value>) -> Result<(
     Ok(())
 }
 
+fn compare_creation(root: &Path, reference: &Reference) -> Result<usize> {
+    use std::collections::BTreeSet;
+    let characters = crt_core::character::CharacterCatalog::load(root)?;
+    for (id, job) in &characters.professions {
+        let expected = reference
+            .professions
+            .get(id)
+            .with_context(|| format!("BN profession {id}"))?;
+        let traits: BTreeSet<String> = serde_json::from_value(expected["traits"].clone())?;
+        ensure!(
+            job.traits == traits
+                && expected["points"] == job.points
+                && expected["skills"] == json!(job.skills),
+            "profession mismatch {id}: {expected}"
+        );
+    }
+    for id in characters.scenarios.keys() {
+        let jobs = characters
+            .professions
+            .keys()
+            .filter(|job| characters.permits(id, job))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        ensure!(
+            reference.scenarios.get(id) == Some(&jobs),
+            "profession selection mismatch {id}"
+        );
+    }
+    for (id, t) in &characters.traits {
+        ensure!(
+            reference.traits.get(id) == Some(&t.starting_trait),
+            "starting trait mismatch {id}"
+        );
+    }
+    Ok(characters.professions.len() * 3 + characters.scenarios.len() + characters.traits.len())
+}
+
+fn compare_disassembly(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<usize> {
+    let catalog = data.recipe_catalog()?;
+    let mut count = 0;
+    let mut books = 0;
+    for id in data.item_ids() {
+        let def = data
+            .item_definition(id)
+            .context("missing disassembly result")?;
+        let Some(recipe) = catalog.disassembly(id) else {
+            if let Some(pages) = catalog.paper_pages(def) {
+                ensure!(
+                    expected.get(id) == Some(&json!([pages * 10, 1, "none", 0])),
+                    "book disassembly mismatch {id} {pages} {:?}",
+                    expected.get(id)
+                );
+                books += 1;
+            } else {
+                ensure!(!expected.contains_key(id), "missing disassembly for {id}");
+            }
+            continue;
+        };
+        let batch = recipe.disassembly_batch_size(def);
+        let actual = json!([
+            recipe.time_moves,
+            batch,
+            recipe.skill_used.as_deref().unwrap_or("none"),
+            recipe.difficulty
+        ]);
+        ensure!(
+            expected.get(id) == Some(&actual),
+            "disassembly mismatch {id}: CRT {actual}, BN {:?}",
+            expected.get(id)
+        );
+        count += 1;
+    }
+    ensure!(
+        count == catalog.disassembly_count(),
+        "unresolved disassembly ids"
+    );
+    Ok((count + books) * 4)
+}
+
+fn compare_recipes(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<usize> {
+    use crt_core::crafting::Component;
+    let recipes = data.recipe_catalog()?;
+    ensure!(!recipes.recipes.is_empty(), "empty recipe catalog");
+    let groups = |parts: &[Vec<Component>]| {
+        parts
+            .iter()
+            .map(|g| {
+                g.iter()
+                    .map(|c| json!([c.id, c.count, c.recoverable]))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut checks = 0;
+    for (id, r) in &recipes.recipes {
+        let row = expected
+            .get(id)
+            .with_context(|| format!("missing BN recipe {id}"))?;
+        let qualities = r
+            .requirements
+            .qualities
+            .iter()
+            .map(|g| {
+                g.iter()
+                    .map(|q| json!([q.id, q.amount, q.level]))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let actual = json!({
+            "result":r.result,"skill":r.skill_used.as_deref().unwrap_or("none"),
+            "difficulty":r.difficulty,"time":r.time_moves,"batch":r.batch_time(6)?,
+            "makes":r.makes_amount(data)?,"required":r.required_skills,
+            "auto":r.autolearn.clone().unwrap_or_default(),"books":r.book_learn,
+            "byproducts":r.byproducts,"tools":groups(&r.requirements.tools),
+            "components":groups(&r.requirements.components),"qualities":qualities
+        });
+        for (field, value) in actual.as_object().expect("recipe fields") {
+            let mut found = value.clone();
+            let mut wanted = row[field].clone();
+            if matches!(field.as_str(), "tools" | "components" | "qualities") {
+                // Catch's test mod adds a forge to real base-game groups.
+                // Compare all base alternatives including their multiplicity.
+                for side in [&mut found, &mut wanted] {
+                    for group in side.as_array_mut().context("missing requirement group")? {
+                        let group = group.as_array_mut().context("missing alternative")?;
+                        group.retain(|v| v[0] != "test_enchanted_forge");
+                        group.sort_by_cached_key(Value::to_string);
+                    }
+                }
+            }
+            ensure!(
+                found == wanted,
+                "recipe {id} {field}: CRT {found}, BN {wanted}"
+            );
+            checks += 1;
+        }
+    }
+    Ok(checks)
+}
+
 fn compare_training(data: &Catalog, rows: &[Value]) -> Result<()> {
     use crt_core::character::{equilibrium, fatigue_cap, CharacterProfile, Training};
     ensure!(rows.len() == 165, "incomplete BN training samples");
@@ -1907,6 +2052,9 @@ fn main() -> Result<()> {
     compare_stats(&data, &reference)?;
     compare_food(&data, &reference.food)?;
     compare_training(&data, &reference.training)?;
+    let creation = compare_creation(Path::new("data/json"), &reference)?;
+    let recipes = compare_recipes(&data, &reference.recipes)?;
+    let dismantling = compare_disassembly(&data, &reference.disassembly)?;
     compare_monsters(&data, &reference)?;
     compare_item_definitions(&data, &reference.item_definitions)?;
     compare_survivor(&data, &reference.survivor)?;
@@ -1939,7 +2087,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} calendar readings, {} food and drink definitions, {} skill and focus checks, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} calendar readings, {} food and drink definitions, {} skill and focus checks, {creation} character checks, {recipes} recipe fields, {dismantling} disassembly fields, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),

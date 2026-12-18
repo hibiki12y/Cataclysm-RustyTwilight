@@ -2,6 +2,7 @@
 
 mod campaign;
 mod clock;
+mod crafting;
 pub use clock::ClockStart;
 mod ranged;
 mod sector;
@@ -250,6 +251,17 @@ impl Start<'_> {
                 if campaign.start_site.is_none() {
                     campaign::stock_provisions(&mut game.world)?;
                 }
+            }
+            if self.campaign_rules >= CampaignRules::Crafting {
+                campaign.recipes = Some(data.recipe_catalog()?);
+                let home = game
+                    .valley
+                    .as_ref()
+                    .context("no valley")?
+                    .region
+                    .landmark(Site::Shelter)
+                    .context("no shelter")?;
+                crafting::stock_workshop(&mut game.world, home)?;
             }
             if self.campaign_rules >= CampaignRules::Senses {
                 game.world.enable_senses(self.clock.resolve()?)?;
@@ -781,6 +793,7 @@ impl<'a> Mission<'a> {
     }
 
     pub fn apply(&mut self, action: Action) {
+        self.clear_work_reports();
         if self.phase.finished() {
             return;
         }

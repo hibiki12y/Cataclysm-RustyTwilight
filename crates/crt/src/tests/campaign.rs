@@ -70,6 +70,12 @@ fn verify_crossing(seed: u64, n: usize) {
         assert_eq!(w.consume_cost(id), Some(250));
     }
     assert_eq!(w.food(14).unwrap().id, 15);
+    for id in [19, 31, 47, 51, 54] {
+        let bench = w.instance(id).unwrap().position.unwrap();
+        assert_ne!(bench, shelf);
+        assert!(w.can_access_items(bench));
+        assert_eq!(w.map().at(bench).unwrap().furniture.unwrap().id, "f_bench");
+    }
     run.replay(",14!~2,17!").unwrap();
     assert_eq!(run.mission.world.food(14).unwrap().portions, 5);
     assert_eq!(run.mission.world.food(17).unwrap().portions, 7);

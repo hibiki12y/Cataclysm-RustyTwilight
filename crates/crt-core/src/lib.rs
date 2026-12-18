@@ -4,6 +4,7 @@ mod attitude;
 mod calendar;
 mod catalog;
 pub mod character;
+pub mod crafting;
 mod fingerprint;
 mod geometry;
 mod map;

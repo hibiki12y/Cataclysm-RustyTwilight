@@ -1,5 +1,7 @@
 mod campaign;
 mod combat;
+mod crafting;
+pub use crafting::CraftMenu;
 mod items;
 mod ranged;
 mod rest;
@@ -24,6 +26,7 @@ pub enum Mode {
     Move,
     Rest,
     Character,
+    Crafting,
     Open,
     Close,
     Reach,
@@ -116,6 +119,7 @@ pub struct Session<'a> {
     pub mission: Mission<'a>,
     pub mode: Mode,
     pub combat_page: usize,
+    pub crafting: CraftMenu,
     pub character_page: usize,
     pub character_offset: usize,
     pub aim: Option<AimCursor>,
@@ -138,6 +142,7 @@ impl<'a> Session<'a> {
             mission,
             mode: Mode::Move,
             combat_page: 0,
+            crafting: CraftMenu::default(),
             character_page: 0,
             character_offset: 0,
             aim: None,
@@ -383,9 +388,19 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    pub fn editing(&self) -> bool {
+        self.menu.editing || self.crafting.editing
+    }
+
     pub fn key(&mut self, key: char) -> Result<()> {
         let key = key.to_ascii_lowercase();
         self.notice = None;
+        if self.mode == Mode::Crafting && (key != 'r' || self.crafting.editing) {
+            return self.craft_key(key);
+        }
+        if self.mode == Mode::Move && key == '+' {
+            return self.begin_craft();
+        }
         if self.mode.item_list() && (key != 'r' || self.menu.editing) {
             return self.item_key(key);
         }
@@ -584,6 +599,7 @@ impl<'a> Session<'a> {
             Mode::Overmap
             | Mode::Rest
             | Mode::Character
+            | Mode::Crafting
             | Mode::Inventory
             | Mode::Reach
             | Mode::Treat
@@ -600,7 +616,7 @@ impl<'a> Session<'a> {
 
     pub fn replay(&mut self, keys: &str) -> Result<()> {
         for (i, key) in keys.chars().enumerate() {
-            if !key.is_whitespace() || (self.menu.editing && key == ' ') {
+            if !key.is_whitespace() || (self.editing() && key == ' ') {
                 self.key(key)
                     .with_context(|| format!("replay character {}", i + 1))?;
             }

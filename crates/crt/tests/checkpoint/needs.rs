@@ -49,6 +49,8 @@ fn refused_food_and_carried_drinks_preserve_physical_ids() {
     assert_eq!(full, crt.replay(&["--load", SAVE, "--replay", ""]));
     let carried = crt.replay(&["--load", SAVE, "--replay", "rw;14!"]);
     assert_eq!(carried["elapsed_moves"], 350);
+    assert_eq!(carried["load"]["speed"], 100);
+    assert!(instance(&carried, 51)["position"].is_array());
     assert_eq!(instance(&carried, 14)["position"], Value::Null);
     assert_eq!(instance(&carried, 14)["food"]["id"], 15);
     assert_eq!(instance(&carried, 14)["contents"]["charges"], 5);

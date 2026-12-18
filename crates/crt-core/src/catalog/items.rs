@@ -93,6 +93,9 @@ pub struct ItemDefinition {
     /// Kept out of the original item hash. Typed combat saves track it explicitly.
     #[serde(skip)]
     pub conductive: bool,
+    /// Raw material ids used to choose a compatible repair actor and part.
+    #[serde(skip)]
+    pub materials: BTreeSet<String>,
     pub bashing: i32,
     pub cutting: i32,
     pub to_hit: i32,
@@ -393,6 +396,7 @@ impl Sources {
             }
             // Determine weapon eligibility first. BN finalizes volume only after
             // inheritance, so zero-volume parents still allow relative changes.
+            def.materials = loaded.materials;
             def.volume_ml = def.volume_ml.max(1);
             if let Some(container) = &mut def.container {
                 container.rigid = loaded.rigid.unwrap_or(true);

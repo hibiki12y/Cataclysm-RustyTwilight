@@ -1,0 +1,380 @@
+//! Commit a checked allocation by physical id. The same planner supports
+//! construction, recipe previews and actual fabrication.
+mod planner;
+mod service;
+
+use super::{Item, LiquidStack, World};
+use crate::{
+    crafting::{Consumption, CraftActivity, CraftReport, RecipeCatalog, Requirements},
+    fingerprint::Fingerprint,
+    Direction, Point,
+};
+use anyhow::{ensure, Context, Result};
+
+impl World<'_> {
+    /// Consume ingredients and charges without advancing time or creating
+    /// products. Other activities, such as construction, supply their own cost.
+    pub fn consume_requirements(
+        &mut self,
+        recipes: &RecipeCatalog,
+        requirements: &Requirements,
+        batch: u16,
+    ) -> Result<Consumption> {
+        let usage = self.check_requirements(recipes, requirements, batch)?;
+        self.apply_consumption(&usage);
+        Ok(usage)
+    }
+
+    fn apply_consumption(&mut self, usage: &Consumption) {
+        for spent in &usage.components {
+            if let Some(container) = spent.holder {
+                let batch = self.items.isolate(container);
+                let stack = batch.contents.as_mut().expect("reserved liquid");
+                stack.charges -= spent.count as u16;
+                if stack.charges == 0 {
+                    batch.contents = None;
+                    batch.born_at = 0;
+                }
+                continue;
+            }
+            let id = spent.id;
+            let kind = self.instance(id).expect("reserved item").kind;
+            let remaining = self.pack_charges(id).unwrap_or(1) - spent.count as u16;
+            self.items.isolate(id);
+            if kind == Item::Bandage {
+                for _ in 0..spent.count {
+                    self.items.consume_one(id);
+                }
+            } else if remaining == 0 {
+                self.items.consume_one(id);
+            } else {
+                self.items.portions.insert(id, remaining);
+            }
+        }
+        for spent in &usage.tools {
+            let current = self
+                .tool_charges(spent.id)
+                .or_else(|| self.battery(spent.id).map(|b| b.charges))
+                .expect("reserved tool");
+            self.items.isolate(spent.id).stored_charges = Some(current - spent.count);
+        }
+    }
+
+    /// Check all ingredients, space for liquids and the output limits without
+    /// advancing the clock, mutating the world or drawing from the combat RNG.
+    pub fn craft_preview(
+        &self,
+        recipes: &RecipeCatalog,
+        id: &str,
+        batch: u16,
+    ) -> Result<CraftReport> {
+        self.clone().fabricate(recipes, id, batch, None)
+    }
+
+    /// Failed validation is free. If an attack or illness kills the player
+    /// while working, spent inputs stay spent and no product is awarded.
+    pub fn craft(&mut self, recipes: &RecipeCatalog, id: &str, batch: u16) -> Result<CraftReport> {
+        self.craft_for(recipes, id, batch, u32::MAX)
+    }
+
+    pub fn current_craft(&self) -> Option<&CraftActivity> {
+        self.items.craft.as_ref()
+    }
+
+    /// A job can be parked while visiting another zone. It must still name
+    /// a real workplace and exactly the rules used when work began.
+    pub fn validate_craft(&self, recipes: &RecipeCatalog) -> Result<()> {
+        if let Some(job) = self.current_craft() {
+            let recipe = recipes.get(&job.recipe).context("missing saved recipe")?;
+            let mut hash = Fingerprint::new();
+            hash.record(recipe)?;
+            ensure!(
+                self.zone_map(&job.zone)
+                    .and_then(|map| map.at(job.origin))
+                    .is_some()
+                    && recipe.batch_time(job.batch)? == job.total
+                    && hash.finish() == job.rules,
+                "invalid saved work site or recipe rules"
+            );
+            recipe.output(self.map.catalog(), job.batch)?;
+        }
+        Ok(())
+    }
+
+    /// Discard partial progress. No inputs were spent before the final step.
+    pub fn cancel_craft(&mut self) -> Option<CraftActivity> {
+        self.items.craft.take()
+    }
+
+    /// Work for at most budget moves. On a partial step, leave the original
+    /// materials in place and report only the time that actually passed.
+    pub fn craft_for(
+        &mut self,
+        recipes: &RecipeCatalog,
+        id: &str,
+        batch: u16,
+        budget: u32,
+    ) -> Result<CraftReport> {
+        ensure!(budget > 0, "empty crafting interval");
+        let mut next = self.clone();
+        let result = next.fabricate(recipes, id, batch, Some(budget))?;
+        *self = next;
+        Ok(result)
+    }
+
+    fn fabricate(
+        &mut self,
+        recipes: &RecipeCatalog,
+        id: &str,
+        batch: u16,
+        budget: Option<u32>,
+    ) -> Result<CraftReport> {
+        let recipe = recipes
+            .get(id)
+            .with_context(|| format!("unknown recipe {id}"))?;
+        let total = recipe.output(self.map.catalog(), batch)?;
+        let duration = recipe.batch_time(batch)?;
+        let mut hash = Fingerprint::new();
+        hash.record(recipe)?;
+        let rules = hash.finish();
+        let mut job = if let Some(job) = self.current_craft() {
+            ensure!(
+                job.recipe == id
+                    && job.batch == batch
+                    && job.total == duration
+                    && job.rules == rules,
+                "crafting job changed"
+            );
+            ensure!(
+                job.origin == self.player && job.zone == self.active_zone(),
+                "return to the crafting site"
+            );
+            job.clone()
+        } else {
+            CraftActivity {
+                recipe: id.to_owned(),
+                batch,
+                worked: 0,
+                total: duration,
+                origin: self.player,
+                zone: self.active_zone().to_owned(),
+                started: self.elapsed_moves,
+                rules,
+            }
+        };
+        let moves = job.remaining();
+        if let Some(step) = budget.filter(|&n| n < moves) {
+            self.craft_preview(recipes, id, batch)?;
+            let before = self.elapsed_moves;
+            self.advance_time(step)?;
+            let elapsed = (self.elapsed_moves - before) as u32;
+            job.worked += elapsed;
+            self.items.craft = (self.hp > 0).then_some(job);
+            return Ok(CraftReport {
+                recipe: id.to_owned(),
+                moves: elapsed,
+                produced: Vec::new(),
+                byproducts: Vec::new(),
+                consumption: Consumption::default(),
+                completed: false,
+            });
+        }
+        let destination = std::iter::once(self.player)
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| self.player.neighbor(d)),
+            )
+            .find(|&p| self.can_drop_at(p))
+            .context("no place for products")?;
+        let consumption = self.consume_requirements(recipes, &recipe.requirements, batch)?;
+        let mut report = CraftReport {
+            recipe: id.to_owned(),
+            moves,
+            produced: vec![],
+            byproducts: vec![],
+            consumption,
+            completed: false,
+        };
+        if budget.is_some() {
+            self.items.craft = None;
+            let start = self.elapsed_moves;
+            self.advance_time(moves)?;
+            report.moves = (self.elapsed_moves - start) as u32;
+            if self.hp == 0 || report.moves != moves {
+                return Ok(report);
+            }
+        }
+        let container = if recipe.contained {
+            Some(
+                recipe
+                    .container
+                    .as_deref()
+                    .or_else(|| {
+                        self.map
+                            .catalog()
+                            .item_definition(&recipe.result)?
+                            .default_container
+                            .as_deref()
+                    })
+                    .context("missing recipe packaging")?
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
+        // Each contained craft has its own package, even when several
+        // products could fit in the first container of the batch.
+        let packages = if container.is_some() {
+            u32::from(batch)
+        } else {
+            1
+        };
+        for _ in 0..packages {
+            self.make_product(
+                &recipe.result,
+                total / packages,
+                destination,
+                container.as_deref(),
+                &mut report.produced,
+            )?;
+        }
+        for (id, &n) in &recipe.byproducts {
+            let def = self
+                .map
+                .catalog()
+                .item_definition(id)
+                .with_context(|| format!("unknown byproduct {id}"))?;
+            let n = n
+                .checked_mul(u32::from(batch))
+                .and_then(|n| n.checked_mul(u32::from(def.default_charges.max(1))))
+                .context("byproduct overflow")?;
+            self.make_product(id, n, destination, None, &mut report.byproducts)?;
+        }
+        report.completed = true;
+        Ok(report)
+    }
+
+    fn make_product(
+        &mut self,
+        name: &str,
+        amount: u32,
+        pos: Point,
+        container: Option<&str>,
+        out: &mut Vec<u64>,
+    ) -> Result<()> {
+        let data = self.map.catalog();
+        let kind = data
+            .item_kind(name)
+            .with_context(|| format!("unknown item {name}"))?;
+        let def = data.definition_for_item(kind).context("missing product")?;
+        ensure!(
+            !self.needs_container(kind),
+            "product needs a supported container"
+        );
+        let mut left = u16::try_from(amount).context("product quantity overflow")?;
+        ensure!(left > 0, "empty product");
+        if def.liquid {
+            if let Some(name) = container {
+                let vessel = data.item_kind(name).context("unknown recipe container")?;
+                while left > 0 {
+                    let id = self.insert_items(vessel, 1, Some(pos))?;
+                    let n = left.min(self.remaining_charges(id, kind));
+                    ensure!(n > 0, "incompatible recipe container");
+                    out.push(self.place_liquid(id, kind, n)?);
+                    left -= n;
+                }
+                return Ok(());
+            }
+            return self.fill_product(kind, left, out);
+        }
+        if let Some(name) = container {
+            let vessel = data.item_kind(name).context("unknown recipe container")?;
+            self.insert_items(vessel, 1, Some(pos))?;
+        }
+        if kind == Item::Bandage || !def.count_by_charges {
+            let first = self.insert_items(kind, left, Some(pos))?;
+            out.extend(first..=self.items.last_id);
+        } else {
+            while left > 0 {
+                let id = self.insert_items(kind, 1, Some(pos))?;
+                let n = left.min(def.default_charges);
+                if n != def.default_charges {
+                    self.items.portions.insert(id, n);
+                }
+                out.push(id);
+                left -= n;
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_product(&mut self, kind: Item, mut left: u16, out: &mut Vec<u64>) -> Result<()> {
+        let before = self.load();
+        let mut candidates: Vec<_> = self
+            .instances()
+            .filter(|it| {
+                it.position.map_or(true, |p| self.can_access_items(p))
+                    && self.remaining_charges(it.id, kind) > 0
+            })
+            .collect();
+        candidates.sort_by_key(|it| (it.position.is_none(), self.contents(it.id).is_none(), it.id));
+        for vessel in candidates {
+            let id = vessel.id;
+            let n = left.min(self.remaining_charges(id, kind));
+            let old = self.contents(id);
+            let liquid = match old {
+                Some(mut existing) => {
+                    existing.charges += n;
+                    existing
+                }
+                None => {
+                    self.items.last_id = self
+                        .items
+                        .last_id
+                        .checked_add(1)
+                        .context("item ids exhausted")?;
+                    LiquidStack {
+                        id: self.items.last_id,
+                        kind,
+                        charges: n,
+                    }
+                }
+            };
+            let host = self.items.isolate(id);
+            if self.needs.is_some() {
+                host.born_at = if let Some(old) = old {
+                    ((u128::from(host.born_at) * u128::from(old.charges)
+                        + u128::from(self.elapsed_moves) * u128::from(n))
+                        / u128::from(liquid.charges)) as u64
+                } else {
+                    self.elapsed_moves
+                };
+            }
+            host.contents = Some(liquid);
+            out.push(liquid.id);
+            left -= n;
+            if left == 0 {
+                break;
+            }
+        }
+        ensure!(left == 0, "not enough liquid storage");
+        if self.limited_inventory() {
+            let after = self.load();
+            ensure!(
+                (after.weight_mg <= before.weight_mg
+                    || before.can_lift(after.weight_mg - before.weight_mg, self.dangerous_pickups))
+                    && after.volume_ml <= before.volume_ml.max(after.storage_ml),
+                "cannot carry liquid product"
+            );
+        }
+        ensure!(
+            !self.hands_restricted()
+                || !self
+                    .weapon_instance()
+                    .is_some_and(|id| self.is_two_handed(id)),
+            "liquid product requires two hands"
+        );
+        Ok(())
+    }
+}

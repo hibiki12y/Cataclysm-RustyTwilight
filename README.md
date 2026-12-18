@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.24.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.25.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -117,6 +117,26 @@ Resume from the skill sheet and shoot east. You have 29 rounds left and gain 10 
 Use `--female`, `--age N` and `--start-location ID` to set your background. Set attributes with
 `--strength`, `--dexterity`, `--intelligence` and `--perception`. Repeat `--trait ID` or `--skill ID:LEVEL` for distinct choices.
 Use `--freeform` to waive the point budget. A campaign without character options keeps the original valley equipment and starting position.
+
+## Craft and cook in the shelter
+
+Look up recipes with `--list-recipes` and check time, materials and tools with `--recipe-info ID`.
+In a campaign, press **+** to browse known recipes. Search with **/** and finish the query with **.**.
+Choose a recipe with **J** or **K** and inspect requirements with **A** or **D**.
+Press **\***, enter a quantity and confirm with **.**. Work for up to ten minutes at a time. Resume with **+>** at the same spot or cancel with **+X**.
+
+```sh
+cargo run --quiet --locked -- --recipe-info water_clean
+cargo run --quiet --locked -- --campaign --replay '+/pointy_stick.*13.' --save craft-v025.json
+cargo run --quiet --locked -- --load craft-v025.json --replay '+>'
+cargo run --quiet --locked -- --campaign --replay '+/water_clean.*2.+/meat_cooked..+>'
+cargo run --quiet --locked -- --campaign --replay ',56b,56z+/liver_onion.'
+```
+
+Save while sharpening 13 sticks. After resuming, work for 24 more seconds to finish the batch at your feet.
+The cooking example boils two servings of water and cooks one piece of meat with supplies just north of the shelter start.
+Select a nearby item with **,** or a carried one with **;**. Press **B** to read, **Z** to dismantle or **M** to repair.
+In the last example the new recipe is still available after you turn the cookbook into paper.
 
 ## Take a side trip
 
@@ -609,7 +629,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.24.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.25.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
@@ -758,8 +778,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **64,448 checks** include
-165 focus and skill checks, 992 food and drink definitions, 2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 38,082 checks of melee and armor rules, 1,186 ranged checks,
+run `just crt-compare` to compare Rust results with the C++ engine. The **116,958 checks** include
+42,055 recipe fields, 8,828 disassembly fields, 1,627 character checks, 165 focus and skill checks, 992 food and drink definitions, 2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 38,082 checks of melee and armor rules, 1,186 ranged checks,
 220 checks of body health, injured movement, bleeding and bandages,
 10,096 checks of monster stats, species, flags, factions and initial reactions across 631 types,
 seven checks of death drop groups and guaranteed prisoner clothing,

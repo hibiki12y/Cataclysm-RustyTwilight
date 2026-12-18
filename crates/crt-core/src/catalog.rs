@@ -25,6 +25,7 @@ use serde_json::value::RawValue;
 
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
+pub(crate) use food::duration;
 pub use food::{FoodStats, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
@@ -159,6 +160,7 @@ pub struct Definition {
 #[derive(Debug)]
 pub struct Catalog {
     source: Option<PathBuf>,
+    recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
     terrain: Definitions,
     furniture: Definitions,
     items: items::ItemCatalog,
@@ -260,6 +262,17 @@ impl Catalog {
     /// active mission, even when a save is loaded from another directory.
     pub fn source(&self) -> Option<&Path> {
         self.source.as_deref()
+    }
+
+    /// Share the resolved tool and recipe tables across campaigns using this
+    /// data root. A failed read can be retried and never poisons the cache.
+    pub fn recipe_catalog(&self) -> Result<&crate::crafting::RecipeCatalog> {
+        if let Some(recipes) = self.recipes.get() {
+            return Ok(recipes);
+        }
+        let root = self.source().context("recipe data directory is missing")?;
+        let recipes = crate::crafting::RecipeCatalog::load(root)?;
+        Ok(self.recipes.get_or_init(|| recipes))
     }
 
     pub fn terrain(&self, id: &str) -> Option<&Definition> {
@@ -614,6 +627,7 @@ impl Sources {
         );
         let mut catalog = Catalog {
             source: None,
+            recipes: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             groups: self.groups,

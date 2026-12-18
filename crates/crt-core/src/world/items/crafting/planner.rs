@@ -1,0 +1,287 @@
+//! Allocate complete groups before mutating the inventory. A failed branch
+//! releases every reservation, including batteries shared by several tools.
+use super::World;
+use crate::{
+    crafting::{Component, Consumption, RecipeCatalog, Requirements, Usage},
+    Freshness, Item,
+};
+use anyhow::{ensure, Context, Result};
+use std::collections::BTreeMap;
+
+struct Source<'a> {
+    id: u64,
+    name: &'a str,
+    vessel: Option<u64>,
+    available: u32,
+    fuel: u32,
+    component: bool,
+    tool: bool,
+}
+
+impl Source<'_> {
+    fn usage(&self, count: u32, recoverable: bool) -> Usage {
+        Usage {
+            id: self.id,
+            kind: self.name.to_owned(),
+            count,
+            holder: self.vessel,
+            recoverable,
+        }
+    }
+}
+
+struct Planner<'a> {
+    recipes: &'a RecipeCatalog,
+    stock: Vec<Source<'a>>,
+    requirements: &'a Requirements,
+    batch: u16,
+    budget: u32,
+}
+
+#[derive(Default, Clone)]
+struct Plan {
+    spent: BTreeMap<u64, u32>,
+    drained: BTreeMap<u64, u32>,
+    report: Consumption,
+}
+
+impl Plan {
+    fn left(&self, s: &Source<'_>) -> u32 {
+        s.available - self.spent.get(&s.id).copied().unwrap_or_default()
+    }
+
+    fn supplied(&self, s: &Source<'_>) -> bool {
+        s.tool && self.left(s) > 0
+    }
+
+    fn consume(&mut self, stock: &[Source<'_>], input: &Component, mut remaining: u32) -> bool {
+        for s in stock.iter().filter(|s| s.component && s.name == input.id) {
+            let used = self.left(s).min(remaining);
+            if used == 0 {
+                continue;
+            }
+            *self.spent.entry(s.id).or_default() += used;
+            self.report
+                .components
+                .push(s.usage(used, input.recoverable));
+            remaining -= used;
+            if remaining == 0 {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn reusable(
+        &mut self,
+        stock: &[Source<'_>],
+        count: u32,
+        matches: impl Fn(&str) -> bool,
+    ) -> bool {
+        let found: Vec<_> = stock
+            .iter()
+            .filter(|s| self.supplied(s) && matches(s.name))
+            .take(count as usize)
+            .map(|s| s.id)
+            .collect();
+        if found.len() != count as usize {
+            return false;
+        }
+        self.report.reusable.extend(found);
+        true
+    }
+
+    fn tool(&mut self, planner: &Planner<'_>, input: &Component, mut remaining: u32) -> bool {
+        let stock = &planner.stock;
+        let id = input.id.as_str();
+        if input.count < 0 {
+            return self.reusable(stock, remaining, |name| name == id);
+        }
+        let powered = planner.recipes.batteries(id);
+        let mut found_tool = None;
+        for s in stock {
+            if s.name == id && self.supplied(s) {
+                found_tool = Some(s.id);
+                if s.fuel > 0 && self.drain(s, &mut remaining) {
+                    return true;
+                }
+            }
+        }
+        if let (Some(tool), Some(cells)) = (found_tool, powered) {
+            self.report.reusable.insert(tool);
+            for cell in stock {
+                if cells.contains(cell.name)
+                    && self.supplied(cell)
+                    && self.drain(cell, &mut remaining)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn drain(&mut self, s: &Source<'_>, remaining: &mut u32) -> bool {
+        let spent = self.drained.entry(s.id).or_default();
+        let n = (*remaining).min(s.fuel - *spent);
+        if n > 0 {
+            self.report.reusable.insert(s.id);
+            self.report.tools.push(s.usage(n, false));
+            *spent += n;
+            *remaining -= n;
+        }
+        *remaining == 0
+    }
+}
+
+impl Planner<'_> {
+    fn search(&mut self, index: usize, mut plan: Plan) -> Result<Option<Consumption>> {
+        let req = self.requirements;
+        let materials = req.components.len();
+        if index == materials {
+            for group in &req.qualities {
+                if !group.iter().any(|q| {
+                    plan.reusable(&self.stock, u32::from(q.amount), |name| {
+                        self.recipes
+                            .quality(name, &q.id)
+                            .is_some_and(|v| v >= q.level)
+                    })
+                }) {
+                    return Ok(None);
+                }
+            }
+        }
+        let choices = if index < materials {
+            &req.components[index]
+        } else if let Some(group) = req.tools.get(index - materials) {
+            group
+        } else {
+            return Ok(Some(plan.report));
+        };
+        for input in choices {
+            self.budget = self
+                .budget
+                .checked_sub(1)
+                .context("too many crafting alternatives")?;
+            ensure!(
+                input.count != 0 && (index >= materials || input.count > 0),
+                "invalid crafting count"
+            );
+            let amount = if input.count < 0 {
+                input.count.unsigned_abs()
+            } else {
+                (input.count as u32)
+                    .checked_mul(u32::from(self.batch))
+                    .context("crafting count overflow")?
+            };
+            let mut next = plan.clone();
+            let success = if index < materials {
+                next.consume(&self.stock, input, amount)
+            } else {
+                next.tool(self, input, amount)
+            };
+            if success {
+                if let Some(plan) = self.search(index + 1, next)? {
+                    return Ok(Some(plan));
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl World<'_> {
+    /// Remaining charges of a material, medicine, food pack or loose ammo.
+    pub fn pack_charges(&self, id: u64) -> Option<u16> {
+        let item = self.instance(id)?;
+        let def = self
+            .item_definition(item.kind)
+            .filter(|d| d.count_by_charges)?;
+        if item.kind == Item::Bandage {
+            return Some(item.count);
+        }
+        Some(
+            self.items
+                .portions
+                .get(&id)
+                .copied()
+                .unwrap_or(def.default_charges),
+        )
+    }
+
+    /// Use the same reach and sealed-storage checks as manual pickup.
+    pub fn check_requirements(
+        &self,
+        recipes: &RecipeCatalog,
+        requirements: &Requirements,
+        batch: u16,
+    ) -> Result<Consumption> {
+        ensure!(
+            self.hp > 0 && batch > 0,
+            "crafting requires a living survivor and a positive batch"
+        );
+        ensure!(
+            requirements
+                .components
+                .len()
+                .saturating_add(requirements.tools.len())
+                <= 128,
+            "too many crafting groups"
+        );
+        let mut stock = Vec::new();
+        for (first, placed) in self.items.batches() {
+            if placed.position.is_some_and(|p| !self.can_access_items(p)) {
+                continue;
+            }
+            let name = self.item_id(placed.kind);
+            for id in first..=first + u64::from(placed.units() - 1) {
+                let spoiled = self
+                    .food(id)
+                    .is_some_and(|f| f.freshness == Freshness::Rotten);
+                let loaded = self.items.ammo.loads.contains_key(&id)
+                    || self.items.ammo.installed.contains_key(&id);
+                let component = !self.items.equipped(id)
+                    && !loaded
+                    && placed.contents.is_none()
+                    && !spoiled
+                    && !self.needs_container(placed.kind);
+                let fuel = self
+                    .tool_charges(id)
+                    .or_else(|| self.battery(id).map(|b| b.charges))
+                    .unwrap_or(0);
+                stock.push(Source {
+                    id,
+                    name,
+                    vessel: None,
+                    available: self.pack_charges(id).map_or(1, u32::from),
+                    fuel,
+                    component,
+                    tool: true,
+                });
+                if let Some(liquid) = placed.contents {
+                    stock.push(Source {
+                        id: liquid.id,
+                        name: self.item_id(liquid.kind),
+                        vessel: Some(id),
+                        available: u32::from(liquid.charges),
+                        fuel: 0,
+                        component: !spoiled,
+                        tool: false,
+                    });
+                }
+            }
+        }
+        // Keep charged copies available to power a later tool requirement.
+        stock.sort_by_key(|s| (s.fuel, s.id));
+        let mut planner = Planner {
+            recipes,
+            stock,
+            requirements,
+            batch,
+            budget: 65_536,
+        };
+        planner
+            .search(0, Plan::default())?
+            .context("missing accessible materials, charged tools or required qualities")
+    }
+}

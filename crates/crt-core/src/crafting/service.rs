@@ -1,0 +1,237 @@
+//! Book lessons, repair actors and the reverse requirements of an item.
+use super::{Component, Consumption, Quality, Recipe, RecipeCatalog, Requirements};
+use crate::{catalog::duration, ItemDefinition, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemWork {
+    Dismantle,
+    Repair,
+    Study,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkReport {
+    pub action: ItemWork,
+    pub item: u64,
+    pub kind: String,
+    pub moves: u32,
+    pub produced: Vec<u64>,
+    pub consumption: Consumption,
+    pub completed: bool,
+    pub skill: Option<String>,
+    pub practice: u32,
+    pub learned: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+pub struct Chapter {
+    pub skill: Option<String>,
+    pub martial_art: Option<String>,
+    pub required: u8,
+    pub max_level: u8,
+    pub intelligence: u8,
+    pub moves: u32,
+}
+
+impl Chapter {
+    pub(super) fn read(row: &Value) -> Result<Option<Self>> {
+        let Some(time) = row.get("time") else {
+            return Ok(None);
+        };
+        let seconds = time
+            .as_u64()
+            .and_then(|n| n.checked_mul(60))
+            .or_else(|| duration(time).and_then(|s| u64::try_from(s).ok()))
+            .context("invalid book chapter duration")?;
+        let moves = u32::try_from(seconds)?
+            .checked_mul(MOVES_PER_TURN)
+            .context("chapter duration overflow")?;
+        if moves == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            skill: row["skill"]
+                .as_str()
+                .filter(|s| *s != "none")
+                .map(str::to_owned),
+            martial_art: row["martial_art"].as_str().map(str::to_owned),
+            required: u8::try_from(row["required_level"].as_u64().unwrap_or(0))?,
+            max_level: u8::try_from(row["max_level"].as_u64().unwrap_or(0))?,
+            intelligence: u8::try_from(row["intelligence"].as_u64().unwrap_or(0))?,
+            moves,
+        }))
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Repair {
+    materials: BTreeSet<String>,
+    pub skill: String,
+    pub moves: u32,
+    charges: i32,
+    scaling: f64,
+}
+
+impl Repair {
+    pub(super) fn read(actor: &Value, tool: &Value) -> Result<Self> {
+        let result = Self {
+            materials: serde_json::from_value(actor["materials"].clone())?,
+            skill: actor["skill"]
+                .as_str()
+                .context("missing repair skill")?
+                .to_owned(),
+            moves: serde_json::from_value(actor["move_cost"].clone())?,
+            charges: i32::try_from(tool["charges_per_use"].as_i64().unwrap_or(0))?,
+            scaling: actor["cost_scaling"].as_f64().unwrap_or(1.0),
+        };
+        ensure!(
+            result.moves > 0 && result.charges >= 0 && result.scaling >= 0.0,
+            "invalid repair actor"
+        );
+        Ok(result)
+    }
+}
+
+impl RecipeCatalog {
+    pub fn chapter(&self, id: &str) -> Option<&Chapter> {
+        self.tools.books.get(id)
+    }
+    pub fn disassembly(&self, id: &str) -> Option<&Recipe> {
+        self.dismantle.get(id)
+    }
+    /// BN creates a paper recipe for each otherwise unhandled book,
+    /// including books without a training chapter.
+    pub fn paper_pages(&self, def: &ItemDefinition) -> Option<u32> {
+        if !self.tools.book_ids.contains(&def.id)
+            || self.disassembly(&def.id).is_some()
+            || self.requirements("uncraft_book").is_none()
+        {
+            return None;
+        }
+        u32::try_from(def.volume_ml.saturating_mul(2) / 25)
+            .ok()
+            .map(|n| n.max(1))
+    }
+
+    pub fn disassembly_count(&self) -> usize {
+        self.dismantle.len()
+    }
+    pub fn repair_tool_count(&self) -> usize {
+        self.tools.repairs.len()
+    }
+    pub fn book_count(&self) -> usize {
+        self.tools.books.len()
+    }
+
+    pub(crate) fn repairs(&self, def: &ItemDefinition) -> Vec<(&str, u32, Requirements)> {
+        let mut choices = Vec::new();
+        for (tool, actors) in &self.tools.repairs {
+            if def.id == *tool {
+                continue;
+            }
+            for actor in actors {
+                let cost = ((def.volume_ml as f64 / 250.0) * actor.scaling)
+                    .ceil()
+                    .max(1.0) as i32;
+                let parts: Vec<_> = def
+                    .materials
+                    .intersection(&actor.materials)
+                    .filter_map(|material| self.repair_parts.get(material))
+                    .filter(|id| **id != def.id)
+                    .map(|id| Component {
+                        id: id.clone(),
+                        count: cost,
+                        recoverable: false,
+                    })
+                    .collect();
+                if parts.is_empty() {
+                    continue;
+                }
+                let count = if actor.charges == 0 {
+                    -1
+                } else {
+                    actor.charges
+                };
+                let requirements = Requirements {
+                    components: vec![parts],
+                    tools: vec![vec![Component {
+                        id: tool.clone(),
+                        count,
+                        recoverable: true,
+                    }]],
+                    qualities: vec![],
+                };
+                choices.push((actor.skill.as_str(), actor.moves, requirements));
+            }
+        }
+        choices.sort_by_key(|(_, moves, _)| *moves);
+        choices
+    }
+}
+
+impl Requirements {
+    /// BN replaces entire tool groups on disassembly. Inputs are now
+    /// products, so only the revised tools and qualities are checked.
+    pub(crate) fn reverse_tools(&self) -> Self {
+        let mut tools = Vec::new();
+        let mut qualities = Vec::new();
+        let mut replacements = std::collections::BTreeMap::new();
+        let mut press = None;
+        for group in &self.tools {
+            let mut replaced = false;
+            for part in group {
+                match part.id.as_str() {
+                    "welder" | "welder_crude" | "oxy_torch" | "forge" | "char_forge" => {
+                        replacements.insert("SAW_M_FINE", 1);
+                    }
+                    "sewing_kit" | "mold_plastic" => {
+                        replacements.insert("CUT", 1);
+                    }
+                    "crucible" => {}
+                    "press_workbench" => press = Some(("PULL", 2)),
+                    "press_dowel" => press = Some(("CUT", 1)),
+                    "press" => press = Some(("PULL", 1)),
+                    "fire" if press.is_some() => {}
+                    _ => continue,
+                };
+                replaced = true;
+                break;
+            }
+            if !replaced {
+                tools.push(group.clone());
+            }
+        }
+        if let Some((id, level)) = press {
+            replacements.insert(id, level);
+        }
+        for group in &self.qualities {
+            if let Some(q) = group.iter().find(|q| q.id == "SEW") {
+                let level = replacements.entry("CUT").or_insert(1);
+                *level = (*level).max(q.level);
+            } else if !group
+                .iter()
+                .any(|q| matches!(q.id.as_str(), "GLARE" | "KNIT"))
+            {
+                qualities.push(group.clone());
+            }
+        }
+        for (id, level) in replacements {
+            qualities.push(vec![Quality {
+                id: id.to_owned(),
+                level,
+                amount: 1,
+            }]);
+        }
+        Self {
+            tools,
+            qualities,
+            components: vec![],
+        }
+    }
+}

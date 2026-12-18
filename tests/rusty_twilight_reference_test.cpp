@@ -7,6 +7,7 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "character_effects.h"
+#include "craft/recipe_dictionary.h"
 #include "effect.h"
 #include "flag.h"
 #include "game.h"
@@ -37,6 +38,7 @@
 #include "monstergenerator.h"
 #include "morale_types.h"
 #include "mtype.h"
+#include "mutation.h"
 #include "options.h"
 #include "options_helpers.h"
 #include "output.h"
@@ -44,9 +46,13 @@
 #include "pickup_token.h"
 #include "player_activity.h"
 #include "player_helpers.h"
+#include "profession.h"
 #include "projectile.h"
 #include "ranged.h"
+#include "recipe.h"
 #include "reload/reload.h"
+#include "requirements.h"
+#include "scenario.h"
 #include "skill.h"
 #include "sounds.h"
 #include "state_helpers.h"
@@ -1599,6 +1605,103 @@ auto write_placements(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Export finalized creation choices and requirements, including the
+/// alternative groups and charges BN resolves after applying migrations.
+auto write_creation_and_recipes(JsonOut& json) -> void {
+    json.member("professions");
+    json.start_object();
+    for (const auto& p : profession::get_all()) {
+        json.member(p.ident().str());
+        json.start_object();
+        json.member("points", p.point_cost());
+        json.member("traits", p.get_locked_traits());
+        json.member("skills");
+        json.start_object();
+        for (const auto& [id, level] : p.skills()) { json.member(id.str(), level); }
+        json.end_object();
+        json.end_object();
+    }
+    json.end_object();
+    json.member("scenarios");
+    json.start_object();
+    for (const auto& scene : scenario::get_all()) {
+        json.member(scene.ident().str(), scene.permitted_professions());
+    }
+    json.end_object();
+    json.member("traits");
+    json.start_object();
+    for (const auto& t : mutation_branch::get_all()) { json.member(t.id.str(), t.startingtrait); }
+    json.end_object();
+    json.member("recipes");
+    json.start_object();
+    const auto write_parts = [&](const auto& parts) -> void {
+        json.start_array();
+        for (const auto& group : parts) {
+            json.start_array();
+            for (const auto& entry : group) {
+                json.start_array();
+                json.write(entry.type.str());
+                json.write(entry.count);
+                if constexpr (requires { entry.recoverable; }) {
+                    json.write(entry.recoverable);
+                } else {
+                    json.write(entry.level);
+                }
+                json.end_array();
+            }
+            json.end_array();
+        }
+        json.end_array();
+    };
+    const auto write_skills = [&](const auto& levels) -> void {
+        json.start_object();
+        for (const auto& [id, level] : levels) { json.member(id.str(), level); }
+        json.end_object();
+    };
+    for (const auto& [id, r] : recipe_dict) {
+        if (r.obsolete || r.is_nested()) { continue; }
+        json.member(id.str());
+        json.start_object();
+        json.member("result", r.result().str());
+        json.member("skill", r.skill_used.str());
+        json.member("difficulty", r.difficulty);
+        json.member("time", r.time);
+        json.member("batch", r.batch_time(6, 1.0f, 0));
+        json.member("makes", r.makes_amount());
+        json.member("required");
+        write_skills(r.required_skills);
+        json.member("auto");
+        write_skills(r.autolearn_requirements);
+        json.member("books");
+        write_skills(r.booksets);
+        json.member("byproducts");
+        write_skills(r.byproducts);
+        const auto& parts = r.simple_requirements();
+        json.member("tools");
+        write_parts(parts.get_tools());
+        json.member("components");
+        write_parts(parts.get_components());
+        json.member("qualities");
+        write_parts(parts.get_qualities());
+        json.end_object();
+    }
+    json.end_object();
+    json.member("disassembly");
+    json.start_object();
+    for (const auto* type : item_controller->all()) {
+        const auto& r = recipe_dictionary::get_uncraft(type->get_id());
+        if (!r || r.obsolete) { continue; }
+        json.member(type->get_id().str());
+        json.start_array();
+        json.write(r.time);
+        json.write(r.disassembly_batch_size());
+        json.write(r.skill_used.str());
+        json.write(r.difficulty);
+        json.end_array();
+    }
+    json.end_object();
+}
+
 /// Measure morale and fatigue through the same character used by BN's UI.
 /// Also sample both sides of each skill threshold, including overflow.
 auto write_training(JsonOut& json) -> void {
@@ -1810,6 +1913,7 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_food(json);
     json.member("training");
     write_training(json);
+    write_creation_and_recipes(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

@@ -43,6 +43,7 @@ enum Revision {
     Provisions,
     Senses,
     Character,
+    Crafting,
 }
 
 impl Revision {
@@ -64,6 +65,7 @@ impl Revision {
             "0.22.0" => Self::Provisions,
             "0.23.0" => Self::Senses,
             "0.24.0" => Self::Character,
+            "0.25.0" => Self::Crafting,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -92,6 +94,8 @@ pub(crate) struct Checkpoint {
     character_page: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
     character_offset: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    crafting: Option<crate::controls::CraftMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     clock: Option<crate::mission::ClockStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -379,6 +383,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Provisions => Revision::Provisions,
             CampaignRules::Senses => Revision::Senses,
             CampaignRules::Character => Revision::Character,
+            CampaignRules::Crafting => Revision::Crafting,
         };
         ensure!(
             introduced <= revision,
@@ -537,12 +542,24 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         game.survival || game.pickup != PickupMode::Dangerous,
         "invalid pickup mode"
     );
+    ensure!(
+        game.crafting.is_some() == (game.mode == Mode::Crafting)
+            && (game.crafting.is_none()
+                || game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Crafting)),
+        "invalid crafting menu"
+    );
     ensure!(game.menu.valid(game.mode), "invalid saved item menu");
     // In particular, reject restart commands before replaying any untrusted input.
     ensure!(
         game.actions
             .chars()
             .all(|key| "0123456789wasdhjklyubnoc.,;*".contains(key)
+                || (game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Crafting)
+                    && matches!(key, '>' | 'x' | 'b' | 'm' | 'z'))
                 || (game.clock.is_some() && key == '~')
                 || (game
                     .campaign_rules
@@ -710,6 +727,13 @@ pub fn restore<'a>(
     );
     session.character_page = saved.character_page;
     session.character_offset = saved.character_offset;
+    if let Some(menu) = saved.crafting {
+        ensure!(
+            menu.valid(&session.mission, saved.mode),
+            "invalid recipe selection"
+        );
+        session.crafting = menu;
+    }
     session.mode = saved.mode;
     session.menu = saved.menu;
     session.guide = saved.guide;
@@ -734,6 +758,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .and_then(|c| c.options.clone()),
         character_page: session.character_page,
         character_offset: session.character_offset,
+        crafting: (session.mode == Mode::Crafting).then(|| session.crafting.clone()),
         clock: session.initial.campaign.as_ref().map(|c| c.clock_start),
         guide_exit: session.guide_exit,
         encounter: session.initial.encounter.as_ref().map(|e| e.id.clone()),

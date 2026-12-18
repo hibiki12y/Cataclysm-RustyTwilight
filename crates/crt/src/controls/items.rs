@@ -195,6 +195,7 @@ impl Session<'_> {
         self.mode = Mode::Move;
         self.sleeping = false;
         self.combat_page = 0;
+        self.crafting = Default::default();
         self.character_page = 0;
         self.character_offset = 0;
         self.aim = None;
@@ -311,6 +312,25 @@ impl Session<'_> {
                 );
             }
             (_, Some(_)) => bail!("select a destination container"),
+            ('b' | 'm' | 'z', None)
+                if self.mission.recipes().is_some() && !self.mission.phase.finished() =>
+            {
+                use crt_core::crafting::ItemWork;
+                let task = match key {
+                    'b' => ItemWork::Study,
+                    'm' => ItemWork::Repair,
+                    _ => ItemWork::Dismantle,
+                };
+                let id = selected()?.id;
+                self.mission.item_work(id, task)?;
+                self.cancel();
+                self.legacy_pickup = None;
+                self.commands.truncate(self.committed);
+                self.commands.push(if carried { ';' } else { ',' });
+                self.commands.push_str(&id.to_string());
+                self.commands.push(key);
+                self.commit_commands();
+            }
             ('!', None) if world.needs().is_some() && !self.mission.phase.finished() => {
                 self.act(key, Action::Consume(selected()?.id));
             }

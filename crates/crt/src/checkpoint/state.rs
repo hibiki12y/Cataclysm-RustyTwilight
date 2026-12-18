@@ -12,6 +12,12 @@ use crate::mission::Phase;
 pub(super) struct MissionState {
     world: WorldSnapshot,
     phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    craft_report: Option<crt_core::crafting::CraftReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    work_report: Option<crt_core::crafting::WorkReport>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    learned: std::collections::BTreeSet<String>,
     battery: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sector_battery: Option<Point>,
@@ -34,6 +40,9 @@ impl MissionState {
         Ok(Self {
             world: game.world.snapshot()?,
             phase: game.phase,
+            craft_report: game.craft_report().cloned(),
+            work_report: game.work_report().cloned(),
+            learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
             last,
@@ -74,6 +83,12 @@ impl MissionState {
         if let Some(campaign) = &game.campaign {
             campaign.validate()?;
         }
+        ensure!(
+            self.work_report.is_none() || self.craft_report.is_none(),
+            "conflicting workshop reports"
+        );
+        game.restore_work(self.work_report.clone(), &self.learned)?;
+        game.restore_craft(self.craft_report.clone())?;
         let now = game.world.elapsed_moves();
         let valid = if game.world.hp() == 0 {
             self.phase == Phase::Dead

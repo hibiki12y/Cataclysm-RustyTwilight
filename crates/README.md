@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.24.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.25.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -128,6 +128,30 @@ cargo run --quiet --locked -- --load skills-v024.json --replay '%*d+.'
 [성장 규칙](crt-core/src/character/training.rs)은 기술별로 `100 × (현재 레벨 + 1)²`만큼 연습하면 레벨을 올리고 초과분을 버립니다.
 지능·특성·사기·통증·피로가 학습에 영향을 줍니다. 행동별 숙련도와 사기 변화량은 CRT 규칙입니다. 모든 특성의 개별 효과를 구현한 단계는 아닙니다.
 이전 캠페인은 원래 규칙으로 이어갑니다.
+
+## 대피소에서 제작과 요리하기
+
+`--list-recipes`로 제작법을 찾고 `--recipe-info ID`로 소요 시간과 재료를 확인합니다. 캠페인에서 **+**를 누르면 알고 있는 제작법이 나옵니다.
+**/**로 검색하고 **.**으로 검색을 끝냅니다. **J**와 **K**로 제작법을, **A**와 **D**로 필요 조건을 살펴봅니다.
+**\*** 다음에 수량을 입력하고 **.**으로 작업을 시작합니다. 한 번에 10분까지 작업합니다. 같은 자리에서 **+>**로 이어가거나 **+X**로 취소할 수 있습니다.
+
+```sh
+cargo run --quiet --locked -- --recipe-info water_clean
+cargo run --quiet --locked -- --campaign --replay '+/pointy_stick.*13.' --save craft-v025.json
+cargo run --quiet --locked -- --load craft-v025.json --replay '+>'
+cargo run --quiet --locked -- --campaign --replay '+/water_clean.*2.+/meat_cooked..+>'
+cargo run --quiet --locked -- --campaign --replay ',56b,56z+/liver_onion.'
+```
+
+첫 제작은 막대 13개를 깎는 도중에 저장합니다. 재개한 뒤 24초가 지나면 뾰족한 막대 13개가 발밑에 놓입니다.
+요리 예제는 대피소 북쪽의 도구로 물 두 잔을 끓이고 고기 한 끼를 익힙니다.
+바닥의 물건(**,**)이나 소지품(**;**)을 선택한 뒤 **B**로 책을 읽고 **Z**로 분해하거나 **M**으로 수리합니다.
+마지막 예제에서는 요리책을 종이로 분해한 뒤에도 배운 요리법을 찾을 수 있습니다.
+
+[제작 데이터](crt-core/src/crafting/mod.rs)는 제작법 3,235개, 분해법 1,875개와 책 332종, 수리 도구 22종을 읽습니다.
+[작업](crt-core/src/world/items/crafting.rs)은 재료마다 실제 물건 번호를 지정합니다. 도구의 충전량, 전지 호환성, 같은 물건의 중복 사용과 액체 용량을 확인합니다.
+선택한 재료는 완료할 때 소모하며 장소를 떠나면 원래 위치로 돌아가야 합니다. 분해는 회수할 수 있는 첫 번째 재료 조합을 사용합니다.
+수리는 필요한 기술과 도구, 재료가 있으면 손상을 한 단계 낮춥니다. BN의 제작 이력에 따른 분해와 수리 성공 확률은 아직 반영하지 않습니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -707,7 +731,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.24.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.23.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.25.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.24.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.
@@ -1070,7 +1094,7 @@ cargo run --quiet --locked -- --replay "dd wwwww wwwww dddddd dddddd dddddd"
 just crt-compare
 ```
 
-[Rust 비교 프로그램](crt-core/examples/compare_bn.rs)은 기준 커밋에서 총 64,448건을 대조합니다. 그중 165건은 사기·피로에 따른 집중력과 기술 성장 경계값입니다.
+[Rust 비교 프로그램](crt-core/examples/compare_bn.rs)은 기준 커밋에서 총 116,958건을 대조합니다. 제작법 42,055건과 분해법 8,828건, 캐릭터 생성 1,627건을 포함합니다. 그중 165건은 사기·피로에 따른 집중력과 기술 성장 경계값입니다.
 음식과 음료 992종 각각의 열량, 갈증 변화, 분량, 보존 시간 등 12개 값을 비교합니다.
 기본 1년 동안 자정, 일출, 정오와 일몰 부근의 시각 2,285개를 골라 날짜와 낮·밤 전환, 달의 위상과 두 종류의 광량, 1분·7분·1시간·하루 주기 경계를 확인합니다.
 지형 815종과 가구 495종의 비용·기호·문 전환·플래그, 49×49 영역의 선분 2,401개, 이동 196가지,

@@ -8,6 +8,8 @@ mod campaign;
 mod character;
 #[path = "checkpoint/clock.rs"]
 mod clock;
+#[path = "checkpoint/crafting.rs"]
+mod crafting;
 #[path = "checkpoint/direct.rs"]
 mod direct;
 #[path = "checkpoint/needs.rs"]

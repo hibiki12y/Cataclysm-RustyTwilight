@@ -481,6 +481,43 @@ impl View {
                 .unwrap_or_default();
             source = format!("{} #{from}   {contents}", tr("출발 용기", "From"));
             &source
+        } else if !menu.editing
+            && !menu.aiming
+            && !session.mission.phase.finished()
+            && session.mission.recipes().is_some_and(|r| {
+                selected.is_some_and(|it| r.chapter(world.item_id(it.kind)).is_some())
+            })
+        {
+            tr(
+                "B 한 장 읽기   Z 종이로 분해",
+                "B read a chapter   Z dismantle into paper",
+            )
+        } else if !menu.editing
+            && !menu.aiming
+            && !session.mission.phase.finished()
+            && session.mission.recipes().is_some()
+            && selected.is_some_and(|it| {
+                world.weapon_condition(it.id).is_some_and(|c| c.damage > 0)
+                    || world.armor_damage(it.id).is_some_and(|n| n > 0)
+            })
+        {
+            tr(
+                "M 수리   맞는 도구와 재료 필요",
+                "M mend with matching tools and materials",
+            )
+        } else if !menu.editing
+            && !menu.aiming
+            && !session.mission.phase.finished()
+            && session.mission.recipes().is_some_and(|r| {
+                selected.is_some_and(|it| {
+                    !it.equipped && r.disassembly(world.item_id(it.kind)).is_some()
+                })
+            })
+        {
+            tr(
+                "Z 분해   회수한 재료는 발밑에 둡니다.",
+                "Z dismantle   Recovered parts land here.",
+            )
         } else if show_gear_hint && gear == Some(Outcome::HandsBusy) {
             if selected.is_some_and(|it| world.weapon_stats(it.kind).is_some()) {
                 tr(

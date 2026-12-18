@@ -3,6 +3,7 @@
 mod ammunition;
 mod armor;
 mod batteries;
+mod crafting;
 mod durability;
 mod food;
 mod liquids;
@@ -144,6 +145,7 @@ pub(super) struct Items {
     quantities: BTreeMap<Item, Quantities>,
     weapon: Option<u64>,
     ammo: ammunition::Ammunition,
+    craft: Option<crate::crafting::CraftActivity>,
     /// Remaining servings or loose rounds in an opened pack.
     portions: BTreeMap<u64, u16>,
     pub(super) worn: Worn,

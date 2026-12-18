@@ -1,6 +1,7 @@
 //! Exercise the campaign through ordinary keys and rendered terminal frames.
 
 mod character;
+mod crafting;
 mod needs;
 mod senses;
 

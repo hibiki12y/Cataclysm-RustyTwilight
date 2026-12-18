@@ -1,0 +1,193 @@
+//! Use real BN recipes and supplies in reach of the survivor. The menu,
+//! controller and canonical action history must select the same physical work.
+
+use super::*;
+
+fn shelter() -> Session<'static> {
+    campaign(None)
+}
+
+/// Filter to a basic carving recipe. The quantities, duration and product
+/// ids from a two-stick batch must agree before, after and on replay.
+#[test]
+fn batch_selection_and_canonical_replay_use_the_same_recipe() {
+    let mut game = shelter();
+    let initial = game.mission.clone();
+    game.replay("+/pointy_stick.]").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            "pointy_stick",
+            "×2   96.00s",
+            "×2   stick",
+            lang.text("제작 가능", "Ready to craft"),
+            lang.text("일시 정지", "PAUSED"),
+        ] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    });
+    game.key('a').unwrap();
+    screens(&game, |_, screen| {
+        assert!(screen.contains("CUT 1"), "{screen}")
+    });
+    assert!(game.commands().is_empty());
+    game.key('.').unwrap();
+    let report = game.mission.craft_report().unwrap();
+    assert_eq!(report.recipe, "pointy_stick");
+    assert_eq!(report.produced.len(), 2);
+    assert_eq!(game.mission.world.elapsed_moves(), 9_600);
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("제작 완료", "Crafted")),
+            "{screen}"
+        );
+    });
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(replay.mission.craft_report(), Some(report));
+    assert_eq!(replay.commands(), game.commands());
+}
+
+/// Thirteen sticks take longer than one work interval. Verify that the
+/// progress stays at the original site, then finish only the remaining time.
+#[test]
+fn pending_craft_can_only_finish_at_the_original_site() {
+    let mut game = shelter();
+    let initial = game.mission.clone();
+    game.replay("+/pointy_stick.*13.").unwrap();
+    let current = game.mission.world.current_craft().unwrap();
+    assert_eq!((current.worked, current.remaining()), (60_000, 2_400));
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("+> 계속", "+> resume")),
+            "{screen}"
+        );
+    });
+    game.replay("d+").unwrap();
+    assert!(game.key('>').is_err());
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("시작한 칸", "Return to the crafting site")),
+            "{screen}"
+        );
+    });
+    game.replay("+a+").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("남은 작업 24.00s", "Remaining 24.00s")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text("X 작업 포기", "X abandon")),
+            "{screen}"
+        );
+    });
+    let before = game.mission.world.elapsed_moves();
+    game.key('>').unwrap();
+    assert_eq!(game.mission.world.elapsed_moves() - before, 2_400);
+    assert!(game.mission.world.current_craft().is_none());
+    let report = game.mission.craft_report().unwrap();
+    assert_eq!(report.produced.len(), 13);
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(replay.mission.craft_report(), Some(report));
+}
+
+/// Abandon a partly completed batch and select the same quantity again.
+/// Full original time and available inputs distinguish cancellation from pause.
+#[test]
+fn abandoning_work_releases_the_ingredients_and_is_replayable() {
+    let mut game = shelter();
+    let initial = game.mission.clone();
+    game.replay("+/pointy_stick.*13.+x").unwrap();
+    assert!(game.mission.world.current_craft().is_none());
+    assert_eq!(game.mission.world.elapsed_moves(), 60_000);
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert!(replay.mission.world.current_craft().is_none());
+    game.replay("+/pointy_stick.*13").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(screen.contains("624.00s"), "{screen}");
+        assert!(
+            screen.contains(lang.text("제작 가능", "Ready to craft")),
+            "{screen}"
+        );
+    });
+}
+
+/// A blocked request spends no time. Long lists of alternative heat
+/// sources must also leave the final boiling requirement accessible.
+#[test]
+fn missing_supplies_and_search_navigation_are_free() {
+    let mut game = campaign(None);
+    game.replay("+/water_clean.*100").unwrap();
+    let before = frame(&game, Language::En);
+    assert!(game.key('.').is_err());
+    assert_eq!(frame(&game, Language::En), before);
+    game.key('a').unwrap();
+    screens(&game, |_, screen| {
+        assert!(screen.contains("BOIL 1"), "{screen}");
+    });
+    game.replay("d/no_such_recipe.").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("일치하는 제작법이 없습니다.", "No matching recipes.")),
+            "{screen}"
+        );
+    });
+    game.replay("/pointy_stick.jk+").unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
+    assert!(game.crafting.valid(&game.mission, game.mode));
+}
+
+/// An unfinished quantity must never silently start a one-item batch.
+/// Correct a mistyped amount and confirm that only the corrected work runs.
+#[test]
+fn direct_batch_input_waits_for_a_quantity_and_accepts_corrections() {
+    let mut game = shelter();
+    game.replay("+/pointy_stick.*").unwrap();
+    assert!(game.key('.').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    game.replay("21\u{8}").unwrap();
+    assert_eq!(game.crafting.batch, 2);
+    assert!(game.crafting.valid(&game.mission, game.mode));
+    game.key('.').unwrap();
+    assert_eq!(game.mission.craft_report().unwrap().produced.len(), 2);
+    assert!(game.commands().ends_with("*2."));
+}
+
+/// Select different real objects and check the context keys in both
+/// languages, then ensure that the paid action replaces the old feedback.
+#[test]
+fn reading_and_dismantling_hints_describe_the_current_copy() {
+    let mut game = shelter();
+    game.replay(",56").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("B 한 장 읽기", "B read a chapter")),
+            "{screen}"
+        )
+    });
+    game.replay("b").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("독서", "Read")) && screen.contains("40 XP"),
+            "{screen}"
+        )
+    });
+    game.replay(",67").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("Z 분해", "Z dismantle")),
+            "{screen}"
+        )
+    });
+    game.replay("z").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("분해", "Dismantled")) && !screen.contains("40 XP"),
+            "{screen}"
+        )
+    });
+}
