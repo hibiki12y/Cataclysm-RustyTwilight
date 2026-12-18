@@ -7,8 +7,8 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    Action, BodyPart, Catalog, Definition, Direction, Distance, Item, Load, MapLibrary, MapSpec,
-    Outcome, Point, SpawnKind, Survivor, World, ZombieKind,
+    Action, ArmorStats, BodyPart, Catalog, Definition, Direction, Distance, Item, Load, MapLibrary,
+    MapSpec, Outcome, Point, Side, SpawnKind, Survivor, World, ZombieKind,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -28,6 +28,7 @@ struct Reference {
     containers: BTreeMap<String, Value>,
     batteries: BTreeMap<String, Value>,
     weapon_damage: BTreeMap<String, Value>,
+    hand_armor: BTreeMap<String, Value>,
     burden: BTreeMap<String, Value>,
     hit_weights: BTreeMap<String, u16>,
     lines: Vec<Line>,
@@ -778,6 +779,190 @@ fn compare_weapon_damage(data: &Catalog, expected: &BTreeMap<String, Value>) -> 
     compare_fields("weapon_damage", expected, fields)
 }
 
+/// Hands have no same-size target weight. Probe them directly alongside the
+/// two arms so the mask and the percentage are both checked on each side.
+fn hand_coverage(
+    fields: &mut Vec<(String, Value)>,
+    key: &str,
+    armor: ArmorStats,
+    side: Option<Side>,
+) {
+    for (part, covered) in [
+        ("arm_l", armor.covers_on(BodyPart::ArmL, side)),
+        ("arm_r", armor.covers_on(BodyPart::ArmR, side)),
+        ("hand_l", armor.covers_hand(Side::Left, side)),
+        ("hand_r", armor.covers_hand(Side::Right, side)),
+    ] {
+        fields.push((
+            format!("{key}.coverage.{part}"),
+            json!(if covered { armor.coverage } else { 0 }),
+        ));
+    }
+}
+
+/// Wear each loadout through the same actions as a player. Probe wielding
+/// after a shield and wearing a shield after a weapon independently.
+fn compare_hand_armor(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
+    let floor: MapSpec = serde_json::from_value(json!({"rows":[".."], "fill_ter":"t_floor"}))?;
+    let mut base = World::new(floor.build(data)?, Point { x: 0, y: 0 })?;
+    base.set_survivor(Survivor::new(data))?;
+    let mut ids = BTreeMap::new();
+    for name in [
+        "medium_battery_cell",
+        "steel_plate",
+        "bat",
+        "jacket_leather",
+        "gloves_leather",
+        "gauntlet_fencing",
+        "gauntlet_fencing_l",
+        "shield_wooden",
+        "shield_targe_wooden",
+    ] {
+        ids.insert(name, base.place_single_by_id(Point { x: 1, y: 0 }, name)?);
+    }
+    transfer_moves(&mut base, Action::Step(Direction::East), Outcome::Moved)?;
+    ensure!(
+        !base.is_two_handed(ids["medium_battery_cell"]) && base.is_two_handed(ids["steel_plate"]),
+        "handling samples must exercise both grips"
+    );
+    let kind = |name: &str| {
+        data.item_kind(name)
+            .with_context(|| format!("Rust missing {name}"))
+    };
+    let armor = |name: &str| {
+        data.armor_stats(kind(name)?)
+            .with_context(|| format!("missing {name} armor"))
+    };
+    let wear = |world: &mut World<'_>, name: &str| {
+        transfer_moves(
+            world,
+            Action::ToggleInstance(ids[name]),
+            Outcome::Worn(kind(name)?),
+        )
+    };
+    let available = |world: &World<'_>, name: &str, success: Outcome| -> Result<bool> {
+        let actual = world.gear_change(ids[name]);
+        ensure!(
+            actual == success || actual == Outcome::HandsBusy,
+            "{name}: unexpected {actual:?}"
+        );
+        Ok(actual == success)
+    };
+    let measure = |world: &World<'_>, key: &str, fields: &mut Vec<(String, Value)>| -> Result<()> {
+        for (label, side) in [("l", Side::Left), ("r", Side::Right)] {
+            fields.extend([
+                (
+                    format!("{key}.encumbrance.arm_{label}"),
+                    json!(world.arm_encumbrance(side)),
+                ),
+                (
+                    format!("{key}.encumbrance.hand_{label}"),
+                    json!(world.hand_encumbrance(side)),
+                ),
+            ]);
+        }
+        for (label, name) in [("battery", "medium_battery_cell"), ("plate", "steel_plate")] {
+            let moves = world
+                .handling_cost(ids[name])
+                .with_context(|| format!("cannot handle {name}"))?;
+            fields.push((format!("{key}.{label}.handling"), json!(moves)));
+        }
+        for (label, name) in [("bat", "bat"), ("plate", "steel_plate")] {
+            let allowed = available(world, name, Outcome::Wielded(kind(name)?))?;
+            fields.push((format!("{key}.{label}.wield"), json!(allowed)));
+        }
+        let mut armed = world.clone();
+        transfer_moves(
+            &mut armed,
+            Action::ToggleInstance(ids["bat"]),
+            Outcome::Wielded(Item::Bat),
+        )?;
+        for (label, state) in [("unarmed", world), ("bat", &armed)] {
+            fields.extend([
+                (format!("{key}.{label}.moves"), json!(state.attack_cost())),
+                (
+                    format!("{key}.{label}.stamina"),
+                    json!(state.stamina_cost()),
+                ),
+            ]);
+        }
+        Ok(())
+    };
+
+    let mut fields = Vec::new();
+    for key in [
+        "none",
+        "gloves_leather",
+        "gauntlet_fencing",
+        "gauntlet_fencing_l",
+        "jacket_gloves",
+        "targe",
+    ] {
+        let mut world = base.clone();
+        let shield = if key == "targe" {
+            "shield_targe_wooden"
+        } else {
+            "shield_wooden"
+        };
+        if key == "jacket_gloves" {
+            wear(&mut world, "jacket_leather")?;
+            wear(&mut world, "gloves_leather")?;
+        } else if !matches!(key, "none" | "targe") {
+            wear(&mut world, key)?;
+            let stats = armor(key)?;
+            ensure!(
+                stats.is_gloves() && world.gloves_instance() == Some(ids[key]),
+                "{key} not worn on hands"
+            );
+            fields.push((format!("{key}.thickness"), json!(stats.protection)));
+            hand_coverage(&mut fields, key, stats, None);
+        }
+        if key != "targe" {
+            measure(&world, &format!("{key}.none"), &mut fields)?;
+        }
+        wear(&mut world, shield)?;
+        ensure!(
+            world.shield_instance() == Some(ids[shield]),
+            "{key}: missing shield"
+        );
+        for label in ["auto", "swapped"] {
+            if label == "swapped" {
+                let opposite = world
+                    .shield_side()
+                    .context("missing automatic side")?
+                    .opposite();
+                let moves = transfer_moves(
+                    &mut world,
+                    Action::SetShieldSide(ids[shield], opposite),
+                    Outcome::ShieldSide(opposite),
+                )?;
+                fields.push((format!("{key}.swap.moves"), json!(moves)));
+            }
+            let side = world.shield_side().context("missing shield side")?;
+            let prefix = format!("{key}.{label}");
+            fields.push((format!("{prefix}.left"), json!(side == Side::Left)));
+            hand_coverage(&mut fields, &prefix, armor(shield)?, Some(side));
+            measure(&world, &prefix, &mut fields)?;
+        }
+    }
+    for shield in ["shield_wooden", "shield_targe_wooden"] {
+        let stats = armor(shield)?;
+        ensure!(stats.is_shield(), "missing shield slot for {shield}");
+        fields.push((format!("{shield}.thickness"), json!(stats.protection)));
+        for weapon in ["bat", "steel_plate"] {
+            let mut world = base.clone();
+            transfer_moves(
+                &mut world,
+                Action::ToggleInstance(ids[weapon]),
+                Outcome::Wielded(kind(weapon)?),
+            )?;
+            let allowed = available(&world, shield, Outcome::Worn(kind(shield)?))?;
+            fields.push((format!("{shield}.wear_with.{weapon}"), json!(allowed)));
+        }
+    }
+    compare_fields("hand_armor", expected, fields)
+}
+
 /// Compare independently generated weight probes with the actual BN avatar. Use
 /// one floor step per pace, so running consumes half the moves of walking.
 fn compare_burden(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
@@ -944,6 +1129,7 @@ fn main() -> Result<()> {
     compare_containers(&data, &reference.containers)?;
     compare_batteries(&data, &reference.batteries)?;
     compare_weapon_damage(&data, &reference.weapon_damage)?;
+    compare_hand_armor(&data, &reference.hand_armor)?;
     compare_burden(&data, &reference.burden)?;
     ensure!(
         !reference.lines.is_empty() && !reference.steps.is_empty(),
@@ -963,7 +1149,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
@@ -976,6 +1162,7 @@ fn main() -> Result<()> {
         reference.containers.len(),
         reference.batteries.len(),
         reference.weapon_damage.len(),
+        reference.hand_armor.len(),
         reference.burden.len(),
         reference.hit_weights.len(),
         reference.lines.len(),

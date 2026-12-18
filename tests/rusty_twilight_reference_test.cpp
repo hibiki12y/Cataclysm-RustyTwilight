@@ -53,6 +53,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -601,6 +602,93 @@ auto write_weapon_damage(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Compare the avatar's free hands before wearing a shield, after BN chooses
+/// a side, and after a swap. A single fencing glove makes the choice observable.
+auto write_hand_armor(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    auto& you = get_avatar();
+    const auto battery = item::spawn("medium_battery_cell");
+    const auto plate = item::spawn("steel_plate");
+    const auto bat = item::spawn("bat");
+    const auto parts =
+        std::array{body_part_arm_l, body_part_arm_r, body_part_hand_l, body_part_hand_r};
+    const auto coverage = [&](const std::string& key, const item& armor) {
+        for (const auto& part : parts) {
+            // get_coverage alone reads the unsided template, even on the opposite arm.
+            json.member(key + ".coverage." + part.str(),
+                        armor.covers(part) ? armor.get_coverage(part) : 0);
+        }
+    };
+    const auto measure = [&](const std::string& key) {
+        for (const auto& part : parts) {
+            json.member(key + ".encumbrance." + part.str(), you.encumb(part));
+        }
+        json.member(key + ".battery.handling", you.item_handling_cost(*battery));
+        json.member(key + ".plate.handling", you.item_handling_cost(*plate));
+        json.member(key + ".plate.wield", you.can_wield(*plate).success());
+        json.member(key + ".bat.wield", you.can_wield(*bat).success());
+        for (const auto* weapon : {&you.primary_weapon(), bat.get()}) {
+            const auto prefix = key + (weapon->is_null() ? ".unarmed" : ".bat");
+            json.member(prefix + ".moves", you.attack_cost(*weapon));
+            json.member(prefix + ".stamina", std::max(50, you.get_melee_stamina_cost(*weapon)));
+        }
+    };
+    const auto measure_shield = [&](const std::string& key, const itype_id& id) {
+        auto shield = item::spawn(id);
+        auto& worn = *shield;
+        REQUIRE_FALSE(you.wear_item(std::move(shield), false));
+        for (const auto swap : {false, true}) {
+            if (swap) {
+                const auto before = you.get_moves();
+                REQUIRE(you.change_side(worn, false));
+                json.member(key + ".swap.moves", before - you.get_moves());
+            }
+            REQUIRE(worn.get_side() != side::BOTH);
+            const auto prefix = key + (swap ? ".swapped" : ".auto");
+            json.member(prefix + ".left", worn.get_side() == side::LEFT);
+            coverage(prefix, worn);
+            measure(prefix);
+        }
+    };
+    json.start_object();
+    for (const auto* name :
+         {"none", "gloves_leather", "gauntlet_fencing", "gauntlet_fencing_l", "jacket_gloves"}) {
+        CAPTURE(name);
+        const auto key = std::string(name);
+        clear_character(you, false);
+        REQUIRE_FALSE(battery->is_two_handed(you));
+        REQUIRE(plate->is_two_handed(you));
+        if (key == "jacket_gloves") {
+            REQUIRE_FALSE(you.wear_item(item::spawn("jacket_leather"), false));
+        }
+        if (key != "none") {
+            const auto id = itype_id(key == "jacket_gloves" ? "gloves_leather" : name);
+            auto gloves = item::spawn(id);
+            const auto& worn = *gloves;
+            REQUIRE_FALSE(you.wear_item(std::move(gloves), false));
+            if (key != "jacket_gloves") {
+                json.member(key + ".thickness", id->armor->thickness);
+                coverage(key, worn);
+            }
+        }
+        measure(key + ".none");
+        measure_shield(key, itype_id("shield_wooden"));
+    }
+    clear_character(you, false);
+    measure_shield("targe", itype_id("shield_targe_wooden"));
+    for (const auto* name : {"shield_wooden", "shield_targe_wooden"}) {
+        const auto id = itype_id(name);
+        const auto shield = item::spawn(id);
+        json.member(id.str() + ".thickness", id->armor->thickness);
+        for (const auto* weapon : {"bat", "steel_plate"}) {
+            clear_character(you, false);
+            REQUIRE_FALSE(you.wield(item::spawn(itype_id(weapon))));
+            json.member(id.str() + ".wear_with." + weapon, you.can_wear(*shield).success());
+        }
+    }
+    json.end_object();
+}
+
 /// Each platinum bit weighs one gram. Sample the first whole percent of overburden
 /// and the first speed penalty on either side of their integer rounding boundaries.
 auto write_burden(JsonOut& json) -> void {
@@ -877,6 +965,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_batteries(json);
     json.member("weapon_damage");
     write_weapon_damage(json);
+    json.member("hand_armor");
+    write_hand_armor(json);
     json.member("burden");
     write_burden(json);
     json.end_object();
