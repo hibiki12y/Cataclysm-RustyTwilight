@@ -8,7 +8,9 @@ pub mod overmap;
 mod random;
 mod world;
 
-pub use catalog::{BandageStats, Catalog, Definition, WeaponStats, ZombieKind, ZombieStats};
+pub use catalog::{
+    ArmorStats, BandageStats, BodyPart, Catalog, Definition, WeaponStats, ZombieKind, ZombieStats,
+};
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, Map, Route};
 pub use mapgen::{GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};

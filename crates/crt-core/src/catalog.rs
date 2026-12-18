@@ -1,6 +1,7 @@
 //! Projection of the base game's JSON onto the fields used by the simulation.
 //! See src/map/mapdata.cpp and src/utils/assign.h in the BN checkout.
 
+mod body;
 mod weapon;
 
 use std::borrow::Cow;
@@ -13,6 +14,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+pub use body::{ArmorStats, BodyPart};
 pub use weapon::WeaponStats;
 
 use crate::mapgen::{
@@ -142,7 +144,8 @@ pub struct Catalog {
     monster_ids: BTreeSet<String>,
     zombies: BTreeMap<ZombieKind, ZombieStats>,
     weapons: BTreeMap<Item, WeaponStats>,
-    armor: BTreeMap<Item, u16>,
+    armor: BTreeMap<Item, ArmorStats>,
+    hit_weights: [u16; BodyPart::ALL.len()],
     bandage: Option<BandageStats>,
     battery_capacity: Option<u16>,
     pub(crate) groups: MonsterGroups,
@@ -258,14 +261,23 @@ impl Catalog {
         self.zombies.get(&kind).copied()
     }
 
-    /// Base damage and attack time of one supported weapon.
+    /// Base damage, attack time and reach of one supported weapon.
     pub fn weapon_stats(&self, item: Item) -> Option<WeaponStats> {
         self.weapons.get(&item).copied()
     }
 
-    /// CRT uses the material thickness of the worn item as flat protection.
-    pub fn armor_protection(&self, item: Item) -> Option<u16> {
+    /// Relative weights in hundredths, indexed in BodyPart::ALL order.
+    pub fn hit_weights(&self) -> [u16; BodyPart::ALL.len()] {
+        self.hit_weights
+    }
+
+    pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
         self.armor.get(&item).copied()
+    }
+
+    /// Maximum damage absorbed by the item on a covered hit.
+    pub fn armor_protection(&self, item: Item) -> Option<u16> {
+        self.armor_stats(item).map(|armor| armor.protection)
     }
 
     /// Base bashing damage of a baseball bat.
@@ -273,7 +285,7 @@ impl Catalog {
         self.weapon_stats(Item::Bat).map(|stats| stats.bashing)
     }
 
-    /// CRT uses the leather jacket's material thickness as flat protection.
+    /// Maximum damage the leather jacket can absorb per hit.
     pub fn jacket_protection(&self) -> Option<u16> {
         self.armor_protection(Item::Jacket)
     }
@@ -345,20 +357,26 @@ struct Header<'a> {
     kind: Cow<'a, str>,
 }
 
-/// Both flags and aliases accept a single string as well as an array.
+/// Flags, aliases and armor covers accept a single string as well as an array.
 fn read_strings<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<Option<BTreeSet<String>>, D::Error> {
+    string_set(input).map(Some)
+}
+
+fn string_set<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<BTreeSet<String>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Strings {
         Single(String),
         Multiple(BTreeSet<String>),
     }
-    Ok(Some(match Strings::deserialize(input)? {
+    Ok(match Strings::deserialize(input)? {
         Strings::Single(tag) => BTreeSet::from([tag]),
         Strings::Multiple(tags) => tags,
-    }))
+    })
 }
 
 #[derive(Default, Deserialize)]
@@ -404,7 +422,8 @@ struct Sources {
     monster_ids: BTreeSet<String>,
     zombies: BTreeMap<ZombieKind, ZombieStats>,
     weapons: BTreeMap<Item, WeaponStats>,
-    armor: BTreeMap<Item, u16>,
+    armor: BTreeMap<Item, ArmorStats>,
+    hit_weights: body::HitWeights,
     bandage: Option<BandageStats>,
     battery_capacity: Option<u16>,
     groups: MonsterGroups,
@@ -439,6 +458,7 @@ impl Sources {
             | "BIONIC_ITEM") => {
                 return self.add_stats(kind, text);
             }
+            "body_part" => return self.hit_weights.add(&serde_json::from_str(text)?),
             "item_group" | "monstergroup" if self.mission_only => return Ok(()),
             "item_group" => return self.item_groups.add(text),
             "monstergroup" => return self.groups.add(text),
@@ -546,9 +566,9 @@ impl Sources {
             ("ARMOR", _) => {
                 if let Some(item) = Item::ARMORS.into_iter().find(|item| item.id() == id) {
                     ensure!(!self.armor.contains_key(&item), "duplicate {kind} {id}");
-                    let thickness = positive(&serde_json::from_str(text)?, "material_thickness")
-                        .context(item.id())?;
-                    self.armor.insert(item, thickness);
+                    let stats =
+                        ArmorStats::read(&serde_json::from_str(text)?).context(item.id())?;
+                    self.armor.insert(item, stats);
                 }
             }
             _ => {}
@@ -571,6 +591,7 @@ impl Sources {
             zombies: self.zombies,
             weapons: self.weapons,
             armor: self.armor,
+            hit_weights: self.hit_weights.resolve()?,
             bandage: self.bandage,
             battery_capacity: self.battery_capacity,
             palettes: self.palettes,

@@ -264,6 +264,7 @@ fn shelter_gear_can_be_removed_re_equipped_and_reset() {
     for (key, item) in [
         ('E', Item::Bat),
         ('T', Item::Cudgel),
+        ('Z', Item::Flail),
         ('V', Item::Jacket),
         ('X', Item::Kevlar),
     ] {
@@ -308,7 +309,7 @@ fn shelter_gear_can_be_removed_re_equipped_and_reset() {
 #[test]
 fn gear_commands_require_survival() {
     for mut run in [Session::new(Mission::new(catalog()).unwrap()), valley(42)] {
-        for key in ['e', 't', 'v', 'x'] {
+        for key in ['e', 't', 'z', 'v', 'x', '/'] {
             assert!(run.key(key).is_err());
             run.key('i').unwrap();
             assert!(run.key(key).is_err());
@@ -325,13 +326,55 @@ fn gear_commands_require_survival() {
 #[test]
 fn overmap_blocks_equipment_changes() {
     let mut run = survival(42);
-    run.replay("aa dddd aa e v m").unwrap();
+    run.replay("aaa ddddd aa e v m").unwrap();
     let before = crate::report(&run.mission);
-    for key in ['e', 't', 'v', 'x'] {
+    for key in ['e', 't', 'z', 'v', 'x', '/'] {
         assert!(run.key(key).is_err());
         assert_eq!(run.mode, Mode::Overmap);
         assert_eq!(crate::report(&run.mission), before);
     }
+}
+
+/// Save while aiming behind a closed door, then open the door and attack without stepping out.
+/// The failed swing can be reloaded but must disappear from the next committed action log.
+#[test]
+fn reload_preserves_pending_and_failed_reach_attacks() {
+    use crt_core::Outcome;
+    let reload = |session: &Session| {
+        checkpoint::decode(&checkpoint::encode(catalog(), session).unwrap(), catalog()).unwrap()
+    };
+    let mut run = survival(42);
+    run.replay("aaa iZ ddd sss").unwrap();
+    let before = crate::report(&run.mission);
+    run.key('/').unwrap();
+    assert!(run.key('.').is_err());
+    assert!(run.key('e').is_err());
+    let mut run = reload(&run);
+    assert_eq!(run.mode, Mode::Reach);
+    assert_eq!(run.commands(), "aaazdddsss");
+    assert_eq!(crate::report(&run.mission), before);
+    run.key('S').unwrap();
+    assert_eq!(run.mode, Mode::Move);
+    assert_eq!(run.commands(), "aaazdddsss/s");
+    let mut run = reload(&run);
+    assert_eq!(run.mission.last, Some((Outcome::NoTarget, 0)));
+    assert_eq!(crate::report(&run.mission), before);
+    run.key('s').unwrap();
+    assert_eq!(run.mission.last, Some((Outcome::Opened, 100)));
+    run.replay("/2").unwrap();
+    assert_eq!(run.commands(), "aaazdddssss/2");
+    assert_eq!(run.mission.last, Some((Outcome::Hit, 120)));
+    let mut restored = reload(&run);
+    assert_eq!(
+        restored.mission.world.zombies(),
+        run.mission.world.zombies()
+    );
+    restored.replay("/s").unwrap();
+    assert_eq!(restored.mission.last, Some((Outcome::Killed, 120)));
+    assert_eq!(restored.mission.world.player(), run.mission.world.player());
+    restored.replay("r").unwrap();
+    assert_eq!(restored.mission.world.reach(), 1);
+    assert_eq!(restored.mission.world.count(Item::Flail), 0);
 }
 
 /// Each valley has three cabins. The closest supply square has one seeded spare in survival,
@@ -345,8 +388,9 @@ fn cabin_cache_follows_the_shelter_and_uses_all_gear_choices() {
     for (seed, gear) in [
         (0, Item::Bat),
         (1, Item::Jacket),
-        (4, Item::Kevlar),
-        (7, Item::Cudgel),
+        (2, Item::Kevlar),
+        (6, Item::Cudgel),
+        (7, Item::Flail),
         (42, Item::Bat),
     ] {
         let game = survival(seed).mission;
@@ -418,7 +462,7 @@ fn cabin_loot_is_restored_on_reload_and_restart() {
         assert_eq!((world.count(Item::Bandage), world.count(Item::Bat)), (6, 2));
         assert!(world.bat_equipped() && world.jacket_equipped());
         assert_eq!((world.attack_damage(), world.protection()), (66, 3));
-        assert_eq!((world.hp(), world.elapsed_moves()), (93, 6590));
+        assert_eq!((world.hp(), world.elapsed_moves()), (90, 6590));
     }
     resumed = reload(&resumed);
     for (cols, rows) in [(56, 21), (80, 24)] {
@@ -446,8 +490,22 @@ fn survival_route_through_sustained_attacks() {
     let mut run = survival(2_608_802_322_797_945_366);
     run.replay(&run.solution()).unwrap();
     assert_eq!(run.mission.phase, Phase::Transmitted);
-    assert_eq!(run.mission.world.hp(), 45);
+    assert_eq!(run.mission.world.hp(), 36);
     assert_eq!(run.mission.world.elapsed_moves(), 22_556);
+}
+
+/// A reach key after death must leave the inventory and overmap accessible.
+#[test]
+fn reach_cannot_capture_input_on_the_results_screen() {
+    let mut run = survival(42);
+    run.replay(&format!("ssss{}", ".".repeat(40))).unwrap();
+    assert_eq!(run.mission.phase, Phase::Dead);
+    let commands = run.commands().to_owned();
+    run.replay("/i").unwrap();
+    assert_eq!(run.mode, Mode::Inventory);
+    run.replay("i/m").unwrap();
+    assert_eq!(run.mode, Mode::Overmap);
+    assert_eq!(run.commands(), commands);
 }
 
 /// Interrupt every seed at a different point and compare the resumed run with uninterrupted play.
@@ -456,14 +514,17 @@ fn survival_route_through_sustained_attacks() {
 fn survival_seed_sweep() {
     for seed in 0..1024 {
         let mut run = survival(seed);
-        // Rotating the shelter must leave both pairs within reach of the start.
+        // Each orientation must leave all five items within reach of the start.
         let start = run.mission.world.player();
-        run.replay("aa t dddd x aa").unwrap();
+        run.replay("aaa z ddddd x aa").unwrap();
         let world = &run.mission.world;
         assert_eq!(world.player(), start, "seed {seed}");
-        assert_eq!(world.weapon(), Some(Item::Cudgel), "seed {seed}");
+        for item in Item::WEAPONS.into_iter().chain(Item::ARMORS) {
+            assert_eq!(world.count(item), 1, "seed {seed}, {item:?}");
+        }
+        assert_eq!(world.weapon(), Some(Item::Flail), "seed {seed}");
         assert_eq!(world.armor(), Some(Item::Kevlar), "seed {seed}");
-        assert_eq!(world.elapsed_moves(), 1000, "seed {seed}");
+        assert_eq!(world.elapsed_moves(), 1200, "seed {seed}");
         run.key('r').unwrap();
         for kind in ZombieKind::ALL {
             assert!(

@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
-use crt_core::{Catalog, Item, Point, ZombieKind};
+use crt_core::{BodyPart, Catalog, Item, Point, ZombieKind};
 use serde::{Deserialize, Serialize};
 
 use crate::controls::{gear_for_key, Mode, Session};
@@ -53,7 +53,9 @@ fn rules(data: &Catalog, initial: &Mission) -> Result<u64> {
         data.battery_capacity(),
         data.bandage(),
         Item::WEAPONS.map(|item| (item.id(), data.weapon_stats(item))),
-        Item::ARMORS.map(|item| (item.id(), data.armor_protection(item))),
+        Item::ARMORS.map(|item| (item.id(), data.armor_stats(item))),
+        BodyPart::ALL.map(BodyPart::id),
+        data.hit_weights(),
         ZombieKind::ALL.map(|kind| (kind.id(), data.zombie_stats(kind))),
         map.width(),
         map.height(),
@@ -110,12 +112,16 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             "invalid relay save"
         );
     }
+    ensure!(
+        game.survival || game.mode != Mode::Reach,
+        "invalid reach mode"
+    );
     // In particular, reject restart commands before replaying any untrusted input.
     ensure!(
         game.actions
             .chars()
             .all(|key| "123456789wasdhjklyubnoc.".contains(key)
-                || (game.survival && (key == 'f' || gear_for_key(key).is_some()))),
+                || (game.survival && (matches!(key, 'f' | '/') || gear_for_key(key).is_some()))),
         "invalid saved action"
     );
     Ok(game)
@@ -137,6 +143,10 @@ pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
     ensure!(
         session.commands() == saved.actions,
         "inconsistent saved actions"
+    );
+    ensure!(
+        saved.mode != Mode::Reach || !session.mission.phase.finished(),
+        "cannot aim after the mission has ended"
     );
     session.mode = saved.mode;
     session.guide = saved.guide;

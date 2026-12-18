@@ -4,14 +4,15 @@ use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::positive;
+use super::{positive, string_set};
 use crate::MOVES_PER_TURN;
 
-/// Base bashing damage and movement points for a single attack.
+/// Base bashing damage, movement points and maximum reach in squares.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct WeaponStats {
     pub bashing: u16,
     pub attack_cost: u32,
+    pub reach: u8,
 }
 
 impl WeaponStats {
@@ -37,9 +38,26 @@ impl WeaponStats {
                 u32::from(u16::try_from(cost).context("weapon attack cost exceeds 65535 moves")?)
             }
         };
+        // item::reach_range applies REACH3 only to weapons with REACH_ATTACK.
+        let flags = record
+            .get("flags")
+            .map(string_set)
+            .transpose()
+            .context("invalid weapon flags")?
+            .unwrap_or_default();
+        let reach = if flags.contains("REACH_ATTACK") {
+            if flags.contains("REACH3") {
+                3
+            } else {
+                2
+            }
+        } else {
+            1
+        };
         Ok(Self {
             bashing,
             attack_cost,
+            reach,
         })
     }
 }

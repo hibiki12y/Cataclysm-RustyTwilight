@@ -24,6 +24,7 @@ fn arena(enemy_x: u16, door: bool, supplies: Option<Point>) -> Session<'static> 
                 {"type":"MAGAZINE","id":"medium_battery_cell","capacity":425},
                 {"type":"GENERIC","id":"bat","bashing":19},
                 {"type":"GENERIC","id":"cudgel","bashing":11,"weight":"600 g","volume":"500 ml"},
+                {"type":"GENERIC","id":"2h_flail_wood","bashing":29,"flags":["REACH_ATTACK"]},
                 {"type":"ARMOR","id":"jacket_leather","material_thickness":2},
                 {"type":"ARMOR","id":"kevlar","material_thickness":4},
                 {"type":"MONSTER","id":"mon_zombie_rot","hp":55,"speed":70,
@@ -238,7 +239,7 @@ fn mixed_supplies_respect_sight_and_report_each_stack() {
     assert!(frame.contains("* Battery × 1  [ Jacket × 1") && frame.contains("Battery secured."));
 }
 
-/// Even maximum counts on all six stacks must leave room for damage and the key hints.
+/// Even maximum counts on all seven stacks must leave room for damage and the key hints.
 #[test]
 fn compact_mixed_pickup_preserves_the_combat_log() {
     let mut session = encounter(1, false);
@@ -253,9 +254,15 @@ fn compact_mixed_pickup_preserves_the_combat_log() {
     session.key('s').unwrap();
     for language in [Language::Ko, Language::En] {
         let screen = frame(&session, language);
-        assert!(screen.contains("*×65534  !×65535  /×65535  )×65535  [×65535  ]×65535"));
+        assert!(screen.contains("*×65534 !×65535 /×65535 )×65535 }×65535 [×65535 ]×65535"));
         assert!(screen.contains("-5 HP") && screen.contains("1.00 s"));
         assert!(screen.contains(language.text("Q 종료", "Q quit")));
+    }
+    session.key('i').unwrap();
+    for language in [Language::Ko, Language::En] {
+        let bag = frame(&session, language);
+        assert_eq!(bag.matches("× 65535").count(), 6);
+        assert!(bag.contains("× 65534") && bag.contains(language.text("Q 종료", "Q quit")));
     }
 }
 
@@ -421,6 +428,105 @@ fn swapping_gear_updates_the_keys_and_attack_cost() {
     assert!(map.contains("조끼를 벗었습니다.") && !map.contains('✓'));
 }
 
+/// Try a reach attack unarmed, then equip a flail. A miss and a hit two squares away
+/// must have different prompts, time costs and damage reports in both terminal sizes.
+#[test]
+fn flail_prompts_and_strikes_use_the_equipped_reach() {
+    let mut session = encounter(5, false);
+    session
+        .mission
+        .world
+        .place_item(Point { x: 1, y: 0 }, Item::Flail, 1)
+        .unwrap();
+    assert!(frame(&session, Language::En).contains("@}...Z*"));
+    session.key('/').unwrap();
+    assert!(frame(&session, Language::En).contains("Wield a longer weapon."));
+    session.key('d').unwrap();
+    assert!(frame(&session, Language::Ko).contains("사거리가 긴 무기를 드세요."));
+    session.replay("di").unwrap();
+    for language in [Language::Ko, Language::En] {
+        let bag = frame(&session, language);
+        assert!(bag.contains(language.text("목제 도리깨 × 1", "Wooden flail × 1")));
+        assert!(bag.contains(language.text("사거리 2", "Reach 2")));
+        assert!(bag.contains(language.text("Z  들기", "Z  Wield")));
+    }
+    session.key('Z').unwrap();
+    assert!(frame(&session, Language::Ko).contains("도리깨를 들었습니다."));
+    session.key('/').unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let prompt = sized_frame(&session, language, cols, rows);
+            assert!(prompt.contains(language.text("✓Z } 도리깨", "✓Z } Flail")));
+            assert!(prompt.contains(language.text("/ 사거리 2", "/ Reach 2")));
+            assert!(prompt.contains(language.text("공격 방향", "Choose a direction")));
+            assert!(prompt.contains(language.text("Esc 취소", "Esc cancels")));
+            assert!(prompt.contains(language.text("/ 공격", "/ reach")));
+            assert!(prompt.contains("E/T/Z") && prompt.contains(language.text("Q 종료", "Q quit")));
+        }
+    }
+    session.key('d').unwrap();
+    let miss = frame(&session, Language::En);
+    assert!(miss.contains("No enemy within reach.") && miss.contains("0.00 s"));
+    session.replay("d/d").unwrap();
+    for language in [Language::Ko, Language::En] {
+        let hit = frame(&session, language);
+        assert!(hit.contains("Z -69 HP") && hit.contains("HP 11") && hit.contains("1.00 s"));
+    }
+    session.key('z').unwrap();
+    assert!(frame(&session, Language::En).contains("Stowed the flail."));
+}
+
+/// Force every attack onto the right leg to distinguish an exposed location from
+/// a fully protected one, including an asymmetric armor entry and a five-digit count.
+#[test]
+fn armor_lists_body_parts_and_reports_fully_blocked_contacts() {
+    use serde_json::json;
+    let mut records = vec![
+        json!({"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]}),
+        json!({"type":"terrain","id":"closed","copy-from":"floor"}),
+        json!({"type":"ARMOR","id":"jacket_leather","material_thickness":3,
+               "covers":["torso","arms"],"coverage":90}),
+        json!({"type":"ARMOR","id":"kevlar","material_thickness":65535,
+               "covers":["torso","head","eyes","arm_r","leg_r"],"coverage":100}),
+    ];
+    for part in BodyPart::ALL {
+        let weight = u8::from(part == BodyPart::LegR);
+        records.push(json!({"type":"body_part","id":part.id(),"hit_size_relative":[0,weight,0]}));
+    }
+    let data = Catalog::from_json(&serde_json::to_string(&records).unwrap()).unwrap();
+    let mut session = arena_with_data(&data, 2, false, None);
+    for item in Item::ARMORS {
+        session
+            .mission
+            .world
+            .place_item(Point { x: 1, y: 0 }, item, u16::MAX)
+            .unwrap();
+    }
+    session.replay("dv").unwrap();
+    let exposed = frame(&session, Language::En);
+    assert!(exposed.contains("Last  R leg  Block 0") && exposed.contains("You -5 HP"));
+    session.key('x').unwrap();
+    for language in [Language::Ko, Language::En] {
+        let protected = frame(&session, language);
+        assert!(protected.contains(language.text("피격 오른다리 막음 5", "Last  R leg  Block 5")));
+        assert!(!protected.contains("-5 HP") && protected.contains("HP 90/100"));
+    }
+    session.key('i').unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let bag = sized_frame(&session, language, cols, rows);
+            assert!(bag.contains(language.text("몸통·양팔", "Torso·Arms")) && bag.contains("90%"));
+            assert!(bag.contains(language.text(
+                "몸통·머리·눈·오른팔·오른다리",
+                "Torso·Head·Eyes·R arm·R leg"
+            )));
+            assert!(bag.contains("100%") && bag.contains("× 65535"));
+            assert!(bag.contains(language.text("X  벗기", "X  Take off")));
+            assert!(bag.contains(language.text("1개 장착 중", "1 equipped")));
+        }
+    }
+}
+
 /// Extreme equipment and a long strike must leave all five digits visible in both layouts.
 #[test]
 fn large_combat_stats_fit_the_sidebar_and_inventory() {
@@ -495,7 +601,7 @@ fn missing_equipment_is_visible_and_costs_nothing() {
     session.key('i').unwrap();
     assert_eq!(
         frame(&session, Language::En).matches("Not carried").count(),
-        4
+        5
     );
     session.key('v').unwrap();
     let map = frame(&session, Language::En);
@@ -504,6 +610,8 @@ fn missing_equipment_is_visible_and_costs_nothing() {
     assert!(frame(&session, Language::Ko).contains("곤봉이 없습니다."));
     session.replay("ix").unwrap();
     assert!(frame(&session, Language::En).contains("No vest in inventory."));
+    session.key('z').unwrap();
+    assert!(frame(&session, Language::Ko).contains("도리깨가 없습니다."));
     assert_eq!(session.mission.world.elapsed_moves(), 0);
 }
 

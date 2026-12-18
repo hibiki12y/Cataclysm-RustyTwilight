@@ -156,10 +156,19 @@ impl View {
             tr("황혼 계곡", "DUSK VALLEY")
         };
         let mut labels = self.clock(game, title);
+        let position = if game.survival && game.world.reach() > 1 {
+            let reach = self.paint(
+                AMBER,
+                format!("/ {} {}", tr("사거리", "Reach"), game.world.reach()),
+            );
+            format!("@ ({},{})  {reach}", here.x, here.y)
+        } else {
+            format!("@  ({}, {})", here.x, here.y)
+        };
         labels.extend([
             self.health(game),
             self.paint(PALE, self.location(region, here)),
-            format!("@  ({}, {})", here.x, here.y),
+            position,
             if game.survival {
                 let count = game.world.count(Item::Bandage);
                 self.paint(
@@ -170,14 +179,33 @@ impl View {
                 String::new()
             },
         ]);
+        // Keep the last contact separate from the totals in the log. Multiple enemies
+        // can hit during a single action and the last one may be fully blocked.
+        if let Some(part) = game.world.last_hit_part() {
+            let part = self.language.body_part(part);
+            let blocked = game.world.last_hit_blocked();
+            labels.push(self.paint(
+                if blocked > 0 { WATER } else { DANGER },
+                match self.language {
+                    Language::Ko => format!("피격 {part} 막음 {blocked}"),
+                    Language::En => format!("Last  {part}  Block {blocked}"),
+                },
+            ));
+        }
         if let Some(target) = game.target() {
             let (marker, label, color) = if game.phase == Phase::FindBattery {
                 ('*', tr("창고", "Depot"), AMBER)
             } else {
                 ('>', tr("중계탑", "Tower"), MINT)
             };
-            labels.push(self.paint(color, format!("{marker}  {}  {label}", address(target))));
-            labels.push(format!("   ({}, {})", target.x, target.y));
+            let site = format!("{marker}  {}  {label}", address(target));
+            if game.world.last_hit_part().is_some() {
+                // One row for the target leaves both enemy rows visible at 56 × 21.
+                labels.push(self.paint(color, format!("{site}  ({},{})", target.x, target.y)));
+            } else {
+                labels.push(self.paint(color, site));
+                labels.push(format!("   ({}, {})", target.x, target.y));
+            }
             labels.push(format!("   {}", offset(self.language, here, target)));
             labels.push(match guide {
                 Some(plan) => self.paint(

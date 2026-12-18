@@ -6,16 +6,22 @@ mod items;
 use anyhow::{ensure, Context, Result};
 pub use items::Item;
 
-use crate::{random::Random, Cell, Direction, Distance, Map, Point, ZombieKind, ZombieStats};
+use crate::{
+    random::Random, BodyPart, Cell, Direction, Distance, Map, Point, ZombieKind, ZombieStats,
+};
 
 /// src/calendar.h converts one turn to 100 movement points.
 pub const MOVES_PER_TURN: u32 = 100;
 pub const PLAYER_MAX_HP: u16 = 100;
 pub const PLAYER_DAMAGE: u16 = 40;
 
+// Hit location and coverage must not change the sequence of damage dice.
+const HIT_SEED: u64 = 0x6869_745f_7061_7274;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Step(Direction),
+    Reach(Direction),
     Open(Direction),
     Close(Direction),
     Wait,
@@ -30,6 +36,7 @@ pub enum Outcome {
     Closed,
     Waited,
     Blocked,
+    NoTarget,
     Hit,
     Killed,
     Bandaged,
@@ -64,12 +71,14 @@ pub struct World<'a> {
     kills: u32,
     damage_taken: u16,
     blocked_damage: u16,
+    last_hit: Option<(BodyPart, u16)>,
     damage_dealt: u16,
     last_target: Option<ZombieKind>,
     items: items::Items,
     last_pickups: Vec<(Item, u16)>,
     healed: u16,
     combat: Random,
+    hit_rolls: Random,
 }
 
 impl<'a> World<'a> {
@@ -88,12 +97,14 @@ impl<'a> World<'a> {
             kills: 0,
             damage_taken: 0,
             blocked_damage: 0,
+            last_hit: None,
             damage_dealt: 0,
             last_target: None,
             items: items::Items::default(),
             last_pickups: Vec::new(),
             healed: 0,
             combat: Random(0),
+            hit_rolls: Random(HIT_SEED),
         })
     }
 
@@ -127,6 +138,16 @@ impl<'a> World<'a> {
         self.blocked_damage
     }
 
+    /// Last body part struck during this action, even if armor absorbed all damage.
+    pub fn last_hit_part(&self) -> Option<BodyPart> {
+        self.last_hit.map(|(part, _)| part)
+    }
+
+    /// Damage prevented on that single hit, independent of earlier attacks in this action.
+    pub fn last_hit_blocked(&self) -> u16 {
+        self.last_hit.map_or(0, |(_, blocked)| blocked)
+    }
+
     /// Actual damage dealt by the player's last strike, excluding overkill.
     pub fn damage_dealt(&self) -> u16 {
         self.damage_dealt
@@ -145,6 +166,7 @@ impl<'a> World<'a> {
     /// Combat randomness is independent of terrain generation and the order of visits.
     pub fn seed_combat(&mut self, seed: u64) {
         self.combat = Random(seed);
+        self.hit_rolls = Random(seed ^ HIT_SEED);
     }
 
     pub fn spawn_zombie(&mut self, position: Point, stats: ZombieStats) -> Result<()> {
@@ -198,6 +220,7 @@ impl<'a> World<'a> {
         self.last_target = None;
         self.damage_taken = 0;
         self.blocked_damage = 0;
+        self.last_hit = None;
         self.last_pickups.clear();
         self.healed = 0;
         let mut cost = MOVES_PER_TURN;
@@ -206,7 +229,7 @@ impl<'a> World<'a> {
             Action::ToggleGear(item) => {
                 let count = self.count(item);
                 let (slot, equip, unequip) = match item {
-                    Item::Bat | Item::Cudgel => (
+                    Item::Bat | Item::Cudgel | Item::Flail => (
                         &mut self.items.weapon,
                         Outcome::Wielded(item),
                         Outcome::Stowed(item),
@@ -246,6 +269,13 @@ impl<'a> World<'a> {
                 cost = stats.move_cost;
                 Outcome::Bandaged
             }
+            Action::Reach(direction) => {
+                let Some(index) = self.reach_target(direction) else {
+                    return Outcome::NoTarget;
+                };
+                cost = self.attack_cost();
+                self.strike(index)
+            }
             Action::Step(direction) | Action::Open(direction) | Action::Close(direction) => {
                 let Some(target) = self.player.neighbor(direction) else {
                     return Outcome::Blocked;
@@ -283,6 +313,28 @@ impl<'a> World<'a> {
             self.advance_zombies(cost);
         }
         result
+    }
+
+    /// A reach attack stops at the first enemy and never opens doors or crosses obstacles.
+    fn reach_target(&self, direction: Direction) -> Option<usize> {
+        let reach = self.reach();
+        if reach < 2 {
+            return None;
+        }
+        let mut pos = self.player;
+        for _ in 0..reach {
+            pos = pos.neighbor(direction)?;
+            let cell = self.map.at(pos)?;
+            cell.move_cost()?;
+            if let Some(index) = self.zombies.iter().position(|z| z.position == pos) {
+                return Some(index);
+            }
+            // Like Map::sees, opacity hides squares beyond this one, not its occupant.
+            if !cell.transparent() {
+                return None;
+            }
+        }
+        None
     }
 
     fn strike(&mut self, index: usize) -> Outcome {

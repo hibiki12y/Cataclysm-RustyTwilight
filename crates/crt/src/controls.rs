@@ -13,6 +13,7 @@ pub enum Mode {
     Move,
     Open,
     Close,
+    Reach,
     Overmap,
     Inventory,
 }
@@ -24,9 +25,10 @@ pub enum Notice {
 }
 
 /// Keep live input, generated routes and serialized actions on the same bindings.
-const GEAR_KEYS: [(char, Item); 4] = [
+const GEAR_KEYS: [(char, Item); 5] = [
     ('e', Item::Bat),
     ('t', Item::Cudgel),
+    ('z', Item::Flail),
     ('v', Item::Jacket),
     ('x', Item::Kevlar),
 ];
@@ -56,6 +58,21 @@ fn step_key(direction: Direction) -> char {
         West => '4',
         NorthWest => '7',
     }
+}
+
+fn direction_for_key(key: char) -> Option<Direction> {
+    use Direction::*;
+    Some(match key {
+        'w' | 'k' | '8' => North,
+        'u' | '9' => NorthEast,
+        'd' | 'l' | '6' => East,
+        'n' | '3' => SouthEast,
+        's' | 'j' | '2' => South,
+        'b' | '1' => SouthWest,
+        'a' | 'h' | '4' => West,
+        'y' | '7' => NorthWest,
+        _ => return None,
+    })
 }
 
 /// The terminal and headless replays share the same key-to-action mapping.
@@ -96,6 +113,7 @@ impl<'a> Session<'a> {
         match action {
             Action::Open(_) => self.commands.push('o'),
             Action::Close(_) => self.commands.push('c'),
+            Action::Reach(_) => self.commands.push('/'),
             _ => {}
         }
         self.commands.push(key);
@@ -122,6 +140,10 @@ impl<'a> Session<'a> {
                     keys.push('c');
                     step_key(d)
                 }
+                Action::Reach(d) => {
+                    keys.push('/');
+                    step_key(d)
+                }
                 Action::Wait => '5',
                 Action::Bandage => 'f',
                 Action::ToggleGear(item) => gear_key(item),
@@ -132,11 +154,15 @@ impl<'a> Session<'a> {
     }
 
     pub fn key(&mut self, key: char) -> Result<()> {
-        use Direction::*;
         let key = key.to_ascii_lowercase();
         self.notice = None;
         if self.mode == Mode::Overmap && !matches!(key, 'm' | 'r') {
             bail!("close the overmap with m first");
+        }
+        if self.mode == Mode::Reach && key != 'r' {
+            let direction = direction_for_key(key).context("expected a direction after /")?;
+            self.act(key, Action::Reach(direction));
+            return Ok(());
         }
         if self.mission.survival {
             if let Some(item) = gear_for_key(key) {
@@ -173,20 +199,18 @@ impl<'a> Session<'a> {
                 self.mode = Mode::Move;
                 return Ok(());
             }
-            'w' | 'k' | '8' => North,
-            'u' | '9' => NorthEast,
-            'd' | 'l' | '6' => East,
-            'n' | '3' => SouthEast,
-            's' | 'j' | '2' => South,
-            'b' | '1' => SouthWest,
-            'a' | 'h' | '4' => West,
-            'y' | '7' => NorthWest,
             'o' => {
                 self.mode = Mode::Open;
                 return Ok(());
             }
             'c' => {
                 self.mode = Mode::Close;
+                return Ok(());
+            }
+            '/' if self.mission.survival => {
+                if !self.mission.phase.finished() {
+                    self.mode = Mode::Reach;
+                }
                 return Ok(());
             }
             'r' => {
@@ -201,13 +225,15 @@ impl<'a> Session<'a> {
                 self.act(key, Action::Wait);
                 return Ok(());
             }
-            _ => bail!("unknown key {key:?}"),
+            _ => direction_for_key(key).with_context(|| format!("unknown key {key:?}"))?,
         };
         let action = match self.mode {
             Mode::Move => Action::Step(direction),
             Mode::Open => Action::Open(direction),
             Mode::Close => Action::Close(direction),
-            Mode::Overmap | Mode::Inventory => unreachable!("modal input handled above"),
+            Mode::Overmap | Mode::Inventory | Mode::Reach => {
+                unreachable!("modal input handled above")
+            }
         };
         self.act(key, action);
         Ok(())
@@ -221,8 +247,8 @@ impl<'a> Session<'a> {
             }
         }
         ensure!(
-            !matches!(self.mode, Mode::Open | Mode::Close),
-            "expected a direction after o or c"
+            !matches!(self.mode, Mode::Open | Mode::Close | Mode::Reach),
+            "expected a direction after o, c or /"
         );
         Ok(())
     }

@@ -15,7 +15,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Catalog, Item};
+use crt_core::{BodyPart, Catalog, Item};
 
 use controls::{Mode, Session};
 use mission::{Mission, Phase};
@@ -55,8 +55,10 @@ In the valley, m toggles the overmap and g toggles guidance to the next goal.
 Step on * batteries, ! bandages or & mixed supplies to collect everything.
 Press i for inventory.
 In survival, step into Z (zombie), z (decayed) or B (tough) to strike.
-Walk left for the bat and cudgel, right for the leather jacket and Kevlar vest.
-Press e for the bat, t for the cudgel, v for the jacket or x for the vest.
+Walk left for the bat (e), cudgel (t) and wooden flail (z), or right for the
+leather jacket (v) and Kevlar vest (x). Check coverage and reach with i.
+With the flail, press / then a direction to strike up to two squares away.
+The first enemy in that direction is hit. A wall or closed door stops the attack.
 Select gear to equip or switch it. Select it again to put it away. Press f to bandage.
 These keys also work from the inventory. Each gear change costs 1 s.
 Press p in live play to save to --save, --load or crt-save.json, in that order.
@@ -242,19 +244,32 @@ fn main() -> Result<()> {
             let label = if seed.is_some() { "valley" } else { "relay" };
             let mut suffix = seed.map(|n| format!(" seed={n}")).unwrap_or_default();
             if survival {
-                let bat = data.weapon_stats(Item::Bat).context("missing bat")?;
-                let cudgel = data.weapon_stats(Item::Cudgel).context("missing cudgel")?;
                 suffix.push_str(&format!(
-                    " survival=true zombies={} bat_damage={} jacket_protection={} \
-                     bat_attack_cost={} cudgel_damage={} cudgel_attack_cost={} kevlar_protection={}",
-                    mission.world.zombies().len(),
-                    bat.bashing,
-                    data.armor_protection(Item::Jacket).context("missing jacket")?,
-                    bat.attack_cost,
-                    cudgel.bashing,
-                    cudgel.attack_cost,
-                    data.armor_protection(Item::Kevlar).context("missing kevlar")?,
+                    " survival=true zombies={}",
+                    mission.world.zombies().len()
                 ));
+                for (item, name) in [
+                    (Item::Bat, "bat"),
+                    (Item::Cudgel, "cudgel"),
+                    (Item::Flail, "flail"),
+                ] {
+                    let weapon = data
+                        .weapon_stats(item)
+                        .with_context(|| format!("missing {}", item.id()))?;
+                    suffix.push_str(&format!(
+                        " {name}_damage={} {name}_attack_cost={} {name}_reach={}",
+                        weapon.bashing, weapon.attack_cost, weapon.reach
+                    ));
+                }
+                for (item, name) in [(Item::Jacket, "jacket"), (Item::Kevlar, "kevlar")] {
+                    let armor = data
+                        .armor_stats(item)
+                        .with_context(|| format!("missing {}", item.id()))?;
+                    suffix.push_str(&format!(
+                        " {name}_protection={} {name}_coverage={}",
+                        armor.protection, armor.coverage
+                    ));
+                }
             }
             println!(
                 "{NAME} | terrain={} furniture={} {label}={}x{} palettes={} row_maps={checked} regional_templates={} item_groups={}{suffix}",
@@ -350,13 +365,31 @@ fn report(game: &Mission) -> serde_json::Value {
         result["survival"] = true.into();
         result["hp"] = game.world.hp().into();
         result["kills"] = game.world.kills().into();
+        let armor = game
+            .world
+            .armor()
+            .and_then(|item| game.world.armor_stats(item));
+        let covers: Vec<_> = BodyPart::ALL
+            .into_iter()
+            .filter(|&part| armor.is_some_and(|stats| stats.covers(part)))
+            .map(BodyPart::id)
+            .collect();
         result["equipment"] = json!({
             "weapon": game.world.weapon().map(Item::id),
             "armor": game.world.armor().map(Item::id),
             "attack_damage": game.world.attack_damage(),
             "attack_cost": game.world.attack_cost(),
+            "reach": game.world.reach(),
             "protection": game.world.protection(),
+            "coverage": armor.map_or(0, |stats| stats.coverage),
+            "covers": covers,
         });
+        if let Some(part) = game.world.last_hit_part() {
+            result["last_hit"] = json!({
+                "part": part.id(),
+                "blocked": game.world.last_hit_blocked(),
+            });
+        }
         result["zombies"] = game
             .world
             .zombies()

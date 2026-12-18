@@ -11,7 +11,7 @@ use std::fmt::Display;
 pub use preview::{preview, SpawnFormat};
 use valley::{Guide, SIDEBAR_COLS};
 
-use crt_core::{Cell, Direction, Item, Outcome, Point, ZombieKind, MOVES_PER_TURN};
+use crt_core::{BodyPart, Cell, Direction, Item, Outcome, Point, ZombieKind, MOVES_PER_TURN};
 use unicode_width::UnicodeWidthStr;
 
 use crate::controls::{gear_key, Mode, Notice, Session};
@@ -40,6 +40,18 @@ impl Language {
         match self {
             Self::Ko => ko,
             Self::En => en,
+        }
+    }
+
+    fn body_part(self, part: BodyPart) -> &'static str {
+        match part {
+            BodyPart::Torso => self.text("몸통", "Torso"),
+            BodyPart::Head => self.text("머리", "Head"),
+            BodyPart::Eyes => self.text("눈", "Eyes"),
+            BodyPart::ArmL => self.text("왼팔", "L arm"),
+            BodyPart::ArmR => self.text("오른팔", "R arm"),
+            BodyPart::LegL => self.text("왼다리", "L leg"),
+            BodyPart::LegR => self.text("오른다리", "R leg"),
         }
     }
 }
@@ -75,6 +87,7 @@ impl View {
             Item::Bandage => ('!', self.language.text("붕대", "Bandages")),
             Item::Bat => ('/', self.language.text("방망이", "Bat")),
             Item::Cudgel => (')', self.language.text("곤봉", "Cudgel")),
+            Item::Flail => ('}', self.language.text("도리깨", "Flail")),
             Item::Jacket => ('[', self.language.text("재킷", "Jacket")),
             Item::Kevlar => (']', self.language.text("조끼", "Kevlar")),
         }
@@ -94,7 +107,7 @@ impl View {
             } else {
                 (' ', DIM)
             };
-            keys.push_str(&self.paint(color, format!("  {mark}{key} {symbol} {name}")));
+            keys.push_str(&self.paint(color, format!(" {mark}{key} {symbol} {name}")));
         }
         keys
     }
@@ -261,7 +274,7 @@ impl View {
         for &(item, count) in stacks {
             let (symbol, name) = self.item(item);
             names.push_str(&format!("  {symbol} {name} × {count}"));
-            icons.push_str(&format!("  {symbol}×{count}"));
+            icons.push_str(&format!(" {symbol}×{count}"));
         }
         let line = if names.width() <= usize::from(cols) {
             names
@@ -274,6 +287,7 @@ impl View {
     fn message(&self, session: &Session, cols: u16) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
+        let longer_weapon = tr("사거리가 긴 무기를 드세요.", "Wield a longer weapon.");
         let taken = game.world.damage_taken();
         let mut wound = if taken > 0 {
             format!("  {} -{taken} HP", tr("피격", "You"))
@@ -319,6 +333,20 @@ impl View {
                 )
                 .into()
             }
+            Mode::Reach => {
+                let range = game.world.reach();
+                if range < 2 {
+                    return format!("{longer_weapon}  {}", tr("Esc 취소", "Esc cancels"));
+                }
+                return format!(
+                    "{} {range}  {}",
+                    tr("사거리", "Reach"),
+                    tr(
+                        "공격 방향을 선택하세요.  Esc 취소",
+                        "Choose a direction.  Esc cancels"
+                    )
+                );
+            }
             Mode::Move | Mode::Overmap | Mode::Inventory => {}
         }
         let Some((outcome, cost)) = game.last else {
@@ -348,6 +376,7 @@ impl View {
                 Some(Item::Bandage) => tr("붕대 획득", "Picked up bandages."),
                 Some(Item::Bat) => tr("야구 방망이 획득", "Picked up a bat."),
                 Some(Item::Cudgel) => tr("곤봉 획득", "Picked up a cudgel."),
+                Some(Item::Flail) => tr("목제 도리깨 획득", "Picked up a flail."),
                 Some(Item::Jacket) => tr("가죽 재킷 획득", "Picked up a jacket."),
                 Some(Item::Kevlar) => tr("케블라 조끼 획득", "Picked up a Kevlar vest."),
                 None => tr("이동", "Moved"),
@@ -355,6 +384,8 @@ impl View {
             Outcome::Opened => tr("문을 열었습니다.", "Opened the door."),
             Outcome::Closed => tr("문을 닫았습니다.", "Closed the door."),
             Outcome::Blocked => tr("그 방향은 막혀 있습니다.", "Blocked in that direction."),
+            Outcome::NoTarget if game.world.reach() < 2 => longer_weapon,
+            Outcome::NoTarget => tr("사거리 안에 적이 없습니다.", "No enemy within reach."),
             Outcome::Waited => tr("잠시 기다렸습니다.", "Waited."),
             Outcome::Hit => tr("좀비 공격", "Hit zombie"),
             Outcome::Killed => tr("좀비 처치!", "Zombie killed!"),
@@ -363,14 +394,17 @@ impl View {
             Outcome::NoBandage => tr("붕대가 없습니다.", "No bandages left."),
             Outcome::Wielded(Item::Bat) => tr("방망이를 들었습니다.", "Wielding the bat."),
             Outcome::Wielded(Item::Cudgel) => tr("곤봉을 들었습니다.", "Wielding the cudgel."),
+            Outcome::Wielded(Item::Flail) => tr("도리깨를 들었습니다.", "Wielding the flail."),
             Outcome::Stowed(Item::Bat) => tr("방망이를 넣었습니다.", "Stowed the bat."),
             Outcome::Stowed(Item::Cudgel) => tr("곤봉을 넣었습니다.", "Stowed the cudgel."),
+            Outcome::Stowed(Item::Flail) => tr("도리깨를 넣었습니다.", "Stowed the flail."),
             Outcome::Worn(Item::Jacket) => tr("재킷을 입었습니다.", "Put on the jacket."),
             Outcome::Worn(Item::Kevlar) => tr("조끼를 입었습니다.", "Put on the Kevlar vest."),
             Outcome::Removed(Item::Jacket) => tr("재킷을 벗었습니다.", "Took off the jacket."),
             Outcome::Removed(Item::Kevlar) => tr("조끼를 벗었습니다.", "Took off the vest."),
             Outcome::MissingGear(Item::Bat) => tr("방망이가 없습니다.", "No bat in inventory."),
             Outcome::MissingGear(Item::Cudgel) => tr("곤봉이 없습니다.", "No cudgel in inventory."),
+            Outcome::MissingGear(Item::Flail) => tr("도리깨가 없습니다.", "No flail in inventory."),
             Outcome::MissingGear(Item::Jacket) => tr("재킷이 없습니다.", "No jacket in inventory."),
             Outcome::MissingGear(Item::Kevlar) => tr("조끼가 없습니다.", "No vest in inventory."),
             Outcome::Wielded(_)
@@ -496,7 +530,10 @@ impl View {
                 ),
                 None if game.survival
                     && !game.phase.finished()
-                    && matches!(session.mode, Mode::Move | Mode::Open | Mode::Close) =>
+                    && matches!(
+                        session.mode,
+                        Mode::Move | Mode::Open | Mode::Close | Mode::Reach
+                    ) =>
                 {
                     self.gear_keys(game)
                 }
@@ -504,7 +541,7 @@ impl View {
             },
         ];
         if session.mode == Mode::Inventory {
-            lines.extend(self.inventory(game, cols));
+            lines.extend(self.inventory(game, cols, rows));
         } else if let (Some(valley), Mode::Overmap) = (&game.valley, session.mode) {
             lines.extend(self.overmap(game, &valley.region));
             lines.push(String::new());
@@ -543,15 +580,15 @@ impl View {
             if game.survival {
                 lines.push(
                     tr(
-                        " WASD/방향키  O/C 문  . 대기  M 지도  G 경로  I 소지품",
-                        " WASD/arrows  O/C doors  . wait  M map  G route  I bag",
+                        " WASD/방향키 O/C 문 / 공격 . 대기 M 지도 G 경로 I 소지품",
+                        " WASD/arrows O/C door / reach . wait M map G path I bag",
                     )
                     .into(),
                 );
                 lines.push(
                     tr(
-                        " E/T 무기  V/X 방어구  F 붕대  P 저장  R 재시작  Q 종료",
-                        " E/T weapon  V/X armor  F heal  P save  R reset  Q quit",
+                        " E/T/Z 무기 V/X 방어구 F 붕대 P 저장 R 재시작 Q 종료",
+                        " E/T/Z weapon V/X armor F heal P save R reset Q quit",
                     )
                     .into(),
                 );

@@ -34,6 +34,10 @@ fn replay(keys: &str) -> Value {
     serde_json::from_str(&output).unwrap()
 }
 
+fn survival_replay(keys: &str) -> Value {
+    serde_json::from_str(&success(&["--survival", "--replay", keys])).unwrap()
+}
+
 /// The default checkout should be discoverable even when Cargo starts us inside a crate.
 #[test]
 fn checks_game_data() {
@@ -50,6 +54,13 @@ fn checks_game_data() {
         "bat_attack_cost=111",
         "cudgel_damage=8",
         "cudgel_attack_cost=80",
+        "bat_reach=1",
+        "cudgel_reach=1",
+        "flail_damage=30",
+        "flail_attack_cost=120",
+        "flail_reach=2",
+        "jacket_coverage=90",
+        "kevlar_coverage=85",
         "jacket_protection=3",
         "kevlar_protection=6",
     ] {
@@ -301,7 +312,8 @@ fn invalid_arguments_return_failure() {
     assert!(help.contains("Cataclysm: Rusty Twilight"));
     assert!(help.contains("--mapgen ID [--spawns map|json]"));
     assert!(help.contains("place_loot") && help.contains("& mixed supplies"));
-    assert!(help.contains("e for the bat, t for the cudgel, v for the jacket or x for the vest"));
+    assert!(help.contains("wooden flail (z)") && help.contains("press / then a direction"));
+    assert!(help.contains("leather jacket (v)") && help.contains("Kevlar vest (x)"));
 }
 
 /// Redirecting the default command should yield one Korean frame without control sequences.
@@ -368,10 +380,7 @@ fn overmap_defaults_follow_the_selected_mode() {
 /// The default survival valley has eight guards. Striking twice kills the guard without moving.
 #[test]
 fn survival_opening_and_death() {
-    let state = |keys| -> Value {
-        serde_json::from_str(&success(&["--survival", "--replay", keys])).unwrap()
-    };
-    let wounded = state("ssssss");
+    let wounded = survival_replay("ssssss");
     assert_eq!(wounded["seed"], 42);
     assert_eq!(wounded["survival"], true);
     assert_eq!(wounded["player"], json!([101, 81]));
@@ -386,30 +395,26 @@ fn survival_opening_and_death() {
     assert_eq!(
         wounded["equipment"],
         json!({
-            "weapon":null, "armor":null, "attack_damage":40, "attack_cost":100, "protection":0
+            "weapon":null, "armor":null, "attack_damage":40, "attack_cost":100,
+            "reach":1, "protection":0, "coverage":0, "covers":[]
         })
     );
-    let kill = state("sssssss");
+    let kill = survival_replay("sssssss");
     assert_eq!(kill["kills"], 1);
     assert_eq!(kill["player"], wounded["player"]);
     assert_eq!(kill["zombies"].as_array().unwrap().len(), 7);
-    let dead = state(&format!("ssss{}sssssss", ".".repeat(40)));
+    let dead = survival_replay(&format!("ssss{}sssssss", ".".repeat(40)));
     assert_eq!(dead["phase"], "dead");
     assert_eq!(dead["hp"], 0);
     assert_eq!(dead["elapsed_moves"], 2900);
     assert_eq!(dead["kills"], 0);
 }
 
-/// Collect all four items before either fight so the clock differs only by the swing cost.
+/// Collect the same gear before either fight so the clock differs only by the swing cost.
 #[test]
 fn weapons_set_the_cost_and_damage_of_the_first_strike() {
     for (keys, cost, enemy_hp) in [("EV", 111, 14), ("TX", 80, 32)] {
-        let state: Value = serde_json::from_str(&success(&[
-            "--survival",
-            "--replay",
-            &format!("aa dddd aa {keys} ssssss"),
-        ]))
-        .unwrap();
+        let state = survival_replay(&format!("aa dddd aa {keys} ssssss"));
         assert_eq!(state["elapsed_moves"], 1500 + cost);
         assert_eq!(state["equipment"]["attack_cost"], cost);
         assert_eq!(state["equipment"]["attack_damage"], 80 - enemy_hp);
@@ -418,6 +423,22 @@ fn weapons_set_the_cost_and_damage_of_the_first_strike() {
             "id":"mon_zombie", "position":[101,82], "hp":enemy_hp
         })));
     }
+}
+
+/// Vary only the armor and replay the same two incoming blows. Neither protects the leg,
+/// but the jacket intercepts the following arm hit. A later torso hit can reach the vest.
+#[test]
+fn replay_reports_the_last_contact_and_its_actual_protection() {
+    let leg = survival_replay("aa dddd aa ev sssss");
+    assert_eq!(leg["last_hit"], json!({"part":"leg_r", "blocked":0}));
+    assert_eq!(leg["hp"], 95);
+    for (keys, blocked, hp) in [("ev", 3, 94), ("ex", 0, 91)] {
+        let hit = survival_replay(&format!("aa dddd aa {keys} ssssss"));
+        assert_eq!(hit["last_hit"], json!({"part":"arm_l", "blocked":blocked}));
+        assert_eq!(hit["hp"], hp);
+    }
+    let torso = survival_replay("aa dddd aa ex sssss ....");
+    assert_eq!(torso["last_hit"], json!({"part":"torso", "blocked":6}));
 }
 
 /// The same solution wins after a fatal encounter and restart. Replay output stays valid JSON.
@@ -448,7 +469,7 @@ fn survival_restart_restores_combat_and_replay() {
         won["equipment"],
         json!({
             "weapon":"bat", "armor":"jacket_leather", "attack_damage":66, "attack_cost":111,
-            "protection":3
+            "reach":1, "protection":3, "coverage":90, "covers":["torso","arm_l","arm_r"]
         })
     );
     assert_eq!(
@@ -459,7 +480,7 @@ fn survival_restart_restores_combat_and_replay() {
     assert_eq!(won["player"], json!([114, 29]));
     assert_eq!(won["elapsed_moves"], 20350);
     assert_eq!(won["remaining_moves"], 8150);
-    assert_eq!(won["hp"], 58);
+    assert_eq!(won["hp"], 49);
     assert_eq!(won["kills"], 2);
     assert_eq!(won["zombies"].as_array().unwrap().len(), 6);
 }

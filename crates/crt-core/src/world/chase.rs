@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use super::{World, Zombie, MOVES_PER_TURN};
-use crate::{Direction, Point};
+use crate::{BodyPart, Direction, Point, ZombieStats};
 
 const MEMORY: u64 = 5 * MOVES_PER_TURN as u64;
 const SCALE: u64 = MOVES_PER_TURN as u64;
@@ -53,15 +53,7 @@ impl World<'_> {
                     return;
                 }
                 let stats = zombie.stats;
-                let mut damage = 0;
-                for _ in 0..stats.melee_dice {
-                    damage += 1 + self.combat.below(u64::from(stats.melee_dice_sides)) as u16;
-                }
-                let blocked = damage.min(self.protection());
-                self.blocked_damage = self.blocked_damage.saturating_add(blocked);
-                let lost = (damage - blocked).min(self.hp);
-                self.hp -= lost;
-                self.damage_taken += lost;
+                self.take_hit(stats);
                 if self.hp == 0 {
                     return;
                 }
@@ -81,6 +73,41 @@ impl World<'_> {
                 zombie.position = next;
             }
         }
+    }
+
+    /// BN's neutral, same-size hit distribution. The catalog guarantees a positive total.
+    fn roll_hit_part(&mut self) -> BodyPart {
+        let weights = self.map.catalog().hit_weights();
+        let mut ticket = self
+            .hit_rolls
+            .below(weights.into_iter().map(u64::from).sum());
+        for (part, weight) in BodyPart::ALL.into_iter().zip(weights) {
+            if ticket < u64::from(weight) {
+                return part;
+            }
+            ticket -= u64::from(weight);
+        }
+        unreachable!("a positive weight must contain the ticket")
+    }
+
+    fn take_hit(&mut self, stats: ZombieStats) {
+        let mut damage = 0;
+        for _ in 0..stats.melee_dice {
+            damage += 1 + self.combat.below(u64::from(stats.melee_dice_sides)) as u16;
+        }
+        let part = self.roll_hit_part();
+        // Roll even when unarmored, so changing equipment never changes future hit locations.
+        let coverage_roll = 1 + self.hit_rolls.below(100);
+        let blocked = self
+            .armor()
+            .and_then(|item| self.armor_stats(item))
+            .filter(|armor| armor.covers(part) && coverage_roll <= u64::from(armor.coverage))
+            .map_or(0, |armor| damage.min(armor.protection));
+        self.last_hit = Some((part, blocked));
+        self.blocked_damage = self.blocked_damage.saturating_add(blocked);
+        let lost = (damage - blocked).min(self.hp);
+        self.hp -= lost;
+        self.damage_taken += lost;
     }
 
     /// Search a bounded neighborhood with terrain costs and live occupancy. Stop behind

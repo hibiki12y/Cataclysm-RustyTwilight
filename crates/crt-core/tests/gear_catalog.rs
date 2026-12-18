@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crt_core::{Catalog, Item, WeaponStats, MOVES_PER_TURN};
+use crt_core::{BodyPart, Catalog, Item, WeaponStats, MOVES_PER_TURN};
 use serde_json::{json, Value};
 
 fn catalog(items: Vec<Value>) -> anyhow::Result<Catalog> {
@@ -46,14 +46,16 @@ fn equipment_uses_catalog_values() {
         data.weapon_stats(Item::Bat),
         Some(WeaponStats {
             bashing: 31,
-            attack_cost: MOVES_PER_TURN
+            attack_cost: MOVES_PER_TURN,
+            reach: 1,
         })
     );
     assert_eq!(
         data.weapon_stats(Item::Cudgel),
         Some(WeaponStats {
             bashing: 19,
-            attack_cost: 114
+            attack_cost: 114,
+            reach: 1,
         })
     );
     assert_eq!(data.armor_protection(Item::Kevlar), Some(8));
@@ -67,6 +69,7 @@ fn invalid_equipment_reports_the_failing_record() {
     for (kind, id, field) in [
         ("GENERIC", "bat", "bashing"),
         ("GENERIC", "cudgel", "bashing"),
+        ("GENERIC", "2h_flail_wood", "bashing"),
         ("ARMOR", "kevlar", "material_thickness"),
         ("ARMOR", "jacket_leather", "material_thickness"),
     ] {
@@ -97,22 +100,38 @@ fn invalid_equipment_reports_the_failing_record() {
     }
 }
 
-/// Pin the two base attack costs and both armor values against the checkout used by the CLI.
+/// Check the supported weapons, their reach, armor by part and equal-size hit weights
+/// against the checkout used by the CLI. A missing target must give zero coverage.
 #[test]
 fn equipment_matches_the_bn_checkout() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
     let data = Catalog::load_for_mission(&path).unwrap();
-    for (item, bashing, attack_cost) in [(Item::Bat, 26, 111), (Item::Cudgel, 8, 80)] {
+    for (item, bashing, attack_cost, reach) in [
+        (Item::Bat, 26, 111, 1),
+        (Item::Cudgel, 8, 80, 1),
+        (Item::Flail, 30, 120, 2),
+    ] {
         assert_eq!(
             data.weapon_stats(item),
             Some(WeaponStats {
                 bashing,
-                attack_cost
+                attack_cost,
+                reach,
             })
         );
     }
-    assert_eq!(data.armor_protection(Item::Jacket), Some(3));
-    assert_eq!(data.armor_protection(Item::Kevlar), Some(6));
+    let jacket = data.armor_stats(Item::Jacket).unwrap();
+    let kevlar = data.armor_stats(Item::Kevlar).unwrap();
+    assert_eq!((jacket.protection, jacket.coverage), (3, 90));
+    assert_eq!((kevlar.protection, kevlar.coverage), (6, 85));
+    for part in BodyPart::ALL {
+        assert_eq!(
+            jacket.covers(part),
+            matches!(part, BodyPart::Torso | BodyPart::ArmL | BodyPart::ArmR)
+        );
+        assert_eq!(kevlar.covers(part), part == BodyPart::Torso);
+    }
+    assert_eq!(data.hit_weights(), [3333, 233, 33, 2000, 2000, 1200, 1200]);
 }
 
 /// Separate truncation matters just below both divisors. Cover mixed mass units, liter
@@ -188,4 +207,147 @@ fn malformed_measurements_do_not_change_the_swing_cost_silently() {
     let huge = json!({"type":"GENERIC","id":"bat","bashing":10,"weight":"1 g","volume":"9223372036854775807 ml"});
     let err = catalog(vec![huge]).unwrap_err();
     assert!(format!("{err:#}").contains("attack cost"), "{err:#}");
+}
+
+/// A weapon gets a third square only if it already supports reach attacks. Flags
+/// belong to the item in the data, even if a fixture assigns them to a baseball bat.
+#[test]
+fn reach_requires_the_attack_flag_and_valid_flag_names() {
+    let weapon = |flags| {
+        catalog(vec![json!({
+            "type": "GENERIC", "id": "bat", "bashing": 1, "flags": flags
+        })])
+    };
+    for (flags, reach) in [
+        (json!([]), 1),
+        (json!(["REACH3"]), 1),
+        (json!("REACH_ATTACK"), 2),
+        (json!(["REACH3", "REACH_ATTACK"]), 3),
+    ] {
+        let stats = weapon(flags).unwrap().weapon_stats(Item::Bat).unwrap();
+        assert_eq!(stats.reach, reach);
+    }
+    for flags in [Value::Null, json!(1), json!(["REACH_ATTACK", false])] {
+        let error = weapon(flags).unwrap_err();
+        assert!(format!("{error:#}").contains("flags"));
+    }
+}
+
+/// Check group names, an individual limb and both percent endpoints. A legacy
+/// thickness-only record must still cover every part on every roll.
+#[test]
+fn coverage_accepts_percent_endpoints_groups_and_individual_parts() {
+    let data = catalog(vec![
+        json!({"type":"ARMOR","id":"jacket_leather","material_thickness":7,
+               "covers":["legs","arm_l","eyes"],"coverage":0}),
+        json!({"type":"ARMOR","id":"kevlar","material_thickness":8,"covers":"arms","coverage":100}),
+    ])
+    .unwrap();
+    let jacket = data.armor_stats(Item::Jacket).unwrap();
+    let vest = data.armor_stats(Item::Kevlar).unwrap();
+    assert_eq!((jacket.coverage, vest.coverage), (0, 100));
+    assert_eq!(
+        BodyPart::ALL.map(|p| jacket.covers(p)),
+        [false, false, true, true, false, true, true]
+    );
+    assert_eq!(
+        BodyPart::ALL.map(|p| vest.covers(p)),
+        [false, false, false, true, true, false, false]
+    );
+    let flat = catalog(vec![
+        json!({"type":"ARMOR","id":"kevlar","material_thickness":8}),
+    ])
+    .unwrap()
+    .armor_stats(Item::Kevlar)
+    .unwrap();
+    assert_eq!(flat.coverage, 100);
+    assert!(BodyPart::ALL.into_iter().all(|p| flat.covers(p)));
+}
+
+/// A missing half of a coverage rule, an unknown part or an invalid percentage
+/// must identify the armor instead of granting the full legacy protection.
+#[test]
+fn malformed_armor_does_not_fall_back_to_full_coverage() {
+    for (field, value) in [
+        ("covers", None),
+        ("coverage", None),
+        ("covers", Some(json!(null))),
+        ("covers", Some(json!([]))),
+        ("covers", Some(json!(["torso", "tail"]))),
+        ("covers", Some(json!(["legs", 1]))),
+        ("coverage", Some(json!(null))),
+        ("coverage", Some(json!(-1))),
+        ("coverage", Some(json!(101))),
+        ("coverage", Some(json!(1.5))),
+        ("coverage", Some(json!("90"))),
+    ] {
+        let mut record = json!({"type":"ARMOR","id":"kevlar","material_thickness":6,
+                               "covers":["torso"],"coverage":85});
+        if let Some(value) = value {
+            record[field] = value;
+        } else {
+            record.as_object_mut().unwrap().remove(field);
+        }
+        let error = format!("{:#}", catalog(vec![record]).unwrap_err());
+        assert!(error.contains(field) && error.contains("kevlar"), "{error}");
+    }
+}
+
+/// Custom middle weights must be read by ID, independent of the order in the file.
+/// A body part such as a hand has no same-size weight in the checkout.
+#[test]
+fn hit_weights_keep_hundredths_in_body_part_order() {
+    let mut records: Vec<_> = BodyPart::ALL
+        .into_iter()
+        .zip([0.01, 0.15, 0.0, 4.5, 10.0, 25.95, 655.35])
+        .map(|(part, size)| {
+            json!({"type":"body_part","id":part.id(),"hit_size_relative":[2,size,4]})
+        })
+        .collect();
+    records.reverse();
+    records.push(json!({"type":"body_part","id":"hand_l"}));
+    let data = catalog(records).unwrap();
+    assert_eq!(data.hit_weights(), [1, 15, 0, 450, 1000, 2595, 65535]);
+    assert_eq!(
+        BodyPart::ALL.map(BodyPart::id),
+        ["torso", "head", "eyes", "arm_l", "arm_r", "leg_l", "leg_r"]
+    );
+}
+
+/// Once anatomy records are present, reject partial, repeated or unusable tables.
+/// A corrupt size must never wrap the count or leave a zero-bound random draw.
+#[test]
+fn incomplete_and_invalid_hit_weights_are_rejected() {
+    let records: Vec<_> = BodyPart::ALL
+        .into_iter()
+        .map(|part| json!({"type":"body_part","id":part.id(),"hit_size_relative":[0,0,0]}))
+        .collect();
+    assert!(catalog(records.clone())
+        .unwrap_err()
+        .to_string()
+        .contains("positive"));
+    assert!(catalog(records[..6].to_vec())
+        .unwrap_err()
+        .to_string()
+        .contains("leg_r"));
+    let mut repeated = records.clone();
+    repeated.push(records[0].clone());
+    assert!(format!("{:#}", catalog(repeated).unwrap_err()).contains("duplicate body_part torso"));
+    for sizes in [
+        json!([1]),
+        json!([1, 2, 3, 4]),
+        json!([0, "1", 0]),
+        json!([1, -1, 1]),
+        json!([1, 0.001, 1]),
+        json!([1, 655.36, 1]),
+        Value::Null,
+    ] {
+        let mut invalid = records.clone();
+        invalid[0]["hit_size_relative"] = sizes;
+        let error = format!("{:#}", catalog(invalid).unwrap_err());
+        assert!(
+            error.contains("torso") && error.contains("hit_size_relative"),
+            "{error}"
+        );
+    }
 }

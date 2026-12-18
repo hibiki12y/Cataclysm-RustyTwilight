@@ -1,4 +1,4 @@
 {
   "subtype": "distribution",
-  "entries": [ { "item": "bat" }, { "item": "jacket_leather" }, { "item": "cudgel" }, { "item": "kevlar" } ]
+  "entries": [ { "item": "jacket_leather" }, { "item": "bat" }, { "item": "cudgel" }, { "item": "kevlar" }, { "item": "2h_flail_wood" } ]
 }

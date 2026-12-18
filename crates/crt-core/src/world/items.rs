@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use anyhow::{ensure, Result};
 
 use super::{World, MOVES_PER_TURN, PLAYER_DAMAGE};
-use crate::{BandageStats, Cell, Point, WeaponStats};
+use crate::{ArmorStats, BandageStats, Cell, Point, WeaponStats};
 
 /// The objective has priority, followed by medicine and then gear.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -14,18 +14,20 @@ pub enum Item {
     Bandage,
     Bat,
     Cudgel,
+    Flail,
     Jacket,
     Kevlar,
 }
 
 impl Item {
-    pub const WEAPONS: [Self; 2] = [Self::Bat, Self::Cudgel];
+    pub const WEAPONS: [Self; 3] = [Self::Bat, Self::Cudgel, Self::Flail];
     pub const ARMORS: [Self; 2] = [Self::Jacket, Self::Kevlar];
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Battery,
         Self::Bandage,
         Self::Bat,
         Self::Cudgel,
+        Self::Flail,
         Self::Jacket,
         Self::Kevlar,
     ];
@@ -37,6 +39,7 @@ impl Item {
             Self::Bandage => "bandages",
             Self::Bat => "bat",
             Self::Cudgel => "cudgel",
+            Self::Flail => "2h_flail_wood",
             Self::Jacket => "jacket_leather",
             Self::Kevlar => "kevlar",
         }
@@ -76,7 +79,7 @@ impl World<'_> {
                 self.bandage_stats().is_some(),
                 "missing bandages definition"
             ),
-            Item::Bat | Item::Cudgel => ensure!(
+            Item::Bat | Item::Cudgel | Item::Flail => ensure!(
                 self.weapon_stats(item).is_some(),
                 "missing {} definition",
                 item.id()
@@ -169,6 +172,10 @@ impl World<'_> {
         self.map.catalog().armor_protection(item)
     }
 
+    pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
+        self.map.catalog().armor_stats(item)
+    }
+
     pub fn bat_equipped(&self) -> bool {
         self.weapon() == Some(Item::Bat)
     }
@@ -206,7 +213,12 @@ impl World<'_> {
             .map_or(MOVES_PER_TURN, |stats| stats.attack_cost)
     }
 
-    /// Damage prevented per hit, applied separately to each enemy attack.
+    /// Maximum number of squares along a straight melee attack.
+    pub fn reach(&self) -> u8 {
+        self.equipped_weapon_stats().map_or(1, |stats| stats.reach)
+    }
+
+    /// Maximum damage prevented when a hit lands on covered armor.
     pub fn protection(&self) -> u16 {
         self.armor().map_or(0, |item| {
             self.armor_protection(item)
