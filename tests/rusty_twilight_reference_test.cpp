@@ -16,6 +16,7 @@
 #include "map/mapbuffer.h"
 #include "map/mapdata.h"
 #include "map/submap.h"
+#include "map_helpers.h"
 #include "mapgen/mapgen.h"
 #include "mapgen/mapgen_constructor.h"
 #include "mapgen/mapgen_functions.h"
@@ -23,10 +24,12 @@
 #include "math/line.h"
 #include "math/rng_scope.h"
 #include "mtype.h"
+#include "options.h"
 #include "options_helpers.h"
 #include "output.h"
 #include "player_helpers.h"
 #include "skill.h"
+#include "sounds.h"
 #include "state_helpers.h"
 #include "type_id.h"
 #include "units_mass.h"
@@ -168,6 +171,72 @@ auto write_survivor(JsonOut& json) -> void {
                 write_attack(*item::spawn(itype_id(name)));
             }
         }
+    }
+    json.end_object();
+}
+
+/// Compare actual walking and running costs for a healthy, unburdened avatar. Short
+/// steps exercise the configured floor, and diagonals exercise both rounding stages.
+auto write_movement(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    clear_map();
+    const auto cleanup = on_out_of_scope([]() { sounds::reset_sounds(); });
+    auto& you = get_avatar();
+    clear_character(you, false);
+    const auto maximum = you.get_stamina_max();
+    const auto threshold = maximum / 10;
+    json.start_object();
+    json.member("minimum", get_option<int>("MIN_MOVE_COST"));
+    for (const auto stamina : {0, threshold - 1, threshold, threshold + 1, maximum}) {
+        you.set_stamina(stamina);
+        json.member("can_run." + std::to_string(stamina), static_cast<int>(you.can_run()));
+    }
+    for (const auto mode : {CMM_WALK, CMM_RUN}) {
+        you.set_stamina(maximum);
+        you.set_movement_mode(mode);
+        REQUIRE(you.movement_mode_is(mode));
+        const auto pace = mode == CMM_RUN ? "run" : "walk";
+        for (const auto diagonal : {false, true}) {
+            const auto costs =
+                diagonal ? std::array{35, 142, 177, 284} : std::array{25, 100, 125, 200};
+            for (const auto base : costs) {
+                const auto prefix =
+                    string_format("%s.%s.%d.", pace, diagonal ? "diag" : "axis", base);
+                const auto moves = you.run_cost(base, diagonal);
+                json.member(prefix + "moves", moves);
+                for (const auto stamina : {maximum, maximum / 8}) {
+                    you.set_stamina(stamina);
+                    you.burn_move_stamina(moves);
+                    json.member(prefix + std::to_string(stamina), stamina - you.get_stamina());
+                }
+            }
+        }
+    }
+
+    // Two running steps use one turn. The second step leaves exactly 10% or one
+    // point more before recovery, so on_move_effects must decide the pace first.
+    auto& here = get_map();
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    const auto east = origin + tripoint_rel_ms::east();
+    for (const auto& pos : {origin, east}) {
+        here.ter_set(pos, ter_id("t_floor"));
+        here.furn_set(pos, furn_id("f_null"));
+    }
+    for (const auto start : {threshold + 116, threshold + 117}) {
+        clear_character(you, false);
+        you.setpos(origin);
+        you.set_stamina(start);
+        you.set_moves(100);
+        you.toggle_run_mode();
+        REQUIRE(you.movement_mode_is(CMM_RUN));
+        REQUIRE(g->walk_move(east));
+        REQUIRE(g->walk_move(origin));
+        REQUIRE(you.bub_pos() == origin);
+        const auto prefix = "round_trip." + std::to_string(start) + ".";
+        json.member(prefix + "moves", 100 - you.moves);
+        you.update_stamina(1);
+        json.member(prefix + "stamina", you.get_stamina());
+        json.member(prefix + "running", static_cast<int>(you.movement_mode_is(CMM_RUN)));
     }
     json.end_object();
 }
@@ -459,6 +528,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_placements(json);
     json.member("survivor");
     write_survivor(json);
+    json.member("movement");
+    write_movement(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

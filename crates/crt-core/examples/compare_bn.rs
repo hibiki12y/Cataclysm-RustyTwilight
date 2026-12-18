@@ -7,8 +7,8 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    BodyPart, Catalog, Definition, Distance, Item, MapLibrary, MapSpec, Point, SpawnKind, Survivor,
-    ZombieKind,
+    Action, BodyPart, Catalog, Definition, Direction, Distance, Item, MapLibrary, MapSpec, Outcome,
+    Point, SpawnKind, Survivor, World, ZombieKind,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -21,6 +21,7 @@ struct Reference {
     // BN stores the heal actor's bandages_power as a float. Do not round it to a CRT integer.
     items: BTreeMap<String, f64>,
     survivor: BTreeMap<String, u32>,
+    movement: BTreeMap<String, u32>,
     hit_weights: BTreeMap<String, u16>,
     lines: Vec<Line>,
     steps: Vec<Step>,
@@ -266,6 +267,78 @@ fn compare_survivor(data: &Catalog, expected: &BTreeMap<String, u32>) -> Result<
     compare_fields("survivor", expected, fields)
 }
 
+/// Compare movement previews and the automatic switch to walking at the end of a run.
+fn compare_movement(data: &Catalog, expected: &BTreeMap<String, u32>) -> Result<()> {
+    let rules = data.stamina_rules();
+    let maximum = rules.maximum;
+    let threshold = maximum / 10;
+    let profile = |stamina| Survivor {
+        stamina,
+        ..Survivor::new(data)
+    };
+    let mut fields = vec![("minimum".to_owned(), rules.min_move_cost)];
+    for stamina in [
+        0,
+        threshold.saturating_sub(1),
+        threshold,
+        threshold + 1,
+        maximum,
+    ] {
+        fields.push((
+            format!("can_run.{stamina}"),
+            u32::from(profile(stamina).can_run(maximum)),
+        ));
+    }
+    for (pace, running) in [("walk", false), ("run", true)] {
+        for (axis, diagonal, costs) in [
+            ("axis", false, [25, 100, 125, 200]),
+            ("diag", true, [35, 142, 177, 284]),
+        ] {
+            for base in costs {
+                let key = format!("{pace}.{axis}.{base}");
+                let moves = rules.move_cost(base, diagonal, running);
+                fields.push((format!("{key}.moves"), moves));
+                for stamina in [maximum, maximum / 8] {
+                    fields.push((
+                        format!("{key}.{stamina}"),
+                        profile(stamina).move_burn(moves, rules, running),
+                    ));
+                }
+            }
+        }
+    }
+
+    // Both runs recover past 10% on the last step. Only one should still be running.
+    let floor: MapSpec = serde_json::from_value(json!({"rows":[".."],"fill_ter":"t_floor"}))?;
+    for start in [threshold + 116, threshold + 117] {
+        let mut world = World::new(floor.build(data)?, Point { x: 0, y: 0 })?;
+        world.set_survivor(profile(start))?;
+        ensure!(
+            world.apply(Action::ToggleRun) == Outcome::Running,
+            "could not start running"
+        );
+        for direction in [Direction::East, Direction::West] {
+            ensure!(
+                world.apply(Action::Step(direction)) == Outcome::Moved,
+                "blocked run"
+            );
+        }
+        let key = format!("round_trip.{start}");
+        fields.extend([
+            (
+                format!("{key}.moves"),
+                u32::try_from(world.elapsed_moves())?,
+            ),
+            (
+                format!("{key}.stamina"),
+                world.survivor().context("missing survivor")?.stamina,
+            ),
+            (format!("{key}.running"), u32::from(world.is_running())),
+        ]);
+    }
+    compare_fields("movement", expected, fields)
+}
+
 fn compare_step(data: &Catalog, step: &Step) -> Result<()> {
     let mut terrain = BTreeMap::new();
     let mut furniture = BTreeMap::new();
@@ -384,6 +457,7 @@ fn main() -> Result<()> {
     compare_layer(&reference.furniture, data.furnishings(), "f_null")?;
     compare_stats(&data, &reference)?;
     compare_survivor(&data, &reference.survivor)?;
+    compare_movement(&data, &reference.movement)?;
     ensure!(
         !reference.lines.is_empty() && !reference.steps.is_empty(),
         "missing BN samples"
@@ -402,12 +476,13 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} survivor stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} survivor stats, {} movement stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
         reference.items.len(),
         reference.survivor.len(),
+        reference.movement.len(),
         reference.hit_weights.len(),
         reference.lines.len(),
         reference.steps.len()
