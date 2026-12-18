@@ -1,0 +1,178 @@
+//! BN group placements and explicit loot. See jmapgen_item_group, jmapgen_loot and
+//! mapgen_constructor::place_items. The preview records base ids and counts before packaging.
+
+use anyhow::{bail, ensure, Context, Result};
+use serde::Deserialize;
+
+use super::spawn::{defaulted, Range, SpawnRolls};
+use super::{ItemSource, Spawn, SpawnKind};
+use crate::{present, random::Random, Catalog, Point};
+
+/// One draw places the whole collection on the same square, including duplicate entries.
+fn place(out: &mut SpawnRolls, position: Point, items: Vec<(String, u32)>) -> Result<()> {
+    // The calling rule has already reserved one attempt for the draw itself.
+    out.reserve(u16::try_from(items.len().saturating_sub(1)).context("too many loot entries")?)?;
+    out.spawns
+        .extend(items.into_iter().map(|(id, count)| Spawn {
+            kind: SpawnKind::Item,
+            id,
+            position,
+            count,
+        }));
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ItemPlacement {
+    item: ItemSource,
+    #[serde(default, deserialize_with = "present")]
+    x: Option<Range>,
+    #[serde(default, deserialize_with = "present")]
+    y: Option<Range>,
+    #[serde(default, deserialize_with = "defaulted::<_, 1>")]
+    chance: Option<Range>,
+    #[serde(default, deserialize_with = "defaulted::<_, 1>")]
+    repeat: Option<Range>,
+    // Some palettes specify additional per-item state, outside an id/count preview.
+    #[serde(default)]
+    ammo: u8,
+    #[serde(default)]
+    magazine: u8,
+    #[serde(default, rename = "damage", deserialize_with = "present")]
+    _damage: Option<Range>,
+}
+
+impl ItemPlacement {
+    pub(super) fn validate(&self, size: Option<(u16, u16)>, catalog: &Catalog) -> Result<()> {
+        match size {
+            Some((w, h)) => {
+                self.x.context("missing x coordinate")?.check_axis("x", w)?;
+                self.y.context("missing y coordinate")?.check_axis("y", h)?;
+            }
+            None => ensure!(
+                self.x.is_none() && self.y.is_none(),
+                "coordinates in a symbol rule"
+            ),
+        }
+        let (lo, hi) = self.chance.unwrap_or(Range::Fixed(1)).bounds();
+        ensure!(lo > 0 && hi <= 100, "item group chance must be in 1..=100");
+        ensure!(
+            self.ammo <= 100 && self.magazine <= 100,
+            "invalid ammunition percentage"
+        );
+        self.item.validate(catalog)
+    }
+
+    pub(super) fn roll(
+        &self,
+        at: Option<Point>,
+        catalog: &Catalog,
+        rng: &mut Random,
+        out: &mut SpawnRolls,
+    ) -> Result<()> {
+        let repeat = self.repeat.unwrap_or(Range::Fixed(1));
+        let location = if at.is_some() { 1 } else { repeat.pick(rng) };
+        let attempts = location.max(repeat.pick(rng));
+        out.reserve(attempts)?;
+        for _ in 0..attempts {
+            // At the default item rate BN's roll_remainder(chance / 100) yields zero or one.
+            let chance = self.chance.unwrap_or(Range::Fixed(1)).pick(rng);
+            if chance < 100 && rng.below(100) >= u64::from(chance) {
+                continue;
+            }
+            let position = match at {
+                Some(p) => p,
+                None => Point {
+                    x: self.x.context("missing x coordinate")?.pick(rng),
+                    y: self.y.context("missing y coordinate")?.pick(rng),
+                },
+            };
+            let items = self.item.roll(catalog, rng, &mut out.group_budget)?;
+            place(out, position, items)?;
+        }
+        Ok(())
+    }
+}
+
+/// Unlike place_items, place_loot explicitly distinguishes an item id from a group id.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LootPlacement {
+    #[serde(default, deserialize_with = "present")]
+    item: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    group: Option<String>,
+    x: Range,
+    y: Range,
+    #[serde(default, deserialize_with = "present")]
+    chance: Option<u16>,
+    #[serde(default, deserialize_with = "defaulted::<_, 1>")]
+    repeat: Option<Range>,
+    #[serde(default)]
+    ammo: u8,
+    #[serde(default)]
+    magazine: u8,
+}
+
+impl LootPlacement {
+    pub(super) fn validate(&self, (width, height): (u16, u16), catalog: &Catalog) -> Result<()> {
+        self.x.check_axis("x", width)?;
+        self.y.check_axis("y", height)?;
+        ensure!(self.chance.unwrap_or(100) <= 100, "invalid loot chance");
+        ensure!(
+            self.ammo <= 100 && self.magazine <= 100,
+            "invalid ammunition percentage"
+        );
+        match (&self.item, &self.group) {
+            (Some(id), None) => ensure!(catalog.has_item(id), "unknown loot item {id}"),
+            (None, Some(id)) => {
+                ensure!(catalog.item_groups.contains(id), "unknown loot group {id}")
+            }
+            _ => bail!("expected exactly one of item or group in place_loot"),
+        }
+        Ok(())
+    }
+
+    pub(super) fn roll(
+        &self,
+        catalog: &Catalog,
+        rng: &mut Random,
+        out: &mut SpawnRolls,
+    ) -> Result<()> {
+        // load_objects<jmapgen_loot> clamps either repeat endpoints or chance at rate 1.0.
+        let repeat = self.repeat.unwrap_or(Range::Fixed(1));
+        let mut chance = self.chance.unwrap_or(100);
+        let repeat = match repeat {
+            Range::Fixed(1) | Range::Pair([_, 1]) => {
+                chance = chance.max(1);
+                repeat
+            }
+            _ => {
+                let (lo, hi) = repeat.bounds();
+                Range::Pair([lo.max(1), hi.max(1)])
+            }
+        };
+        let attempts = repeat.pick(rng).max(1);
+        out.reserve(attempts)?;
+        for _ in 0..attempts {
+            if chance < 100 && rng.below(100) >= u64::from(chance) {
+                continue;
+            }
+            let items = match &self.item {
+                Some(id) => vec![(id.clone(), 1)],
+                None => catalog.item_groups.roll(
+                    self.group.as_deref().context("missing loot group")?,
+                    rng,
+                    &mut out.group_budget,
+                )?,
+            };
+            let position = Point {
+                x: self.x.pick(rng),
+                y: self.y.pick(rng),
+            };
+            place(out, position, items)?;
+        }
+        Ok(())
+    }
+}

@@ -1,4 +1,4 @@
-//! Single-monster mapgen uses MonsterGroupManager::GetResultFromGroup with no population budget.
+//! BN monster group draws with and without a population budget. See src/mongroup.cpp.
 //! Project the group table at BN's default start (spring, 08:00 on the day of the cataclysm).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -6,8 +6,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 
-use super::check_cycles;
-use crate::{random::Random, Catalog};
+use super::spawn::{Range, SpawnRolls};
+use super::{check_cycles, Spawn, SpawnKind};
+use crate::{random::Random, Catalog, Point};
 
 #[derive(Debug, Default)]
 pub(crate) struct MonsterGroups(BTreeMap<String, Group>);
@@ -17,13 +18,21 @@ struct Group {
     fallback: Option<String>,
     total: u64,
     frequencies: u64,
-    entries: Vec<(u32, Target)>,
+    entries: Vec<Member>,
+}
+
+#[derive(Debug)]
+struct Member {
+    frequency: u32,
+    target: Target,
+    pack_size: Range,
+    cost_multiplier: u32,
 }
 
 #[derive(Debug)]
 enum Target {
     Monster(String),
-    Group { id: String, multiple: bool },
+    Group(String),
 }
 
 #[derive(Deserialize)]
@@ -46,7 +55,10 @@ struct Entry {
     monster_group: Option<String>,
     freq: Option<u32>,
     weight: Option<u32>,
-    pack_size: Option<[u32; 2]>,
+    #[serde(default, deserialize_with = "crate::present")]
+    pack_size: Option<[u16; 2]>,
+    #[serde(default, deserialize_with = "crate::present")]
+    cost_multiplier: Option<u32>,
     starts: Option<Time>,
     ends: Option<Time>,
     #[serde(default)]
@@ -131,18 +143,23 @@ impl Group {
             let active = entry.active()?;
             let [min, max] = entry.pack_size.unwrap_or([1, 1]);
             ensure!(min <= max, "invalid monster group pack_size");
-            // jmapgen_monster ignores the leaf result's pack size. A subgroup pack, however,
-            // would produce several separate results, outside this single-draw projection.
             let target = match (entry.monster, entry.monster_group) {
                 (Some(id), None) => Target::Monster(id),
-                (None, Some(id)) => Target::Group {
-                    id,
-                    multiple: max > 1,
-                },
+                (None, Some(id)) => Target::Group(id),
                 _ => bail!("expected exactly one of monster and monster_group"),
             };
-            self.entries
-                .push((if active { frequency } else { 0 }, target));
+            // GetResultFromGroup only rolls packs when the maximum exceeds one.
+            // In particular GROUP_WATER_TOWER_TANK's [0, 1] always contributes one.
+            self.entries.push(Member {
+                frequency: if active { frequency } else { 0 },
+                target,
+                pack_size: if max > 1 {
+                    Range::Pair([min, max])
+                } else {
+                    Range::Fixed(1)
+                },
+                cost_multiplier: entry.cost_multiplier.unwrap_or(1),
+            });
         }
         // Inactive entries never consume a ticket, but still contribute to the original total.
         let base = record.freq_total.map(u64::from).unwrap_or(self.total);
@@ -157,19 +174,27 @@ impl Group {
         Ok(())
     }
 
-    fn ticket(&self, mut roll: u64) -> Option<&Target> {
-        for (frequency, target) in &self.entries {
-            if roll < u64::from(*frequency) {
-                return Some(target);
+    /// A single draw can scan an entire sparse group, even if it yields no monster.
+    fn draw(&self, rng: &mut Random, remaining: &mut usize) -> Result<Option<&Member>> {
+        *remaining = remaining
+            .checked_sub(self.entries.len().max(1))
+            .context("monster group expansion too large")?;
+        Ok(self.ticket(rng.below(self.total)))
+    }
+
+    fn ticket(&self, mut roll: u64) -> Option<&Member> {
+        for member in &self.entries {
+            if roll < u64::from(member.frequency) {
+                return Some(member);
             }
-            roll -= u64::from(*frequency);
+            roll -= u64::from(member.frequency);
         }
         None
     }
 
     fn subgroups(&self) -> impl Iterator<Item = &String> {
-        self.entries.iter().filter_map(|(_, target)| match target {
-            Target::Group { id, .. } => Some(id),
+        self.entries.iter().filter_map(|m| match &m.target {
+            Target::Group(id) => Some(id),
             Target::Monster(_) => None,
         })
     }
@@ -207,10 +232,10 @@ impl MonsterGroups {
             if let Some(id) = &group.fallback {
                 check(id)?;
             }
-            for (_, target) in &group.entries {
-                match target {
+            for member in &group.entries {
+                match &member.target {
                     Target::Monster(id) => check(id)?,
-                    Target::Group { id, .. } => ensure!(
+                    Target::Group(id) => ensure!(
                         self.0.contains_key(id),
                         "monster group {name}: unknown subgroup {id}"
                     ),
@@ -218,6 +243,16 @@ impl MonsterGroups {
             }
         }
         check_cycles("monster group", &self.0, Group::subgroups)
+    }
+
+    fn get(&self, id: &str) -> Result<&Group> {
+        self.0
+            .get(id)
+            .with_context(|| format!("unknown monster group {id}"))
+    }
+
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.0.contains_key(id)
     }
 
     /// A single placement must support every reachable subgroup before drawing a ticket.
@@ -228,14 +263,10 @@ impl MonsterGroups {
             if !visited.insert(name) {
                 continue;
             }
-            let group = self
-                .0
-                .get(name)
-                .with_context(|| format!("unknown monster group {name}"))?;
-            for (_, target) in &group.entries {
-                if let Target::Group { id, multiple } = target {
+            for member in &self.get(name)?.entries {
+                if let Target::Group(id) = &member.target {
                     ensure!(
-                        !multiple,
+                        member.pack_size.bounds().1 == 1,
                         "multiple draws from subgroup {id} are unsupported"
                     );
                     pending.push(id);
@@ -245,28 +276,95 @@ impl MonsterGroups {
         Ok(())
     }
 
-    pub(crate) fn pick<'a>(&'a self, id: &str, rng: &mut Random) -> Result<Option<&'a str>> {
+    pub(super) fn pick<'a>(
+        &'a self,
+        id: &str,
+        rng: &mut Random,
+        remaining: &mut usize,
+    ) -> Result<Option<&'a str>> {
         let mut next = id;
         let mut fallback = None;
         for _ in 0..self.0.len() {
-            let group = self
-                .0
-                .get(next)
-                .with_context(|| format!("unknown monster group {next}"))?;
+            let group = self.get(next)?;
             fallback = group.fallback.as_deref().or(fallback);
-            match group.ticket(rng.below(group.total)) {
-                None => return Ok(fallback),
-                Some(Target::Monster(id)) => return Ok(Some(id)),
-                Some(Target::Group {
-                    id,
-                    multiple: false,
-                }) => next = id,
-                Some(Target::Group { id, multiple: true }) => {
-                    bail!("multiple draws from subgroup {id} are unsupported")
+            let Some(member) = group.draw(rng, remaining)? else {
+                return Ok(fallback);
+            };
+            match &member.target {
+                Target::Monster(id) => return Ok(Some(id)),
+                Target::Group(id) => {
+                    ensure!(
+                        member.pack_size.bounds().1 == 1,
+                        "multiple draws from subgroup {id} are unsupported"
+                    );
+                    next = id;
                 }
             }
         }
         bail!("unknown or cyclic monster group {next}")
+    }
+
+    /// Draw once at one spawn point. A subgroup's pack rolls its children independently.
+    /// A leaf's pack is one result with several creatures and can overspend the budget.
+    pub(super) fn draw_pack(
+        &self,
+        id: &str,
+        position: Point,
+        rng: &mut Random,
+        out: &mut SpawnRolls,
+    ) -> Result<u64> {
+        enum Step<'a> {
+            Draw(&'a Group),
+            Default(&'a str, usize),
+        }
+        out.reserve(1)?;
+        let mut pending = vec![Step::Draw(self.get(id)?)];
+        let mut cost = 0;
+        let mut results = 0;
+        while let Some(step) = pending.pop() {
+            let (id, count) = match step {
+                Step::Draw(group) => {
+                    if let Some(member) = group.draw(rng, &mut out.group_budget)? {
+                        let count = member.pack_size.pick(rng);
+                        match &member.target {
+                            Target::Monster(id) => {
+                                cost +=
+                                    (u64::from(member.cost_multiplier) * u64::from(count)).max(1);
+                                (id.as_str(), count)
+                            }
+                            Target::Group(id) => {
+                                // Charge all child draws before growing the stack, including misses.
+                                out.reserve(count)?;
+                                let child = self.get(id)?;
+                                if let Some(fallback) = &group.fallback {
+                                    pending.push(Step::Default(fallback, results));
+                                }
+                                pending.extend((0..count).map(|_| Step::Draw(child)));
+                                continue;
+                            }
+                        }
+                    } else if let Some(fallback) = &group.fallback {
+                        (fallback.as_str(), 1)
+                    } else {
+                        continue;
+                    }
+                }
+                Step::Default(id, before) if before == results => (id, 1),
+                Step::Default(..) => continue,
+            };
+            results += 1;
+            if count != 0 {
+                out.spawns.push(Spawn {
+                    kind: SpawnKind::Monster,
+                    id: id.to_owned(),
+                    position,
+                    count: u32::from(count),
+                });
+            }
+        }
+        // A missed top-level ticket costs one. Also guarantee progress when every nested
+        // group misses, even if this group only points at an empty subgroup.
+        Ok(cost.max(1))
     }
 }
 
@@ -295,7 +393,7 @@ mod tests {
             {"monster":"mon_a","weight":1}]}"#).unwrap();
         let g = &groups.0["wild"];
         let tickets: Vec<_> = (0..g.total)
-            .map(|n| match g.ticket(n) {
+            .map(|n| match g.ticket(n).map(|m| &m.target) {
                 Some(Target::Monster(id)) => id.as_str(),
                 None => "-",
                 _ => panic!("unexpected subgroup"),
@@ -314,12 +412,22 @@ mod tests {
             .unwrap();
         groups.validate(&catalog()).unwrap();
         let mut rng = Random(42);
-        assert_eq!(groups.pick("inner", &mut rng).unwrap(), None);
-        assert_eq!(groups.pick("outer", &mut rng).unwrap(), Some("mon_a"));
+        let mut remaining = 100;
+        assert_eq!(
+            groups.pick("inner", &mut rng, &mut remaining).unwrap(),
+            None
+        );
+        assert_eq!(
+            groups.pick("outer", &mut rng, &mut remaining).unwrap(),
+            Some("mon_a")
+        );
         groups
             .add(r#"{"name":"inner","monsters":[{"monster":"mon_b","freq":2}],"auto_total":true}"#)
             .unwrap();
-        assert_eq!(groups.pick("outer", &mut rng).unwrap(), Some("mon_b"));
+        assert_eq!(
+            groups.pick("outer", &mut rng, &mut remaining).unwrap(),
+            Some("mon_b")
+        );
     }
 
     /// Later definitions append, unless override explicitly replaces the earlier definition.
@@ -392,6 +500,145 @@ mod tests {
         assert!(groups.validate_single("missing").is_err());
     }
 
+    /// Two draws from the same subgroup can give different packs. Only leaf costs count,
+    /// including the minimum debit of one for a zero cost multiplier.
+    #[test]
+    fn nested_packs_draw_independently_and_charge_leaf_costs() {
+        let mut groups = MonsterGroups::default();
+        groups
+            .add(
+                r#"{"id":"outer","default":"mon_b","monsters":[
+            {"monster_group":"inner","freq":1000,"pack_size":[2,2],"cost_multiplier":100}
+        ]}"#,
+            )
+            .unwrap();
+        groups
+            .add(
+                r#"{"id":"inner","monsters":[
+            {"monster":"mon_a","weight":1,"pack_size":[3,3],"cost_multiplier":2},
+            {"monster":"mon_b","weight":1,"pack_size":[4,4],"cost_multiplier":0}
+        ]}"#,
+            )
+            .unwrap();
+        groups.validate(&catalog()).unwrap();
+        let mut out = SpawnRolls::default();
+        let pos = Point { x: 3, y: 6 };
+        let cost = groups
+            .draw_pack("outer", pos, &mut Random(0), &mut out)
+            .unwrap();
+        assert_eq!(cost, 7);
+        let packs: Vec<_> = out
+            .spawns
+            .iter()
+            .map(|s| (s.id.as_str(), s.count, s.position))
+            .collect();
+        assert_eq!(packs, [("mon_a", 3, pos), ("mon_b", 4, pos)]);
+    }
+
+    /// Empty nested draws trigger the parent default once. A child with its own default
+    /// produces one result per child draw and suppresses the parent fallback.
+    #[test]
+    fn group_defaults_apply_after_all_child_draws() {
+        let mut groups = MonsterGroups::default();
+        groups
+            .add(
+                r#"{"id":"outer","default":"mon_a","monsters":[
+            {"monster_group":"inner","freq":1000,"pack_size":[2,2]}
+        ]}"#,
+            )
+            .unwrap();
+        let mut out = SpawnRolls::default();
+        let mut rng = Random(0);
+        for fallback in ["mon_null", "mon_b"] {
+            groups
+                .add(&format!(r#"{{"id":"inner","default":"{fallback}"}}"#))
+                .unwrap();
+            let cost = groups
+                .draw_pack("outer", Point { x: 0, y: 0 }, &mut rng, &mut out)
+                .unwrap();
+            assert_eq!(cost, 1);
+        }
+        let ids: Vec<_> = out.spawns.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["mon_a", "mon_b", "mon_b"]);
+    }
+
+    /// BN rolls a pack only when max > 1. For [0,2], a zero draw costs one but adds no marker.
+    #[test]
+    fn zero_pack_draws_never_leave_empty_markers() {
+        let mut groups = MonsterGroups::default();
+        for max in [1, 2] {
+            groups
+                .add(&format!(
+                    r#"{{"id":"g","override":true,"monsters":[
+                {{"monster":"mon_a","freq":1000,"pack_size":[0,{max}]}}
+            ]}}"#
+                ))
+                .unwrap();
+            let mut out = SpawnRolls::default();
+            let cost = groups
+                .draw_pack("g", Point { x: 0, y: 0 }, &mut Random(0), &mut out)
+                .unwrap();
+            assert_eq!(cost, 1);
+            assert_eq!(out.spawns.len(), usize::from(max == 1));
+            assert!(out.spawns.iter().all(|s| s.count == 1));
+        }
+    }
+
+    /// Single placements and packs share the cost of scanning a sparse subgroup.
+    #[test]
+    fn sparse_groups_charge_every_draw_against_the_map_budget() {
+        let mut groups = MonsterGroups::default();
+        groups
+            .add(r#"{"id":"outer","monsters":[{"monster_group":"inner","freq":1000}]}"#)
+            .unwrap();
+        groups
+            .add(
+                r#"{"id":"inner","monsters":[
+            {"monster":"mon_a","freq":0},{"monster":"mon_b","freq":1000}
+        ]}"#,
+            )
+            .unwrap();
+        let mut rng = Random(42);
+        let mut out = SpawnRolls::default();
+        out.group_budget = 5;
+        assert_eq!(
+            groups
+                .pick("outer", &mut rng, &mut out.group_budget)
+                .unwrap(),
+            Some("mon_b")
+        );
+        assert_eq!(out.group_budget, 2);
+        let err = groups
+            .draw_pack("outer", Point { x: 0, y: 0 }, &mut rng, &mut out)
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("monster group expansion too large"));
+        assert!(out.spawns.is_empty());
+    }
+
+    /// Reserve a nested pack before expanding it, even if its children always miss.
+    #[test]
+    fn nested_pack_cannot_bypass_the_attempt_limit() {
+        let mut groups = MonsterGroups::default();
+        groups
+            .add(
+                r#"{"id":"g","monsters":[
+            {"monster_group":"empty","freq":1000,"pack_size":[65535,65535]}
+        ]}"#,
+            )
+            .unwrap();
+        groups.add(r#"{"id":"empty"}"#).unwrap();
+        let mut out = SpawnRolls::default();
+        let err = groups
+            .draw_pack("g", Point { x: 0, y: 0 }, &mut Random(0), &mut out)
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .contains("too many mapgen placement attempts"));
+        assert!(out.spawns.is_empty());
+    }
+
     /// Invalid ranges or ambiguous choices cannot be left for the random number generator.
     #[test]
     fn rejects_malformed_groups() {
@@ -400,6 +647,9 @@ mod tests {
             r#"{"id":"x","monsters":[{"monster":"mon_a","monster_group":"x","freq":1}]}"#,
             r#"{"id":"x","monsters":[{"monster":"mon_a","weight":3,"freq":1}]}"#,
             r#"{"id":"x","monsters":[{"monster":"mon_a","weight":1,"pack_size":[4,2]}]}"#,
+            r#"{"id":"x","monsters":[{"monster":"mon_a","weight":1,"pack_size":null}]}"#,
+            r#"{"id":"x","monsters":[{"monster":"mon_a","freq":1,"cost_multiplier":-1}]}"#,
+            r#"{"id":"x","monsters":[{"monster":"mon_a","freq":1,"cost_multiplier":null}]}"#,
         ] {
             assert!(MonsterGroups::default().add(record).is_err(), "{record}");
         }

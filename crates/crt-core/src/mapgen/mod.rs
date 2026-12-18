@@ -1,7 +1,10 @@
 //! Seeded tiles, loose items and monster spawns from a single-level JSON mapgen object.
 
 mod groups;
+mod item_groups;
 mod library;
+mod loot;
+mod monster_placement;
 mod palette;
 mod region;
 mod spawn;
@@ -15,7 +18,11 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{random::Random, Catalog, Map, Point};
 pub(crate) use groups::MonsterGroups;
+pub(crate) use item_groups::ItemGroups;
+pub use item_groups::ItemSource;
 pub use library::MapLibrary;
+use loot::{ItemPlacement, LootPlacement};
+use monster_placement::MonsterPlacement;
 pub(crate) use palette::{validate_palettes, NamedPalette, Palette};
 pub(crate) use region::{Region, RegionSettings};
 use spawn::SpawnRule;
@@ -67,11 +74,72 @@ pub struct MapSpec {
     place_item: Vec<SpawnRule>,
     #[serde(default)]
     place_monster: Vec<SpawnRule>,
+    #[serde(default)]
+    place_items: Vec<ItemPlacement>,
+    #[serde(default)]
+    place_loot: Vec<LootPlacement>,
+    #[serde(default)]
+    place_monsters: Vec<MonsterPlacement>,
     #[serde(flatten)]
     palette: Palette,
 }
 
+/// Every rule is validated before drawing, including rules on unused palette keys.
+#[derive(Clone, Copy)]
+enum Piece<'a> {
+    Direct(SpawnKind, &'a SpawnRule),
+    Items(&'a ItemPlacement),
+    Loot(&'a LootPlacement),
+    Monsters(&'a MonsterPlacement),
+}
+
+impl Piece<'_> {
+    fn validate(self, size: Option<(u16, u16)>, catalog: &Catalog) -> Result<()> {
+        match self {
+            Self::Direct(kind, rule) => rule.validate(kind, size, catalog),
+            Self::Items(rule) => rule.validate(size, catalog),
+            Self::Loot(rule) => rule.validate(size.context("loot requires coordinates")?, catalog),
+            Self::Monsters(rule) => rule.validate(size, catalog),
+        }
+    }
+
+    fn roll(
+        self,
+        point: Option<Point>,
+        map: &Map,
+        streams: &mut Streams,
+        out: &mut spawn::SpawnRolls,
+    ) -> Result<()> {
+        match self {
+            Self::Direct(_, rule) => rule.roll(point, map.catalog(), &mut streams.direct, out),
+            Self::Items(rule) => rule.roll(point, map.catalog(), &mut streams.items, out),
+            Self::Loot(rule) => rule.roll(map.catalog(), &mut streams.items, out),
+            Self::Monsters(rule) => rule.roll(point, map, &mut streams.monsters, out),
+        }
+    }
+}
+
+struct Streams {
+    direct: Random,
+    items: Random,
+    monsters: Random,
+}
+
 impl MapSpec {
+    fn coordinate_rules(&self) -> impl Iterator<Item = Piece<'_>> {
+        self.place_item
+            .iter()
+            .map(|r| Piece::Direct(SpawnKind::Item, r))
+            .chain(self.place_items.iter().map(Piece::Items))
+            .chain(self.place_loot.iter().map(Piece::Loot))
+            .chain(self.place_monsters.iter().map(Piece::Monsters))
+            .chain(
+                self.place_monster
+                    .iter()
+                    .map(|r| Piece::Direct(SpawnKind::Monster, r)),
+            )
+    }
+
     fn dimensions(&self) -> Result<(u16, u16)> {
         let height = u16::try_from(self.rows.len()).context("map too tall")?;
         let first = self.rows.first().context("map has no rows")?;
@@ -92,21 +160,15 @@ impl MapSpec {
     /// Use an independent stream so adding a spawn cannot change a terrain or furniture roll.
     pub fn build_populated<'a>(&self, catalog: &'a Catalog, seed: u64) -> Result<GeneratedMap<'a>> {
         let mut rng = Random(seed);
-        let mut spawn_rng = Random(seed ^ 0x7370_6177_6e73_0001);
-        let mut rolls = spawn::SpawnRolls::default();
+        let mut streams = Streams {
+            direct: Random(seed ^ 0x7370_6177_6e73_0001),
+            items: Random(seed ^ 0x6974_656d_7300_0001),
+            monsters: Random(seed ^ 0x7061_636b_7300_0001),
+        };
         let (width, height) = self.dimensions()?;
-        let coordinates = self
-            .place_item
-            .iter()
-            .map(|rule| (SpawnKind::Item, rule))
-            .chain(
-                self.place_monster
-                    .iter()
-                    .map(|rule| (SpawnKind::Monster, rule)),
-            );
-        for (kind, rule) in coordinates.clone() {
-            rule.validate(kind, Some((width, height)), catalog)
-                .with_context(|| format!("invalid {kind:?} placement"))?;
+        for (i, rule) in self.coordinate_rules().enumerate() {
+            rule.validate(Some((width, height)), catalog)
+                .with_context(|| format!("invalid coordinate placement {}", i + 1))?;
         }
         let fill = self
             .fill_ter
@@ -119,17 +181,21 @@ impl MapSpec {
             .transpose()?;
         let placements = self.palette.prepare(catalog, &mut rng)?;
         let mut cells = Vec::new();
+        let mut pending = Vec::new();
         for (y, row) in self.rows.iter().enumerate() {
             let start = cells.len();
             for (x, key) in row.graphemes(true).enumerate() {
                 palette::check_key(key)?;
-                let pos = Point {
-                    x: u16::try_from(x).context("map too wide")?,
-                    y: y as u16,
-                };
-                placements
-                    .spawn(catalog, key, pos, &mut spawn_rng, &mut rolls)
-                    .with_context(|| format!("spawn key {key:?} at ({x}, {y})"))?;
+                let pieces = placements.pieces(key);
+                if !pieces.is_empty() {
+                    pending.push((
+                        Point {
+                            x: u16::try_from(x).context("map too wide")?,
+                            y: y as u16,
+                        },
+                        pieces,
+                    ));
+                }
                 cells.push(
                     placements
                         .cell(catalog, key, fill, &mut rng)
@@ -141,12 +207,23 @@ impl MapSpec {
                 "uneven map row at y={y}"
             );
         }
-        catalog.region.apply(catalog, &mut cells, &mut rng);
-        for (_, rule) in coordinates {
-            rule.roll(None, catalog, &mut spawn_rng, &mut rolls)?;
+        // BN probes passability after painting the rows, before replacing regional templates.
+        let mut map = Map::from_cells(catalog, width, height, cells);
+        let mut rolls = spawn::SpawnRolls::default();
+        for (point, pieces) in pending {
+            for &piece in pieces {
+                piece
+                    .roll(Some(point), &map, &mut streams, &mut rolls)
+                    .with_context(|| format!("placement at {point:?}"))?;
+            }
         }
+        for (i, rule) in self.coordinate_rules().enumerate() {
+            rule.roll(None, &map, &mut streams, &mut rolls)
+                .with_context(|| format!("coordinate placement {}", i + 1))?;
+        }
+        map.resolve_region(&mut rng);
         Ok(GeneratedMap {
-            map: Map::from_cells(catalog, width, height, cells),
+            map,
             spawns: rolls.spawns,
         })
     }

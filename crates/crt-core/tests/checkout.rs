@@ -43,6 +43,26 @@ fn loads_checkout() {
     assert_eq!(catalog.furniture("f_minifridge_off").unwrap().cost, -1);
 }
 
+/// Wall definitions also declare mining loot with external item references. A partial
+/// checkout can play the fixed mission, while map tools still flag the missing items.
+#[test]
+fn mission_tiles_do_not_require_unrelated_mining_loot() {
+    let tiles = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json/furniture_and_terrain");
+    let mission = Catalog::load_for_mission(&tiles).unwrap();
+    assert_eq!(mission.terrain("t_floor").unwrap().cost, 2);
+    assert_eq!(mission.item_group_count(), 0);
+    for err in [
+        Catalog::load(&tiles).unwrap_err(),
+        Catalog::check(&tiles).unwrap_err(),
+    ] {
+        let why = format!("{err:#}");
+        assert!(
+            why.contains("rock_mining_extra") && why.contains("material_rocksalt"),
+            "{why}"
+        );
+    }
+}
+
 /// Pin the battery, bandage and equipment values used in the terminal missions.
 #[test]
 fn reads_mission_supplies_from_bn() {

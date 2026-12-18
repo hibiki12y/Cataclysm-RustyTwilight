@@ -1,0 +1,713 @@
+//! Project BN item groups onto item ids and quantities before containers, charges and damage.
+//! See Item_factory::load_item_group and Item_group::create in the BN checkout.
+
+use std::collections::BTreeMap;
+
+use anyhow::{bail, ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::check_cycles;
+use crate::{random::Random, Catalog};
+
+const EMPTY: &str = "EMPTY_GROUP";
+
+#[derive(Debug, Default)]
+pub(crate) struct ItemGroups(BTreeMap<String, Group>);
+
+/// The `item` member of BN's `items` and `place_items`. Strings can also name individual items.
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "Value")]
+pub struct ItemSource(Source);
+
+#[derive(Debug)]
+enum Source {
+    Named(String),
+    Inline(Group),
+}
+
+#[derive(Debug)]
+enum Target {
+    Item(String),
+    Group(String),
+    Inline(Group),
+}
+
+#[derive(Debug)]
+struct Entry {
+    target: Target,
+    modifiers: Box<[Target]>,
+    probability: u32,
+    count: [i32; 2],
+}
+
+#[derive(Debug, Default)]
+struct Group {
+    collection: bool,
+    entries: Vec<Entry>,
+    total: u64,
+}
+
+fn id(value: &Value) -> Result<&str> {
+    value
+        .as_str()
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+        .context("expected a non-empty item or group id")
+}
+
+fn number(value: &Value) -> Result<i32> {
+    value
+        .as_i64()
+        .and_then(|n| n.try_into().ok())
+        .context("expected an integer")
+}
+
+fn list<'a>(value: &'a Value, name: &str) -> Result<&'a [Value]> {
+    match value.get(name) {
+        None => Ok(&[]),
+        Some(Value::Array(entries)) => Ok(entries),
+        Some(_) => bail!("expected an array for {name}"),
+    }
+}
+
+impl Entry {
+    /// These ids belong to the generated item, so validate them without dropping extra
+    /// loose items on the map. Only contents can combine several item and group ids.
+    fn modifiers(value: &Value) -> Result<Box<[Target]>> {
+        let mut refs = Vec::new();
+        for (item, group, many) in [
+            ("ammo-item", "ammo-group", false),
+            ("container-item", "container-group", false),
+            ("contents-item", "contents-group", true),
+        ] {
+            ensure!(
+                many || value.get(item).is_none() || value.get(group).is_none(),
+                "cannot combine {item} and {group}"
+            );
+            for key in [item, group] {
+                let Some(raw) = value.get(key) else { continue };
+                let names = match raw {
+                    Value::Array(names) if many => names.as_slice(),
+                    _ => std::slice::from_ref(raw),
+                };
+                for name in names {
+                    let name = id(name).context(key)?.to_owned();
+                    refs.push(if key == item {
+                        Target::Item(name)
+                    } else {
+                        Target::Group(name)
+                    });
+                }
+            }
+        }
+        Ok(refs.into_boxed_slice())
+    }
+
+    fn parse(value: &Value, field: &str) -> Result<Option<Self>> {
+        // Only items/groups accept shorthand strings and [id, weight] pairs.
+        let (target, probability) = if let Value::Object(obj) = value {
+            if !obj.is_empty() && obj.keys().all(|key| key.starts_with("//")) {
+                return Ok(None);
+            }
+            let probability = value.get("prob").map(number).transpose()?.unwrap_or(100);
+            // BN discards nonpositive weights before checking references. The checkout
+            // deliberately includes missing item ids with prob=0 in player_crafted.
+            if probability <= 0 {
+                return Ok(None);
+            }
+            let target = match (
+                value.get("item"),
+                value.get("group"),
+                value.get("collection"),
+                value.get("distribution"),
+            ) {
+                (Some(item), None, None, None) => Target::Item(id(item)?.into()),
+                (None, Some(group), None, None) => Target::Group(id(group)?.into()),
+                (None, None, Some(_), None) => {
+                    Target::Inline(Group::nested(list(value, "collection")?, true)?)
+                }
+                (None, None, None, Some(_)) => {
+                    Target::Inline(Group::nested(list(value, "distribution")?, false)?)
+                }
+                _ => bail!("expected exactly one item, group, collection or distribution"),
+            };
+            (target, probability)
+        } else {
+            ensure!(field != "entries", "expected item group entry object");
+            let (name, probability) = match value {
+                Value::Array(pair) if pair.len() == 2 => (id(&pair[0])?, number(&pair[1])?),
+                Value::String(_) if field != "old" => (id(value)?, 100),
+                _ => bail!("invalid {field} shorthand in item group"),
+            };
+            if probability <= 0 {
+                return Ok(None);
+            }
+            let target = if field == "groups" {
+                Target::Group(name.into())
+            } else {
+                Target::Item(name.into())
+            };
+            (target, probability)
+        };
+        let mut count = [1, 1];
+        if !matches!(target, Target::Inline(_)) {
+            count = match value.get("count") {
+                None => count,
+                Some(Value::Array(pair)) if pair.len() == 2 => {
+                    [number(&pair[0])?, number(&pair[1])?]
+                }
+                Some(n) => [number(n).context("invalid item count")?; 2],
+            };
+            for (i, key) in ["count-min", "count-max"].iter().enumerate() {
+                if let Some(value) = value.get(*key) {
+                    count[i] = number(value)?;
+                }
+            }
+            count.sort_unstable();
+            ensure!(
+                count[1] <= i32::from(u16::MAX),
+                "item group count too large"
+            );
+        }
+        Ok(Some(Self {
+            target,
+            modifiers: Self::modifiers(value)?,
+            probability: probability as u32,
+            count,
+        }))
+    }
+
+    fn count(&self, rng: &mut Random) -> u32 {
+        let [lo, hi] = self.count;
+        let n = if lo == hi {
+            i64::from(lo)
+        } else {
+            i64::from(lo) + rng.below(u64::from(hi.abs_diff(lo)) + 1) as i64
+        };
+        // Single_item_creator::create only spawns while cnt > 0.
+        n.max(0) as u32
+    }
+}
+
+impl Group {
+    fn nested(values: &[Value], collection: bool) -> Result<Self> {
+        let mut group = Self {
+            collection,
+            ..Self::default()
+        };
+        group.extend(values, "entries")?;
+        Ok(group)
+    }
+
+    fn extend(&mut self, values: &[Value], field: &str) -> Result<()> {
+        for (i, value) in values.iter().enumerate() {
+            if let Some(mut entry) =
+                Entry::parse(value, field).with_context(|| format!("{field} entry {}", i + 1))?
+            {
+                if self.collection {
+                    entry.probability = entry.probability.min(100);
+                }
+                self.total += u64::from(entry.probability);
+                self.entries.push(entry);
+            }
+        }
+        Ok(())
+    }
+
+    fn load(value: &Value, default: &str, previous: Option<Self>) -> Result<Self> {
+        let object = value.as_object().context("expected an item group object")?;
+        for key in object.keys() {
+            ensure!(
+                key.starts_with("//")
+                    || matches!(
+                        key.as_str(),
+                        "id" | "type"
+                            | "subtype"
+                            | "items"
+                            | "groups"
+                            | "entries"
+                            | "delete"
+                            | "ammo"
+                            | "magazine"
+                            | "purge"
+                    ),
+                "unknown item group field {key:?}"
+            );
+        }
+        let subtype = value.get("subtype").map(id).transpose()?.unwrap_or(default);
+        let collection = match subtype {
+            "old" | "distribution" => false,
+            "collection" => true,
+            _ => bail!("unknown item group subtype {subtype:?}"),
+        };
+        for key in ["ammo", "magazine"] {
+            if let Some(p) = value.get(key) {
+                ensure!((0..=100).contains(&number(p)?), "invalid {key} percentage");
+            }
+        }
+        let purge = value
+            .get("purge")
+            .map(|p| p.as_bool().context("invalid purge"))
+            .transpose()?
+            .unwrap_or(false);
+        let mut group = previous.filter(|_| !purge).unwrap_or_else(|| Self {
+            collection,
+            ..Self::default()
+        });
+        ensure!(
+            group.collection == collection,
+            "item group type changed without purge"
+        );
+        if subtype == "old" {
+            group.extend(list(value, "items")?, "old")?;
+            return Ok(group);
+        }
+        for key in ["entries", "items", "groups"] {
+            group.extend(list(value, key)?, key)?;
+        }
+        // BN's remove_specific_* methods delete just the first direct match.
+        for deletion in list(value, "delete")? {
+            let target = match (deletion.get("item"), deletion.get("group")) {
+                (Some(item), None) => Target::Item(id(item)?.into()),
+                (None, Some(group)) => Target::Group(id(group)?.into()),
+                _ => bail!("invalid item group deletion"),
+            };
+            if let Some(index) = group
+                .entries
+                .iter()
+                .position(|e| match (&e.target, &target) {
+                    (Target::Item(a), Target::Item(b)) | (Target::Group(a), Target::Group(b)) => {
+                        a == b
+                    }
+                    _ => false,
+                })
+            {
+                group.total -= u64::from(group.entries.remove(index).probability);
+            }
+        }
+        Ok(group)
+    }
+
+    fn validate<'a>(
+        &'a self,
+        data: &Catalog,
+        groups: &ItemGroups,
+        edges: &mut Vec<&'a String>,
+    ) -> Result<()> {
+        for target in self
+            .entries
+            .iter()
+            .flat_map(|entry| std::iter::once(&entry.target).chain(entry.modifiers.iter()))
+        {
+            match target {
+                Target::Item(name) => {
+                    ensure!(name == "null" || data.has_item(name), "unknown item {name}")
+                }
+                Target::Group(name) => {
+                    ensure!(groups.contains(name), "unknown item group {name}");
+                    edges.push(name);
+                }
+                Target::Inline(group) => group.validate(data, groups, edges)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ItemGroups {
+    pub(crate) fn add(&mut self, text: &str) -> Result<()> {
+        let value: Value = serde_json::from_str(text)?;
+        let name = id(&value["id"])?;
+        let group = Group::load(&value, "old", self.0.remove(name))
+            .with_context(|| format!("item group {name}"))?;
+        self.0.insert(name.into(), group);
+        Ok(())
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        name == EMPTY || self.0.contains_key(name)
+    }
+
+    pub(crate) fn validate(&self, catalog: &Catalog) -> Result<()> {
+        let mut edges = BTreeMap::new();
+        for (name, group) in &self.0 {
+            let links = edges.entry(name.clone()).or_insert_with(Vec::new);
+            group
+                .validate(catalog, self, links)
+                .with_context(|| format!("item group {name}"))?;
+        }
+        check_cycles("item group", &edges, |links| links.iter().copied())
+    }
+
+    pub(crate) fn roll(
+        &self,
+        name: &str,
+        rng: &mut Random,
+        remaining: &mut usize,
+    ) -> Result<Vec<(String, u32)>> {
+        let mut draw = Draw::new(self, rng, remaining);
+        draw.named(name, 0)?;
+        Ok(draw.items)
+    }
+}
+
+impl TryFrom<Value> for ItemSource {
+    type Error = anyhow::Error;
+
+    fn try_from(value: Value) -> Result<Self> {
+        Ok(Self(match &value {
+            Value::String(_) => Source::Named(id(&value)?.into()),
+            Value::Array(entries) => Source::Inline(Group::nested(entries, true)?),
+            _ => Source::Inline(Group::load(&value, "collection", None)?),
+        }))
+    }
+}
+
+impl ItemSource {
+    pub(super) fn validate(&self, catalog: &Catalog) -> Result<()> {
+        match &self.0 {
+            Source::Named(name) => ensure!(
+                catalog.item_groups.contains(name) || catalog.has_item(name),
+                "unknown item group or item {name}"
+            ),
+            Source::Inline(group) => {
+                group.validate(catalog, &catalog.item_groups, &mut Vec::new())?
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn roll(
+        &self,
+        catalog: &Catalog,
+        rng: &mut Random,
+        remaining: &mut usize,
+    ) -> Result<Vec<(String, u32)>> {
+        let groups = &catalog.item_groups;
+        match &self.0 {
+            Source::Named(name) if !groups.contains(name) && catalog.has_item(name) => {
+                Ok(vec![(name.clone(), 1)])
+            }
+            Source::Named(name) => groups.roll(name, rng, remaining),
+            Source::Inline(group) => {
+                let mut draw = Draw::new(groups, rng, remaining);
+                draw.group(group, 0)?;
+                Ok(draw.items)
+            }
+        }
+    }
+
+    /// Draw one complete supply from a fresh stream. Preserve separate entries on the same tile.
+    pub fn generate(&self, catalog: &Catalog, seed: u64) -> Result<Vec<(String, u32)>> {
+        self.validate(catalog)?;
+        self.roll(catalog, &mut Random(seed), &mut usize::from(u16::MAX))
+    }
+}
+
+/// Bound nested group expansion even when all reached groups are empty.
+struct Draw<'a> {
+    groups: &'a ItemGroups,
+    rng: &'a mut Random,
+    remaining: &'a mut usize,
+    items: Vec<(String, u32)>,
+}
+
+impl<'a> Draw<'a> {
+    fn new(groups: &'a ItemGroups, rng: &'a mut Random, remaining: &'a mut usize) -> Self {
+        Self {
+            groups,
+            rng,
+            remaining,
+            items: Vec::new(),
+        }
+    }
+
+    fn named(&mut self, name: &str, depth: u32) -> Result<()> {
+        if let Some(group) = self.groups.0.get(name) {
+            self.group(group, depth)
+        } else {
+            ensure!(name == EMPTY, "unknown item group {name}");
+            Ok(())
+        }
+    }
+
+    fn group(&mut self, group: &Group, depth: u32) -> Result<()> {
+        ensure!(depth < 64, "item group nesting too deep");
+        if group.entries.is_empty() {
+            return Ok(());
+        }
+        *self.remaining = self
+            .remaining
+            .checked_sub(group.entries.len())
+            .context("item group expansion too large")?;
+        let mut ticket = if group.collection {
+            0
+        } else {
+            self.rng.below(group.total)
+        };
+        for entry in &group.entries {
+            let weight = u64::from(entry.probability);
+            if group.collection {
+                if weight < 100 && self.rng.below(100) >= weight {
+                    continue;
+                }
+            } else if ticket >= weight {
+                ticket -= weight;
+                continue;
+            }
+            let count = entry.count(self.rng);
+            match &entry.target {
+                Target::Item(name) if count > 0 && name != "null" => {
+                    self.items.push((name.clone(), count))
+                }
+                Target::Item(_) => {}
+                Target::Group(name) => {
+                    *self.remaining = self
+                        .remaining
+                        .checked_sub(count as usize)
+                        .context("item group expansion too large")?;
+                    for _ in 0..count {
+                        self.named(name, depth + 1)?;
+                    }
+                }
+                Target::Inline(inner) => self.group(inner, depth + 1)?,
+            }
+            if !group.collection {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::path::Path;
+
+    fn catalog(defs: Vec<Value>) -> Result<Catalog> {
+        let mut records = vec![
+            json!({"type":"terrain","id":"t","name":"t","symbol":".","move_cost":2}),
+            json!({"type":"GENERIC","id":"wood"}),
+            json!({"type":"GENERIC","id":"stone"}),
+        ];
+        for mut entry in defs {
+            entry["type"] = json!("item_group");
+            records.push(entry);
+        }
+        Catalog::from_json(&serde_json::to_string(&records)?)
+    }
+
+    fn draw(data: &Catalog, value: Value, seed: u64) -> Result<Vec<(String, u32)>> {
+        let source: ItemSource = serde_json::from_value(value)?;
+        source.generate(data, seed)
+    }
+
+    /// One distribution ticket selects one entry. Group ids win over coincident item ids.
+    #[test]
+    fn legacy_and_modern_weights_share_the_same_tickets() {
+        let data = catalog(vec![
+            json!({"id":"wood","items":[["stone",1],{"item":"wood","prob":2}]}),
+            json!({"id":"modern","subtype":"distribution","entries":[{"item":"stone","prob":1}],
+                   "items":[["wood",2]]}),
+        ])
+        .unwrap();
+        for (seed, expected) in [(0, "wood"), (1, "wood"), (3, "stone")] {
+            for id in ["wood", "modern"] {
+                assert_eq!(
+                    draw(&data, json!(id), seed).unwrap(),
+                    [(expected.to_owned(), 1)]
+                );
+            }
+        }
+        assert_eq!(
+            draw(&data, json!("stone"), 42).unwrap(),
+            [("stone".into(), 1)]
+        );
+    }
+
+    /// Seed zero yields 35 then 0. Each collection entry gets its own percentage check.
+    #[test]
+    fn collection_rolls_independently_and_preserves_order() {
+        let data = catalog(vec![]).unwrap();
+        let entries = json!([
+            {"item":"stone","prob":35},
+            {"item":"wood","prob":1,"count":[2,2]},
+            {"item":"stone","prob":150},
+            {"item":"wood","count":-1},
+            {"item":"null"}
+        ]);
+        let expected = [("wood".to_owned(), 2), ("stone".to_owned(), 1)];
+        assert_eq!(draw(&data, entries.clone(), 0).unwrap(), expected);
+        assert_eq!(
+            draw(&data, json!({"entries": entries}), 0).unwrap(),
+            expected
+        );
+    }
+
+    /// Repeated groups redraw their contents, while a repeated item keeps one combined count.
+    #[test]
+    fn nested_group_counts_are_independent_draws() {
+        let data = catalog(vec![
+            json!({"id":"pair","subtype":"distribution","items":[["wood",1],["stone",1]]}),
+            json!({"id":"kit","subtype":"collection",
+                   "entries":[{"collection":[{"group":"pair","count":2}]}],
+                   "items":[{"item":"wood","count":1,"count-min":4,"count-max":4}],
+                   "groups":["EMPTY_GROUP",["pair",100]]}),
+        ])
+        .unwrap();
+        assert_eq!(
+            draw(&data, json!("kit"), 0).unwrap(),
+            [
+                ("stone".into(), 1),
+                ("wood".into(), 1),
+                ("wood".into(), 4),
+                ("stone".into(), 1)
+            ]
+        );
+        for (seed, n) in [(0, 5), (6, 2)] {
+            let entry = json!([{"distribution":[{"item":"stone","count":[2,5]}]}]);
+            // The subgroup consumes one distribution ticket before the count roll.
+            let direct = json!([{"item":"stone","count":[2,5]}]);
+            assert_eq!(draw(&data, direct, seed).unwrap(), [("stone".into(), n)]);
+            assert_eq!(
+                draw(&data, entry, seed).unwrap(),
+                [("stone".into(), if seed == 0 { 2 } else { 3 })]
+            );
+        }
+    }
+
+    /// Appending to an existing id keeps its type. Deletion removes the first match, purge resets it.
+    #[test]
+    fn extensions_deletion_and_purge() {
+        let base = json!({"id":"g","subtype":"collection","items":["stone","wood","stone"]});
+        let ext =
+            json!({"id":"g","subtype":"collection","items":["wood"],"delete":[{"item":"stone"}]});
+        let data = catalog(vec![base.clone(), ext.clone()]).unwrap();
+        assert_eq!(
+            draw(&data, json!("g"), 0).unwrap(),
+            [("wood".into(), 1), ("stone".into(), 1), ("wood".into(), 1)]
+        );
+        let mut replace = json!({"id":"g","items":[["stone",1]]});
+        assert!(catalog(vec![base.clone(), replace.clone()]).is_err());
+        replace["purge"] = json!(true);
+        let data = catalog(vec![base, ext, replace]).unwrap();
+        assert_eq!(draw(&data, json!("g"), 0).unwrap(), [("stone".into(), 1)]);
+    }
+
+    /// Validate every positive-weight edge, including a nested cycle or a rare broken alternative.
+    #[test]
+    fn bad_references_fail_before_random_selection() {
+        for (entry, reason) in [
+            (json!({"item":"typo","prob":1}), "unknown item typo"),
+            (json!({"group":"bad"}), "unknown item group bad"),
+            (json!({"item":"wood","contents-group":"b"}), "cycle"),
+            (
+                json!({"collection":[{"distribution":[{"group":"b"}]}]}),
+                "cycle",
+            ),
+        ] {
+            let err = catalog(vec![
+                json!({"id":"a","items":[["wood",1000],entry]}),
+                json!({"id":"b","items":[{"group":"a"}]}),
+            ])
+            .unwrap_err();
+            assert!(format!("{err:#}").contains(reason), "{err:#}");
+        }
+        let data = catalog(vec![
+            json!({"id":"off","items":[["typo",-1],{"group":"off","prob":0}]}),
+        ])
+        .unwrap();
+        assert!(draw(&data, json!("off"), 0).unwrap().is_empty());
+        assert!(draw(&data, json!("EMPTY_GROUP"), 0).unwrap().is_empty());
+        assert!(draw(&data, json!([{"group":"stone"}]), 0).is_err());
+        assert!(draw(&data, json!("missing"), 0).is_err());
+    }
+
+    /// A container, contents and ammunition modify the same item. They are not loose drops.
+    #[test]
+    fn modifiers_validate_references_without_extra_drops() {
+        let data = catalog(vec![json!({"id":"parts","items":[["stone",100]]})]).unwrap();
+        let entry = json!({"item":"wood","container-item":"stone","ammo-group":"parts",
+            "contents-item":["stone","wood"],"contents-group":"parts","charges":10});
+        assert_eq!(
+            draw(&data, json!([entry]), 0).unwrap(),
+            [("wood".into(), 1)]
+        );
+        for key in [
+            "container-item",
+            "ammo-group",
+            "contents-item",
+            "contents-group",
+        ] {
+            let mut invalid = entry.clone();
+            invalid[key] = json!("unknown");
+            assert!(draw(&data, json!([invalid]), 0).is_err(), "{key}");
+        }
+    }
+
+    /// Reject ambiguous ids, missing range endpoints and invalid weights in inline rules.
+    #[test]
+    fn malformed_item_groups_are_diagnosed() {
+        let data = catalog(vec![]).unwrap();
+        for value in [
+            json!({"subtype":"invalid"}),
+            json!({"ammo":101,"items":["wood"]}),
+            json!([{"item":"wood","ammo-item":"wood","ammo-group":"EMPTY_GROUP"}]),
+            json!({"item":"wood"}),
+            json!({"items":[["wood"]]}),
+            json!([{"item":"wood","group":"g"}]),
+            json!([{"item":"wood","prob":0.5}]),
+            json!([{"item":"wood","count":[1]}]),
+            json!([{"item":"wood","count":65536}]),
+            json!([{"item":"wood","count":null}]),
+            json!([{"collection":true}]),
+            json!({"groups":[null]}),
+            json!(null),
+            json!(""),
+        ] {
+            assert!(draw(&data, value.clone(), 0).is_err(), "{value}");
+        }
+    }
+
+    /// The same work budget is shared across rolls, even when an empty group yields no markers.
+    #[test]
+    fn draw_budget_includes_empty_subgroups() {
+        let data = catalog(vec![]).unwrap();
+        let source: ItemSource =
+            serde_json::from_value(json!([{"group":"EMPTY_GROUP","count":2}])).unwrap();
+        let mut rng = Random(42);
+        let mut remaining = 5;
+        assert!(source
+            .roll(&data, &mut rng, &mut remaining)
+            .unwrap()
+            .is_empty());
+        assert!(source.roll(&data, &mut rng, &mut remaining).is_err());
+        let many = json!([{"group":"EMPTY_GROUP","count":65535}]);
+        assert!(draw(&data, many, 0).is_err());
+    }
+
+    /// Exercise all named BN groups, including sparse, empty and multiply defined ones.
+    #[test]
+    fn checkout_item_group_draws_reference_concrete_items() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let groups = &data.item_groups;
+        assert_eq!(groups.len(), 2828);
+        for id in groups.0.keys() {
+            for seed in [0, 42] {
+                let result = groups
+                    .roll(id, &mut Random(seed), &mut usize::from(u16::MAX))
+                    .unwrap_or_else(|e| panic!("{id}: {e:#}"));
+                for (item, n) in result {
+                    assert!(data.has_item(&item) && n > 0, "{id}: {item} x{n}");
+                }
+            }
+        }
+    }
+}

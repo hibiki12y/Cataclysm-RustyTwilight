@@ -1,4 +1,4 @@
-//! BN palette layers for terrain, furniture and direct item and monster placements.
+//! BN palette layers for terrain, furniture and item and monster placements.
 //! Palettes are layered in declaration order. A null placement is a no-op.
 
 use std::collections::BTreeMap;
@@ -9,8 +9,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::weights::{Selection, Weighted};
-use super::{spawn::SpawnRolls, SpawnKind, SpawnRule};
-use crate::{random::Random, Catalog, Cell, Definition, Point};
+use super::{ItemPlacement, MonsterPlacement, Piece, SpawnKind, SpawnRule};
+use crate::{random::Random, Catalog, Cell, Definition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Layer {
@@ -175,13 +175,13 @@ impl Rule {
 /// Multiple pieces on one key run in order. An array here is not a weighted choice.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
-enum Pieces {
-    One(SpawnRule),
-    Many(Vec<SpawnRule>),
+enum Pieces<T> {
+    One(T),
+    Many(Vec<T>),
 }
 
-impl Pieces {
-    fn rules(&self) -> &[SpawnRule] {
+impl<T> Pieces<T> {
+    fn rules(&self) -> &[T] {
         match self {
             Self::One(rule) => std::slice::from_ref(rule),
             Self::Many(rules) => rules,
@@ -194,12 +194,16 @@ struct Mapping {
     terrain: Option<Rule>,
     furniture: Option<Rule>,
     #[serde(default, deserialize_with = "crate::present")]
-    item: Option<Pieces>,
+    item: Option<Pieces<SpawnRule>>,
     #[serde(default, deserialize_with = "crate::present")]
-    monster: Option<Pieces>,
+    monster: Option<Pieces<SpawnRule>>,
+    #[serde(default, deserialize_with = "crate::present")]
+    items: Option<Pieces<ItemPlacement>>,
+    #[serde(default, deserialize_with = "crate::present")]
+    monsters: Option<Pieces<MonsterPlacement>>,
 }
 
-/// Only singular item/monster rules are projected. Plural group layers are separate in BN.
+/// BN has separate layers for direct placements and group draws.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct Palette {
@@ -208,8 +212,10 @@ pub(crate) struct Palette {
     terrain: BTreeMap<String, Rule>,
     furniture: BTreeMap<String, Rule>,
     mapping: BTreeMap<String, Mapping>,
-    item: BTreeMap<String, Pieces>,
-    monster: BTreeMap<String, Pieces>,
+    item: BTreeMap<String, Pieces<SpawnRule>>,
+    monster: BTreeMap<String, Pieces<SpawnRule>>,
+    items: BTreeMap<String, Pieces<ItemPlacement>>,
+    monsters: BTreeMap<String, Pieces<MonsterPlacement>>,
 }
 
 #[derive(Deserialize)]
@@ -228,6 +234,20 @@ pub(super) fn check_key(key: &str) -> Result<()> {
 }
 
 impl Palette {
+    /// CRT missions take only terrain and furniture from named BN palettes.
+    pub(crate) fn clear_spawns(&mut self) {
+        self.item.clear();
+        self.monster.clear();
+        self.items.clear();
+        self.monsters.clear();
+        for entry in self.mapping.values_mut() {
+            entry.item = None;
+            entry.monster = None;
+            entry.items = None;
+            entry.monsters = None;
+        }
+    }
+
     /// For each layer BN loads "mapping" first and the layer's own dictionary second.
     fn rules(&self) -> impl Iterator<Item = (&str, Layer, &Rule)> {
         self.mapping
@@ -252,31 +272,40 @@ impl Palette {
             )
     }
 
-    fn spawn_rules(&self) -> impl Iterator<Item = (&str, SpawnKind, &Pieces)> {
-        [
-            (SpawnKind::Item, &self.item),
-            (SpawnKind::Monster, &self.monster),
-        ]
-        .into_iter()
-        .flat_map(|(kind, pieces)| {
-            let mapped = self.mapping.iter().filter_map(move |(key, entry)| {
-                let piece = match kind {
-                    SpawnKind::Item => entry.item.as_ref(),
-                    SpawnKind::Monster => entry.monster.as_ref(),
-                }?;
-                Some((key.as_str(), kind, piece))
-            });
-            mapped.chain(pieces.iter().map(move |(k, v)| (k.as_str(), kind, v)))
-        })
+    fn layer<'a, T>(
+        &'a self,
+        mapped: fn(&Mapping) -> &Option<Pieces<T>>,
+        direct: &'a BTreeMap<String, Pieces<T>>,
+    ) -> impl Iterator<Item = (&'a str, &'a T)> {
+        self.mapping
+            .iter()
+            .filter_map(move |(key, entry)| mapped(entry).as_ref().map(|r| (key, r)))
+            .chain(direct)
+            .flat_map(|(key, pieces)| pieces.rules().iter().map(move |r| (key.as_str(), r)))
+    }
+
+    fn spawn_rules(&self) -> impl Iterator<Item = (&str, Piece<'_>)> {
+        let items = self
+            .layer(|m| &m.items, &self.items)
+            .map(|(k, r)| (k, Piece::Items(r)));
+        let monsters = self
+            .layer(|m| &m.monsters, &self.monsters)
+            .map(|(k, r)| (k, Piece::Monsters(r)));
+        let item = self
+            .layer(|m| &m.item, &self.item)
+            .map(|(k, r)| (k, Piece::Direct(SpawnKind::Item, r)));
+        let monster = self
+            .layer(|m| &m.monster, &self.monster)
+            .map(|(k, r)| (k, Piece::Direct(SpawnKind::Monster, r)));
+        items.chain(monsters).chain(item).chain(monster)
     }
 
     fn validate(&self, catalog: &Catalog) -> Result<()> {
-        for (key, kind, pieces) in self.spawn_rules() {
+        for (key, piece) in self.spawn_rules() {
             check_key(key)?;
-            for rule in pieces.rules() {
-                rule.validate(kind, None, catalog)
-                    .with_context(|| format!("{kind:?} key {key:?}"))?;
-            }
+            piece
+                .validate(None, catalog)
+                .with_context(|| format!("placement key {key:?}"))?;
         }
         for (name, param) in &self.parameters {
             if let Some(layer) = param.layer() {
@@ -317,7 +346,7 @@ pub(crate) fn validate_palettes(catalog: &Catalog) -> Result<()> {
 struct Layers<'a> {
     terrain: Vec<&'a Rule>,
     furniture: Vec<&'a Rule>,
-    spawns: Vec<&'a SpawnRule>,
+    spawns: Vec<Piece<'a>>,
 }
 
 #[derive(Default)]
@@ -362,13 +391,9 @@ impl Palette {
                 out.args
                     .insert(name, (param.default.pick(rng), param.layer()));
             }
-            for (key, _, pieces) in palette.spawn_rules() {
-                reserve(pieces.rules().len())?;
-                out.keys
-                    .entry(key)
-                    .or_default()
-                    .spawns
-                    .extend(pieces.rules());
+            for (key, piece) in palette.spawn_rules() {
+                reserve(1)?;
+                out.keys.entry(key).or_default().spawns.push(piece);
             }
             for (key, layer, rule) in palette.rules() {
                 reserve(1)?;
@@ -384,20 +409,10 @@ impl Palette {
 }
 
 impl Placements<'_> {
-    pub(super) fn spawn(
-        &self,
-        catalog: &Catalog,
-        key: &str,
-        pos: Point,
-        rng: &mut Random,
-        out: &mut SpawnRolls,
-    ) -> Result<()> {
-        if let Some(layers) = self.keys.get(key) {
-            for rule in &layers.spawns {
-                rule.roll(Some(pos), catalog, rng, out)?;
-            }
-        }
-        Ok(())
+    pub(super) fn pieces(&self, key: &str) -> &[Piece<'_>] {
+        self.keys
+            .get(key)
+            .map_or(&[], |layers| layers.spawns.as_slice())
     }
 
     pub fn cell<'a>(

@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::mapgen::{
-    validate_palettes, MapLibrary, MonsterGroups, NamedPalette, Palette, Region, RegionSettings,
+    validate_palettes, ItemGroups, MapLibrary, MonsterGroups, NamedPalette, Palette, Region,
+    RegionSettings,
 };
 
 /// Number of applications in a pack and the fields of its BN heal action.
@@ -140,6 +141,7 @@ pub struct Catalog {
     bandage: Option<BandageStats>,
     battery_capacity: Option<u16>,
     pub(crate) groups: MonsterGroups,
+    pub(crate) item_groups: ItemGroups,
     pub(crate) palettes: BTreeMap<String, Palette>,
     pub(crate) region: Region,
 }
@@ -167,12 +169,31 @@ impl Catalog {
 
     /// Read regular .json and .jsonc files recursively. Symlinks and non-JSON files are skipped.
     pub fn load(root: &Path) -> Result<Self> {
-        Self::read(root, false).map(|(catalog, _)| catalog)
+        Self::read(root, Sources::default()).map(|(catalog, _)| catalog)
+    }
+
+    /// Missions supply their own placements. Keep the BN tile layers, but omit spawn
+    /// groups, which can reference items outside a partial terrain data directory.
+    pub fn load_for_mission(root: &Path) -> Result<Self> {
+        Self::read(
+            root,
+            Sources {
+                mission_only: true,
+                ..Sources::default()
+            },
+        )
+        .map(|(catalog, _)| catalog)
     }
 
     /// Index supported standalone JSON maps only for previews and data audits.
     pub fn load_with_maps(root: &Path) -> Result<(Self, MapLibrary)> {
-        Self::read(root, true)
+        Self::read(
+            root,
+            Sources {
+                maps: Some(MapLibrary::default()),
+                ..Sources::default()
+            },
+        )
     }
 
     /// Build tiles and spawns for every supported record, including all weighted variants.
@@ -182,14 +203,10 @@ impl Catalog {
         Ok((catalog, maps.record_count()))
     }
 
-    fn read(root: &Path, load_maps: bool) -> Result<(Self, MapLibrary)> {
+    fn read(root: &Path, mut sources: Sources) -> Result<(Self, MapLibrary)> {
         let mut files = Vec::new();
         collect_files(root, &mut files)?;
         files.sort();
-        let mut sources = Sources {
-            maps: load_maps.then(MapLibrary::default),
-            ..Sources::default()
-        };
         for file in files {
             let text = read_data_file(&file).with_context(|| file.display().to_string())?;
             sources
@@ -252,6 +269,11 @@ impl Catalog {
 
     pub fn battery_capacity(&self) -> Option<u16> {
         self.battery_capacity
+    }
+
+    /// Named group definitions, excluding the engine's built-in EMPTY_GROUP.
+    pub fn item_group_count(&self) -> usize {
+        self.item_groups.len()
     }
 
     pub fn palette_names(&self) -> impl ExactSizeIterator<Item = &str> {
@@ -360,6 +382,7 @@ type Table = BTreeMap<String, Source>;
 
 #[derive(Default)]
 struct Sources {
+    mission_only: bool,
     terrain: Table,
     furniture: Table,
     item_ids: BTreeSet<String>,
@@ -370,6 +393,7 @@ struct Sources {
     bandage: Option<BandageStats>,
     battery_capacity: Option<u16>,
     groups: MonsterGroups,
+    item_groups: ItemGroups,
     palettes: BTreeMap<String, Palette>,
     region: Option<RegionSettings>,
     maps: Option<MapLibrary>,
@@ -400,6 +424,8 @@ impl Sources {
             | "BIONIC_ITEM") => {
                 return self.add_stats(kind, text);
             }
+            "item_group" | "monstergroup" if self.mission_only => return Ok(()),
+            "item_group" => return self.item_groups.add(text),
             "monstergroup" => return self.groups.add(text),
             "region_settings" => {
                 if let Some(settings) = RegionSettings::read(text)? {
@@ -415,7 +441,10 @@ impl Sources {
                 return Ok(());
             }
             "palette" => {
-                let NamedPalette { id, palette } = serde_json::from_str(text)?;
+                let NamedPalette { id, mut palette } = serde_json::from_str(text)?;
+                if self.mission_only {
+                    palette.clear_spawns();
+                }
                 ensure!(!id.is_empty(), "empty palette id");
                 ensure!(!self.palettes.contains_key(&id), "duplicate palette {id}");
                 self.palettes.insert(id, palette);
@@ -505,6 +534,7 @@ impl Sources {
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             groups: self.groups,
+            item_groups: self.item_groups,
             monster_ids: self.monster_ids,
             item_ids: self.item_ids,
             zombies: self.zombies,
@@ -519,6 +549,7 @@ impl Sources {
             catalog.region = settings.compile(&catalog).context("default region")?;
         }
         catalog.groups.validate(&catalog)?;
+        catalog.item_groups.validate(&catalog)?;
         validate_palettes(&catalog)?;
         Ok(catalog)
     }

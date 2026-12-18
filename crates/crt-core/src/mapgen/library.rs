@@ -139,6 +139,11 @@ impl MapLibrary {
                         | "monster"
                         | "place_item"
                         | "place_monster"
+                        | "items"
+                        | "monsters"
+                        | "place_items"
+                        | "place_loot"
+                        | "place_monsters"
                 )
             })
         {

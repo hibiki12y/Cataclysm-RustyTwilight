@@ -40,7 +40,7 @@ fn checks_game_data() {
     let stats = success(&["--check-data"]);
     assert!(
         stats.contains(
-            "terrain=815 furniture=495 relay=24x14 palettes=207 row_maps=731 regional_templates=19"
+            "terrain=815 furniture=495 relay=24x14 palettes=207 row_maps=1281 regional_templates=19 item_groups=2828"
         ),
         "{stats}"
     );
@@ -51,7 +51,7 @@ fn checks_game_data() {
 fn map_list_is_sorted_and_unique() {
     let output = success(&["--list-maps"]);
     let ids: Vec<_> = output.lines().collect();
-    assert_eq!(ids.len(), 1307);
+    assert_eq!(ids.len(), 2261);
     assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
     assert!(ids
         .iter()
@@ -131,12 +131,51 @@ fn spawn_json_is_reproducible_and_language_independent() {
             ]
         })
     );
-    let empty = success(&["--seed", "42", "--mapgen", "cabin_3", "--spawns", "json"]);
+    let empty = success(&[
+        "--seed",
+        "42",
+        "--mapgen",
+        "radio_tower",
+        "--spawns",
+        "json",
+    ]);
     assert_eq!(
         serde_json::from_str::<Value>(&empty).unwrap(),
         json!({
-            "id":"cabin_3", "seed":42, "size":[24,24], "spawns":[]
+            "id":"radio_tower", "seed":42, "size":[24,24], "spawns":[]
         })
+    );
+}
+
+/// At seed 42, group draws put roe and a razorclaw together. The overlay must list both
+/// even when one marker covers them, and the cabin palette should now supply actual loot.
+#[test]
+fn preview_lists_group_loot_and_packs() {
+    let wreck = success(&[
+        "--mapgen",
+        "shipwreck_river_3",
+        "--seed",
+        "42",
+        "--spawns",
+        "map",
+    ]);
+    let rows: Vec<_> = wreck.lines().collect();
+    assert_eq!(rows[10].chars().nth(12), Some('&'));
+    assert_eq!(
+        &rows[26..28],
+        [
+            "(12, 9)  !  razorclaw_roe × 5",
+            "(12, 9)  M  mon_razorclaw × 1"
+        ]
+    );
+    assert_eq!(rows[26..].len(), 14);
+    let cabin = success(&["--mapgen", "cabin_3", "--seed", "42", "--spawns", "json"]);
+    let cabin: Value = serde_json::from_str(&cabin).unwrap();
+    let spawns = cabin["spawns"].as_array().unwrap();
+    assert_eq!(spawns.len(), 48);
+    assert_eq!(
+        spawns[0],
+        json!({"kind":"item","id":"ceramic_plate","position":[11,6],"count":5})
     );
 }
 
@@ -219,15 +258,7 @@ fn invalid_arguments_return_failure() {
         (&["--list-maps", "--seed", "42"], "--list-maps"),
         (&["--mapgen", "cabin_3", "--demo"], "choose one"),
         (&["--list-maps", "--mapgen", "cabin_3"], "choose one"),
-        (
-            &[
-                "--data-dir",
-                "../../data/json/furniture_and_terrain",
-                "--mapgen",
-                "missing_map_id",
-            ],
-            "--list-maps",
-        ),
+        (&["--mapgen", "missing_map_id"], "--list-maps"),
         (&["--unknown"], "--help"),
         (
             &[

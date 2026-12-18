@@ -36,27 +36,35 @@ fn ordered_layers_keep_earlier_non_null_placements() {
     assert!(at(2).furniture.is_none());
 }
 
-/// A symbol accumulates all inherited and local pieces. A coordinate rule can add another
-/// placement to that square, and plural groups in the palette remain outside this projection.
+/// Stack inherited, mapped, local and coordinate rules on one square. One pack costs more
+/// than the population budget, so each plural monster rule contributes exactly one marker.
 #[test]
 fn symbol_and_coordinate_spawns_stack_in_order() {
     let data = catalog(vec![
         json!({"type":"palette","id":"child","palettes":["base"],
             "monster":{"x":{"group":"G","pack_size":2}}}),
         json!({"type":"palette","id":"base","item":{"x":{"item":"wood"}},
-            "items":{"x":{"item":"unprojected"}}}),
+            "items":{"x":{"item":"kit","chance":100}}}),
         json!({"type":"GENERIC","id":"wood"}),
+        json!({"type":"GENERIC","id":"nail"}),
+        json!({"type":"item_group","id":"kit","items":[["nail",100]]}),
         json!({"type":"MONSTER","id":"mon_demo"}),
-        json!({"type":"monstergroup","name":"G","default":"mon_demo"}),
+        json!({"type":"monstergroup","name":"G","monsters":[
+            {"monster":"mon_demo","freq":1000,"pack_size":[3,3],"cost_multiplier":20}
+        ]}),
     ])
     .unwrap();
     let spec: MapSpec = serde_json::from_value(json!({
         "rows":[".x"], "fill_ter":"a", "palettes":["child"],
         "mapping":{"x":{"item":[{"item":"wood","amount":2},{"item":"wood","amount":3}],
-            "monsters":{"monster":"ignored"}}},
+            "monsters":{"monster":"G"}}},
+        "items":{"x":[{"item":"wood","chance":100},{"item":"kit","chance":100}]},
         "item":{"x":{"item":"wood","amount":4}},
         "monster":{"x":{"monster":["mon_demo"],"pack_size":5}},
         "place_item":[{"item":"wood","x":1,"y":0,"amount":6}],
+        "place_items":[{"item":"kit","chance":100,"x":1,"y":0}],
+        "place_loot":[{"item":"wood","x":1,"y":0}],
+        "place_monsters":[{"monster":"G","x":1,"y":0}],
         "place_monster":[{"monster":"mon_demo","x":1,"y":0,"pack_size":7}]
     }))
     .unwrap();
@@ -74,13 +82,20 @@ fn symbol_and_coordinate_spawns_stack_in_order() {
     assert_eq!(
         actual,
         [
+            (Item, "nail", 1),
             (Item, "wood", 1),
             (Monster, "mon_demo", 2),
+            (Item, "wood", 1),
+            (Item, "nail", 1),
+            (Monster, "mon_demo", 3),
             (Item, "wood", 2),
             (Item, "wood", 3),
             (Item, "wood", 4),
             (Monster, "mon_demo", 5),
             (Item, "wood", 6),
+            (Item, "nail", 1),
+            (Item, "wood", 1),
+            (Monster, "mon_demo", 3),
             (Monster, "mon_demo", 7)
         ]
     );
@@ -126,6 +141,8 @@ fn unused_placement_references_are_checked() {
             "mapping",
             json!({"?":{"monster":{"group":"missing","chance":0}}}),
         ),
+        ("items", json!({"?":{"item":"missing"}})),
+        ("monsters", json!({"?":{"monster":"missing"}})),
         (
             "place_item",
             json!([{"x":0,"y":0,"item":"missing","chance":0}]),
@@ -133,6 +150,18 @@ fn unused_placement_references_are_checked() {
         (
             "place_monster",
             json!([{"x":0,"y":0,"monster":"missing","repeat":0}]),
+        ),
+        (
+            "place_items",
+            json!([{"x":0,"y":0,"item":[{"group":"missing"}],"repeat":0}]),
+        ),
+        (
+            "place_loot",
+            json!([{"x":0,"y":0,"group":"missing","chance":0}]),
+        ),
+        (
+            "place_monsters",
+            json!([{"x":0,"y":0,"monster":"missing","density":0}]),
         ),
     ] {
         let spec: MapSpec = serde_json::from_value(json!({
@@ -142,7 +171,7 @@ fn unused_placement_references_are_checked() {
         let err = spec.build(&data).unwrap_err();
         assert!(format!("{err:#}").contains("missing"), "{field}: {err:#}");
     }
-    for field in ["item", "monster"] {
+    for field in ["item", "monster", "items", "monsters"] {
         assert!(serde_json::from_value::<MapSpec>(json!({
             "rows":["."],"fill_ter":"a","mapping":{".":{(field):null}}
         }))
@@ -346,6 +375,34 @@ fn regional_rolls_happen_after_all_ordinary_rolls() {
             .collect::<String>()
     };
     assert_eq!(row("cover"), row("a"));
+}
+
+/// A walkable tree template can become impassable after the spawn points are selected.
+/// The replacement should change the tile without forcing an extra coordinate roll.
+#[test]
+fn monsters_probe_the_template_before_regional_replacement() {
+    let data = catalog(vec![
+        region(json!({"sapling":{"tree":1}}), json!({})),
+        json!({"type":"terrain","id":"sapling","copy-from":"a"}),
+        json!({"type":"terrain","id":"tree","copy-from":"a","move_cost":0}),
+        json!({"type":"MONSTER","id":"mon_demo"}),
+        json!({"type":"monstergroup","name":"G","default":"mon_demo"}),
+    ])
+    .unwrap();
+    let preview = |left| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows":["x."],"terrain":{"x":left,".":"a"},
+            "place_monsters":[{"monster":"G","x":[0,1],"y":0,"density":0.2}]
+        }))
+        .unwrap();
+        spec.build_populated(&data, 42).unwrap()
+    };
+    let forest = preview("sapling");
+    let tree = Point { x: 0, y: 0 };
+    assert_eq!(forest.map.at(tree).unwrap().move_cost(), None);
+    assert!(forest.spawns.iter().any(|s| s.position == tree));
+    assert_eq!(forest.spawns, preview("a").spawns);
+    assert_ne!(forest.spawns, preview("tree").spawns);
 }
 
 /// Reject bad targets and cycles, including paths hidden by aliases or low weights.

@@ -113,9 +113,10 @@ fn item_and_monster_ids_are_checked() {
 #[test]
 fn checkout_index_is_sorted_and_unique() {
     let (data, maps) = checkout();
-    assert_eq!(maps.record_count(), 731);
+    assert_eq!(data.item_group_count(), 2828);
+    assert_eq!(maps.record_count(), 1281);
     let ids: Vec<_> = maps.ids().collect();
-    assert_eq!(ids.len(), 1307);
+    assert_eq!(ids.len(), 2261);
     assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
     for id in ["null", "not_a_map"] {
         assert!(!ids.contains(&id));
@@ -177,34 +178,45 @@ fn spawns_keep_their_rolls_across_grid_holes() {
     }
     grid["object"] = json!({
         "rows":rows, "fill_ter":"a",
+        "items":{"x":{"item":"parts","chance":100}},
         "item":{"x":{"item":"wood","amount":[1,100]}},
+        "place_loot":[{"group":"parts","x":[24,47],"y":[24,47]}],
         "place_monster":[{"x":[24,47],"y":[24,47],"monster":"mon_demo","pack_size":[1,4]}]
     });
     let spec: MapSpec = serde_json::from_value(grid["object"].clone()).unwrap();
     let (data, maps) = fixture(vec![
         grid,
         json!({"type":"GENERIC","id":"wood"}),
+        json!({"type":"GENERIC","id":"nail"}),
+        json!({"type":"item_group","id":"parts","subtype":"collection",
+            "items":[{"item":"nail","count":[1,50]},"wood"]}),
         json!({"type":"MONSTER","id":"mon_demo"}),
     ])
     .unwrap();
     for seed in [0, 42, u64::MAX] {
         let all = spec.build_populated(&data, seed).unwrap().spawns;
-        assert_eq!(all.len(), 5);
+        // Four corners each draw a two-entry collection and a single item. The southeast
+        // also receives an explicit collection and a monster at independent coordinates.
+        assert_eq!(all.len(), 15);
         for (id, index, local) in [
-            ("se", 3, p(0, 0)),
-            ("sw", 2, p(23, 0)),
+            ("se", 9, p(0, 0)),
+            ("sw", 6, p(23, 0)),
             ("nw", 0, p(23, 23)),
         ] {
             let spawns = maps.build_populated(&data, id, seed).unwrap().spawns;
-            assert_eq!(spawns.len(), if id == "se" { 2 } else { 1 });
-            assert_eq!(spawns[0].position, local);
-            assert_eq!(spawns[0].count, all[index].count);
-            assert_eq!(spawns[0].id, "wood");
+            assert_eq!(spawns.len(), if id == "se" { 6 } else { 3 });
+            for (offset, item) in ["nail", "wood", "wood"].into_iter().enumerate() {
+                assert_eq!(spawns[offset].position, local);
+                assert_eq!(spawns[offset].count, all[index + offset].count);
+                assert_eq!(spawns[offset].id, item);
+            }
             if id == "se" {
-                let mut monster = all[4].clone();
-                monster.position.x -= 24;
-                monster.position.y -= 24;
-                assert_eq!(spawns[1], monster);
+                assert_eq!(spawns[3].position, spawns[4].position);
+                for (spawn, mut expected) in spawns[3..].iter().zip(all[12..].iter().cloned()) {
+                    expected.position.x -= 24;
+                    expected.position.y -= 24;
+                    assert_eq!(*spawn, expected);
+                }
             }
         }
     }
@@ -330,11 +342,9 @@ fn excluded_records_do_not_pollute_the_index() {
     }
     for key in [
         "rotation",
-        "items",
-        "monsters",
-        "place_items",
-        "place_monsters",
-        "place_loot",
+        "liquids",
+        "place_fields",
+        "place_vehicles",
         "nested",
     ] {
         let mut excluded = flat(json!(key), "b");
@@ -367,7 +377,7 @@ fn rejects_invalid_targets() {
 #[ignore = "extended release check for all indexed BN sections"]
 fn mapgen_id_sweep() {
     let (data, maps) = checkout();
-    assert_eq!(maps.ids().len(), 1307);
+    assert_eq!(maps.ids().len(), 2261);
     let mut sections = [0; 2];
     let mut placements = [0; 2];
     for id in maps.ids() {
@@ -401,6 +411,6 @@ fn mapgen_id_sweep() {
             }
         }
     }
-    assert_eq!(sections, [21, 108]);
-    assert_eq!(placements, [57, 355]);
+    assert_eq!(sections, [781, 581]);
+    assert_eq!(placements, [31_254, 4072]);
 }

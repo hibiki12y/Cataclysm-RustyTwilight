@@ -70,6 +70,12 @@ impl<'a> Map<'a> {
         }
     }
 
+    pub(crate) fn resolve_region(&mut self, rng: &mut crate::random::Random) {
+        self.catalog
+            .region
+            .apply(self.catalog, &mut self.cells, rng);
+    }
+
     pub fn width(&self) -> u16 {
         self.width
     }

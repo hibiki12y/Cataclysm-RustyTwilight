@@ -41,7 +41,7 @@ const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--su
   --list-maps      List available BN mapgen ids, one per line
   --mapgen ID      Preview one 24x24 terrain and furniture map (default seed 0)
   --spawns map|json  With --mapgen, overlay placements or print JSON.
-                     Reads item, monster, place_item and place_monster only.
+                     Includes item and monster groups and place_loot.
                      Coordinates start at [0,0] in the top left.
   --demo           Play a winning route and print the final map
   --replay KEYS    Simulate keys and print the final state as JSON
@@ -207,7 +207,7 @@ fn main() -> Result<()> {
     } else if matches!(command, Command::Overmap) {
         seed.get_or_insert(0);
     }
-    let load = || Catalog::load(&data_dir).context(DATA_HINT);
+    let load = || Catalog::load_for_mission(&data_dir).context(DATA_HINT);
     let load_maps = || Catalog::load_with_maps(&data_dir).context(DATA_HINT);
     match command {
         Command::ListMaps => {
@@ -246,13 +246,14 @@ fn main() -> Result<()> {
                 ));
             }
             println!(
-                "{NAME} | terrain={} furniture={} {label}={}x{} palettes={} row_maps={checked} regional_templates={}{suffix}",
+                "{NAME} | terrain={} furniture={} {label}={}x{} palettes={} row_maps={checked} regional_templates={} item_groups={}{suffix}",
                 data.terrains().len(),
                 data.furnishings().len(),
                 map.width(),
                 map.height(),
                 data.palette_names().len(),
-                data.regional_template_count()
+                data.regional_template_count(),
+                data.item_group_count()
             );
         }
         Command::Route => {
@@ -339,8 +340,8 @@ fn report(game: &Mission) -> serde_json::Value {
         result["hp"] = game.world.hp().into();
         result["kills"] = game.world.kills().into();
         result["equipment"] = json!({
-            "weapon": game.world.bat_equipped().then_some("bat"),
-            "armor": game.world.jacket_equipped().then_some("jacket_leather"),
+            "weapon": game.world.bat_equipped().then_some(Item::Bat.id()),
+            "armor": game.world.jacket_equipped().then_some(Item::Jacket.id()),
             "attack_damage": game.world.attack_damage(),
             "protection": game.world.protection(),
         });
@@ -351,15 +352,10 @@ fn report(game: &Mission) -> serde_json::Value {
             .map(|z| json!({"id": z.kind.id(), "position": [z.position.x, z.position.y], "hp": z.hp}))
             .collect();
     }
-    for (item, id) in [
-        (Item::Battery, "medium_battery_cell"),
-        (Item::Bandage, "bandages"),
-        (Item::Bat, "bat"),
-        (Item::Jacket, "jacket_leather"),
-    ] {
+    for item in Item::ALL {
         let count = game.world.count(item);
         if count > 0 {
-            result["inventory"][id] = count.into();
+            result["inventory"][item.id()] = count.into();
         }
     }
     result

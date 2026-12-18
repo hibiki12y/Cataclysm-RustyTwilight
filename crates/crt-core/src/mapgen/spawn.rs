@@ -24,30 +24,51 @@ pub struct Spawn {
 
 /// A record may repeat a rule at every square. Bound the work even for empty groups
 /// or failed chance rolls that never add a placement to the output.
-#[derive(Default)]
 pub(super) struct SpawnRolls {
     pub(super) spawns: Vec<Spawn>,
     attempts: u16,
+    pub(super) group_budget: usize,
+}
+
+impl Default for SpawnRolls {
+    fn default() -> Self {
+        // A group may inspect many candidates before producing a placement.
+        Self {
+            spawns: Vec::new(),
+            attempts: 0,
+            group_budget: 1 << 20,
+        }
+    }
+}
+
+impl SpawnRolls {
+    pub(super) fn reserve(&mut self, attempts: u16) -> Result<()> {
+        self.attempts = self
+            .attempts
+            .checked_add(attempts)
+            .context("too many mapgen placement attempts")?;
+        Ok(())
+    }
 }
 
 /// The endpoints of a BN jmapgen_int are inclusive. A scalar requires no random draw.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(untagged)]
-enum Range {
+pub(super) enum Range {
     Fixed(u16),
     Single([u16; 1]),
     Pair([u16; 2]),
 }
 
 impl Range {
-    fn bounds(self) -> (u16, u16) {
+    pub(super) fn bounds(self) -> (u16, u16) {
         match self {
             Self::Fixed(value) | Self::Single([value]) => (value, value),
             Self::Pair([a, b]) => (a.min(b), a.max(b)),
         }
     }
 
-    fn pick(self, rng: &mut Random) -> u16 {
+    pub(super) fn pick(self, rng: &mut Random) -> u16 {
         let (lo, hi) = self.bounds();
         if lo == hi {
             return lo;
@@ -55,7 +76,7 @@ impl Range {
         lo + rng.below(u64::from(hi - lo) + 1) as u16
     }
 
-    fn check_axis(self, axis: &str, size: u16) -> Result<()> {
+    pub(super) fn check_axis(self, axis: &str, size: u16) -> Result<()> {
         let (lo, hi) = self.bounds();
         ensure!(
             hi < size,
@@ -71,7 +92,7 @@ impl Range {
 
 /// Unlike coordinates, BN fields with defaults replace only the endpoints supplied
 /// by an array. For example, chance [60] means [60, 100], and chance [] means 100.
-fn defaulted<'de, D: Deserializer<'de>, const DEFAULT: u16>(
+pub(super) fn defaulted<'de, D: Deserializer<'de>, const DEFAULT: u16>(
     de: D,
 ) -> Result<Option<Range>, D::Error> {
     #[derive(Deserialize)]
@@ -140,6 +161,9 @@ pub(super) struct SpawnRule {
     amount: Option<Range>,
     #[serde(default, deserialize_with = "defaulted::<_, 1>")]
     pack_size: Option<Range>,
+    // Charge state (e.g. a hand flare) does not multiply the number of loose items.
+    #[serde(default, deserialize_with = "present")]
+    charges: Option<Range>,
 }
 
 impl SpawnRule {
@@ -182,7 +206,7 @@ impl SpawnRule {
             }
             SpawnKind::Monster => {
                 ensure!(
-                    self.item.is_none() && self.amount.is_none(),
+                    self.item.is_none() && self.amount.is_none() && self.charges.is_none(),
                     "item fields in a monster rule"
                 );
                 match (&self.monster, &self.group) {
@@ -223,10 +247,7 @@ impl SpawnRule {
             return Ok(());
         }
         let attempts = location.max(piece);
-        out.attempts = out
-            .attempts
-            .checked_add(attempts)
-            .context("too many mapgen placement attempts")?;
+        out.reserve(attempts)?;
         for _ in 0..attempts {
             let chance = chances.pick(rng);
             if chance == 0 || (chance < 100 && rng.below(100) >= u64::from(chance)) {
@@ -246,7 +267,7 @@ impl SpawnRule {
                 (SpawnKind::Monster, id)
             } else {
                 let group = self.group.as_deref().context("missing monster group")?;
-                let Some(id) = catalog.groups.pick(group, rng)? else {
+                let Some(id) = catalog.groups.pick(group, rng, &mut out.group_budget)? else {
                     continue;
                 };
                 (SpawnKind::Monster, id)

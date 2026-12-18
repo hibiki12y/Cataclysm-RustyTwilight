@@ -11,7 +11,7 @@ mod world;
 pub use catalog::{BandageStats, Catalog, Definition, ZombieKind, ZombieStats};
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, Map, Route};
-pub use mapgen::{GeneratedMap, MapLibrary, MapSpec, Spawn, SpawnKind};
+pub use mapgen::{GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
 pub use world::{
     Action, Item, Outcome, World, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
