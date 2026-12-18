@@ -292,14 +292,14 @@ struct Layers<'a> {
 }
 
 #[derive(Default)]
-pub(super) struct Placements<'a> {
+pub(crate) struct Placements<'a> {
     keys: BTreeMap<&'a str, Layers<'a>>,
     args: Arguments<'a>,
 }
 
 impl Palette {
     /// Choose each included palette and parameter once per map, then roll alternatives per cell.
-    pub(super) fn prepare<'a>(
+    pub(crate) fn prepare<'a>(
         &'a self,
         catalog: &'a Catalog,
         rng: &mut Random,

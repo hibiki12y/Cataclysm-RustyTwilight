@@ -1,0 +1,90 @@
+{
+  "ground": {
+    "terrain": {
+      ".": [ [ "t_grass", 13 ], [ "t_grass_long", 3 ], [ "t_dirt", 2 ], "t_mud" ],
+      "f": [ [ "t_tree", 4 ], [ "t_tree_pine", 3 ], "t_tree_young", "t_tree_dead", [ "t_grass", 5 ], [ "t_grass_long", 3 ], [ "t_underbrush", 2 ] ],
+      "g": [ [ "t_grass", 6 ], [ "t_grass_long", 3 ], "t_shrub", "t_tree" ],
+      "s": [ [ "t_sand", 5 ], [ "t_mud", 2 ], "t_grass_long" ],
+      "~": "t_water_sh",
+      "w": "t_water_dp",
+      "=": "t_bridge",
+      ":": "t_pavement",
+      "-": "t_pavement_y",
+      "_": "t_sidewalk"
+    },
+    "furniture": {
+      ".": [ [ "f_null", 80 ], "f_boulder_small" ],
+      "s": [ [ "f_null", 18 ], "f_boulder_small" ]
+    }
+  },
+  "buildings": {
+    "shelter": {
+      "palettes": [ "cabin_palette_common" ],
+      "fill_ter": "t_floor",
+      "terrain": { "#": "t_wall", "+": "t_door_c", "W": "t_window" },
+      "furniture": { "B": "f_bed", "b": "f_bench", "t": "f_table" },
+      "rows": [
+        "##WW#####",
+        "#BB..#LL#",
+        "#BB..#..W",
+        "#....+..#",
+        "W.......#",
+        "W.t..bb.W",
+        "#.a.....W",
+        "#AA...CC#",
+        "####+####"
+      ]
+    },
+    "depot": {
+      "palettes": [ "cabin_palette_common" ],
+      "fill_ter": "t_floor",
+      "terrain": { "#": "t_brick_wall", "+": "t_door_c", "W": "t_window" },
+      "furniture": { "x": [ [ "f_crate_c", 4 ], "f_null" ] },
+      "rows": [
+        "#########",
+        "#xx..RRR#",
+        "#xx.....W",
+        "#....#..W",
+        "W....#xx#",
+        "#.###.###",
+        "#.....xx#",
+        "#RRR..xx#",
+        "####+####"
+      ]
+    },
+    "tower": {
+      "palettes": [ "cabin_palette_common" ],
+      "fill_ter": "t_floor_waxed",
+      "terrain": { "#": "t_wall", "+": "t_door_c", "W": "t_window" },
+      "furniture": { "x": "f_crate_c", "b": "f_bench" },
+      "rows": [
+        "####W####",
+        "#L..C..L#",
+        "W.b...b.W",
+        "#.......#",
+        "##.....##",
+        "#R.....R#",
+        "W.#W+W#.W",
+        "#x.....x#",
+        "####+####"
+      ]
+    },
+    "cabin": {
+      "palettes": [ "cabin_palette_common" ],
+      "fill_ter": "t_floor",
+      "terrain": { "+": [ [ "t_door_c", 3 ], "t_door_o" ], "W": "t_window" },
+      "furniture": { "B": "f_bed", "t": "f_table", "b": "f_bench" },
+      "rows": [
+        "###W#####",
+        "#BB..#SC#",
+        "WBB..#..W",
+        "#....+..#",
+        "#.##....#",
+        "#A...tt.W",
+        "W.a..bb.#",
+        "#R.....L#",
+        "##W#+#W##"
+      ]
+    }
+  }
+}

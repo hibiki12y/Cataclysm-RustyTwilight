@@ -4,6 +4,7 @@ mod catalog;
 mod geometry;
 mod map;
 mod mapgen;
+pub mod overmap;
 mod random;
 mod world;
 

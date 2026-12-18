@@ -217,3 +217,78 @@ fn map_parameters_are_shared_across_tiles() {
         assert_eq!(id(2), gate);
     }
 }
+
+/// A region assembled at once must match the same sectors generated individually in reverse order.
+#[test]
+fn sector_generation_is_independent_of_visit_order() {
+    use crt_core::overmap::{Overmap, REGION_SIZE, SECTOR_SIZE};
+    let plan = Overmap::new(42);
+    let data = catalog();
+    let map = plan.generate(data).unwrap();
+    assert_eq!((map.width(), map.height()), (120, 120));
+    assert!(plan.generate_sector(data, p(REGION_SIZE, 0)).is_err());
+    for sy in (0..REGION_SIZE).rev() {
+        for sx in (0..REGION_SIZE).rev() {
+            let local = plan.generate_sector(data, p(sx, sy)).unwrap();
+            for y in 0..SECTOR_SIZE {
+                for x in 0..SECTOR_SIZE {
+                    let a = local.at(p(x, y)).unwrap();
+                    let b = map
+                        .at(p(sx * SECTOR_SIZE + x, sy * SECTOR_SIZE + y))
+                        .unwrap();
+                    assert_eq!(a.terrain.id, b.terrain.id);
+                    assert_eq!(a.furniture.map(|f| &f.id), b.furniture.map(|f| &f.id));
+                }
+            }
+        }
+    }
+}
+
+/// Two road lanes and both river banks must meet exactly on opposite sides of each seam.
+#[test]
+fn road_and_river_seams_are_continuous() {
+    use crt_core::overmap::{Overmap, REGION_SIZE, SECTOR_SIZE};
+    use Direction::*;
+    for seed in [0, 1, 42, u64::MAX] {
+        let plan = Overmap::new(seed);
+        let map = plan.generate(catalog()).unwrap();
+        for y in 0..REGION_SIZE {
+            for x in 0..REGION_SIZE {
+                let sector = plan.sector(p(x, y)).unwrap();
+                for (dir, edge) in [(East, x + 1), (South, y + 1)] {
+                    if edge == REGION_SIZE {
+                        continue;
+                    }
+                    for offset in 0..SECTOR_SIZE {
+                        let (dx, dy) = if dir == East {
+                            (SECTOR_SIZE - 1, offset)
+                        } else {
+                            (offset, SECTOR_SIZE - 1)
+                        };
+                        let a = p(x * SECTOR_SIZE + dx, y * SECTOR_SIZE + dy);
+                        let b = a.neighbor(dir).unwrap();
+                        let first = map.at(a).unwrap().terrain;
+                        let second = map.at(b).unwrap().terrain;
+                        let water = first.flags.contains("SWIMMABLE");
+                        assert_eq!(
+                            water,
+                            second.flags.contains("SWIMMABLE"),
+                            "seed {seed} seam {a:?}"
+                        );
+                        if water {
+                            assert_eq!(first.id, second.id);
+                        }
+                        let road = sector.road(dir) && (11..=12).contains(&offset);
+                        for terrain in [first, second] {
+                            assert_eq!(
+                                road,
+                                matches!(terrain.id.as_str(), "t_pavement" | "t_pavement_y"),
+                                "seed {seed} seam {a:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
