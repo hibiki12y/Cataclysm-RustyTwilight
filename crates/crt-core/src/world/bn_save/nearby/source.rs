@@ -1,0 +1,162 @@
+//! Source paths come exclusively from the player's coordinates. Only committed
+//! SQLite pages are safe to read with immutable=1, which suppresses all sidecars.
+use anyhow::{ensure, Context, Result};
+use std::{
+    fs,
+    io::{ErrorKind, Read},
+    path::{Path, PathBuf},
+};
+
+const MAX_RECORD: usize = 8 * 1024 * 1024;
+const MAX_TOTAL: usize = 64 * 1024 * 1024;
+
+fn regular(root: &Path, relative: &str) -> Result<Option<PathBuf>> {
+    let mut path = root.to_owned();
+    let mut parts = relative.split('/').peekable();
+    while let Some(part) = parts.next() {
+        path.push(part);
+        let meta = match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            meta => meta?,
+        };
+        ensure!(
+            if parts.peek().is_some() {
+                meta.is_dir()
+            } else {
+                meta.is_file()
+            },
+            "unexpected BN file type at {}",
+            path.display()
+        );
+    }
+    Ok(Some(path))
+}
+
+pub(super) struct Source {
+    root: PathBuf,
+    remaining: usize,
+    #[cfg(feature = "bn-sqlite")]
+    db: Option<rusqlite::Connection>,
+}
+
+impl Source {
+    pub(super) fn open(save: &Path) -> Result<Self> {
+        ensure!(
+            save.symlink_metadata()?.is_file(),
+            "expected a regular BN save file"
+        );
+        let root = save
+            .canonicalize()?
+            .parent()
+            .context("missing BN world directory")?
+            .to_owned();
+        let db_path = regular(&root, "map.sqlite3")?;
+        #[cfg(not(feature = "bn-sqlite"))]
+        ensure!(
+            db_path.is_none(),
+            "SQLite BN worlds require --features bn-sqlite"
+        );
+        #[cfg(feature = "bn-sqlite")]
+        let db = db_path.map(|path| open_db(&root, &path)).transpose()?;
+        Ok(Self {
+            root,
+            remaining: MAX_TOTAL,
+            #[cfg(feature = "bn-sqlite")]
+            db,
+        })
+    }
+
+    pub(super) fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
+        let limit = self.remaining.min(MAX_RECORD);
+        let bytes = self
+            .record(path, limit)
+            .with_context(|| format!("reading BN world record {path}"))?;
+        if let Some(bytes) = &bytes {
+            ensure!(
+                bytes.len() <= limit,
+                "BN record or total size limit exceeded"
+            );
+            self.remaining -= bytes.len();
+        }
+        Ok(bytes)
+    }
+
+    fn record(&self, path: &str, limit: usize) -> Result<Option<Vec<u8>>> {
+        #[cfg(feature = "bn-sqlite")]
+        if let Some(db) = self.db.as_ref().filter(|_| path != "master.gsav") {
+            let mut query=db.prepare("SELECT compression, length(data), CASE WHEN length(data) <= ?2 THEN data END FROM files WHERE path=?1 LIMIT 2")?;
+            let mut rows = query.query(rusqlite::params![path, MAX_RECORD])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let compression: Option<String> = row.get(0)?;
+            ensure!(row.get::<_, usize>(1)? <= MAX_RECORD, "oversized BN blob");
+            let data = row.get_ref(2)?.as_blob()?;
+            let bytes = match compression.as_deref() {
+                None => data.to_vec(),
+                Some("zlib") => {
+                    miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(data, limit)
+                        .map_err(|_| anyhow::anyhow!("invalid or oversized zlib record"))?
+                }
+                _ => anyhow::bail!("unsupported BN compression"),
+            };
+            ensure!(rows.next()?.is_none(), "duplicate BN record");
+            return Ok(Some(bytes));
+        }
+        let Some(file) = regular(&self.root, path)? else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::new();
+        fs::File::open(file)?
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        Ok(Some(bytes))
+    }
+}
+
+#[cfg(feature = "bn-sqlite")]
+fn open_db(root: &Path, path: &Path) -> Result<rusqlite::Connection> {
+    use rusqlite::{Connection, OpenFlags as Flags};
+    use std::fmt::Write;
+    for name in ["map.sqlite3-wal", "map.sqlite3-journal"] {
+        if let Some(sidecar) = regular(root, name)? {
+            ensure!(
+                sidecar.metadata()?.len() == 0,
+                "close BN and checkpoint the database before importing {name}"
+            );
+        }
+    }
+    // Encode URI delimiters in the directory as data. Windows canonicalize()
+    // returns the extended-length prefix even for ordinary drive letters.
+    let raw = path.to_str().context("BN SQLite path requires UTF-8")?;
+    #[cfg(windows)]
+    let raw = raw.strip_prefix(r"\\?\").unwrap_or(raw).replace('\\', "/");
+    #[cfg(windows)]
+    ensure!(
+        raw.as_bytes().get(1) == Some(&b':'),
+        "expected a local drive"
+    );
+    let mut uri = String::from("file:");
+    #[cfg(windows)]
+    uri.push('/');
+    for byte in raw.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/:._-".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            write!(uri, "%{byte:02X}")?;
+        }
+    }
+    uri.push_str("?mode=ro&immutable=1");
+    let db = Connection::open_with_flags(
+        uri,
+        Flags::SQLITE_OPEN_READ_ONLY | Flags::SQLITE_OPEN_URI | Flags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")?;
+    db.set_limit(
+        rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH,
+        (MAX_RECORD + 4096) as i32,
+    );
+    let found:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND name='files' AND type='table')",[],|row|row.get(0))?;
+    ensure!(found, "missing BN files table");
+    Ok(db)
+}

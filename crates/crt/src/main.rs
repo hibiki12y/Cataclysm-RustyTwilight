@@ -32,7 +32,7 @@ const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select d
 
 const HELP: &str =
     "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--campaign] [--encounter MAP_ID]
-    [--import-bn SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
+    [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
     [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit] [--magical-nights]
@@ -50,6 +50,9 @@ const HELP: &str =
   --import-bn SAVE Start a new campaign from a living BN v29 or v30 survivor.
                    Preview with --character-info. World, NPCs and quests start fresh.
                    Save to a separate CRT file. The original is not needed to resume.
+  --import-bn-world SAVE  Import the saved BN neighborhood on the current floor.
+                   Close BN first. SQLite worlds require --features bn-sqlite.
+                   Choose manual and automatic slots outside the source directory.
   --list-mods      List installed BN mods. --mod-info ID shows dependencies and audit.
   --mods ID,...    Load BN data in dependency order. Scripts remain disabled.
   --mods-dir PATH  Use a mods directory beside the selected BN JSON core.
@@ -482,10 +485,16 @@ fn main() -> Result<()> {
                 compatibility.obsolete = true;
                 continue;
             }
-            Some(flag @ ("--load" | "--save" | "--autosave" | "--mods-dir" | "--import-bn")) => {
+            Some(
+                flag @ ("--load" | "--save" | "--autosave" | "--mods-dir" | "--import-bn"
+                | "--import-bn-world"),
+            ) => {
                 let target = match flag {
                     "--mods-dir" => &mut compatibility.root,
-                    "--import-bn" => &mut compatibility.import,
+                    "--import-bn" | "--import-bn-world" => {
+                        compatibility.world = flag == "--import-bn-world";
+                        &mut compatibility.import
+                    }
                     "--load" => &mut load_path,
                     "--autosave" => &mut autosave_path,
                     _ => &mut save_path,
@@ -857,6 +866,15 @@ fn main() -> Result<()> {
         "--lua-training requires a new valley --campaign with --lua-mods lua_special_attack_demo"
     );
     if compatibility.import.is_some() {
+        ensure!(
+            !compatibility.world
+                || (site.is_none()
+                    && hazard.is_none()
+                    && quest_giver.is_none()
+                    && quest_id.is_none()
+                    && powers.is_empty()),
+            "--import-bn-world cannot add a site, mission, hazard or starting powers"
+        );
         let preview = matches!(command, Command::Character(creation::Query::Profile));
         ensure!(
             preview || matches!(command, Command::Play | Command::Replay(_)),
@@ -1159,8 +1177,17 @@ fn main() -> Result<()> {
         Command::Character(query) => {
             if compatibility.import.is_some() {
                 ensure!(seed.is_none(), "BN profile previews do not use a seed");
-                let save = compatibility.read_import(&load()?)?;
-                println!("{}", serde_json::to_string(&save)?);
+                let catalog = if compatibility.world {
+                    load_maps()?.0
+                } else {
+                    load()?
+                };
+                let save = compatibility.read_import(&catalog)?;
+                let mut report = serde_json::to_value(&save)?;
+                if let Some(info) = save.as_ref().and_then(crt_core::BnSave::world_info) {
+                    report["nearby"] = info;
+                }
+                println!("{report}");
             } else {
                 let selected = plan.as_ref().map(|_| load()).transpose()?;
                 query.run(&data_dir, selected.as_ref(), character.as_ref(), seed)?;
@@ -1462,6 +1489,23 @@ fn main() -> Result<()> {
                 .map(|_| compatibility.directory(&data_dir))
                 .transpose()?;
             for path in std::iter::once(manual_path).chain(autosave_path.as_deref()) {
+                if compatibility.world {
+                    let input = compatibility
+                        .import
+                        .as_ref()
+                        .context("missing BN world path")?
+                        .canonicalize()?;
+                    let folder = input.parent().context("missing BN directory")?;
+                    let parent = path
+                        .parent()
+                        .filter(|p| !p.as_os_str().is_empty())
+                        .unwrap_or(Path::new("."))
+                        .canonicalize()?;
+                    ensure!(
+                        !parent.starts_with(folder),
+                        "choose save paths outside the BN world directory"
+                    );
+                }
                 checkpoint::protect_inputs(
                     path,
                     compatibility.import.as_deref(),
@@ -1875,6 +1919,13 @@ fn report(game: &Mission) -> serde_json::Value {
             result["stairs"] = json!({"down":game.can_travel_vertical(Vertical::Down),"up":game.can_travel_vertical(Vertical::Up)});
             if game.one_way_ascent() {
                 result["stairs"]["one_way"] = true.into();
+            }
+        }
+        if let Some(save) = game.bn_world() {
+            let p = game.world.player();
+            if let Some([x, y, z]) = save.world_position(p) {
+                result["bn_import"]["current_position"] = json!([x, y, z]);
+                result["region"] = json!({"kind":"bn","x":x.div_euclid(24),"y":y.div_euclid(24),"z":z,"map":save.world_terrain(p)});
             }
         }
         result["exits"] = mission::SIDES.into_iter().filter_map(|dir| {

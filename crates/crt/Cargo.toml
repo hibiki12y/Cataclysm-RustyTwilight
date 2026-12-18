@@ -12,6 +12,7 @@ name = "crt"
 path = "src/main.rs"
 
 [features]
+bn-sqlite = ["crt-core/bn-sqlite"]
 graphics = ["dep:sdl2"]
 lua = ["crt-core/lua"]
 

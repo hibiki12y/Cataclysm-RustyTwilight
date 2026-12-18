@@ -199,6 +199,8 @@
 - Test the full u64 seed as a field in the title. At 80 columns a
   complete action hint can follow it. Check both widths in the live UI
   and parse the seed separately from the F1 hint in `--overmap` output.
+- Imported BN vehicles on the map start unfolded. Restore a physical
+  vehicle with cargo and compare the cargo ids and mounts after restart.
 - Link each isolated verification tree directly to the checkout data.
   Moving or retiring an earlier worktree must not hide inputs mid-test.
 - Keep named field targets on their assigned map. Ordinary actors in

@@ -207,8 +207,21 @@ impl Start<'_> {
             self.powers.is_empty() || self.campaign && self.campaign_rules >= CampaignRules::Powers,
             "augmentation and magic options require a new campaign"
         );
+        let nearby = self.bn_import.filter(|s| s.has_world());
         if let Some(save) = self.bn_import {
             save.validate()?;
+            ensure!(
+                nearby.is_none()
+                    || (self.campaign_rules >= CampaignRules::Neighborhood
+                        && self.quest_giver.is_none()
+                        && self.quest_id.is_none()
+                        && self.site.is_none()
+                        && self.hazard.is_none()
+                        && self.powers.is_empty()
+                        && self.shelter_item.is_none()
+                        && self.kit == ShelterKit::Standard),
+                "invalid BN world start"
+            );
             ensure!(
                 self.campaign
                     && self.campaign_rules >= CampaignRules::Compatibility
@@ -327,6 +340,7 @@ impl Start<'_> {
                 game.world.map(),
                 self.clock,
                 self.campaign_rules,
+                nearby.is_some(),
             )?);
             let campaign = game.campaign.as_mut().expect("new campaign");
             campaign.start_site = start_site;
@@ -375,31 +389,35 @@ impl Start<'_> {
                 if self.bn_import.is_none() {
                     game.world.enable_needs()?;
                 }
-                if campaign.start_site.is_none() {
+                if nearby.is_none() && campaign.start_site.is_none() {
                     campaign::stock_provisions(&mut game.world)?;
                 }
             }
             if self.campaign_rules >= CampaignRules::Crafting {
                 campaign.recipes = Some(data.recipe_catalog()?);
-                let home = game
-                    .valley
-                    .as_ref()
-                    .context("no valley")?
-                    .region
-                    .landmark(Site::Shelter)
-                    .context("no shelter")?;
-                crafting::stock_workshop(&mut game.world, home)?;
-                if self.campaign_rules >= CampaignRules::Settlement {
-                    let north = home.neighbor(Direction::North).context("no seed shelf")?;
-                    for id in ["seed_carrot", "seed_zucchini", "seed_corn"] {
-                        game.world.place_single_by_id(north, id)?;
-                    }
-                    game.world.place_item_by_id(north, "pemmican", 6)?;
-                    if self.campaign_rules >= CampaignRules::Environment {
-                        for id in ["matches", "mask_gas"] {
+                if nearby.is_none() {
+                    let home = game
+                        .valley
+                        .as_ref()
+                        .context("no valley")?
+                        .region
+                        .landmark(Site::Shelter)
+                        .context("no shelter")?;
+                    crafting::stock_workshop(&mut game.world, home)?;
+                    if self.campaign_rules >= CampaignRules::Settlement {
+                        let north = home.neighbor(Direction::North).context("no seed shelf")?;
+                        for id in ["seed_carrot", "seed_zucchini", "seed_corn"] {
                             game.world.place_single_by_id(north, id)?;
                         }
+                        game.world.place_item_by_id(north, "pemmican", 6)?;
+                        if self.campaign_rules >= CampaignRules::Environment {
+                            for id in ["matches", "mask_gas"] {
+                                game.world.place_single_by_id(north, id)?;
+                            }
+                        }
                     }
+                }
+                if self.campaign_rules >= CampaignRules::Settlement {
                     game.world.enable_settlement(campaign.calendar)?;
                 }
             }
@@ -455,7 +473,13 @@ impl Start<'_> {
                 }
             }
             if self.campaign_rules >= CampaignRules::Community {
-                game.start_community(data, self.quest_giver, self.quest_id)?;
+                if let Some(save) = nearby {
+                    save.populate_nearby(&mut game.world)?;
+                    game.populate_residents()?;
+                    game.world.finish_start_observation()?;
+                } else {
+                    game.start_community(data, self.quest_giver, self.quest_id)?;
+                }
             }
             return Ok(game);
         }
@@ -656,15 +680,21 @@ impl<'a> Mission<'a> {
         let battery = region.landmark(Site::Depot).context("no depot")?;
         let relay = region.landmark(Site::Tower).context("no tower")?;
         let homestead = options.campaign && options.campaign_rules >= CampaignRules::Settlement;
-        let map = if options.campaign && options.campaign_rules >= CampaignRules::Levels {
-            region.generate_layered(catalog)?
-        } else if homestead {
-            region.generate_homestead(catalog)?
+        let nearby = options.bn_import.filter(|s| s.has_world());
+        let mut world = if let Some(save) = nearby {
+            save.build_nearby(catalog)?
         } else {
-            region.generate(catalog)?
+            let map = if options.campaign && options.campaign_rules >= CampaignRules::Levels {
+                region.generate_layered(catalog)?
+            } else if homestead {
+                region.generate_homestead(catalog)?
+            } else {
+                region.generate(catalog)?
+            };
+            let mut world = World::new(map, start)?;
+            world.place_item(battery, Item::Battery, 1)?;
+            world
         };
-        let mut world = World::new(map, start)?;
-        world.place_item(battery, Item::Battery, 1)?;
         let survival = survivor.is_some();
         ensure!(
             survival || requested_item.is_none(),
@@ -676,9 +706,13 @@ impl<'a> Mission<'a> {
                 world.set_charger(start)?;
             }
             world.set_weapon_wear(weapon_wear);
-            let cache = populate(&region, &mut world, catalog)?;
-            let extra = stock_shelter(&mut world, catalog, requested_item, kit)?;
-            (Some(cache), extra)
+            if nearby.is_some() {
+                (None, None)
+            } else {
+                let cache = populate(&region, &mut world, catalog)?;
+                let extra = stock_shelter(&mut world, catalog, requested_item, kit)?;
+                (Some(cache), extra)
+            }
         } else {
             (None, None)
         };

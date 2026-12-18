@@ -1,6 +1,6 @@
 //! Import one living survivor from the UTF-8 save written by game::serialize.
-//! World terrain, NPCs and quests belong to separate BN files. Never write
-//! to the original save or interpret the source coordinates as CRT map ids.
+//! The optional nearby importer reads a separate set of local world files.
+mod nearby;
 use super::World;
 use crate::{
     character::{Attributes, CharacterProfile, Points, StartingEquipment, StartingItem},
@@ -38,6 +38,8 @@ pub struct BnSave {
     fatigue: i32,
     sleep_deprivation: i32,
     stimulant: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    nearby: Option<nearby::Nearby>,
     warnings: BTreeSet<String>,
 }
 
@@ -455,6 +457,7 @@ impl BnSave {
         }
         let save = Self {
             version,
+            nearby: None,
             turn,
             name: player.name,
             position: player.abs_pos,
@@ -556,6 +559,16 @@ impl BnSave {
                 && (-200..=250).contains(&self.stimulant),
             "invalid imported BN needs"
         );
+        if let Some(area) = &self.nearby {
+            area.validate(self.position.context("missing BN world location")?)?;
+            let mut remaining = nearby::MAX_ITEMS;
+            for vehicle in &area.fleet {
+                gear(&vehicle.cargo, &mut remaining, 0)?;
+            }
+            for (_, items) in &area.ground {
+                gear(items, &mut remaining, 0)?;
+            }
+        }
         gear(&p.items, &mut 4096, 0)
     }
     pub fn version(&self) -> u8 {

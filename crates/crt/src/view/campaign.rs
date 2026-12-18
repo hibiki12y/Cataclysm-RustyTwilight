@@ -76,6 +76,15 @@ fn padded(text: &str, width: usize) -> String {
 
 impl View {
     pub(super) fn region_title(&self, game: &Mission) -> String {
+        if let Some(save) = game.bn_world() {
+            let player = game.world.player();
+            if let Some([x, y, z]) = save.world_position(player) {
+                return format!(
+                    "BN  {}  ({x},{y}) Z{z:+}",
+                    save.world_terrain(player).unwrap_or("?")
+                );
+            }
+        }
         let kind = game.region_kind();
         let mut title = format!(
             "{}  {}",
@@ -199,6 +208,43 @@ impl View {
         let game = &session.mission;
         let here = game.region_coord();
         let player = game.world.player();
+        if let Some(save) = game.bn_world() {
+            let mut lines = vec![
+                self.paint(RUST, fit_name(&self.region_title(game), usize::from(cols))),
+                String::new(),
+            ];
+            let width = (usize::from(cols) / 5).clamp(3, 20);
+            for y in 0..5 {
+                let mut line = String::new();
+                for x in 0..5 {
+                    let selected = (x, y) == (player.x / 24, player.y / 24);
+                    let label = save
+                        .world_terrain(Point {
+                            x: x * 24,
+                            y: y * 24,
+                        })
+                        .unwrap_or("?");
+                    let cell = format!(
+                        "{}{}",
+                        if selected { '@' } else { ' ' },
+                        fit_name(label, width - 1)
+                    );
+                    line.push_str(
+                        &self.paint(if selected { AMBER } else { MINT }, padded(&cell, width)),
+                    );
+                }
+                lines.push(line);
+            }
+            lines.push(String::new());
+            lines.push(
+                tr(
+                    "@ 현재 위치   ? 지도 없음   M 닫기",
+                    "@ current tile   ? no map   M close",
+                )
+                .into(),
+            );
+            return lines;
+        }
         let visited: HashSet<_> = game.visited_regions().collect();
         let exits = exits(game);
         let selected = exits

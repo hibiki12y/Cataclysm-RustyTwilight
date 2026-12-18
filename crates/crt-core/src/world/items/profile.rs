@@ -73,6 +73,25 @@ impl World<'_> {
         Ok(issued)
     }
 
+    /// Restore a BN ground stack using the same liquid, ammunition and charge
+    /// rules as the survivor's gear, without collecting or wearing any of it.
+    pub(in crate::world) fn place_bn_stack(
+        &mut self,
+        origin: Point,
+        stack: &[StartingItem],
+    ) -> Result<Vec<u64>> {
+        ensure!(self.map.at(origin).is_some(), "BN stack outside the map");
+        let mut outfit = Outfit {
+            origin,
+            candidates: vec![],
+            issued: StartingEquipment::default(),
+        };
+        for gear in stack {
+            outfit.place(self, gear, 0)?;
+        }
+        Ok(outfit.candidates.into_iter().map(|c| c.item.id).collect())
+    }
+
     /// Remaining fuel of an integral tool. An empty tool is still a physical object.
     pub fn tool_charges(&self, id: u64) -> Option<u32> {
         let (_, batch) = self.items.batch(id)?;

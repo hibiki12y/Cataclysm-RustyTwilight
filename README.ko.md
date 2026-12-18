@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.45.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.46.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -464,6 +464,20 @@ cargo run --quiet --locked -- --load pursuit-v045.json --replay '.......'
 ```
 
 붙잡혔을 때는 **@ G**로 빠져나오고 다시 이동하세요. 무술에 따라 무장을 해제하거나, 적을 기절시키거나, 여러 대상을 한꺼번에 공격할 수 있습니다.
+
+## BN 월드에서 이어서 생존하기
+
+BN을 닫은 뒤 아래 경로를 월드 폴더 안의 실제 캐릭터 파일로 바꾸세요. `--character-info`로 좌표와 주변 지형, 경고를 먼저 확인합니다.
+`--import-bn-world`는 생존자가 있는 층에서 주변 5×5개 지역을 읽습니다. CRT 저장 경로는 BN 월드 폴더 밖으로 지정하세요.
+
+```sh
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'world/#Q1JUIEV4cGxvcmVy.sav' --character-info
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'world/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save neighborhood-v046.json
+cargo run --quiet --locked -- --load neighborhood-v046.json --replay '.'
+```
+
+기존 파일 형식의 월드에서는 `--features bn-sqlite`를 생략할 수 있습니다. 가져온 뒤에는 CRT 저장과 같은 게임 데이터만 있으면 됩니다.
+**M**으로 주변 지역을 확인하고 **R**로 가져온 시점으로 돌아갈 수 있습니다. 지원하지 않는 물품과 누락된 지도에 관한 경고를 확인하세요.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -941,7 +955,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.45.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.46.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

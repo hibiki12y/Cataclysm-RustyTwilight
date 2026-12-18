@@ -1,0 +1,180 @@
+//! Rebuild physical mounts, not a new roll of the named prototype. Restore
+//! through the fleet validator so saved cargo and every footprint are checked.
+use super::super::{children, count};
+use super::{offset, valid_id, Inventory, Point, StartingItem, World};
+use crate::{
+    vehicles::{Vehicle, VehiclePart},
+    Direction,
+};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Deserialize)]
+pub(super) struct RawVehicle {
+    #[serde(rename = "type")]
+    prototype: String,
+    posx: u16,
+    posy: u16,
+    #[serde(rename = "faceDir")]
+    heading: i32,
+    parts: Vec<Part>,
+}
+#[derive(Deserialize)]
+struct Part {
+    id: String,
+    mount_dx: i16,
+    mount_dy: i16,
+    base: Value,
+    #[serde(default)]
+    items: Vec<Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world::bn_save) struct Parked {
+    prototype: String,
+    origin: Point,
+    facing: Direction,
+    parts: Vec<VehiclePart>,
+    battery_j: u64,
+    pub(in crate::world::bn_save) cargo: Vec<StartingItem>,
+}
+
+impl RawVehicle {
+    pub(super) fn parse(self, at: Point, inventory: &mut Inventory<'_>) -> Result<Parked> {
+        use Direction::*;
+        const DIR: [Direction; 8] = [
+            East, SouthEast, South, SouthWest, West, NorthWest, North, NorthEast,
+        ];
+        let data = inventory.data.vehicle_catalog()?;
+        ensure!(
+            data.prototypes().contains_key(&self.prototype)
+                && (1..=4096).contains(&self.parts.len()),
+            "unknown or empty BN vehicle {}",
+            self.prototype
+        );
+        let mut result = Parked {
+            prototype: self.prototype,
+            origin: offset(at, self.posx, self.posy)?,
+            facing: DIR[((self.heading.rem_euclid(360) + 22) / 45) as usize % 8],
+            parts: vec![],
+            battery_j: 0,
+            cargo: vec![],
+        };
+        for p in self.parts {
+            let def = data
+                .parts()
+                .get(&p.id)
+                .with_context(|| format!("unknown BN vehicle part {}", p.id))?;
+            ensure!(
+                p.base["typeid"] == def.item,
+                "BN vehicle part item mismatch"
+            );
+            let item = inventory
+                .data
+                .item_definition(&def.item)
+                .context("unknown mounted item")?;
+            let damage: i32 = p
+                .base
+                .get("damaged")
+                .map(|d| serde_json::from_value(d.clone()))
+                .transpose()?
+                .unwrap_or(0);
+            let max = item
+                .durability
+                .map_or(4, |d| d.max_damage)
+                .max(1)
+                .checked_mul(1000)
+                .context("invalid BN part durability")?;
+            ensure!(
+                damage.unsigned_abs() <= max,
+                "invalid BN vehicle part damage"
+            );
+            let hp = def.durability
+                - (u64::from(def.durability) * u64::from(damage.max(0) as u32) / u64::from(max))
+                    as u16;
+            let mut part = VehiclePart {
+                part: p.id,
+                offset: [p.mount_dx, p.mount_dy],
+                hp,
+                fuel: None,
+                charges: 0,
+            };
+            let contents = children(&p.base)?;
+            if let Some(battery) = item.battery {
+                let level = match contents {
+                    [] => count(&p.base)?.unwrap_or(0),
+                    [cell] if cell["typeid"] == "battery" => {
+                        count(cell)?.context("missing BN battery charge")?
+                    }
+                    _ => anyhow::bail!("invalid BN vehicle battery"),
+                };
+                ensure!(
+                    level <= battery.capacity,
+                    "BN vehicle battery over capacity"
+                );
+                if hp > 0 {
+                    result.battery_j += u64::from(level) * 1000;
+                }
+            } else if def.flags.contains("FLUIDTANK") {
+                if let [fuel] = contents {
+                    part.fuel = Some(
+                        fuel["typeid"]
+                            .as_str()
+                            .context("missing BN fuel id")?
+                            .to_owned(),
+                    );
+                    part.charges = count(fuel)?.context("missing BN fuel amount")?;
+                } else {
+                    ensure!(contents.is_empty(), "multiple BN vehicle fuels");
+                }
+            } else if !contents.is_empty() {
+                inventory
+                    .warnings
+                    .insert("Non-fuel internal vehicle part contents omitted.".into());
+            }
+            for item in &p.items {
+                result.cargo.push(inventory.item(item, None, 0)?);
+            }
+            result.parts.push(part);
+        }
+        inventory.warnings.insert("Vehicles are parked. Headings use the nearest 45 degrees and engines and lights start off.".into());
+        Ok(result)
+    }
+}
+impl Parked {
+    pub(super) fn validate(&self, saved: impl Fn(Point) -> bool) -> Result<()> {
+        ensure!(
+            valid_id(&self.prototype)
+                && saved(self.origin)
+                && (1..=4096).contains(&self.parts.len())
+                && self
+                    .parts
+                    .iter()
+                    .all(|p| valid_id(&p.part) && p.fuel.as_deref().map_or(true, valid_id)),
+            "invalid BN vehicle"
+        );
+        Ok(())
+    }
+    pub(super) fn materialize(&self, world: &mut World<'_>, id: u32) -> Result<Vehicle> {
+        let cargo = world.place_bn_stack(world.player(), &self.cargo)?;
+        for &item in &cargo {
+            world.store_cargo(item)?;
+        }
+        Ok(Vehicle {
+            id,
+            prototype: self.prototype.clone(),
+            zone: world.active_zone().to_owned(),
+            origin: self.origin,
+            facing: self.facing,
+            speed: 0,
+            engine_on: false,
+            lights_on: false,
+            parts: self.parts.clone(),
+            cargo,
+            battery_j: self.battery_j,
+            folded_item: None,
+        })
+    }
+}

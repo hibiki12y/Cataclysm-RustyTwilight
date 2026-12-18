@@ -1,0 +1,358 @@
+//! A BN overmap tile is four 12×12 submaps. Retain the original runs and
+//! stack coordinates so restoring a CRT save never depends on the BN world.
+mod actors;
+mod source;
+mod vehicles;
+use super::{BnSave, Inventory, StartingItem, World, LIMIT};
+use crate::{Catalog, Cell, Map, Point};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use source::Source;
+use std::{collections::HashSet, io::Read, path::Path};
+
+const SIDE: u16 = 120;
+const SUB: u16 = 12;
+pub(super) const MAX_ITEMS: usize = 16384;
+type Abs = [i32; 3];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Nearby {
+    origin: Abs,
+    chunks: Vec<Chunk>,
+    actors: actors::Actors,
+    pub(super) fleet: Vec<vehicles::Parked>,
+    pub(super) ground: Vec<(Point, Vec<StartingItem>)>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Chunk {
+    at: Point,
+    terrain: Vec<(String, u16)>,
+    furniture: Vec<(u16, u16, String)>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Run {
+    Single(String),
+    Repeated(String, u16),
+}
+
+#[derive(Deserialize)]
+struct Raw {
+    version: u8,
+    coordinates: Abs,
+    terrain: Vec<Run>,
+    #[serde(default)]
+    furniture: Vec<(u16, u16, String)>,
+    #[serde(default)]
+    items: Vec<Value>,
+    #[serde(default)]
+    vehicles: Vec<vehicles::RawVehicle>,
+}
+
+fn origin([x, y, z]: Abs) -> Result<Abs> {
+    ensure!(
+        (-10..=10).contains(&z)
+            && x.unsigned_abs() <= 2_000_000_000
+            && y.unsigned_abs() <= 2_000_000_000,
+        "invalid BN world coordinates"
+    );
+    Ok([(x.div_euclid(24) - 2) * 24, (y.div_euclid(24) - 2) * 24, z])
+}
+fn offset(at: Point, x: u16, y: u16) -> Result<Point> {
+    ensure!(x < SUB && y < SUB, "BN position outside submap");
+    Ok(Point {
+        x: at.x + x,
+        y: at.y + y,
+    })
+}
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
+}
+
+impl Nearby {
+    fn local(&self, [x, y, z]: Abs) -> Option<Point> {
+        let [ox, oy, oz] = self.origin;
+        let x = u16::try_from(x.checked_sub(ox)?).ok()?;
+        let y = u16::try_from(y.checked_sub(oy)?).ok()?;
+        (z == oz && x < SIDE && y < SIDE).then_some(Point { x, y })
+    }
+
+    fn validate_chunks(&self) -> Result<HashSet<Point>> {
+        ensure!(
+            (1..=100).contains(&self.chunks.len()),
+            "invalid BN submap count"
+        );
+        let mut seen = HashSet::new();
+        for c in &self.chunks {
+            ensure!(
+                c.at.x < SIDE
+                    && c.at.y < SIDE
+                    && c.at.x % SUB == 0
+                    && c.at.y % SUB == 0
+                    && seen.insert(c.at),
+                "invalid or duplicate BN submap"
+            );
+            let mut remaining = SUB * SUB;
+            for (id, n) in &c.terrain {
+                ensure!(valid_id(id) && *n > 0, "invalid BN terrain run");
+                remaining = remaining
+                    .checked_sub(*n)
+                    .context("oversized BN terrain run")?;
+            }
+            ensure!(remaining == 0, "incomplete BN terrain");
+            let mut occupied = HashSet::new();
+            for (x, y, id) in &c.furniture {
+                ensure!(
+                    valid_id(id) && occupied.insert(offset(c.at, *x, *y)?),
+                    "invalid or duplicate BN furniture"
+                );
+            }
+        }
+        Ok(seen)
+    }
+
+    pub(super) fn validate(&self, player: Abs) -> Result<()> {
+        ensure!(self.origin == origin(player)?, "BN world origin mismatch");
+        let seen = self.validate_chunks()?;
+        let saved = |p: Point| {
+            seen.contains(&Point {
+                x: p.x / SUB * SUB,
+                y: p.y / SUB * SUB,
+            })
+        };
+        ensure!(
+            self.local(player).is_some_and(saved),
+            "BN player submap was not saved"
+        );
+        self.actors.validate(saved)?;
+        ensure!(self.fleet.len() <= 256, "too many BN vehicles");
+        for vehicle in &self.fleet {
+            vehicle.validate(saved)?;
+        }
+        let mut stacks = HashSet::new();
+        for (at, stack) in &self.ground {
+            ensure!(
+                saved(*at) && stacks.insert(*at) && !stack.is_empty(),
+                "invalid or duplicate BN stack"
+            );
+        }
+        Ok(())
+    }
+
+    fn read(source: &mut Source, player: Abs, inventory: &mut Inventory<'_>) -> Result<Self> {
+        let [ox, oy, z] = origin(player)?;
+        let mut area = Self {
+            origin: [ox, oy, z],
+            chunks: vec![],
+            ground: vec![],
+            actors: Default::default(),
+            fleet: vec![],
+        };
+        for y in oy / 24..oy / 24 + 5 {
+            for x in ox / 24..ox / 24 + 5 {
+                let path = format!(
+                    "maps/{}.{}.{z}/{x}.{y}.{z}.map",
+                    x.div_euclid(32),
+                    y.div_euclid(32)
+                );
+                let Some(bytes) = source.read(&path)? else {
+                    continue;
+                };
+                let raw: Vec<Raw> = serde_json::from_slice(&bytes)
+                    .with_context(|| format!("invalid BN map {path}"))?;
+                ensure!((1..=4).contains(&raw.len()), "invalid BN submap group");
+                for sm in raw {
+                    let [sx, sy, sz] = sm.coordinates;
+                    ensure!(
+                        (29..=30).contains(&sm.version)
+                            && [sx.div_euclid(2), sy.div_euclid(2), sz] == [x, y, z],
+                        "BN submap version or coordinates mismatch"
+                    );
+                    let at = area
+                        .local([sx * 12, sy * 12, z])
+                        .context("BN submap outside import")?;
+                    let terrain = sm
+                        .terrain
+                        .into_iter()
+                        .map(|run| match run {
+                            Run::Single(id) => (id, 1),
+                            Run::Repeated(id, n) => (id, n),
+                        })
+                        .collect();
+                    area.chunks.push(Chunk {
+                        at,
+                        terrain,
+                        furniture: sm.furniture,
+                    });
+                    for vehicle in sm.vehicles {
+                        area.fleet.push(vehicle.parse(at, inventory)?);
+                    }
+                    ensure!(sm.items.len() % 3 == 0, "truncated BN stack");
+                    for row in sm.items.chunks_exact(3) {
+                        let pos = offset(
+                            at,
+                            serde_json::from_value(row[0].clone())?,
+                            serde_json::from_value(row[1].clone())?,
+                        )?;
+                        let stack = row[2]
+                            .as_array()
+                            .context("invalid BN ground items")?
+                            .iter()
+                            .map(|it| inventory.item(it, None, 0))
+                            .collect::<Result<_>>()?;
+                        area.ground.push((pos, stack));
+                    }
+                }
+            }
+        }
+        area.validate(player)?;
+        if area.chunks.len() < 100 {
+            inventory
+                .warnings
+                .insert("Unsaved submaps are blocked with rock.".into());
+        }
+        Ok(area)
+    }
+
+    fn map<'a>(&self, data: &'a Catalog) -> Result<Map<'a>> {
+        let index = |p: Point| usize::from(p.y) * usize::from(SIDE) + usize::from(p.x);
+        let mut cells = vec![
+            Cell {
+                terrain: data.terrain("t_rock").context("missing rock terrain")?,
+                furniture: None
+            };
+            usize::from(SIDE).pow(2)
+        ];
+        for chunk in &self.chunks {
+            let mut i = 0;
+            for (id, count) in &chunk.terrain {
+                let terrain = data
+                    .terrain(id)
+                    .with_context(|| format!("unknown BN terrain {id}"))?;
+                for _ in 0..*count {
+                    cells[index(offset(chunk.at, i % SUB, i / SUB)?)].terrain = terrain;
+                    i += 1;
+                }
+            }
+            for (x, y, id) in &chunk.furniture {
+                cells[index(offset(chunk.at, *x, *y)?)].furniture = Some(
+                    data.furniture(id)
+                        .with_context(|| format!("unknown BN furniture {id}"))?,
+                );
+            }
+        }
+        Ok(Map::from_cells(data, SIDE, SIDE, cells))
+    }
+}
+
+impl BnSave {
+    /// Load the current 5×5 overmap-tile neighborhood without writing to BN.
+    pub fn load_world(path: &Path, data: &Catalog) -> Result<Self> {
+        let mut source = Source::open(path)?;
+        let mut text = String::new();
+        std::fs::File::open(path)?
+            .take(LIMIT as u64 + 1)
+            .read_to_string(&mut text)?;
+        let mut save = Self::parse(&text, data)?;
+        let body: Value =
+            serde_json::from_str(text.split_once('\n').context("missing BN header")?.1)?;
+        ensure!(
+            body.get("current_dimension_id").map_or(true, |id| id == ""),
+            "unsupported BN dimension"
+        );
+        save.warnings
+            .retain(|w| !w.starts_with("Only the survivor is transferred."));
+        save.warnings.insert("Only the current 5x5 overmap neighborhood and floor are imported. Fields, traps and world history are omitted.".into());
+        let player = save
+            .position
+            .context("BN world import requires player.abs_pos")?;
+        let mut inventory = Inventory {
+            data,
+            warnings: &mut save.warnings,
+            remaining: MAX_ITEMS,
+        };
+        let mut area = Nearby::read(&mut source, player, &mut inventory)?;
+        area.read_actors(&mut source, &body, save.turn, data, &mut save.warnings)?;
+        save.nearby = Some(area);
+        save.validate()?;
+        let mut preview = save.build_nearby(data)?;
+        preview.enable_vehicles(data.vehicle_catalog()?, save.calendar())?;
+        save.populate_nearby(&mut preview)?;
+        Ok(save)
+    }
+    pub fn has_world(&self) -> bool {
+        self.nearby.is_some()
+    }
+    /// The CRT map is local, but all player-facing coordinates and labels
+    /// retain their source BN floor and signed map-square positions.
+    pub fn world_position(&self, p: Point) -> Option<[i32; 3]> {
+        let [x, y, z] = self.nearby.as_ref()?.origin;
+        if p.x >= SIDE || p.y >= SIDE {
+            return None;
+        }
+        Some([
+            x.checked_add(i32::from(p.x))?,
+            y.checked_add(i32::from(p.y))?,
+            z,
+        ])
+    }
+    pub fn world_terrain(&self, p: Point) -> Option<&str> {
+        let area = self.nearby.as_ref()?;
+        if p.x >= SIDE || p.y >= SIDE {
+            return None;
+        }
+        area.actors
+            .labels
+            .get(&((p.y / 24 * 5 + p.x / 24) as u8))
+            .map(String::as_str)
+    }
+    pub fn world_info(&self) -> Option<Value> {
+        let area = self.nearby.as_ref()?;
+        Some(json!({
+            "origin":area.origin, "size":[SIDE,SIDE], "submaps":area.chunks.len(),
+            "stacks":area.ground.len(), "monsters":area.actors.monsters.len(),
+            "residents":area.actors.residents.len(), "vehicles":area.fleet.len(),
+            "assignments":area.actors.residents.iter().filter(|r|r.job.is_some()).count(),
+            "overmap":area.actors.labels
+        }))
+    }
+    /// Reconstruct the immutable starting map before applying CRT deltas.
+    pub fn build_nearby<'a>(&self, data: &'a Catalog) -> Result<World<'a>> {
+        self.validate()?;
+        let area = self.nearby.as_ref().context("no BN world")?;
+        let at = area
+            .local(self.position.context("no BN position")?)
+            .context("BN player outside map")?;
+        let mut world = World::new(area.map(data)?, at)?;
+        for (pos, items) in &area.ground {
+            world.place_bn_stack(*pos, items)?;
+        }
+        for (pos, id, hp) in &area.actors.monsters {
+            world.spawn_monster(*pos, id)?;
+            let monster = world.zombies.last_mut().context("missing BN monster")?;
+            ensure!(*hp <= monster.hp, "invalid BN monster health");
+            monster.hp = *hp;
+        }
+        Ok(world)
+    }
+    /// Populate the confirmed terrain once survivor and campaign rules exist.
+    pub fn populate_nearby(&self, world: &mut World<'_>) -> Result<()> {
+        self.validate()?;
+        let area = self.nearby.as_ref().context("no BN world")?;
+        let mut next = world.clone();
+        next.enable_bn_residents(&area.actors.residents)?;
+        let fleet = area
+            .fleet
+            .iter()
+            .enumerate()
+            .map(|(i, car)| car.materialize(&mut next, i as u32 + 1))
+            .collect::<Result<_>>()?;
+        next.import_bn_fleet(fleet)?;
+        *world = next;
+        Ok(())
+    }
+}

@@ -5,6 +5,21 @@ use anyhow::{ensure, Context, Result};
 use std::collections::{HashMap, HashSet};
 
 impl World<'_> {
+    pub(in crate::world) fn import_bn_fleet(
+        &mut self,
+        vehicles: Vec<super::Vehicle>,
+    ) -> Result<()> {
+        let mut state = self
+            .fleet
+            .as_ref()
+            .context("vehicle rules disabled")?
+            .state
+            .clone();
+        ensure!(state.vehicles.is_empty(), "BN fleet requires a new map");
+        state.vehicles = vehicles;
+        self.restore_vehicles(Some(&state))
+    }
+
     pub(in crate::world) fn restore_vehicles(&mut self, saved: Option<&State>) -> Result<()> {
         let (Some(saved), Some(fleet)) = (saved, self.fleet.as_ref()) else {
             ensure!(

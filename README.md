@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.45.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.46.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -470,6 +470,20 @@ cargo run --quiet --locked -- --load pursuit-v045.json --replay '.......'
 ```
 
 If grabbed, use **@ G** to break free before moving on. Some martial techniques disarm or stun an opponent, or strike several targets at once.
+
+## Continue in a BN neighborhood
+
+Close BN and replace the sample path with the character file inside your world directory. Preview the coordinates, surrounding terrain and warnings with `--character-info`.
+`--import-bn-world` reads a 5×5 area of overmap tiles on the survivor's floor. Save outside the BN world directory.
+
+```sh
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'world/#Q1JUIEV4cGxvcmVy.sav' --character-info
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'world/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save neighborhood-v046.json
+cargo run --quiet --locked -- --load neighborhood-v046.json --replay '.'
+```
+
+For file-based worlds, omit `--features bn-sqlite`. After import you can resume with your CRT save and the same game data.
+Use **M** to inspect the neighborhood and **R** to return to the time of import. Check the warnings for missing maps or unsupported items.
 
 ## Take a side trip
 
@@ -962,7 +976,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.45.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.46.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

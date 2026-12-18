@@ -590,3 +590,63 @@ fn imported_judo_disarm_resumes_after_removing_the_source() {
     assert_eq!(selected["elapsed_moves"], start["elapsed_moves"]);
     assert_eq!(selected, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Convert a saved neighborhood using the real client, then delete BN and
+/// restart from a later checkpoint. No starter residents or supplies may leak in.
+#[test]
+fn bn_world_resumes_without_source_or_generated_neighbors() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("world");
+    fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
+    let path = "world/source.sav";
+    let source = write_survivor(&crt, path);
+    let sm = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]],"items":[5,0,[{"typeid":"hammer"}]]}]);
+    let map = dir.join("maps/-1.0.1/-1.2.1.map");
+    fs::write(&map, sm.to_string()).unwrap();
+    for flag in ["--save", "--autosave"] {
+        crt.reject(&[
+            "--import-bn-world",
+            path,
+            "--replay",
+            "",
+            flag,
+            "world/alternate.json",
+        ]);
+        assert!(!dir.join("alternate.json").exists());
+    }
+    crt.reject(&[
+        "--import-bn-world",
+        path,
+        "--import-bn",
+        path,
+        "--replay",
+        "",
+    ]);
+    crt.reject(&[
+        "--import-bn-world",
+        path,
+        "--site",
+        "water_tower",
+        "--replay",
+        "",
+    ]);
+    let preview = crt.replay(&["--import-bn-world", path, "--character-info"]);
+    let start = crt.replay(&["--import-bn-world", path, "--replay", "", "--save", SAVE]);
+    assert_eq!(start["bn_import"]["world"], preview["nearby"]);
+    assert_eq!(start["player"], json!([52, 60]));
+    assert_eq!(start["region"]["z"], 1);
+    assert_eq!(start["exits"], json!([]));
+    assert_eq!(start["vehicles"], json!([]));
+    assert_eq!(start["npcs"], json!([]));
+    assert_eq!(start["monsters"], json!([]));
+    assert_eq!(fs::read_to_string(crt.dir.join(path)).unwrap(), source);
+    assert_eq!(fs::read_to_string(map).unwrap(), sm.to_string());
+    fs::remove_dir_all(dir).unwrap();
+    let moved = crt.replay(&["--load", SAVE, "--replay", "d", "--save", "moved.json"]);
+    assert_eq!(moved["bn_import"]["current_position"], json!([-19, 60, 1]));
+    assert_eq!(moved, crt.replay(&["--load", "moved.json", "--replay", ""]));
+    assert_eq!(
+        start,
+        crt.replay(&["--load", "moved.json", "--replay", "r"])
+    );
+}

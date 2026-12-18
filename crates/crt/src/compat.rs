@@ -24,6 +24,7 @@ pub(crate) struct Options {
     pub obsolete: bool,
     pub lua_training: bool,
     pub import: Option<PathBuf>,
+    pub world: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -182,7 +183,11 @@ impl Options {
                     path.symlink_metadata()?.is_file(),
                     "expected a regular BN save file"
                 );
-                BnSave::load(path, data)
+                if self.world {
+                    BnSave::load_world(path, data)
+                } else {
+                    BnSave::load(path, data)
+                }
             })
             .transpose()
     }
@@ -264,6 +269,9 @@ impl Compatibility {
                 "version":save.version(), "name":save.name(),
                 "position":save.position(), "warnings":save.warnings()
             });
+            if let Some(info) = save.world_info() {
+                state["bn_import"]["world"] = info;
+            }
         }
         if let Some(mods) = &self.mods {
             state["mods"] = json!(mods);

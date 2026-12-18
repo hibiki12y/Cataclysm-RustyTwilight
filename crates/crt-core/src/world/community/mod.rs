@@ -5,8 +5,10 @@ mod data;
 mod field;
 pub(crate) use field::FieldSite;
 pub use field::{Download, FieldProgress};
+mod import;
 mod interactions;
 mod objectives;
+pub(super) use import::Resident;
 mod save;
 mod turns;
 pub use data::{

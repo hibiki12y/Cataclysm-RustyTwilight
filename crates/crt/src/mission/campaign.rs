@@ -59,8 +59,9 @@ pub enum CampaignRules {
     Actions,
     ScriptActions,
     Objectives,
-    #[default]
     AdvancedTactics,
+    #[default]
+    Neighborhood,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -112,6 +113,7 @@ pub struct Campaign<'a> {
     pub(super) maps: &'a MapLibrary,
     plan: Frontier,
     gates: [Point; 4],
+    imported: bool,
     names: BTreeMap<RegionCoord, String>,
 }
 
@@ -122,15 +124,19 @@ impl<'a> Campaign<'a> {
         valley: &Map,
         clock_start: super::ClockStart,
         rules: CampaignRules,
+        imported: bool,
     ) -> Result<Self> {
         let plan = Frontier::new(seed);
         let mut gates = [Point { x: 0, y: 0 }; 4];
-        for (gate, dir) in gates.iter_mut().zip(SIDES) {
-            *gate = plan
-                .exit(RegionCoord::VALLEY, valley, dir)
-                .with_context(|| format!("no valley exit toward {dir:?}"))?;
+        if !imported {
+            for (gate, dir) in gates.iter_mut().zip(SIDES) {
+                *gate = plan
+                    .exit(RegionCoord::VALLEY, valley, dir)
+                    .with_context(|| format!("no valley exit toward {dir:?}"))?;
+            }
         }
         Ok(Self {
+            imported,
             rules,
             hazard: None,
             character: None,
@@ -157,7 +163,10 @@ impl<'a> Campaign<'a> {
             maps,
             plan,
             gates,
-            names: BTreeMap::from([(RegionCoord::VALLEY, "valley".to_owned())]),
+            names: BTreeMap::from([(
+                RegionCoord::VALLEY,
+                if imported { "bn_world" } else { "valley" }.to_owned(),
+            )]),
         })
     }
 
@@ -178,6 +187,9 @@ impl<'a> Campaign<'a> {
     }
 
     fn connected(&self, coord: RegionCoord, dir: Direction) -> Option<RegionCoord> {
+        if self.imported {
+            return None;
+        }
         let i = SIDES.iter().position(|&d| d == dir)?;
         let next = coord.neighbor(dir)?;
         if let Some(building) = self.building_at(coord) {
@@ -226,6 +238,7 @@ impl<'a> Campaign<'a> {
     /// Mapgen places the monsters before selecting an entrance. On restore
     /// any entrance gives the same actors. The snapshot supplies the player.
     pub(crate) fn restore_region(&mut self, data: &'a Catalog, id: &str) -> Result<World<'a>> {
+        ensure!(!self.imported, "BN neighborhood has no generated regions");
         if self.rules >= CampaignRules::Levels {
             if id == SiteStairs::ZONE {
                 return self
@@ -348,7 +361,8 @@ impl Mission<'_> {
         let Some(c) = &self.campaign else {
             return false;
         };
-        if !self.levels_enabled()
+        if c.imported
+            || !self.levels_enabled()
             || self.world.boarded_vehicle().is_some()
             || self.phase.finished()
             || !self.world.active_explosives().is_empty()
@@ -449,6 +463,14 @@ impl Mission<'_> {
             .map_or(RegionCoord::VALLEY, |c| c.region)
     }
 
+    pub(crate) fn bn_world(&self) -> Option<&crt_core::BnSave> {
+        self.compatibility
+            .as_ref()?
+            .imported
+            .as_ref()
+            .filter(|s| s.has_world())
+    }
+
     pub fn region_kind(&self) -> RegionKind {
         self.campaign
             .as_ref()
@@ -485,7 +507,8 @@ impl Mission<'_> {
     pub fn neighbor_kind(&self, dir: Direction) -> Option<RegionKind> {
         Some(
             self.campaign
-                .as_ref()?
+                .as_ref()
+                .filter(|c| !c.imported)?
                 .plan
                 .kind(self.region_coord().neighbor(dir)?),
         )
@@ -494,7 +517,7 @@ impl Mission<'_> {
     pub fn road(&self, dir: Direction) -> bool {
         self.campaign
             .as_ref()
-            .is_some_and(|c| c.plan.road(self.region_coord(), dir))
+            .is_some_and(|c| !c.imported && c.plan.road(self.region_coord(), dir))
     }
 
     pub(crate) fn drive(
@@ -502,6 +525,10 @@ impl Mission<'_> {
         action: crt_core::vehicles::VehicleAction,
     ) -> Result<crt_core::vehicles::VehicleReport> {
         let campaign = self.campaign.as_mut().context("not a campaign")?;
+        if campaign.imported {
+            let id = self.world.boarded_vehicle().context("no driver")?.id;
+            return self.world.vehicle_action(id, action);
+        }
         let report =
             campaign
                 .plan
