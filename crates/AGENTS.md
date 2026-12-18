@@ -15,6 +15,8 @@
   opacity hides the next square. Test both the destination and an intermediate door.
 - When updating BN, investigate changed counts and replay results before adjusting tests.
   Keep the baseline and any deliberate differences in `crates/README.md` up to date.
+- Read the cost of a strike before applying it. Stamina may change during the strike, so
+  the post-action preview prices the next one. Test a low-stamina route and reload mid-turn.
 - For C++ mapgen comparisons, set `disable_mapgen = false` after `clear_all_state()` with
   `restore_on_out_of_scope`. Otherwise the Catch runner substitutes a grass field for every id.
 - Check mapgen ranges against both `jmapgen_int` constructors. A one-element coordinate array

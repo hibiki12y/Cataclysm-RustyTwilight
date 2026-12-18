@@ -3,8 +3,8 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.9.0** the wooden flail can hit a zombie two squares away. When a zombie hits you,
-the body part it strikes and your armor's coverage determine how much damage you take.
+In **v0.10.0** you can choose your survivor's strength, dexterity, melee skill and starting stamina.
+Press **I** to see how long each swing takes and how much stamina it costs with your current armor.
 You can also [preview loot and monster groups on BN maps](#preview-bn-maps).
 
 In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
@@ -27,7 +27,7 @@ The default seed is **42**, with a 285-second limit. Start in the E4 shelter.
    and press **E** to wield it. Step right twice onto the leather jacket `[` and press **V** to put
    it on. Step left to return to the starting square.
 2. Press `s` seven times. You pick up three bandages `!`, open the south door, step into the doorway
-   and strike the zombie twice. You have **94 HP** after the kill at **13.22 seconds**.
+   and strike the zombie twice. You have **94 HP** and **9,680 stamina** after the kill at **13.06 seconds**.
 3. Press **I** to open your inventory and **F** to use one bandage. This brings you back to **100 HP**.
 
 To try the other gear, restart with **R**. Walk two steps left from the start and press **T**
@@ -38,7 +38,7 @@ The following command replays the first fight with this gear.
 cargo run --quiet --locked -- --survival --replay "aa t dddd x aa sssssss"
 ```
 
-You collect four pieces of gear and kill the zombie in **16.60 seconds** with **95 HP**.
+You collect four pieces of gear and kill the zombie in **16.64 seconds** with **95 HP**.
 
 ### Strike from inside the shelter
 
@@ -50,7 +50,7 @@ the zombie two squares south. It steps closer with 10 HP left. Press `/s` again 
 cargo run --quiet --locked -- --survival --replay "aaa z ddd ssss /s /s"
 ```
 
-Both swings leave you on the same square inside the shelter. You finish the fight at **13.40 seconds**
+Both swings leave you on the same square inside the shelter. You finish the fight at **12.98 seconds**
 with **100 HP**. The flail hits the first enemy in the chosen direction, including diagonals.
 Closed doors, windows and other barriers stop the swing. If there is no valid target, no time passes.
 
@@ -65,26 +65,59 @@ Press **M** to find the depot in B4 and the tower in E2. Press **M** again, then
 mark a route to the next objective. Allow extra time for gear changes, fighting and healing.
 Stepping onto `*` picks up the battery. Reaching `>` installs it in the relay and sends the signal.
 
+### Survivor stats and stamina
+
+Use any of these options when starting a new mission with `--survival`.
+
+| Option        | Range                 | Default       | Effect                                                   |
+| ------------- | --------------------- | ------------- | -------------------------------------------------------- |
+| `--strength`  | 1–20                  | 8             | Reduces stamina use and helps swing heavy weapons faster |
+| `--dexterity` | 1–20                  | 8             | Shortens attacks                                         |
+| `--melee`     | 0–10                  | 0             | Reduces attack time and stamina use                      |
+| `--stamina`   | 0 to the data maximum | 10,000 (full) | Sets your starting stamina                               |
+
+Below **25% stamina** (2,500 in this checkout), the display warns **LOW** and attacks slow down.
+You can still attack at zero. Walking and attacking spend stamina. You recover 20 points per
+full second of game time, even while moving. Wait with **.** or **5** to recover without moving.
+
+Try the first fight with a skilled survivor who starts tired.
+
+```sh
+cargo run --quiet --locked -- --survival --strength 12 --dexterity 14 --melee 6 --stamina 1250 --replay "aeddva sssssss"
+```
+
+You finish at **13.13 seconds** with **1,174 stamina**. The next swing costs 136 stamina and takes 1.11 seconds.
+
+At the default stats with at least 25% stamina, each cell below shows **seconds / stamina spent**
+per hit, before recovery. The leather jacket protects your arms, but it also makes swinging more tiring.
+
+| Weapon       | Damage | No armor   | Leather jacket | Kevlar vest |
+| ------------ | ------ | ---------- | -------------- | ----------- |
+| Bare hands   | 40     | 0.56 / 50  | 0.71 / 110     | 0.66 / 50   |
+| Baseball bat | 66     | 0.90 / 120 | 1.03 / 180     | 0.99 / 120  |
+| Cudgel       | 48     | 0.72 / 75  | 0.87 / 135     | 0.82 / 75   |
+| Wooden flail | 70     | 0.99 / 150 | 1.12 / 210     | 1.08 / 150  |
+
 ### Controls and armor
 
-| Keys                        | Action                                                                  |
-| --------------------------- | ----------------------------------------------------------------------- |
-| Arrows, WASD, hjkl, numpad  | Move. Bump a closed door to open it, then step through.                 |
-| 7/9/1/3 or y/u/b/n          | Move diagonally                                                         |
-| Move toward `Z`, `z` or `B` | Strike an adjacent enemy. Unarmed hits deal 40 damage in 1 second.      |
-| O or C, then a direction    | Open or close a door. Esc cancels.                                      |
-| M / G                       | Toggle the overmap / route guidance in Dusk Valley                      |
-| I                           | Open or close the inventory. Time pauses. Esc closes it.                |
-| E                           | Wield or stow the bat `/`. Each hit deals 66 damage in 1.11 seconds.    |
-| T                           | Wield or stow the cudgel `)`. Each hit deals 48 damage in 0.80 seconds. |
-| Z                           | Wield or stow the flail `}`. Each hit deals 70 damage in 1.20 seconds.  |
-| `/` then a direction        | Strike up to two squares away with the flail. Esc cancels.              |
-| V                           | Wear or remove the jacket `[`. It covers 90% of the torso and arms.     |
-| X                           | Wear or remove the vest `]`. It covers 85% of the torso.                |
-| F                           | Use a bandage                                                           |
-| P                           | Save the current mission                                                |
-| . or 5                      | Wait one turn                                                           |
-| R / Q                       | Restart with the same map / quit                                        |
+| Keys                        | Action                                                              |
+| --------------------------- | ------------------------------------------------------------------- |
+| Arrows, WASD, hjkl, numpad  | Move. Bump a closed door to open it, then step through.             |
+| 7/9/1/3 or y/u/b/n          | Move diagonally                                                     |
+| Move toward `Z`, `z` or `B` | Strike an adjacent enemy without moving.                            |
+| O or C, then a direction    | Open or close a door. Esc cancels.                                  |
+| M / G                       | Toggle the overmap / route guidance in Dusk Valley                  |
+| I                           | Open or close the inventory. Time pauses. Esc closes it.            |
+| E                           | Wield or stow the bat `/`                                           |
+| T                           | Wield or stow the cudgel `)`                                        |
+| Z                           | Wield or stow the flail `}`                                         |
+| `/` then a direction        | Strike up to two squares away with the flail. Esc cancels.          |
+| V                           | Wear or remove the jacket `[`. It covers 90% of the torso and arms. |
+| X                           | Wear or remove the vest `]`. It covers 85% of the torso.            |
+| F                           | Use a bandage                                                       |
+| P                           | Save the current mission                                            |
+| . or 5                      | Wait one turn                                                       |
+| R / Q                       | Restart with the same map / quit                                    |
 
 In survival mode, **E**, **T**, **Z**, **V**, **X** and **F** also work from the inventory. You can
 equip one weapon and one piece of armor at a time. For example, with the bat equipped and the
@@ -139,26 +172,27 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-**Upgrading from v0.8?** CRT v0.9.0 cannot load or overwrite saves from other versions.
+**CRT v0.10.0 cannot load or overwrite saves from v0.9 or earlier.**
 If `crt-save.json` holds an older mission, start a new one with a separate save path.
 
 ```sh
-cargo run --locked -- --survival --save crt-v09.json --lang en
+cargo run --locked -- --survival --save crt-v010.json --lang en
 ```
 
 To try saving and resuming without an interactive terminal, run these two commands.
 
 ```sh
-cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v09.json
-cargo run --quiet --locked -- --load demo-v09.json --replay if
+cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v010.json
+cargo run --quiet --locked -- --load demo-v010.json --replay if
 ```
 
 The first command saves just after the first kill with both items equipped. The second opens your
 inventory, uses a bandage and prints the result as JSON. You have 100 HP and two bandages.
-Omitting `--save` leaves `demo-v09.json` unchanged.
+Omitting `--save` leaves `demo-v010.json` unchanged.
 
-`--load` and `--save` work only with regular play or `--replay`. A save includes its seed and mode,
-so omit `--seed` and `--survival` when loading. The replay input cannot contain `p`.
+`--load` and `--save` work only with regular play or `--replay`. Loading restores the seed, mode,
+survivor stats and current stamina. Omit `--seed`, `--survival` and the four survivor options
+when loading. The replay input cannot contain `p`.
 Resume with the same CRT version and BN data you used to save. CRT checks the file for corruption
 before replaying your actions. It only replaces existing files that pass its save file checks.
 Choose an existing folder outside the BN data directory for JSON saves.
@@ -197,10 +231,12 @@ cargo run --quiet --locked -- --survival --replay "$keys"
 `--help` lists the options and controls. `--overmap` prints the regional map. `--demo` shows the
 final frame of a winning run. `--route` prints the keys for that run, including gear changes and
 attacks, and reports the seed and mode on standard error. On seed 42 this route sends the signal
-in **203.50 seconds** with **49 HP**, two kills and three bandages left.
+in **203.18 seconds** with **59 HP**, two kills and three bandages left at the default stats.
 
-Pass the keys to `--replay` with the same mode and seed to get the final state as JSON.
-In survival mode, `equipment` shows the weapon, armor, attack damage, attack cost and protection.
+Pass the keys to `--replay` with the same mode, seed and starting stats to get the final state as JSON.
+In survival mode, `survivor` shows strength, dexterity, melee skill, `stamina` and `stamina_max`.
+`equipment` shows the weapon, armor, attack damage, protection and the next attack's time
+and stamina costs (`attack_cost` and `stamina_cost`).
 It also gives the weapon's `reach` in squares, the body parts the armor `covers` and its
 `coverage` percentage. Both `equipment.attack_cost` and `elapsed_moves` use 100 moves per game second.
 If you were hit during the last action, `last_hit.part` identifies the last body part struck and
@@ -239,8 +275,9 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **8,601 checks** include
-weapon damage, attack costs and reach, hit location weights, armor thickness and coverage,
+run `just crt-compare` to compare Rust results with the C++ engine. The **8,809 checks** include
+attack time and stamina cost across 96 combinations of survivor stats, armor and weapons,
+walking and recovery, weapon damage and reach, hit location weights, armor thickness and coverage,
 and 32 fixed item and monster placements across six BN maps and two temporary maps built from JSON.
 
 CRT supports single-level missions with doors, zombie pursuit, melee combat, gear, batteries and
