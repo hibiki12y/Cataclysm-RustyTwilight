@@ -22,6 +22,7 @@ impl World<'_> {
             && !self.has_pursuits()
         {
             self.advance_injuries(remaining, self.elapsed_moves);
+            self.advance_poison(remaining, self.elapsed_moves);
             return;
         }
         while remaining != 0 {
@@ -30,6 +31,7 @@ impl World<'_> {
             remaining -= slice;
             let now = self.elapsed_moves - u64::from(remaining);
             self.advance_injuries(slice, now);
+            self.advance_poison(slice, now);
             if self.hp == 0 {
                 return;
             }
@@ -179,9 +181,14 @@ impl World<'_> {
                 return;
             };
 
-            if let Some((kind, cost)) =
-                special.filter(|_| attitude == MonsterAttitude::Attack && clue == Some(self.player))
-            {
+            if let Some((kind, cost)) = special.filter(|&(kind, cost)| {
+                attitude == MonsterAttitude::Attack
+                    && clue == Some(self.player)
+                    && (kind != crate::SpecialAttack::Lunge
+                        || distance == 1
+                        || zombie.credit < u64::from(cost) * SCALE
+                        || self.tactics.as_mut().expect("tactics").lunge_ready())
+            }) {
                 if !zombie.spend(cost) {
                     return;
                 }

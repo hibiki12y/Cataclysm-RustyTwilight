@@ -70,6 +70,7 @@ enum Revision {
     LuaDevices,
     Mutagenics,
     ActiveMutations,
+    CombatEffects,
 }
 
 impl Revision {
@@ -118,6 +119,7 @@ impl Revision {
             "0.49.0" => Self::LuaDevices,
             "0.50.0" => Self::Mutagenics,
             "0.51.0" => Self::ActiveMutations,
+            "0.52.0" => Self::CombatEffects,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -511,6 +513,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::LuaDevices => Revision::LuaDevices,
             CampaignRules::Mutagenics => Revision::Mutagenics,
             CampaignRules::ActiveMutations => Revision::ActiveMutations,
+            CampaignRules::CombatEffects => Revision::CombatEffects,
         };
         ensure!(
             introduced <= revision,

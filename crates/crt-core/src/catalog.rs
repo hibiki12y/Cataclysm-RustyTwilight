@@ -44,6 +44,7 @@ pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
 pub use magic::{Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};
 pub use martial::{AttackArea, MartialStyle, Technique, TechniqueEffects};
+pub(crate) use martial::{Buff, BuffEvent, BuffStat, Scaling};
 pub use monsters::MonsterDefinition;
 pub use mutations::{
     Injection, Mutagen, Mutation, MutationAction, MutationCategory, MutationCost, MutationEffects,
@@ -53,6 +54,7 @@ pub use protection::{ArmorLayer, ArmorProfile};
 pub use ranged::{AmmoStats, ExplosionStats, GunStats, MagazineStats, ShotStats};
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
+pub(crate) use tactics::{Affliction, AttackProfile};
 pub use tactics::{AttackTiming, SpecialAttack, Tactics};
 pub(crate) use weapon::volume_ml;
 pub use weapon::{DurabilityStats, WeaponStats};
@@ -596,6 +598,7 @@ struct Sources {
     furniture: Table,
     items: items::Sources,
     monsters: monsters::Sources,
+    attack_definitions: BTreeMap<String, serde_json::Value>,
     factions: crate::attitude::Factions,
     hit_weights: body::HitWeights,
     magic: magic::MagicRules,
@@ -648,6 +651,13 @@ impl Sources {
             }
             "base_weather" | "weather_type" | "field_type" => {
                 return self.climate.add(header.kind.as_ref(), text)
+            }
+            "monster_attack" => {
+                let row: serde_json::Value = serde_json::from_str(text)?;
+                if let Some(id) = row["id"].as_str() {
+                    self.attack_definitions.insert(id.to_owned(), row);
+                }
+                return Ok(());
             }
             "martial_art" | "technique" => return self.arts.add(header.kind.as_ref(), text),
             "enchantment" => {
@@ -820,7 +830,13 @@ impl Sources {
         // validates the actual terrain and furniture it needs when it builds.
         let mut injuries = self.injuries;
         let items = self.items.resolve(&mut injuries)?;
-        let monsters = self.monsters.resolve(&self.factions)?;
+        let mut monsters = self.monsters.resolve(&self.factions)?;
+        for monster in monsters.definitions.values_mut() {
+            monster
+                .tactics
+                .resolve_profiles(&self.attack_definitions)
+                .with_context(|| format!("special attacks of {}", monster.id))?;
+        }
         ensure!(
             !self.terrain.is_empty()
                 || !self.furniture.is_empty()

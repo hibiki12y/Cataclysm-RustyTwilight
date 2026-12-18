@@ -18,6 +18,10 @@ fn manual_and_technique_resume_without_charging_twice() {
     let menu = crt.replay(&[&start[..], &["--replay", "w@m.@s2.@t2", "--save", SAVE]].concat());
     assert_eq!(menu["elapsed_moves"], 60_100);
     assert_eq!(menu["tactics"]["style"], "style_boxing");
+    assert_eq!(
+        menu["tactics"]["buffs"],
+        json!([{"id":"buff_boxing_static","stacks":1,"remaining":null}])
+    );
     assert_eq!(menu["tactics"]["techniques"], json!(["tec_boxing_cross"]));
     assert_eq!(
         menu["tactics_menu"],
@@ -50,6 +54,7 @@ fn a_grab_keeps_the_same_deadline_and_escape_roll() {
         SAVE,
     ]);
     assert_eq!(held["tactics"]["grabbed"], true);
+    assert_eq!(held["tactics"]["conditions"], json!({}));
     assert_eq!(held["tactics"]["last_attack"], "grab");
     assert!(held["monsters"]
         .as_array()

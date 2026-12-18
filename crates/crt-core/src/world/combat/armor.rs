@@ -103,11 +103,12 @@ impl World<'_> {
         part: BodyPart,
         units: Vec<DamageUnit>,
         bleed_flag: bool,
-        armor_percent: u16,
+        armor_percent: Option<u16>,
         mut guard: u16,
     ) {
         report.part = Some(part);
         let mut blocked = 0_u16;
+        let buffs = self.current_bonuses();
         for mut unit in units {
             let raw = unit.amount;
             if matches!(
@@ -127,19 +128,22 @@ impl World<'_> {
             } else {
                 None
             };
-            let percent = match (&report.attacker, report.source, report.retaliation) {
-                (Combatant::Monster(id), AttackSource::Melee, false) => self
-                    .map
-                    .catalog()
-                    .monster_definition(id)
-                    .and_then(|d| d.combat.melee_armor_percent.get(&unit.kind))
-                    .copied()
-                    .unwrap_or(armor_percent),
-                _ => armor_percent,
-            };
+            let percent = armor_percent.unwrap_or_else(|| {
+                match (&report.attacker, report.source, report.retaliation) {
+                    (Combatant::Monster(id), AttackSource::Melee, false) => self
+                        .map
+                        .catalog()
+                        .monster_definition(id)
+                        .and_then(|d| d.combat.melee_armor_percent.get(&unit.kind))
+                        .copied()
+                        .unwrap_or(100),
+                    _ => 100,
+                }
+            });
             self.protect(part, &mut unit, hand, percent);
             self.implant_protect(part, &mut unit, percent);
             self.shell_protect(part, &mut unit, percent);
+            unit.mitigate(buffs.damage(unit.kind).armor.max(0) as u32);
             let prevented = raw - unit.amount;
             blocked = blocked.saturating_add(prevented);
             report.damage.push(DamageReport {
@@ -226,7 +230,7 @@ impl World<'_> {
                     penetration: 0,
                 }],
                 false,
-                100,
+                Some(100),
                 0,
             );
         }

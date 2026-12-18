@@ -195,6 +195,7 @@ impl World<'_> {
 
     /// Preview a weapon or bare hands with the currently worn armor.
     pub fn attack_cost_for(&self, weapon: Option<Item>) -> u32 {
+        let bonuses = self.martial_bonuses(weapon, self.elapsed_moves);
         let rate = self.technique_for(weapon).map_or(100, |t| t.cost_percent);
         let weapon = weapon.and_then(|i| self.swing_stats(i));
         let cost = match self.survivor {
@@ -216,6 +217,7 @@ impl World<'_> {
         } else {
             ((cost as f32 * modifier) as u32).max(1)
         };
+        let cost = bonuses.attack_cost(cost);
         if rate == 100 {
             return cost;
         }

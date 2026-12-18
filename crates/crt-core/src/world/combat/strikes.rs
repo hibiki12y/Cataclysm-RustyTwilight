@@ -1,6 +1,7 @@
 //! Accuracy, avoidance, critical strikes and player damage against monster armor.
 
 use super::{combined, AttackReport, Combatant, DamageReport, HitResult};
+use crate::{catalog::BuffEvent, world::martial::Bonuses};
 use crate::{
     random::Random, BodyPart, DamageType, Item, MonsterCombat, Outcome, Survivor, World,
     MOVES_PER_TURN,
@@ -51,12 +52,16 @@ impl Weapon {
         mut rolls: Option<&mut Random>,
         target: Option<&MonsterCombat>,
         technique: Option<&crate::Technique>,
+        buffs: &Bonuses,
     ) -> Vec<DamageReport> {
         let mut result = Vec::with_capacity(2);
         let mut strike =
             |kind, amount: f32, multiplier: f32, armor_multiplier: f32, penetration: u32| {
-                let multiplier =
-                    multiplier * technique.map_or(1., |t| f32::from(t.damage_percent(kind)) / 100.);
+                let bonus = buffs.damage(kind);
+                let penetration = penetration.saturating_add_signed(bonus.penetration);
+                let multiplier = multiplier
+                    * bonus.multiplier
+                    * technique.map_or(1., |t| f32::from(t.damage_percent(kind)) / 100.);
                 let raw = (amount * multiplier) as u16;
                 let resistance = target.map_or(0, |stats| stats.resistance(kind));
                 let armor = resistance.saturating_sub(penetration) as f32 * armor_multiplier;
@@ -74,7 +79,10 @@ impl Weapon {
             };
         let strength = f32::from(survivor.strength);
         let mut fraction = move || rolls.as_deref_mut().map_or(0.5, |rng| rng.uniform() as f32);
-        let weapon = f32::from(self.bash) + (strength / 2.0) * (1.0 + fraction());
+        let weapon = (f32::from(self.bash)
+            + (strength / 2.0) * (1.0 + fraction())
+            + buffs.damage(DamageType::Bash).flat as f32)
+            .max(0.);
         let mut scale = if self.unarmed { 0.8 } else { 0.7 };
         if !self.empty && weapon > 2.0 * strength {
             scale *= (1.0 + 2.0 * strength / weapon) / 2.0;
@@ -91,20 +99,25 @@ impl Weapon {
             if crit { 0.5 } else { 1.0 },
             0,
         );
-        if self.cutting != 0 {
-            let (mult, resistance, penetration) = match (self.edge, crit) {
+        for edge in [DamageType::Cut, DamageType::Stab] {
+            let base = if edge == self.edge { self.cutting } else { 0 };
+            let amount = i32::from(base) + buffs.damage(edge).flat;
+            if amount <= 0 {
+                continue;
+            }
+            let (mult, resistance, penetration) = match (edge, crit) {
                 (DamageType::Stab, true) => (0.66, 0.66, 0),
                 (DamageType::Stab, false) => (0.66, 1.0, 0),
                 (_, true) => (1.0, 0.75, 5),
                 (_, false) => (0.8, 1.0, 0),
             };
-            strike(
-                self.edge,
-                f32::from(self.cutting),
-                mult,
-                resistance,
-                penetration,
-            );
+            strike(edge, amount as f32, mult, resistance, penetration);
+        }
+        for kind in [DamageType::Heat, DamageType::Electric] {
+            let amount = buffs.damage(kind).flat;
+            if amount > 0 {
+                strike(kind, amount as f32, 1., 1., 0);
+            }
         }
         result
     }
@@ -146,7 +159,14 @@ impl World<'_> {
             return 0;
         }
         self.melee_weapon(weapon)
-            .roll(survivor, false, None, None, self.technique_for(weapon))
+            .roll(
+                survivor,
+                false,
+                None,
+                None,
+                self.technique_for(weapon),
+                &self.martial_bonuses(weapon, self.elapsed_moves),
+            )
             .into_iter()
             .fold(0_u16, |sum, row| sum.saturating_add(row.raw))
     }
@@ -168,7 +188,13 @@ impl World<'_> {
             .and_then(|t| t.effects.area)
             .map(|area| self.area_targets(index, area))
             .unwrap_or_default();
-        let outcome = self.strike_with_technique(index, technique, self.elapsed_moves);
+        let completion = if self.combat_effects_enabled() && self.martial_style().is_some() {
+            self.elapsed_moves
+                .saturating_add(u64::from(self.elapsed_cost(self.attack_cost())))
+        } else {
+            self.elapsed_moves
+        };
+        let outcome = self.strike_with_technique(index, technique, self.elapsed_moves, completion);
         if matches!(outcome, Outcome::Hit | Outcome::Killed) && !extra.is_empty() {
             let critical = self
                 .combat_report()
@@ -186,13 +212,17 @@ impl World<'_> {
         index: usize,
         technique: Option<&crate::Technique>,
         now: u64,
+        completion: u64,
     ) -> Outcome {
         let survivor = self.spell_survivor().expect("combat survivor");
         let weapon = self.melee_weapon(self.weapon());
+        let buffs = self.martial_bonuses(self.weapon(), now);
         let torso = self.clothing_encumbrance(BodyPart::Torso);
         let accuracy = (f32::from(survivor.dexterity) / 4.0
             + f32::from(survivor.melee) / 2.0
-            + weapon.to_hit as f32)
+            + weapon.to_hit as f32
+            + buffs.hit
+            - self.combat_accuracy_penalty(now))
             * (1.0 - torso as f32 / 100.0).max(0.25);
         let mut rolls = self.combat_state().rolls;
         let target = &self.zombies[index];
@@ -228,7 +258,7 @@ impl World<'_> {
                 report.result = HitResult::Critical;
             }
             let active = technique.filter(|t| crit || !t.effects.critical_only);
-            report.damage = weapon.roll(survivor, crit, Some(&mut rolls), stats, active);
+            report.damage = weapon.roll(survivor, crit, Some(&mut rolls), stats, active, &buffs);
             if def.is_some_and(|d| d.flags.contains("PLASTIC")) {
                 let bash = &mut report.damage[0];
                 bash.dealt /= 2 + rolls.below(3) as u16;
@@ -251,6 +281,18 @@ impl World<'_> {
         }
         // Failed death-drop placement rolls back the attack and its random draws.
         if outcome != Outcome::Blocked {
+            if outcome == Outcome::Missed {
+                self.trigger_buffs(BuffEvent::Miss, now, completion);
+            } else {
+                self.trigger_buffs(BuffEvent::Hit, now, completion);
+                if report.result == HitResult::Critical {
+                    self.trigger_buffs(BuffEvent::Critical, now, completion);
+                }
+                if outcome == Outcome::Killed {
+                    self.trigger_buffs(BuffEvent::Kill, now, completion);
+                }
+            }
+            self.trigger_buffs(BuffEvent::Attack, now, completion);
             let state = self.combat_state();
             state.rolls = rolls;
             state.record(report);
@@ -335,14 +377,25 @@ impl World<'_> {
         let kind = actor.kind;
         let stats = actor.melee_stats();
         let disarmed = actor.disarmed();
-        let projectile = special == Some(crate::SpecialAttack::Acid);
+        use crate::SpecialAttack::*;
+        let projectile = matches!(special, Some(Acid | Boomer));
+        let remote = projectile
+            || actor.position.x.abs_diff(self.player.x) > 1
+            || actor.position.y.abs_diff(self.player.y) > 1;
         let def = self.monster_definition(kind);
-        let accuracy = def.map_or(0.0, |d| f32::from(d.combat.melee_skill));
+        let profile = special.and_then(|k| def?.tactics.profiles.get(&k));
+        let accuracy = profile.and_then(|p| p.accuracy).map_or_else(
+            || def.map_or(0.0, |d| f32::from(d.combat.melee_skill)),
+            f32::from,
+        );
         let survivor = self.spell_survivor().expect("combat survivor");
+        let buffs = self.martial_bonuses(self.weapon(), now);
         let agility = (f32::from(survivor.dexterity) / 4.0
+            + buffs.dodge
             + f32::from(self.skill("dodge"))
-            + self.mutation_effects().dodge_modifier)
-            .max(0.)
+            + self.mutation_effects().dodge_modifier
+            - self.combat_accuracy_penalty(now))
+        .max(0.)
             * (survivor.stamina_ratio(self.stamina_max()) * 2.0).min(1.0);
         let state = self.combat_state();
         let turn = now / u64::from(MOVES_PER_TURN);
@@ -351,7 +404,8 @@ impl World<'_> {
             state.dodges = 0;
         }
         let attack = hit_roll(&mut state.rolls, accuracy) as i32;
-        let dodge = ((agility - 2.0 * state.dodges as f32).max(0.0) * 5.0) as i32;
+        let spent = state.dodges.saturating_sub(buffs.dodges.max(0) as u32);
+        let dodge = ((agility - 2.0 * spent as f32).max(0.0) * 5.0) as i32;
         let mut report = AttackReport::incoming(kind, attack, dodge);
         if projectile {
             report.source = super::AttackSource::Projectile;
@@ -364,49 +418,94 @@ impl World<'_> {
         if report.result != HitResult::Hit {
             let dodged = report.result == HitResult::Dodge;
             self.combat_state().record(report);
-            if dodged && !projectile {
+            if dodged {
+                self.trigger_buffs(BuffEvent::Dodge, now, now);
+            }
+            if dodged && !remote {
                 self.counterattack(index, now, true);
             }
             return false;
         }
-        let part = self.roll_hit_part();
-        let units = match special {
-            Some(crate::SpecialAttack::Acid | crate::SpecialAttack::AcidBarf) => {
-                vec![crate::DamageUnit {
-                    kind: DamageType::Acid,
-                    amount: if projectile {
-                        5
-                    } else {
-                        5 + self.combat_state().rolls.below(8) as u16
-                    },
+        let part = if let Some(p) = profile.filter(|p| !p.parts.is_empty()) {
+            let total = p.parts.iter().map(|(_, n)| u64::from(*n)).sum();
+            let mut pick = self.combat_state().rolls.below(total);
+            p.parts
+                .iter()
+                .find_map(|&(part, weight)| {
+                    if pick < u64::from(weight) {
+                        return Some(part);
+                    }
+                    pick -= u64::from(weight);
+                    None
+                })
+                .expect("positive part weights")
+        } else {
+            self.roll_hit_part()
+        };
+        let units = if let Some(p) = profile.filter(|p| !p.damage.is_empty()) {
+            let [lo, hi] = p.scale;
+            let percent = lo + self.combat_state().rolls.below(1 + u64::from(hi - lo)) as u16;
+            p.damage
+                .iter()
+                .copied()
+                .map(|mut unit| {
+                    unit.amount = (u32::from(unit.amount) * u32::from(percent) / 100)
+                        .min(u32::from(u16::MAX)) as u16;
+                    unit
+                })
+                .collect()
+        } else {
+            match special {
+                Some(Boomer | RangedPull | GrabDrag) => vec![],
+                Some(Tazer) => vec![crate::DamageUnit {
+                    kind: DamageType::Electric,
+                    amount: 1 + self.combat_state().rolls.below(5) as u16,
                     penetration: 0,
-                }]
+                }],
+                Some(Lunge) => vec![crate::DamageUnit {
+                    kind: DamageType::Bash,
+                    amount: 3 + self.combat_state().rolls.below(5) as u16,
+                    penetration: 0,
+                }],
+                Some(crate::SpecialAttack::Acid | crate::SpecialAttack::AcidBarf) => {
+                    vec![crate::DamageUnit {
+                        kind: DamageType::Acid,
+                        amount: if projectile {
+                            5
+                        } else {
+                            5 + self.combat_state().rolls.below(8) as u16
+                        },
+                        penetration: 0,
+                    }]
+                }
+                Some(crate::SpecialAttack::Smash) => vec![crate::DamageUnit {
+                    kind: DamageType::Bash,
+                    amount: 15 + self.combat_state().rolls.below(16) as u16,
+                    penetration: 0,
+                }],
+                Some(crate::SpecialAttack::Scratch) => vec![crate::DamageUnit {
+                    kind: DamageType::Cut,
+                    amount: 8,
+                    penetration: 0,
+                }],
+                Some(crate::SpecialAttack::Bite) => vec![crate::DamageUnit {
+                    kind: DamageType::Stab,
+                    amount: bash.max(1),
+                    penetration: 0,
+                }],
+                _ if disarmed => {
+                    combined(def.map_or(&[], |d| d.combat.melee_damage.as_slice()), bash)
+                        .into_iter()
+                        .filter(|u| u.kind == DamageType::Bash)
+                        .collect()
+                }
+                _ => combined(def.map_or(&[], |d| d.combat.melee_damage.as_slice()), bash),
             }
-            Some(crate::SpecialAttack::Smash) => vec![crate::DamageUnit {
-                kind: DamageType::Bash,
-                amount: 15 + self.combat_state().rolls.below(16) as u16,
-                penetration: 0,
-            }],
-            Some(crate::SpecialAttack::Scratch) => vec![crate::DamageUnit {
-                kind: DamageType::Cut,
-                amount: 8,
-                penetration: 0,
-            }],
-            Some(crate::SpecialAttack::Bite) => vec![crate::DamageUnit {
-                kind: DamageType::Stab,
-                amount: bash.max(1),
-                penetration: 0,
-            }],
-            _ if disarmed => combined(def.map_or(&[], |d| d.combat.melee_damage.as_slice()), bash)
-                .into_iter()
-                .filter(|u| u.kind == DamageType::Bash)
-                .collect(),
-            _ => combined(def.map_or(&[], |d| d.combat.melee_damage.as_slice()), bash),
         };
         let guard = if projectile {
             0
         } else {
-            self.martial_guard(now, &units)
+            self.martial_guard(now, &units, &buffs)
         };
         let before = self.damage_taken;
         self.resolve_incoming(
@@ -414,14 +513,25 @@ impl World<'_> {
             part,
             units,
             def.is_some_and(|d| d.flags.contains("BLEED")),
-            100,
+            profile.map(|p| p.armor_percent),
             guard,
         );
         if special == Some(crate::SpecialAttack::Bite) && self.damage_taken > before {
             self.infect_bite(part);
         }
+        if self.damage_taken > before {
+            if let (Some(kind), Some(p)) = (special, profile) {
+                self.contact_effects(kind, p, part, now);
+            }
+        }
+        if self.damage_taken > before {
+            self.trigger_buffs(BuffEvent::GetHit, now, now);
+        }
         if guard > 0 && self.last_hit_blocked() > 0 {
-            self.counterattack(index, now, false);
+            self.trigger_buffs(BuffEvent::Block, now, now);
+            if !remote {
+                self.counterattack(index, now, false);
+            }
         }
         true
     }

@@ -457,6 +457,9 @@ impl Start<'_> {
                 game.world.enable_lifecycle(seed)?;
                 if self.campaign_rules >= CampaignRules::AdvancedTactics {
                     game.world.enable_advanced_tactics()?;
+                    if self.campaign_rules >= CampaignRules::CombatEffects {
+                        game.world.enable_combat_effects()?;
+                    }
                 }
                 let styles: Vec<_> = self
                     .bn_import

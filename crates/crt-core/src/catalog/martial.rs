@@ -1,7 +1,9 @@
 //! Resolve style lists and the technique effects supported by typed melee.
 
+mod buffs;
 use super::{Catalog, DamageType};
 use anyhow::{ensure, Context, Result};
+pub(crate) use buffs::{Buff, BuffEvent, BuffStat, Scaling};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MartialStyle {
+    #[serde(skip)]
+    pub(crate) buffs: Vec<Buff>,
     pub id: String,
     pub techniques: Vec<String>,
     pub arm_block: Option<u8>,
@@ -198,6 +202,7 @@ impl MartialArts {
             self.techniques.insert(t.id.clone(), t);
         } else {
             let mut style: MartialStyle = serde_json::from_value(row.clone())?;
+            style.read_buffs(&row)?;
             ensure!(!style.id.is_empty(), "missing martial art id");
             if let Some([requirement]) = row["autolearn"].as_array().map(Vec::as_slice) {
                 if requirement[0] == "melee" {

@@ -129,6 +129,9 @@ impl World<'_> {
     }
 
     pub(super) fn knock_player_back(&mut self, from: Point, strength: u16) {
+        if self.current_bonuses().throw_immune {
+            return;
+        }
         let Some(dir) = Direction::ALL
             .into_iter()
             .find(|&d| from.neighbor(d) == Some(self.player))

@@ -1,6 +1,9 @@
 //! The supported subset of BN special attacks. Unknown actions remain
 //! available to a later implementation without disabling the base monster.
 
+mod effects;
+pub(crate) use effects::{Affliction, AttackProfile};
+
 use super::{Catalog, MonsterDefinition};
 use crate::fingerprint::Fingerprint;
 use anyhow::{ensure, Context, Result};
@@ -21,6 +24,27 @@ pub enum SpecialAttack {
     Acid,
     AcidBarf,
     Smash,
+    Leap,
+    Lunge,
+    RangedPull,
+    GrabDrag,
+    Tazer,
+    Boomer,
+    ShriekStun,
+    HulkSwing,
+    HulkLift,
+    Impale,
+    LesserImpale,
+    Slam,
+    Inject,
+    Sting,
+    Tentacle,
+    LongSwipe,
+    Stretch,
+    CutThroat,
+    Stagger,
+    Dropkick,
+    Execute,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -39,6 +63,27 @@ fn attack(row: &Value) -> Option<SpecialAttack> {
     }?;
     use SpecialAttack::*;
     match id {
+        "leap" => Some(Leap),
+        "LUNGE" => Some(Lunge),
+        "RANGED_PULL" => Some(RangedPull),
+        "GRAB_DRAG" => Some(GrabDrag),
+        "TAZER" => Some(Tazer),
+        "BOOMER" => Some(Boomer),
+        "SHRIEK_STUN" => Some(ShriekStun),
+        "hulk_wide_swing" => Some(HulkSwing),
+        "hulk_lift_and_smash" => Some(HulkLift),
+        "impale" => Some(Impale),
+        "impale_lesser" => Some(LesserImpale),
+        "slam" => Some(Slam),
+        "inject" => Some(Inject),
+        "sting" => Some(Sting),
+        "tentacle" => Some(Tentacle),
+        "longswipe" => Some(LongSwipe),
+        "stretch_attack" => Some(Stretch),
+        "cut_throat" => Some(CutThroat),
+        "staggering_blow" => Some(Stagger),
+        "dropkick" => Some(Dropkick),
+        "execute" => Some(Execute),
         "GRAB" => Some(Grab),
         "bite" | "BITE" => Some(Bite),
         "scratch" => Some(Scratch),
@@ -59,6 +104,10 @@ pub struct Tactics {
     // original four attacks, including their ordering and serialization.
     #[serde(skip)]
     pub advanced: BTreeMap<SpecialAttack, AttackTiming>,
+    #[serde(skip)]
+    pending: BTreeMap<SpecialAttack, Value>,
+    #[serde(skip)]
+    pub(crate) profiles: BTreeMap<SpecialAttack, AttackProfile>,
     #[serde(skip)]
     pub smash_requires_grab: bool,
     #[serde(skip)]
@@ -83,8 +132,25 @@ impl Tactics {
             .filter(move |_| advanced)
             .chain(&self.attacks)
     }
-    pub(crate) fn timing(&self, kind: SpecialAttack, advanced: bool) -> Option<&AttackTiming> {
-        self.enabled(advanced)
+    pub fn available(
+        &self,
+        advanced: bool,
+        effects: bool,
+    ) -> impl Iterator<Item = (&SpecialAttack, &AttackTiming)> {
+        self.profiles
+            .iter()
+            .filter(move |_| effects)
+            .map(|(k, p)| (k, &p.timing))
+            .chain(self.enabled(advanced))
+    }
+
+    pub(crate) fn timing(
+        &self,
+        kind: SpecialAttack,
+        advanced: bool,
+        effects: bool,
+    ) -> Option<&AttackTiming> {
+        self.available(advanced, effects)
             .find(|(key, _)| **key == kind)
             .map(|(_, v)| v)
     }
@@ -107,12 +173,14 @@ impl Tactics {
             for kind in rows.iter().filter_map(attack) {
                 self.attacks.remove(&kind);
                 self.advanced.remove(&kind);
+                self.pending.remove(&kind);
             }
         }
         let vals = row["special_attacks"].as_array();
         if vals.is_some() {
             self.attacks.clear();
             self.advanced.clear();
+            self.pending.clear();
         }
         for value in vals.into_iter().flatten().chain(
             row["extend"]["special_attacks"]
@@ -138,6 +206,10 @@ impl Tactics {
                     self.throw_strength =
                         u16::try_from(value["throw_strength"].as_u64().unwrap_or(100))?;
                     (20, 400)
+                }
+                _ => {
+                    self.pending.insert(kind, value.clone());
+                    continue;
                 }
             };
             let duration = if value.is_array() {

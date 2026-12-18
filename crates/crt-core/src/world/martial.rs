@@ -1,7 +1,13 @@
-//! Known BN styles, a chosen offensive technique and one guard/counter per
-//! combat turn. Counterattacks share the ordinary melee and death pipelines.
+//! Known styles, the selected attack, per-turn guards and one counter per turn.
+//! Counterattacks share ordinary melee, buff triggers and death handling.
 
+mod buffs;
 mod effects;
+pub use buffs::ActiveBuff;
+pub(super) use buffs::Bonuses;
+fn no_guards(n: &u16) -> bool {
+    *n == 0
+}
 
 use super::{Item, Outcome, World, MOVES_PER_TURN};
 use crate::{BodyPart, DamageType, DamageUnit, Direction, MartialStyle, Technique};
@@ -20,6 +26,10 @@ pub(super) struct Arts {
     style: Option<String>,
     attack: Option<String>,
     guarded: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    buffs: std::collections::BTreeMap<String, buffs::Stack>,
+    #[serde(default, skip_serializing_if = "no_guards")]
+    extra_guards: u16,
     countered: Option<u64>,
     pub(super) last_counter: Option<String>,
 }
@@ -54,6 +64,8 @@ impl<'a> World<'a> {
             style: None,
             attack: None,
             guarded: None,
+            buffs: Default::default(),
+            extra_guards: 0,
             countered: None,
             last_counter: None,
         });
@@ -118,6 +130,9 @@ impl<'a> World<'a> {
             self.hp > 0 && id.map_or(true, |s| arts.known.contains(s)),
             "unlearned style"
         );
+        if arts.style.as_deref() != id {
+            arts.buffs.clear();
+        }
         arts.style = id.map(str::to_owned);
         arts.attack = None;
         arts.last_counter = None;
@@ -203,7 +218,12 @@ impl<'a> World<'a> {
             .technique(self.arts.as_ref()?.last_counter.as_deref()?)
     }
 
-    pub(super) fn martial_guard(&mut self, now: u64, units: &[DamageUnit]) -> u16 {
+    pub(super) fn martial_guard(
+        &mut self,
+        now: u64,
+        units: &[DamageUnit],
+        bonuses: &Bonuses,
+    ) -> u16 {
         let Some(style) = self.martial_style() else {
             return 0;
         };
@@ -211,7 +231,9 @@ impl<'a> World<'a> {
             return 0;
         };
         let turn = now / u64::from(MOVES_PER_TURN);
-        if arts.guarded == Some(turn)
+        let repeated = arts.guarded == Some(turn);
+        if bonuses.blocks < 0
+            || (repeated && i32::from(arts.extra_guards) >= bonuses.blocks)
             || !units.iter().any(|u| {
                 matches!(
                     u.kind,
@@ -246,8 +268,14 @@ impl<'a> World<'a> {
         }
         let power =
             u16::from(arts.unarmed) + u16::from(self.survivor.expect("combat").strength) / 2;
-        self.arts.as_mut().expect("enabled").guarded = Some(turn);
-        power.max(1)
+        let arts = self.arts.as_mut().expect("enabled");
+        arts.extra_guards = if repeated {
+            arts.extra_guards.saturating_add(1)
+        } else {
+            0
+        };
+        arts.guarded = Some(turn);
+        (i32::from(power) + bonuses.block).clamp(1, i32::from(u16::MAX)) as u16
     }
 
     pub(super) fn counterattack(&mut self, index: usize, now: u64, dodged: bool) {
@@ -276,7 +304,7 @@ impl<'a> World<'a> {
             return;
         };
         let load = self.load();
-        let outcome = self.strike_with_technique(index, Some(t), now);
+        let outcome = self.strike_with_technique(index, Some(t), now, now);
         if outcome == Outcome::Blocked {
             return;
         }
@@ -389,6 +417,7 @@ impl<'a> World<'a> {
                 "invalid selected technique"
             );
         }
+        saved.validate_buffs(self, style)?;
         self.arts = Some(saved.clone());
         Ok(())
     }

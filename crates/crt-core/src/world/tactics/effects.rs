@@ -1,0 +1,413 @@
+//! Contact effects use the global campaign clock. Changing maps never freezes
+//! a wound or transfers a grapple to a different monster.
+use super::{distance, MonsterDefinition, Point, SpecialAttack, World, SECOND};
+use crate::{
+    catalog::{Affliction, AttackProfile},
+    BodyPart, Catalog, DamageType, Direction,
+};
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CombatCondition {
+    Downed,
+    Dazed,
+    Poisoned,
+    Weakened,
+    Unsteady,
+    Blinded,
+}
+use CombatCondition::*;
+
+impl Affliction {
+    fn condition(self) -> Option<CombatCondition> {
+        match self {
+            Self::Bleed => None,
+            Self::Down => Some(Downed),
+            Self::Poison => Some(Poisoned),
+            Self::Weaken => Some(Weakened),
+            Self::Unsteady => Some(Unsteady),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CombatEffects {
+    pub(super) rules: u64,
+    conditions: BTreeMap<CombatCondition, u64>,
+}
+impl CombatEffects {
+    pub(super) fn validate(&self, now: u64, data: &Catalog) -> Result<()> {
+        for (&kind, &until) in &self.conditions {
+            let mut max = 0;
+            for (attack, profile) in data.monster_definitions().flat_map(|d| &d.tactics.profiles) {
+                let builtin = match (attack, kind) {
+                    (SpecialAttack::Boomer, Blinded) => 12,
+                    (SpecialAttack::ShriekStun, Dazed) => 120,
+                    (SpecialAttack::Lunge, Downed) => 3,
+                    _ => 0,
+                };
+                max = max.max(builtin);
+                for &(effect, seconds, chance) in &profile.effects {
+                    if chance > 0 && effect.condition() == Some(kind) {
+                        max = max.max(seconds);
+                    }
+                }
+            }
+            ensure!(
+                until > now && until - now <= u64::from(max) * SECOND,
+                "invalid combat condition clock"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl World<'_> {
+    /// Enable named attacks after advanced tactics, before the first action.
+    pub fn enable_combat_effects(&mut self) -> Result<()> {
+        ensure!(
+            self.hp > 0
+                && self.elapsed_moves == 0
+                && self.zones.parked.is_empty()
+                && self.advanced_tactics_enabled()
+                && !self.combat_effects_enabled(),
+            "combat effects require new advanced world"
+        );
+        let rules = self.map.catalog().combat_effects_hash()?;
+        self.tactics.as_mut().expect("advanced").effects = Some(CombatEffects {
+            rules,
+            conditions: BTreeMap::new(),
+        });
+        Ok(())
+    }
+    fn combat_effects(&self) -> Option<&CombatEffects> {
+        self.tactics.as_ref()?.effects.as_ref()
+    }
+    pub fn combat_effects_enabled(&self) -> bool {
+        self.combat_effects().is_some()
+    }
+    /// Remaining time in moves (100 moves per second).
+    pub fn combat_conditions(&self) -> BTreeMap<CombatCondition, u64> {
+        self.combat_effects()
+            .into_iter()
+            .flat_map(|e| &e.conditions)
+            .filter_map(|(&k, &v)| {
+                v.checked_sub(self.elapsed_moves)
+                    .filter(|n| *n != 0)
+                    .map(|n| (k, n))
+            })
+            .collect()
+    }
+    fn afflicted(&self, kind: CombatCondition, now: u64) -> bool {
+        self.combat_effects()
+            .and_then(|e| e.conditions.get(&kind))
+            .is_some_and(|&v| v > now)
+    }
+    pub(in crate::world) fn bile_blinded(&self) -> bool {
+        self.afflicted(Blinded, self.elapsed_moves)
+    }
+    pub(in crate::world) fn combat_speed_penalty(&self) -> u32 {
+        [
+            (Downed, 50),
+            (Dazed, 10),
+            (Poisoned, 10),
+            (Weakened, 15),
+            (Unsteady, 25),
+        ]
+        .into_iter()
+        .filter_map(|(kind, n)| self.afflicted(kind, self.elapsed_moves).then_some(n))
+        .sum()
+    }
+    pub(in crate::world) fn combat_accuracy_penalty(&self, now: u64) -> f32 {
+        [
+            (Downed, 4.),
+            (Dazed, 2.),
+            (Weakened, 1.),
+            (Unsteady, 2.),
+            (Blinded, 4.),
+        ]
+        .into_iter()
+        .filter_map(|(kind, n)| self.afflicted(kind, now).then_some(n))
+        .sum()
+    }
+    pub(in crate::world) fn until_condition_tick(&self, moves: u32) -> u32 {
+        let Some(effects) = self.combat_effects() else {
+            return moves;
+        };
+        let mut result = u64::from(moves);
+        for (&kind, &end) in &effects.conditions {
+            if end > self.elapsed_moves {
+                result = result.min(end - self.elapsed_moves);
+                if kind == Poisoned {
+                    result = result.min(5 * SECOND - self.elapsed_moves % (5 * SECOND));
+                }
+            }
+        }
+        result as u32
+    }
+    pub(in crate::world) fn advance_poison(&mut self, moves: u32, now: u64) {
+        if self.hp == 0 {
+            return;
+        }
+        let Some(&until) = self
+            .combat_effects()
+            .and_then(|e| e.conditions.get(&Poisoned))
+        else {
+            return;
+        };
+        let ticks =
+            (now.min(until) / (5 * SECOND)).saturating_sub((now - u64::from(moves)) / (5 * SECOND));
+        if ticks > 0 {
+            self.receive_units(
+                BodyPart::Torso,
+                [(DamageType::Biological, ticks as u16)],
+                false,
+            );
+        }
+    }
+    pub(in crate::world) fn retire_combat_conditions(&mut self) {
+        let Some(effects) = self.tactics.as_mut().and_then(|t| t.effects.as_mut()) else {
+            return;
+        };
+        let blind = effects.conditions.contains_key(&Blinded);
+        effects.conditions.retain(|_, v| *v > self.elapsed_moves);
+        if blind && !effects.conditions.contains_key(&Blinded) {
+            self.invalidate_visibility();
+        }
+    }
+    fn inflict(&mut self, kind: CombatCondition, now: u64, seconds: u16) {
+        if kind == Downed && self.martial_bonuses(self.weapon(), now).throw_immune {
+            return;
+        }
+        let state = self
+            .tactics
+            .as_mut()
+            .and_then(|t| t.effects.as_mut())
+            .expect("combat effects");
+        let until = state.conditions.entry(kind).or_default();
+        *until = (*until).max(now.saturating_add(u64::from(seconds) * SECOND));
+        if matches!(kind, Downed | Blinded) {
+            self.running = false;
+            self.reset_aim();
+        }
+        if kind == Blinded {
+            self.invalidate_visibility();
+        }
+    }
+    pub(in crate::world) fn contact_effects(
+        &mut self,
+        kind: SpecialAttack,
+        profile: &AttackProfile,
+        part: BodyPart,
+        now: u64,
+    ) {
+        for &(effect, seconds, chance) in &profile.effects {
+            if chance < 100 && self.combat_state().rolls.below(100) >= u64::from(chance) {
+                continue;
+            }
+            if let Some(condition) = effect.condition() {
+                self.inflict(condition, now, seconds);
+            } else {
+                self.contact_bleed(part, seconds);
+            }
+        }
+        if kind == SpecialAttack::Lunge && self.combat_state().rolls.below(6) == 0 {
+            self.inflict(Downed, now, 3);
+        }
+    }
+
+    fn clear_attack_square(&self, p: Point) -> bool {
+        self.map.standing_cost(p).is_some()
+            && self.npc_at(p).is_none()
+            && self.vehicle_at(p).is_none()
+            && !self.zombies.iter().any(|m| m.position == p)
+    }
+    fn landing(&self, p: Point, def: &MonsterDefinition) -> bool {
+        p != self.player
+            && self.clear_attack_square(p)
+            && self
+                .map
+                .at(p)
+                .is_some_and(|cell| def.allows_water_depth(cell))
+    }
+    fn leap_target(
+        &self,
+        from: Point,
+        def: &MonsterDefinition,
+        profile: &AttackProfile,
+    ) -> Option<Point> {
+        let [min, max] = profile.range;
+        let initial = distance(from, self.player);
+        super::super::senses::square(&self.map, from, max)
+            .filter(|&p| {
+                distance(from, p) >= min
+                    && distance(p, self.player) < initial
+                    && self.landing(p, def)
+                    && self.sees(from, p)
+                    && from.line_to(p).all(|q| self.landing(q, def))
+            })
+            .min_by_key(|&p| {
+                (
+                    distance(p, self.player),
+                    p.x.abs_diff(self.player.x)
+                        .saturating_add(p.y.abs_diff(self.player.y)),
+                )
+            })
+    }
+    pub(super) fn can_use_profile(
+        &self,
+        index: usize,
+        kind: SpecialAttack,
+        range: u16,
+        now: u64,
+        def: &MonsterDefinition,
+        profile: &AttackProfile,
+    ) -> bool {
+        use SpecialAttack::*;
+        let actor = &self.zombies[index];
+        if !(profile.consider[0]..=profile.consider[1]).contains(&range)
+            || (kind != Leap && !(profile.range[0]..=profile.range[1]).contains(&range))
+            || (profile.requires_grab && (range != 1 || actor.timers.holding_until <= now))
+            || self.boarded_vehicle().is_some()
+            || !self.sees_survivor(actor)
+            || !actor
+                .position
+                .line_to(self.player)
+                .all(|p| self.clear_attack_square(p))
+        {
+            return false;
+        }
+        match kind {
+            Leap => range > 1 && self.leap_target(actor.position, def, profile).is_some(),
+            Tazer => !actor.disarmed(),
+            RangedPull => actor.timers.holding_until <= now,
+            ShriekStun => actor.special_ready_at(ShriekAlert).is_some_and(|t| {
+                let cooldown = def.tactics.advanced[&ShriekAlert].cooldown;
+                let began = t.saturating_sub(u64::from(cooldown) * SECOND);
+                t > now && now.saturating_sub(began) < 60 * SECOND
+            }),
+            _ => true,
+        }
+    }
+    pub(super) fn use_profile(
+        &mut self,
+        index: usize,
+        kind: SpecialAttack,
+        now: u64,
+        def: &MonsterDefinition,
+        profile: &AttackProfile,
+    ) {
+        use SpecialAttack::*;
+        let from = self.zombies[index].position;
+        let range = distance(from, self.player);
+        match kind {
+            Leap => {
+                let dest = self.leap_target(from, def, profile).expect("eligible leap");
+                let actor = &mut self.zombies[index];
+                actor.position = dest;
+                actor.timers.release_grip();
+                return;
+            }
+            Lunge if range > 1 => {
+                // Reuse ordinary movement for the burst, including occupancy,
+                // terrain and diagonal costs. Credit is stored in hundredths.
+                let actor = &mut self.zombies[index];
+                actor.credit = actor
+                    .credit
+                    .saturating_add((200 + u64::from(profile.timing.cost)) * SECOND);
+                return;
+            }
+            ShriekStun => {
+                let protected = self
+                    .worn_armor_ids()
+                    .filter_map(|id| self.item_definition(self.instance(id)?.kind))
+                    .any(|d| d.flags.contains("DEAF") || d.flags.contains("PARTIAL_DEAF"));
+                if !protected
+                    && self
+                        .combat_state()
+                        .rolls
+                        .below(u64::from((range / 2).max(1)))
+                        == 0
+                {
+                    let seconds = 60 + self.combat_state().rolls.below(61) as u16;
+                    self.inflict(Dazed, now, seconds);
+                }
+                return;
+            }
+            _ => {}
+        }
+        let slot = self.zombies[index].spawn_index;
+        if !self.monster_strike(index, now, Some(kind)) || self.hp == 0 {
+            return;
+        }
+        if kind == Boomer {
+            self.inflict(Blinded, now, 12);
+            return;
+        }
+        // A block counter can remove, stun or displace the attacker.
+        if !self.zombies.get(index).is_some_and(|m| {
+            m.spawn_index == slot && m.position == from && m.disabled_until() <= now
+        }) {
+            return;
+        }
+        if profile.force > 0 {
+            self.knock_player_back(from, profile.force);
+        }
+        if !matches!(kind, GrabDrag | RangedPull) {
+            return;
+        }
+        let old = self.player;
+        if kind == GrabDrag {
+            let dest = Direction::ALL
+                .into_iter()
+                .find(|&d| old.neighbor(d) == Some(from))
+                .and_then(|d| from.neighbor(d));
+            if let Some(to) = dest.filter(|&p| {
+                self.landing(p, def)
+                    && self.map.step_cost(from, p, self.distance).is_some()
+                    && self.map.step_cost(old, from, self.distance).is_some()
+                    && self.vehicle_at(from).is_none()
+                    && self
+                        .map
+                        .at(from)
+                        .is_some_and(|cell| !cell.terrain.flags.contains("DEEP_WATER"))
+            }) {
+                self.zombies[index].position = to;
+                self.player = from;
+            }
+        } else {
+            let power = (u32::from(def.melee_dice) * u32::from(def.melee_dice_sides) / 10)
+                .max(u32::from(def.grab_strength()));
+            for p in old.line_to(from).take(power as usize) {
+                if p == from
+                    || !self.clear_attack_square(p)
+                    || self.map.step_cost(self.player, p, self.distance).is_none()
+                    || self
+                        .map
+                        .at(p)
+                        .is_some_and(|t| t.terrain.flags.contains("DEEP_WATER"))
+                {
+                    break;
+                }
+                self.player = p;
+            }
+        }
+        if old != self.player {
+            for m in &mut self.zombies {
+                m.timers.release_grip();
+            }
+            self.rider_scent(old);
+            self.enter_water();
+            self.refresh_senses();
+        }
+        if distance(self.player, self.zombies[index].position) == 1 {
+            self.zombies[index].timers.holding_until = now.saturating_add(2 * SECOND);
+        }
+        self.running = false;
+        self.reset_aim();
+    }
+}

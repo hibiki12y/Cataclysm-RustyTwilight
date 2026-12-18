@@ -511,6 +511,14 @@ impl World<'_> {
         self.receive_units(part, [(ty, damage)], false);
     }
 
+    pub(super) fn contact_bleed(&mut self, part: BodyPart, seconds: u16) {
+        let wound = &mut self.injuries.as_mut().expect("combat injuries").parts[part.main_index()];
+        self.map.catalog().injury_rules().add_bleed(
+            &mut wound.bleeding,
+            &mut wound.bleed_seconds,
+            u32::from(seconds),
+        );
+    }
     pub(super) fn receive_units(
         &mut self,
         part: BodyPart,
@@ -639,6 +647,7 @@ impl World<'_> {
                 let partial = self.elapsed_moves % u64::from(MOVES_PER_TURN);
                 moves.min(MOVES_PER_TURN - partial as u32)
             };
+            let slice = self.until_condition_tick(slice);
             let slice = self.until_needs_tick(slice);
             let slice = self.until_light_tick(slice);
             let slice = self.until_environment_tick(slice);

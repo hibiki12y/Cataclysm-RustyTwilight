@@ -82,7 +82,7 @@ fn points(map: &Map<'_>) -> impl Iterator<Item = Point> {
     (0..map.height()).flat_map(move |y| (0..width).map(move |x| Point { x, y }))
 }
 
-fn square(map: &Map<'_>, p: Point, range: u16) -> impl Iterator<Item = Point> {
+pub(super) fn square(map: &Map<'_>, p: Point, range: u16) -> impl Iterator<Item = Point> {
     let xs = p.x.saturating_sub(range)..=p.x.saturating_add(range).min(map.width() - 1);
     let ys = p.y.saturating_sub(range)..=p.y.saturating_add(range).min(map.height() - 1);
     ys.flat_map(move |y| xs.clone().map(move |x| Point { x, y }))
@@ -245,7 +245,7 @@ impl Senses {
     ) -> bool {
         let player = sight.player;
         let d = distance(player, p);
-        if d > VIEW || (sight.shell && d > 2) || map.at(p).is_none() {
+        if d > VIEW || (sight.shell && d > 2) || (sight.blinded && d > 1) || map.at(p).is_none() {
             return false;
         }
         let light = self.light(map, p, sky, env, vehicles, sight);
@@ -266,6 +266,7 @@ impl Senses {
 
 #[derive(Clone, Copy)]
 struct Sight {
+    blinded: bool,
     player: Point,
     implant: u16,
     shell: bool,
@@ -275,6 +276,7 @@ struct Sight {
 impl World<'_> {
     fn sight(&self) -> Sight {
         Sight {
+            blinded: self.bile_blinded(),
             player: self.player,
             implant: self.implant_light().max(self.mutation_light()),
             shell: self.mutation_powered("SHELL2"),
@@ -421,7 +423,8 @@ impl World<'_> {
         }
         self.senses.as_ref().map_or_else(
             || {
-                self.sees(self.player, p)
+                (!self.bile_blinded() || distance(self.player, p) <= 1)
+                    && self.sees(self.player, p)
                     && self
                         .environment
                         .as_ref()
@@ -576,6 +579,12 @@ impl World<'_> {
             }
             _ => return,
         };
+        let buffs = self.current_bonuses();
+        if (result == Outcome::Moved && buffs.stealthy)
+            || (matches!(result, Outcome::Hit | Outcome::Killed | Outcome::Missed) && buffs.quiet)
+        {
+            return;
+        }
         let volume = if result == Outcome::Moved {
             let extra: i32 = self
                 .installed_bionics()

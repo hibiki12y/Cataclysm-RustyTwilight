@@ -19,8 +19,48 @@ impl Language {
             Manuals => self.text("교재", "Manuals"),
         }
     }
+    fn conditions(self, game: &Mission) -> String {
+        use crt_core::CombatCondition::*;
+        game.world
+            .combat_conditions()
+            .into_iter()
+            .map(|(kind, remaining)| {
+                let name = match kind {
+                    Downed => self.text("넘어짐", "Down"),
+                    Dazed => self.text("멍함", "Dazed"),
+                    Poisoned => self.text("중독", "Poisoned"),
+                    Weakened => self.text("쇠약", "Weakened"),
+                    Unsteady => self.text("휘청임", "Unsteady"),
+                    Blinded => self.text("담즙 실명", "Bile blindness"),
+                };
+                format!("{name} {}s", seconds(remaining))
+            })
+            .collect::<Vec<_>>()
+            .join("  ")
+    }
     fn special(self, attack: SpecialAttack) -> &'static str {
         match attack {
+            SpecialAttack::Leap => self.text("도약", "Leap"),
+            SpecialAttack::Lunge => self.text("돌진", "Lunge"),
+            SpecialAttack::RangedPull => self.text("끌어당기기", "Pull"),
+            SpecialAttack::GrabDrag => self.text("붙잡고 끌기", "Drag"),
+            SpecialAttack::Tazer => self.text("전기 충격", "Taser"),
+            SpecialAttack::Boomer => self.text("담즙 분사", "Bile"),
+            SpecialAttack::ShriekStun => self.text("충격 비명", "Stunning shriek"),
+            SpecialAttack::HulkSwing => self.text("휩쓸기", "Wide swing"),
+            SpecialAttack::HulkLift => self.text("들어 메치기", "Lift and smash"),
+            SpecialAttack::Impale => self.text("관통", "Impale"),
+            SpecialAttack::LesserImpale => self.text("찌르기", "Pierce"),
+            SpecialAttack::Slam => self.text("몸통박치기", "Slam"),
+            SpecialAttack::Inject => self.text("독 주입", "Inject"),
+            SpecialAttack::Sting => self.text("독침", "Sting"),
+            SpecialAttack::Tentacle => self.text("촉수", "Tentacle"),
+            SpecialAttack::LongSwipe => self.text("긴 할퀴기", "Long swipe"),
+            SpecialAttack::Stretch => self.text("팔 뻗기", "Stretch"),
+            SpecialAttack::CutThroat => self.text("목 베기", "Throat cut"),
+            SpecialAttack::Stagger => self.text("비틀거리게 하기", "Staggering blow"),
+            SpecialAttack::Dropkick => self.text("날아차기", "Dropkick"),
+            SpecialAttack::Execute => self.text("처형", "Execute"),
             SpecialAttack::Grab => self.text("붙잡기", "Grab"),
             SpecialAttack::Bite => self.text("물기", "Bite"),
             SpecialAttack::Scratch => self.text("할퀴기", "Scratch"),
@@ -41,6 +81,10 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let w = &game.world;
         let mut text = Vec::new();
+        let conditions = self.language.conditions(game);
+        if !conditions.is_empty() {
+            text.push(conditions);
+        }
         if let Some(report) = game.campaign.as_ref()?.tactics_report {
             let action = match report.action {
                 Escape if report.complete => tr("탈출 성공", "Broke free"),
@@ -109,6 +153,10 @@ impl View {
             self.paint(MINT, line(tr("붙잡히지 않음", "Free to move")))
         };
         lines.push(hold);
+        let conditions = self.language.conditions(game);
+        if !conditions.is_empty() {
+            lines.push(self.paint(DANGER, line(&conditions)));
+        }
         let style = world
             .martial_style()
             .map_or(tr("유파 없음", "No style"), |s| s.id.as_str());
@@ -116,6 +164,21 @@ impl View {
             .active_technique()
             .map_or(tr("기본 공격", "Basic attack"), |t| t.id.as_str());
         lines.push(line(&format!("{style}   {move_id}")));
+        let buffs = world.martial_buffs();
+        if !buffs.is_empty() {
+            let names = buffs
+                .iter()
+                .map(|b| match b.remaining {
+                    Some(moves) => format!("{} ×{} {}s", b.id, b.stacks, seconds(moves)),
+                    None => b.id.to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join("  ");
+            lines.push(self.paint(
+                MINT,
+                line(&format!("{}  {names}", tr("유파 효과", "Style buffs"))),
+            ));
+        }
         let mut choices = Vec::new();
         let mut details = Vec::new();
         let help = match menu.page {
@@ -152,9 +215,10 @@ impl View {
                             }
                         }
                         if let Some(def) = world.monster_definition(m.kind) {
-                            for (&attack, _) in
-                                def.tactics.enabled(world.advanced_tactics_enabled())
-                            {
+                            for (&attack, _) in def.tactics.available(
+                                world.advanced_tactics_enabled(),
+                                world.combat_effects_enabled(),
+                            ) {
                                 let left = m
                                     .special_ready_at(attack)
                                     .unwrap_or(0)

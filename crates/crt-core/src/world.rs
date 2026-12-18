@@ -27,6 +27,7 @@ mod snapshot;
 mod start_site;
 mod survivor;
 mod tactics;
+pub use tactics::CombatCondition;
 mod training;
 pub mod vehicles;
 mod wear;
@@ -47,6 +48,7 @@ pub use items::{
 };
 pub use lifecycle::{ButcheryReport, Corpse};
 pub use magic::{SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus};
+pub use martial::ActiveBuff;
 pub use mobility::Posture;
 pub use needs::{NeedDeath, Needs};
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
@@ -605,6 +607,10 @@ impl<'a> World<'a> {
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
     pub fn apply(&mut self, action: Action) -> Outcome {
+        self.apply_action(action, true)
+    }
+
+    fn apply_action(&mut self, action: Action, explicit_wait: bool) -> Outcome {
         if self.hp == 0 {
             return Outcome::Blocked;
         }
@@ -808,6 +814,14 @@ impl<'a> World<'a> {
             cost = cost.saturating_add(self.stumble_cost());
         }
         let elapsed = movement::elapsed_at_speed(cost, speed);
+        if explicit_wait && action == Action::Wait {
+            let now = self.elapsed_moves;
+            self.trigger_buffs(
+                crate::catalog::BuffEvent::Pause,
+                now,
+                now.saturating_add(u64::from(elapsed)),
+            );
+        }
         #[cfg(feature = "lua")]
         self.lua_after_item(action, result, previous_gear);
         self.advance_clock(result, cost, elapsed, load);
@@ -815,8 +829,15 @@ impl<'a> World<'a> {
     }
 
     fn advance_clock(&mut self, result: Outcome, cost: u32, elapsed: u32, load: Load) {
-        self.action_stimulus(result);
         let start = self.elapsed_moves;
+        if result == Outcome::Moved && self.boarded_vehicle().is_none() {
+            self.trigger_buffs(
+                crate::catalog::BuffEvent::Move,
+                start,
+                start.saturating_add(u64::from(elapsed)),
+            );
+        }
+        self.action_stimulus(result);
         let previous_turn = start / u64::from(MOVES_PER_TURN);
         self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(elapsed));
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
@@ -841,6 +862,8 @@ impl<'a> World<'a> {
         {
             self.advance_zombies(elapsed);
         }
+        self.retire_buffs();
+        self.retire_combat_conditions();
         self.use_oxygen(turns);
         self.advance_environment(start);
         self.advance_lifecycle(start, false);

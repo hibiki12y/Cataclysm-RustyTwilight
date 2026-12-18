@@ -2105,6 +2105,10 @@ fn report(game: &Mission) -> serde_json::Value {
                 "report":game.campaign.as_ref().and_then(|c| c.tactics_report)
             });
             if world.advanced_tactics_enabled() {
+                if world.combat_effects_enabled() {
+                    result["tactics"]["buffs"] = json!(world.martial_buffs());
+                    result["tactics"]["conditions"] = json!(world.combat_conditions());
+                }
                 result["tactics"]["last_attacker"] = json!(world.last_special_attacker());
                 result["tactics"]["pursuers"] = world.approaching_monsters().into();
             }
@@ -2227,7 +2231,10 @@ fn report(game: &Mission) -> serde_json::Value {
                     if let Some(def) = world.monster_definition(m.kind) {
                         let cooldowns = def
                             .tactics
-                            .enabled(world.advanced_tactics_enabled())
+                            .available(
+                                world.advanced_tactics_enabled(),
+                                world.combat_effects_enabled(),
+                            )
                             .map(|(&attack, _)| {
                                 let left = m
                                     .special_ready_at(attack)

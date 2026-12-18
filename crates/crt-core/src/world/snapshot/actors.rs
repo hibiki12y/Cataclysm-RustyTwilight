@@ -106,6 +106,7 @@ impl Actor {
         combat: bool,
         tactics: bool,
         advanced: bool,
+        effects: bool,
     ) -> Result<Monster<'a>> {
         let data = initial.map.catalog();
         let index = initial
@@ -128,6 +129,7 @@ impl Actor {
             now,
             tactics,
             advanced,
+            effects,
             &initial.map,
         )?;
         let cell = initial
@@ -286,6 +288,7 @@ impl Area {
                 world.combat_enabled(),
                 world.monster_tactics_enabled(),
                 world.advanced_tactics_enabled(),
+                world.combat_effects_enabled(),
             )?;
             #[cfg(feature = "lua")]
             {

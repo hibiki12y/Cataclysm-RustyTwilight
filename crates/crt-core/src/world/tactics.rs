@@ -2,6 +2,8 @@
 //! surviving an attack all use the same combat accuracy and armor pipeline.
 
 mod advanced;
+mod effects;
+pub use effects::CombatCondition;
 
 use super::{Action, Monster, World, MOVES_PER_TURN};
 use crate::{random::Random, MonsterAttitude, MonsterDefinition, Point, SpecialAttack};
@@ -65,6 +67,7 @@ impl Timers {
         now: u64,
         enabled: bool,
         advanced: bool,
+        effects: bool,
         map: &crate::Map<'_>,
     ) -> Result<()> {
         if self.native_empty() {
@@ -94,7 +97,7 @@ impl Timers {
         for (kind, &deadline) in &self.ready {
             let attack = def
                 .tactics
-                .timing(*kind, advanced)
+                .timing(*kind, advanced, effects)
                 .context("unknown saved attack")?;
             ensure!(
                 deadline <= now.saturating_add(u64::from(attack.cooldown) * SECOND),
@@ -104,7 +107,10 @@ impl Timers {
         ensure!(
             self.holding_until == 0
                 || (self.holding_until <= now.saturating_add(2 * SECOND)
-                    && self.ready.contains_key(&SpecialAttack::Grab)),
+                    && self.ready.keys().any(|k| matches!(
+                        k,
+                        SpecialAttack::Grab | SpecialAttack::RangedPull | SpecialAttack::GrabDrag
+                    ))),
             "invalid grip"
         );
         Ok(())
@@ -117,12 +123,20 @@ pub(super) struct TacticsState {
     rules: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     advanced: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effects: Option<effects::CombatEffects>,
     rolls: Random,
     pub(super) last: Option<SpecialAttack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) last_attacker: Option<String>,
 }
 
+impl TacticsState {
+    /// Only roll when enough credit exists to actually attempt the lunge.
+    pub(super) fn lunge_ready(&mut self) -> bool {
+        self.rolls.below(5) == 0
+    }
+}
 fn pack(d: &MonsterDefinition) -> bool {
     ["GROUP_BASH", "GROUP_MORALE", "SWARMS"]
         .iter()
@@ -155,6 +169,7 @@ impl<'a> World<'a> {
         self.tactics = Some(TacticsState {
             rules: self.map.catalog().tactics_hash()?,
             advanced: None,
+            effects: None,
             rolls: Random(self.combat.0 ^ 0x6372_745f_6772_6162),
             last: None,
             last_attacker: None,
@@ -222,7 +237,7 @@ impl<'a> World<'a> {
         }
         self.running = false;
         self.reset_aim();
-        self.apply(Action::Wait);
+        self.apply_action(Action::Wait, false);
         Ok(!self.grabbed())
     }
 
@@ -261,30 +276,38 @@ impl<'a> World<'a> {
         let actor = &self.zombies[index];
         let def = self.monster_definition(actor.kind)?;
         let advanced = self.advanced_tactics_enabled();
-        def.tactics.enabled(advanced).find_map(|(&kind, timing)| {
-            if kind.advanced() && !self.can_use_special(index, kind, distance, now, def) {
-                return None;
-            }
-            if actor
-                .special_ready_at(kind)
-                .is_some_and(|deadline| deadline > now)
-            {
-                return None;
-            }
-            match kind {
-                _ if kind.advanced() => {}
-                SpecialAttack::Shriek if !(2..=4).contains(&distance) => return None,
-                SpecialAttack::Shriek => {}
-                SpecialAttack::Grab
-                    if actor.timers.holding_until > now || self.boarded_vehicle().is_some() =>
+        def.tactics
+            .available(advanced, self.combat_effects_enabled())
+            .find_map(|(&kind, timing)| {
+                if actor
+                    .special_ready_at(kind)
+                    .is_some_and(|deadline| deadline > now || deadline == u64::MAX)
                 {
                     return None;
                 }
-                _ if distance != 1 => return None,
-                _ => {}
-            }
-            Some((kind, u32::from(timing.cost)))
-        })
+                if let Some(profile) = def.tactics.profiles.get(&kind) {
+                    return self
+                        .can_use_profile(index, kind, distance, now, def, profile)
+                        .then_some((kind, u32::from(timing.cost)));
+                }
+                match kind {
+                    _ if kind.advanced() => {
+                        if !self.can_use_special(index, kind, distance, now, def) {
+                            return None;
+                        }
+                    }
+                    SpecialAttack::Shriek if !(2..=4).contains(&distance) => return None,
+                    SpecialAttack::Shriek => {}
+                    SpecialAttack::Grab
+                        if actor.timers.holding_until > now || self.boarded_vehicle().is_some() =>
+                    {
+                        return None;
+                    }
+                    _ if distance != 1 => return None,
+                    _ => {}
+                }
+                Some((kind, u32::from(timing.cost)))
+            })
     }
 
     pub(super) fn use_special(&mut self, index: usize, kind: SpecialAttack, now: u64) {
@@ -293,7 +316,11 @@ impl<'a> World<'a> {
             .expect("attack definition");
         let period = u64::from(
             def.tactics
-                .timing(kind, self.advanced_tactics_enabled())
+                .timing(
+                    kind,
+                    self.advanced_tactics_enabled(),
+                    self.combat_effects_enabled(),
+                )
                 .expect("enabled attack")
                 .cooldown,
         ) * SECOND;
@@ -305,6 +332,10 @@ impl<'a> World<'a> {
         state.last = Some(kind);
         if state.advanced.is_some() {
             state.last_attacker = Some(def.id.clone());
+        }
+        if let Some(profile) = def.tactics.profiles.get(&kind) {
+            self.use_profile(index, kind, now, def, profile);
+            return;
         }
         let volume = match kind {
             SpecialAttack::Shriek | SpecialAttack::ShriekAlert => Some(120),
@@ -420,13 +451,19 @@ impl<'a> World<'a> {
 
     pub(super) fn restore_tactics(&mut self, s: Option<&TacticsState>) -> Result<()> {
         ensure!(
-            self.tactics.as_ref().map(|t| (t.rules, t.advanced))
-                == s.map(|t| (t.rules, t.advanced))
+            self.tactics.as_ref().map(|t| (
+                t.rules,
+                t.advanced,
+                t.effects.as_ref().map(|e| e.rules)
+            )) == s.map(|t| (t.rules, t.advanced, t.effects.as_ref().map(|e| e.rules)))
                 && (self.advanced_tactics_enabled()
                     || !s.and_then(|t| t.last).is_some_and(SpecialAttack::advanced)),
             "monster tactics changed"
         );
         if let Some(t) = s {
+            if let Some(effects) = &t.effects {
+                effects.validate(self.elapsed_moves, self.map.catalog())?;
+            }
             ensure!(
                 match (t.last, t.last_attacker.as_deref()) {
                     (Some(kind), Some(id)) =>
@@ -435,7 +472,7 @@ impl<'a> World<'a> {
                                 .map
                                 .catalog()
                                 .monster_definition(id)
-                                .and_then(|d| d.tactics.timing(kind, true))
+                                .and_then(|d| d.tactics.timing(kind, true, t.effects.is_some()))
                                 .is_some(),
                     (Some(_), None) => t.advanced.is_none(),
                     (None, None) => true,

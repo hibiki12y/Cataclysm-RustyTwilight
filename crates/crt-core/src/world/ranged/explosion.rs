@@ -219,7 +219,7 @@ impl World<'_> {
                 penetration: 0,
             }],
             false,
-            armor,
+            Some(armor),
             0,
         );
     }
