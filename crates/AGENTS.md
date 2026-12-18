@@ -7,3 +7,5 @@
   transparency are independent. An open cardboard door is passable and still blocks sight.
 - When updating BN, investigate changed counts and replay results before adjusting tests.
   Keep the baseline and any deliberate differences in `crates/README.md` up to date.
+- For C++ mapgen comparisons, set `disable_mapgen = false` after `clear_all_state()` with
+  `restore_on_out_of_scope`. Otherwise the Catch runner substitutes a grass field for every id.

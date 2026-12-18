@@ -4,8 +4,13 @@
 #include "game.h"
 #include "json.h"
 #include "map/map.h"
+#include "map/mapbuffer.h"
 #include "map/mapdata.h"
+#include "mapgen/mapgen_constructor.h"
+#include "mapgen/mapgen_functions.h"
+#include "mapgen/mapgendata.h"
 #include "math/line.h"
+#include "math/rng_scope.h"
 #include "options_helpers.h"
 #include "output.h"
 #include "state_helpers.h"
@@ -104,6 +109,37 @@ auto write_steps(JsonOut& json) -> void {
     json.end_array();
 }
 
+/// Use unrotated single-variant BN maps so comparison does not depend on a shared RNG algorithm.
+/// Each scratch constructor owns the generated submaps and never writes to the player's world.
+auto write_maps(JsonOut& json) -> void {
+    const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    const auto scope = rng_scope(42U);
+    json.start_object();
+    for (const auto* id :
+         {"mil_barracks_roof", "craft_shop_upper_roof", "water_tower_-1zl", "water_tower_4zl"}) {
+        CAPTURE(id);
+        auto buffer = mapbuffer();
+        auto local = mapgen_constructor(buffer);
+        local.reset_scratch_omt(
+            tripoint_abs_omt(0, 0, 0), ter_id("t_dirt"), furn_id("f_null"), trap_id("tr_null"));
+        auto settings = mapgendata(local, mapgendata::dummy_settings);
+        REQUIRE(run_mapgen_func(id, settings));
+        // Every sample has multiple terrain types. Catch defaults to a uniform test field.
+        REQUIRE(local.ter(point_omt_ms(0, 0)) != ter_id("t_grass"));
+        json.member(id);
+        json.start_array();
+        for (auto y = 0; y < 24; ++y) {
+            for (auto x = 0; x < 24; ++x) {
+                const auto p = point_omt_ms(x, y);
+                json.write(std::array{local.ter(p).id().str(), local.furn(p).id().str()});
+            }
+        }
+        json.end_array();
+    }
+    json.end_object();
+}
+
 } // namespace
 
 /// Run explicitly with just crt-compare to check the Rust port against a freshly loaded BN world.
@@ -123,6 +159,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_lines(json);
     json.member("steps");
     write_steps(json);
+    json.member("maps");
+    write_maps(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

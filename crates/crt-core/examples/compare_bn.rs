@@ -16,6 +16,7 @@ struct Reference {
     furniture: BTreeMap<String, Value>,
     lines: Vec<Line>,
     steps: Vec<Step>,
+    maps: BTreeMap<String, Vec<[String; 2]>>,
 }
 
 #[derive(Deserialize)]
@@ -90,6 +91,56 @@ fn compare_step(data: &Catalog, step: &Step) -> Result<()> {
     Ok(())
 }
 
+/// Compare both layers, including placements inherited from a palette and null furniture.
+fn compare_maps(data: &Catalog, reference: &Reference) -> Result<usize> {
+    let samples = [
+        ("mil_barracks_roof", "barracks.json"),
+        ("craft_shop_upper_roof", "Glassblower.json"),
+        ("water_tower_-1zl", "water_tower/water_tower_-1zl.json"),
+        ("water_tower_4zl", "water_tower/water_tower_4zl.json"),
+    ];
+    ensure!(
+        samples.len() == reference.maps.len(),
+        "unexpected number of reference maps"
+    );
+    let mut squares = 0;
+    for (id, name) in samples {
+        let path = Path::new("data/json/mapgen").join(name);
+        let records: Vec<Value> = serde_json::from_slice(&fs::read(&path)?)?;
+        let mut record = records
+            .into_iter()
+            .find(|entry| entry["om_terrain"] == id)
+            .with_context(|| format!("missing {id} in {}", path.display()))?;
+        let spec: MapSpec = serde_json::from_value(record["object"].take())?;
+        let map = spec.build(data)?;
+        let cells = reference
+            .maps
+            .get(id)
+            .with_context(|| format!("BN missing map {id}"))?;
+        ensure!(
+            map.width() == 24 && map.height() == 24 && cells.len() == 24 * 24,
+            "{id} size mismatch"
+        );
+        for (i, expected) in cells.iter().enumerate() {
+            let pos = Point {
+                x: (i % 24) as u16,
+                y: (i / 24) as u16,
+            };
+            let cell = map.at(pos).context("invalid reference coordinate")?;
+            let actual = [
+                cell.terrain.id.as_str(),
+                cell.furniture.map_or("f_null", |f| f.id.as_str()),
+            ];
+            ensure!(
+                expected == &actual,
+                "{id} {pos:?}: BN {expected:?}, Rust {actual:?}"
+            );
+            squares += 1;
+        }
+    }
+    Ok(squares)
+}
+
 fn main() -> Result<()> {
     let path = env::args_os()
         .nth(1)
@@ -114,8 +165,9 @@ fn main() -> Result<()> {
     for step in &reference.steps {
         compare_step(&data, step)?;
     }
+    let squares = compare_maps(&data, &reference)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} lines and {} steps.",
+        "Matched BN on {} terrain, {} furniture, {} lines, {} steps and {squares} map squares.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.lines.len(),
