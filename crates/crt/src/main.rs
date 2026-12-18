@@ -10,7 +10,7 @@ mod view;
 use std::collections::hash_map::RandomState;
 use std::env;
 use std::hash::BuildHasher;
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -21,16 +21,19 @@ use mission::{Mission, Phase};
 use view::{Language, View};
 
 const NAME: &str = "Cataclysm: Rusty Twilight";
+const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select data/json";
 
 const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random]
-    [--check-data | --overmap | --route | --demo | --replay KEYS]
+    [--check-data | --list-maps | --mapgen ID | --overmap | --route | --demo | --replay KEYS]
 
   --data-dir PATH  BN JSON directory (data/json by default)
   --lang ko|en     Display language (Korean by default)
-  --seed N|random  Generate a valley (u64 seed), omit for the fixed relay
+  --seed N|random  Seed a valley or map preview (u64), omit to play the fixed relay
   --overmap        Print the regional map (default seed 0)
   --route          Print a winning sequence for --replay
   --check-data     Validate tiles, palettes, supported maps and the mission
+  --list-maps      List available BN mapgen ids, one per line
+  --mapgen ID      Preview one 24x24 terrain and furniture map (default seed 0)
   --demo           Play a winning route and print the final map
   --replay KEYS    Simulate keys and print the final state as JSON
   -h, --help       Show help
@@ -44,6 +47,8 @@ Wait with . or 5, restart with r, quit with q. Spaces in a replay are ignored.";
 enum Command {
     Play,
     CheckData,
+    ListMaps,
+    Mapgen(String),
     Overmap,
     Route,
     Demo,
@@ -107,6 +112,13 @@ fn main() -> Result<()> {
                 });
                 continue;
             }
+            Some("--list-maps") => Command::ListMaps,
+            Some("--mapgen") => Command::Mapgen(
+                args.next()
+                    .and_then(|v| v.into_string().ok())
+                    .filter(|id| !id.is_empty() && !id.starts_with("--"))
+                    .context("--mapgen requires a map id. Use --list-maps")?,
+            ),
             Some("--overmap") => Command::Overmap,
             Some("--route") => Command::Route,
             Some("--demo") => Command::Demo,
@@ -120,31 +132,43 @@ fn main() -> Result<()> {
         };
         ensure!(
             matches!(command, Command::Play),
-            "choose one of --check-data, --overmap, --route, --demo or --replay"
+            "choose one of --check-data, --list-maps, --mapgen, --overmap, --route, --demo or --replay"
         );
         command = selected;
     }
 
     let data_dir = data_dir.unwrap_or_else(default_data_dir);
-    let (data, checked) = if matches!(command, Command::CheckData) {
-        Catalog::check(&data_dir)
-    } else {
-        Catalog::load(&data_dir).map(|data| (data, 0))
-    }
-    .context("could not load BN data. Use --data-dir PATH to select data/json")?;
     if matches!(command, Command::Overmap) {
         seed.get_or_insert(0);
     }
-    let mission = match seed {
-        Some(n) => {
-            Mission::generate(&data, n).with_context(|| format!("generating valley seed {n}"))?
-        }
-        None => Mission::new(&data)?,
-    };
-    let mut session = Session::new(mission);
+    let load = || Catalog::load(&data_dir).context(DATA_HINT);
+    let load_maps = || Catalog::load_with_maps(&data_dir).context(DATA_HINT);
     match command {
+        Command::ListMaps => {
+            ensure!(seed.is_none(), "--list-maps does not take a seed");
+            let (_, maps) = load_maps()?;
+            let mut out = io::stdout().lock();
+            for id in maps.ids() {
+                if let Err(error) = writeln!(out, "{id}") {
+                    if error.kind() == io::ErrorKind::BrokenPipe {
+                        return Ok(());
+                    }
+                    return Err(error.into());
+                }
+            }
+        }
+        Command::Mapgen(id) => {
+            let seed = seed.unwrap_or(0);
+            let (catalog, maps) = load_maps()?;
+            let map = maps
+                .build(&catalog, &id, seed)
+                .context("could not generate map. Use --list-maps for supported ids")?;
+            println!("{}", view::preview(&map, &id, seed, language));
+        }
         Command::CheckData => {
-            let map = session.mission.world.map();
+            let (data, checked) = Catalog::check(&data_dir).context(DATA_HINT)?;
+            let mission = load_mission(&data, seed)?;
+            let map = mission.world.map();
             let label = if seed.is_some() { "valley" } else { "relay" };
             let suffix = seed.map(|n| format!(" seed={n}")).unwrap_or_default();
             println!(
@@ -158,12 +182,16 @@ fn main() -> Result<()> {
             );
         }
         Command::Route => {
+            let data = load()?;
+            let session = Session::new(load_mission(&data, seed)?);
             if let Some(seed) = seed {
                 eprintln!("seed={seed}");
             }
             println!("{}", session.solution());
         }
         Command::Replay(keys) => {
+            let data = load()?;
+            let mut session = Session::new(load_mission(&data, seed)?);
             session.replay(&keys)?;
             let game = &session.mission;
             let point = game.world.player();
@@ -180,11 +208,16 @@ fn main() -> Result<()> {
             }
             println!("{result}");
         }
-        Command::Play if io::stdin().is_terminal() && io::stdout().is_terminal() => {
-            let color = env::var_os("NO_COLOR").is_none();
-            terminal::play(session, View { language, color })?;
-        }
         Command::Play | Command::Demo | Command::Overmap => {
+            let data = load()?;
+            let mut session = Session::new(load_mission(&data, seed)?);
+            if matches!(command, Command::Play)
+                && io::stdin().is_terminal()
+                && io::stdout().is_terminal()
+            {
+                let color = env::var_os("NO_COLOR").is_none();
+                return Ok(terminal::play(session, View { language, color })?);
+            }
             if matches!(command, Command::Overmap) {
                 session.mode = Mode::Overmap;
             }
@@ -206,4 +239,13 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn load_mission(data: &Catalog, seed: Option<u64>) -> Result<Mission<'_>> {
+    match seed {
+        Some(n) => {
+            Mission::generate(data, n).with_context(|| format!("generating valley seed {n}"))
+        }
+        None => Mission::new(data),
+    }
 }
