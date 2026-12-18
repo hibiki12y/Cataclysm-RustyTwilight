@@ -2,48 +2,76 @@
 
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
-Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights. The first playable build
-loads terrain and furniture from this checkout and runs **The Last Signal**, a short terminal mission.
-The BN C++ engine remains available for comparison.
+Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
+In **Dusk Valley**, leave the shelter, pick up the battery `*` at the depot and cross the river
+to send a rescue signal from the radio tower `>`. You play as `@`. Time advances only when you act.
 
-## Play
+## Play Dusk Valley
 
-Run from the repository root with Rust 1.75+ and Cargo. Use a UTF-8 terminal at least 56 columns wide and
-21 rows high. The Rust build needs no SDL, C++ compiler or downloaded tileset.
+Run from the repository root with Rust 1.75+ and Cargo in a UTF-8 terminal of at least 56 columns
+and 21 rows. The Rust client reads the BN data in this checkout and runs without SDL or a tileset.
 
 ```sh
+cargo run --locked -- --seed 42 --lang en
+```
+
+Press **M** to see the roads and both bridges. Press **M** again, then **G** to mark a route to
+your next objective. On seed 42, start at the shelter in E4, visit the depot in B4 and reach the
+tower in E2 within 271 game seconds.
+
+| Keys                       | Action                                                  |
+| -------------------------- | ------------------------------------------------------- |
+| Arrows, WASD, hjkl, numpad | Move. Bump a closed door to open it, then step through. |
+| 7/9/1/3 or y/u/b/n         | Move diagonally                                         |
+| O or C, then a direction   | Open or close a door. Esc cancels.                      |
+| M / G                      | Toggle the overmap / route guidance in Dusk Valley      |
+| . or 5                     | Wait one turn                                           |
+| R / Q                      | Restart with the same map / quit                        |
+
+<details>
+<summary>Watch the seed 42 run in the Korean terminal client</summary>
+
+![The survivor checks the overmap, collects the battery and reaches the tower.](crates/docs/valley.ko.webp)
+
+</details>
+
+Try a new 120×120 valley or play **The Last Signal**, a fixed 24×14 mission with a 38-second limit.
+
+```sh
+cargo run --locked -- --seed random --lang en
 cargo run --locked -- --lang en
 ```
 
-Move `@` onto the battery `*`, then reach the relay `>` within 38 game seconds. Time passes only when
-you act. A cardinal step on a plain floor costs 1 second. Shallow water and benches slow you down.
+Reuse the seed shown on screen to play the same valley with the same build and data. Korean is the
+default language. Without an interactive terminal, play prints the first frame and exits.
 
-| Keys                       | Action                               |
-| -------------------------- | ------------------------------------ |
-| Arrows, WASD, hjkl, numpad | Move. Bump a closed door to open it. |
-| 7/9/1/3 or y/u/b/n         | Move diagonally                      |
-| o or c, then a direction   | Open or close. Press Esc to cancel.  |
-| . or 5                     | Wait one turn                        |
-| r / q                      | Restart / quit                       |
-
-## Check the port
+## Inspect a map or replay a route
 
 ```sh
+cargo run --locked -- --seed 42 --overmap --lang en
+cargo run --locked -- --seed 42 --demo --lang en
+keys=$(cargo run --quiet --locked -- --seed 42 --route)
+cargo run --quiet --locked -- --seed 42 --replay "$keys"
+```
+
+`--demo` shows the final frame of a winning run. `--route` prints the input sequence and reports
+the seed on standard error. Pass the keys to `--replay` with the same seed for a JSON result.
+
+```sh
+cargo run --locked -- --list-maps
+cargo run --locked -- --mapgen radio_tower --seed 42 --lang en
 cargo run --locked -- --check-data
-cargo run --locked -- --demo --lang en
-cargo run --locked -- --replay "dd wwwww wwwww dddddd dddddd dddddd"
 cargo test --workspace --locked
 ```
 
-Korean is the default display language. Without an interactive terminal, the play command prints a
-single frame. Use `--data-dir PATH` to point to another BN `data/json` directory.
-With the [C++ build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/)
-installed, `just crt-compare` compares the Rust implementation with the compiled BN engine.
+The preview shows a 24×24 section of BN terrain and furniture. Use `--data-dir PATH` to select
+another BN `data/json` directory. With the [BN build dependencies](docs/en/dev/building/cmake.md)
+and [just](https://just.systems/), run `just crt-compare` to compare Rust results with the C++ engine.
 
-The prototype covers static maps, walking, doors and line of sight. Combat, full world generation,
-mods and BN save files are outside this first milestone. The Rust code and scenario follow the
-[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) license of the Cataclysm and Bright
-Nights contributors. See [LICENSE.txt](LICENSE.txt) for component-specific terms.
+CRT currently supports single-level missions. Full BN world generation, combat, mods and BN save
+files remain outside this version. The Rust code and missions follow the Cataclysm and Bright
+Nights contributors’ [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) license.
+See [LICENSE.txt](LICENSE.txt) for component-specific terms.
 
 <details>
 <summary>Original Bright Nights README, downloads and C++ build instructions</summary>

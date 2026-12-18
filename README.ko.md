@@ -3,49 +3,73 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-첫 빌드에서는 이 저장소의 지형·가구 데이터를 읽어 터미널 임무 **황혼 중계소**를 플레이할 수 있습니다.
-기존 C++ 엔진은 동작을 비교할 수 있도록 그대로 두었습니다.
+**황혼 계곡**에서 생존자 `@`를 움직여 창고의 배터리 `*`를 챙기고, 강 건너 중계탑 `>`에서 구조 신호를 보내세요.
+시간은 행동할 때만 흐릅니다.
 
-## 시작하기
+## 황혼 계곡 시작하기
 
 Rust 1.75 이상과 Cargo를 설치한 뒤 저장소 최상위 폴더에서 실행합니다.
-UTF-8 터미널은 최소 56열 × 21행이 필요합니다. Rust 빌드는 SDL이나 별도 타일셋 없이 실행됩니다.
+최소 56열 × 21행의 UTF-8 터미널이 필요합니다. Rust 클라이언트는 저장소의 BN 데이터를 읽어 SDL이나 별도 타일셋 없이 실행됩니다.
 
 ```sh
+cargo run --locked -- --seed 42
+```
+
+**M**을 눌러 도로와 다리 두 곳을 확인하세요. **M**으로 지도를 닫고 **G**를 누르면 다음 목표까지 가는 길이 표시됩니다.
+시드 42에서는 E4 대피소에서 출발해 B4 창고를 거쳐 271초 안에 E2 중계탑에 도착하면 성공합니다.
+
+| 키                           | 동작                                                                |
+| ---------------------------- | ------------------------------------------------------------------- |
+| 방향키, WASD, hjkl, 숫자패드 | 이동. 닫힌 문 쪽으로 한 번 이동하면 열고, 다시 이동하면 통과합니다. |
+| 7/9/1/3 또는 y/u/b/n         | 대각선 이동                                                         |
+| O 또는 C를 누른 뒤 방향키    | 문 열기 또는 닫기. Esc로 취소                                       |
+| M / G                        | 황혼 계곡에서 지역 지도 열기·닫기 / 경로 안내 켜기·끄기             |
+| . 또는 5                     | 한 턴 대기                                                          |
+| R / Q                        | 같은 지도로 다시 시작 / 종료                                        |
+
+<details>
+<summary>시드 42의 실제 플레이 화면 보기</summary>
+
+![지역 지도에서 경로를 확인하고 창고에서 배터리를 챙겨 중계탑에서 송신하는 과정](crates/docs/valley.ko.webp)
+
+</details>
+
+첫 번째 명령은 새로운 120×120 계곡을 생성합니다. 두 번째 명령은 제한 시간 38초의 24×14 고정 임무 **황혼 중계소**를 시작합니다.
+
+```sh
+cargo run --locked -- --seed random
 cargo run --locked
 ```
 
-생존자 `@`를 배터리 `*`로 이동한 뒤 38초 안에 중계기 `>`에 도착하면 성공합니다.
-시간은 행동할 때만 흐릅니다. 평지에서 한 칸 걷는 데 1초가 걸리고, 얕은 물이나 벤치를 지나면 더 오래 걸립니다.
-닫힌 문 `+` 쪽으로 이동하면 제자리에서 문을 열고, 다시 이동하면 통과합니다.
+같은 빌드와 데이터에서 화면에 나온 시드 번호를 다시 입력하면 같은 계곡이 생성됩니다.
+영어 화면은 `--lang en`으로 선택합니다. 대화형 터미널이 없으면 첫 화면만 출력하고 종료합니다.
 
-| 키                           | 동작                          |
-| ---------------------------- | ----------------------------- |
-| 방향키, WASD, hjkl, 숫자패드 | 이동                          |
-| 7/9/1/3 또는 y/u/b/n         | 대각선 이동                   |
-| o 또는 c를 누른 뒤 방향키    | 문 열기 또는 닫기. Esc로 취소 |
-| . 또는 5                     | 한 턴 대기                    |
-| r / q                        | 다시 시작 / 종료              |
-
-## 실행 확인
+## 지도와 완주 경로 확인하기
 
 ```sh
+cargo run --locked -- --seed 42 --overmap
+cargo run --locked -- --seed 42 --demo
+keys=$(cargo run --quiet --locked -- --seed 42 --route)
+cargo run --quiet --locked -- --seed 42 --replay "$keys"
+```
+
+`--overmap`은 지역 지도를, `--demo`는 완주한 뒤의 화면을 보여 줍니다. `--route`는 완주에 필요한 키 입력을 출력하고
+시드 번호는 표준 오류로 보냅니다. 같은 시드로 `--replay`에 키 입력을 넘기면 최종 상태가 JSON으로 출력됩니다.
+
+```sh
+cargo run --locked -- --list-maps
+cargo run --locked -- --mapgen radio_tower --seed 42
 cargo run --locked -- --check-data
-cargo run --locked -- --demo
-cargo run --locked -- --replay "dd wwwww wwwww dddddd dddddd dddddd"
 cargo test --workspace --locked
 ```
 
-`--check-data`는 원본 지형·가구와 임무 지도를 검사합니다. `--demo`는 성공 경로를 실행하고 마지막 화면을 보여 줍니다.
-`--replay`는 지정한 키 입력을 재생해 결과를 JSON으로 출력합니다.
-대화형 터미널이 없으면 기본 실행 명령은 첫 화면만 출력합니다.
-다른 경로의 데이터를 사용하려면 `--data-dir 경로`로 BN의 `data/json` 폴더를 지정하세요. 영어 화면은 `--lang en`으로 선택합니다.
+`--list-maps`에서 ID를 골라 `--mapgen`에 넘기면 원본 지도의 24×24 구역에 배치된 지형과 가구를 볼 수 있습니다.
+`--data-dir 경로`로 다른 BN `data/json` 폴더를 지정할 수 있습니다.
+[BN 빌드 환경](docs/en/dev/building/cmake.md)과 [just](https://just.systems/)가 있으면
+`just crt-compare`로 C++ 엔진과 Rust 구현의 결과를 대조할 수 있습니다.
 
-[C++ 빌드 환경](docs/en/dev/building/cmake.md)과 [just](https://just.systems/)가 있으면
-`just crt-compare`로 원본 엔진과 Rust 구현의 결과를 대조할 수 있습니다.
-
-현재는 고정 지도, 이동, 문 여닫기, 시야를 지원합니다. 전투, 전체 월드 생성, 모드, BN 저장 파일 호환은 이후 이식 범위입니다.
-Rust 코드와 새 임무에는 Cataclysm 및 Bright Nights 기여자들의 원본과 같은
+현재는 단일 층 임무를 지원합니다. BN 전체 월드 생성, 전투, 모드와 BN 저장 파일 호환은 이후 이식 범위입니다.
+Rust 코드와 임무에는 Cataclysm 및 Bright Nights 기여자들의 원본과 같은
 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)을 적용합니다.
 구성 요소별 별도 라이선스는 [LICENSE.txt](LICENSE.txt)에 있습니다.
 
