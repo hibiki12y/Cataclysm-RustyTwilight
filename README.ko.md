@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.38.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.39.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -317,13 +317,13 @@ cargo run --quiet --locked -- --campaign --melee 5 --shelter-item manual_boxing 
 cargo run --quiet --locked -- --campaign --augmentation-kit --replay '0i.0f*4' --save implant-v033.json
 cargo run --quiet --locked -- --load implant-v033.json --replay '.0b2.'
 cargo run --quiet --locked -- --campaign --augmentation-kit --replay 'w0d.0d.'
-cargo run --quiet --locked -- --campaign --magical-nights --replay '0m.aeddvag>0s;' --save magic-v033.json
-cargo run --quiet --locked -- --load magic-v033.json --replay '.'
+cargo run --quiet --locked -- --campaign --magical-nights --replay 'w0m.saeddvag>0s;' --save magic-v033.json
+cargo run --quiet --locked -- --load magic-v033.json --replay '.0s;.0s;.'
 cargo run --quiet --locked -- --campaign --freeform --profession bionic_worker --trait QUICK --replay '0b2'
 ```
 
 첫 예제는 충전량 입력 도중 저장합니다. 재개해 손전등을 켜면 3,992J가 남습니다.
-마법 예제는 마법 화살을 배워 적을 조준한 순간에 저장합니다. 마지막 예제의 생체공학 노동자는 250kJ 저장 장치 두 개를 지닙니다.
+마법 예제는 북쪽 밝은 곳에서 마법 화살을 배우고 적을 조준해 저장합니다. 두 번 실패한 뒤 10 피해를 주고 1레벨에 도달합니다. 마지막 예제의 생체공학 노동자는 250kJ 저장 장치 두 개를 지닙니다.
 
 ## BN 생존자를 데려오고 모드 사용하기
 
@@ -381,6 +381,20 @@ cargo run --quiet --locked --features lua -- --campaign --include-obsolete --lua
 
 `skills_through_kills`가 켜져 있으면 적을 처치해 경험치를 받습니다. **% ]**로 기술을 열고 **J/K**로 고른 뒤
 필요한 경험치를 확인하고 **Y** 또는 **.**으로 한 단계 올리세요. 마지막 명령에서는 대화 모드의 첫 번째 항목을 고른 다음 주민의 응답을 확인합니다.
+
+## 주문을 연습하고 범위 정하기
+
+밝은 곳에서 **0 M**으로 주문을 익히세요. 이미 아는 주문의 교재를 다시 읽으면 10분 동안 연습합니다.
+**0 S**에서 **,**와 **;**로 표적을 바꾸세요. 지면을 지정할 수 있으면 **H/L/U/N**으로 조준점을 옮깁니다.
+**.**을 누르기 전에 실패 확률과 소모할 마나·체력·재료를 확인하세요.
+
+```sh
+cargo run --quiet --locked -- --campaign --magical-nights --shelter-item pyro --replay 'w0m3.0m3.0sl' --save fire-v039.json
+cargo run --quiet --locked -- --load fire-v039.json --replay '.'
+cargo run --quiet --locked -- --campaign --magical-nights --shelter-item druid_spellbook --replay 'w0m2.saeddvag>0s;.0s;.0s;.'
+```
+
+첫 명령은 불타는 손을 익히고 연습한 뒤 동쪽을 조준해 저장합니다. 마지막은 식물로 적에게 8 피해를 주고 84초 동안 속도를 늦춥니다.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -858,7 +872,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.38.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.39.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

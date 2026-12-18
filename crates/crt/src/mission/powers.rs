@@ -13,6 +13,9 @@ use super::Mission;
 pub struct PowerOptions {
     pub augmentation_kit: bool,
     pub magical_nights: bool,
+    /// Saves from the introductory spell implementation omit this field.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub spell_progression: bool,
 }
 
 impl PowerOptions {
@@ -28,9 +31,19 @@ impl PowerOptions {
         data_dir: &Path,
         selected_magic: Option<&Path>,
     ) -> Result<()> {
-        // An explicitly selected pack is already part of the ordered overlay.
-        // Loading its spells twice would undo overrides from later packs.
-        if self.magical_nights && selected_magic.is_none() {
+        ensure!(
+            !self.spell_progression || self.magical_nights,
+            "progression requires magic"
+        );
+        if self.magical_nights {
+            // The overlay already supplied the pack's spells and items.
+            // Preserve replacements selected by subsequent packs.
+            if let Some(root) = selected_magic {
+                if self.spell_progression {
+                    catalog.enable_spell_progression(root)?;
+                }
+                return Ok(());
+            }
             let root = data_dir
                 .parent()
                 .context("missing BN data directory")?
@@ -39,6 +52,10 @@ impl PowerOptions {
                 catalog.load_spells(&root.join("Spells"))? > 0,
                 "missing Magical Nights spells"
             );
+            if self.spell_progression {
+                catalog.enable_spell_progression(&root)?;
+                catalog.load_spellbooks(&root.join("items/martial_manuals.json"))?;
+            }
             ensure!(
                 catalog.load_spellbooks(&root.join("items/spellbooks.json"))? > 0,
                 "missing Magical Nights spellbooks"
@@ -75,6 +92,10 @@ impl PowerOptions {
             world.set_initial_charge(cell, 12)?;
         }
         if self.magical_nights {
+            ensure!(
+                self.spell_progression == data.spell_progression(),
+                "spell rules do not match campaign"
+            );
             world.enable_magic(character.stats.intelligence, &[])?;
             world.give_starting_item(kind("wizard_beginner")?)?;
         }

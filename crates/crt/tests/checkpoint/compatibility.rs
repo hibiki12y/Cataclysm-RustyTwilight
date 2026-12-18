@@ -376,7 +376,7 @@ fn magical_nights_overlay_keeps_one_starter_book() {
         "MagicalNights",
         "--magical-nights",
         "--replay",
-        "0m.",
+        "w0m.",
         "--save",
         SAVE,
     ]);

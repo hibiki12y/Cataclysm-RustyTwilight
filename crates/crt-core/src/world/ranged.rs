@@ -191,7 +191,7 @@ impl World<'_> {
     /// One aim key in target_ui::action_aim advances at most ten moves. Keep
     /// sub-minute precision between moves, including at the sight limit.
     fn aim_steps(&self, target: Point, mut recoil: f64, sight: u16, weapon: Item) -> (u32, f64) {
-        let profile = self.survivor.expect("ranged survivor");
+        let profile = self.spell_survivor().expect("ranged survivor");
         let def = self.item_definition(weapon).expect("gun definition");
         let sight_speed = if def.flags.contains("DISABLE_SIGHTS") {
             0.0
@@ -231,7 +231,7 @@ impl World<'_> {
         let current = self.wielded_ranged().ok_or(Outcome::NoGun)?;
         let catalog = self.map.catalog();
         let gun = catalog.gun_stats(current.weapon).ok_or(Outcome::NoGun)?;
-        let profile = self.survivor.expect("ranged survivor");
+        let profile = self.spell_survivor().expect("ranged survivor");
         let required = if gun.str_draw {
             gun.min_strength.div_ceil(2)
         } else {
@@ -358,7 +358,7 @@ impl World<'_> {
             return Err(Outcome::CannotThrow);
         }
         let item = self.instance(id).ok_or(Outcome::CannotThrow)?;
-        let profile = self.survivor.expect("ranged survivor");
+        let profile = self.spell_survivor().expect("ranged survivor");
         let (weight, volume) = self.thrown_dimensions(item);
         let range = ItemDefinition::throw_range_for(profile.strength, weight, volume);
         if range == 0 {

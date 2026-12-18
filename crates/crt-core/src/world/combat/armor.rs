@@ -39,6 +39,10 @@ impl World<'_> {
         hand: Option<Side>,
         armor_percent: u16,
     ) {
+        if self.spell_immune(unit.kind) {
+            unit.amount = 0;
+            return;
+        }
         let mut layers: Vec<_> = self
             .worn_armor_ids()
             .filter_map(|id| {

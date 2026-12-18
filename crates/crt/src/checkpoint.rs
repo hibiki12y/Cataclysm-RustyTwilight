@@ -57,6 +57,7 @@ enum Revision {
     Missions,
     Title,
     Scripts,
+    Spellcraft,
 }
 
 impl Revision {
@@ -92,6 +93,7 @@ impl Revision {
             "0.36.0" => Self::Missions,
             "0.37.0" => Self::Title,
             "0.38.0" => Self::Scripts,
+            "0.39.0" => Self::Spellcraft,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -470,6 +472,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Missions => Revision::Missions,
             CampaignRules::Title => Revision::Title,
             CampaignRules::Scripts => Revision::Scripts,
+            CampaignRules::Spellcraft => Revision::Spellcraft,
         };
         ensure!(
             introduced <= revision,
@@ -669,6 +672,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Settlement)),
         "invalid homestead menu"
+    );
+    ensure!(
+        game.powers.spell_progression
+            == (game.powers.magical_nights
+                && game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Spellcraft)),
+        "invalid spell progression rules"
     );
     ensure!(
         game.powers_menu.is_some() == (game.mode == Mode::Powers)

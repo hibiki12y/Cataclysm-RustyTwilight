@@ -120,17 +120,35 @@ fn study_then_cast_at_the_saved_visible_target() {
     let id = book["powers_menu"]["book"].as_u64().unwrap();
     assert_eq!(instance(&book, id)["id"], "wizard_beginner");
     assert_eq!(book["powers_menu"]["spell"], "magic_missile");
+    assert_eq!(book["powers_menu"]["can_read"], false);
     crt.reject(&["--load", SAVE, "--magical-nights", "--replay", "."]);
-    let aim = crt.replay(&["--load", SAVE, "--replay", ".aeddvag>0s;", "--save", SAVE]);
+    crt.reject(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    let aim = crt.replay(&[
+        "--load",
+        SAVE,
+        "--replay",
+        "0w0m.saeddvag>0s;",
+        "--save",
+        SAVE,
+    ]);
     assert_eq!(aim["powers"]["magic"]["known"], json!({"magic_missile":0}));
     let preview = &aim["powers_menu"]["preview"];
     assert_eq!(preview["cost"], 90);
     assert_eq!(preview["target"], aim["powers_menu"]["position"]);
     assert_eq!(aim, crt.replay(&["--load", SAVE, "--replay", ""]));
-    let cast = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    let failed = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(failed["powers"]["report"]["complete"], false);
+    assert_eq!(failed["powers"]["report"]["moves"], preview["moves"]);
+    assert_eq!(failed["powers"]["report"]["experience"], 15);
+    assert_eq!(failed["powers"]["magic"]["mana"], 1000);
+    let cast = crt.replay(&["--load", SAVE, "--replay", "0s;.0s;.", "--save", SAVE]);
     assert_eq!(cast["powers"]["report"]["hits"], 1);
     assert_eq!(cast["powers"]["report"]["units"], 10);
-    assert_eq!(cast["powers"]["report"]["moves"], preview["moves"]);
+    assert_eq!(cast["powers"]["magic"]["known"]["magic_missile"], 1);
+    assert_eq!(
+        cast["powers"]["magic"]["progress"]["magic_missile"]["xp"],
+        4881
+    );
     assert_eq!(cast["powers"]["magic"]["mana"], 910);
     assert_eq!(cast, crt.replay(&["--load", SAVE, "--replay", ""]));
     assert_eq!(
@@ -139,7 +157,7 @@ fn study_then_cast_at_the_saved_visible_target() {
             "--campaign",
             "--magical-nights",
             "--replay",
-            "0m.aeddvag>0s;."
+            "w0m.saeddvag>0s;.0s;.0s;."
         ])
     );
 }
@@ -169,4 +187,73 @@ fn fire_preserves_unfinished_lessons_and_implants() {
         assert_eq!(stop["inventory"]["bio_flashlight"], 1);
         assert_eq!(stop, crt.replay(&["--load", SAVE, "--replay", ""]));
     }
+}
+
+/// Save during ground aiming after practice. Both the XP stream and the
+/// selected tile must produce the same result as an uninterrupted session.
+#[test]
+fn practice_and_floor_aim_survive_process_restart() {
+    let crt = Sandbox::new("");
+    let menu = crt.replay(&[
+        "--campaign",
+        "--magical-nights",
+        "--shelter-item",
+        "pyro",
+        "--replay",
+        "w0m3.0m3.0sl",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(menu["powers_menu"]["spell"], "burning_hands");
+    assert_eq!(menu["powers_menu"]["shape"], "cone");
+    assert_eq!(
+        menu["powers_menu"]["aim"],
+        menu["powers_menu"]["preview"]["target"]
+    );
+    assert!(menu["powers"]["report"]["experience"].as_u64().unwrap() > 0);
+    assert_eq!(menu, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let fired = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(
+        fired,
+        crt.replay(&[
+            "--campaign",
+            "--magical-nights",
+            "--shelter-item",
+            "pyro",
+            "--replay",
+            "w0m3.0m3.0sl."
+        ])
+    );
+    assert_eq!(fired, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// The reenactor starts with salt on the shelter floor. A pocket-sand
+/// manual and two failed attempts must leave that stack for the third cast.
+#[test]
+fn pocket_sand_consumes_the_real_reagent_once() {
+    let crt = Sandbox::new("");
+    let before = crt.replay(&[
+        "--campaign",
+        "--magical-nights",
+        "--shelter-item",
+        "adventurer_natural_tech_book",
+        "--freeform",
+        "--profession",
+        "reenactor2",
+        "--replay",
+        "w0m1.saeddvag>0s;.0s;.0s;",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(before["powers_menu"]["spell"], "pocket_sand");
+    assert_eq!(before["powers_menu"]["duration_seconds"], 10);
+    assert_eq!(before["inventory"]["salt"], 1);
+    let blinded = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert!(blinded["inventory"].get("salt").is_none());
+    let effect = &blinded["powers"]["magic"]["affected"][0]["effects"][0];
+    assert_eq!(effect["spell"], "pocket_sand");
+    assert!(effect["seconds"].as_u64().unwrap() > 0);
+    assert_eq!(blinded, crt.replay(&["--load", SAVE, "--replay", ""]));
+    crt.reject(&["--load", SAVE, "--replay", "0s;.", "--save", SAVE]);
+    assert_eq!(blinded, crt.replay(&["--load", SAVE, "--replay", ""]));
 }

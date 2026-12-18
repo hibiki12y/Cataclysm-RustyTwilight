@@ -1,0 +1,224 @@
+//! Effects travel with their actor, including on suspended maps. Store the
+//! source rather than a mutable copy of its modifiers, and validate on load.
+use super::{Spell, SpellEffect, World};
+use crate::{Catalog, DamageType, DamageUnit, Monster, SpellRules, Survivor};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpellStatus {
+    pub spell: String,
+    pub level: u8,
+    pub seconds: u32,
+    pub intensity: u8,
+}
+
+impl SpellStatus {
+    fn rules<'a>(&self, data: &'a Catalog) -> &'a SpellRules {
+        data.spell(&self.spell)
+            .and_then(|s| s.rules.as_ref())
+            .expect("validated effect")
+    }
+}
+
+fn apply(effects: &mut Vec<SpellStatus>, spell: &Spell, level: u8, seconds: u32) {
+    if seconds == 0 {
+        return;
+    }
+    let rules = spell.rules.as_ref().expect("timed spell");
+    if rules.status.is_none() && rules.damage_per_turn(level) == 0 {
+        return;
+    }
+    if let Some(old) = effects.iter_mut().find(|e| e.spell == spell.id) {
+        old.seconds = old.seconds.max(seconds);
+        old.level = level.max(old.level);
+        old.intensity = old.intensity.saturating_add(1).min(rules.intensity_cap);
+    } else {
+        effects.push(SpellStatus {
+            spell: spell.id.clone(),
+            level,
+            seconds,
+            intensity: 1,
+        });
+    }
+}
+
+impl Monster<'_> {
+    pub fn spell_effects(&self) -> &[SpellStatus] {
+        &self.spell_effects
+    }
+    pub(in crate::world) fn blinded(&self, data: &Catalog) -> bool {
+        self.spell_effects
+            .iter()
+            .any(|e| e.rules(data).status.as_deref() == Some("blind"))
+    }
+    pub(in crate::world) fn spell_speed(&self, data: &Catalog) -> u16 {
+        let mut speed = i32::from(self.stats.speed);
+        for e in &self.spell_effects {
+            let r = e.rules(data);
+            if matches!(r.status.as_deref(), Some("downed" | "stunned")) {
+                return 0;
+            }
+            speed += i32::from(r.speed) + i32::from(e.intensity - 1) * i32::from(r.speed_step);
+        }
+        speed.clamp(0, 65535) as u16
+    }
+}
+
+impl World<'_> {
+    pub fn spell_effects(&self) -> &[SpellStatus] {
+        self.magic
+            .as_ref()
+            .and_then(|m| m.progression.as_ref())
+            .map_or(&[], |p| p.effects.as_slice())
+    }
+    pub(in crate::world) fn validate_spell_effects(
+        &self,
+        effects: &[SpellStatus],
+        own: bool,
+    ) -> Result<()> {
+        if effects.is_empty() {
+            return Ok(());
+        }
+        let state = self.magic.as_ref().context("missing spellcaster")?;
+        let mut ids = BTreeSet::new();
+        for e in effects {
+            let spell = self
+                .map
+                .catalog()
+                .spell(&e.spell)
+                .context("unknown effect source")?;
+            let r = spell.rules.as_ref().context("missing spell rules")?;
+            ensure!(
+                self.spell_progression()
+                    && ids.insert(&e.spell)
+                    && state.known.get(&e.spell).is_some_and(|&lv| lv >= e.level)
+                    && (1..=r.intensity_cap).contains(&e.intensity)
+                    && (1..=r.longest(e.level, spell.flags.contains("RANDOM_DURATION")))
+                        .contains(&e.seconds)
+                    && (r.status.is_some() || r.damage_per_turn(e.level) > 0)
+                    && if own {
+                        spell.effect == Some(SpellEffect::Enchant)
+                    } else {
+                        matches!(spell.effect, Some(SpellEffect::Attack(_)))
+                    },
+                "invalid timed spell effect"
+            );
+        }
+        Ok(())
+    }
+    pub fn has_spell_effect(&self, status: &str) -> bool {
+        self.spell_effects()
+            .iter()
+            .any(|e| e.rules(self.map.catalog()).status.as_deref() == Some(status))
+    }
+    pub(in crate::world) fn spell_immune(&self, kind: DamageType) -> bool {
+        self.has_spell_effect(match kind {
+            DamageType::Heat => "ward_fire",
+            DamageType::Cold => "ward_cold",
+            DamageType::Electric => "ward_lightning",
+            DamageType::Acid => "ward_acid",
+            _ => return false,
+        })
+    }
+    pub(in crate::world) fn spell_bonus(&self, f: impl Fn(&SpellRules) -> i16) -> i32 {
+        self.spell_effects()
+            .iter()
+            .map(|e| i32::from(f(e.rules(self.map.catalog()))))
+            .sum()
+    }
+    pub(in crate::world) fn spell_survivor(&self) -> Option<Survivor> {
+        let mut s = self.survivor?;
+        if !self.spell_effects().is_empty() {
+            s.strength =
+                (i32::from(s.strength) + self.spell_bonus(|r| r.strength)).clamp(1, 20) as u8;
+            s.dexterity =
+                (i32::from(s.dexterity) + self.spell_bonus(|r| r.dexterity)).clamp(1, 20) as u8;
+        }
+        Some(s)
+    }
+    pub(super) fn spell_intelligence(&self) -> u8 {
+        let base = self.magic.as_ref().expect("magic enabled").intelligence;
+        (i32::from(base) + self.spell_bonus(|r| r.intelligence)).clamp(1, 20) as u8
+    }
+    pub(super) fn timed_spell(&mut self, spell: &Spell, level: u8, monster: Option<usize>) {
+        let Some(r) = spell.rules.as_ref() else {
+            return;
+        };
+        let state = self.magic.as_mut().expect("enabled");
+        let lo = r.duration(level);
+        let hi = r.longest(level, spell.flags.contains("RANDOM_DURATION"));
+        let duration = if lo == hi {
+            lo
+        } else {
+            lo + state.rolls.below(u64::from(hi - lo) + 1) as u32
+        };
+        if let Some(index) = monster {
+            apply(
+                &mut self.zombies[index].spell_effects,
+                spell,
+                level,
+                duration,
+            );
+        } else {
+            apply(
+                &mut state.progression.as_mut().expect("progression").effects,
+                spell,
+                level,
+                duration,
+            );
+            self.invalidate_visibility();
+        }
+    }
+    pub(in crate::world) fn expire_spells(&mut self, turns: u64) {
+        let Some(p) = self.magic.as_mut().and_then(|s| s.progression.as_mut()) else {
+            return;
+        };
+        let before = p.effects.len();
+        p.effects.retain_mut(|e| {
+            e.seconds = e
+                .seconds
+                .saturating_sub(turns.min(u64::from(u32::MAX)) as u32);
+            e.seconds > 0
+        });
+        if before != p.effects.len() {
+            self.invalidate_visibility()
+        }
+    }
+    pub(in crate::world) fn tick_monster_spells(&mut self) {
+        let data = self.map.catalog();
+        for index in (0..self.zombies.len()).rev() {
+            let m = &self.zombies[index];
+            if m.spell_effects.is_empty() {
+                continue;
+            }
+            let mut damage = 0_u16;
+            for e in &m.spell_effects {
+                let spell = data.spell(&e.spell).expect("validated spell");
+                let Some(SpellEffect::Attack(kind)) = spell.effect else {
+                    continue;
+                };
+                let mut unit = DamageUnit {
+                    kind,
+                    amount: e.rules(data).damage_per_turn(e.level),
+                    penetration: spell.penetration(e.level),
+                };
+                if let Some(def) = self.monster_definition(m.kind) {
+                    def.combat.mitigate(&mut unit);
+                }
+                damage = damage.saturating_add(unit.amount);
+            }
+            self.zombies[index].spell_effects.retain_mut(|e| {
+                e.seconds -= 1;
+                e.seconds > 0
+            });
+            if damage >= self.zombies[index].hp {
+                self.kill_monster(index);
+            } else {
+                self.zombies[index].hp -= damage;
+            }
+        }
+    }
+}

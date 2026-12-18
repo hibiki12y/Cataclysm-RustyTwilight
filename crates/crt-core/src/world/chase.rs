@@ -50,7 +50,12 @@ impl World<'_> {
             let mut index = 0;
             while index < self.zombies.len() {
                 let slot = self.zombies[index].spawn_index;
-                let speed = self.zombies[index].stats.speed;
+                let speed = self.zombies[index].spell_speed(self.map.catalog());
+                if speed == 0 && !self.zombies[index].spell_effects.is_empty() {
+                    self.zombies[index].credit = 0;
+                    index += 1;
+                    continue;
+                }
                 self.zombies[index].credit += u64::from(slice) * u64::from(speed);
                 self.act(index, now);
                 if self
@@ -63,6 +68,9 @@ impl World<'_> {
                 if self.hp == 0 {
                     return;
                 }
+            }
+            if self.spell_progression() && now / SCALE != (now - u64::from(slice)) / SCALE {
+                self.tick_monster_spells();
             }
         }
     }

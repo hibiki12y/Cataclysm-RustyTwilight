@@ -87,7 +87,10 @@ const HELP: &str =
                    Doses of beast mutagen and purifier are on the shelter shelf.
                    Try --campaign --augmentation-kit --replay '0i.0f*4.0b2.'
   --magical-nights Enable Magical Nights spells and carry a beginner's spellbook.
-                   Use 0M. to study, 0S to select a spell, , or ; to aim and . to cast.
+                   Move into the light first (W in the default shelter).
+                   Use 0M. to learn or practice, 0S to select and . to cast.
+                   Aim with , or ; for creatures or H/L/U/N for ground tiles.
+                   Use --shelter-item pyro for the fire spellbook north of camp.
                    Both optional flags require a new campaign. Saves retain the choice.
   --character-info Resolve a character and equipment as JSON (default seed 42).
   --list-scenarios List BN scenario IDs. --list-professions accepts --scenario ID.
@@ -620,6 +623,7 @@ fn main() -> Result<()> {
                     "--magical-nights can only be used once"
                 );
                 powers.magical_nights = true;
+                powers.spell_progression = true;
                 continue;
             }
             Some("--campaign") => {
@@ -1874,6 +1878,20 @@ fn report(game: &Mission) -> serde_json::Value {
                     "mana":w.mana(),"max_mana":w.max_mana(),
                     "known":w.known_spells().map(|(s,n)|(&s.id,n)).collect::<std::collections::BTreeMap<_,_>>()
                 });
+                if w.spell_progression() {
+                    let magic = &mut result["powers"]["magic"];
+                    magic["progress"] = json!(w
+                        .known_spells()
+                        .map(|(s, _)| (&s.id, w.spell_progress(&s.id)))
+                        .collect::<std::collections::BTreeMap<_, _>>());
+                    magic["effects"] = json!(w.spell_effects());
+                    magic["affected"] = json!(w
+                        .monsters()
+                        .iter()
+                        .filter(|m| !m.spell_effects().is_empty() && w.can_see(m.position))
+                        .map(|m| json!({"position":m.position,"effects":m.spell_effects()}))
+                        .collect::<Vec<_>>());
+                }
             }
         }
         if game.world.monster_tactics_enabled() {

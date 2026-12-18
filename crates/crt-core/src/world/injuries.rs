@@ -519,6 +519,18 @@ impl World<'_> {
         self.sync_injuries();
     }
 
+    pub(super) fn spell_pain(&mut self, relief: i64) {
+        let h = self.injuries.as_mut().expect("magic injuries");
+        h.pain = (i64::from(h.pain) - relief).clamp(0, i64::from(u16::MAX)) as u16;
+    }
+
+    pub(super) fn spend_blood(&mut self, part: BodyPart, cost: u16) {
+        let health = self.injuries.as_mut().expect("magic requires injuries");
+        health.parts[part.main_index()].hp -= cost;
+        health.pain = health.pain.saturating_add((cost / 3).max(1));
+        self.sync_injuries();
+    }
+
     pub(super) fn heal_spell(&mut self, amount: u16) -> u16 {
         let health = self.injuries.as_mut().expect("magic requires injuries");
         let mut gained = 0u16;

@@ -68,6 +68,7 @@ impl<'a> Monster<'a> {
     fn revived(slot: usize, position: Point, def: &'a MonsterDefinition) -> Self {
         Self {
             spawn_index: slot,
+            spell_effects: Vec::new(),
             position,
             kind: ZombieKind::Dynamic(&def.id),
             definition: Some(def),

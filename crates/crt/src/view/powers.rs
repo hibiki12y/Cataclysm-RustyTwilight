@@ -6,7 +6,7 @@ use crate::{
     controls::{PowersMenu, PowersPage, Session},
     mission::Mission,
 };
-use crt_core::{Mutagen, SpellEnergy};
+use crt_core::{Mutagen, SpellEnergy, SpellShape};
 
 impl Language {
     fn power_page(self, page: PowersPage) -> &'static str {
@@ -27,6 +27,9 @@ impl Language {
             SpellEnergy::Mana => self.text("마나", "Mana"),
             SpellEnergy::Stamina => self.text("지구력", "Stamina"),
             SpellEnergy::Bionic => "kJ",
+            SpellEnergy::Health => "HP",
+            SpellEnergy::Fatigue => self.text("피로", "Fatigue"),
+            SpellEnergy::Pain => self.text("통증", "Pain"),
             SpellEnergy::None => self.text("무료", "Free"),
         }
     }
@@ -38,6 +41,10 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let r = game.campaign.as_ref()?.powers_report?;
         let text = match r.action {
+            Spells if !r.complete => tr("집중 실패", "Lost concentration").into(),
+            Books if r.experience.is_some() && r.complete => {
+                tr("주문 연습", "Practiced spell").into()
+            }
             _ if !r.complete => tr("작업 중단", "Interrupted").to_owned(),
             Doses => format!("{} {}", tr("섭취 후 변이 수", "Traits after dose"), r.units),
             Implants if r.units > 0 => tr("모듈 활성화", "Implant active").into(),
@@ -55,7 +62,17 @@ impl View {
             Books => tr("주문 습득", "Spell learned").into(),
             Mutations => return None,
         };
-        Some(fit_name(&format!("{text}  {}s", seconds(r.moves)), width))
+        let mut message = text;
+        if let Some(n) = r.self_damage {
+            message.push_str(&format!("  -{n} HP"))
+        }
+        if let Some(n) = r.experience {
+            message.push_str(&format!("  +{n} XP"))
+        }
+        Some(fit_name(
+            &format!("{message}  {}s", seconds(r.moves)),
+            width,
+        ))
     }
 
     pub(super) fn powers_panel(&self, s: &Session, cols: u16, rows: u16) -> Vec<String> {
@@ -247,46 +264,113 @@ impl View {
                 tr("* 수량 입력   . 충전", "* set amount   . transfer energy")
             }
             Books => {
-                for (id, name) in PowersMenu::lessons(w) {
+                for (idx, (id, name)) in PowersMenu::lessons(w).into_iter().enumerate() {
                     let it = w.instance(id).expect("carried book");
-                    entries.push(format!("#{id}  {name}  ({})", w.item_id(it.kind)));
+                    let progress = w.spell_progress(name);
+                    let action = if !w.spell_progression() {
+                        ""
+                    } else if progress.is_some() {
+                        tr("연습 ", "Practice ")
+                    } else {
+                        tr("학습 ", "Learn ")
+                    };
+                    entries.push(format!("{action}#{id}  {name}  ({})", w.item_id(it.kind)));
+                    if idx == menu.index && w.spell_progression() {
+                        if !w.can_read_spellbook() {
+                            details.push(
+                                tr(
+                                    "어둡습니다. 밝은 칸에서 읽으세요.",
+                                    "Too dark. Move into the light to read.",
+                                )
+                                .into(),
+                            );
+                        }
+                        let moves = w.spell_study_time(name).expect("known lesson");
+                        details.push(format!(
+                            "{} {}s",
+                            tr("소요 시간", "Duration"),
+                            seconds(moves.into())
+                        ));
+                        if let Some(p) = progress {
+                            details.push(format!(
+                                "XP {}/{}   {} {:.1}%",
+                                p.xp,
+                                p.next.unwrap_or(p.xp),
+                                tr("실패", "Fail"),
+                                f64::from(p.failure_bps) / 100.
+                            ));
+                        }
+                    }
                 }
-                details.push(
+                if w.spell_progression() {
                     tr(
-                        "소지한 교재에서 모르는 주문만 표시합니다.",
-                        "Only new spells from carried books are listed.",
+                        ". 선택한 주문 학습 또는 연습",
+                        ". learn or practice the selected spell",
                     )
-                    .into(),
-                );
-                tr(
-                    ". 주문 학습 10분 · 중단 시 재시도",
-                    ". study for 10 minutes · retry if interrupted",
-                )
+                } else {
+                    details.push(
+                        tr(
+                            "소지한 교재에서 모르는 주문만 표시합니다.",
+                            "Only new spells from carried books are listed.",
+                        )
+                        .into(),
+                    );
+                    tr(
+                        ". 주문 학습 10분 · 중단 시 재시도",
+                        ". study for 10 minutes · retry if interrupted",
+                    )
+                }
             }
             Spells => {
                 let targets = PowersMenu::targets(w);
-                if let Some(&p) = targets.get(menu.target) {
+                if let Some(p) = menu.aim.or_else(|| targets.get(menu.target).copied()) {
                     let name = if p == w.player() {
                         tr("자신", "Self")
+                    } else if !w.can_see(p) {
+                        tr("미확인", "Unseen")
                     } else {
                         w.monsters()
                             .iter()
                             .find(|m| m.position == p)
-                            .map_or("?", |m| self.live_monster(game, m).2)
+                            .map_or(tr("지면", "Ground"), |m| self.live_monster(game, m).2)
                     };
                     for (idx, (spell, level)) in w.known_spells().enumerate() {
-                        entries.push(format!("Lv {level}  {}", spell.id));
+                        let mut row = format!("Lv {level}  {}", spell.id);
+                        if let Some(progress) = w.spell_progress(&spell.id) {
+                            row.push_str(&format!(
+                                "  {} {:.1}%",
+                                tr("실패", "Fail"),
+                                f64::from(progress.failure_bps) / 100.
+                            ));
+                        }
+                        entries.push(row);
                         if idx != menu.index {
                             continue;
                         }
-                        details.push(format!(
-                            "{} {}/{}   {name} ({},{})",
-                            tr("대상", "Target"),
-                            menu.target + 1,
-                            targets.len(),
-                            p.x,
-                            p.y
-                        ));
+                        if let Some(rules) = &spell.rules {
+                            let affected = w.spell_targets(&spell.id, p).map_or(0, |x| x.len());
+                            let shape = match rules.shape {
+                                SpellShape::Line => tr("직선", "Line"),
+                                SpellShape::Cone => tr("부채꼴", "Cone"),
+                                SpellShape::Projectile => tr("투사체", "Shot"),
+                                SpellShape::Blast => tr("지정", "Target"),
+                            };
+                            details.push(format!(
+                                "{shape}  {name} ({},{})  {} {affected}",
+                                p.x,
+                                p.y,
+                                tr("가시 적", "seen foes")
+                            ));
+                        } else {
+                            details.push(format!(
+                                "{} {}/{}   {name} ({},{})",
+                                tr("대상", "Target"),
+                                menu.target + 1,
+                                targets.len(),
+                                p.x,
+                                p.y
+                            ));
+                        }
                         if let Ok(cast) = w.preview_spell(&spell.id, p) {
                             details.push(format!(
                                 "{} {}  {} {}..{}  {}s",
@@ -297,16 +381,53 @@ impl View {
                                 cast.power.1,
                                 seconds(cast.moves.into())
                             ));
-                            details.push(format!(
-                                "{} {}  {} {}  {} ({},{})",
-                                tr("사거리", "Range"),
-                                cast.range,
-                                tr("반경", "Radius"),
-                                cast.radius,
-                                tr("도착", "Impact"),
-                                cast.impact.x,
-                                cast.impact.y
-                            ));
+                            if let Some(part) = cast.blood_part {
+                                details.push(format!(
+                                    "{} {}",
+                                    tr("채혈 부위", "Blood from"),
+                                    part.id()
+                                ));
+                            } else if let Some(r) =
+                                spell.rules.as_ref().filter(|r| r.status.is_some())
+                            {
+                                let left = w
+                                    .spell_effects()
+                                    .iter()
+                                    .find(|e| e.spell == spell.id)
+                                    .map_or(0, |e| e.seconds);
+                                details.push(format!(
+                                    "{} {}s  {} {left}s",
+                                    r.status.as_deref().unwrap_or_default(),
+                                    r.duration(level),
+                                    tr("남음", "Left")
+                                ));
+                            } else {
+                                details.push(format!(
+                                    "{} {}  {} {}  {} ({},{})",
+                                    tr("사거리", "Range"),
+                                    cast.range,
+                                    match spell.rules.as_ref().map(|r| r.shape) {
+                                        Some(SpellShape::Cone) => tr("각도", "Angle"),
+                                        Some(SpellShape::Line) => tr("폭", "Width"),
+                                        _ => tr("반경", "Radius"),
+                                    },
+                                    cast.radius,
+                                    tr("도착", "Impact"),
+                                    cast.impact.x,
+                                    cast.impact.y
+                                ));
+                            }
+                        } else if let Some(req) =
+                            spell.rules.as_ref().and_then(|r| r.components.as_ref())
+                        {
+                            for group in req.components.iter().take(2) {
+                                let items = group
+                                    .iter()
+                                    .map(|c| format!("{}×{}", c.id, c.count))
+                                    .collect::<Vec<_>>()
+                                    .join("/");
+                                details.push(format!("{} {items}", tr("재료", "Needs")));
+                            }
                         } else {
                             details.push(
                                 tr(
@@ -318,7 +439,18 @@ impl View {
                         }
                     }
                 }
-                tr(", ; 대상 변경   . 시전", ", ; change target   . cast")
+                if w.spell_progression()
+                    && w.known_spells()
+                        .nth(menu.index)
+                        .is_some_and(|(s, l)| s.targets.contains("ground") && s.range(l) > 0)
+                {
+                    tr(
+                        ", ; 대상  H/L/U/N 좌우상하  . 시전",
+                        ", ; target  H/L/U/N left/right/up/down  . cast",
+                    )
+                } else {
+                    tr(", ; 대상 변경   . 시전", ", ; change target   . cast")
+                }
             }
         };
         let count = entries.len();

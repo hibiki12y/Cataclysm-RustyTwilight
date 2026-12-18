@@ -45,7 +45,7 @@ pub use items::{
     WeaponCondition,
 };
 pub use lifecycle::{ButcheryReport, Corpse};
-pub use magic::{SpellHit, SpellPreview, SpellReport};
+pub use magic::{SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus};
 pub use mobility::Posture;
 pub use needs::{NeedDeath, Needs};
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
@@ -260,6 +260,7 @@ pub struct Monster<'a> {
     /// Original index on this map. Dead monsters leave gaps.
     spawn_index: usize,
     timers: tactics::Timers,
+    spell_effects: Vec<SpellStatus>,
     pub kind: ZombieKind<'a>,
     pub definition: Option<&'a crate::MonsterDefinition>,
     loot: Vec<(Item, u16)>,
@@ -526,6 +527,7 @@ impl<'a> World<'a> {
         self.lua_actor_event(crate::mods::Event::Monster(kind.id(), false))?;
         self.zombies.push(Monster {
             timers: Default::default(),
+            spell_effects: Vec::new(),
             spawn_index: self.next_monster_slot(),
             kind,
             definition,
@@ -815,6 +817,7 @@ impl<'a> World<'a> {
         self.advance_settlements(start);
         self.advance_vehicle_power(start);
         self.advance_training(start, result);
+        self.expire_spells(turns);
         self.observe();
     }
 

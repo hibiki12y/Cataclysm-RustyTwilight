@@ -52,8 +52,9 @@ pub enum CampaignRules {
     Compatibility,
     Missions,
     Title,
-    #[default]
     Scripts,
+    #[default]
+    Spellcraft,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

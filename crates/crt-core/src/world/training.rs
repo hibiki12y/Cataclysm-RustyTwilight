@@ -52,7 +52,8 @@ impl World<'_> {
     }
 
     pub fn perception(&self) -> u8 {
-        self.training().map_or(8, |t| t.stats.perception)
+        let base = self.training().map_or(8, |t| t.stats.perception);
+        (i32::from(base) + self.spell_bonus(|r| r.perception)).clamp(1, 20) as u8
     }
 
     pub(super) fn advance_training(&mut self, start: u64, result: Outcome) {

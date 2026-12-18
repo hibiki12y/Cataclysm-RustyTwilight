@@ -1,12 +1,18 @@
 //! Known spells use the physical world for visibility, interception and
 //! damage. Preview performs the same checks without paying energy or drawing.
 
+mod effects;
+mod progression;
+mod targeting;
 use super::{Outcome, World};
+use crate::crafting::RecipeCatalog;
 use crate::{
     random::Random, BodyPart, DamageReport, DamageUnit, MonsterAttitude, Point, Side, Spell,
     SpellEffect, SpellEnergy,
 };
 use anyhow::{ensure, Context, Result};
+pub use effects::SpellStatus;
+pub use progression::SpellProgress;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -21,6 +27,8 @@ pub(super) struct Magic {
     mana: u32,
     remainder: u64,
     rolls: Random,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progression: Option<progression::Progress>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -34,6 +42,10 @@ pub struct SpellPreview {
     pub energy: SpellEnergy,
     pub cost: u32,
     pub moves: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<SpellProgress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blood_part: Option<BodyPart>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -50,6 +62,9 @@ pub struct SpellReport {
     pub power: i32,
     pub hits: Vec<SpellHit>,
     pub healed: u16,
+    pub success: bool,
+    pub experience: u32,
+    pub self_damage: u16,
 }
 
 impl Magic {
@@ -86,14 +101,24 @@ impl<'a> World<'a> {
             studied: BTreeMap::new(),
             mana: 0,
             remainder: 0,
+            progression: None,
             rolls: Random(self.combat.0 ^ 0x6d61_6769_635f_726e),
         };
+        if data.spell_progression() {
+            state.initialize_progression()
+        }
         state.mana = state.maximum();
         self.magic = Some(state);
         Ok(())
     }
-    /// Learn a supported level-zero spell from a carried book. A ten-minute
-    /// study session is interrupted by the same events as a craft or installation.
+    pub fn can_read_spellbook(&self) -> bool {
+        self.magic_enabled()
+            && (!self.spell_progression()
+                || self.light_at(self.player) > 1
+                || self.has_spell_effect("dark_sight"))
+    }
+
+    /// Study or practice from a physical manual. Only completed lessons grant a new spell.
     pub fn study_spell(&mut self, book_id: u64, id: &str) -> Result<bool> {
         let item = self
             .instance(book_id)
@@ -104,25 +129,36 @@ impl<'a> World<'a> {
             .definition_for_item(item.kind)
             .context("unknown spellbook")?;
         let state = self.magic.as_ref().context("magic disabled")?;
+        let spell = data.spell(id).context("unknown spell")?;
+        let practice = state.known.get(id);
         ensure!(
             self.hp > 0
-                && !state.known.contains_key(id)
-                && data.spell(id).is_some_and(Spell::supported)
+                && practice.map_or(true, |&lv| self.spell_progression() && lv < spell.level_cap)
+                && self.can_read_spellbook()
+                && spell.supported()
                 && def.teaches_spells.iter().any(|s| s == id),
             "cannot learn this spell"
         );
         let before = self.elapsed_moves;
-        let moves = 600 * super::MOVES_PER_TURN;
+        let moves = self.spell_study_time(id).context("unavailable spell")?;
+        let practice = practice.is_some();
         self.reset_aim();
         self.running = false;
         self.advance_activity(moves)?;
         let learned = self.hp > 0
+            && self.can_read_spellbook()
             && self.damage_taken == 0
             && self.blocked_damage == 0
             && self.elapsed_moves - before == u64::from(moves);
-        if learned {
+        if practice {
+            self.practice_spell(spell, (self.elapsed_moves - before) / 100);
+        } else if learned {
             let state = self.magic.as_mut().expect("magic enabled");
             state.known.insert(id.to_owned(), 0);
+            if let Some(p) = &mut state.progression {
+                p.xp.insert(id.to_owned(), 0);
+                p.study_moves.insert(id.to_owned(), moves);
+            }
             state.studied.insert(id.to_owned(), def.id.clone());
         }
         Ok(learned)
@@ -176,20 +212,33 @@ impl<'a> World<'a> {
         let effect = spell.effect.expect("supported spell");
         let valid = match effect {
             SpellEffect::Attack(_) => {
-                target != self.player
-                    && (self.spell_enemy(target) || spell.targets.contains("ground"))
+                if target == self.player {
+                    spell.rules.is_some()
+                        && (spell.targets.contains("self")
+                            || range == 0
+                                && (spell.targets.contains("none")
+                                    || spell.targets.contains("ground")))
+                } else {
+                    self.spell_enemy(target) || spell.targets.contains("ground")
+                }
             }
-            SpellEffect::Heal => target == self.player,
+            SpellEffect::Heal | SpellEffect::Enchant => target == self.player,
             SpellEffect::Recover(energy) => {
                 target == self.player
                     && (energy != SpellEnergy::Bionic || self.bionic_capacity_j() > 0)
+                    && (energy != SpellEnergy::Fatigue || self.needs.is_some())
             }
             SpellEffect::Noise => {
                 self.senses_enabled() && (spell.targets.contains("ground") || target == self.player)
             }
         };
         ensure!(valid, "invalid target for {id}");
-        let impact = if spell.projectile {
+        if let Some(req) = spell.rules.as_ref().and_then(|r| r.components.as_ref()) {
+            self.plan_requirements(&RecipeCatalog::default(), req, 1, true)?;
+        }
+        let impact = if spell.projectile && spell.rules.is_some() {
+            self.spell_impact(target)
+        } else if spell.projectile {
             let path = self.projectile_path(target);
             let end = path.last().copied().context("no projectile path")?;
             path.into_iter()
@@ -198,10 +247,14 @@ impl<'a> World<'a> {
         } else {
             target
         };
-        let survivor = self.survivor.expect("magic survivor");
+        let survivor = self.spell_survivor().expect("magic survivor");
         let mut delta = 0;
         for (scaled, value) in [
-            (spell.scale_int, state.intelligence),
+            (spell.scale_int, self.spell_intelligence()),
+            (
+                spell.rules.as_ref().is_some_and(|r| r.scale_per),
+                self.perception(),
+            ),
             (spell.scale_dex, survivor.dexterity),
             (spell.scale_str, survivor.strength),
         ] {
@@ -216,10 +269,10 @@ impl<'a> World<'a> {
         if hands {
             let n = (self.hand_encumbrance(Side::Left) + self.hand_encumbrance(Side::Right))
                 .saturating_sub(10);
-            cost = cost.saturating_add(n.saturating_mul(if spell.source == SpellEnergy::Stamina {
-                100
-            } else {
-                10
+            cost = cost.saturating_add(n.saturating_mul(match spell.source {
+                SpellEnergy::Stamina => 100,
+                SpellEnergy::Health => 1,
+                _ => 10,
             }));
         }
         if !spell.flags.contains("NO_LEGS") {
@@ -250,9 +303,23 @@ impl<'a> World<'a> {
         } else {
             (f64::from(cost) * discount) as u32
         };
+        // Pay from the healthiest affordable part, preferring a limb on ties.
+        let blood_part = if spell.source == SpellEnergy::Health {
+            self.injuries()
+                .context("no health pools")?
+                .parts()
+                .filter(|(_, p)| u32::from(p.hp) > cost)
+                .max_by_key(|(_, p)| p.hp)
+                .map(|(part, _)| part)
+        } else {
+            None
+        };
         ensure!(
             match spell.source {
                 SpellEnergy::None => true,
+                SpellEnergy::Health => blood_part.is_some(),
+                SpellEnergy::Fatigue => self.needs.as_ref().is_some_and(|n| n.fatigue < 575),
+                SpellEnergy::Pain => false,
                 SpellEnergy::Mana => state.mana >= cost,
                 SpellEnergy::Stamina => survivor.stamina >= cost,
                 SpellEnergy::Bionic => self.bionic_power_j() >= u64::from(cost) * 1000,
@@ -260,9 +327,31 @@ impl<'a> World<'a> {
             "insufficient spell energy"
         );
         let powers = spell.power(level);
+        let melee_bonus = spell
+            .rules
+            .as_ref()
+            .and_then(|r| {
+                let weapon = self.item_definition(self.weapon()?)?;
+                let wear = self
+                    .weapon_instance()
+                    .and_then(|id| self.weapon_condition(id))
+                    .map_or(0, |w| w.level);
+                let edge = weapon.cutting_at_level(wear);
+                if spell.flags.contains("ADD_MELEE_DAM") {
+                    Some(edge.max(weapon.bashing_at_level(wear)))
+                } else if r.melee_edge && weapon.edge_type() == crate::DamageType::Cut {
+                    Some(edge)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0);
         let scale_power = |p: i32| {
-            if matches!(effect, SpellEffect::Attack(_) | SpellEffect::Heal) {
-                (f64::from(p) * (1. + scale).max(0.)).round() as i32
+            if matches!(effect, SpellEffect::Attack(_))
+                || (effect == SpellEffect::Heal && spell.rules.is_none())
+            {
+                ((f64::from(p) * (1. + scale).max(0.)).round() as i32)
+                    .saturating_add(i32::from(melee_bonus))
             } else {
                 p
             }
@@ -270,6 +359,8 @@ impl<'a> World<'a> {
         Ok(SpellPreview {
             target,
             impact,
+            progress: self.spell_progress(id),
+            blood_part,
             level,
             range,
             radius: spell.radius(level),
@@ -288,7 +379,23 @@ impl<'a> World<'a> {
         let mut next = self.clone();
         next.clear_action_feedback();
         next.reset_aim();
+        let xp = self.cast_experience(spell);
+        let chance = self.failure_chance(spell, cast.level);
         let state = next.magic.as_mut().expect("enabled");
+        if spell.rules.is_some() && state.rolls.uniform() < chance {
+            let experience = state.award(spell, xp / 5, false);
+            next.advance_clock(Outcome::Waited, 0, cast.moves, next.load());
+            *self = next;
+            return Ok(SpellReport {
+                cast,
+                power: 0,
+                hits: Vec::new(),
+                healed: 0,
+                success: false,
+                experience,
+                self_damage: 0,
+            });
+        }
         let (lo, hi) = cast.power;
         let power = if lo == hi {
             lo
@@ -303,8 +410,19 @@ impl<'a> World<'a> {
             power,
             hits: Vec::new(),
             healed: 0,
+            success: true,
+            experience: state.award(spell, xp, true),
+            self_damage: 0,
         };
-        next.modify_energy(cast.energy, -i64::from(cast.cost));
+        if let Some(req) = spell.rules.as_ref().and_then(|r| r.components.as_ref()) {
+            let spent = next.plan_requirements(&RecipeCatalog::default(), req, 1, true)?;
+            next.apply_consumption(&spent);
+        }
+        if let Some(part) = cast.blood_part {
+            next.spend_blood(part, cast.cost as u16)
+        } else {
+            next.modify_energy(cast.energy, -i64::from(cast.cost));
+        }
         let effect = spell.effect.expect("supported");
         match effect {
             SpellEffect::Attack(kind) => {
@@ -313,8 +431,7 @@ impl<'a> World<'a> {
                     let m = &next.zombies[index];
                     let pos = m.position;
                     if m.attitude(next.player) != MonsterAttitude::Attack
-                        || next.distance_to(cast.impact, pos) > cast.radius
-                        || !next.sees(cast.impact, pos)
+                        || !next.spell_hits(spell, cast, pos)
                     {
                         index += 1;
                         continue;
@@ -348,10 +465,26 @@ impl<'a> World<'a> {
                         killed,
                     });
                     if !killed {
+                        next.timed_spell(spell, cast.level, Some(index));
                         index += 1;
                     }
                 }
+                if spell.rules.is_some()
+                    && spell.targets.contains("self")
+                    && next.spell_hits(spell, cast, next.player)
+                {
+                    let mut unit = DamageUnit {
+                        kind,
+                        amount: power.clamp(0, 65535) as u16,
+                        penetration: spell.penetration(cast.level),
+                    };
+                    next.protect(BodyPart::Torso, &mut unit, None, 100);
+                    next.implant_protect(BodyPart::Torso, &mut unit, 100);
+                    next.receive_units(BodyPart::Torso, [(kind, unit.amount)], false);
+                    result.self_damage = next.damage_taken;
+                }
             }
+            SpellEffect::Enchant => next.timed_spell(spell, cast.level, None),
             SpellEffect::Heal => {
                 result.healed =
                     next.heal_spell(power.unsigned_abs().min(u32::from(u16::MAX)) as u16)
@@ -373,6 +506,12 @@ impl<'a> World<'a> {
             |n: u32, max: u32| i64::from(n).saturating_add(delta).clamp(0, i64::from(max)) as u32;
         match energy {
             SpellEnergy::None => {}
+            SpellEnergy::Health => unreachable!("paid from selected part"),
+            SpellEnergy::Pain => self.spell_pain(delta),
+            SpellEnergy::Fatigue => {
+                let n = self.needs.as_mut().expect("checked fatigue");
+                n.fatigue = (i64::from(n.fatigue) - delta).clamp(0, i64::from(i32::MAX)) as i32;
+            }
             SpellEnergy::Mana => {
                 let s = self.magic.as_mut().expect("enabled");
                 s.mana = change(s.mana, s.maximum());
@@ -401,7 +540,7 @@ impl<'a> World<'a> {
         let data = self.map.catalog();
         let mut known = initial.known.clone();
         ensure!(
-            s.studied.len() as u64 <= self.elapsed_moves / (600 * u64::from(super::MOVES_PER_TURN)),
+            self.spell_progression() || s.studied.len() as u64 <= self.elapsed_moves / 60_000,
             "insufficient spell study time"
         );
         for (spell, book) in &s.studied {
@@ -415,9 +554,10 @@ impl<'a> World<'a> {
             );
         }
         ensure!(
-            s.intelligence == initial.intelligence && s.rules == initial.rules && s.known == known,
+            s.intelligence == initial.intelligence && s.rules == initial.rules,
             "changed spell book"
         );
+        self.validate_progress(s, &known)?;
         let maximum = s.maximum();
         let (_, period) = self.map.catalog().mana_rate(maximum);
         ensure!(
@@ -425,6 +565,7 @@ impl<'a> World<'a> {
             "invalid mana reserve"
         );
         self.magic = Some(s.clone());
+        self.validate_spell_effects(self.spell_effects(), true)?;
         Ok(())
     }
 }

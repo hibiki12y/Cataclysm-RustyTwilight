@@ -96,7 +96,7 @@ impl World<'_> {
     }
 
     fn environmental_damage(&mut self, kind: DamageType, n: u16) {
-        if self.hp == 0 || n == 0 {
+        if self.hp == 0 || n == 0 || self.spell_immune(kind) {
             return;
         }
         if self.injuries.is_some() {

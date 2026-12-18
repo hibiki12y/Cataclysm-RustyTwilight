@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.38.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.39.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -323,13 +323,13 @@ Choose a row with **J/K** or a number, then press Enter or **.** to act. Switch 
 cargo run --quiet --locked -- --campaign --augmentation-kit --replay '0i.0f*4' --save implant-v033.json
 cargo run --quiet --locked -- --load implant-v033.json --replay '.0b2.'
 cargo run --quiet --locked -- --campaign --augmentation-kit --replay 'w0d.0d.'
-cargo run --quiet --locked -- --campaign --magical-nights --replay '0m.aeddvag>0s;' --save magic-v033.json
-cargo run --quiet --locked -- --load magic-v033.json --replay '.'
+cargo run --quiet --locked -- --campaign --magical-nights --replay 'w0m.saeddvag>0s;' --save magic-v033.json
+cargo run --quiet --locked -- --load magic-v033.json --replay '.0s;.0s;.'
 cargo run --quiet --locked -- --campaign --freeform --profession bionic_worker --trait QUICK --replay '0b2'
 ```
 
 The first example saves while entering the charge count. After resuming and switching on the lamp you have 3,992 J left.
-The magic example saves while aiming a newly learned magic missile. The bionic worker in the final example starts with two 250 kJ storage implants.
+Move north into the light to study. The magic example saves while aiming a newly learned magic missile. The first two casts fail. The third deals 10 damage and raises the spell to level 1. The bionic worker in the final example starts with two 250 kJ storage implants.
 
 ## Bring a BN survivor and load mods
 
@@ -387,6 +387,20 @@ cargo run --quiet --locked --features lua -- --campaign --include-obsolete --lua
 
 With `skills_through_kills`, defeating enemies earns XP. Press **% ]** to see skills, move with **J/K**, check the price
 and press **Y** or **.** to buy one level. The last command picks the first dialogue option in the NPC mod and talks to the resident.
+
+## Practice spells and aim an area effect
+
+Stand in the light and press **0 M** to learn from a book. Reading a known spell gives ten minutes of practice.
+Press **0 S** and cycle targets with **,** or **;**. For ground spells move the aim point with **H/L/U/N**.
+Check the failure chance, mana, health and materials before pressing **.**.
+
+```sh
+cargo run --quiet --locked -- --campaign --magical-nights --shelter-item pyro --replay 'w0m3.0m3.0sl' --save fire-v039.json
+cargo run --quiet --locked -- --load fire-v039.json --replay '.'
+cargo run --quiet --locked -- --campaign --magical-nights --shelter-item druid_spellbook --replay 'w0m2.saeddvag>0s;.0s;.0s;.'
+```
+
+The first example learns and practices Burning Hands, then saves while aiming east. The last one deals 8 damage and slows the enemy for 84 seconds with grasping vegetation.
 
 ## Take a side trip
 
@@ -879,7 +893,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.38.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.39.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

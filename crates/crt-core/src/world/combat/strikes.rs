@@ -139,7 +139,7 @@ impl World<'_> {
     /// BN average mode uses the midpoint at each roll. No armor, critical hit
     /// or RNG draw is involved. A damaged physical weapon keeps its own level.
     pub fn combat_damage_for(&self, weapon: Option<Item>) -> u16 {
-        let Some(survivor) = self.survivor else {
+        let Some(survivor) = self.spell_survivor() else {
             return 0;
         };
         if weapon.is_some_and(|kind| self.weapon_stats(kind).is_none()) {
@@ -155,7 +155,7 @@ impl World<'_> {
         let Some(item) = self.weapon_instance().and_then(|id| self.instance(id)) else {
             return 0;
         };
-        let strength = self.survivor.expect("combat survivor").strength;
+        let strength = self.spell_survivor().expect("combat survivor").strength;
         let (weight, volume) = self.dimensions(item);
         (volume / 125 + weight / (10_000 * u64::from(strength) + 13_000)).min(60) as u32
     }
@@ -169,7 +169,7 @@ impl World<'_> {
         index: usize,
         technique: Option<&crate::Technique>,
     ) -> Outcome {
-        let survivor = self.survivor.expect("combat survivor");
+        let survivor = self.spell_survivor().expect("combat survivor");
         let weapon = self.melee_weapon(self.weapon());
         let torso = self.clothing_encumbrance(BodyPart::Torso);
         let accuracy = (f32::from(survivor.dexterity) / 4.0
@@ -308,7 +308,7 @@ impl World<'_> {
         let stats = actor.stats;
         let def = self.monster_definition(kind);
         let accuracy = def.map_or(0.0, |d| f32::from(d.combat.melee_skill));
-        let survivor = self.survivor.expect("combat survivor");
+        let survivor = self.spell_survivor().expect("combat survivor");
         let agility = (f32::from(survivor.dexterity) / 4.0
             + f32::from(self.skill("dodge"))
             + self.mutation_effects().dodge_modifier)

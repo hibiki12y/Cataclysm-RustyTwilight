@@ -290,6 +290,16 @@ impl World<'_> {
         requirements: &Requirements,
         batch: u16,
     ) -> Result<Consumption> {
+        self.plan_requirements(recipes, requirements, batch, false)
+    }
+
+    pub(in crate::world) fn plan_requirements(
+        &self,
+        recipes: &RecipeCatalog,
+        requirements: &Requirements,
+        batch: u16,
+        underfoot: bool,
+    ) -> Result<Consumption> {
         ensure!(
             self.hp > 0 && batch > 0,
             "crafting requires a living survivor and a positive batch"
@@ -304,7 +314,10 @@ impl World<'_> {
         );
         let mut stock = Vec::new();
         for (first, placed) in self.items.batches() {
-            if placed.position.is_some_and(|p| !self.can_access_items(p)) {
+            if placed
+                .position
+                .is_some_and(|p| (underfoot && p != self.player) || !self.can_access_items(p))
+            {
                 continue;
             }
             let name = self.item_id(placed.kind);

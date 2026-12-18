@@ -6,13 +6,23 @@ use crate::controls::{PowersMenu, PowersPage};
 use crt_core::Action;
 
 fn laboratory(items: &[&str], spells: &[(&str, u8)]) -> Mission<'static> {
+    with_rules(items, spells, false)
+}
+
+fn with_rules(items: &[&str], spells: &[(&str, u8)], progression: bool) -> Mission<'static> {
     let mut game = campaign(None).mission;
     static DATA: OnceLock<Catalog> = OnceLock::new();
-    let data = DATA.get_or_init(|| {
+    static ADVANCED: OnceLock<Catalog> = OnceLock::new();
+    let source = if progression { &ADVANCED } else { &DATA };
+    let data = source.get_or_init(|| {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let mut data = Catalog::load(&root.join("json")).unwrap();
         data.load_spells(&root.join("mods/MagicalNights/Spells"))
             .unwrap();
+        if progression {
+            data.enable_spell_progression(&root.join("mods/MagicalNights"))
+                .unwrap();
+        }
         let count = data
             .load_spellbooks(&root.join("mods/MagicalNights/items/spellbooks.json"))
             .unwrap();
@@ -290,4 +300,38 @@ fn standard_campaign_omits_spellbooks_and_mana() {
         assert!(s.key(key).is_err());
     }
     assert_eq!(s.mission.world.elapsed_moves(), 0);
+}
+
+/// Exercise the real practice and aim controls at both terminal sizes.
+/// The cursor can target empty ground without disclosing a hidden actor.
+#[test]
+fn practice_and_ground_cursor_are_replayable() {
+    let initial = with_rules(&["pyro"], &[("burning_hands", 1)], true);
+    let mut s = Session::new(initial.clone());
+    s.replay("0m3").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("연습 ", "Practice "))
+                && screen.contains("XP ")
+                && screen.contains("burning_hands"),
+            "{screen}"
+        );
+    });
+    s.replay(".0slln").unwrap();
+    let before = state(&s.mission.world);
+    assert_eq!(s.powers.aim, Some(Point { x: 12, y: 11 }));
+    assert!(s.powers.valid(&s.mission, s.mode));
+    screens(&s, |lang, screen| {
+        for needle in [
+            "H/L/U/N",
+            "(12,11)",
+            lang.text("부채꼴", "Cone"),
+            lang.text("실패", "Fail"),
+        ] {
+            assert!(screen.contains(needle), "{needle} missing from {screen}");
+        }
+    });
+    assert_eq!(state(&s.mission.world), before);
+    s.key('.').unwrap();
+    replayed(initial, &s);
 }

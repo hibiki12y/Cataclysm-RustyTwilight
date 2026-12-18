@@ -196,6 +196,7 @@ impl World<'_> {
             .map(|(b, _)| b.speed_bonus)
             .sum::<f32>();
         ((speed as f32 * self.mutation_effects().speed_modifier * (1. + bonus)) as u32)
+            .saturating_add_signed(self.spell_bonus(|r| r.speed))
             .max(MOVES_PER_TURN / 4)
     }
 

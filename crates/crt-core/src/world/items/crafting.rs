@@ -40,7 +40,7 @@ impl World<'_> {
         }
     }
 
-    fn apply_consumption(&mut self, usage: &Consumption) {
+    pub(in crate::world) fn apply_consumption(&mut self, usage: &Consumption) {
         for spent in &usage.components {
             if let Some(container) = spent.holder {
                 self.remove_liquid_portions(container, spent.count as u16);

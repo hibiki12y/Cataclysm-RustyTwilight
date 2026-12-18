@@ -46,6 +46,8 @@ struct Actor {
     slot: usize,
     #[serde(default, skip_serializing_if = "super::super::tactics::Timers::empty")]
     timers: super::super::tactics::Timers,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    spell_effects: Vec<crate::SpellStatus>,
     kind: Kind,
     rules: u64,
     position: Point,
@@ -80,6 +82,7 @@ impl Actor {
         Ok(Self {
             slot: actor.spawn_index,
             timers: actor.timers.clone(),
+            spell_effects: actor.spell_effects.clone(),
             kind: Kind::save(actor.kind),
             rules: fingerprint(actor, data, combat)?,
             position: actor.position,
@@ -145,6 +148,7 @@ impl Actor {
         }
         Ok(Monster {
             timers: self.timers.clone(),
+            spell_effects: self.spell_effects.clone(),
             position: self.position,
             hp: self.hp,
             bleeding: self.bleeding,
@@ -251,6 +255,7 @@ impl Area {
                 previous.map_or(true, |slot| slot < actor.slot) && occupied.insert(actor.position),
                 "duplicate or unsorted monster"
             );
+            world.validate_spell_effects(&actor.spell_effects, false)?;
             monsters.push(actor.restore(
                 &initial,
                 self.paused_at,

@@ -245,7 +245,11 @@ impl World<'_> {
         Sight {
             player: self.player,
             implant: self.implant_light(),
-            night: self.vision_bonus(),
+            night: if self.has_spell_effect("dark_sight") {
+                f32::from(VIEW)
+            } else {
+                self.vision_bonus()
+            },
         }
     }
 
@@ -632,9 +636,11 @@ impl World<'_> {
         if d <= 1 {
             return Some(self.player);
         }
+        let seen = !actor.blinded(self.map.catalog()) && !self.has_spell_effect("invisibility");
         let Some(s) = &self.senses else {
-            return (u32::from(d) * 100
-                <= u32::from(actor.stats.vision_night) * self.posture().visibility()
+            return (seen
+                && u32::from(d) * 100
+                    <= u32::from(actor.stats.vision_night) * self.posture().visibility()
                 && actor
                     .definition
                     .map_or(true, |def| def.flags.contains("SEES"))
@@ -645,7 +651,7 @@ impl World<'_> {
             .definition
             .or_else(|| self.monster_definition(actor.kind));
         let has = |flag: &str| def.is_some_and(|d| d.flags.contains(flag));
-        if def.is_none() || has("SEES") {
+        if seen && (def.is_none() || has("SEES")) {
             let day = def.map_or(actor.stats.vision_night, |d| d.vision_day);
             let light = s
                 .light(

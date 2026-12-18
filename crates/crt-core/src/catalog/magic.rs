@@ -1,8 +1,10 @@
 //! BN spell definitions. Optional spell packs can be added before creating
 //! a world, independently of terrain, monster and profession data.
 
+mod progression;
 use super::{Catalog, DamageType};
 use anyhow::{ensure, Result};
+pub use progression::{SpellRules, SpellShape};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
@@ -16,6 +18,9 @@ pub enum SpellEnergy {
     Mana,
     Stamina,
     Bionic,
+    Health,
+    Pain,
+    Fatigue,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -24,6 +29,7 @@ pub enum SpellEffect {
     Heal,
     Recover(SpellEnergy),
     Noise,
+    Enchant,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -56,6 +62,10 @@ impl Scale {
 #[derive(Debug, Serialize)]
 pub struct Spell {
     pub id: String,
+    #[serde(skip)]
+    original: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules: Option<SpellRules>,
     pub level_cap: u8,
     pub source: SpellEnergy,
     pub effect: Option<SpellEffect>,
@@ -192,6 +202,8 @@ impl Spell {
         };
         Ok(Self {
             id,
+            original: row.clone(),
+            rules: None,
             source: source.unwrap_or(SpellEnergy::None),
             effect,
             targets,
@@ -216,6 +228,8 @@ impl Spell {
 #[derive(Debug, Serialize)]
 pub(super) struct MagicRules {
     pub(super) spells: BTreeMap<String, Spell>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progression: Option<u8>,
     flat: bool,
     hours: u32,
     rate: u32,
@@ -225,6 +239,7 @@ impl Default for MagicRules {
     fn default() -> Self {
         Self {
             spells: BTreeMap::new(),
+            progression: None,
             flat: false,
             hours: 8,
             rate: 100,
@@ -257,6 +272,10 @@ impl Catalog {
         self.magic.spells.values()
     }
     pub fn load_spells(&mut self, root: &Path) -> Result<usize> {
+        ensure!(
+            !self.spell_progression(),
+            "load spells before enabling progression"
+        );
         let mut entries = BTreeMap::new();
         for row in super::optional::load(root, &["SPELL"])? {
             let s = Spell::read(&row)?;

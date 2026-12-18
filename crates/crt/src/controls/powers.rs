@@ -4,7 +4,7 @@
 use super::{Mode, Session, TacticsMenu};
 use crate::mission::{Mission, Phase};
 use anyhow::{ensure, Context, Result};
-use crt_core::{Action, ItemInstance, Outcome, Point, World};
+use crt_core::{Action, Direction, ItemInstance, Outcome, Point, World};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -58,6 +58,10 @@ pub struct PowersReport {
     pub units: u32,
     pub hits: usize,
     pub healed: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experience: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_damage: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -66,6 +70,8 @@ pub struct PowersMenu {
     pub page: PowersPage,
     pub index: usize,
     pub target: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aim: Option<Point>,
     pub amount: Option<u32>,
     typing: bool,
     #[serde(skip)]
@@ -80,6 +86,13 @@ impl PowersReport {
             && world.bionics_enabled()
             && self.moves <= world.elapsed_moves()
             && PowersPage::available(world).contains(&self.action)
+            && (self.experience.is_none()
+                || (world.spell_progression() && matches!(self.action, Books | Spells)))
+            && (self.self_damage.is_none()
+                || (world.spell_progression()
+                    && self.action == Spells
+                    && self.complete
+                    && self.self_damage != Some(0)))
             && match self.action {
                 Mutations => false,
                 Implants => plain && self.complete && self.moves == 0 && self.units <= 1,
@@ -92,7 +105,8 @@ impl PowersReport {
                 }
                 Fuel => plain && self.complete && self.moves > 0 && self.units > 0,
                 Spells => {
-                    self.complete
+                    (self.complete || world.spell_progression() && plain && self.units == 0)
+                        && self.experience.is_some() == world.spell_progression()
                         && world.known_spells().next().is_some()
                         && (self.healed == 0 || self.units == 0 && self.hits == 0)
                 }
@@ -107,7 +121,22 @@ impl PowersMenu {
             .collect()
     }
 
-    /// Return only supported, unlearned spells in carried physical books.
+    fn ground_target(self, w: &World, p: Point) -> bool {
+        let origin = w.player();
+        self.page == PowersPage::Spells
+            && w.spell_progression()
+            && !self.typing
+            && self.target == 0
+            && w.map().at(p).is_some()
+            && w.known_spells().nth(self.index).is_some_and(|(s, lv)| {
+                s.targets.contains("ground")
+                    && s.range(lv) > 0
+                    && p.x.abs_diff(origin.x).max(p.y.abs_diff(origin.y)) <= s.range(lv)
+            })
+    }
+
+    /// Known spells below their cap remain available for practice in new campaigns.
+    /// Older sessions retain the original order and hide known spells.
     pub fn lessons<'a>(world: &'a World) -> Vec<(u64, &'a str)> {
         let mut entries = Vec::new();
         for item in world.instances().filter(|it| it.position.is_none()) {
@@ -120,7 +149,9 @@ impl PowersMenu {
                     .catalog()
                     .spell(id)
                     .is_some_and(|s| s.supported())
-                    && !world.known_spells().any(|(spell, _)| &spell.id == id)
+                    && !world.known_spells().any(|(spell, lv)| {
+                        &spell.id == id && (!world.spell_progression() || lv == spell.level_cap)
+                    })
                 {
                     entries.push((item.id, id.as_str()));
                 }
@@ -182,6 +213,7 @@ impl PowersMenu {
             && w.bionics_enabled()
             && PowersPage::available(w).contains(&self.page)
             && self.index < count.max(1)
+            && self.aim.map_or(true, |p| self.ground_target(w, p))
             && (!self.typing || (count > 0 && self.amount.is_none() && self.target == 0))
             && (self.amount.is_none() || (self.page == PowersPage::Fuel && count > 0))
             && (self.target == 0
@@ -203,6 +235,8 @@ impl PowersMenu {
             units: 0,
             hits: 0,
             healed: 0,
+            experience: None,
+            self_damage: None,
         };
         match self.page {
             Mutations => anyhow::bail!("traits are automatic"),
@@ -248,18 +282,37 @@ impl PowersMenu {
                     .copied()
                     .context("no lesson")?;
                 let name = spell.to_owned();
+                let before = next.spell_progress(&name);
                 report.complete = next.study_spell(id, &name)?;
+                report.experience =
+                    before.and_then(|old| next.spell_progress(&name).map(|p| p.xp - old.xp));
             }
             Spells => {
                 let (spell, _) = next
                     .known_spells()
                     .nth(self.index)
                     .context("no known spell")?;
-                let target = *Self::targets(&next)
-                    .get(self.target)
-                    .context("invalid target")?;
+                let target = if let Some(p) = self.aim {
+                    let origin = next.player();
+                    command.push_str(
+                        &(if p.x < origin.x { "h" } else { "l" })
+                            .repeat(usize::from(p.x.abs_diff(origin.x))),
+                    );
+                    command.push_str(
+                        &(if p.y < origin.y { "u" } else { "n" })
+                            .repeat(usize::from(p.y.abs_diff(origin.y))),
+                    );
+                    p
+                } else {
+                    command.push_str(&";".repeat(self.target));
+                    *Self::targets(&next)
+                        .get(self.target)
+                        .context("invalid target")?
+                };
                 let result = next.cast_spell(&spell.id, target)?;
-                command.push_str(&";".repeat(self.target));
+                report.complete = result.success;
+                report.experience = next.spell_progression().then_some(result.experience);
+                report.self_damage = (result.self_damage > 0).then_some(result.self_damage);
                 report.units = result
                     .hits
                     .iter()
@@ -327,7 +380,29 @@ impl Session<'_> {
                     ..Default::default()
                 };
             }
+            'h' | 'l' | 'u' | 'n' if menu.page == PowersPage::Spells && count > 0 => {
+                let direction = match key {
+                    'h' => Direction::West,
+                    'l' => Direction::East,
+                    'u' => Direction::North,
+                    _ => Direction::South,
+                };
+                let aim = menu
+                    .aim
+                    .unwrap_or(world.player())
+                    .neighbor(direction)
+                    .context("outside map")?;
+                let next = PowersMenu {
+                    aim: Some(aim),
+                    typing: false,
+                    target: 0,
+                    ..*menu
+                };
+                ensure!(next.ground_target(world, aim), "spell cannot aim there");
+                *menu = next;
+            }
             ',' | ';' if menu.page == PowersPage::Spells && count > 0 => {
+                menu.aim = None;
                 let n = PowersMenu::targets(world).len();
                 menu.target = (menu.target + if key == ',' { n - 1 } else { 1 }) % n;
                 menu.typing = false;
@@ -356,6 +431,7 @@ impl Session<'_> {
                     } + digit as usize;
                     ensure!((1..=count).contains(&row), "invalid powers row");
                     menu.index = row - 1;
+                    menu.aim = None;
                     menu.target = 0;
                     menu.typing = true;
                 }
@@ -396,17 +472,30 @@ impl PowersMenu {
                 if let Some((book, spell)) = Self::lessons(world).get(self.index) {
                     menu["book"] = json!(book);
                     menu["spell"] = json!(spell);
+                    if world.spell_progression() {
+                        menu["progress"] = json!(world.spell_progress(spell));
+                        menu["moves"] = json!(world.spell_study_time(spell));
+                        menu["can_read"] = json!(world.can_read_spellbook());
+                    }
                 }
             }
             Spells => {
                 if let Some((spell, level)) = world.known_spells().nth(self.index) {
                     let targets = Self::targets(world);
-                    let p = targets[self.target];
+                    let p = self.aim.unwrap_or(targets[self.target]);
                     menu["spell"] = json!(spell.id);
                     menu["level"] = json!(level);
                     menu["position"] = json!(p);
                     menu["targets"] = json!(targets.len());
                     menu["preview"] = json!(world.preview_spell(&spell.id, p).ok());
+                    if let Some(rules) = &spell.rules {
+                        menu["progress"] = json!(world.spell_progress(&spell.id));
+                        menu["shape"] = json!(rules.shape);
+                        menu["duration_seconds"] = json!(rules.duration(level));
+                        menu["status"] = json!(rules.status);
+                        menu["components"] = json!(rules.components);
+                        menu["affected"] = json!(world.spell_targets(&spell.id, p).ok());
+                    }
                 }
             }
             Doses | Install | Fuel => {
