@@ -28,12 +28,38 @@ pub(super) struct Bionics {
 
 impl Bionics {
     fn validate(&mut self, data: &Catalog) -> Result<()> {
-        self.slots.clear();
-        self.capacity = 0;
-        for (id, &n) in &self.installed {
+        (self.capacity, self.slots) = Self::check_modules(
+            data,
+            &self.installed,
+            &self.active,
+            self.power,
+            self.surgery.is_some(),
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn check_import(
+        data: &Catalog,
+        installed: &BTreeMap<String, u16>,
+        active: &BTreeSet<String>,
+        power: u64,
+    ) -> Result<u64> {
+        Ok(Self::check_modules(data, installed, active, power, true)?.0)
+    }
+
+    fn check_modules(
+        data: &Catalog,
+        installed: &BTreeMap<String, u16>,
+        active: &BTreeSet<String>,
+        power: u64,
+        surgical: bool,
+    ) -> Result<(u64, BTreeMap<String, u16>)> {
+        let mut slots = BTreeMap::<String, u16>::new();
+        let mut capacity = 0u64;
+        for (id, &n) in installed {
             let b = data.bionic(id).context("unknown bionic")?;
             ensure!(
-                (if self.surgery.is_some() {
+                (if surgical {
                     b.surgical()
                 } else {
                     b.supported()
@@ -42,17 +68,14 @@ impl Bionics {
                 "unsupported bionic or duplicate installation: {id}"
             );
             ensure!(
-                b.required_bionics
-                    .iter()
-                    .all(|s| self.installed.contains_key(s)),
+                b.required_bionics.iter().all(|s| installed.contains_key(s)),
                 "missing prerequisite for {id}"
             );
-            self.capacity = self
-                .capacity
+            capacity = capacity
                 .checked_add(u64::from(b.capacity_j) * u64::from(n))
                 .context("capacity overflow")?;
             for (part, count) in &b.occupied_bodyparts {
-                let used = self.slots.entry(part.clone()).or_default();
+                let used = slots.entry(part.clone()).or_default();
                 *used = count
                     .checked_mul(n)
                     .and_then(|t| used.checked_add(t))
@@ -63,16 +86,17 @@ impl Bionics {
                 );
             }
         }
+        ensure!(power <= capacity, "energy exceeds installed storage");
         ensure!(
-            self.power <= self.capacity,
-            "energy exceeds installed storage"
-        );
-        ensure!(
-            self.active.iter().all(|id| self.installed.contains_key(id)
-                && data.bionic(id).is_some_and(|b| self.switchable(b))),
+            active.iter().all(|id| installed.contains_key(id)
+                && data.bionic(id).is_some_and(|b| if surgical {
+                    b.surgical_switch()
+                } else {
+                    b.switchable()
+                })),
             "invalid active bionic"
         );
-        Ok(())
+        Ok((capacity, slots))
     }
 
     fn switchable(&self, b: &Bionic) -> bool {
@@ -164,6 +188,15 @@ impl<'a> World<'a> {
         }
         state.validate(self.map.catalog())?;
         self.bionics = Some(state);
+        Ok(())
+    }
+    /// Reactivating via a player command would charge the startup cost twice.
+    pub(super) fn activate_imported_bionics(&mut self, active: &BTreeSet<String>) -> Result<()> {
+        let state = self.bionics.as_mut().context("missing BN implants")?;
+        state.active.clone_from(active);
+        state.validate(self.map.catalog())?;
+        self.invalidate_visibility();
+        self.observe();
         Ok(())
     }
     pub fn bionics_enabled(&self) -> bool {

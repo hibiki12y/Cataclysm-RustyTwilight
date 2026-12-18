@@ -129,14 +129,22 @@ impl<'a> Mission<'a> {
         report: Option<WorkReport>,
         learned: &BTreeSet<String>,
     ) -> Result<()> {
+        let initial = self.learned_recipes();
+        ensure!(
+            initial.map_or(true, |ids| ids.is_subset(learned)),
+            "lost imported recipe"
+        );
         if report.is_none() && learned.is_empty() {
             return Ok(());
         }
         let recipes = self.recipes().context("unexpected item work")?;
         ensure!(
-            learned.iter().all(|id| recipes
-                .get(id)
-                .is_some_and(|r| !r.never_learn && !r.book_learn.is_empty())),
+            learned
+                .iter()
+                .all(|id| initial.is_some_and(|ids| ids.contains(id))
+                    || recipes
+                        .get(id)
+                        .is_some_and(|r| !r.never_learn && !r.book_learn.is_empty())),
             "invalid book knowledge"
         );
         if let Some(r) = &report {
@@ -145,6 +153,7 @@ impl<'a> Mission<'a> {
                     && self.world.map().catalog().has_item(&r.kind)
                     && u64::from(r.moves) <= self.world.elapsed_moves()
                     && r.learned.is_subset(learned)
+                    && initial.map_or(true, |ids| r.learned.is_disjoint(ids))
                     && (r.learned.is_empty() || r.action == ItemWork::Study),
                 "invalid item work report"
             );

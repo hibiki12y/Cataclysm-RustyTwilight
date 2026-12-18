@@ -32,6 +32,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+pub(crate) use bionics::joules;
 pub use bionics::Bionic;
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};

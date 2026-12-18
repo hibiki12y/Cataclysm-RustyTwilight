@@ -108,7 +108,7 @@ impl Bionic {
             || !self.bullet_protec.is_empty()
     }
 }
-fn joules(v: &Value) -> Result<u32> {
+pub(crate) fn joules(v: &Value) -> Result<u32> {
     if v.is_null() {
         return Ok(0);
     }

@@ -233,3 +233,232 @@ fn imported_styles_keep_only_available_choices() {
     assert_eq!(old.martial_styles().collect::<Vec<_>>(), ["style_kicks"]);
     assert_eq!(old.selected_style(), None);
 }
+
+fn native_powers() -> Value {
+    // The native save serializes installed storage twice, along with the
+    // complete active trait set and the smaller set of inborn traits.
+    let mut v = fixture();
+    let p = &mut v["player"];
+    p["traits"] = json!(["QUICK"]);
+    p["mutations"] = json!({"QUICK": {}, "NIGHTVISION":{"powered":false}, "DEBUG_STORAGE":{}});
+    p["my_bionics"] = json!([
+        {"id":"bio_power_storage"}, {"id":"bio_power_storage"},
+        {"id":"bio_batteries"}, {"id":"bio_flashlight", "powered":true,"charge":1}
+    ]);
+    p["power_level"] = json!("12 kJ");
+    p["max_power_level"] = json!("200 kJ");
+    p["magic"] = json!({"mana":613, "spellbook":[{"id":"magic_missile","xp":5332}]});
+    p["learned_recipes"] = json!(["cattail_jelly"]);
+    v
+}
+
+/// Check native power without a second activation fee, drink real purifier,
+/// then reload. Only the acquired trait can be removed by the drink.
+#[test]
+fn prior_traits_and_power_survive_a_real_purification() {
+    let save = BnSave::parse(&encoded(native_powers()), data()).unwrap();
+    assert_eq!(
+        save.learned_recipes().collect::<Vec<_>>(),
+        ["cattail_jelly"]
+    );
+    assert!(save
+        .warnings()
+        .iter()
+        .any(|s| s.contains("--magical-nights")));
+    let start = || {
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        w
+    };
+    let mut w = start();
+    assert_eq!(
+        (w.bionic_capacity_j(), w.bionic_power_j()),
+        (200_000, 12_000)
+    );
+    assert!(w.bionic_active("bio_flashlight"));
+    assert!(w.has_mutation("QUICK") && w.has_mutation("NIGHTVISION"));
+    assert!(!w.has_mutation("DEBUG_STORAGE") && !w.magic_enabled());
+    assert_eq!(w.mutation_effects().night_vision_range, 2.);
+    let photo = w.snapshot().unwrap();
+    let mut copy = start();
+    copy.restore_snapshot(&photo, |_| unreachable!()).unwrap();
+    assert_eq!(bytes(&copy), bytes(&w));
+    let flask = w
+        .place_single_by_id(Point { x: 2, y: 0 }, "flask_glass")
+        .unwrap();
+    w.place_liquid(flask, data().item_kind("purifier").unwrap(), 1)
+        .unwrap();
+    assert!(matches!(
+        w.apply(crt_core::Action::Consume(flask)),
+        crt_core::Outcome::Consumed(_)
+    ));
+    assert!(w.has_mutation("QUICK") && !w.has_mutation("NIGHTVISION"));
+    w.advance_time(100).unwrap();
+    assert!(w.bionic_power_j() < 12_000);
+    let mut resumed = start();
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&resumed), bytes(&w));
+}
+
+/// A prior implant must fit the actual slots. Reject duplicate switches,
+/// malformed charges and conflicting knowledge before granting equipment.
+#[test]
+fn reject_invalid_powers_and_conflicting_lessons() {
+    for (key, value) in [
+        (
+            "my_bionics",
+            json!([{"id":"bio_power_storage"},{"id":"bio_flashlight"},{"id":"bio_flashlight"}]),
+        ),
+        (
+            "my_bionics",
+            json!(vec![json!({"id":"bio_power_storage"}); 4097]),
+        ),
+        ("power_level", json!("201 kJ")),
+        ("max_power_level", json!("11 kJ")),
+        ("power_level", json!("4294967295 kJ")),
+        ("power_level", json!("-1 J")),
+        ("power_level", json!("12 JUNK")),
+        (
+            "magic",
+            json!({"mana":10,"spellbook":[{"id":"a","xp":2},{"id":"a","xp":0}]}),
+        ),
+        ("magic", json!({"mana":10,"spellbook":[{"id":"a","xp":-1}]})),
+        ("learned_recipes", json!(["cattail_jelly", "cattail_jelly"])),
+    ] {
+        let mut v = native_powers();
+        v["player"][key] = value;
+        assert!(BnSave::parse(&encoded(v), data()).is_err(), "{key}");
+    }
+    let save = BnSave::parse(&encoded(native_powers()), data()).unwrap();
+    let mut w = fresh();
+    let before = bytes(&w);
+    for (key, value) in [
+        ("active", json!(["bio_ethanol"])),
+        ("power_j", json!(201_000)),
+        ("spells", json!({"magic_missile": 5332})),
+        ("recipes", json!(["not_a_recipe"])),
+        ("mutations", json!(["DEBUG_STORAGE"])),
+        ("mutations", json!(["QUICK"])),
+        ("mutations", json!(["missing_mutation"])),
+    ] {
+        let mut copy = serde_json::to_value(&save).unwrap();
+        copy["progress"][key] = value;
+        let bad: BnSave = serde_json::from_value(copy).unwrap();
+        assert!(w.import_bn_save(&bad).is_err(), "{key}");
+        assert_eq!(before, bytes(&w));
+    }
+}
+
+/// Verify that pre-upgrade checkpoints still use the old ability setup.
+/// Neither a missing mod nor an old import may manufacture a spell book.
+#[test]
+fn earlier_normalized_imports_do_not_gain_new_abilities() {
+    let save = BnSave::parse(&encoded(native_powers()), data()).unwrap();
+    let mut old = serde_json::to_value(save).unwrap();
+    old.as_object_mut().unwrap().remove("progress");
+    let old: BnSave = serde_json::from_value(old).unwrap();
+    let mut w = fresh();
+    w.import_bn_save(&old).unwrap();
+    assert!(!old.includes_progress());
+    assert!(old.learned_recipes().next().is_none());
+    assert!(!w.mutations_enabled() && !w.bionics_enabled() && !w.magic_enabled());
+}
+
+/// Compare the zero-turn checkpoint against XP between two BN thresholds.
+/// Loading must neither round up a level nor allow fabricated points or mana.
+#[test]
+fn native_spell_progress_is_the_baseline_for_restore() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+    let mut catalog = Catalog::load_for_mission(&root.join("json")).unwrap();
+    let pack = root.join("mods/MagicalNights");
+    catalog.load_spells(&pack.join("Spells")).unwrap();
+    catalog.enable_spell_progression(&pack).unwrap();
+    let source = BnSave::parse(&encoded(native_powers()), &catalog).unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"})).unwrap();
+    let mut w = World::new(spec.build(&catalog).unwrap(), Point { x: 1, y: 0 }).unwrap();
+    w.import_bn_save(&source).unwrap();
+    assert_eq!(w.mana(), 613);
+    let progress = w.spell_progress("magic_missile").unwrap();
+    assert_eq!((progress.xp, progress.next), (5332, Some(6632)));
+    let pristine = bytes(&w);
+    for (path, altered) in [
+        ("/magic/progression/xp/magic_missile", json!(5331)),
+        ("/magic/progression/xp/magic_missile", json!(5333)),
+        ("/magic/mana", json!(614)),
+        ("/mutations/imported", json!([])),
+        ("/mutations/imported", json!(["NIGHTVISION3"])),
+        ("/bionics/power", json!(13_000)),
+    ] {
+        let mut copy: Value = serde_json::from_slice(&pristine).unwrap();
+        *copy.pointer_mut(path).unwrap() = altered;
+        let snapshot = serde_json::from_value(copy).unwrap();
+        assert!(
+            w.restore_snapshot(&snapshot, |_| unreachable!()).is_err(),
+            "{path}"
+        );
+        assert_eq!(bytes(&w), pristine);
+    }
+}
+
+/// A native feline eye requires the original night vision trait. Upgrade
+/// that trait with a real drink and reopen the result with the same seed.
+#[test]
+fn imported_prerequisite_can_upgrade_without_breaking_the_slot() {
+    let mut v = fixture();
+    v["player"]["mutations"] = json!({"FEL_EYE":{}, "NIGHTVISION":{}});
+    let save = BnSave::parse(&encoded(v), data()).unwrap();
+    let start = |seed| {
+        let mut w = fresh();
+        w.seed_combat(seed);
+        w.import_bn_save(&save).unwrap();
+        w
+    };
+    let (seed, w) = (0..128)
+        .find_map(|seed| {
+            let mut w = start(seed);
+            let flask = w
+                .place_single_by_id(Point { x: 2, y: 0 }, "flask_glass")
+                .unwrap();
+            w.place_liquid(flask, data().item_kind("mutagen_beast").unwrap(), 1)
+                .unwrap();
+            assert!(matches!(
+                w.apply(crt_core::Action::Consume(flask)),
+                crt_core::Outcome::Consumed(_)
+            ));
+            w.has_mutation("NIGHTVISION2").then_some((seed, w))
+        })
+        .expect("select the direct upgrade");
+    assert!(w.has_mutation("FEL_EYE") && !w.has_mutation("NIGHTVISION"));
+    let mut copy = start(seed);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&copy), bytes(&w));
+    let mut lost: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+    lost["mutations"]["acquired"] = json!([]);
+    lost["mutations"]["imported"] = json!(["FEL_EYE"]);
+    let bad = serde_json::from_value(lost).unwrap();
+    assert!(start(seed)
+        .restore_snapshot(&bad, |_| unreachable!())
+        .is_err());
+}
+
+/// A debug trait can occur in both native trait sets. Omit it on input
+/// and reject a hand-edited CRT profile before it changes the survivor.
+#[test]
+fn inborn_debug_traits_do_not_bypass_progress_checks() {
+    let mut v = native_powers();
+    v["player"]["traits"] = json!(["QUICK", "DEBUG_STORAGE"]);
+    let save = BnSave::parse(&encoded(v), data()).unwrap();
+    assert!(!save.profile().traits.contains("DEBUG_STORAGE"));
+    assert!(save.warnings().iter().any(|s| s.contains("debug")));
+    let mut changed = serde_json::to_value(&save).unwrap();
+    changed["profile"]["traits"] = json!(["QUICK", "DEBUG_STORAGE"]);
+    let bad: BnSave = serde_json::from_value(changed).unwrap();
+    let mut w = fresh();
+    let before = bytes(&w);
+    assert!(w.import_bn_save(&bad).is_err());
+    assert_eq!(before, bytes(&w));
+}

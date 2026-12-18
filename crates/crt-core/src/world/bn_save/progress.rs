@@ -1,0 +1,250 @@
+//! The native file records active traits and accumulated experience, not a
+//! sequence of drinks or book lessons. Keep that baseline distinct from
+//! subsequent CRT actions so a zero-turn save can be checked and restarted.
+use super::{BnSave, Catalog, Player, World};
+use crate::world::{bionics::Bionics, magic::experience_limit};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct Native {
+    my_bionics: Vec<Implant>,
+    power_level: Value,
+    max_power_level: Value,
+    magic: Option<Spellbook>,
+    learned_recipes: Vec<String>,
+}
+#[derive(Deserialize)]
+struct Implant {
+    id: String,
+    #[serde(default)]
+    powered: bool,
+    #[serde(default)]
+    ammo_count: u32,
+}
+#[derive(Deserialize)]
+struct Spellbook {
+    mana: u32,
+    #[serde(default)]
+    spellbook: Vec<Lesson>,
+}
+#[derive(Deserialize)]
+struct Lesson {
+    id: String,
+    xp: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Progress {
+    mutations: BTreeSet<String>,
+    implants: BTreeMap<String, u16>,
+    active: BTreeSet<String>,
+    power_j: u64,
+    mana: Option<u32>,
+    spells: BTreeMap<String, u32>,
+    recipes: BTreeSet<String>,
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.trim().is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
+}
+
+impl Progress {
+    pub(super) fn read(
+        player: &mut Player,
+        data: &Catalog,
+        warnings: &mut BTreeSet<String>,
+    ) -> Result<Self> {
+        let input = std::mem::take(&mut player.progress);
+        ensure!(input.my_bionics.len() <= 4096, "too many BN implants");
+        let mut result = Self::default();
+        player.traits.retain(|id| {
+            if data.mutation(id).is_some_and(|m| !m.debug) {
+                return true;
+            }
+            warnings.insert("Unknown or debug inborn traits were omitted.".into());
+            false
+        });
+        for (id, state) in &player.mutations {
+            ensure!(valid_id(id) && state.is_object(), "invalid BN mutation");
+            let Some(def) = data.mutation(id).filter(|m| !m.debug) else {
+                warnings.insert("Unknown or debug mutations were omitted.".into());
+                continue;
+            };
+            if !player.traits.contains(id) {
+                result.mutations.insert(id.clone());
+            }
+            if !def.supported() {
+                warnings
+                    .insert("Some mutation names are retained without all their effects.".into());
+            }
+            if state["powered"] == true {
+                warnings.insert("Active mutation timers were reset.".into());
+            }
+        }
+        for module in input.my_bionics {
+            ensure!(valid_id(&module.id), "invalid BN implant id");
+            let Some(b) = data.bionic(&module.id).filter(|b| b.surgical()) else {
+                warnings.insert("Unsupported bionic modules were omitted.".into());
+                continue;
+            };
+            if module.powered && b.surgical_switch() {
+                result.active.insert(module.id.clone());
+            } else if module.powered || module.ammo_count != 0 {
+                warnings.insert("Some bionic activation or ammunition states were reset.".into());
+            }
+            let count = result.implants.entry(module.id).or_default();
+            *count = count.checked_add(1).context("too many BN implants")?;
+        }
+        result.power_j = u64::from(crate::catalog::joules(&input.power_level)?);
+        let capacity =
+            Bionics::check_import(data, &result.implants, &result.active, result.power_j)?;
+        if !input.max_power_level.is_null() {
+            let limit = u64::from(crate::catalog::joules(&input.max_power_level)?);
+            ensure!(result.power_j <= limit, "BN power exceeds stated capacity");
+            if capacity != limit {
+                warnings
+                    .insert("Storage capacity was recalculated from the installed modules.".into());
+            }
+        }
+        if let Some(book) = input.magic {
+            let mut seen = BTreeSet::new();
+            let limit = crate::world::magic::maximum_mana(player.int_max);
+            if data.spell_progression() {
+                if book.mana > limit {
+                    warnings.insert("Mana limited to the CRT maximum.".into());
+                }
+                result.mana = Some(book.mana.min(limit));
+            }
+            for lesson in book.spellbook {
+                ensure!(
+                    valid_id(&lesson.id)
+                        && seen.insert(lesson.id.clone())
+                        && lesson.xp <= i32::MAX as u32,
+                    "invalid or duplicate BN spell"
+                );
+                if !data.spell_progression() {
+                    warnings
+                        .insert("Use --magical-nights to import supported spells and mana.".into());
+                    continue;
+                }
+                let Some(spell) = data.spell(&lesson.id).filter(|s| s.supported()) else {
+                    warnings.insert("Unavailable or unsupported spells were omitted.".into());
+                    continue;
+                };
+                let limit = experience_limit(spell);
+                if lesson.xp > limit {
+                    warnings.insert("Spell experience limited to the maximum level.".into());
+                }
+                result.spells.insert(lesson.id, lesson.xp.min(limit));
+            }
+        }
+        if !input.learned_recipes.is_empty() {
+            let catalog = data.recipe_catalog()?;
+            let mut seen = BTreeSet::new();
+            for id in input.learned_recipes {
+                ensure!(
+                    valid_id(&id) && seen.insert(id.clone()),
+                    "invalid or duplicate BN recipe"
+                );
+                if catalog.get(&id).is_some_and(|r| !r.never_learn) {
+                    result.recipes.insert(id);
+                } else {
+                    warnings.insert("Unavailable or non-learnable recipes were omitted.".into());
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    pub(super) fn validate(&self, save: &BnSave) -> Result<()> {
+        ensure!(
+            self.mutations.is_disjoint(&save.profile.traits)
+                && self
+                    .mutations
+                    .iter()
+                    .chain(self.implants.keys())
+                    .chain(self.spells.keys())
+                    .chain(&self.recipes)
+                    .all(|id| valid_id(id))
+                && self.implants.len() <= 4096
+                && self.implants.values().all(|&n| n != 0)
+                && self.implants.values().map(|&n| u64::from(n)).sum::<u64>() <= 4096
+                && self.active.iter().all(|id| self.implants.contains_key(id))
+                && self.mana.map_or(self.spells.is_empty(), |n| n
+                    <= crate::world::magic::maximum_mana(save.profile.stats.intelligence))
+                && self.spells.values().all(|&n| n <= i32::MAX as u32),
+            "invalid imported BN abilities"
+        );
+        Ok(())
+    }
+
+    pub(super) fn apply(
+        &self,
+        save: &BnSave,
+        world: &mut World<'_>,
+        extras: &[&str],
+    ) -> Result<()> {
+        let data = world.map().catalog();
+        let intelligence = save.profile.stats.intelligence;
+        if !self.recipes.is_empty() {
+            let recipes = data.recipe_catalog()?;
+            ensure!(
+                self.recipes
+                    .iter()
+                    .all(|id| recipes.get(id).is_some_and(|r| !r.never_learn)),
+                "changed imported recipe"
+            );
+        }
+        ensure!(
+            save.profile
+                .traits
+                .iter()
+                .all(|id| data.mutation(id).is_some_and(|m| !m.debug)),
+            "unavailable or debug inborn trait"
+        );
+        let traits: Vec<_> = save.profile.traits.iter().map(String::as_str).collect();
+        world.enable_mutations(&traits)?;
+        world.import_mutations(&self.mutations)?;
+        // Check the original power before the optional starter kit adds storage.
+        Bionics::check_import(data, &self.implants, &self.active, self.power_j)?;
+        let mut installed: Vec<_> = self
+            .implants
+            .iter()
+            .flat_map(|(id, &n)| std::iter::repeat(id.as_str()).take(usize::from(n)))
+            .collect();
+        for &id in extras {
+            if !installed.contains(&id) {
+                installed.push(id);
+            }
+        }
+        world.enable_surgery(&installed, self.power_j, intelligence)?;
+        world.activate_imported_bionics(&self.active)?;
+        if data.spell_progression() {
+            world.import_magic(intelligence, &self.spells, self.mana)?;
+        } else {
+            ensure!(
+                self.mana.is_none() && self.spells.is_empty(),
+                "missing imported spell rules"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl BnSave {
+    /// Earlier CRT imports did not store any data from the BN spell book.
+    pub fn includes_progress(&self) -> bool {
+        self.progress.is_some()
+    }
+    pub fn learned_recipes(&self) -> impl Iterator<Item = &str> {
+        self.progress
+            .iter()
+            .flat_map(|p| &p.recipes)
+            .map(String::as_str)
+    }
+}

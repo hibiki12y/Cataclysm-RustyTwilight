@@ -60,8 +60,9 @@ pub enum CampaignRules {
     ScriptActions,
     Objectives,
     AdvancedTactics,
-    #[default]
     Neighborhood,
+    #[default]
+    Heritage,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

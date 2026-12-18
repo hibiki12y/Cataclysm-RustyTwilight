@@ -210,3 +210,10 @@
 - On the seed 42 road return, a valley zombie can now wait in town. Save
   inside the grab, verify its original spawn slot, then break free and
   pick up the bat on the western gate before crossing.
+- Position a test drink on a free neighboring square. Item placement
+  rejects the survivor's own square, even before the first turn. A QUICK
+  survivor can also take the first action before an implant upkeep tick.
+- Import both native trait lists. Ignore debug entries in either list.
+  Upgrade NIGHTVISION with FEL_EYE still present, then reload. The
+  prerequisite remains in the history after promotion. Removing it
+  entirely from a checkpoint must fail.

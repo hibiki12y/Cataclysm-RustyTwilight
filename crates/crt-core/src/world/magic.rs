@@ -67,9 +67,15 @@ pub struct SpellReport {
     pub self_damage: u16,
 }
 
+pub(super) fn maximum_mana(intelligence: u8) -> u32 {
+    (2 + u32::from(intelligence)) * 100
+}
+pub(super) fn experience_limit(spell: &Spell) -> u32 {
+    progression::threshold(spell.level_cap)
+}
 impl Magic {
     fn maximum(&self) -> u32 {
-        (2 + u32::from(self.intelligence)) * 100
+        maximum_mana(self.intelligence)
     }
 }
 
@@ -111,6 +117,38 @@ impl<'a> World<'a> {
         self.magic = Some(state);
         Ok(())
     }
+    pub(super) fn import_magic(
+        &mut self,
+        intelligence: u8,
+        spells: &BTreeMap<String, u32>,
+        mana: Option<u32>,
+    ) -> Result<()> {
+        let data = self.map.catalog();
+        let mut known = Vec::new();
+        for (id, &xp) in spells {
+            let spell = data.spell(id).context("missing imported spell")?;
+            ensure!(xp <= experience_limit(spell), "invalid imported spell XP");
+            let level = (0..=spell.level_cap)
+                .rev()
+                .find(|&n| progression::threshold(n) <= xp)
+                .expect("level zero");
+            known.push((id.as_str(), level));
+        }
+        self.enable_magic(intelligence, &known)?;
+        let state = self.magic.as_mut().expect("enabled");
+        if let Some(mana) = mana {
+            ensure!(mana <= state.maximum(), "invalid imported mana");
+            state.mana = mana;
+        }
+        state
+            .progression
+            .as_mut()
+            .context("missing spell progression")?
+            .xp
+            .clone_from(spells);
+        Ok(())
+    }
+
     pub fn can_read_spellbook(&self) -> bool {
         self.magic_enabled()
             && (!self.spell_progression()
@@ -561,7 +599,11 @@ impl<'a> World<'a> {
         let maximum = s.maximum();
         let (_, period) = self.map.catalog().mana_rate(maximum);
         ensure!(
-            s.mana <= maximum && s.remainder < period && (s.mana < maximum || s.remainder == 0),
+            s.mana <= maximum
+                && s.remainder < period
+                && (s.mana < maximum || s.remainder == 0)
+                && (self.elapsed_moves != 0
+                    || (s.mana == initial.mana && s.remainder == initial.remainder)),
             "invalid mana reserve"
         );
         self.magic = Some(s.clone());

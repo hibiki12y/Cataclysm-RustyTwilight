@@ -217,7 +217,9 @@ impl Start<'_> {
                         && self.quest_id.is_none()
                         && self.site.is_none()
                         && self.hazard.is_none()
-                        && self.powers.is_empty()
+                        && !self.powers.augmentation_kit
+                        && !self.powers.surgery_kit
+                        && (self.powers.is_empty() || save.includes_progress())
                         && self.shelter_item.is_none()
                         && self.kit == ShelterKit::Standard),
                 "invalid BN world start"
@@ -225,6 +227,7 @@ impl Start<'_> {
             ensure!(
                 self.campaign
                     && self.campaign_rules >= CampaignRules::Compatibility
+                    && save.includes_progress() == (self.campaign_rules >= CampaignRules::Heritage)
                     && self.character.is_none()
                     && self.ranged_kit.is_none()
                     && self.injury_start.and_then(|start| start.wound).is_none(),
@@ -395,6 +398,11 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::Crafting {
                 campaign.recipes = Some(data.recipe_catalog()?);
+                if let Some(save) = self.bn_import {
+                    campaign
+                        .learned
+                        .extend(save.learned_recipes().map(str::to_owned));
+                }
                 if nearby.is_none() {
                     let home = game
                         .valley
@@ -904,7 +912,8 @@ impl<'a> Mission<'a> {
         let baseline =
             (start.is_some() && self.valley.is_some() && !options.campaign).then(|| self.clone());
         if let Some(save) = options.bn_import {
-            self.world.import_bn_save(save)?;
+            self.world
+                .import_bn_with_implants(save, options.powers.kit_implants())?;
         } else if start.is_some() {
             self.world.enable_injuries()?;
         }

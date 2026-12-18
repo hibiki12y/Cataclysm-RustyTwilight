@@ -872,8 +872,9 @@ fn main() -> Result<()> {
                     && hazard.is_none()
                     && quest_giver.is_none()
                     && quest_id.is_none()
-                    && powers.is_empty()),
-            "--import-bn-world cannot add a site, mission, hazard or starting powers"
+                    && !powers.surgery_kit
+                    && !powers.augmentation_kit),
+            "--import-bn-world cannot add a site, mission, hazard or supplies"
         );
         let preview = matches!(command, Command::Character(creation::Query::Profile));
         ensure!(
@@ -912,7 +913,12 @@ fn main() -> Result<()> {
     );
     clock.resolve()?;
     ensure!(
-        powers.is_empty() || campaign,
+        powers.is_empty()
+            || campaign
+            || (compatibility.import.is_some()
+                && matches!(command, Command::Character(creation::Query::Profile))
+                && !powers.augmentation_kit
+                && !powers.surgery_kit),
         "--augmentation-kit, --surgery-kit and --magical-nights require --campaign"
     );
     ensure!(
@@ -1177,11 +1183,16 @@ fn main() -> Result<()> {
         Command::Character(query) => {
             if compatibility.import.is_some() {
                 ensure!(seed.is_none(), "BN profile previews do not use a seed");
-                let catalog = if compatibility.world {
+                let mut catalog = if compatibility.world {
                     load_maps()?.0
                 } else {
                     load()?
                 };
+                powers.load(
+                    &mut catalog,
+                    &data_dir,
+                    plan.as_ref().and_then(|p| p.root("MagicalNights")),
+                )?;
                 let save = compatibility.read_import(&catalog)?;
                 let mut report = serde_json::to_value(&save)?;
                 if let Some(info) = save.as_ref().and_then(crt_core::BnSave::world_info) {

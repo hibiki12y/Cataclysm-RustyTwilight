@@ -23,7 +23,7 @@ pub struct SpellProgress {
     pub failure_bps: u16,
 }
 
-fn threshold(level: u8) -> u32 {
+pub(super) fn threshold(level: u8) -> u32 {
     if level == 0 {
         0
     } else {
@@ -209,7 +209,14 @@ impl World<'_> {
                     },
                 "spell level does not match experience"
             );
-            if level > base || xp > threshold(base) {
+            let start = initial
+                .progression
+                .as_ref()
+                .and_then(|m| m.xp.get(id))
+                .copied()
+                .unwrap_or(0);
+            ensure!(xp >= start, "lost initial spell experience");
+            if level > base || xp > start {
                 ensure!(self.elapsed_moves > 0, "spell experience before play")
             }
         }

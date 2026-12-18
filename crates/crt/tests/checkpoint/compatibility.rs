@@ -650,3 +650,56 @@ fn bn_world_resumes_without_source_or_generated_neighbors() {
         crt.replay(&["--load", "moved.json", "--replay", "r"])
     );
 }
+
+/// Project a native v30 character into both preview and play. A partial
+/// level is already earned, so gaining XP does not require reading a new
+/// starter book. Check the zero-move slot, advance, delete the original
+/// file and restart from a different process.
+#[test]
+fn imported_spell_experience_and_knowledge_survive_without_source() {
+    let crt = Sandbox::new("");
+    let path = "spellcaster.sav";
+    let mut input: Value =
+        serde_json::from_str(write_survivor(&crt, path).split_once('\n').unwrap().1).unwrap();
+    let p = &mut input["player"];
+    p["traits"] = json!(["QUICK"]);
+    p["mutations"] = json!({"QUICK":{},"NIGHTVISION":{}});
+    p["my_bionics"] = json!([{"id":"bio_power_storage"},{"id":"bio_power_storage"},
+        {"id":"bio_batteries"}, {"id":"bio_flashlight","powered":true,"charge":1}]);
+    p["power_level"] = json!("12 kJ");
+    p["max_power_level"] = json!("200 kJ");
+    p["magic"] = json!({"mana":613,"spellbook":[{"id":"magic_missile","xp":5332}]});
+    p["learned_recipes"] = json!(["cattail_jelly"]);
+    fs::write(crt.dir.join(path), format!("# version 30\n{input}")).unwrap();
+    let plain = crt.replay(&["--import-bn", path, "--replay", ""]);
+    assert!(plain["powers"].get("magic").is_none());
+    assert!(plain["bn_import"]["warnings"]
+        .to_string()
+        .contains("--magical-nights"));
+    let options = ["--import-bn", path, "--magical-nights"];
+    let preview = crt.replay(&[&options[..], &["--character-info"]].concat());
+    assert_eq!(preview["progress"]["spells"], json!({"magic_missile":5332}));
+    let start = crt.replay(&[&options[..], &["--replay", "", "--save", SAVE]].concat());
+    let abilities = &start["powers"];
+    assert_eq!(abilities["magic"]["known"], json!({"magic_missile":1}));
+    assert_eq!(abilities["magic"]["progress"]["magic_missile"]["xp"], 5332);
+    assert_eq!(abilities["magic"]["mana"], 613);
+    assert_eq!(abilities["mutations"], json!(["NIGHTVISION", "QUICK"]));
+    assert_eq!(abilities["power_j"], 12_000);
+    assert_eq!(abilities["capacity_j"], 200_000);
+    assert!(abilities["installed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|b| b["id"] == "bio_flashlight" && b["active"] == true));
+    assert_eq!(start["learned_recipes"], json!(["cattail_jelly"]));
+    assert!(start["inventory"].get("wizard_beginner").is_none());
+    let direct = crt.replay(&[&options[..], &["--replay", ".."]].concat());
+    fs::remove_file(crt.dir.join(path)).unwrap();
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let later = crt.replay(&["--load", SAVE, "--replay", "..", "--save", SAVE]);
+    assert_eq!(later, direct);
+    assert!(later["powers"]["power_j"].as_u64().unwrap() < 12_000);
+    assert_eq!(later, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", "r"]));
+}

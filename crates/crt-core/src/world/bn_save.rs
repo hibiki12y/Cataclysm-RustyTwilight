@@ -1,6 +1,7 @@
 //! Import one living survivor from the UTF-8 save written by game::serialize.
 //! The optional nearby importer reads a separate set of local world files.
 mod nearby;
+mod progress;
 use super::World;
 use crate::{
     character::{Attributes, CharacterProfile, Points, StartingEquipment, StartingItem},
@@ -40,6 +41,8 @@ pub struct BnSave {
     stimulant: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     nearby: Option<nearby::Nearby>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progress: Option<progress::Progress>,
     warnings: BTreeSet<String>,
 }
 
@@ -85,6 +88,8 @@ struct Player {
     stomach: Value,
     #[serde(default)]
     mutations: BTreeMap<String, Value>,
+    #[serde(flatten)]
+    progress: progress::Native,
     #[serde(default)]
     effects: Value,
     #[serde(default)]
@@ -305,7 +310,7 @@ impl BnSave {
         );
         let mut root: Value = serde_json::from_str(body)?;
         let turn: u32 = serde_json::from_value(root["turn"].take()).context("invalid BN turn")?;
-        let player: Player =
+        let mut player: Player =
             serde_json::from_value(root["player"].take()).context("invalid BN player")?;
         ensure!(
             !player.name.trim().is_empty()
@@ -334,9 +339,9 @@ impl BnSave {
             "Only the survivor is transferred. Map, NPCs, quests and world history start fresh."
                 .to_owned(),
         ]);
-        if !player.mutations.is_empty() || player.effects.as_object().is_some_and(|m| !m.is_empty())
-        {
-            warnings.insert("Mutation powers and temporary effects are not imported.".into());
+        let progress = Some(progress::Progress::read(&mut player, data, &mut warnings)?);
+        if player.effects.as_object().is_some_and(|m| !m.is_empty()) {
+            warnings.insert("Temporary effects are not imported.".into());
         }
         // BN still reads legacy top-level styles ahead of martial_arts_data.
         let (mut styles, selected) = match player.ma_styles {
@@ -464,6 +469,7 @@ impl BnSave {
             profile,
             styles,
             selected_style,
+            progress,
             health,
             pain: player.pain,
             stamina,
@@ -569,6 +575,9 @@ impl BnSave {
                 gear(items, &mut remaining, 0)?;
             }
         }
+        if let Some(progress) = &self.progress {
+            progress.validate(self)?;
+        }
         gear(&p.items, &mut 4096, 0)
     }
     pub fn version(&self) -> u8 {
@@ -601,6 +610,16 @@ impl World<'_> {
     /// Import into an unused CRT map. Validate against the actual recipient
     /// catalog, and commit the character and inventory together.
     pub fn import_bn_save(&mut self, save: &BnSave) -> Result<StartingEquipment> {
+        self.import_bn_with_implants(save, &[])
+    }
+
+    /// Only the explicitly requested CRT kit can add extra modules. Validate
+    /// imported power and slots against the original set first.
+    pub fn import_bn_with_implants(
+        &mut self,
+        save: &BnSave,
+        extras: &[&str],
+    ) -> Result<StartingEquipment> {
         ensure!(
             self.elapsed_moves == 0
                 && self.visited_zones().count() == 1
@@ -627,6 +646,9 @@ impl World<'_> {
         needs.sleep_deprivation = save.sleep_deprivation;
         needs.stimulant = save.stimulant;
         needs.validate(next.hp)?;
+        if let Some(abilities) = &save.progress {
+            abilities.apply(save, &mut next, extras)?;
+        }
         *self = next;
         Ok(equipment)
     }

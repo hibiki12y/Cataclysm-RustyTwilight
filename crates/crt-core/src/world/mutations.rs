@@ -12,6 +12,10 @@ use std::collections::BTreeSet;
 pub(super) struct Mutations {
     rules: u64,
     base: BTreeSet<String>,
+    // BN stores the currently active branches without the order in which
+    // their prerequisites were replaced. Keep them apart from CRT rolls.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    imported: BTreeSet<String>,
     acquired: Vec<String>,
     #[cfg(feature = "lua")]
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -34,6 +38,7 @@ impl Mutations {
             && m.supported()
             && !m.category.is_empty()
             && !self.base.contains(&m.id)
+            && !self.imported.contains(&m.id)
             && !self.acquired.contains(&m.id)
             && has(&m.prereqs)
             && has(&m.prereqs2)
@@ -55,6 +60,23 @@ impl Mutations {
 
     fn rebuild(&mut self, data: &Catalog) -> Result<()> {
         self.active.clone_from(&self.base);
+        for id in &self.imported {
+            let m = data
+                .mutation(id)
+                .filter(|m| !m.debug)
+                .context("unknown imported mutation")?;
+            ensure!(!self.base.contains(id), "duplicate imported trait");
+            // An upgrade may have displaced an inborn trait. Purification
+            // can uncover that trait again, unlike another acquired branch.
+            self.active.retain(|other| {
+                let old = data.mutation(other).expect("known trait");
+                !old.changes_to.contains(id)
+                    && !old.cancels.contains(id)
+                    && !m.cancels.contains(other)
+                    && old.types.is_disjoint(&m.types)
+            });
+        }
+        self.active.extend(self.imported.iter().cloned());
         for id in std::mem::take(&mut self.acquired) {
             let m = data.mutation(&id).context("unknown acquired trait")?;
             ensure!(self.eligible(data, m), "invalid mutation chain at {id}");
@@ -140,11 +162,43 @@ impl Mutations {
                     next.acquired.remove(i);
                     if next.rebuild(data).is_ok() {
                         *self = next;
-                        break;
+                        return;
+                    }
+                }
+                // A native save may already have skipped intermediate stages.
+                // Do not remove the last known prerequisite of a live branch.
+                for id in &self.imported {
+                    if !data.mutation(id).expect("known").purifiable {
+                        continue;
+                    }
+                    let mut next = self.clone();
+                    next.imported.remove(id);
+                    if next.rebuild(data).is_ok() && next.preserves_links(self, data) {
+                        *self = next;
+                        return;
                     }
                 }
             }
         }
+    }
+
+    fn preserves_links(&self, before: &Self, data: &Catalog) -> bool {
+        self.imported.iter().all(|id| {
+            let Some(m) = data.mutation(id) else {
+                return false;
+            };
+            [&m.prereqs, &m.prereqs2, &m.threshreq]
+                .iter()
+                .all(|options| {
+                    // An upgrade hides its prerequisite but does not remove
+                    // it from the survivor's history. A purifier does.
+                    before.active.is_disjoint(options)
+                        || !self.active.is_disjoint(options)
+                        || !self.base.is_disjoint(options)
+                        || !self.imported.is_disjoint(options)
+                        || self.acquired.iter().any(|id| options.contains(id))
+                })
+        })
     }
 }
 
@@ -168,6 +222,7 @@ impl<'a> World<'a> {
         let mut state = Mutations {
             rules: data.mutation_hash()?,
             base,
+            imported: BTreeSet::new(),
             acquired: Vec::new(),
             #[cfg(feature = "lua")]
             appearance: Default::default(),
@@ -177,6 +232,14 @@ impl<'a> World<'a> {
         };
         state.rebuild(data)?;
         self.mutations = Some(state);
+        self.invalidate_visibility();
+        self.observe();
+        Ok(())
+    }
+    pub(super) fn import_mutations(&mut self, imported: &BTreeSet<String>) -> Result<()> {
+        let state = self.mutations.as_mut().context("mutations disabled")?;
+        state.imported.clone_from(imported);
+        state.rebuild(self.map.catalog())?;
         self.invalidate_visibility();
         self.observe();
         Ok(())
@@ -233,7 +296,14 @@ impl<'a> World<'a> {
             saved.base == initial.base
                 && saved.rules == initial.rules
                 && saved.acquired.len() <= self.map.catalog().mutations().len()
-                && (saved.acquired.len() as u64) <= self.elapsed_moves,
+                && saved.imported.is_subset(&initial.imported)
+                && initial.imported.difference(&saved.imported).all(|id| self
+                    .map
+                    .catalog()
+                    .mutation(id)
+                    .is_some_and(|m| m.purifiable))
+                && (saved.acquired.len() + initial.imported.len() - saved.imported.len()) as u64
+                    <= self.elapsed_moves,
             "changed mutation rules"
         );
         #[cfg(feature = "lua")]
@@ -243,6 +313,10 @@ impl<'a> World<'a> {
         );
         let mut next = saved.clone();
         next.rebuild(self.map.catalog())?;
+        ensure!(
+            next.preserves_links(initial, self.map.catalog()),
+            "lost imported mutation prerequisites"
+        );
         self.mutations = Some(next);
         Ok(())
     }

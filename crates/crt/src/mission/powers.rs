@@ -66,29 +66,39 @@ impl PowerOptions {
         Ok(())
     }
 
+    pub(super) fn kit_implants(self) -> &'static [&'static str] {
+        if self.surgery_kit {
+            &["bio_power_storage", "bio_batteries", "bio_ethanol"]
+        } else if self.augmentation_kit {
+            &["bio_power_storage", "bio_batteries"]
+        } else {
+            &[]
+        }
+    }
+
     pub(super) fn enable(
         self,
         world: &mut World,
         character: &CharacterProfile,
         mut implants: Vec<String>,
     ) -> Result<()> {
-        let traits: Vec<_> = character.traits.iter().map(String::as_str).collect();
-        world.enable_mutations(&traits)?;
-        if self.augmentation_kit || self.surgery_kit {
-            for id in ["bio_power_storage", "bio_batteries"] {
+        // A new BN import already applied its initial power, trait and
+        // spell state atomically. Older CRT saves still use the old setup.
+        let imported = world.mutations_enabled();
+        if !imported {
+            let traits: Vec<_> = character.traits.iter().map(String::as_str).collect();
+            world.enable_mutations(&traits)?;
+            for &id in self.kit_implants() {
                 if !implants.iter().any(|b| b == id) {
                     implants.push(id.into());
                 }
             }
-        }
-        if self.surgery_kit && !implants.iter().any(|b| b == "bio_ethanol") {
-            implants.push("bio_ethanol".into());
-        }
-        let modules: Vec<_> = implants.iter().map(String::as_str).collect();
-        if self.surgery_kit {
-            world.enable_surgery(&modules, 0, character.stats.intelligence)?;
-        } else {
-            world.enable_bionics(&modules, 0)?;
+            let modules: Vec<_> = implants.iter().map(String::as_str).collect();
+            if self.surgery_kit {
+                world.enable_surgery(&modules, 0, character.stats.intelligence)?;
+            } else {
+                world.enable_bionics(&modules, 0)?;
+            }
         }
         let data = world.map().catalog();
         let kind = |id: &str| {
@@ -121,8 +131,12 @@ impl PowerOptions {
                 self.spell_progression == data.spell_progression(),
                 "spell rules do not match campaign"
             );
-            world.enable_magic(character.stats.intelligence, &[])?;
-            world.give_starting_item(kind("wizard_beginner")?)?;
+            if imported {
+                ensure!(world.magic_enabled(), "missing imported spell book");
+            } else {
+                world.enable_magic(character.stats.intelligence, &[])?;
+                world.give_starting_item(kind("wizard_beginner")?)?;
+            }
         }
         Ok(())
     }
