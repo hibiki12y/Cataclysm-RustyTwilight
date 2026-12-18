@@ -58,6 +58,7 @@ pub fn play(session: &mut Session, view: View, slot: &Slot) -> io::Result<()> {
             break;
         }
         let ch = match key.code {
+            KeyCode::Char(ch) if session.menu.editing && !small => ch,
             KeyCode::Char('q' | 'Q') => break,
             KeyCode::Char('p' | 'P') if !small => {
                 session.notice = Some(match slot.save(session) {
@@ -70,10 +71,12 @@ pub fn play(session: &mut Session, view: View, slot: &Slot) -> io::Result<()> {
                 if session.mode == Mode::Move {
                     break;
                 }
-                session.mode = Mode::Move;
-                session.notice = None;
+                session.cancel();
                 continue;
             }
+            KeyCode::Enter if session.mode.item_list() => '.',
+            KeyCode::Backspace if session.mode.item_list() => '\u{8}',
+            _ if session.menu.editing => continue,
             KeyCode::Up => 'w',
             KeyCode::Left => 'a',
             KeyCode::Down => 's',

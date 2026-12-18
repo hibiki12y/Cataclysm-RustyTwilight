@@ -34,6 +34,32 @@ impl Phase {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PickupMode {
+    #[default]
+    Automatic,
+    Manual,
+    Dangerous,
+}
+
+impl PickupMode {
+    pub fn configure(self, world: &mut World) {
+        world.set_manual_pickup(self != Self::Automatic);
+        world.set_dangerous_pickups(self == Self::Dangerous);
+    }
+
+    pub fn of(world: &World) -> Self {
+        if world.dangerous_pickups() {
+            Self::Dangerous
+        } else if world.manual_pickup() {
+            Self::Manual
+        } else {
+            Self::Automatic
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Valley {
     pub region: Overmap,
@@ -102,6 +128,7 @@ impl<'a> Mission<'a> {
         seed: u64,
         survivor: Option<Survivor>,
         requested_item: Option<&str>,
+        pickup: PickupMode,
     ) -> Result<Self> {
         let region = Overmap::new(seed);
         let start = region.landmark(Site::Shelter).context("no shelter")?;
@@ -122,21 +149,29 @@ impl<'a> Mission<'a> {
         } else {
             (None, None)
         };
+        pickup.configure(&mut world);
         let mut trial = world.clone();
         let mut solution = Vec::new();
         if survival {
-            // Include the detour and both equip actions in the same simulation as the route.
-            use Direction::{East, West};
-            for action in [
-                Action::Step(West),
-                Action::ToggleGear(Item::Bat),
-                Action::Step(East),
-                Action::Step(East),
-                Action::ToggleGear(Item::Jacket),
-                Action::Step(West),
-            ] {
-                trial.apply(action);
-                solution.push(action);
+            if world.manual_pickup() {
+                // Both squares are reachable from the start. With no bag the first
+                // usable weapon and jacket go directly into their equipment slots.
+                for item in [Item::Bat, Item::Jacket] {
+                    collect(&mut trial, &mut solution, item)?;
+                }
+            } else {
+                use Direction::{East, West};
+                for action in [
+                    Action::Step(West),
+                    Action::ToggleGear(Item::Bat),
+                    Action::Step(East),
+                    Action::Step(East),
+                    Action::ToggleGear(Item::Jacket),
+                    Action::Step(West),
+                ] {
+                    trial.apply(action);
+                    solution.push(action);
+                }
             }
             ensure!(
                 trial.player() == start && trial.bat_equipped() && trial.jacket_equipped(),
@@ -152,7 +187,7 @@ impl<'a> Mission<'a> {
                 // A strike replaces this step. Retry the original direction once the way clears.
                 loop {
                     // A hit can change stamina and therefore the cost of the next swing.
-                    let swing = trial.attack_cost();
+                    let swing = trial.load().elapsed(trial.attack_cost());
                     let outcome = trial.apply(Action::Step(step));
                     ensure!(trial.hp() > 0, "lethal route on seed {seed}");
                     ensure!(outcome != Outcome::Blocked, "blocked route on seed {seed}");
@@ -167,6 +202,9 @@ impl<'a> Mission<'a> {
                 trial.player() == target && trial.elapsed_moves() == expected,
                 "route mismatch on seed {seed}"
             );
+            if target == battery && world.manual_pickup() {
+                collect(&mut trial, &mut solution, Item::Battery)?;
+            }
         }
         ensure!(
             trial.count(Item::Battery) == 1,
@@ -218,6 +256,11 @@ impl<'a> Mission<'a> {
         }
         let before = self.world.elapsed_moves();
         let outcome = self.world.apply(action);
+        if let (Action::Drop { position, .. }, Outcome::Dropped(Item::Battery)) = (action, outcome)
+        {
+            self.battery = position;
+            self.phase = Phase::FindBattery;
+        }
         let now = self.world.elapsed_moves();
         self.last = Some((outcome, now - before));
         let player = self.world.player();
@@ -232,6 +275,29 @@ impl<'a> Mission<'a> {
             self.phase = Phase::ReachRelay;
         }
     }
+}
+
+/// Use the same transfer and equipment checks as live input, including time and retaliation.
+fn collect(world: &mut World, solution: &mut Vec<Action>, kind: Item) -> Result<()> {
+    let id = world
+        .instances()
+        .find(|it| it.kind == kind && it.position.is_some_and(|p| world.can_access_items(p)))
+        .with_context(|| format!("no accessible {}", world.item_id(kind)))?
+        .id;
+    let action = Action::Pickup(id);
+    let outcome = world.apply(action);
+    ensure!(
+        outcome == Outcome::PickedUp(kind),
+        "cannot pick up {} ({outcome:?})",
+        world.item_id(kind)
+    );
+    solution.push(action);
+    if kind != Item::Battery && !world.instance(id).is_some_and(|it| it.equipped) {
+        let equip = Action::ToggleInstance(id);
+        world.apply(equip);
+        solution.push(equip);
+    }
+    Ok(())
 }
 
 /// A partial mission catalog can omit the default pair. An explicit choice

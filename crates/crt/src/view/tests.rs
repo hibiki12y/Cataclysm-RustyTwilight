@@ -366,7 +366,7 @@ fn compact_stamina_and_encumbrance_fit_extreme_custom_data() {
             assert!(screen.contains("4294967295/4294967295"), "{screen}");
             if session.mode != Mode::Overmap {
                 assert!(
-                    screen.contains("1310.61s") && screen.contains("-507702"),
+                    screen.contains("5242.44s") && screen.contains("-507702"),
                     "{screen}"
                 );
                 assert!(screen.contains(language.text("사거리 2", "Reach 2")));

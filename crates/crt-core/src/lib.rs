@@ -16,8 +16,8 @@ pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, Map, Route};
 pub use mapgen::{GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
 pub use world::{
-    Action, Item, ItemInstance, Outcome, Survivor, World, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE,
-    PLAYER_MAX_HP,
+    Action, Item, ItemInstance, Load, Outcome, Survivor, World, Zombie, MOVES_PER_TURN,
+    PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

@@ -23,16 +23,17 @@ impl Map<'_> {
     /// Plan a least-cost walk, allowing one ordinary door transition per visited square.
     /// The live map is unchanged. A second leg should be planned after playing the first.
     pub fn route(&self, from: Point, to: Point, distance: Distance) -> Option<Route> {
-        self.route_with(from, to, distance, |base, _| base)
+        self.route_with(from, to, distance, MOVES_PER_TURN, |base, _| base)
     }
 
     /// Apply the same character modifiers to each edge and to the A* lower bound.
-    /// Opening a door still costs one whole turn, separate from entering its square.
+    /// Opening a door has a separate cost, independent of the ground beneath it.
     pub(crate) fn route_with(
         &self,
         from: Point,
         to: Point,
         distance: Distance,
+        open_cost: u32,
         adjust: impl Fn(u32, bool) -> u32,
     ) -> Option<Route> {
         let origin = self.index(from)?;
@@ -44,9 +45,11 @@ impl Map<'_> {
             .map(|&cell| {
                 if let Some(cost) = cell.move_cost() {
                     Some(Passage { cost, opens: false })
-                } else {
+                } else if cell.can_bump_open() {
                     let cost = self.door_transition(cell, true)?.move_cost()?;
                     Some(Passage { cost, opens: true })
+                } else {
+                    None
                 }
             })
             .collect();
@@ -103,7 +106,7 @@ impl Map<'_> {
                 let Some(end) = passable[index] else { continue };
                 let diagonal = next.x != pos.x && next.y != pos.y;
                 let step = step_cost(start.cost, end.cost, diagonal);
-                let door = if end.opens { MOVES_PER_TURN } else { 0 };
+                let door = if end.opens { open_cost } else { 0 };
                 let new_cost = spent + u64::from(step) + u64::from(door);
                 if new_cost < costs[index] {
                     costs[index] = new_cost;

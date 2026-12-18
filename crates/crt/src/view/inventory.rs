@@ -1,9 +1,9 @@
 //! The inventory is a paused view of the current mission, including supplies still needed.
 
-use crt_core::{ArmorStats, BodyPart, Item, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP};
+use crt_core::{ArmorStats, BodyPart, Item, Outcome, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP};
 use unicode_width::UnicodeWidthStr;
 
-use super::{fit_name, seconds, View, AMBER, DIM, MINT, PALE, RUST, WATER};
+use super::{fit_name, grams, seconds, View, AMBER, DIM, MINT, PALE, RUST, WATER};
 use crate::controls::gear_key;
 use crate::mission::{Mission, Phase};
 
@@ -48,6 +48,8 @@ impl View {
         };
         let rule = self.paint(DIM, format!("  {}", "─".repeat(width)));
         let world = &game.world;
+        let load = world.load();
+        let action_time = |moves| seconds(u64::from(load.elapsed(moves)));
         let extra = game.extra_item();
         let pos = world.player();
         let batteries = world.count(Item::Battery);
@@ -119,6 +121,10 @@ impl View {
                         "     중계기에 도착하면 자동으로 사용합니다.",
                         "     Used automatically at the relay.",
                     ),
+                    _ if world.manual_pickup() => tr(
+                        "     * 근처에서 , 키로 배터리를 고르세요.",
+                        "     Press , near * to pick up the battery.",
+                    ),
                     _ => tr(
                         "     * 칸으로 이동하면 자동으로 줍습니다.",
                         "     Step onto * to pick it up.",
@@ -138,13 +144,18 @@ impl View {
                         "{} {} HP  /  {} s",
                         tr("최대", "Up to"),
                         stats.healing(),
-                        seconds(u64::from(stats.move_cost))
+                        action_time(stats.move_cost)
                     ),
                 ),
             ));
             let action = tr("F  붕대 사용", "F  Apply a bandage");
             let treatment = if game.phase.finished() {
                 row("", tr("임무 종료", "Mission ended"))
+            } else if count == 0 && world.manual_pickup() {
+                row(
+                    action,
+                    tr("! 근처에서 , 키로 줍기", "Press , near ! to pick up."),
+                )
             } else if count == 0 {
                 row(
                     action,
@@ -164,9 +175,32 @@ impl View {
             let usable = !game.phase.finished() && count > 0 && gain > 0;
             lines.push(self.paint(if usable { PALE } else { DIM }, treatment));
         }
-        let show_rules = !game.survival || rows >= if extra.is_some() { 25 } else { 23 };
+        let rule_height = if extra.is_some() { 25 } else { 23 };
+        let show_rules = !game.survival || rows >= rule_height;
         if game.survival {
-            if show_rules {
+            // At minimum height the item menus provide the full load readout.
+            // Use the separator row for totals when the gear list leaves room.
+            if world.survivor().is_some() && rows >= rule_height - 1 {
+                let totals = format!(
+                    "{} {}/{} g   {} {}/{} ml   {} {}",
+                    tr("무게", "Weight"),
+                    grams(load.weight_mg),
+                    load.capacity_mg / 1000,
+                    tr("수납", "Pack"),
+                    load.volume_ml,
+                    load.storage_ml,
+                    tr("속도", "Speed"),
+                    load.speed()
+                );
+                if totals.width() <= width {
+                    let color = if load.weight_mg > load.capacity_mg {
+                        AMBER
+                    } else {
+                        WATER
+                    };
+                    lines.push(self.paint(color, row(&totals, "")));
+                }
+            } else if show_rules {
                 lines.push(rule.clone());
             }
             for item in Item::WEAPONS.into_iter().chain(Item::ARMORS).chain(extra) {
@@ -182,7 +216,7 @@ impl View {
                     world.weapon_stats(item)
                 {
                     let damage = PLAYER_DAMAGE.saturating_add(weapon.bashing);
-                    let duration = seconds(u64::from(world.attack_cost_for(Some(item))));
+                    let duration = action_time(world.attack_cost_for(Some(item)));
                     let mut stats = format!("{} {damage} / {duration} s", tr("공격", "ATK"));
                     let cost = world.stamina_cost_for(Some(item));
                     if world.survivor().is_some() {
@@ -250,6 +284,10 @@ impl View {
                     tr("미보유", "Not carried")
                 };
                 let key = gear_key(item).to_ascii_uppercase();
+                let no_room = !game.phase.finished()
+                    && count > 0
+                    && world.gear_shortcut(item) == Outcome::NoStorage;
+                let warning = tr("수납 불가", "No room");
                 let action = if game.phase.finished() {
                     String::new()
                 } else if count == 0 {
@@ -262,10 +300,11 @@ impl View {
                     } else {
                         put_on
                     };
-                    format!(
-                        "   {key}  {verb}  /  {} s",
-                        seconds(u64::from(MOVES_PER_TURN))
-                    )
+                    if no_room {
+                        format!("   {key}  {verb}  /  {warning}")
+                    } else {
+                        format!("   {key}  {verb}  /  {} s", action_time(MOVES_PER_TURN))
+                    }
                 };
                 let color = if equipped {
                     MINT
@@ -276,8 +315,16 @@ impl View {
                 };
                 if Some(item) == extra && rows < 23 {
                     let mark = if equipped { "✓" } else { " " };
-                    let name = fit_name(name, width.saturating_sub(compact.width() + 14));
-                    let label = format!("{mark}{key} {name} × {count}");
+                    let suffix = if no_room {
+                        format!("  {warning}")
+                    } else {
+                        String::new()
+                    };
+                    let name = fit_name(
+                        name,
+                        width.saturating_sub(compact.width() + suffix.width() + 14),
+                    );
+                    let label = format!("{mark}{key} {name} × {count}{suffix}");
                     lines.push(self.paint(color, row(&label, &compact)));
                     continue;
                 }
@@ -317,8 +364,8 @@ impl View {
         }
         lines.push(
             tr(
-                "  I / Esc 닫기    P 저장    R 재시작    Q 종료",
-                "  I / Esc back    P save    R restart    Q quit",
+                "  I / Esc 닫기  , 주변  ; 소지품  P 저장 R 재시작 Q 종료",
+                "  I / Esc back  , nearby  ; items  P save R reset Q quit",
             )
             .into(),
         );

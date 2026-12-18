@@ -11,8 +11,8 @@ use serde_json::Value;
 use super::{positive, string_set, weapon, ArmorStats, BandageStats, Catalog, WeaponStats};
 use crate::Item;
 
-/// Shared data for one concrete item type. Dimensions describe the BN definition
-/// (a default-sized stack for charged items), independent of individual instances.
+/// Shared data for one concrete item type. Charged items specify mass per
+/// charge but volume per stack, independently of the initial charge count.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct ItemDefinition {
     pub id: String,
@@ -21,11 +21,40 @@ pub struct ItemDefinition {
     pub symbol: char,
     pub weight_mg: i64,
     pub volume_ml: i64,
+    pub count_by_charges: bool,
+    /// Initial charges for a charged item, zero for a discrete object.
+    pub default_charges: u16,
+    /// Number of charges represented by volume_ml, one for discrete objects.
+    pub stack_size: u32,
+    /// Space provided while worn, independent of the armor's own volume.
+    pub storage_ml: u64,
     pub bashing: i32,
     pub cutting: i32,
     pub to_hit: i32,
     pub flags: BTreeSet<String>,
     pub techniques: BTreeSet<String>,
+}
+
+impl ItemDefinition {
+    /// Mass of the specified number of charges or discrete items in milligrams.
+    pub fn weight_for(&self, count: u16) -> u64 {
+        if self.flags.contains("NO_DROP") {
+            return 0;
+        }
+        let mut mg = self.weight_mg.max(0) as u64;
+        if self.flags.contains("REDUCED_WEIGHT") {
+            mg = (u128::from(mg) * 3 / 4) as u64;
+        }
+        mg.saturating_mul(u64::from(count))
+    }
+
+    /// item::volume rounds up once for the entire pack, after multiplying by
+    /// the remaining charges. Six bandages therefore take 167 ml, not 168.
+    pub fn volume_for(&self, count: u16) -> u64 {
+        let numerator = (self.volume_ml.max(0) as u128) * u128::from(count);
+        let ml = numerator.div_ceil(u128::from(self.stack_size.max(1)));
+        u64::try_from(ml).unwrap_or(u64::MAX)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -232,6 +261,20 @@ impl Sources {
             // BN finalizes volume after inheritance, so a zero-volume parent
             // still contributes zero to a child's relative volume.
             loaded.definition.volume_ml = loaded.definition.volume_ml.max(1);
+            // Item_factory::finalize_pre sets the implicit denominator only
+            // after inheritance. A child can change its default charge count.
+            let def = &mut loaded.definition;
+            if def.count_by_charges {
+                def.default_charges = def.default_charges.max(1);
+                def.stack_size = if def.stack_size == 0 {
+                    u32::from(def.default_charges)
+                } else {
+                    def.stack_size.min(200)
+                };
+            } else {
+                def.default_charges = 0;
+                def.stack_size = 1;
+            }
             catalog.kinds.insert(id, item);
             catalog.definitions.insert(item, loaded.definition);
         }
@@ -313,6 +356,35 @@ impl Loaded {
             def.volume_ml = ml;
             self.has_volume = true;
         }
+        if let Some(ml) = assigned(record, "storage", def.storage_ml as i64, weapon::volume_ml)? {
+            def.storage_ml = u64::try_from(ml).context("negative storage")?;
+        }
+        if let Some(stackable) = record.get("stackable") {
+            def.count_by_charges = stackable.as_bool().context("invalid stackable")?;
+        }
+        if matches!(kind, "AMMO" | "COMESTIBLE") {
+            def.count_by_charges = true;
+            let field = if kind == "AMMO" { "count" } else { "charges" };
+            let base = i64::from(def.default_charges.max(1));
+            if let Some(n) = assigned(record, field, base, Value::as_i64)? {
+                ensure!(n > 0, "expected positive {field}");
+                def.default_charges = u16::try_from(n).context("too many initial charges")?;
+                if kind == "COMESTIBLE" {
+                    // BandageStats requires an explicit (possibly inherited)
+                    // charge count. Use the same resolved value as the pack.
+                    self.slot["charges"] = n.into();
+                }
+            }
+            if let Some(n) = assigned(
+                record,
+                "stack_size",
+                i64::from(def.stack_size),
+                Value::as_i64,
+            )? {
+                ensure!(n > 0, "expected positive stack_size");
+                def.stack_size = u32::try_from(n).context("invalid stack_size")?;
+            }
+        }
         for (key, stat) in [
             ("bashing", &mut def.bashing),
             ("cutting", &mut def.cutting),
@@ -325,13 +397,7 @@ impl Loaded {
         }
         tags(record, "flags", &mut def.flags)?;
         tags(record, "techniques", &mut def.techniques)?;
-        for key in [
-            "material_thickness",
-            "coverage",
-            "encumbrance",
-            "charges",
-            "capacity",
-        ] {
+        for key in ["material_thickness", "coverage", "encumbrance", "capacity"] {
             let base = self.slot[key].as_i64().unwrap_or_default();
             if let Some(n) = assigned(record, key, base, Value::as_i64)? {
                 self.slot[key] = n.into();

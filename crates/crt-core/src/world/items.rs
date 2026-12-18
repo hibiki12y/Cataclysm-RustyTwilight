@@ -63,9 +63,9 @@ pub struct ItemInstance {
     pub count: u16,
 }
 
-/// One placement reserves consecutive ids without allocating per unit. Equipping
-/// selects the first unit in a batch, and consuming a spare removes the last.
-#[derive(Clone, Debug)]
+/// One placement reserves consecutive ids without allocating per unit. A selected
+/// physical item can be detached without renumbering either side of the range.
+#[derive(Clone, Copy, Debug)]
 struct Batch {
     kind: Item,
     position: Option<Point>,
@@ -83,6 +83,20 @@ impl Batch {
 
     fn carried(&self, item: Item) -> bool {
         self.position.is_none() && self.kind == item
+    }
+
+    fn instance(self, id: u64, equipped: bool) -> ItemInstance {
+        ItemInstance {
+            id,
+            kind: self.kind,
+            position: self.position,
+            equipped,
+            count: if self.kind == Item::Bandage {
+                self.count
+            } else {
+                1
+            },
+        }
     }
 }
 
@@ -107,6 +121,67 @@ pub(super) struct Items {
 }
 
 impl Items {
+    /// Keep separate packs distinct when rounding their volumes.
+    pub(super) fn carried_batches(&self) -> impl Iterator<Item = (Item, u16)> + '_ {
+        self.batches
+            .values()
+            .filter(|b| b.position.is_none())
+            .map(|b| (b.kind, b.count))
+    }
+
+    pub(super) fn ground_totals(&self) -> impl Iterator<Item = (Item, u16)> + '_ {
+        self.quantities
+            .iter()
+            .filter(|(_, q)| q.total > q.carried)
+            .map(|(&kind, q)| (kind, q.total - q.carried))
+    }
+
+    fn batch(&self, id: u64) -> Option<(u64, Batch)> {
+        let (&first, &batch) = self.batches.range(..=id).next_back()?;
+        (id - first < u64::from(batch.units())).then_some((first, batch))
+    }
+
+    /// All equipped ids start a batch of their own. This keeps consumption of
+    /// a spare independent of which member the player originally selected.
+    fn isolate(&mut self, id: u64) -> &mut Batch {
+        let (first, batch) = self.batch(id).expect("live item");
+        if batch.units() > 1 {
+            let before = (id - first) as u16;
+            let after = batch.count - before - 1;
+            let segment = |count| Batch { count, ..batch };
+            if before > 0 {
+                self.batches.insert(first, segment(before));
+            }
+            if after > 0 {
+                self.batches.insert(id + 1, segment(after));
+            }
+            self.batches.insert(id, segment(1));
+        }
+        self.batches.get_mut(&id).expect("isolated item")
+    }
+
+    fn add_ground(&mut self, pos: Point, item: Item, count: u16) {
+        let stacks = self.ground.entry(pos).or_default();
+        match stacks.binary_search_by_key(&item, |&(kind, _)| kind) {
+            Ok(index) => stacks[index].1 += count,
+            Err(index) => stacks.insert(index, (item, count)),
+        }
+    }
+
+    fn remove_ground(&mut self, pos: Point, item: Item, count: u16) {
+        let stacks = self.ground.get_mut(&pos).expect("occupied square");
+        let index = stacks
+            .binary_search_by_key(&item, |&(kind, _)| kind)
+            .expect("ground stack");
+        stacks[index].1 -= count;
+        if stacks[index].1 == 0 {
+            stacks.remove(index);
+            if stacks.is_empty() {
+                self.ground.remove(&pos);
+            }
+        }
+    }
+
     pub(super) fn take_at(&mut self, pos: Point) -> Vec<(Item, u16)> {
         let Some(stacks) = self.ground.remove(&pos) else {
             return Vec::new();
@@ -125,6 +200,10 @@ impl Items {
     fn equipped(&self, id: u64) -> bool {
         self.weapon == Some(id) || self.armor == Some(id)
     }
+}
+
+fn has_flag(cell: Cell<'_>, flag: &str) -> bool {
+    cell.terrain.flags.contains(flag) || cell.furniture.is_some_and(|f| f.flags.contains(flag))
 }
 
 impl World<'_> {
@@ -155,11 +234,16 @@ impl World<'_> {
         self.place_item(pos, item, count)
     }
 
-    /// Merge equal items on a walkable square. Entering the square takes every stack at once.
+    /// Initial placements can include objects inside locked storage. Check
+    /// accessibility separately when attempting to move the contents.
     pub fn place_item(&mut self, pos: Point, item: Item, count: u16) -> Result<()> {
         ensure!(count > 0, "empty item stack at {pos:?}");
         ensure!(
-            self.map.at(pos).and_then(Cell::move_cost).is_some() && pos != self.player,
+            pos != self.player
+                && self
+                    .map
+                    .at(pos)
+                    .is_some_and(|cell| cell.terrain.cost > 0 || has_flag(cell, "PLACE_ITEM")),
             "invalid item position {pos:?}"
         );
         match item {
@@ -200,11 +284,7 @@ impl World<'_> {
             .with_context(|| format!("too many {item:?} items"))?;
         self.items.batches.insert(self.items.last_id + 1, batch);
         self.items.last_id = last;
-        let stacks = self.items.ground.entry(pos).or_default();
-        match stacks.binary_search_by_key(&item, |&(kind, _)| kind) {
-            Ok(index) => stacks[index].1 += count,
-            Err(index) => stacks.insert(index, (item, count)),
-        }
+        self.items.add_ground(pos, item, count);
         Ok(())
     }
 
@@ -218,23 +298,38 @@ impl World<'_> {
         self.items_at(pos).first().map(|&(item, _)| item)
     }
 
+    /// BN pickup::nearby_items_for_pickup includes impassable furniture in reach.
+    pub fn can_access_items(&self, pos: Point) -> bool {
+        self.player.x.abs_diff(pos.x) <= 1
+            && self.player.y.abs_diff(pos.y) <= 1
+            && self
+                .map
+                .at(pos)
+                .is_some_and(|cell| !has_flag(cell, "SEALED"))
+    }
+
+    /// Character::drop also requires map::can_put_items_ter_furn at the destination.
+    pub fn can_drop_at(&self, pos: Point) -> bool {
+        self.can_access_items(pos)
+            && self
+                .map
+                .at(pos)
+                .is_some_and(|cell| !has_flag(cell, "NOITEM"))
+    }
+
+    /// Resolve a live physical id, including one in the middle of a placement.
+    pub fn instance(&self, id: u64) -> Option<ItemInstance> {
+        let (_, batch) = self.items.batch(id)?;
+        Some(batch.instance(id, self.items.equipped(id)))
+    }
+
     /// Live items in placement order, regardless of the order they were collected.
     pub fn instances(&self) -> impl Iterator<Item = ItemInstance> + '_ {
         let items = &self.items;
         items.batches.iter().flat_map(move |(&first, batch)| {
             (0..batch.units()).map(move |index| {
                 let id = first + u64::from(index);
-                ItemInstance {
-                    id,
-                    kind: batch.kind,
-                    position: batch.position,
-                    equipped: items.equipped(id),
-                    count: if batch.kind == Item::Bandage {
-                        batch.count
-                    } else {
-                        1
-                    },
-                }
+                batch.instance(id, items.equipped(id))
             })
         })
     }
@@ -262,7 +357,7 @@ impl World<'_> {
             .items
             .batches
             .iter()
-            .find(|(&id, b)| b.carried(item) && (b.count > 1 || !self.items.equipped(id)))
+            .find(|(&id, b)| b.carried(item) && !self.items.equipped(id))
         else {
             return false;
         };
@@ -277,32 +372,218 @@ impl World<'_> {
         true
     }
 
-    /// A second toggle stows the same physical item, even if a lower id was
-    /// collected in the meantime. A swap happens before enemy retaliation.
-    pub(super) fn toggle_gear(&mut self, item: Item) -> Outcome {
-        let (slot, equip, unequip) = match item {
-            Item::Battery | Item::Bandage => return Outcome::Blocked,
-            Item::Dynamic(_) if self.weapon_stats(item).is_none() => return Outcome::Blocked,
-            Item::Bat | Item::Cudgel | Item::Flail | Item::Dynamic(_) => (
-                &mut self.items.weapon,
-                Outcome::Wielded(item),
-                Outcome::Stowed(item),
-            ),
-            Item::Jacket | Item::Kevlar => (
-                &mut self.items.armor,
-                Outcome::Worn(item),
-                Outcome::Removed(item),
-            ),
+    fn limited_inventory(&self) -> bool {
+        self.manual_pickup && self.survivor.is_some()
+    }
+
+    /// Show whether a pickup would use storage, fill an empty equipment slot
+    /// or fail. The first weapon or coat can be used before there are any pockets.
+    pub fn pickup_preview(&self, id: u64) -> Outcome {
+        let Some(item) = self.instance(id) else {
+            return Outcome::Blocked;
         };
-        if slot.is_some_and(|id| self.items.batches[&id].kind == item) {
-            *slot = None;
-            return unequip;
+        if self.hp == 0 || !item.position.is_some_and(|p| self.can_access_items(p)) {
+            return Outcome::Blocked;
         }
-        let Some((&first, _)) = self.items.batches.iter().find(|(_, b)| b.carried(item)) else {
-            return Outcome::MissingGear(item);
+        let kind = item.kind;
+        if self.limited_inventory() {
+            let load = self.load();
+            let (weight, volume) = self.dimensions(item);
+            if !load.can_lift(weight, self.dangerous_pickups) {
+                return Outcome::TooHeavy;
+            }
+            if !load.can_store(weight, volume, self.dangerous_pickups) {
+                if self.items.weapon.is_none() && self.weapon_stats(kind).is_some() {
+                    return Outcome::Wielded(kind);
+                }
+                if self.items.armor.is_none() && self.armor_stats(kind).is_some() {
+                    return Outcome::Worn(kind);
+                }
+                return Outcome::NoStorage;
+            }
+        }
+        Outcome::PickedUp(kind)
+    }
+
+    pub(super) fn pickup(&mut self, id: u64) -> Outcome {
+        match self.pickup_preview(id) {
+            Outcome::Wielded(_) => self.items.weapon = Some(id),
+            Outcome::Worn(_) => self.items.armor = Some(id),
+            Outcome::PickedUp(_) => {}
+            failure => return failure,
+        }
+        let item = self.instance(id).expect("validated pickup");
+        let pos = item.position.expect("item on the ground");
+        let ItemInstance { kind, count, .. } = item;
+        self.items.isolate(id).position = None;
+        self.items.remove_ground(pos, kind, count);
+        self.items
+            .quantities
+            .get_mut(&kind)
+            .expect("placed item")
+            .carried += count;
+        self.last_pickups.push((kind, count));
+        Outcome::PickedUp(kind)
+    }
+
+    /// Preview the selected quantity before choosing a destination. The two
+    /// supported armors leave the hands free, so handling depends on volume.
+    pub fn drop_cost(&self, id: u64, count: u16) -> Result<u32, Outcome> {
+        let mut item = self.instance(id).ok_or(Outcome::Blocked)?;
+        if self.hp == 0 || item.position.is_some() || count == 0 || count > item.count {
+            return Err(Outcome::Blocked);
+        }
+        // map::add_item_or_charges rejects loose items such as digital files.
+        if self
+            .item_definition(item.kind)
+            .is_some_and(|def| def.flags.contains("NO_DROP"))
+        {
+            return Err(Outcome::CannotDrop);
+        }
+        if self.armor_instance() == Some(id) {
+            if self.limited_inventory()
+                && !self.fits_equipment(self.weapon(), None, Some(item.kind))
+            {
+                return Err(Outcome::NoStorage);
+            }
+            return Ok(250);
+        }
+        if self.weapon_instance() == Some(id) {
+            return Ok(0);
+        }
+        item.count = count;
+        let (_, volume) = self.dimensions(item);
+        Ok(100 + (volume / 20).min(200) as u32)
+    }
+
+    /// After drop_cost validates the item, check the destination and keep the
+    /// original id on a whole item or the remainder of a split pack.
+    pub(super) fn drop_item(&mut self, id: u64, count: u16, position: Point) -> Outcome {
+        if !self.can_drop_at(position) {
+            return Outcome::Blocked;
+        }
+        let item = self.instance(id).expect("drop_cost validated the item");
+        let kind = item.kind;
+        if count < item.count {
+            let Some(new_id) = self.items.last_id.checked_add(1) else {
+                return Outcome::Blocked;
+            };
+            self.items.isolate(id).count -= count;
+            self.items.last_id = new_id;
+            self.items.batches.insert(
+                new_id,
+                Batch {
+                    kind,
+                    position: Some(position),
+                    count,
+                },
+            );
+        } else {
+            self.items.isolate(id).position = Some(position);
+            if self.items.weapon == Some(id) {
+                self.items.weapon = None;
+            }
+            if self.items.armor == Some(id) {
+                self.items.armor = None;
+            }
+        }
+        self.items.add_ground(position, kind, count);
+        self.items
+            .quantities
+            .get_mut(&kind)
+            .expect("carried item")
+            .carried -= count;
+        Outcome::Dropped(kind)
+    }
+
+    /// Prefer the active id even when an earlier copy has since been picked up.
+    fn shortcut_id(&self, item: Item) -> Result<u64, Outcome> {
+        if self.hp == 0
+            || matches!(item, Item::Battery | Item::Bandage)
+            || (matches!(item, Item::Dynamic(_)) && self.weapon_stats(item).is_none())
+        {
+            return Err(Outcome::Blocked);
+        }
+        let active = [self.items.weapon, self.items.armor]
+            .into_iter()
+            .flatten()
+            .find(|id| self.items.batches[id].kind == item);
+        active
+            .or_else(|| {
+                self.items
+                    .batches
+                    .iter()
+                    .find(|(_, batch)| batch.carried(item))
+                    .map(|(&id, _)| id)
+            })
+            .ok_or(Outcome::MissingGear(item))
+    }
+
+    /// Preview the shortcut for this kind without changing equipment or time.
+    pub fn gear_shortcut(&self, item: Item) -> Outcome {
+        match self.shortcut_id(item) {
+            Ok(id) => self.gear_change(id),
+            Err(reason) => reason,
+        }
+    }
+
+    pub(super) fn toggle_gear(&mut self, item: Item) -> Outcome {
+        match self.shortcut_id(item) {
+            Ok(id) => self.toggle_instance(id),
+            Err(reason) => reason,
+        }
+    }
+
+    /// Preview one physical selection. A swap must leave enough storage for
+    /// the old equipment, including any change in pockets when replacing armor.
+    pub fn gear_change(&self, id: u64) -> Outcome {
+        let Some(item) = self
+            .instance(id)
+            .filter(|item| self.hp > 0 && item.position.is_none())
+        else {
+            return Outcome::Blocked;
         };
-        *slot = Some(first);
-        equip
+        let kind = item.kind;
+        let next = (!item.equipped).then_some(kind);
+        if self.weapon_stats(kind).is_some() {
+            if self.limited_inventory() && !self.fits_equipment(next, self.armor(), None) {
+                return Outcome::NoStorage;
+            }
+            if item.equipped {
+                Outcome::Stowed(kind)
+            } else {
+                Outcome::Wielded(kind)
+            }
+        } else if self.armor_stats(kind).is_some() {
+            if self.limited_inventory() && !self.fits_equipment(self.weapon(), next, None) {
+                return Outcome::NoStorage;
+            }
+            if item.equipped {
+                Outcome::Removed(kind)
+            } else {
+                Outcome::Worn(kind)
+            }
+        } else {
+            Outcome::Blocked
+        }
+    }
+
+    pub(super) fn toggle_instance(&mut self, id: u64) -> Outcome {
+        let outcome = self.gear_change(id);
+        match outcome {
+            Outcome::Wielded(_) => {
+                self.items.isolate(id);
+                self.items.weapon = Some(id);
+            }
+            Outcome::Worn(_) => {
+                self.items.isolate(id);
+                self.items.armor = Some(id);
+            }
+            Outcome::Stowed(_) => self.items.weapon = None,
+            Outcome::Removed(_) => self.items.armor = None,
+            _ => {}
+        }
+        outcome
     }
 
     /// Quantities transferred by the last action, independent of any items already carried.

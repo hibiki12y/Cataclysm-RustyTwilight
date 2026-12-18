@@ -239,6 +239,63 @@ fn winning_replay_is_deterministic() {
     assert!(!frame.contains('\x1b'));
 }
 
+/// The demo and the generated replay must collect the battery in all three
+/// missions. Survival also needs to equip the starting gear without stepping on it.
+#[test]
+fn manual_pickup_routes_match_the_demo_clock() {
+    for (mode, moves) in [
+        (&[][..], 3400),
+        (&["--seed", "42"], 19406),
+        (&["--survival"], 19985),
+    ] {
+        let invoke = |args: &[&str]| success(&[mode, &["--manual-pickup"], args].concat());
+        let keys = invoke(&["--route"]);
+        assert!(keys.contains(",1."), "{mode:?}: {keys}");
+        let result: Value = serde_json::from_str(&invoke(&["--replay", &keys])).unwrap();
+        assert_eq!(result["manual_pickup"], true);
+        assert_eq!(result["phase"], "transmitted");
+        assert_eq!(result["elapsed_moves"], moves);
+        if mode.contains(&"--survival") {
+            assert_eq!(result["equipment"]["weapon"], "bat");
+            assert_eq!(result["equipment"]["armor"], "jacket_leather");
+            assert_eq!(result["inventory"], json!({"bat":1, "jacket_leather":1}));
+        }
+        let demo = invoke(&["--demo", "--lang", "en"]);
+        assert!(demo.contains("Signal sent!"));
+        assert!(demo.contains(&format!("{}.{:02} s", moves / 100, moves % 100)));
+    }
+}
+
+/// Try to lift a 54 kg anvil, then take one step. A refused pickup is free.
+/// Accepting the load slows the step and increases its stamina cost.
+#[test]
+fn manual_pickup_requires_opt_in_to_exceed_safe_weight() {
+    let args = [
+        "--survival",
+        "--manual-pickup",
+        "--shelter-item",
+        "anvil",
+        "--replay",
+        ",12.d",
+    ];
+    let safe: Value = serde_json::from_str(&success(&args)).unwrap();
+    assert_eq!(safe["dangerous_pickups"], false);
+    assert_eq!(safe["elapsed_moves"], 100);
+    assert_eq!(safe["load"]["weight_mg"], 0);
+    assert!(safe["equipment"]["weapon"].is_null());
+
+    let allowed = success(&[&args[..], &["--dangerous-pickups"]].concat());
+    let heavy: Value = serde_json::from_str(&allowed).unwrap();
+    assert_eq!(heavy["dangerous_pickups"], true);
+    assert_eq!(heavy["player"], safe["player"]);
+    assert_eq!(heavy["equipment"]["weapon"], "anvil");
+    assert_eq!(heavy["load"]["weight_mg"], 54_000_000);
+    assert_eq!(heavy["load"]["capacity_mg"], 45_000_000);
+    assert_eq!(heavy["load"]["speed"], 95);
+    assert_eq!(heavy["elapsed_moves"], 206);
+    assert_eq!(heavy["survivor"]["stamina"], 9985);
+}
+
 /// The last move is inclusive. Waiting one more turn prevents the same route from winning.
 #[test]
 fn deadline_and_terminal_states() {
@@ -275,6 +332,32 @@ fn invalid_arguments_return_failure() {
         (&["--seed", "42", "--seed", "43"], "only be used once"),
         (&["--overmap", "--route"], "choose one"),
         (&["--survival", "--survival"], "only be used once"),
+        (&["--manual-pickup", "--manual-pickup"], "only be used once"),
+        (
+            &["--dangerous-pickups", "--dangerous-pickups"],
+            "only be used once",
+        ),
+        (
+            &["--manual-pickup", "--dangerous-pickups"],
+            "requires --survival",
+        ),
+        (
+            &["--survival", "--dangerous-pickups"],
+            "and --manual-pickup",
+        ),
+        (
+            &["--manual-pickup", "--item-info", "bat"],
+            "requires a mission",
+        ),
+        (
+            &["--mapgen", "cabin_3", "--manual-pickup"],
+            "requires a mission",
+        ),
+        (&["--load", "unused", "--manual-pickup"], "--load restores"),
+        (
+            &["--load", "unused", "--dangerous-pickups"],
+            "--load restores",
+        ),
         (&["--strength", "8"], "require --survival"),
         (&["--seed", "42", "--stamina", "5"], "require --survival"),
         (&["--survival", "--strength", "0"], "strength must"),
@@ -369,6 +452,8 @@ fn invalid_arguments_return_failure() {
     let help = success(&["--data-dir", "missing-dir", "--help"]);
     assert!(help.contains("Cataclysm: Rusty Twilight"));
     assert!(help.contains("--list-items") && help.contains("--shelter-item ID"));
+    assert!(help.contains("--manual-pickup") && help.contains("--dangerous-pickups"));
+    assert!(help.contains(", for nearby items") && help.contains("; for carried items"));
     assert!(help.contains("--mapgen ID [--spawns map|json]"));
     assert!(help.contains("place_loot") && help.contains("& mixed supplies"));
     assert!(help.contains("wooden flail (z)") && help.contains("press / then a direction"));

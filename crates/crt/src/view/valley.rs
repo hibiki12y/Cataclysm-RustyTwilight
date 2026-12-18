@@ -21,7 +21,18 @@ pub(super) struct Guide {
 impl Guide {
     pub fn plan(game: &Mission) -> Option<Self> {
         let world = &game.world;
-        let route = world.walking_route(game.target()?)?;
+        let target = game.target()?;
+        let route = world.walking_route(target).or_else(|| {
+            // Dropped batteries can sit on a rack. Guide to the closest reachable side.
+            if game.phase != Phase::FindBattery {
+                return None;
+            }
+            Direction::ALL
+                .into_iter()
+                .filter_map(|dir| target.neighbor(dir))
+                .filter_map(|p| world.walking_route(p))
+                .min_by_key(|route| route.moves)
+        })?;
         let first = *route.steps.first()?;
         // Price the walking path with the selected pace, stamina and partial turn.
         // Enemies may move before we get there, so guidance excludes combat.
@@ -89,7 +100,7 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &game.world;
         let damage = world.attack_damage();
-        let duration = seconds(u64::from(world.attack_cost()));
+        let duration = seconds(u64::from(world.load().elapsed(world.attack_cost())));
         let armor = world.protection();
         let stats = format!(
             "{} {damage}/{duration}s  {} {armor}",
@@ -235,7 +246,12 @@ impl View {
         }
         if let Some(target) = game.target() {
             let (marker, label, color) = if game.phase == Phase::FindBattery {
-                ('*', tr("창고", "Depot"), AMBER)
+                let name = if region.landmark(Site::Depot) == Some(target) {
+                    tr("창고", "Depot")
+                } else {
+                    tr("배터리", "Cell")
+                };
+                ('*', name, AMBER)
             } else {
                 ('>', tr("중계탑", "Tower"), MINT)
             };
@@ -249,6 +265,19 @@ impl View {
             }
             labels.push(format!("   {}", offset(self.language, here, target)));
             labels.push(match guide {
+                _ if game.phase == Phase::FindBattery
+                    && game.world.can_access_items(target)
+                    && (game.world.manual_pickup()
+                        || here == target
+                        || game
+                            .world
+                            .map()
+                            .at(target)
+                            .and_then(|cell| cell.move_cost())
+                            .is_none()) =>
+                {
+                    self.paint(AMBER, tr("[,] 배터리 줍기", "[,] Pick up battery"))
+                }
                 Some(plan) => {
                     let label = if !game.survival {
                         tr("경로", "Route")
@@ -354,6 +383,12 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let here = game.world.player();
         let location = Overmap::sector_of(here);
+        let depot = region.landmark(Site::Depot).unwrap_or(game.battery);
+        let marker = if game.phase == Phase::FindBattery {
+            game.battery
+        } else {
+            depot
+        };
         let cache = game
             .valley
             .as_ref()
@@ -376,6 +411,13 @@ impl View {
                 let sector = region.sector(p).unwrap();
                 let icon = if p == location {
                     self.paint(AMBER, '@')
+                } else if game.phase == Phase::FindBattery && p == Overmap::sector_of(game.battery)
+                {
+                    self.paint(AMBER, '*')
+                } else if game.phase == Phase::FindBattery
+                    && sector.landscape == Landscape::Building(Site::Depot)
+                {
+                    self.paint(DIM, 'D')
                 } else if cache.is_some_and(|square| p == Overmap::sector_of(square)) {
                     self.paint(MINT, '&')
                 } else {
@@ -407,9 +449,17 @@ impl View {
             self.health(game),
             self.paint(
                 AMBER,
-                format!("*  {}  {}", address(game.battery), tr("창고", "Depot")),
+                format!(
+                    "*  {}  {}",
+                    address(marker),
+                    if marker == depot {
+                        tr("창고", "Depot")
+                    } else {
+                        tr("배터리", "Battery")
+                    }
+                ),
             ),
-            format!("   ({}, {})", game.battery.x, game.battery.y),
+            format!("   ({}, {})", marker.x, marker.y),
             self.paint(
                 MINT,
                 format!(

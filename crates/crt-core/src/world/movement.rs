@@ -1,6 +1,6 @@
-//! Movement of an unburdened survivor with two healthy legs.
+//! Movement of a survivor with two healthy legs.
 
-use super::{Outcome, Survivor, World};
+use super::{Action, Load, Outcome, Survivor, World, MOVES_PER_TURN};
 use crate::{Distance, Point, Route, StaminaRules};
 
 impl StaminaRules {
@@ -36,7 +36,18 @@ impl Survivor {
     /// Character::burn_move_stamina takes the actual moves spent. A run consumes
     /// seven times the base rate with a further 2× modifier for double speed.
     pub fn move_burn(self, moves: u32, rules: StaminaRules, running: bool) -> u32 {
-        let mut rate = f64::from(rules.walk_burn);
+        self.loaded_move_burn(moves, rules, running, Load::default())
+    }
+
+    /// Overburden adds to the base rate before applying the running multiplier.
+    pub fn loaded_move_burn(
+        self,
+        moves: u32,
+        rules: StaminaRules,
+        running: bool,
+        load: Load,
+    ) -> u32 {
+        let mut rate = f64::from(rules.walk_burn) + f64::from(load.overburden_percent());
         let mut modifier = (self.stamina_ratio(rules.maximum) + 1.0) / 2.0;
         if running {
             rate *= 7.0;
@@ -85,12 +96,25 @@ impl World<'_> {
             .move_cost(base, diagonal, running)
     }
 
-    /// A terrain-only walking route, including door bumps. To estimate time
-    /// while running, replay these steps on a navigation copy until the goal.
+    /// Plan a walk at the current speed, then price the selected path with
+    /// automatic pickups. To estimate running time, replay on a navigation copy.
     pub fn walking_route(&self, to: Point) -> Option<Route> {
-        self.map
-            .route_with(self.player, to, self.distance, |base, diagonal| {
-                self.adjust_step(base, diagonal, false)
-            })
+        let load = self.load();
+        let mut route = self.map.route_with(
+            self.player,
+            to,
+            self.distance,
+            load.elapsed(MOVES_PER_TURN),
+            |base, diagonal| load.elapsed(self.adjust_step(base, diagonal, false)),
+        )?;
+        if self.hp > 0 && self.pickups_can_slow(load) {
+            let mut trial = self.navigation_copy();
+            trial.running = false;
+            for &step in &route.steps {
+                trial.apply(Action::Step(step));
+            }
+            route.moves = trial.elapsed_moves() - self.elapsed_moves();
+        }
+        Some(route)
     }
 }

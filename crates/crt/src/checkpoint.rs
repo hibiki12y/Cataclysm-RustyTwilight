@@ -9,8 +9,8 @@ use anyhow::{ensure, Context, Result};
 use crt_core::{BodyPart, Catalog, Item, Point, Survivor, ZombieKind};
 use serde::{Deserialize, Serialize};
 
-use crate::controls::{gear_for_key, Mode, Session};
-use crate::mission::Mission;
+use crate::controls::{gear_for_key, ItemMenu, Mode, Session};
+use crate::mission::{Mission, PickupMode};
 
 const FORMAT: &str = "crt-save-v1";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -25,7 +25,11 @@ struct Checkpoint {
     survival: bool,
     survivor: Option<Survivor>,
     shelter_item: Option<String>,
+    #[serde(default)]
+    pickup: PickupMode,
     actions: String,
+    #[serde(default)]
+    menu: ItemMenu,
     mode: Mode,
     guide: bool,
     rules: u64,
@@ -140,11 +144,16 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         game.survival || game.mode != Mode::Reach,
         "invalid reach mode"
     );
+    ensure!(
+        game.survival || game.pickup != PickupMode::Dangerous,
+        "invalid pickup mode"
+    );
+    ensure!(game.menu.valid(game.mode), "invalid saved item menu");
     // In particular, reject restart commands before replaying any untrusted input.
     ensure!(
         game.actions
             .chars()
-            .all(|key| "123456789wasdhjklyubnoc.".contains(key)
+            .all(|key| "0123456789wasdhjklyubnoc.,;*".contains(key)
                 || (game.survival
                     && (matches!(key, 'f' | '/' | '!' | '=') || gear_for_key(key).is_some()))),
         "invalid saved action"
@@ -163,6 +172,7 @@ pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
         saved.seed,
         saved.survivor,
         saved.shelter_item.as_deref(),
+        saved.pickup,
     )?;
     ensure!(
         rules(data, &mission)? == saved.rules,
@@ -179,6 +189,7 @@ pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
         "cannot aim after the mission has ended"
     );
     session.mode = saved.mode;
+    session.menu = saved.menu;
     session.guide = saved.guide;
     Ok(session)
 }
@@ -196,7 +207,9 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .as_ref()
             .and_then(|v| v.shelter_item)
             .map(|item| data.item_id(item).to_owned()),
+        pickup: PickupMode::of(&session.initial.world),
         actions: session.commands().to_owned(),
+        menu: session.menu.clone(),
         mode: session.mode,
         guide: session.guide,
         rules: rules(data, &session.initial)?,

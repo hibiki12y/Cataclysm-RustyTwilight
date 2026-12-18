@@ -1,11 +1,13 @@
 //! Player actions and deterministic, speed-based monster turns.
 
+mod carry;
 mod chase;
 mod items;
 mod movement;
 mod survivor;
 
 use anyhow::{ensure, Context, Result};
+pub use carry::Load;
 pub use items::{Item, ItemInstance};
 pub use survivor::Survivor;
 
@@ -31,6 +33,13 @@ pub enum Action {
     Bandage,
     ToggleRun,
     ToggleGear(Item),
+    ToggleInstance(u64),
+    Pickup(u64),
+    Drop {
+        id: u64,
+        count: u16,
+        position: Point,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,6 +63,11 @@ pub enum Outcome {
     Worn(Item),
     Removed(Item),
     MissingGear(Item),
+    PickedUp(Item),
+    Dropped(Item),
+    TooHeavy,
+    CannotDrop,
+    NoStorage,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,6 +98,8 @@ pub struct World<'a> {
     last_hit: Option<(BodyPart, u16)>,
     damage_dealt: u16,
     last_target: Option<ZombieKind>,
+    manual_pickup: bool,
+    dangerous_pickups: bool,
     items: items::Items,
     last_pickups: Vec<(Item, u16)>,
     healed: u16,
@@ -113,6 +129,8 @@ impl<'a> World<'a> {
             last_hit: None,
             damage_dealt: 0,
             last_target: None,
+            manual_pickup: false,
+            dangerous_pickups: false,
             items: items::Items::default(),
             last_pickups: Vec::new(),
             healed: 0,
@@ -224,6 +242,24 @@ impl<'a> World<'a> {
         copy
     }
 
+    /// Manual survival play enforces carrying limits. Automatic pickup is the default.
+    pub fn set_manual_pickup(&mut self, enabled: bool) {
+        self.manual_pickup = enabled;
+    }
+
+    pub fn manual_pickup(&self) -> bool {
+        self.manual_pickup
+    }
+
+    /// Allow a manual survivor to exceed safe weight up to BN's dangerous pickup limit.
+    pub fn set_dangerous_pickups(&mut self, enabled: bool) {
+        self.dangerous_pickups = enabled;
+    }
+
+    pub fn dangerous_pickups(&self) -> bool {
+        self.dangerous_pickups
+    }
+
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
     pub fn apply(&mut self, action: Action) -> Outcome {
         if self.hp == 0 {
@@ -237,14 +273,25 @@ impl<'a> World<'a> {
         self.last_pickups.clear();
         self.healed = 0;
         self.stopped_running = false;
+        let load = self.load();
         let mut cost = MOVES_PER_TURN;
         let result = match action {
             Action::Wait => Outcome::Waited,
             Action::ToggleRun => return self.toggle_run(),
-            Action::ToggleGear(item) => match self.toggle_gear(item) {
-                failed @ (Outcome::MissingGear(_) | Outcome::Blocked) => return failed,
-                equipped => equipped,
-            },
+            Action::ToggleGear(item) => self.toggle_gear(item),
+            Action::ToggleInstance(id) => self.toggle_instance(id),
+            Action::Pickup(id) => self.pickup(id),
+            Action::Drop {
+                id,
+                count,
+                position,
+            } => {
+                cost = match self.drop_cost(id, count) {
+                    Ok(moves) => moves,
+                    Err(reason) => return reason,
+                };
+                self.drop_item(id, count, position)
+            }
             Action::Bandage => {
                 let Some(stats) = self.bandage_stats() else {
                     return Outcome::NoBandage;
@@ -285,14 +332,18 @@ impl<'a> World<'a> {
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
                             cost = self.adjust_step(moves, diagonal, self.running);
                             self.player = target;
-                            self.last_pickups = self.items.take_at(target);
+                            if !self.manual_pickup && self.can_access_items(target) {
+                                self.last_pickups = self.items.take_at(target);
+                            }
                             Outcome::Moved
                         }
                         (Action::Close(_), _) if self.map.change_door(target, false) => {
                             Outcome::Closed
                         }
                         (Action::Step(_) | Action::Open(_), _)
-                            if self.map.change_door(target, true) =>
+                            if (matches!(action, Action::Open(_))
+                                || self.map.at(target).is_some_and(Cell::can_bump_open))
+                                && self.map.change_door(target, true) =>
                         {
                             Outcome::Opened
                         }
@@ -301,12 +352,19 @@ impl<'a> World<'a> {
                 }
             }
         };
+        if matches!(
+            result,
+            Outcome::MissingGear(_) | Outcome::Blocked | Outcome::NoStorage | Outcome::TooHeavy
+        ) {
+            return result;
+        }
+        let elapsed = load.elapsed(cost);
         let previous_turn = self.elapsed_moves / u64::from(MOVES_PER_TURN);
-        self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(cost));
+        self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(elapsed));
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
-        self.advance_stamina(result, cost, turns);
+        self.advance_stamina(result, cost, turns, load);
         if !self.zombies.is_empty() {
-            self.advance_zombies(cost);
+            self.advance_zombies(elapsed);
         }
         result
     }

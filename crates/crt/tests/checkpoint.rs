@@ -82,6 +82,98 @@ impl Drop for Sandbox {
     }
 }
 
+fn instance(state: &Value, id: u64) -> &Value {
+    state["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|it| it["instance"] == id)
+        .unwrap_or_else(|| panic!("missing physical item {id}"))
+}
+
+/// Equip the middle bat and move the older one without changing hands. Save
+/// while aiming a drop, then pay for a wait to ensure the free drop survives
+/// action history compaction and a second reload.
+#[test]
+fn selected_bat_and_pending_drop_survive_reload() {
+    let crt = Sandbox::new("");
+    let equipped = crt.replay(&[
+        "--survival",
+        "--shelter-item",
+        "bat",
+        "--replay",
+        ",12. ;12e ,2. ;2.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(equipped["player"], json!([101, 77]));
+    assert_eq!(equipped["elapsed_moves"], 487);
+    assert_eq!(equipped["inventory"], json!({"bat":1}));
+    assert_eq!(equipped["equipment"]["weapon"], "bat");
+    for (id, position) in [
+        (2, json!([101, 77])),
+        (12, Value::Null),
+        (13, json!([101, 76])),
+    ] {
+        let bat = instance(&equipped, id);
+        assert_eq!(bat["id"], "bat");
+        assert_eq!(bat["position"], position);
+        assert_eq!(bat["equipped"], id == 12);
+    }
+    let aiming = crt.replay(&["--load", SAVE, "--replay", ";12d", "--save", SAVE]);
+    assert_eq!(aiming, equipped);
+    let released = crt.replay(&["--load", SAVE, "--replay", "6.", "--save", SAVE]);
+    assert_eq!(released["player"], equipped["player"]);
+    assert_eq!(released["elapsed_moves"], 587);
+    assert!(released.get("inventory").is_none());
+    assert_eq!(released["equipment"]["weapon"], Value::Null);
+    assert_eq!(instance(&released, 12)["position"], json!([102, 77]));
+    assert_eq!(instance(&released, 12)["equipped"], false);
+    for id in [2, 13] {
+        assert_eq!(instance(&released, id), instance(&equipped, id));
+    }
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), released);
+}
+
+/// Split off one bandage, reload to recover it and fight the first guard.
+/// Healing must consume one use and leave both surviving pack ids intact.
+#[test]
+fn split_bandage_packs_survive_reload_and_treatment() {
+    let crt = Sandbox::new("");
+    let split = crt.replay(&[
+        "--survival",
+        "--manual-pickup",
+        "--replay",
+        ",2.,5.,10.;10*1.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(split["manual_pickup"], true);
+    assert_eq!(split["elapsed_moves"], 401);
+    assert_eq!(split["load"]["volume_ml"], 56);
+    assert_eq!(split["load"]["storage_ml"], 1000);
+    assert_eq!(instance(&split, 10)["count"], 2);
+    assert_eq!(instance(&split, 10)["position"], Value::Null);
+    assert_eq!(instance(&split, 14)["count"], 1);
+    assert_eq!(instance(&split, 14)["position"], split["player"]);
+    let wounded = crt.replay(&["--load", SAVE, "--replay", ",14.sssssss"]);
+    assert_eq!(wounded["inventory"]["bandages"], 3);
+    assert_eq!(wounded["load"]["volume_ml"], 84);
+    assert_eq!(wounded["hp"], 94);
+    let healed = crt.replay(&["--load", SAVE, "--replay", ",14.sssssssf", "--save", SAVE]);
+    assert_eq!(healed["hp"], 100);
+    assert_eq!(healed["elapsed_moves"], 1507);
+    assert_eq!(healed["inventory"]["bandages"], 2);
+    assert_eq!(healed["load"], split["load"]);
+    for id in [10, 14] {
+        let pack = instance(&healed, id);
+        assert_eq!(pack["id"], "bandages");
+        assert_eq!(pack["count"], 1);
+        assert_eq!(pack["position"], Value::Null);
+    }
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), healed);
+}
+
 /// Start with two physical copies on the floor. Equip one from the inventory,
 /// reload in a new process, swap to the wooden bat and finally restart.
 #[test]
@@ -125,8 +217,8 @@ fn shelter_weapon_instances_survive_reload_and_restart() {
 }
 
 /// Give the shelter a new item without changing Rust. Adding an unrelated
-/// earlier id may change the compact index, but changing the inherited damage
-/// or the item's eligibility as a weapon must invalidate the original save.
+/// earlier id may change the compact index. Inherited weapon or pocket changes
+/// and changes to the bandage stack size must invalidate the original save.
 #[test]
 fn checkpoints_bind_the_resolved_definition_not_the_catalog_index() {
     let crt = Sandbox::with_local_tiles();
@@ -136,9 +228,10 @@ fn checkpoints_bind_the_resolved_definition_not_the_catalog_index() {
         {"type":"GENERIC","id":"bat","bashing":26},
         {"type":"GENERIC","id":"cudgel","bashing":8},
         {"type":"GENERIC","id":"2h_flail_wood","bashing":30},
-        {"type":"ARMOR","id":"jacket_leather","material_thickness":3},
+        {"type":"ARMOR","abstract":"coat","material_thickness":3,"storage":"1 L"},
+        {"type":"ARMOR","id":"jacket_leather","copy-from":"coat"},
         {"type":"ARMOR","id":"kevlar","material_thickness":6},
-        {"type":"COMESTIBLE","id":"bandages","charges":3,
+        {"type":"COMESTIBLE","id":"bandages","charges":3,"stack_size":9,
          "use_action":{"type":"heal","bandages_power":4,"move_cost":300}},
         {"type":"GENERIC","id":"my_club","copy-from":"base","relative":{"bashing":6}},
         {"type":"GENERIC","abstract":"base","weight":"520 g","volume":"1 ml","bashing":11}
@@ -169,15 +262,20 @@ fn checkpoints_bind_the_resolved_definition_not_the_catalog_index() {
         .push(json!({"type":"GENERIC","id":"a_decoy"}));
     fs::write(&path, records.to_string()).unwrap();
     assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), state);
-    for field in ["bashing", "volume"] {
+    for (id, field) in [
+        ("base", "bashing"),
+        ("base", "volume"),
+        ("coat", "storage"),
+        ("bandages", "stack_size"),
+    ] {
         let mut changed = records.clone();
-        let parent = changed
+        let definition = changed
             .as_array_mut()
             .unwrap()
             .iter_mut()
-            .find(|it| it["abstract"] == "base")
+            .find(|it| it["abstract"] == id || it["id"] == id)
             .unwrap();
-        parent.as_object_mut().unwrap().remove(field);
+        definition.as_object_mut().unwrap().remove(field);
         fs::write(&path, changed.to_string()).unwrap();
         let out = crt.run(&["--load", SAVE, "--replay", "=", "--save", SAVE]);
         assert!(!out.status.success() && out.stdout.is_empty());
@@ -552,7 +650,7 @@ fn previous_versions_are_neither_loaded_nor_overwritten() {
     let path = crt.dir.join(SAVE);
     let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     for version in [
-        "0.11.0", "0.10.0", "0.9.0", "0.8.0", "0.7.0", "0.6.0", "0.5.0", "0.4.0",
+        "0.12.0", "0.11.0", "0.10.0", "0.9.0", "0.8.0", "0.7.0", "0.6.0", "0.5.0", "0.4.0",
     ] {
         if version == "0.9.0" {
             saved["game"].as_object_mut().unwrap().remove("survivor");

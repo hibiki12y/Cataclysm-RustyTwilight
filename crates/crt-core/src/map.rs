@@ -18,6 +18,12 @@ impl Cell<'_> {
         (base != 0).then_some(base + extra)
     }
 
+    /// avatar_action::move exempts closed safes from opening on a bump.
+    /// An unlocked safe can still be opened explicitly with the open command.
+    pub(crate) fn can_bump_open(self) -> bool {
+        !self.furniture.is_some_and(|f| f.id == "f_safe_c")
+    }
+
     pub fn transparent(self) -> bool {
         self.terrain.flags.contains("TRANSPARENT")
             && self

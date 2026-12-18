@@ -1,10 +1,15 @@
+mod items;
+
+pub use items::{ItemMenu, Sort};
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Action, Direction, Item, Outcome};
 
 use crate::mission::Mission;
 
 /// A complete, deterministic run through the northern corridor.
-const DEMO: &str = "dd wwwww wwwww dddddd dddddd dddddd";
+const TO_BATTERY: &str = "dd wwwww wwwww";
+const TO_RELAY: &str = "dddddd dddddd dddddd";
 
 #[derive(Default, Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -16,6 +21,14 @@ pub enum Mode {
     Reach,
     Overmap,
     Inventory,
+    Nearby,
+    Carried,
+}
+
+impl Mode {
+    pub fn item_list(self) -> bool {
+        matches!(self, Self::Nearby | Self::Carried)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -83,9 +96,10 @@ pub struct Session<'a> {
     pub(crate) initial: Mission<'a>,
     pub mission: Mission<'a>,
     pub mode: Mode,
+    pub menu: ItemMenu,
     pub guide: bool,
     pub notice: Option<Notice>,
-    // Retain paid actions, successful pace changes and one failed attempt for the status line.
+    // Retain state changes (including free drops) and one failed attempt for the status line.
     commands: String,
     committed: usize,
 }
@@ -96,6 +110,7 @@ impl<'a> Session<'a> {
             initial: mission.clone(),
             mission,
             mode: Mode::Move,
+            menu: ItemMenu::default(),
             guide: false,
             notice: None,
             commands: String::new(),
@@ -108,7 +123,7 @@ impl<'a> Session<'a> {
     }
 
     fn act(&mut self, key: char, action: Action) {
-        self.mode = Mode::Move;
+        self.cancel();
         if self.mission.phase.finished() {
             return;
         }
@@ -117,6 +132,14 @@ impl<'a> Session<'a> {
             Action::Open(_) => self.commands.push('o'),
             Action::Close(_) => self.commands.push('c'),
             Action::Reach(_) => self.commands.push('/'),
+            Action::Pickup(id) => self.commands.push_str(&format!(",{id}")),
+            Action::ToggleInstance(id) => self.commands.push_str(&format!(";{id}")),
+            Action::Drop { id, count, .. } => {
+                self.commands.push_str(&format!(";{id}*{count}"));
+                if key != '.' {
+                    self.commands.push('d');
+                }
+            }
             _ => {}
         }
         self.commands.push(key);
@@ -128,7 +151,7 @@ impl<'a> Session<'a> {
                 if self.commands.ends_with("!!!") {
                     self.commands.truncate(self.commands.len() - 2);
                 }
-            } else if cost == 0 {
+            } else if cost == 0 && !matches!(outcome, Outcome::Dropped(_)) {
                 return;
             }
             self.committed = self.commands.len();
@@ -138,7 +161,12 @@ impl<'a> Session<'a> {
     /// Replay the same actions used to determine the time budget.
     pub fn solution(&self) -> String {
         let Some(valley) = &self.initial.valley else {
-            return DEMO.into();
+            let pickup = if self.initial.world.manual_pickup() {
+                ",1. "
+            } else {
+                ""
+            };
+            return format!("{TO_BATTERY} {pickup}{TO_RELAY}");
         };
         let mut keys = String::with_capacity(valley.solution.len());
         for &action in &valley.solution {
@@ -160,6 +188,15 @@ impl<'a> Session<'a> {
                 Action::ToggleRun => '!',
                 Action::Bandage => 'f',
                 Action::ToggleGear(item) => gear_key(item),
+                Action::Pickup(id) => {
+                    keys.push_str(&format!(",{id}"));
+                    '.'
+                }
+                Action::ToggleInstance(id) => {
+                    keys.push_str(&format!(";{id}"));
+                    'e'
+                }
+                Action::Drop { .. } => unreachable!("relay routes never discard supplies"),
             };
             keys.push(key);
         }
@@ -169,6 +206,17 @@ impl<'a> Session<'a> {
     pub fn key(&mut self, key: char) -> Result<()> {
         let key = key.to_ascii_lowercase();
         self.notice = None;
+        if self.mode.item_list() && (key != 'r' || self.menu.editing) {
+            return self.item_key(key);
+        }
+        if matches!(self.mode, Mode::Move | Mode::Inventory) && matches!(key, ',' | ';') {
+            self.mode = if key == ',' {
+                Mode::Nearby
+            } else {
+                Mode::Carried
+            };
+            return Ok(());
+        }
         if self.mode == Mode::Overmap && !matches!(key, 'm' | 'r') {
             bail!("close the overmap with m first");
         }
@@ -240,7 +288,7 @@ impl<'a> Session<'a> {
             'r' => {
                 self.mission = self.initial.clone();
                 self.guide = false;
-                self.mode = Mode::Move;
+                self.cancel();
                 self.commands.clear();
                 self.committed = 0;
                 return Ok(());
@@ -255,7 +303,7 @@ impl<'a> Session<'a> {
             Mode::Move => Action::Step(direction),
             Mode::Open => Action::Open(direction),
             Mode::Close => Action::Close(direction),
-            Mode::Overmap | Mode::Inventory | Mode::Reach => {
+            Mode::Overmap | Mode::Inventory | Mode::Reach | Mode::Nearby | Mode::Carried => {
                 unreachable!("modal input handled above")
             }
         };
@@ -265,7 +313,7 @@ impl<'a> Session<'a> {
 
     pub fn replay(&mut self, keys: &str) -> Result<()> {
         for (i, key) in keys.chars().enumerate() {
-            if !key.is_whitespace() {
+            if !key.is_whitespace() || (self.menu.editing && key == ' ') {
                 self.key(key)
                     .with_context(|| format!("replay character {}", i + 1))?;
             }

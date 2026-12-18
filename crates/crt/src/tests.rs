@@ -20,11 +20,20 @@ fn catalog() -> &'static Catalog {
 }
 
 fn valley(seed: u64) -> Session<'static> {
-    Session::new(Mission::valley(catalog(), seed, None, None).unwrap())
+    Session::new(Mission::valley(catalog(), seed, None, None, Default::default()).unwrap())
 }
 
 fn survival(seed: u64) -> Session<'static> {
-    Session::new(Mission::valley(catalog(), seed, Some(Survivor::new(catalog())), None).unwrap())
+    Session::new(
+        Mission::valley(
+            catalog(),
+            seed,
+            Some(Survivor::new(catalog())),
+            None,
+            Default::default(),
+        )
+        .unwrap(),
+    )
 }
 
 fn assert_fits(session: &Session, cols: u16, rows: u16) {
@@ -729,6 +738,7 @@ fn new_collectible_is_carried_without_a_weapon_action() {
         42,
         Some(Survivor::new(catalog())),
         Some("digital_urbex_map"),
+        Default::default(),
     )
     .unwrap();
     let mut session = Session::new(mission);
@@ -755,3 +765,5 @@ fn new_collectible_is_carried_without_a_weapon_action() {
     let restored = checkpoint::decode(&bytes, catalog()).unwrap();
     assert_eq!(crate::report(&restored.mission), state);
 }
+
+mod pickup;

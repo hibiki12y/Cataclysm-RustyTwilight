@@ -1,6 +1,7 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
 mod inventory;
+mod items;
 mod preview;
 #[cfg(test)]
 mod tests;
@@ -64,6 +65,16 @@ pub struct View {
 fn seconds(moves: u64) -> String {
     let rate = u64::from(MOVES_PER_TURN);
     format!("{}.{:02}", moves / rate, moves % rate)
+}
+
+/// Retain subgram weights so both lists and the inventory show the same total.
+fn grams(mg: u64) -> String {
+    if mg % 1000 == 0 {
+        return (mg / 1000).to_string();
+    }
+    format!("{}.{:03}", mg / 1000, mg % 1000)
+        .trim_end_matches('0')
+        .to_owned()
 }
 
 /// Reserve space for shortcuts and quantities even with wide or long BN names.
@@ -370,7 +381,34 @@ impl View {
                 && !game.world.stopped_running()
                 && !matches!(stacks[0].0, Item::Dynamic(_)))
         {
-            return String::new();
+            if game.phase.finished() {
+                return String::new();
+            }
+            let nearby = game
+                .world
+                .instances()
+                .filter(|it| {
+                    it.position
+                        .is_some_and(|pos| game.world.can_access_items(pos))
+                })
+                .count();
+            let mode = if game.world.manual_pickup() {
+                self.language.text("수동", "Manual")
+            } else {
+                self.language.text("자동", "Auto")
+            };
+            return self.paint(
+                DIM,
+                format!(
+                    "  {mode}   [,] {} {nearby}   [;] {}",
+                    self.language.text("주변", "Nearby"),
+                    if game.survival {
+                        self.language.text("내려놓기·장착", "Drop / equip")
+                    } else {
+                        self.language.text("내려놓기", "Drop")
+                    }
+                ),
+            );
         }
         let mut names = String::new();
         let mut icons = String::new();
@@ -451,12 +489,14 @@ impl View {
                     )
                 );
             }
-            Mode::Move | Mode::Overmap | Mode::Inventory => {}
+            Mode::Move | Mode::Overmap | Mode::Inventory | Mode::Nearby | Mode::Carried => {}
         }
         let Some((outcome, cost)) = game.last else {
             if game.survival {
                 let damage = game.world.attack_damage();
-                let duration = seconds(u64::from(game.world.attack_cost()));
+                let duration = seconds(u64::from(
+                    game.world.load().elapsed(game.world.attack_cost()),
+                ));
                 let duration = duration.strip_suffix(".00").unwrap_or(&duration);
                 return match self.language {
                     Language::Ko => {
@@ -474,6 +514,13 @@ impl View {
             .into();
         };
         let text = match outcome {
+            Outcome::TooHeavy => tr("운반 무게 한도를 초과합니다.", "Over the weight limit."),
+            Outcome::CannotDrop => tr(
+                "바닥에 놓을 수 없는 물건입니다.",
+                "This item cannot be dropped loose.",
+            ),
+            Outcome::NoStorage => tr("수납 공간이 부족합니다.", "Not enough storage space."),
+            Outcome::Dropped(_) => tr("물건을 내려놓았습니다.", "Dropped the item."),
             Outcome::Running => tr("달리기를 시작합니다.", "Started running."),
             Outcome::Walking => tr("걷기로 전환했습니다.", "Switched to walking."),
             Outcome::TooTired => tr(
@@ -486,7 +533,7 @@ impl View {
             Outcome::Moved if game.world.last_pickups().len() > 1 => {
                 tr("보급품 획득", "Supplies collected.")
             }
-            Outcome::Moved => match game.world.last_pickup() {
+            Outcome::Moved | Outcome::PickedUp(_) => match game.world.last_pickup() {
                 Some(Item::Battery) => tr("배터리 획득", "Picked up the battery."),
                 Some(Item::Bandage) => tr("붕대 획득", "Picked up bandages."),
                 Some(Item::Bat) => tr("야구 방망이 획득", "Picked up a bat."),
@@ -663,16 +710,27 @@ impl View {
                 None => String::new(),
             },
         ];
-        if session.mode == Mode::Inventory {
+        if session.mode.item_list() {
+            lines.extend(self.items(session, cols, rows));
+        } else if session.mode == Mode::Inventory {
             lines.extend(self.inventory(game, cols, rows));
         } else if let (Some(valley), Mode::Overmap) = (&game.valley, session.mode) {
             lines.extend(self.overmap(game, &valley.region));
             lines.push(String::new());
             lines.push(
-                tr(
-                    " @ 현재 구역   * 창고   > 중계탑",
-                    " @ Your sector   * Depot   > Radio tower",
-                )
+                if game.phase == Phase::FindBattery
+                    && valley.region.landmark(crt_core::overmap::Site::Depot) != Some(game.battery)
+                {
+                    tr(
+                        " @ 현재 구역   * 배터리   D 창고   > 중계탑",
+                        " @ You   * Battery   D Depot   > Radio tower",
+                    )
+                } else {
+                    tr(
+                        " @ 현재 구역   * 창고   > 중계탑",
+                        " @ Your sector   * Depot   > Radio tower",
+                    )
+                }
                 .into(),
             );
             lines.push(

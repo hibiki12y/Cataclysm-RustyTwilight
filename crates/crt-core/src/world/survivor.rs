@@ -3,7 +3,7 @@
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{Item, Outcome, World, MOVES_PER_TURN};
+use super::{Item, Load, Outcome, World, MOVES_PER_TURN};
 use crate::{ArmorStats, BodyPart, Catalog, WeaponStats};
 
 /// Validate deserialized profiles against the active catalog before calculating costs.
@@ -143,14 +143,14 @@ impl World<'_> {
         })
     }
 
-    pub(super) fn advance_stamina(&mut self, result: Outcome, moves: u32, turns: u64) {
+    pub(super) fn advance_stamina(&mut self, result: Outcome, moves: u32, turns: u64, load: Load) {
         let Some(mut s) = self.survivor else {
             return;
         };
         let rules = self.map.catalog().stamina_rules();
         let burn = match result {
             Outcome::Hit | Outcome::Killed => self.stamina_cost(),
-            Outcome::Moved => s.move_burn(moves, rules, self.running),
+            Outcome::Moved => s.loaded_move_burn(moves, rules, self.running, load),
             _ => 0,
         };
         // A depleted survivor can still swing. Clamp the charge before recovering.

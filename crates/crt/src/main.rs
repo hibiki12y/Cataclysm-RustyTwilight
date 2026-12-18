@@ -18,7 +18,7 @@ use anyhow::{bail, ensure, Context, Result};
 use crt_core::{BodyPart, Catalog, Item, Survivor};
 
 use controls::{Mode, Session};
-use mission::{Mission, Phase};
+use mission::{Mission, Phase, PickupMode};
 use view::{Language, SpawnFormat, View};
 
 const NAME: &str = "Cataclysm: Rusty Twilight";
@@ -26,7 +26,8 @@ const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select d
 
 const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival]
     [--strength N] [--dexterity N] [--melee N] [--stamina N]
-    [--shelter-item ID] [--load PATH] [--save PATH]
+    [--shelter-item ID] [--manual-pickup [--dangerous-pickups]]
+    [--load PATH] [--save PATH]
     [--check-data | --list-items | --item-info ID | --list-maps |
      --mapgen ID [--spawns map|json] |
      --overmap | --route | --demo | --replay KEYS]
@@ -41,6 +42,9 @@ const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--su
   --stamina N      Starting stamina, 0 to the data maximum (default full, normally 10000)
   --shelter-item ID  Place two copies one square north of the survival start
                      (default bat_metal_bolted if present in the BN data)
+  --manual-pickup  Select nearby items with , instead of collecting them on a step.
+                   In survival, check weight and storage. First gear can go straight on.
+  --dangerous-pickups  With --survival --manual-pickup, allow up to 4x safe weight.
   --load PATH      Resume a CRT checkpoint, including its seed and mode
   --save PATH      Save on exit or after replay. Also sets the manual save path.
   --overmap        Print the regional map (default seed 0, or 42 with --survival)
@@ -62,8 +66,12 @@ Run crt without arguments to play the fixed relay mission.
 Move with arrows, WASD, hjkl or numpad 1-9. Diagonals also use yubn.
 Bump a door to open it, or type o/c followed by a direction to open/close.
 In the valley, m toggles the overmap and g toggles guidance to the next goal.
-Step on * batteries, ! bandages or & mixed supplies to collect everything.
-Press i for inventory.
+By default, step on * batteries, ! bandages or & mixed supplies to collect everything.
+Press i for inventory. Use , for nearby items or ; for carried items.
+Move with W/S or type an item number. Enter or . picks up or drops here.
+For carried items use e to equip, * then a count to split, d then a direction
+to drop nearby. T sorts, / searches by BN id or name (. ends search).
+Esc or the menu key cancels. Try --survival --replay \",12. ;12e ;12d6\".
 In survival, step into Z (zombie), z (decayed) or B (tough) to strike.
 Press ! in movement mode to toggle running for free. Running needs over 10%
 stamina to start. Dropping to 10% or less on a step switches you back to walking.
@@ -74,11 +82,11 @@ Go north one step for two bolted bats. Press = to wield or stow a new melee weap
 With the flail, press / then a direction to strike up to two squares away.
 The first enemy in that direction is hit. A wall or closed door stops the attack.
 Select gear to equip or switch it. Select it again to put it away. Press f to bandage.
-These keys also work from the inventory. Each gear change costs 1 s.
+These keys also work from the inventory. Gear changes cost 1 s at normal speed.
 Below 25% stamina, attacks take longer. Wait to recover. Check costs with i.
 Press p in live play to save to --save, --load or crt-save.json, in that order.
 Use --load and --save only with play or --replay. Loading restores seed, mode and stats.
-Wait with . or 5, restart with r, quit with q. Spaces in a replay are ignored.";
+Wait with . or 5, restart with r, quit with q. Replay spaces are ignored outside searches.";
 
 enum Command {
     Play,
@@ -158,6 +166,8 @@ fn main() -> Result<()> {
     let mut seed = None;
     let mut spawns = None;
     let mut survival = false;
+    let mut manual = false;
+    let mut dangerous = false;
     let mut stats = SurvivorOptions::default();
     let mut shelter_item = None;
     let mut data_dir = None;
@@ -200,6 +210,16 @@ fn main() -> Result<()> {
                     Some("ko") => Language::Ko,
                     _ => bail!("--lang requires ko or en"),
                 };
+                continue;
+            }
+            Some(flag @ ("--manual-pickup" | "--dangerous-pickups")) => {
+                let enabled = if flag == "--manual-pickup" {
+                    &mut manual
+                } else {
+                    &mut dangerous
+                };
+                ensure!(!*enabled, "{flag} can only be used once");
+                *enabled = true;
                 continue;
             }
             Some("--survival") => {
@@ -290,9 +310,28 @@ fn main() -> Result<()> {
     );
     let custom_stats = stats != SurvivorOptions::default();
     ensure!(
-        load_path.is_none() || (seed.is_none() && !survival && !custom_stats && shelter_item.is_none()),
-        "--load restores its own seed, mode and survivor. Omit --seed, --survival, --shelter-item and survivor options"
+        load_path.is_none() || (seed.is_none() && !survival && !custom_stats && shelter_item.is_none() && !manual && !dangerous),
+        "--load restores its own seed, mode and survivor. Omit --seed, --survival, --shelter-item, pickup and survivor options"
     );
+    ensure!(
+        !dangerous || (manual && survival),
+        "--dangerous-pickups requires --survival and --manual-pickup"
+    );
+    ensure!(
+        !manual
+            || !matches!(
+                command,
+                Command::Mapgen(_) | Command::ListMaps | Command::ListItems | Command::ItemInfo(_)
+            ),
+        "--manual-pickup requires a mission"
+    );
+    let pickup = if dangerous {
+        PickupMode::Dangerous
+    } else if manual {
+        PickupMode::Manual
+    } else {
+        PickupMode::Automatic
+    };
     let shelter_item = shelter_item.as_deref();
     ensure!(
         survival || shelter_item.is_none(),
@@ -353,7 +392,7 @@ fn main() -> Result<()> {
         }
         Command::CheckData => {
             let (data, checked) = Catalog::check(&data_dir).context(DATA_HINT)?;
-            let mission = load_mission(&data, seed, survivor(&data), shelter_item)?;
+            let mission = load_mission(&data, seed, survivor(&data), shelter_item, pickup)?;
             let map = mission.world.map();
             let label = if seed.is_some() { "valley" } else { "relay" };
             let mut suffix = seed.map(|n| format!(" seed={n}")).unwrap_or_default();
@@ -405,7 +444,7 @@ fn main() -> Result<()> {
         Command::Route => {
             let data = load()?;
             let profile = survivor(&data);
-            let session = Session::new(load_mission(&data, seed, profile, shelter_item)?);
+            let session = Session::new(load_mission(&data, seed, profile, shelter_item, pickup)?);
             if let Some(seed) = seed {
                 match profile {
                     Some(p) if custom_stats => eprintln!(
@@ -419,6 +458,9 @@ fn main() -> Result<()> {
             if let Some(id) = shelter_item {
                 eprintln!("shelter_item={id}");
             }
+            if manual {
+                eprintln!("manual_pickup=true dangerous_pickups={dangerous}");
+            }
             println!("{}", session.solution());
         }
         Command::Replay(_) | Command::Play | Command::Demo | Command::Overmap => {
@@ -426,7 +468,13 @@ fn main() -> Result<()> {
             let mut session = match &load_path {
                 Some(path) => checkpoint::load(path, &data)
                     .with_context(|| format!("loading {}", path.display()))?,
-                None => Session::new(load_mission(&data, seed, survivor(&data), shelter_item)?),
+                None => Session::new(load_mission(
+                    &data,
+                    seed,
+                    survivor(&data),
+                    shelter_item,
+                    pickup,
+                )?),
             };
             let interactive = matches!(command, Command::Play)
                 && io::stdin().is_terminal()
@@ -491,7 +539,18 @@ fn report(game: &Mission) -> serde_json::Value {
         result["relay"] = json!([game.relay.x, game.relay.y]);
         result["world_size"] = json!([game.world.map().width(), game.world.map().height()]);
     }
+    if game.world.manual_pickup() {
+        result["manual_pickup"] = true.into();
+        result["dangerous_pickups"] = game.world.dangerous_pickups().into();
+        result["battery"] = json!([game.battery.x, game.battery.y]);
+    }
     if let Some(survivor) = game.world.survivor() {
+        let load = game.world.load();
+        result["load"] = json!({
+            "weight_mg": load.weight_mg, "capacity_mg": load.capacity_mg,
+            "volume_ml": load.volume_ml, "storage_ml": load.storage_ml,
+            "speed": load.speed()
+        });
         result["survival"] = true.into();
         result["survivor"] = json!(survivor);
         result["survivor"]["stamina_max"] = game.world.stamina_max().into();
@@ -515,26 +574,13 @@ fn report(game: &Mission) -> serde_json::Value {
             "weapon": game.world.weapon().map(|i| game.world.item_id(i)),
             "armor": game.world.armor().map(|i| game.world.item_id(i)),
             "attack_damage": game.world.attack_damage(),
-            "attack_cost": game.world.attack_cost(),
+            "attack_cost": load.elapsed(game.world.attack_cost()),
             "stamina_cost": game.world.stamina_cost(),
             "reach": game.world.reach(),
             "protection": game.world.protection(),
             "coverage": armor.map_or(0, |stats| stats.coverage),
             "covers": covers,
         });
-        result["item_instances"] = game
-            .world
-            .instances()
-            .map(|it| {
-                json!({
-                    "instance": it.id,
-                    "id": game.world.item_id(it.kind),
-                    "position": it.position.map(|p| [p.x, p.y]),
-                    "count": it.count,
-                    "equipped": it.equipped,
-                })
-            })
-            .collect();
         if let Some(part) = game.world.last_hit_part() {
             result["last_hit"] = json!({
                 "part": part.id(),
@@ -548,6 +594,21 @@ fn report(game: &Mission) -> serde_json::Value {
             .map(|z| json!({"id": z.kind.id(), "position": [z.position.x, z.position.y], "hp": z.hp}))
             .collect();
     }
+    if game.survival || game.world.manual_pickup() {
+        result["item_instances"] = game
+            .world
+            .instances()
+            .map(|it| {
+                json!({
+                    "instance": it.id,
+                    "id": game.world.item_id(it.kind),
+                    "position": it.position.map(|p| [p.x, p.y]),
+                    "count": it.count,
+                    "equipped": it.equipped,
+                })
+            })
+            .collect();
+    }
     for (item, count) in game.world.inventory() {
         result["inventory"][game.world.item_id(item)] = count.into();
     }
@@ -559,10 +620,15 @@ fn load_mission<'a>(
     seed: Option<u64>,
     survivor: Option<Survivor>,
     shelter_item: Option<&str>,
+    pickup: PickupMode,
 ) -> Result<Mission<'a>> {
     match seed {
-        Some(n) => Mission::valley(data, n, survivor, shelter_item)
+        Some(n) => Mission::valley(data, n, survivor, shelter_item, pickup)
             .with_context(|| format!("generating valley seed {n}")),
-        None => Mission::new(data),
+        None => {
+            let mut mission = Mission::new(data)?;
+            pickup.configure(&mut mission.world);
+            Ok(mission)
+        }
     }
 }
