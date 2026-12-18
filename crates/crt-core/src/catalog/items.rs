@@ -127,6 +127,8 @@ pub struct ItemDefinition {
     pub weapon_categories: BTreeSet<String>,
     #[serde(skip)]
     pub mutagen: Option<super::Mutagen>,
+    #[serde(skip)]
+    pub injection: Option<super::Injection>,
     /// Martial manuals occur in both legacy BOOK and modern book_data records.
     #[serde(skip)]
     pub martial_art: Option<String>,
@@ -866,6 +868,7 @@ impl Loaded {
             self.food.apply(record)?;
             if let Some(action) = record.get("use_action") {
                 def.mutagen = super::Mutagen::read(action);
+                def.injection = super::Injection::read(action)?;
             }
             if let Some(seed) = record.get("seed_data") {
                 def.seed = Some(super::Seed::read(seed)?);

@@ -132,6 +132,7 @@ impl World<'_> {
     pub(in crate::world) fn spell_survivor(&self) -> Option<Survivor> {
         let mut s = self.survivor?;
         s.strength = self.implant_strength(s.strength);
+        s.dexterity = self.mutation_modifiers().dexterity.apply(s.dexterity);
         #[cfg(feature = "lua")]
         {
             s.dexterity = s.dexterity.saturating_add(self.rpg_bonus(1));
@@ -147,6 +148,7 @@ impl World<'_> {
     }
     pub(super) fn spell_intelligence(&self) -> u8 {
         let base = self.magic.as_ref().expect("magic enabled").intelligence;
+        let base = self.mutation_modifiers().intelligence.apply(base);
         #[cfg(feature = "lua")]
         let base = base.saturating_add(self.rpg_bonus(2));
         (i32::from(base) + self.implant_stat("INT") + self.spell_bonus(|r| r.intelligence))

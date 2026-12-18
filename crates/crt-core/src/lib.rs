@@ -20,11 +20,12 @@ pub use catalog::{
     AmmoStats, ArmorLayer, ArmorProfile, ArmorStats, AttackArea, AttackTiming, BandageStats,
     BandageTreatment, Bash, BatteryStats, Bionic, BodyPart, Catalog, Construction, ContainerStats,
     DamageType, DamageUnit, Debris, Definition, Device, DurabilityStats, ExplosionStats, FieldKind,
-    FoodStats, GunStats, HarvestEntry, InjuryRules, ItemDefinition, LifeCycle, MagazineStats,
-    MartialStyle, MonsterCombat, MonsterDefinition, Mutagen, Mutation, MutationEffects, NeedsRates,
-    Seed, ShotStats, Side, SiteRules, SpecialAttack, Spell, SpellEffect, SpellEnergy, SpellRules,
-    SpellShape, StaminaRules, Tactics, Technique, TechniqueEffects, Upgrade, WeaponStats, Weather,
-    ZombieKind, ZombieStats,
+    FoodStats, GunStats, HarvestEntry, Injection, InjuryRules, ItemDefinition, LifeCycle,
+    MagazineStats, MartialStyle, MonsterCombat, MonsterDefinition, Mutagen, Mutation,
+    MutationCategory, MutationEffects, MutationModifiers, NeedsRates, Seed, ShotStats, Side,
+    SiteRules, SpecialAttack, Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape,
+    StaminaRules, StatModifier, Tactics, Technique, TechniqueEffects, Upgrade, WeaponStats,
+    Weather, ZombieKind, ZombieStats,
 };
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route};

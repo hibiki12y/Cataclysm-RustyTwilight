@@ -461,7 +461,13 @@ impl World<'_> {
         self.senses
             .as_ref()
             .and_then(|s| s.heard(p, self.elapsed_moves))
-            .map_or(0, |(v, _)| v)
+            .map_or(0, |(v, _)| {
+                if p == self.player {
+                    (f32::from(v) * self.mutation_modifiers().hearing_modifier) as u8
+                } else {
+                    v
+                }
+            })
     }
 
     pub fn scent_at(&self, p: Point) -> u8 {

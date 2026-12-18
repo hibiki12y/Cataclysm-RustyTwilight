@@ -1,9 +1,12 @@
 //! An acquired mutation may replace its direct predecessor. Preserve the
 //! original traits and the ordered upgrades so purification can undo them.
 
+mod effects;
+mod progression;
 use super::World;
 use crate::{random::Random, Catalog, Item, Mutagen, Mutation, MutationEffects};
 use anyhow::{ensure, Context, Result};
+use progression::DoseEvent;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -21,6 +24,10 @@ pub(super) struct Mutations {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     appearance: std::collections::BTreeMap<String, String>,
     rolls: Random,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progression: Option<Vec<DoseEvent>>,
+    #[serde(skip)]
+    modifiers: crate::MutationModifiers,
     #[serde(skip)]
     active: BTreeSet<String>,
     #[serde(skip)]
@@ -31,18 +38,18 @@ impl Mutations {
     fn eligible(&self, data: &Catalog, m: &Mutation) -> bool {
         let has =
             |options: &BTreeSet<String>| options.is_empty() || !self.active.is_disjoint(options);
-        m.valid
+        (m.valid || self.progression.is_some())
             && !m.threshold
             && !m.profession
             && !m.debug
-            && m.supported()
-            && !m.category.is_empty()
+            && (self.progression.is_some() || (m.supported() && !m.category.is_empty()))
             && !self.base.contains(&m.id)
             && !self.imported.contains(&m.id)
             && !self.acquired.contains(&m.id)
             && has(&m.prereqs)
             && has(&m.prereqs2)
             && has(&m.threshreq)
+            && (self.progression.is_none() || self.has_tier(data, m))
             && self.active.is_disjoint(&m.cancels)
             && self.active.iter().all(|id| {
                 let other = data.mutation(id).expect("validated trait");
@@ -79,7 +86,10 @@ impl Mutations {
         self.active.extend(self.imported.iter().cloned());
         for id in std::mem::take(&mut self.acquired) {
             let m = data.mutation(&id).context("unknown acquired trait")?;
-            ensure!(self.eligible(data, m), "invalid mutation chain at {id}");
+            ensure!(
+                (self.progression.is_some() && m.threshold) || self.eligible(data, m),
+                "invalid mutation chain at {id}"
+            );
             self.acquire(data, m);
         }
         #[cfg(feature = "lua")]
@@ -103,6 +113,9 @@ impl Mutations {
     }
 
     fn update(&mut self, data: &Catalog) {
+        if self.progression.is_some() {
+            self.update_modifiers(data);
+        }
         let traits = self
             .active
             .iter()
@@ -224,6 +237,8 @@ impl<'a> World<'a> {
             base,
             imported: BTreeSet::new(),
             acquired: Vec::new(),
+            progression: None,
+            modifiers: Default::default(),
             #[cfg(feature = "lua")]
             appearance: Default::default(),
             rolls: Random(self.combat.0 ^ 0x6d75_7461_6765_6e73),
@@ -273,7 +288,20 @@ impl<'a> World<'a> {
             return;
         };
         if let Some(state) = &mut self.mutations {
-            state.dose(data, dose);
+            if let Some(events) = &mut state.progression {
+                events.push(DoseEvent {
+                    at: self.elapsed_moves,
+                    item: data
+                        .definition_for_item(item)
+                        .expect("known dose")
+                        .id
+                        .clone(),
+                });
+                state.oral(data, dose);
+                self.resize_mutation_health();
+            } else {
+                state.dose(data, dose);
+            }
             self.invalidate_visibility();
         }
     }
@@ -311,6 +339,7 @@ impl<'a> World<'a> {
             saved.appearance.is_empty() || (self.has_lua_haircut() && self.elapsed_moves > 0),
             "unauthorized appearance change"
         );
+        initial.validate_history(self.map.catalog(), saved, self.elapsed_moves)?;
         let mut next = saved.clone();
         next.rebuild(self.map.catalog())?;
         ensure!(

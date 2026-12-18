@@ -71,9 +71,19 @@ impl World<'_> {
             .instance(container)
             .context("unknown liquid container")?;
         ensure!(
-            host.position.is_some() && self.contents(container).is_none(),
+            host.position.is_some(),
             "expected an empty container on the map"
         );
+        self.fill_empty_vessel(container, liquid, charges)
+    }
+
+    pub(in crate::world) fn fill_empty_vessel(
+        &mut self,
+        container: u64,
+        liquid: Item,
+        charges: u16,
+    ) -> Result<u64> {
+        ensure!(self.contents(container).is_none(), "vessel is occupied");
         ensure!(
             charges > 0 && charges <= self.remaining_charges(container, liquid),
             "container {container} cannot hold {charges} charges of {liquid:?}"

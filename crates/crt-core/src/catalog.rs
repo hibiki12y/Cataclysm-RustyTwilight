@@ -45,7 +45,10 @@ pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
 pub use magic::{Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};
 pub use martial::{AttackArea, MartialStyle, Technique, TechniqueEffects};
 pub use monsters::MonsterDefinition;
-pub use mutations::{Mutagen, Mutation, MutationEffects};
+pub use mutations::{
+    Injection, Mutagen, Mutation, MutationCategory, MutationEffects, MutationModifiers,
+    StatModifier,
+};
 pub use protection::{ArmorLayer, ArmorProfile};
 pub use ranged::{AmmoStats, ExplosionStats, GunStats, MagazineStats, ShotStats};
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
@@ -200,8 +203,10 @@ pub struct Catalog {
     injuries: InjuryRules,
     stamina: StaminaRules,
     needs: NeedsRates,
+    healing_rate: f32,
     pub(crate) climate: environment::Climate,
     builds: BTreeMap<String, Construction>,
+    mutation_categories: BTreeMap<String, MutationCategory>,
     mutations: BTreeMap<String, Mutation>,
     magic: magic::MagicRules,
     implants: bionics::Implants,
@@ -598,8 +603,10 @@ struct Sources {
     injuries: injury::Sources,
     stamina: stamina::Options,
     needs: food::Options,
+    healing_rate: Option<f32>,
     climate: environment::Climate,
     builds: BTreeMap<String, serde_json::Value>,
+    mutation_categories: BTreeMap<String, MutationCategory>,
     mutations: BTreeMap<String, serde_json::Value>,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
     arts: martial::MartialArts,
@@ -642,6 +649,12 @@ impl Sources {
                 return self.climate.add(header.kind.as_ref(), text)
             }
             "martial_art" | "technique" => return self.arts.add(header.kind.as_ref(), text),
+            "mutation_category" => {
+                let category = MutationCategory::read(text)?;
+                self.mutation_categories
+                    .insert(category.id.clone(), category);
+                return Ok(());
+            }
             "mutation" => {
                 let row = serde_json::from_str(text)?;
                 let id = optional::id(&row)?.to_owned();
@@ -686,7 +699,12 @@ impl Sources {
             }
             "disease_type" => return self.needs.add(&serde_json::from_str(text)?),
             "EXTERNAL_OPTION" => {
-                let record = serde_json::from_str(text)?;
+                let record: serde_json::Value = serde_json::from_str(text)?;
+                if record["name"] == "PLAYER_HEALING_RATE" {
+                    let rate = record["value"].as_f64().context("invalid healing rate")? as f32;
+                    ensure!(rate.is_finite() && rate >= 0., "invalid healing rate");
+                    self.healing_rate = Some(rate);
+                }
                 self.stamina.add(&record)?;
                 self.magic.option(&record)?;
                 self.needs.add(&record)?;
@@ -832,6 +850,7 @@ impl Sources {
             hit_weights: self.hit_weights.resolve()?,
             stamina: self.stamina.resolve(),
             needs: self.needs.rates,
+            healing_rate: self.healing_rate.unwrap_or(0.0002),
             climate: self.climate,
             builds,
             gates: self.gates,
@@ -839,6 +858,7 @@ impl Sources {
             arts: self.arts,
             magic: self.magic,
             implants: self.implants,
+            mutation_categories: self.mutation_categories,
             mutations: mutations::resolve(self.mutations)?,
             palettes: self.palettes,
             region: Region::default(),

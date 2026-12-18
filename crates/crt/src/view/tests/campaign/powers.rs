@@ -384,3 +384,70 @@ fn operation_tabs_and_fuel_are_visible_at_minimum_size() {
     assert!(s.mission.world.last_surgery().unwrap().fault.is_some());
     replayed(initial, &s);
 }
+
+/// Use the real supplies and replay keys in both languages. The dose panel
+/// must explain the syringe and the threshold must appear after exposure.
+#[test]
+fn serum_and_threshold_fit_at_minimum_size() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        powers: crate::mission::PowerOptions {
+            mutation_kit: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let initial = start.build(data, Some(maps)).unwrap();
+    let mut s = Session::new(initial.clone());
+    s.replay("0d").unwrap();
+    screens(&s, |lang, screen| {
+        for value in [
+            "iv_mutagen_alpha",
+            lang.text("주사기 준비됨", "Syringe ready"),
+            lang.text("한 번 주사", "inject one dose"),
+            "ALPHA 0",
+            "-50 kcal",
+        ] {
+            assert!(screen.contains(value), "{value} missing from {screen}");
+        }
+    });
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    s.replay(".0d.0d.0d.0d.0d.0v").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("임계점 ALPHA", "Threshold ALPHA")),
+            "{screen}"
+        );
+    });
+    assert_eq!(s.mission.world.mutation_threshold(), Some(("ALPHA", 1)));
+    replayed(initial, &s);
+}
+
+/// Inspect and try to inject without the tool. The error must be visible
+/// on the same row with no mutation, clock advance or consumed charge.
+#[test]
+fn serum_requires_syringe_on_screen() {
+    let mut initial = laboratory(&[], &[]);
+    let w = &mut initial.world;
+    w.enable_mutation_progression().unwrap();
+    w.give_starting_injection(w.map().catalog().item_kind("iv_purifier").unwrap())
+        .unwrap();
+    let before = state(w);
+    let mut s = Session::new(initial);
+    s.replay("0d").unwrap();
+    assert!(s.key('.').is_err());
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("주사기 필요", "Syringe required")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text("시간은 흐르지 않았습니다", "No time spent")),
+            "{screen}"
+        );
+    });
+    assert_eq!(state(&s.mission.world), before);
+}

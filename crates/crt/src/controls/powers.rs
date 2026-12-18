@@ -283,10 +283,13 @@ impl PowersMenu {
             .filter(|it| {
                 it.position.is_none()
                     && match self.page {
-                        PowersPage::Doses => world
-                            .food(it.id)
-                            .and_then(|food| world.item_definition(food.kind))
-                            .is_some_and(|def| def.mutagen.is_some()),
+                        PowersPage::Doses => {
+                            world.injection(it.id).is_some()
+                                || world
+                                    .food(it.id)
+                                    .and_then(|food| world.item_definition(food.kind))
+                                    .is_some_and(|def| def.mutagen.is_some())
+                        }
                         PowersPage::Install => world.implant_item(it.id).is_some(),
                         PowersPage::Fuel => {
                             world.battery(it.id).is_some_and(|cell| cell.charges > 0)
@@ -378,10 +381,17 @@ impl PowersMenu {
                     .context("no eligible item")?;
                 match self.page {
                     Doses => {
-                        ensure!(
-                            matches!(next.apply(Action::Consume(item.id)), Outcome::Consumed(_)),
-                            "cannot consume this dose"
-                        );
+                        if next.injection(item.id).is_some() {
+                            next.inject_mutagen(item.id)?;
+                        } else {
+                            ensure!(
+                                matches!(
+                                    next.apply(Action::Consume(item.id)),
+                                    Outcome::Consumed(_)
+                                ),
+                                "cannot consume this dose"
+                            );
+                        }
                         report.units = next.mutations().count() as u32;
                     }
                     Install => report.complete = next.install_bionic(item.id)?,
@@ -824,6 +834,13 @@ impl PowersMenu {
                 if let Some(item) = self.items(world).get(self.index) {
                     menu["instance"] = json!(item.id);
                     menu["id"] = json!(world.item_id(item.kind));
+                    if self.page == Doses {
+                        if let Some(stack) = world.injection(item.id) {
+                            menu["serum"] = json!(world.item_id(stack.kind));
+                            menu["charges"] = json!(stack.charges);
+                            menu["syringe"] = json!(world.has_syringe());
+                        }
+                    }
                     if world.surgery_enabled() && self.page == Install {
                         menu["operation"] =
                             json!(world.surgery_preview(world.item_id(item.kind), false).ok());

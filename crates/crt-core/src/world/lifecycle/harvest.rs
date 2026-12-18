@@ -64,10 +64,12 @@ impl World<'_> {
             .as_deref()
             .and_then(|id| data.harvest(id))
             .context("no harvest table")?;
+        let claws = self.mutation_modifiers().butchering_quality;
         let quality = self
             .instances()
             .filter(|item| item.position.is_none())
             .filter_map(|item| recipes.quality(self.item_id(item.kind), "BUTCHER"))
+            .chain((claws > 0).then_some(claws))
             .max()
             .context("a butcher tool is needed")?;
         let efficiency = (50 + 5 * i32::from(survival) + i32::from(quality)).clamp(10, 100) as u128;

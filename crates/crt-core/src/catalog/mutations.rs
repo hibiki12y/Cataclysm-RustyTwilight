@@ -1,6 +1,9 @@
 //! Runtime subset of BN mutation branches. The character builder independently
 //! checks starting points and professions, which are not used by mutagen.
 
+mod progression;
+pub use progression::{Injection, MutationCategory, MutationModifiers, StatModifier};
+
 use super::Catalog;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -57,6 +60,12 @@ pub struct Mutation {
     pub debug: bool,
     #[serde(flatten)]
     pub effects: MutationEffects,
+    #[serde(skip)]
+    pub modifiers: MutationModifiers,
+    #[serde(skip)]
+    pub non_thresh: bool,
+    #[serde(skip)]
+    pub threshold_tier: u8,
 }
 
 fn yes() -> bool {
@@ -142,6 +151,7 @@ fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
         "threshreq",
         "cancels",
         "changes_to",
+        "flags",
     ] {
         let add = child["extend"].get(field);
         let remove = child["delete"].get(field);
@@ -171,7 +181,8 @@ pub(super) fn resolve(rows: BTreeMap<String, Value>) -> Result<BTreeMap<String, 
         if row.get("abstract").is_some() {
             continue;
         }
-        let branch: Mutation = serde_json::from_value(row)?;
+        let mut branch: Mutation = serde_json::from_value(row.clone())?;
+        branch.read_extras(&row)?;
         let e = branch.effects;
         ensure!(
             [

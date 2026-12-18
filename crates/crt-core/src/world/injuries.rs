@@ -569,6 +569,26 @@ impl World<'_> {
         Ok(())
     }
 
+    pub(super) fn resize_mutation_health(&mut self) {
+        let e = self.mutation_modifiers();
+        let rules = self.map.catalog().injury_rules();
+        let strength = self.survivor.expect("survivor").strength;
+        let injuries = self
+            .injuries
+            .as_mut()
+            .expect("progression requires injuries");
+        for (part, state) in BodyPart::MAIN.into_iter().zip(&mut injuries.parts) {
+            let max = e.part_limit(rules, part, strength);
+            state.hp =
+                (u32::from(state.hp) * u32::from(max)).div_ceil(u32::from(state.max_hp)) as u16;
+            state.max_hp = max;
+            if state.hp == max {
+                state.fractured = false
+            }
+        }
+        self.sync_injuries();
+    }
+
     fn sync_injuries(&mut self) {
         let injuries = self.injuries.as_ref().expect("enabled");
         self.hp = injuries.vital_health();
@@ -647,6 +667,7 @@ impl World<'_> {
     }
 
     pub(super) fn advance_injuries(&mut self, moves: u32, now: u64) {
+        let healing = self.mutation_healing();
         let Some(injuries) = &mut self.injuries else {
             return;
         };
@@ -655,15 +676,37 @@ impl World<'_> {
         let rules = self.map.catalog().injury_rules();
         let mut injured = false;
         for second in before + 1..=now / turn {
-            if !injuries.has_effects() {
+            if !injuries.has_effects() && healing == 0. {
                 break;
             }
-            let lost = injuries.tick(
+            let mut lost = injuries.tick(
                 second,
                 rules,
                 &mut self.injury_rolls,
                 self.last_treated.is_some(),
             );
+            if healing != 0.
+                && second % u64::from(REGEN_INTERVAL) == 0
+                && injuries.vital_health() > 0
+            {
+                let amount = rounded(
+                    &mut self.injury_rolls,
+                    (healing.abs() * REGEN_INTERVAL as f32 * 1_000_000.).round() as u64,
+                    1_000_000,
+                );
+                for (part, state) in BodyPart::MAIN.into_iter().zip(&mut injuries.parts) {
+                    if healing < 0. {
+                        lost = lost.saturating_add(state.damage(
+                            part,
+                            amount,
+                            rules,
+                            &mut self.injury_rolls,
+                        ));
+                    } else if state.hp > 0 {
+                        state.heal(amount);
+                    }
+                }
+            }
             injured |= lost != 0;
             self.damage_taken = self.damage_taken.saturating_add(lost);
             if injuries.vital_health() == 0 {
@@ -689,9 +732,17 @@ impl Injuries {
 
     /// Dressing strength is derived locally, never trusted from a save.
     pub(super) fn restore_health(&mut self, strength: u8, rules: &InjuryRules) -> Result<u16> {
+        self.restore_mutated_health(strength, rules, Default::default())
+    }
+    pub(super) fn restore_mutated_health(
+        &mut self,
+        strength: u8,
+        rules: &InjuryRules,
+        e: crate::MutationModifiers,
+    ) -> Result<u16> {
         for (part, state) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {
             ensure!(
-                state.max_hp == rules.max_hp(part, strength) && state.hp <= state.max_hp,
+                state.max_hp == e.part_limit(rules, part, strength) && state.hp <= state.max_hp,
                 "invalid body part health"
             );
             ensure!(
@@ -727,5 +778,14 @@ impl Injuries {
             }
         }
         Ok(self.vital_health())
+    }
+}
+
+impl crate::MutationModifiers {
+    fn part_limit(self, rules: &InjuryRules, part: BodyPart, strength: u8) -> u16 {
+        let hp = rules.max_hp(part, self.strength.apply(strength));
+        ((f32::from(hp) + f32::from(self.hp_adjustment))
+            * (1. + self.hp_modifier + self.hp_modifier_secondary))
+            .clamp(1., f32::from(u16::MAX)) as u16
     }
 }

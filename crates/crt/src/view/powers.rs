@@ -6,7 +6,7 @@ use crate::{
     controls::{PowersMenu, PowersPage, Session},
     mission::Mission,
 };
-use crt_core::{Mutagen, SpellEnergy, SpellShape};
+use crt_core::{Injection, Mutagen, SpellEnergy, SpellShape};
 
 impl Language {
     fn power_page(self, page: PowersPage) -> &'static str {
@@ -48,6 +48,9 @@ impl View {
                 tr("주문 연습", "Practiced spell").into()
             }
             _ if !r.complete => tr("작업 중단", "Interrupted").to_owned(),
+            Doses if game.world.mutation_progression() => {
+                format!("{} {}", tr("투여 후 변이 수", "Traits after dose"), r.units)
+            }
             Doses => format!("{} {}", tr("섭취 후 변이 수", "Traits after dose"), r.units),
             Implants if r.units > 0 => tr("모듈 활성화", "Implant active").into(),
             Implants => tr("모듈 비활성화", "Implant off").into(),
@@ -219,8 +222,24 @@ impl View {
                 if w.has_lua_haircut() {
                     details.push(tr("H 이발 도구 사용", "H use haircut tool").into());
                 }
+                if w.mutation_progression() {
+                    if let Some((id, tier)) = w.mutation_threshold() {
+                        details.push(format!("{} {id} · {tier}", tr("임계점", "Threshold")));
+                    } else {
+                        let scores = w.mutation_scores();
+                        let high = scores.iter().max_by_key(|(_, score)| *score);
+                        details.push(format!(
+                            "{} {}  (>50)",
+                            tr("최고 계열", "Top category"),
+                            high.map_or_else(|| "—".into(), |(id, score)| format!("{id} {score}"))
+                        ));
+                    }
+                }
                 for m in w.mutations() {
-                    let kind = if m.supported() {
+                    let kind = if m.threshold {
+                        tr("임계점", "Threshold")
+                    } else if m.supported() || w.mutation_progression() && m.progression_supported()
+                    {
                         tr("효과 적용", "Effective")
                     } else {
                         tr("특성", "Trait")
@@ -252,7 +271,64 @@ impl View {
                 )
             }
             Doses => {
+                let mut injecting = false;
                 for it in menu.items(w) {
+                    if let Some(stack) = w.injection(it.id) {
+                        let def = w.item_definition(stack.kind).expect("serum");
+                        if entries.len() == menu.index {
+                            injecting = true;
+                            details.push(
+                                if w.has_syringe() {
+                                    tr("주사기 준비됨", "Syringe ready")
+                                } else {
+                                    tr("주사기 필요", "Syringe required")
+                                }
+                                .into(),
+                            );
+                            match def.injection.as_ref().expect("serum action") {
+                                Injection::Mutagen { category, .. } => {
+                                    let score = w
+                                        .mutation_scores()
+                                        .get(category.as_str())
+                                        .copied()
+                                        .unwrap_or_default();
+                                    if let Some(cat) = w.map().catalog().mutation_category(category)
+                                    {
+                                        let low = cat.iv_min_mutations;
+                                        let high = low + cat.iv_additional_mutations;
+                                        details.push(format!(
+                                            "{category} {score}   {} {low}–{high}",
+                                            tr("변이 시도", "Mutation rolls")
+                                        ));
+                                        details.push(format!(
+                                            "{} -{} kcal  {} +{}  {} +{}",
+                                            tr("회당", "Each"),
+                                            cat.iv_hunger.saturating_mul(10),
+                                            tr("갈증", "Thirst"),
+                                            cat.iv_thirst,
+                                            tr("피로", "Fatigue"),
+                                            cat.iv_fatigue
+                                        ));
+                                    }
+                                }
+                                Injection::Purifier => details.push(
+                                    tr(
+                                        "선천 특성과 임계점은 남습니다.",
+                                        "Keeps innate traits and thresholds.",
+                                    )
+                                    .into(),
+                                ),
+                            }
+                        }
+                        entries.push(format!(
+                            "#{}  {} ×{}   {}",
+                            it.id,
+                            tr("주사제", "Serum"),
+                            stack.charges,
+                            def.id
+                        ));
+                        continue;
+                    }
                     let food = w.food(it.id).expect("dose");
                     let definition = w.item_definition(food.kind).expect("ingestible");
                     let label = match definition.mutagen.as_ref().expect("mutagen") {
@@ -264,10 +340,17 @@ impl View {
                         it.id, food.portions, definition.id
                     ));
                 }
-                tr(
-                    ". 한 번 섭취 · 빈 용기는 남습니다.",
-                    ". take one dose and keep the container",
-                )
+                if injecting {
+                    tr(
+                        ". 한 번 주사 · 빈 용기는 남습니다.",
+                        ". inject one dose and keep the container",
+                    )
+                } else {
+                    tr(
+                        ". 한 번 섭취 · 빈 용기는 남습니다.",
+                        ". take one dose and keep the container",
+                    )
+                }
             }
             Implants => {
                 for (i, (b, n)) in w.installed_bionics().enumerate() {

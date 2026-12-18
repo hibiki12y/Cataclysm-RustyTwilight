@@ -249,7 +249,6 @@ impl<'a> World<'a> {
         next.restore_player(s)?;
         next.restore_magic(s.magic.as_ref())?;
         next.restore_bionics(s.bionics.as_ref(), s.inventory.last_id)?;
-        next.restore_mutations(s.mutations.as_ref())?;
         next.restore_arts(s.arts.as_ref())?;
         next.restore_tactics(s.tactics.as_ref())?;
         let revivals = next.restore_lifecycle(s.lifecycle.as_ref(), s.visited_zones())?;
@@ -400,11 +399,14 @@ impl<'a> World<'a> {
         self.needs = s.needs.clone();
         self.training = s.training.clone();
         self.survivor = s.survivor;
+        self.elapsed_moves = s.elapsed_moves;
+        self.restore_mutations(s.mutations.as_ref())?;
+        let modifiers = self.mutation_modifiers();
         self.injuries = s.injuries.clone();
         if let Some(health) = &mut self.injuries {
             let strength = self.survivor.context("missing injured survivor")?.strength;
             ensure!(
-                health.restore_health(strength, data.injury_rules())? == s.hp,
+                health.restore_mutated_health(strength, data.injury_rules(), modifiers)? == s.hp,
                 "invalid vital health"
             );
         }
@@ -417,7 +419,6 @@ impl<'a> World<'a> {
         );
         self.hp = s.hp;
         self.running = s.running;
-        self.elapsed_moves = s.elapsed_moves;
         self.combat = s.streams.combat;
         self.drop_rolls = s.streams.drops;
         self.hit_rolls = s.streams.hits;

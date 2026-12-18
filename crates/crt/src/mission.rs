@@ -204,6 +204,10 @@ impl Start<'_> {
             "a building site needs a new campaign"
         );
         ensure!(
+            !self.powers.mutation_kit || self.campaign_rules >= CampaignRules::Mutagenics,
+            "mutation supplies require a new campaign"
+        );
+        ensure!(
             self.powers.is_empty() || self.campaign && self.campaign_rules >= CampaignRules::Powers,
             "augmentation and magic options require a new campaign"
         );
@@ -219,6 +223,7 @@ impl Start<'_> {
                         && self.hazard.is_none()
                         && !self.powers.augmentation_kit
                         && !self.powers.surgery_kit
+                        && !self.powers.mutation_kit
                         && (self.powers.is_empty() || save.includes_progress())
                         && self.shelter_item.is_none()
                         && self.kit == ShelterKit::Standard),

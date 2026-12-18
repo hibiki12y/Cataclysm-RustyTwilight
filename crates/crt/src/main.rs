@@ -35,7 +35,7 @@ const HELP: &str =
     [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
-    [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit] [--magical-nights]
+    [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit] [--mutation-kit] [--magical-nights]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--quest-giver NPC_ID] [--quest-id MISSION_ID] [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
@@ -95,6 +95,9 @@ const HELP: &str =
   --augmentation-kit   Add battery storage, a battery system, a cell and a light CBM.
                    Doses of beast mutagen and purifier are on the shelter shelf.
                    Try --campaign --augmentation-kit --replay '0i.0f*4.0b2.'
+  --mutation-kit   Carry a syringe, alpha and beast serums, generic serum and purifier.
+                   Open 0D, select a test tube and press . to inject one dose.
+                   Check category scores and threshold progress in 0V.
   --surgery-kit    Start by an Autodoc, couch, anesthesia kit and ethanol flask.
                    Includes storage, battery and ethanol implants and spare CBMs.
                    Use 0I to install, 0X to remove, 0F for cells or bottled fuel,
@@ -666,6 +669,11 @@ fn main() -> Result<()> {
                 powers.augmentation_kit = true;
                 continue;
             }
+            Some("--mutation-kit") => {
+                ensure!(!powers.mutation_kit, "--mutation-kit can only be used once");
+                powers.mutation_kit = true;
+                continue;
+            }
             Some("--surgery-kit") => {
                 ensure!(!powers.surgery_kit, "--surgery-kit can only be used once");
                 powers.surgery_kit = true;
@@ -873,7 +881,8 @@ fn main() -> Result<()> {
                     && quest_giver.is_none()
                     && quest_id.is_none()
                     && !powers.surgery_kit
-                    && !powers.augmentation_kit),
+                    && !powers.augmentation_kit
+                    && !powers.mutation_kit),
             "--import-bn-world cannot add a site, mission, hazard or supplies"
         );
         let preview = matches!(command, Command::Character(creation::Query::Profile));
@@ -918,8 +927,9 @@ fn main() -> Result<()> {
             || (compatibility.import.is_some()
                 && matches!(command, Command::Character(creation::Query::Profile))
                 && !powers.augmentation_kit
-                && !powers.surgery_kit),
-        "--augmentation-kit, --surgery-kit and --magical-nights require --campaign"
+                && !powers.surgery_kit
+                && !powers.mutation_kit),
+        "--augmentation-kit, --mutation-kit, --surgery-kit and --magical-nights require --campaign"
     );
     ensure!(
         quest_giver.is_none() || campaign,
@@ -2023,6 +2033,14 @@ fn report(game: &Mission) -> serde_json::Value {
                 })).collect::<Vec<_>>(),
                 "report": game.campaign.as_ref().and_then(|c| c.powers_report)
             });
+            if w.mutation_progression() {
+                result["powers"]["progression"] = json!({
+                    "scores":w.mutation_scores(),
+                    "threshold":w.mutation_threshold().map(|(id,tier)|json!({"category":id,"tier":tier})),
+                    "modifiers":w.mutation_modifiers(),
+                    "syringe":w.has_syringe(),
+                });
+            }
             if w.surgery_enabled() {
                 result["powers"]["surgery"] = json!({
                     "autodoc":w.at_autodoc(),

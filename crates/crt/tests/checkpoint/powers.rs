@@ -351,3 +351,60 @@ fn liquid_implant_fuel_resumes_without_taking_the_autodoc() {
     assert_eq!(instance(&result, flask)["contents"]["charges"], 6);
     assert_eq!(result, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Stop before crossing and resume in a new process. The chosen tube, its
+/// empty shell, the permanent upgrade and subsequent purification must agree
+/// with an uninterrupted playthrough.
+#[test]
+fn serum_and_threshold_resume_in_a_new_process() {
+    let crt = Sandbox::new("");
+    let keys = "0d.0d.0d.0d.0d.0d";
+    let pending = crt.replay(&[
+        "--campaign",
+        "--mutation-kit",
+        "--replay",
+        keys,
+        "--save",
+        SAVE,
+    ]);
+    let tube = pending["powers_menu"]["instance"].as_u64().unwrap();
+    assert_eq!(pending["powers_menu"]["serum"], "iv_mutagen_alpha");
+    assert_eq!(pending["powers_menu"]["syringe"], true);
+    assert_eq!(pending["powers"]["progression"]["threshold"], Value::Null);
+    let after = crt.replay(&["--load", SAVE, "--replay", ".0dk", "--save", SAVE]);
+    assert_eq!(
+        after["powers"]["progression"]["threshold"],
+        json!({"category":"ALPHA","tier":1})
+    );
+    assert_eq!(
+        after["powers"]["progression"]["modifiers"]["dexterity"]["multiply"],
+        0.5
+    );
+    assert_eq!(instance(&after, tube)["id"], "test_tube");
+    assert!(instance(&after, tube)["contents"].is_null());
+    assert_eq!(after["powers_menu"]["serum"], "iv_purifier");
+    let purified = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(
+        purified["powers"]["progression"]["threshold"],
+        after["powers"]["progression"]["threshold"]
+    );
+    assert_eq!(purified, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(
+        purified,
+        crt.replay(&[
+            "--campaign",
+            "--mutation-kit",
+            "--replay",
+            &format!("{keys}.0dk.")
+        ])
+    );
+    crt.reject(&["--mutation-kit", "--replay", ""]);
+    crt.reject(&[
+        "--campaign",
+        "--mutation-kit",
+        "--mutation-kit",
+        "--replay",
+        "",
+    ]);
+    crt.reject(&["--load", SAVE, "--mutation-kit", "--replay", ""]);
+}

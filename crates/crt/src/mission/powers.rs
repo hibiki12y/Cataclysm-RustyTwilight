@@ -14,6 +14,8 @@ pub struct PowerOptions {
     pub augmentation_kit: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub surgery_kit: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mutation_kit: bool,
     pub magical_nights: bool,
     /// Saves from the introductory spell implementation omit this field.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -100,11 +102,27 @@ impl PowerOptions {
                 world.enable_bionics(&modules, 0)?;
             }
         }
+        if self.mutation_kit {
+            world.enable_mutation_progression()?;
+        }
         let data = world.map().catalog();
         let kind = |id: &str| {
             data.item_kind(id)
                 .with_context(|| format!("missing starting item {id}"))
         };
+        if self.mutation_kit {
+            world.give_starting_item(kind("syringe")?)?;
+            for (name, count) in [
+                ("iv_mutagen_alpha", 12),
+                ("iv_mutagen_beast", 12),
+                ("iv_mutagen", 1),
+                ("iv_purifier", 1),
+            ] {
+                for _ in 0..count {
+                    world.give_starting_injection(kind(name)?)?;
+                }
+            }
+        }
         if self.augmentation_kit || self.surgery_kit {
             world.give_starting_item(kind("bio_flashlight")?)?;
             let cell = world.give_starting_item(kind("light_battery_cell")?)?;

@@ -100,6 +100,14 @@ impl Needs {
         Ok(())
     }
 
+    pub(super) fn iv_cost(&mut self, hunger: i32, thirst: i32, fatigue: i32) {
+        self.stored_kcal = self.stored_kcal.saturating_sub(hunger).clamp(0, CAPACITY);
+        self.hunger = self.deficit();
+        self.thirst = self.thirst.saturating_add(thirst).max(-100);
+        self.fatigue = self.fatigue.saturating_add(fatigue).max(0);
+        self.death = self.fatal();
+    }
+
     fn deficit(&self) -> i32 {
         (CAPACITY - self.stored_kcal - self.stomach_kcal).max(0)
     }

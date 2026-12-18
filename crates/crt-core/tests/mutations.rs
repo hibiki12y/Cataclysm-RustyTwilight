@@ -215,3 +215,6 @@ fn invalid_chain_rejected_atomically() {
         assert_eq!(before, save(&fresh));
     }
 }
+
+#[path = "mutations/progression.rs"]
+mod progression;

@@ -117,7 +117,7 @@ impl World<'_> {
                 to_hit: 0,
                 bash: 0,
                 edge: DamageType::Cut,
-                cutting: 0,
+                cutting: self.mutation_modifiers().cut_dmg_bonus,
                 unarmed: true,
                 empty: true,
             };

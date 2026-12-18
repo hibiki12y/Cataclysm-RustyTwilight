@@ -1,0 +1,411 @@
+//! Resolve one physical dose at a time. A checkpoint keeps the item ids and
+//! timestamps so the same selection and threshold rolls can be replayed.
+use super::{Catalog, Mutagen, Mutation, Mutations, World};
+use crate::{Injection, Item, LiquidStack, MutationCategory};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DoseEvent {
+    pub(super) at: u64,
+    pub(super) item: String,
+}
+
+#[derive(Default)]
+struct SideEffects {
+    hunger: i32,
+    thirst: i32,
+    fatigue: i32,
+    pain: i64,
+    sound: Option<u8>,
+    morale: i16,
+}
+
+impl Mutations {
+    /// Each active root has a separate shortest-distance traversal. Branches
+    /// four edges away contribute zero and an innate trait stops the path.
+    fn scores<'a>(&self, data: &'a Catalog) -> BTreeMap<&'a str, u64> {
+        let mut scores = BTreeMap::new();
+        for root in &self.active {
+            let mut seen = BTreeSet::new();
+            let mut queue = VecDeque::from([(root, 8_u64)]);
+            while let Some((id, weight)) = queue.pop_front() {
+                if self.base.contains(id) || !seen.insert(id) {
+                    continue;
+                }
+                let Some(m) = data.mutation(id) else { continue };
+                if !m.non_thresh {
+                    for cat in &m.category {
+                        if data.mutation_category(cat).is_some() {
+                            *scores.entry(cat.as_str()).or_default() += weight;
+                        }
+                    }
+                }
+                if weight > 1 {
+                    queue.extend(
+                        m.prereqs
+                            .iter()
+                            .chain(&m.prereqs2)
+                            .chain(&m.changes_to)
+                            .map(|id| (id, weight / 2)),
+                    );
+                }
+            }
+        }
+        scores
+    }
+
+    fn threshold<'a>(&self, data: &'a Catalog) -> Option<(&'a str, usize)> {
+        data.mutation_categories()
+            .filter_map(|def| {
+                let tier = def
+                    .threshold_muts
+                    .iter()
+                    .take_while(|id| self.active.contains(*id))
+                    .count();
+                (tier != 0).then_some((def.id.as_str(), tier))
+            })
+            .next()
+    }
+
+    pub(super) fn has_tier(&self, data: &Catalog, m: &Mutation) -> bool {
+        m.threshold_tier == 0
+            || m.category.iter().any(|category| {
+                data.mutation_category(category)
+                    .and_then(|cat| cat.threshold_muts.get(usize::from(m.threshold_tier) - 1))
+                    .is_some_and(|id| self.active.contains(id))
+            })
+    }
+
+    fn try_cross(&mut self, data: &Catalog, category: &MutationCategory, tier: u8) {
+        let (current, passed) = self.threshold(data).unwrap_or((&category.id, 0));
+        if current != category.id || passed >= usize::from(tier) {
+            return;
+        }
+        let Some(m) = category
+            .threshold_muts
+            .get(passed)
+            .and_then(|id| data.mutation(id))
+            .filter(|m| m.threshold && !self.active.contains(&m.id))
+        else {
+            return;
+        };
+        let scores = self.scores(data);
+        let power = scores.get(category.id.as_str()).copied().unwrap_or(0);
+        if power <= 50
+            || scores
+                .iter()
+                .any(|(id, &n)| *id != category.id && n >= power)
+        {
+            return;
+        }
+        let boost = if matches!(category.id.as_str(), "ALPHA" | "URSINE") {
+            50
+        } else {
+            0
+        };
+        if self.rolls.below(scores.values().sum()) < power + boost {
+            self.acquire(data, m);
+        }
+    }
+
+    /// If a selected branch lacks an ancestor, the ancestor can itself be
+    /// gained even when it belongs to a different category (e.g. NAILS).
+    fn mutate(&mut self, data: &Catalog, category: &str) {
+        let mut stack: Vec<_> = data
+            .mutations()
+            .filter(|m| {
+                m.progression_supported()
+                    && !m.category.is_empty()
+                    && (if category == "ANY" {
+                        m.valid
+                    } else {
+                        m.category.contains(category)
+                    })
+            })
+            .collect();
+        let mut seen = BTreeSet::new();
+        let mut candidates = Vec::new();
+        while let Some(m) = stack.pop() {
+            if !seen.insert(&m.id)
+                || m.threshold
+                || m.profession
+                || m.debug
+                || self.active.contains(&m.id)
+                || self.acquired.contains(&m.id)
+                || self.imported.contains(&m.id)
+                || !self.has_tier(data, m)
+                || (!m.threshreq.is_empty() && self.active.is_disjoint(&m.threshreq))
+            {
+                continue;
+            }
+            if self.eligible(data, m) {
+                candidates.push(m);
+            } else {
+                for group in [&m.prereqs, &m.prereqs2] {
+                    if self.active.is_disjoint(group) {
+                        stack.extend(group.iter().filter_map(|id| data.mutation(id)));
+                    }
+                }
+            }
+        }
+        if !candidates.is_empty() {
+            candidates.sort_unstable_by_key(|m| &m.id);
+            let index = self.rolls.below(candidates.len() as u64) as usize;
+            self.acquire(data, candidates[index]);
+        }
+    }
+
+    fn removable(&self, data: &Catalog, m: &Mutation) -> bool {
+        self.active.contains(&m.id)
+            && !m.threshold
+            && m.purifiable
+            && !self.threshold(data).is_some_and(|(id, level)| {
+                m.category.contains(id) && level > usize::from(m.threshold_tier)
+            })
+    }
+
+    fn purify(&mut self, data: &Catalog, iv: bool) -> SideEffects {
+        let mut candidates: Vec<_> = self
+            .acquired
+            .iter()
+            .chain(&self.imported)
+            .filter_map(|id| data.mutation(id))
+            .filter(|m| self.removable(data, m))
+            .collect();
+        let count = if iv && candidates.len() > 4 {
+            (4 + self.rolls.below(candidates.len() as u64 - 3) as usize).min(8)
+        } else if iv {
+            candidates.len()
+        } else {
+            1
+        };
+        let mut cured = 0;
+        while cured < count && !candidates.is_empty() {
+            let index = if iv {
+                self.rolls.below(candidates.len() as u64) as usize
+            } else {
+                candidates.len() - 1
+            };
+            let m = candidates.swap_remove(index);
+            let mut next = self.clone();
+            next.acquired.retain(|id| id != &m.id);
+            next.imported.remove(&m.id);
+            if next.rebuild(data).is_ok() && next.preserves_links(self, data) {
+                *self = next;
+                cured += 1;
+            }
+        }
+        let penalty = if iv { (2 * cured * count) as i32 } else { 0 };
+        SideEffects {
+            pain: if self.active.contains("NOPAIN") {
+                0
+            } else {
+                i64::from(penalty)
+            },
+            thirst: penalty,
+            fatigue: penalty,
+            hunger: penalty * 10,
+            ..Default::default()
+        }
+    }
+
+    fn apply_iv(&mut self, data: &Catalog, dose: &Injection) -> Result<SideEffects> {
+        let Injection::Mutagen { category, tier } = dose else {
+            return Ok(self.purify(data, true));
+        };
+        let cat = data
+            .mutation_category(category)
+            .context("unknown serum category")?;
+        self.try_cross(data, cat, *tier);
+        let mut count = i32::from(cat.iv_min_mutations);
+        for _ in 0..cat.iv_additional_mutations {
+            if self
+                .rolls
+                .below(u64::from(cat.iv_additional_mutations_chance))
+                != 0
+            {
+                count += 1
+            }
+        }
+        let shout = cat.iv_sound && !self.active.contains("NOPAIN");
+        let mut pain = if shout { i64::from(cat.iv_pain) } else { 0 };
+        for _ in 0..count {
+            self.mutate(data, category);
+            if !self.active.contains("NOPAIN") {
+                pain += i64::from(cat.iv_pain) * (1 + self.rolls.below(5) as i64);
+            }
+        }
+        self.try_cross(data, cat, *tier);
+        self.update(data);
+        Ok(SideEffects {
+            hunger: cat.iv_hunger.saturating_mul(10 * count),
+            thirst: cat.iv_thirst.saturating_mul(count),
+            fatigue: cat.iv_fatigue.saturating_mul(count),
+            pain,
+            sound: shout.then_some(cat.iv_noise),
+            morale: cat.iv_morale,
+        })
+    }
+
+    pub(super) fn oral(&mut self, data: &Catalog, dose: &Mutagen) {
+        match dose {
+            Mutagen::Oral(category) => self.mutate(data, category.as_deref().unwrap_or("ANY")),
+            Mutagen::Purifier => {
+                self.purify(data, false);
+            }
+        }
+        self.update(data);
+    }
+
+    pub(super) fn validate_history(
+        &self,
+        data: &Catalog,
+        saved: &Self,
+        elapsed: u64,
+    ) -> Result<()> {
+        ensure!(
+            saved.progression.is_some() == self.progression.is_some(),
+            "changed mutation mode"
+        );
+        let Some(events) = &saved.progression else {
+            return Ok(());
+        };
+        let mut check = self.clone();
+        let mut previous = None;
+        for event in events {
+            ensure!(
+                event.at < elapsed && previous.map_or(true, |at| event.at > at),
+                "invalid mutation history time"
+            );
+            previous = Some(event.at);
+            let def = data.item_definition(&event.item).context("unknown dose")?;
+            if let Some(iv) = &def.injection {
+                check.apply_iv(data, iv)?;
+            } else {
+                check.oral(data, def.mutagen.as_ref().context("not a mutagen")?);
+            }
+        }
+        ensure!(
+            check.rolls == saved.rolls
+                && check.acquired == saved.acquired
+                && check.imported == saved.imported,
+            "inconsistent mutation history"
+        );
+        Ok(())
+    }
+}
+
+impl<'a> World<'a> {
+    pub fn enable_mutation_progression(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.hp > 0
+                && self.injuries.is_some()
+                && self.needs.is_some(),
+            "progression requires a new survivor with injuries and needs"
+        );
+        let data = self.map.catalog();
+        let state = self.mutations.as_mut().context("mutations disabled")?;
+        ensure!(
+            state.progression.is_none() && state.acquired.is_empty(),
+            "progression already enabled"
+        );
+        state.rules = data.progression_hash()?;
+        state.progression = Some(Vec::new());
+        state.update(data);
+        self.resize_mutation_health();
+        Ok(())
+    }
+    pub fn mutation_progression(&self) -> bool {
+        self.mutations
+            .as_ref()
+            .is_some_and(|s| s.progression.is_some())
+    }
+    pub fn mutation_scores(&self) -> BTreeMap<&'a str, u64> {
+        self.mutations
+            .as_ref()
+            .map(|s| s.scores(self.map.catalog()))
+            .unwrap_or_default()
+    }
+    pub fn mutation_threshold(&self) -> Option<(&'a str, usize)> {
+        self.mutations.as_ref()?.threshold(self.map.catalog())
+    }
+    pub fn injection(&self, id: u64) -> Option<LiquidStack> {
+        if !self.mutation_progression() || self.instance(id)?.position.is_some() {
+            return None;
+        }
+        let stack = self.contents(id)?;
+        self.item_definition(stack.kind)?.injection.as_ref()?;
+        Some(stack)
+    }
+    pub fn has_syringe(&self) -> bool {
+        self.instances()
+            .any(|it| it.position.is_none() && self.item_id(it.kind) == "syringe")
+    }
+    pub fn give_starting_injection(&mut self, kind: Item) -> Result<u64> {
+        ensure!(
+            self.mutation_progression()
+                && self
+                    .item_definition(kind)
+                    .is_some_and(|d| d.injection.is_some()),
+            "invalid starting serum"
+        );
+        let tube = self
+            .map
+            .catalog()
+            .item_kind("test_tube")
+            .context("missing test tube")?;
+        let mut next = self.clone();
+        let id = next.give_starting_item(tube)?;
+        next.fill_empty_vessel(id, kind, 1)?;
+        *self = next;
+        Ok(id)
+    }
+    /// One dose consumes one charge. Keep the tool and the empty vessel.
+    pub fn inject_mutagen(&mut self, id: u64) -> Result<()> {
+        ensure!(self.hp > 0 && self.has_syringe(), "need a syringe");
+        let stack = self.injection(id).context("select a carried serum")?;
+        let data = self.map.catalog();
+        let def = data.definition_for_item(stack.kind).expect("known serum");
+        let mut next = self.clone();
+        let time = next.elapsed_cost(250);
+        let strength = next.spell_survivor().context("no survivor")?.strength;
+        let state = next.mutations.as_mut().expect("enabled");
+        let change = state.apply_iv(data, def.injection.as_ref().expect("serum"))?;
+        state
+            .progression
+            .as_mut()
+            .expect("enabled")
+            .push(DoseEvent {
+                at: next.elapsed_moves,
+                item: def.id.clone(),
+            });
+        next.remove_liquid_portions(id, 1);
+        next.resize_mutation_health();
+        next.spell_pain(-change.pain);
+        next.adjust_morale(change.morale);
+        if let Some(noise) = change.sound {
+            next.noise(
+                next.player,
+                noise.saturating_add(strength),
+                next.elapsed_moves,
+            );
+        }
+        next.invalidate_visibility();
+        next.reset_aim();
+        next.advance_time(time)?;
+        if next.hp > 0 {
+            let needs = next.needs.as_mut().expect("enabled");
+            needs.iv_cost(change.hunger, change.thirst, change.fatigue);
+            if needs.death.is_some() {
+                next.die_from_needs()
+            }
+        }
+        next.observe();
+        *self = next;
+        Ok(())
+    }
+}

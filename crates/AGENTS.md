@@ -223,3 +223,7 @@
 - Spawn a Lua drone while tactical combat is enabled. A freshly created
   drone has no captured equipment. Verify the held items and loot seed
   independently when rebuilding the same drone after a reload.
+- Load CRT Expansion when changing mutation costs. Vampire and Wendigo
+  serum both reduce fatigue. Keep all four IV costs signed and check
+  the needs bounds after injecting and restoring a rested survivor.
+  Exercise the signed cost preview in the client as well as the core.
