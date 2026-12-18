@@ -3,6 +3,7 @@
 
 use serde::Serialize;
 
+use super::items::Worn;
 use super::{Item, ItemInstance, LiquidStack, Survivor, World, MOVES_PER_TURN};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
@@ -116,7 +117,7 @@ impl World<'_> {
     /// Count each carried batch once. Pack volumes round independently, so
     /// summing the total number of applications first would lose precision.
     pub fn load(&self) -> Load {
-        self.load_with(self.weapon_instance(), self.armor_instance(), None)
+        self.load_with(self.weapon_instance(), self.items.worn, None)
     }
 
     /// An upper bound avoids replaying routes on maps where even collecting
@@ -135,13 +136,14 @@ impl World<'_> {
         full.speed() < load.speed()
     }
 
-    fn load_with(&self, weapon: Option<u64>, armor: Option<u64>, dropped: Option<u64>) -> Load {
+    fn load_with(&self, weapon: Option<u64>, worn: Worn, dropped: Option<u64>) -> Load {
         let mut load = Load {
             capacity_mg: self.survivor.map_or(u64::MAX, Survivor::weight_capacity_mg),
-            storage_ml: armor
-                .and_then(|id| self.instance(id))
-                .and_then(|it| self.item_definition(it.kind))
-                .map_or(0, |def| def.storage_ml),
+            storage_ml: worn
+                .ids()
+                .filter_map(|id| self.instance(id))
+                .filter_map(|it| self.item_definition(it.kind))
+                .fold(0_u64, |total, def| total.saturating_add(def.storage_ml)),
             ..Load::default()
         };
         for (first, batch) in self.items.batches().filter(|(_, b)| b.position.is_none()) {
@@ -153,9 +155,9 @@ impl World<'_> {
             load.weight_mg = load.weight_mg.saturating_add(weight);
             // A proposed swap can pick a unit in the middle of a batch.
             // Filled containers and already equipped units have their own batch.
-            if [weapon, armor]
+            if weapon
                 .into_iter()
-                .flatten()
+                .chain(worn.ids())
                 .any(|id| id >= first && id - first < u64::from(batch.units()))
             {
                 volume = self.batch_dimensions(batch.kind, batch.count - 1, None).1;
@@ -170,13 +172,13 @@ impl World<'_> {
     pub(super) fn fits_equipment(
         &self,
         weapon: Option<u64>,
-        armor: Option<u64>,
+        worn: Worn,
         dropped: Option<u64>,
     ) -> bool {
         if self.survivor.is_none() {
             return true;
         }
-        let projected = self.load_with(weapon, armor, dropped);
+        let projected = self.load_with(weapon, worn, dropped);
         projected.volume_ml <= projected.storage_ml
     }
 

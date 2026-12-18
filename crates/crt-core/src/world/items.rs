@@ -1,9 +1,11 @@
 //! Stable item identities and their aggregate views on the ground and in inventory.
 
+mod armor;
 mod batteries;
 mod durability;
 mod liquids;
 
+pub(super) use armor::Worn;
 pub use batteries::BatteryState;
 pub use durability::WeaponCondition;
 pub use liquids::LiquidStack;
@@ -131,7 +133,7 @@ pub(super) struct Items {
     /// Repeated mapgen placements can add thousands of batches of one kind.
     quantities: BTreeMap<Item, Quantities>,
     weapon: Option<u64>,
-    armor: Option<u64>,
+    pub(super) worn: Worn,
 }
 
 impl Items {
@@ -202,7 +204,7 @@ impl Items {
     }
 
     fn equipped(&self, id: u64) -> bool {
-        self.weapon == Some(id) || self.armor == Some(id)
+        self.weapon == Some(id) || self.worn.ids().any(|worn| worn == id)
     }
 
     /// Remove one carried unit from a batch. Isolate a specific physical
@@ -427,13 +429,21 @@ impl World<'_> {
                 return Outcome::TooHeavy;
             }
             if !load.can_store(weight, volume, self.dangerous_pickups) {
-                if self.items.weapon.is_none() && self.weapon_stats(kind).is_some() {
-                    return Outcome::Wielded(kind);
-                }
-                if self.items.armor.is_none() && self.armor_stats(kind).is_some() {
-                    return Outcome::Worn(kind);
-                }
-                return Outcome::NoStorage;
+                let slot = if self.items.weapon.is_none() && self.weapon_stats(kind).is_some() {
+                    Outcome::Wielded(kind)
+                } else if self
+                    .armor_stats(kind)
+                    .is_some_and(|armor| self.items.worn.slot(armor).is_none())
+                {
+                    Outcome::Worn(kind)
+                } else {
+                    return Outcome::NoStorage;
+                };
+                return if self.incompatible_gear(item) {
+                    Outcome::HandsBusy
+                } else {
+                    slot
+                };
             }
         }
         Outcome::PickedUp(kind)
@@ -442,7 +452,9 @@ impl World<'_> {
     pub(super) fn pickup(&mut self, id: u64) -> Outcome {
         match self.pickup_preview(id) {
             Outcome::Wielded(_) => self.items.weapon = Some(id),
-            Outcome::Worn(_) => self.items.armor = Some(id),
+            Outcome::Worn(kind) => {
+                self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable pickup"))
+            }
             Outcome::PickedUp(_) => {}
             failure => return failure,
         }
@@ -460,8 +472,7 @@ impl World<'_> {
         Outcome::PickedUp(kind)
     }
 
-    /// Preview the selected quantity before choosing a destination. The two
-    /// supported armors leave the hands free, so handling depends on volume.
+    /// Preview the selected quantity before choosing a destination.
     pub fn drop_cost(&self, id: u64, count: u16) -> Result<u32, Outcome> {
         let mut item = self.instance(id).ok_or(Outcome::Blocked)?;
         if self.hp == 0 || item.position.is_some() || count == 0 || count > item.count {
@@ -470,9 +481,13 @@ impl World<'_> {
         if self.needs_container(item.kind) {
             return Err(Outcome::CannotDrop);
         }
-        if self.armor_instance() == Some(id) {
+        if item.equipped && self.armor_stats(item.kind).is_some() {
             if self.limited_inventory()
-                && !self.fits_equipment(self.weapon_instance(), None, Some(id))
+                && !self.fits_equipment(
+                    self.weapon_instance(),
+                    self.items.worn.without(id),
+                    Some(id),
+                )
             {
                 return Err(Outcome::NoStorage);
             }
@@ -482,8 +497,7 @@ impl World<'_> {
             return Ok(0);
         }
         item.count = count;
-        let (_, volume) = self.dimensions(item);
-        Ok(100 + (volume / 20).min(200) as u32)
+        Ok(self.handling_moves(item))
     }
 
     /// After drop_cost validates the item, check the destination and keep the
@@ -516,9 +530,7 @@ impl World<'_> {
             if self.items.weapon == Some(id) {
                 self.items.weapon = None;
             }
-            if self.items.armor == Some(id) {
-                self.items.armor = None;
-            }
+            self.items.worn = self.items.worn.without(id);
         }
         self.items.add_ground(position, kind, count);
         self.items
@@ -532,7 +544,9 @@ impl World<'_> {
     fn shortcut_id(&self, item: Item) -> Result<u64, Outcome> {
         if self.hp == 0
             || matches!(item, Item::Battery | Item::Bandage)
-            || (matches!(item, Item::Dynamic(_)) && self.weapon_stats(item).is_none())
+            || (matches!(item, Item::Dynamic(_))
+                && self.weapon_stats(item).is_none()
+                && self.armor_stats(item).is_none())
         {
             return Err(Outcome::Blocked);
         }
@@ -543,9 +557,11 @@ impl World<'_> {
     /// Inspection still works after death. Prefer the active copy, then
     /// the first one carried, independent of whether an action is legal.
     pub(super) fn preferred_gear_id(&self, item: Item) -> Option<u64> {
-        let active = [self.items.weapon, self.items.armor]
+        let active = self
+            .items
+            .weapon
             .into_iter()
-            .flatten()
+            .chain(self.items.worn.ids())
             .find(|id| self.items.batches[id].kind == item);
         active.or_else(|| {
             self.items
@@ -581,9 +597,12 @@ impl World<'_> {
             return Outcome::Blocked;
         };
         let kind = item.kind;
+        if !item.equipped && self.incompatible_gear(item) {
+            return Outcome::HandsBusy;
+        }
         let next = (!item.equipped).then_some(id);
         if self.weapon_stats(kind).is_some() {
-            if self.limited_inventory() && !self.fits_equipment(next, self.armor_instance(), None) {
+            if self.limited_inventory() && !self.fits_equipment(next, self.items.worn, None) {
                 return Outcome::NoStorage;
             }
             if item.equipped {
@@ -591,8 +610,13 @@ impl World<'_> {
             } else {
                 Outcome::Wielded(kind)
             }
-        } else if self.armor_stats(kind).is_some() {
-            if self.limited_inventory() && !self.fits_equipment(self.weapon_instance(), next, None)
+        } else if let Some(stats) = self.armor_stats(kind) {
+            let worn = if item.equipped {
+                self.items.worn.without(id)
+            } else {
+                self.wearing(id, stats)
+            };
+            if self.limited_inventory() && !self.fits_equipment(self.weapon_instance(), worn, None)
             {
                 return Outcome::NoStorage;
             }
@@ -613,12 +637,12 @@ impl World<'_> {
                 self.items.isolate(id);
                 self.items.weapon = Some(id);
             }
-            Outcome::Worn(_) => {
+            Outcome::Worn(kind) => {
                 self.items.isolate(id);
-                self.items.armor = Some(id);
+                self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable item"));
             }
             Outcome::Stowed(_) => self.items.weapon = None,
-            Outcome::Removed(_) => self.items.armor = None,
+            Outcome::Removed(_) => self.items.worn = self.items.worn.without(id),
             _ => {}
         }
         outcome
@@ -652,7 +676,7 @@ impl World<'_> {
     }
 
     pub fn armor_instance(&self) -> Option<u64> {
-        self.items.armor
+        self.items.worn.torso
     }
 
     pub fn weapon(&self) -> Option<Item> {
@@ -709,7 +733,7 @@ impl World<'_> {
         self.equipped_weapon_stats().map_or(1, |stats| stats.reach)
     }
 
-    /// Maximum damage prevented when a hit lands on covered armor.
+    /// Maximum damage prevented by the torso layer alone.
     pub fn protection(&self) -> u16 {
         self.armor().map_or(0, |item| {
             self.armor_protection(item)

@@ -102,6 +102,8 @@ pub struct Session<'a> {
     // Retain state changes (including free drops) and one failed attempt for the status line.
     commands: String,
     committed: usize,
+    /// A failed pre-v0.13.4 pickup that would now try to equip armor.
+    pub(crate) legacy_pickup: Option<u64>,
 }
 
 impl<'a> Session<'a> {
@@ -115,6 +117,7 @@ impl<'a> Session<'a> {
             notice: None,
             commands: String::new(),
             committed: 0,
+            legacy_pickup: None,
         }
     }
 
@@ -128,6 +131,7 @@ impl<'a> Session<'a> {
         if self.mission.phase.finished() {
             return;
         }
+        self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         match action {
             Action::Open(_) => self.commands.push('o'),
@@ -150,7 +154,9 @@ impl<'a> Session<'a> {
                 let list = if mode == Mode::Carried { ';' } else { ',' };
                 self.commands.push_str(&format!("{list}{from}f{to}"));
             }
-            Action::ToggleInstance(id) => self.commands.push_str(&format!(";{id}")),
+            Action::ToggleInstance(id) | Action::SetShieldSide(id, _) => {
+                self.commands.push_str(&format!(";{id}"))
+            }
             Action::Drop { id, count, .. } => {
                 self.commands.push_str(&format!(";{id}*{count}"));
                 if key != '.' {
@@ -215,6 +221,7 @@ impl<'a> Session<'a> {
                 }
                 Action::Drop { .. }
                 | Action::Pour { .. }
+                | Action::SetShieldSide(..)
                 | Action::Charge { .. }
                 | Action::Discharge { .. } => {
                     unreachable!("relay routes only collect and equip supplies")
@@ -311,6 +318,7 @@ impl<'a> Session<'a> {
                 self.mission = self.initial.clone();
                 self.guide = false;
                 self.cancel();
+                self.legacy_pickup = None;
                 self.commands.clear();
                 self.committed = 0;
                 return Ok(());

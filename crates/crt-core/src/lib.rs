@@ -10,7 +10,7 @@ mod world;
 
 pub use catalog::{
     ArmorStats, BandageStats, BatteryStats, BodyPart, Catalog, ContainerStats, Definition,
-    DurabilityStats, ItemDefinition, StaminaRules, WeaponStats, ZombieKind, ZombieStats,
+    DurabilityStats, ItemDefinition, Side, StaminaRules, WeaponStats, ZombieKind, ZombieStats,
 };
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, Map, Route};

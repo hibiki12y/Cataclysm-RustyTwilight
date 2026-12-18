@@ -98,11 +98,22 @@ impl World<'_> {
         let part = self.roll_hit_part();
         // Roll even when unarmored, so changing equipment never changes future hit locations.
         let coverage_roll = 1 + self.hit_rolls.below(100);
-        let blocked = self
+        let jacket = self
             .armor()
             .and_then(|item| self.armor_stats(item))
             .filter(|armor| armor.covers(part) && coverage_roll <= u64::from(armor.coverage))
             .map_or(0, |armor| damage.min(armor.protection));
+        // The shield is a separate layer. Its roll never shifts the old
+        // location and coat rolls, including when both protect the same arm.
+        let shield_roll = 1 + self.shield_rolls.below(100);
+        let shield = self
+            .shield_stats()
+            .filter(|armor| {
+                armor.covers_on(part, self.shield_side())
+                    && shield_roll <= u64::from(armor.coverage)
+            })
+            .map_or(0, |armor| armor.protection);
+        let blocked = damage.min(jacket.saturating_add(shield));
         self.last_hit = Some((part, blocked));
         self.blocked_damage = self.blocked_damage.saturating_add(blocked);
         let lost = (damage - blocked).min(self.hp);

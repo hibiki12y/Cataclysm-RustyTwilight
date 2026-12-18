@@ -4,7 +4,7 @@ use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{Item, Load, Outcome, World, MOVES_PER_TURN, PLAYER_DAMAGE};
-use crate::{ArmorStats, BodyPart, Catalog, WeaponStats};
+use crate::{ArmorStats, BodyPart, Catalog, Side, WeaponStats};
 
 /// Validate deserialized profiles against the active catalog before calculating costs.
 /// World::set_survivor performs this check for simulation clients.
@@ -51,24 +51,48 @@ impl Survivor {
     }
 
     /// Character::attack_cost in src/melee.cpp. Only the first half of the base cost
-    /// and encumbrance scale with fatigue. Neither supported armor covers the hands.
+    /// and encumbrance scale with fatigue. This preview assumes one worn item.
     pub fn attack_cost(
         self,
         weapon: Option<WeaponStats>,
         armor: Option<ArmorStats>,
         maximum: u32,
     ) -> u32 {
+        let torso = armor.map_or(0, |a| a.encumbrance_on(BodyPart::Torso));
+        // Either side has the same total burden for a single shield.
+        let hands = armor.map_or(0, |a| {
+            [Side::Left, Side::Right]
+                .into_iter()
+                .filter(|&side| a.covers_hand(side, Some(Side::Left)))
+                .count() as u32
+                * u32::from(a.encumbrance)
+        });
+        self.swing_cost(
+            weapon,
+            maximum,
+            torso + hands / 2,
+            armor.is_some_and(ArmorStats::restricts_hands),
+        )
+    }
+
+    fn swing_cost(
+        self,
+        weapon: Option<WeaponStats>,
+        maximum: u32,
+        encumbrance: u32,
+        restricted: bool,
+    ) -> u32 {
         let base = weapon.map_or(65, |w| w.attack_cost);
         let half = base / 2;
-        let torso = armor.map_or(0, |a| a.encumbrance_on(BodyPart::Torso));
         let fatigue = 1.0 + ((0.25 - self.stamina_ratio(maximum)) * 4.0).max(0.0);
         // Public callers can construct stats outside the catalog's u16 base cost limit.
         let skill_cost = u64::from(half) * u64::from(15_u8.saturating_sub(self.melee)) / 15;
-        let mut cost = (((half + torso) as f32 * fatigue) as u64 + skill_cost)
+        let mut cost = (((half + encumbrance) as f32 * fatigue) as u64 + skill_cost)
             .saturating_sub(u64::from(self.dexterity));
         // BN grants a two-arm speed bonus only when one hand would suffice.
         if weapon.is_some_and(|w| {
             base > 100
+                && !restricted
                 && !w.always_two_handed
                 && w.weight_mg / 113_000 <= u32::from(self.strength) * 4
         }) {
@@ -80,10 +104,18 @@ impl Survivor {
 
     /// Character::get_melee_stamina_cost plus the 50-point floor in melee_attack.
     pub fn stamina_cost(self, weapon: Option<WeaponStats>, armor: Option<ArmorStats>) -> u32 {
-        let weight = weapon.map_or(0, |w| w.weight_mg / 16_000);
         let arms = armor.map_or(0, |a| {
-            a.encumbrance_on(BodyPart::ArmL) + a.encumbrance_on(BodyPart::ArmR)
+            if a.is_shield() {
+                u32::from(a.encumbrance)
+            } else {
+                a.encumbrance_on(BodyPart::ArmL) + a.encumbrance_on(BodyPart::ArmR)
+            }
         });
+        self.swing_stamina(weapon, arms)
+    }
+
+    fn swing_stamina(self, weapon: Option<WeaponStats>, arms: u32) -> u32 {
+        let weight = weapon.map_or(0, |w| w.weight_mg / 16_000);
         let skill = ((30.0 - f32::from(self.melee)) / 30.0).max(0.667);
         let strength = 0.75 + 1.0 / (2.0 + f32::from(self.strength) * 0.25);
         (((weight + arms * 2 + 50) as f32 * skill * strength) as u32).max(50)
@@ -155,11 +187,19 @@ impl World<'_> {
     pub fn attack_cost_for(&self, weapon: Option<Item>) -> u32 {
         let weapon = weapon.and_then(|i| self.swing_stats(i));
         match self.survivor {
-            Some(s) => s.attack_cost(
-                weapon,
-                self.armor().and_then(|i| self.armor_stats(i)),
-                self.stamina_max(),
-            ),
+            Some(s) => {
+                let torso = self
+                    .armor()
+                    .and_then(|i| self.armor_stats(i))
+                    .map_or(0, |a| a.encumbrance_on(BodyPart::Torso));
+                let hands = self.hand_encumbrance(Side::Left) + self.hand_encumbrance(Side::Right);
+                s.swing_cost(
+                    weapon,
+                    self.stamina_max(),
+                    torso + hands / 2,
+                    self.hands_restricted(),
+                )
+            }
             None => weapon.map_or(MOVES_PER_TURN, |w| w.attack_cost),
         }
     }
@@ -167,9 +207,9 @@ impl World<'_> {
     /// Stamina charged per successful attack, before any turn recovery.
     pub fn stamina_cost_for(&self, weapon: Option<Item>) -> u32 {
         self.survivor.map_or(0, |s| {
-            s.stamina_cost(
+            s.swing_stamina(
                 weapon.and_then(|i| self.swing_stats(i)),
-                self.armor().and_then(|i| self.armor_stats(i)),
+                self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right),
             )
         })
     }

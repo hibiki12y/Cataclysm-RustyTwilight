@@ -1,7 +1,7 @@
 //! Paused physical item selection. Use the same rows as the controller so the
 //! highlighted id stays authoritative when the view is filtered or resized.
 
-use crt_core::{Outcome, MOVES_PER_TURN};
+use crt_core::{ItemInstance, Outcome, MOVES_PER_TURN};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
@@ -82,7 +82,13 @@ impl View {
         ))
     }
 
-    pub(super) fn items(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
+    pub(super) fn items(
+        &self,
+        session: &Session,
+        items: &[ItemInstance],
+        cols: u16,
+        rows: u16,
+    ) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &session.mission.world;
         let menu = &session.menu;
@@ -91,8 +97,7 @@ impl View {
         let width = usize::from(cols.min(85) - 4);
         let line = |text: &str| format!("  {}", fit_name(text, width));
         let rule = self.paint(DIM, line(&"─".repeat(width)));
-        let items = menu.rows(world, session.mode);
-        let index = menu.index(&items);
+        let index = menu.index(items);
         let selected = index.map(|i| items[i]);
         let title = if let Some(mode) = menu.power {
             match mode {
@@ -256,6 +261,10 @@ impl View {
                 Err(Outcome::NeedsContainer) => tr("용기 필요", "Needs container").into(),
                 Err(Outcome::CannotDrop) => tr("내려놓기 불가", "Cannot drop").into(),
                 Err(Outcome::NoStorage) => tr("수납 불가", "No room").into(),
+                Err(Outcome::HandsBusy) if menu.pour_from.is_some() => {
+                    tr("방패를 먼저 벗으세요.", "Remove your shield first.").into()
+                }
+                Err(Outcome::HandsBusy) => tr("양손 무기·방패 충돌", "Hands busy").into(),
                 Err(Outcome::TooHeavy) => tr("무게 초과", "Too heavy").into(),
                 Err(Outcome::ContainerFull) => tr("용량 초과", "Container full").into(),
                 Err(_) => tr("수량 오류", "Invalid count").into(),
@@ -273,9 +282,10 @@ impl View {
         lines.push(self.paint(WATER, line(&detail)));
         // The last spare row keeps the weapon state visible alongside the
         // contents of a wieldable container without moving the selection.
-        if let Some(status) =
-            selected.and_then(|it| self.weapon_status(&session.mission, it.id, cols))
-        {
+        if let Some(status) = selected.and_then(|it| {
+            self.weapon_status(&session.mission, it.id, cols)
+                .or_else(|| self.armor_status(&session.mission, it.id, cols))
+        }) {
             lines.push(status);
         }
         if show_details {
@@ -306,6 +316,9 @@ impl View {
             }
             lines.push(self.paint(MINT, line(&contents)));
         }
+        let gear = selected
+            .filter(|_| !nearby)
+            .map(|it| world.gear_change(it.id));
         let action = if menu.editing {
             tr(
                 "BN ID·영문 이름 입력   Enter / . 검색",
@@ -327,7 +340,11 @@ impl View {
                 "Enter / . take   W/S select   Type item ID",
             )
         } else {
-            match selected.map(|it| world.gear_change(it.id)) {
+            match gear {
+                Some(Outcome::HandsBusy) => tr(
+                    "Enter / . 놓기   D 방향   E 양손 무기·방패 충돌",
+                    "Enter / . drop   D direction   E hands busy",
+                ),
                 Some(Outcome::NoStorage) => tr(
                     "Enter / . 놓기   D 방향 지정   E 수납 불가",
                     "Enter / . drop   D direction   E no room",
@@ -348,6 +365,8 @@ impl View {
             }
         };
         lines.push(self.paint(AMBER, line(action)));
+        let show_gear_hint =
+            !nearby && !menu.aiming && !menu.editing && !session.mission.phase.finished();
         let source;
         let hint = if let Some(from) = menu.pour_from {
             let contents = self
@@ -355,6 +374,32 @@ impl View {
                 .unwrap_or_default();
             source = format!("{} #{from}   {contents}", tr("출발 용기", "From"));
             &source
+        } else if show_gear_hint && gear == Some(Outcome::HandsBusy) {
+            if selected.is_some_and(|it| world.weapon_stats(it.kind).is_some()) {
+                tr(
+                    "W/S 선택   방패를 먼저 벗으세요.",
+                    "W/S select   Remove your shield first.",
+                )
+            } else {
+                tr(
+                    "W/S 선택   양손 무기를 먼저 넣으세요.",
+                    "W/S select   Stow your two-handed weapon first.",
+                )
+            }
+        } else if show_gear_hint
+            && selected.is_some_and(|it| world.shield_instance() == Some(it.id))
+        {
+            tr(
+                "W/S 선택   방패 옮기기   [ 왼쪽   ] 오른쪽",
+                "W/S select   Move shield   [ left   ] right",
+            )
+        } else if show_gear_hint
+            && matches!(gear, Some(Outcome::Worn(kind)) if world.armor_stats(kind).is_some_and(|armor| armor.is_shield()))
+        {
+            tr(
+                "W/S 선택   E 착용 후 [ 왼쪽   ] 오른쪽",
+                "W/S select   E to wear, then [ left   ] right",
+            )
         } else if !nearby {
             tr(
                 "W/S 선택   숫자 번호 입력   * 수량   +/- 조절",

@@ -14,7 +14,7 @@ pub use survivor::Survivor;
 pub use wear::{WeaponWear, WeaponWearEvent};
 
 use crate::{
-    random::Random, BodyPart, Cell, Direction, Distance, Map, Point, ZombieKind, ZombieStats,
+    random::Random, BodyPart, Cell, Direction, Distance, Map, Point, Side, ZombieKind, ZombieStats,
 };
 
 /// src/calendar.h converts one turn to 100 movement points.
@@ -24,6 +24,7 @@ pub const PLAYER_DAMAGE: u16 = 40;
 
 // Hit location and coverage must not change the sequence of damage dice.
 const HIT_SEED: u64 = 0x6869_745f_7061_7274;
+const SHIELD_SEED: u64 = 0x7368_6965_6c64_726e;
 const WEAR_SEED: u64 = 0x7765_6172_5f72_6e67;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,6 +38,7 @@ pub enum Action {
     ToggleRun,
     ToggleGear(Item),
     ToggleInstance(u64),
+    SetShieldSide(u64, Side),
     Pickup(u64),
     /// Request up to this many units from a nearby charger.
     Charge {
@@ -80,6 +82,8 @@ pub enum Outcome {
     Stowed(Item),
     Worn(Item),
     Removed(Item),
+    ShieldSide(Side),
+    HandsBusy,
     MissingGear(Item),
     PickedUp(Item),
     Dropped(Item),
@@ -138,6 +142,7 @@ pub struct World<'a> {
     combat: Random,
     hit_rolls: Random,
     wear_rolls: Random,
+    shield_rolls: Random,
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
 }
@@ -173,6 +178,7 @@ impl<'a> World<'a> {
             combat: Random(0),
             hit_rolls: Random(HIT_SEED),
             wear_rolls: Random(WEAR_SEED),
+            shield_rolls: Random(SHIELD_SEED),
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
         })
@@ -238,6 +244,7 @@ impl<'a> World<'a> {
         self.combat = Random(seed);
         self.hit_rolls = Random(seed ^ HIT_SEED);
         self.wear_rolls = Random(seed ^ WEAR_SEED);
+        self.shield_rolls = Random(seed ^ SHIELD_SEED);
     }
 
     pub fn spawn_zombie(&mut self, position: Point, stats: ZombieStats) -> Result<()> {
@@ -300,11 +307,9 @@ impl<'a> World<'a> {
         self.dangerous_pickups
     }
 
-    /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
-    pub fn apply(&mut self, action: Action) -> Outcome {
-        if self.hp == 0 {
-            return Outcome::Blocked;
-        }
+    /// A failed action replaces the previous feedback even when restoring
+    /// an old checkpoint whose pickup rules have since changed.
+    pub fn clear_action_feedback(&mut self) {
         self.last_weapon_wear = None;
         self.damage_dealt = 0;
         self.last_target = None;
@@ -314,6 +319,14 @@ impl<'a> World<'a> {
         self.last_pickups.clear();
         self.healed = 0;
         self.stopped_running = false;
+    }
+
+    /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
+    pub fn apply(&mut self, action: Action) -> Outcome {
+        if self.hp == 0 {
+            return Outcome::Blocked;
+        }
+        self.clear_action_feedback();
         let load = self.load();
         let mut cost = MOVES_PER_TURN;
         let result = match action {
@@ -321,6 +334,10 @@ impl<'a> World<'a> {
             Action::ToggleRun => return self.toggle_run(),
             Action::ToggleGear(item) => self.toggle_gear(item),
             Action::ToggleInstance(id) => self.toggle_instance(id),
+            Action::SetShieldSide(id, side) => {
+                cost = 250;
+                self.set_shield_side(id, side)
+            }
             Action::Pickup(id) => self.pickup(id),
             Action::Charge { id, amount } | Action::Discharge { id, amount } => {
                 let charge = matches!(action, Action::Charge { .. });
@@ -410,6 +427,7 @@ impl<'a> World<'a> {
                 | Outcome::Blocked
                 | Outcome::NoStorage
                 | Outcome::TooHeavy
+                | Outcome::HandsBusy
                 | Outcome::NeedsContainer
         ) {
             return result;

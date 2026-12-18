@@ -13,7 +13,7 @@ fn start(seed: u64, item: &str, mode: WeaponWear) -> Session<'static> {
             Some(Survivor::new(data)),
             Some(item),
             PickupMode::Automatic,
-            false,
+            crate::mission::ShelterKit::Standard,
             mode,
         )
         .unwrap(),

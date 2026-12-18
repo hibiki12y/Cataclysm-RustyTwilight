@@ -1,10 +1,28 @@
-//! Same-size melee targets and the single coverage layer used by the two valley armors.
+//! Same-size melee targets and the body parts covered by wearable equipment.
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
 use super::{positive, string_set};
+use crate::{Item, ItemDefinition};
+
+/// A shield can move between sides. A glove can be fixed to one hand.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+}
 
 /// Human parts with a nonzero same-size weight in BN's anatomy::select_body_part.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -90,6 +108,15 @@ impl HitWeights {
     }
 }
 
+/// Hands have no same-size hit weight in BN. Keep hand coverage separate
+/// from the seven target slots used by combat rolls and older saves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum HandArmor {
+    Gloves { left: bool, right: bool },
+    Shield { hand: bool, restricts_hands: bool },
+}
+
 /// A successful coverage roll on a protected part blocks up to the material thickness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct ArmorStats {
@@ -97,9 +124,59 @@ pub struct ArmorStats {
     pub coverage: u8,
     pub encumbrance: u16,
     parts: [bool; BodyPart::ALL.len()],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hand_armor: Option<HandArmor>,
 }
 
 impl ArmorStats {
+    pub fn is_gloves(self) -> bool {
+        matches!(self.hand_armor, Some(HandArmor::Gloves { .. }))
+    }
+
+    pub fn is_shield(self) -> bool {
+        matches!(self.hand_armor, Some(HandArmor::Shield { .. }))
+    }
+
+    /// A strapped targe permits two-handed weapons even while it protects an arm.
+    pub fn restricts_hands(self) -> bool {
+        matches!(
+            self.hand_armor,
+            Some(HandArmor::Shield {
+                restricts_hands: true,
+                ..
+            })
+        )
+    }
+
+    /// Inspect either possible side of an unworn shield with `None`. Fixed
+    /// gloves retain their own coverage regardless of the shield's side.
+    pub fn covers_hand(self, hand: Side, worn_side: Option<Side>) -> bool {
+        match self.hand_armor {
+            Some(HandArmor::Gloves { left, right }) => match hand {
+                Side::Left => left,
+                Side::Right => right,
+            },
+            Some(HandArmor::Shield { hand: covered, .. }) => {
+                covered && (worn_side.is_none() || worn_side == Some(hand))
+            }
+            None => false,
+        }
+    }
+
+    /// A shield protects the arm and optional hand on the same side.
+    pub fn covers_on(self, part: BodyPart, worn_side: Option<Side>) -> bool {
+        if self.is_shield()
+            && matches!(
+                (part, worn_side),
+                (BodyPart::ArmL, Some(Side::Right)) | (BodyPart::ArmR, Some(Side::Left))
+            )
+        {
+            return false;
+        }
+        self.covers(part)
+    }
+
+    /// All possible hit locations before choosing a side.
     pub fn covers(self, part: BodyPart) -> bool {
         self.parts[part as usize]
     }
@@ -113,7 +190,23 @@ impl ArmorStats {
         }
     }
 
-    pub(super) fn read(record: &Value) -> Result<Self> {
+    pub(super) fn read(item: Item, def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {
+        let mut hand_armor = match (item, def.id.as_str()) {
+            (Item::Jacket | Item::Kevlar, _) => None,
+            (Item::Dynamic(_), "gloves_leather" | "gauntlet_fencing" | "gauntlet_fencing_l") => {
+                Some(HandArmor::Gloves {
+                    left: false,
+                    right: false,
+                })
+            }
+            (Item::Dynamic(_), "shield_wooden" | "shield_targe_wooden") => {
+                Some(HandArmor::Shield {
+                    hand: false,
+                    restricts_hands: def.flags.contains("RESTRICT_HANDS"),
+                })
+            }
+            _ => return Ok(None),
+        };
         let protection = positive(record, "material_thickness")?;
         let encumbrance = match record.get("encumbrance") {
             None => 0,
@@ -124,13 +217,14 @@ impl ArmorStats {
         };
         let (covers, coverage) = match (record.get("covers"), record.get("coverage")) {
             // Preserve legacy fixtures which supply a flat damage reduction only.
-            (None, None) => {
-                return Ok(Self {
+            (None, None) if hand_armor.is_none() => {
+                return Ok(Some(Self {
                     protection,
                     coverage: 100,
                     encumbrance,
                     parts: [true; BodyPart::ALL.len()],
-                })
+                    hand_armor,
+                }))
             }
             (Some(parts), Some(percent)) => (parts, percent),
             _ => bail!("armor requires both covers and coverage"),
@@ -143,12 +237,20 @@ impl ArmorStats {
         ensure!(!names.is_empty(), "empty covers");
         let mut parts = [false; BodyPart::ALL.len()];
         for name in names {
-            match name.as_str() {
-                "arms" => {
+            match (&mut hand_armor, name.as_str()) {
+                (Some(HandArmor::Gloves { left, right }), "hands") => {
+                    *left = true;
+                    *right = true;
+                }
+                (Some(HandArmor::Gloves { left, .. }), "hand_l") => *left = true,
+                (Some(HandArmor::Gloves { right, .. }), "hand_r") => *right = true,
+                (Some(HandArmor::Shield { hand, .. }), "hand_either") => *hand = true,
+                (Some(HandArmor::Shield { .. }), "arm_either") | (None, "arms") => {
                     parts[BodyPart::ArmL as usize] = true;
                     parts[BodyPart::ArmR as usize] = true;
                 }
-                "legs" => {
+                (Some(_), _) => bail!("unsupported covers entry {name:?}"),
+                (None, "legs") => {
                     parts[BodyPart::LegL as usize] = true;
                     parts[BodyPart::LegR as usize] = true;
                 }
@@ -159,11 +261,16 @@ impl ArmorStats {
                 }
             }
         }
-        Ok(Self {
+        ensure!(
+            !matches!(hand_armor, Some(HandArmor::Shield { .. })) || parts[BodyPart::ArmL as usize],
+            "shield covers must include arm_either"
+        );
+        Ok(Some(Self {
             protection,
             coverage,
             encumbrance,
             parts,
-        })
+            hand_armor,
+        }))
     }
 }

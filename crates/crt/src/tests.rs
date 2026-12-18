@@ -783,6 +783,7 @@ fn new_collectible_is_carried_without_a_weapon_action() {
 }
 
 mod batteries;
+mod hand_armor;
 mod pickup;
 mod pouring;
 mod weapon_wear;
@@ -803,7 +804,7 @@ fn weapon_wear_seed_sweep() {
             Some(Survivor::new(data)),
             Some("bat"),
             Default::default(),
-            false,
+            crate::mission::ShelterKit::Standard,
             crt_core::WeaponWear::Always,
         )
         .unwrap();

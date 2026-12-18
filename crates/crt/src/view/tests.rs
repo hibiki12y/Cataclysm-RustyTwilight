@@ -81,7 +81,7 @@ fn arena_with_data(
             avoid_pickup: None,
             cache: None,
             shelter_item: None,
-            water_kit: false,
+            kit: crate::mission::ShelterKit::Standard,
         }),
         survival: true,
         battery,
@@ -995,4 +995,51 @@ fn save_status_is_visible_in_every_view() {
         let failed = frame(&session, Language::En);
         assert!(failed.contains("Save failed.") && failed.contains("Take the * battery"));
     }
+}
+
+/// Filling the wielded container would require two hands. Keep it selectable
+/// and explain how to free the other hand before committing a transfer.
+#[test]
+fn heavy_pour_target_shows_the_shield_conflict() {
+    let data = Catalog::from_json(r#"[
+        {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+        {"type":"terrain","id":"closed","copy-from":"floor"},
+        {"type":"ARMOR","id":"shield_wooden","covers":["arm_either","hand_either"],"coverage":90,
+         "material_thickness":3,"encumbrance":15,"weight":"3 kg","volume":"3 L","flags":["RESTRICT_HANDS"]},
+        {"type":"GENERIC","id":"vessel","weight":"3500 g","volume":"1 L","bashing":1,
+         "container_data":{"contains":"250 ml","watertight":true,"seals":true}},
+        {"type":"COMESTIBLE","id":"water","phase":"liquid","weight":"250 g","volume":"250 ml"}
+    ]"#).unwrap();
+    let mut run = arena_with_data(&data, 34, false, None);
+    let world = &mut run.mission.world;
+    world.set_survivor(Survivor::new(&data)).unwrap();
+    for id in ["vessel", "shield_wooden", "vessel"] {
+        world.place_single_by_id(Point { x: 1, y: 0 }, id).unwrap();
+    }
+    let water = data.item_kind("water").unwrap();
+    let stack = world.place_liquid(4, water, 1).unwrap();
+    run.replay("d;2e;3e;4f2").unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&run, language, cols, rows);
+            assert!(
+                screen.contains("> #2") && screen.contains("0/250ml"),
+                "{screen}"
+            );
+            assert!(
+                screen
+                    .contains(language.text("방패를 먼저 벗으세요.", "Remove your shield first.")),
+                "{screen}"
+            );
+        }
+    }
+    run.key('.').unwrap();
+    assert_eq!(run.mission.last, Some((Outcome::HandsBusy, 0)));
+    assert_eq!(run.mission.world.contents(2), None);
+    assert_eq!(run.mission.world.contents(4).unwrap().id, stack);
+    run.replay(";3e;4f2.").unwrap();
+    assert_eq!(run.mission.last, Some((Outcome::Poured(water), 100)));
+    assert_eq!(run.mission.world.contents(2).unwrap().id, stack);
+    assert_eq!(run.mission.world.contents(4), None);
+    assert!(run.mission.world.is_two_handed(2));
 }

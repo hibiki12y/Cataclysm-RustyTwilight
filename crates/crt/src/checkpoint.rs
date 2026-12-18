@@ -6,17 +6,18 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
-use crt_core::{BodyPart, Catalog, Item, Point, Survivor, WeaponWear, ZombieKind};
+use crt_core::{BodyPart, Catalog, Item, Outcome, Point, Survivor, WeaponWear, ZombieKind};
 use serde::{Deserialize, Serialize};
 
 use crate::controls::{gear_for_key, ItemMenu, Mode, Session};
-use crate::mission::{Mission, PickupMode};
+use crate::mission::{Mission, PickupMode, ShelterKit};
 
 const FORMAT: &str = "crt-save-v1";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BEFORE_LIQUIDS: &str = "0.13.0";
 const BEFORE_BATTERIES: &str = "0.13.1";
 const BEFORE_WEAR: &str = "0.13.2";
+const BEFORE_HAND_ARMOR: &str = "0.13.3";
 const MAX_BYTES: u64 = 64 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -30,11 +31,15 @@ struct Checkpoint {
     shelter_item: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     water_kit: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    armor_kit: bool,
     #[serde(default)]
     pickup: PickupMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     weapon_wear: Option<WeaponWear>,
     actions: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    legacy_pickup: Option<u64>,
     #[serde(default)]
     menu: ItemMenu,
     mode: Mode,
@@ -93,7 +98,7 @@ fn rules(data: &Catalog, initial: &Mission, version: &str) -> Result<u64> {
         // Verify the fields that were serialized when the checkpoint was written.
         let mut legacy;
         let mut definition = data.item_definition(id);
-        if version != VERSION {
+        if matches!(version, BEFORE_LIQUIDS | BEFORE_BATTERIES | BEFORE_WEAR) {
             legacy = definition.cloned();
             if let Some(def) = &mut legacy {
                 def.durability = None;
@@ -118,6 +123,9 @@ fn rules(data: &Catalog, initial: &Mission, version: &str) -> Result<u64> {
                 data.weapon_stats(it.kind),
             ),
         )?;
+        if version == VERSION {
+            serde_json::to_writer(&mut bytes, &data.armor_stats(it.kind))?;
+        }
         if let Some(stack) = initial.world.contents(it.id) {
             let liquid = data.item_id(stack.kind);
             serde_json::to_writer(
@@ -157,7 +165,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     ensure!(
         matches!(
             game.version.as_str(),
-            VERSION | BEFORE_LIQUIDS | BEFORE_BATTERIES | BEFORE_WEAR
+            VERSION | BEFORE_LIQUIDS | BEFORE_BATTERIES | BEFORE_WEAR | BEFORE_HAND_ARMOR
         ),
         "save requires CRT {}",
         game.version
@@ -186,12 +194,25 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "invalid saved water kit"
     );
     ensure!(
-        game.weapon_wear.is_some() == (game.survival && game.version == VERSION),
+        !game.armor_kit
+            || (game.survival
+                && !game.water_kit
+                && game.shelter_item.is_none()
+                && game.version == VERSION),
+        "invalid saved armor kit"
+    );
+    ensure!(
+        game.weapon_wear.is_some()
+            == (game.survival && matches!(game.version.as_str(), BEFORE_HAND_ARMOR | VERSION)),
         "invalid saved weapon wear mode"
     );
     ensure!(
         game.menu.power.is_none()
-            || (game.survival && matches!(game.version.as_str(), BEFORE_WEAR | VERSION)),
+            || (game.survival
+                && matches!(
+                    game.version.as_str(),
+                    BEFORE_WEAR | BEFORE_HAND_ARMOR | VERSION
+                )),
         "invalid saved battery selection"
     );
     ensure!(
@@ -209,7 +230,9 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             .chars()
             .all(|key| "0123456789wasdhjklyubnoc.,;*".contains(key)
                 || (game.survival
-                    && (matches!(key, 'f' | '/' | '!' | '=') || gear_for_key(key).is_some()))),
+                    && (matches!(key, 'f' | '/' | '!' | '=')
+                        || gear_for_key(key).is_some()
+                        || (game.version == VERSION && matches!(key, '[' | ']'))))),
         "invalid saved action"
     );
     Ok(game)
@@ -217,6 +240,58 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
 
 pub fn load<'a>(path: &Path, data: &'a Catalog) -> Result<Session<'a>> {
     decode(&read(path)?, data)
+}
+
+/// When storage was full, neither gloves nor a shield could be picked up.
+/// Trying on the shield can now also fail because the weapon needs both hands.
+fn was_unwearable(session: &Session, id: u64) -> bool {
+    let world = &session.mission.world;
+    world.shield_instance().is_none()
+        && world.gloves_instance().is_none()
+        && matches!(
+            world.pickup_preview(id),
+            Outcome::Worn(Item::Dynamic(_)) | Outcome::HandsBusy
+        )
+}
+
+/// Old manual sessions could end with a failed attempt to pick up gloves or
+/// a shield without room in the jacket. Only the last failed command survives
+/// in the log. Retain its feedback separately until the next action so a
+/// second reload cannot turn it into a successful pickup or revive an old hit.
+fn replay_actions(session: &mut Session, saved: &Checkpoint) -> Result<()> {
+    let actions = saved.actions.as_str();
+    let pickup = actions.rsplit_once(',').and_then(|(before, tail)| {
+        let id = tail.strip_suffix('.')?.parse::<u64>().ok()?;
+        Some((before, id))
+    });
+    let mut failed = saved.legacy_pickup;
+    let mut expected = actions;
+    let mut start = 0;
+    if let Some((before, id)) = pickup.filter(|_| {
+        saved.version != VERSION && saved.pickup != PickupMode::Automatic && saved.survival
+    }) {
+        session.replay(before)?;
+        start = before.len();
+        if was_unwearable(session, id) {
+            failed = Some(id);
+            expected = before;
+        }
+    }
+    session.replay(&expected[start..])?;
+    ensure!(session.commands() == expected, "inconsistent saved actions");
+    if let Some(id) = failed {
+        ensure!(
+            (saved.legacy_pickup.is_none() || saved.version == VERSION)
+                && !saved.armor_kit
+                && !session.mission.phase.finished()
+                && was_unwearable(session, id),
+            "invalid legacy pickup"
+        );
+        session.mission.world.clear_action_feedback();
+        session.mission.last = Some((Outcome::NoStorage, 0));
+        session.legacy_pickup = Some(id);
+    }
+    Ok(())
 }
 
 pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
@@ -227,7 +302,13 @@ pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
         saved.survivor,
         saved.shelter_item.as_deref(),
         saved.pickup,
-        saved.water_kit,
+        if saved.water_kit {
+            ShelterKit::Water
+        } else if saved.armor_kit {
+            ShelterKit::Armor
+        } else {
+            ShelterKit::Standard
+        },
         // Do not roll new wear during combat that already happened. Keep the
         // same rule for the generated solution and for subsequent saves.
         saved.weapon_wear.unwrap_or(WeaponWear::Legacy),
@@ -237,11 +318,7 @@ pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
         "save data mismatch. Use the original BN data directory"
     );
     let mut session = Session::new(mission);
-    session.replay(&saved.actions)?;
-    ensure!(
-        session.commands() == saved.actions,
-        "inconsistent saved actions"
-    );
+    replay_actions(&mut session, &saved)?;
     ensure!(
         saved.mode != Mode::Reach || !session.mission.phase.finished(),
         "cannot aim after the mission has ended"
@@ -275,11 +352,13 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .map(|item| data.item_id(item).to_owned()),
         pickup: PickupMode::of(&session.initial.world),
         water_kit: session.initial.has_water_kit(),
+        armor_kit: session.initial.has_armor_kit(),
         weapon_wear: session
             .initial
             .survival
             .then(|| session.initial.world.weapon_wear()),
         actions: session.commands().to_owned(),
+        legacy_pickup: session.legacy_pickup,
         menu: session.menu.clone(),
         mode: session.mode,
         guide: session.guide,

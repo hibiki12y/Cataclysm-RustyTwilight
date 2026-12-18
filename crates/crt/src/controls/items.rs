@@ -2,7 +2,7 @@
 //! quantity enter the action history, independent of filtering and scrolling.
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, ItemInstance, Outcome, World};
+use crt_core::{Action, ItemInstance, Outcome, Side, World};
 use serde::{Deserialize, Serialize};
 
 use super::{direction_for_key, step_key, Mode, Session};
@@ -120,6 +120,7 @@ impl ItemMenu {
                             Outcome::Poured(_)
                                 | Outcome::TooHeavy
                                 | Outcome::NoStorage
+                                | Outcome::HandsBusy
                                 | Outcome::ContainerFull
                         )
                 } else {
@@ -337,6 +338,17 @@ impl Session<'_> {
                     '+' => n.saturating_add(1).clamp(1, it.count),
                     _ => n.saturating_sub(1).clamp(1, it.count),
                 });
+            }
+            ('[' | ']', None)
+                if carried && self.mission.survival && !self.mission.phase.finished() =>
+            {
+                let id = selected()?.id;
+                ensure!(
+                    world.shield_instance() == Some(id),
+                    "select the shield you are wearing"
+                );
+                let side = if key == '[' { Side::Left } else { Side::Right };
+                self.act(key, Action::SetShieldSide(id, side));
             }
             ('e', None) if carried && self.mission.survival => {
                 let id = selected()?.id;

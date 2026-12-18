@@ -1,5 +1,6 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
+mod hands;
 mod inventory;
 mod items;
 mod preview;
@@ -12,7 +13,7 @@ use std::fmt::Display;
 pub use preview::{preview, SpawnFormat};
 use valley::{Guide, SIDEBAR_COLS};
 
-use crt_core::{BodyPart, Cell, Direction, Item, Outcome, Point, ZombieKind, MOVES_PER_TURN};
+use crt_core::{BodyPart, Cell, Direction, Item, Outcome, Point, Side, ZombieKind, MOVES_PER_TURN};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::controls::{gear_key, Mode, Notice, Session};
@@ -139,6 +140,13 @@ impl View {
                 };
                 let name = match def.id.as_str() {
                     "bat_metal_bolted" => self.language.text("볼트 방망이", &def.name),
+                    "gloves_leather" => self.language.text("가죽 장갑", &def.name),
+                    "gauntlet_fencing" => self.language.text("펜싱 장갑", &def.name),
+                    "gauntlet_fencing_l" => self.language.text("왼손 펜싱 장갑", &def.name),
+                    "shield_wooden" => self.language.text("목제 방패", &def.name),
+                    "shield_targe_wooden" => self.language.text("목제 소형 방패", &def.name),
+                    "greatclub_wood" => self.language.text("목제 대형 곤봉", &def.name),
+                    "steel_plate" => self.language.text("강철 장갑판", &def.name),
                     "bottle_plastic" => self.language.text("플라스틱 병", &def.name),
                     "bag_iv" => self.language.text("수액 주머니", &def.name),
                     "water_clean" => self.language.text("깨끗한 물", &def.name),
@@ -158,7 +166,8 @@ impl View {
         let extra = game
             .extra_item()
             .filter(|&item| world.weapon_stats(item).is_some());
-        let compact = extra.is_some() && cols < 76;
+        let hands = hands::has_hand_gear(game);
+        let compact = hands || (extra.is_some() && cols < 76);
         let mut used = 0;
         for item in Item::WEAPONS.into_iter().chain(Item::ARMORS).chain(extra) {
             let (symbol, name) = self.item(game, item);
@@ -178,6 +187,9 @@ impl View {
             }
             used += hint.width();
             keys.push_str(&self.paint(color, hint));
+        }
+        if hands {
+            keys.push_str(&self.hand_keys(game, usize::from(cols).saturating_sub(used)));
         }
         keys
     }
@@ -643,6 +655,17 @@ impl View {
                 "This item cannot be dropped loose.",
             ),
             Outcome::NoStorage => tr("수납 공간이 부족합니다.", "Not enough storage space."),
+            Outcome::HandsBusy => tr(
+                "양손이 필요해 방패와 함께 쓸 수 없습니다.",
+                "This shield blocks two-handed use.",
+            ),
+            Outcome::ShieldSide(Side::Left) => {
+                tr("방패를 왼팔로 옮겼습니다.", "Shield moved to the left arm.")
+            }
+            Outcome::ShieldSide(Side::Right) => tr(
+                "방패를 오른팔로 옮겼습니다.",
+                "Shield moved to the right arm.",
+            ),
             Outcome::Dropped(_) => tr("물건을 내려놓았습니다.", "Dropped the item."),
             Outcome::Running => tr("달리기를 시작합니다.", "Started running."),
             Outcome::Walking => tr("걷기로 전환했습니다.", "Switched to walking."),
@@ -669,6 +692,10 @@ impl View {
             },
             Outcome::Opened => tr("문을 열었습니다.", "Opened the door."),
             Outcome::Closed => tr("문을 닫았습니다.", "Closed the door."),
+            Outcome::Blocked if session.commands().ends_with(['[', ']']) => tr(
+                "이미 그쪽에 방패를 찼습니다.",
+                "Shield already on that side.",
+            ),
             Outcome::Blocked => tr("그 방향은 막혀 있습니다.", "Blocked in that direction."),
             Outcome::NoTarget if game.world.reach() < 2 => longer_weapon,
             Outcome::NoTarget => tr("사거리 안에 적이 없습니다.", "No enemy within reach."),
@@ -699,6 +726,31 @@ impl View {
             Outcome::Stowed(Item::Dynamic(_)) => tr("무기를 넣었습니다.", "Stowed the weapon."),
             Outcome::MissingGear(Item::Dynamic(_)) => {
                 tr("먼저 무기를 주우세요.", "Pick up the weapon first.")
+            }
+            Outcome::Worn(item @ Item::Dynamic(_)) => {
+                if game
+                    .world
+                    .armor_stats(item)
+                    .is_some_and(|armor| armor.is_shield())
+                {
+                    match game.world.shield_side().expect("worn shield") {
+                        Side::Left => tr("왼팔에 방패를 찼습니다.", "Shield on the left arm."),
+                        Side::Right => tr("오른팔에 방패를 찼습니다.", "Shield on the right arm."),
+                    }
+                } else {
+                    tr("장갑을 꼈습니다.", "Wearing gloves.")
+                }
+            }
+            Outcome::Removed(item @ Item::Dynamic(_)) => {
+                if game
+                    .world
+                    .armor_stats(item)
+                    .is_some_and(|armor| armor.is_shield())
+                {
+                    tr("방패를 벗었습니다.", "Removed the shield.")
+                } else {
+                    tr("장갑을 벗었습니다.", "Removed the gloves.")
+                }
             }
             Outcome::Wielded(_)
             | Outcome::Stowed(_)
@@ -825,6 +877,10 @@ impl View {
                     .world
                     .weapon_instance()
                     .and_then(|id| self.weapon_status(game, id, cols))
+                    .or_else(|| {
+                        (!game.phase.finished() && hands::has_hand_gear(game))
+                            .then(|| self.hand_keys(game, usize::from(cols)))
+                    })
                     .unwrap_or_default(),
                 None if game.survival
                     && !game.phase.finished()
@@ -839,7 +895,12 @@ impl View {
             },
         ];
         if session.mode.item_list() {
-            lines.extend(self.items(session, cols, rows));
+            let items = session.menu.rows(&game.world, session.mode);
+            if session.notice.is_none() && hands::has_hand_gear(game) {
+                let selected = session.menu.index(&items).map(|i| items[i].id);
+                lines[2] = self.hand_summary(game, selected, cols);
+            }
+            lines.extend(self.items(session, &items, cols, rows));
         } else if session.mode == Mode::Inventory {
             lines.extend(self.inventory(game, cols, rows));
         } else if let (Some(valley), Mode::Overmap) = (&game.valley, session.mode) {

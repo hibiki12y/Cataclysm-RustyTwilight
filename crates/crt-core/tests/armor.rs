@@ -147,3 +147,85 @@ fn armor_never_shifts_the_damage_dice_or_next_hit_location() {
         assert_eq!(bare.last_hit_blocked() > 0, index == 3 || index == 5);
     }
 }
+
+/// Aim every hit at a known arm. Moving the shield must change which
+/// attack it stops, without disabling the jacket on the other arm.
+#[test]
+fn a_shield_only_adds_protection_to_its_current_arm() {
+    use crt_core::{Action, Action::SetShieldSide, Side};
+    for (part, left, right) in [(ArmL, 5, 3), (ArmR, 3, 5), (Torso, 3, 3), (LegL, 0, 0)] {
+        let mut rows = vec![
+            json!({"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":"TRANSPARENT"}),
+            json!({"type":"ARMOR","id":"jacket_leather","material_thickness":3,"covers":["torso","arms"],"coverage":100}),
+            json!({"type":"ARMOR","id":"shield_wooden","material_thickness":3,"covers":["arm_either","hand_either"],"coverage":100}),
+        ];
+        for target in BodyPart::ALL {
+            rows.push(json!({"type":"body_part","id":target.id(),"hit_size_relative":[0,u8::from(part==target),0]}));
+        }
+        let data = Catalog::from_json(&serde_json::to_string(&rows).unwrap()).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        let pos = Point { x: 1, y: 0 };
+        w.place_item(pos, Jacket, 1).unwrap();
+        let shield = w.place_single_by_id(pos, "shield_wooden").unwrap();
+        w.apply(Step(East));
+        w.apply(ToggleGear(Jacket));
+        w.spawn_zombie(Point { x: 2, y: 0 }, ATTACKER).unwrap();
+        w.apply(Action::ToggleInstance(shield));
+        assert_eq!(
+            (w.shield_side(), w.last_hit_part()),
+            (Some(Side::Left), Some(part))
+        );
+        assert_eq!(w.last_hit_blocked(), left);
+        assert_eq!(
+            w.apply(SetShieldSide(shield, Side::Right)),
+            Outcome::ShieldSide(Side::Right)
+        );
+        // Both counterattacks during the 250 move change hit the new side.
+        assert_eq!(w.last_hit_blocked(), right);
+        assert_eq!(w.blocked_damage(), 2 * right);
+        assert_eq!(w.hp(), 100 - (5 - left) - 2 * (5 - right));
+    }
+}
+
+/// Gloves slow the swing, and the wooden shield removes the optional
+/// two-handed speed bonus. Check both the public preview and a real blow.
+#[test]
+fn single_layer_previews_agree_with_worn_gear_and_paid_attacks() {
+    use crt_core::{Item, Survivor};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let data = Catalog::load_for_mission(&path).unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"})).unwrap();
+    for (id, cost, stamina) in [
+        ("gloves_leather", 99, 120),
+        ("shield_wooden", 109, 150),
+        ("shield_targe_wooden", 90, 140),
+    ] {
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        let s = Survivor::new(&data);
+        w.set_survivor(s).unwrap();
+        let kind = data.item_kind(id).unwrap();
+        let armor = data.armor_stats(kind);
+        let weapon = data.weapon_stats(Item::Bat);
+        assert_eq!(s.attack_cost(weapon, armor, w.stamina_max()), cost);
+        assert_eq!(s.stamina_cost(weapon, armor), stamina);
+        for item in [kind, Item::Bat] {
+            w.place_item(Point { x: 1, y: 0 }, item, 1).unwrap();
+        }
+        w.apply(Step(East));
+        w.apply(ToggleGear(kind));
+        w.apply(ToggleGear(Item::Bat));
+        assert_eq!((w.attack_cost(), w.stamina_cost()), (cost, stamina));
+        w.spawn_zombie(Point { x: 2, y: 0 }, ATTACKER).unwrap();
+        let before = w.elapsed_moves();
+        assert_eq!(w.apply(Step(East)), Outcome::Hit);
+        assert_eq!(w.elapsed_moves() - before, u64::from(cost));
+        let recovery = cost / 100 * data.stamina_rules().regen;
+        assert_eq!(
+            w.survivor().unwrap().stamina,
+            s.stamina - stamina + recovery
+        );
+    }
+}

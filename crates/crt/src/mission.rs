@@ -60,6 +60,15 @@ impl PickupMode {
     }
 }
 
+/// Optional supplies on the square north of the starting position.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ShelterKit {
+    #[default]
+    Standard,
+    Water,
+    Armor,
+}
+
 #[derive(Clone)]
 pub struct Valley {
     pub region: Overmap,
@@ -70,7 +79,7 @@ pub struct Valley {
     pub cache: Option<Point>,
     /// Two copies from the BN catalog on the floor north of the starting square.
     pub shelter_item: Option<Item>,
-    pub water_kit: bool,
+    pub kit: ShelterKit,
 }
 
 #[derive(Clone)]
@@ -139,7 +148,7 @@ impl<'a> Mission<'a> {
             survivor,
             requested_item,
             pickup,
-            false,
+            ShelterKit::Standard,
             WeaponWear::Normal,
         )
     }
@@ -158,13 +167,21 @@ impl<'a> Mission<'a> {
             Some(survivor),
             None,
             pickup,
-            true,
+            ShelterKit::Water,
             WeaponWear::Normal,
         )
     }
 
     pub fn has_water_kit(&self) -> bool {
-        self.valley.as_ref().is_some_and(|valley| valley.water_kit)
+        self.valley
+            .as_ref()
+            .is_some_and(|valley| valley.kit == ShelterKit::Water)
+    }
+
+    pub fn has_armor_kit(&self) -> bool {
+        self.valley
+            .as_ref()
+            .is_some_and(|valley| valley.kit == ShelterKit::Armor)
     }
 
     /// Test both legs on one copy. Door, monster and RNG state carry over to the second leg.
@@ -174,12 +191,12 @@ impl<'a> Mission<'a> {
         survivor: Option<Survivor>,
         requested_item: Option<&str>,
         pickup: PickupMode,
-        water_kit: bool,
+        kit: ShelterKit,
         weapon_wear: WeaponWear,
     ) -> Result<Self> {
         ensure!(
-            !water_kit || (survivor.is_some() && requested_item.is_none()),
-            "water kit requires survival without a shelter item"
+            kit == ShelterKit::Standard || (survivor.is_some() && requested_item.is_none()),
+            "a shelter kit requires survival without a separate shelter item"
         );
         let region = Overmap::new(seed);
         let start = region.landmark(Site::Shelter).context("no shelter")?;
@@ -197,7 +214,7 @@ impl<'a> Mission<'a> {
             world.set_charger(start)?;
             world.set_weapon_wear(weapon_wear);
             let cache = populate(&region, &mut world, catalog)?;
-            let extra = stock_shelter(&mut world, catalog, requested_item, water_kit)?;
+            let extra = stock_shelter(&mut world, catalog, requested_item, kit)?;
             (Some(cache), extra)
         } else {
             (None, None)
@@ -239,7 +256,11 @@ impl<'a> Mission<'a> {
         if !walk_to_relay(&mut trial, &mut solution, battery, relay, seed, None)? {
             ensure!(
                 !world.manual_pickup()
-                    && shelter_item.is_some_and(|kind| trial.count(kind) > 0)
+                    && (shelter_item.is_some_and(|kind| trial.count(kind) > 0)
+                        || (kit == ShelterKit::Armor
+                            && trial
+                                .inventory()
+                                .any(|(i, _)| matches!(i, Item::Dynamic(_)))))
                     && trial.load().speed() < MOVES_PER_TURN,
                 "lethal route on seed {seed}"
             );
@@ -279,7 +300,7 @@ impl<'a> Mission<'a> {
                 avoid_pickup,
                 cache,
                 shelter_item,
-                water_kit,
+                kit,
             }),
             survival,
             phase: Phase::FindBattery,
@@ -418,13 +439,36 @@ fn stock_shelter(
     world: &mut World,
     catalog: &Catalog,
     requested: Option<&str>,
-    water_kit: bool,
+    kit: ShelterKit,
 ) -> Result<Option<Item>> {
     let square = world
         .player()
         .neighbor(Direction::North)
         .context("missing shelter floor")?;
-    if water_kit {
+    if kit == ShelterKit::Armor {
+        for id in [
+            "gloves_leather",
+            "shield_wooden",
+            "gauntlet_fencing",
+            "steel_plate",
+            "greatclub_wood",
+        ] {
+            let kind = catalog
+                .item_kind(id)
+                .with_context(|| format!("missing armor kit item {id}"))?;
+            let usable = match id {
+                "gloves_leather" | "gauntlet_fencing" => {
+                    catalog.armor_stats(kind).is_some_and(|a| a.is_gloves())
+                }
+                "shield_wooden" => catalog.armor_stats(kind).is_some_and(|a| a.is_shield()),
+                _ => catalog.weapon_stats(kind).is_some(),
+            };
+            ensure!(usable, "unusable armor kit item {id}");
+            world.place_item(square, kind, 1)?;
+        }
+        return Ok(None);
+    }
+    if kit == ShelterKit::Water {
         let water = catalog
             .item_kind("water_clean")
             .context("missing water_clean")?;

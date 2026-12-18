@@ -1281,3 +1281,246 @@ fn legacy_club_keeps_raw_bashing_after_upgrading_the_save() {
     assert_eq!(fresh["kills"], 0);
     assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), fresh);
 }
+
+/// A v0.13.3 save ended with the second shield highlighted. Restore its
+/// number, wear setting and inventory, then equip it and save the new side.
+#[test]
+fn a_saved_selection_can_equip_a_previously_unwearable_shield() {
+    let crt = Sandbox::new("");
+    let old = json!({
+        "game": {
+            "format":"crt-save-v1","version":"0.13.3","seed":42,"survival":true,
+            "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+            "shelter_item":"shield_wooden","pickup":"automatic","weapon_wear":"always","actions":"w",
+            "menu":{"sort":"id","filter":"","editing":false,"id":13,"typing_id":true,"count":null,"aiming":false},
+            "mode":"carried","guide":false,"rules":8876397636942327829_u64
+        },
+        "checksum":6140186185257609318_u64
+    });
+    fs::write(crt.dir.join(SAVE), old.to_string()).unwrap();
+    let kept = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(kept["weapon_wear"], "always");
+    assert_eq!(kept["elapsed_moves"], 100);
+    assert_eq!(kept["inventory"]["shield_wooden"], 2);
+    assert!(kept["equipment"]["shield"].is_null());
+    let worn = crt.replay(&["--load", SAVE, "--replay", "e;13]", "--save", SAVE]);
+    assert_eq!(worn["equipment"]["shield_side"], "right");
+    assert_eq!(instance(&worn, 12)["equipped"], false);
+    assert_eq!(instance(&worn, 13)["equipped"], true);
+    assert_eq!(worn["elapsed_moves"], 450);
+    assert_eq!(worn, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// The old inventory could not fit a shield into a 1 L jacket. Replaying
+/// the failed pickup must not wear it until the player actually retries.
+#[test]
+fn upgrading_a_failed_pickup_does_not_spend_an_extra_turn() {
+    let crt = Sandbox::new("");
+    let old = json!({
+        "game": {
+            "format":"crt-save-v1","version":"0.13.3","seed":42,"survival":true,
+            "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+            "shelter_item":"shield_wooden","pickup":"manual","weapon_wear":"normal","actions":",5.,13.",
+            "menu":{"sort":"id","filter":"","editing":false,"id":null,"typing_id":false,"count":null,"aiming":false},
+            "mode":"move","guide":false,"rules":11872363713053416313_u64
+        },
+        "checksum":17122517882875507387_u64
+    });
+    fs::write(crt.dir.join(SAVE), old.to_string()).unwrap();
+    let kept = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(kept["elapsed_moves"], 100);
+    assert_eq!(kept["inventory"], json!({"jacket_leather":1}));
+    assert_eq!(instance(&kept, 13)["position"], json!([101, 76]));
+    assert_eq!(kept, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let retry = crt.replay(&["--load", SAVE, "--replay", ",13.", "--save", SAVE]);
+    assert_eq!(retry["elapsed_moves"], 200);
+    assert_eq!(retry["equipment"]["shield_side"], "left");
+    assert_eq!(retry, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Restore midway through a side selection and compare the rest of the fight
+/// with an uninterrupted game. Switching back must also survive a fresh process.
+#[test]
+fn shield_changes_replay_across_a_battle_and_restart() {
+    let crt = Sandbox::new("");
+    let start = ",2.,5.,12.;12e,13.;13";
+    let options = [
+        "--survival",
+        "--armor-kit",
+        "--manual-pickup",
+        "--weapon-wear",
+        "always",
+    ];
+    let initial = crt.replay(&[&options[..], &["--replay", ""]].concat());
+    let left = crt.replay(&[&options[..], &["--replay", start, "--save", SAVE]].concat());
+    assert_eq!(left["armor_kit"], true);
+    assert_eq!(left["equipment"]["shield_side"], "left");
+    assert_eq!(left["equipment"]["attack_cost"], 134);
+    assert_eq!(left["equipment"]["stamina_cost"], 210);
+    assert_eq!(left["load"]["storage_ml"], 1000);
+    assert_eq!(left["load"]["volume_ml"], 0);
+    let right = crt.replay(&["--load", SAVE, "--replay", "]ssssss", "--save", SAVE]);
+    assert_eq!(right["equipment"]["shield_side"], "right");
+    assert_eq!(instance(&right, 2)["weapon_condition"]["damage"], 1);
+    assert_eq!(
+        right,
+        crt.replay(&[&options[..], &["--replay", &format!("{start}]ssssss")]].concat())
+    );
+    let again = crt.replay(&["--load", SAVE, "--replay", ";13[", "--save", SAVE]);
+    assert_eq!(again["equipment"]["shield_side"], "left");
+    assert_eq!(again, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(initial, crt.replay(&["--load", SAVE, "--replay", "r"]));
+}
+
+/// Give the shield an inherited coverage definition. The saved mission must
+/// detect a change even when the item's common fields and id are unchanged.
+#[test]
+fn saves_pin_the_inherited_shield_rules() {
+    let crt = Sandbox::with_local_tiles();
+    let mut data = survival_records();
+    let rows = data.as_array_mut().unwrap();
+    let parent = rows.len();
+    rows.push(json!({"type":"ARMOR","abstract":"shield","material_thickness":3,"encumbrance":15,
+                     "covers":["arm_either","hand_either"],"coverage":90,"flags":["RESTRICT_HANDS"]}));
+    rows.push(json!({"type":"ARMOR","id":"shield_wooden","copy-from":"shield"}));
+    let path = crt.data.join("armor.json");
+    fs::write(&path, data.to_string()).unwrap();
+    let worn = crt.replay(&[
+        "--survival",
+        "--shelter-item",
+        "shield_wooden",
+        "--replay",
+        "w;13e;13]",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(worn["equipment"]["shield_side"], "right");
+    let original = fs::read(crt.dir.join(SAVE)).unwrap();
+    for (key, value) in [
+        ("coverage", json!(91)),
+        ("material_thickness", json!(4)),
+        ("encumbrance", json!(16)),
+        ("covers", json!(["arm_either"])),
+        ("flags", json!([])),
+    ] {
+        let mut changed = data.clone();
+        changed[parent][key] = value;
+        fs::write(&path, changed.to_string()).unwrap();
+        let out = crt.run(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("save data mismatch"),
+            "{key}: {out:?}"
+        );
+        assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
+    }
+}
+
+/// In v0.13.3 a failed shield pickup cleared the notice that running stopped.
+/// Upgrade and reload the save before retrying the pickup on the same square.
+#[test]
+fn legacy_pickup_keeps_the_previous_run_notice_cleared() {
+    let crt = Sandbox::new("");
+    let old = json!({
+        "game": {
+            "format":"crt-save-v1","version":"0.13.3","seed":42,"survival":true,
+            "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":1001},
+            "shelter_item":"shield_wooden","pickup":"manual","weapon_wear":"normal","actions":"!w,12.",
+            "menu":{"sort":"id","filter":"","editing":false,"id":null,"typing_id":false,"count":null,"aiming":false},
+            "mode":"move","guide":false,"rules":5491575900684666080_u64
+        },
+        "checksum":6541329009392661595_u64
+    });
+    fs::write(crt.dir.join(SAVE), old.to_string()).unwrap();
+    let kept = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(kept["elapsed_moves"], 50);
+    assert_eq!(kept["survivor"]["stamina"], 944);
+    assert_eq!(
+        kept["movement"],
+        json!({"mode":"walk","can_run":false,"auto_stopped":false})
+    );
+    assert_eq!(kept["player"], json!([101, 76]));
+    assert_eq!(instance(&kept, 12)["position"], kept["player"]);
+    assert_eq!(instance(&kept, 12)["equipped"], false);
+    assert!(kept["equipment"]["shield"].is_null());
+    assert_eq!(kept, crt.replay(&["--load", SAVE, "--replay", ""]));
+
+    let retry = crt.replay(&["--load", SAVE, "--replay", ",12.", "--save", SAVE]);
+    assert_eq!(retry["elapsed_moves"], 150);
+    assert_eq!(retry["equipment"]["shield_side"], "left");
+    assert_eq!(instance(&retry, 12)["equipped"], true);
+    assert_eq!(instance(&retry, 13)["position"], kept["player"]);
+    assert_eq!(retry, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// A v0.13.3 survivor tried to recover dropped gloves after a fight.
+/// Keep the damage but clear both combat notices until a new action occurs.
+#[test]
+fn legacy_pickup_keeps_the_previous_hit_and_wear_notices_cleared() {
+    let crt = Sandbox::new("");
+    let old = json!({
+        "game": {
+            "format":"crt-save-v1","version":"0.13.3","seed":42,"survival":true,
+            "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+            "shelter_item":"gloves_leather","pickup":"manual","weapon_wear":"always",
+            "actions":",2.,5.,12.sssss;12*1.;5*1.s,12.",
+            "menu":{"sort":"id","filter":"","editing":false,"id":null,"typing_id":false,"count":null,"aiming":false},
+            "mode":"move","guide":false,"rules":10862581790358691655_u64
+        },
+        "checksum":2268807843460613348_u64
+    });
+    fs::write(crt.dir.join(SAVE), old.to_string()).unwrap();
+    let kept = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(kept["elapsed_moves"], 1252);
+    assert_eq!(kept["hp"], 79);
+    assert_eq!(kept["inventory"], json!({"bat":1}));
+    assert_eq!(instance(&kept, 2)["weapon_condition"]["damage"], 1);
+    assert_eq!(instance(&kept, 12)["position"], json!([101, 81]));
+    assert!(kept.get("last_hit").is_none());
+    assert!(kept.get("last_weapon_wear").is_none());
+    assert_eq!(kept, crt.replay(&["--load", SAVE, "--replay", ""]));
+
+    let retry = crt.replay(&["--load", SAVE, "--replay", ",12.", "--save", SAVE]);
+    assert_eq!(retry["elapsed_moves"], 1352);
+    assert_eq!(retry["equipment"]["gloves"], "gloves_leather");
+    assert_eq!(instance(&retry, 12)["equipped"], true);
+    assert_eq!(retry["hp"], 71);
+    assert_eq!(retry["last_hit"]["part"], "torso");
+    assert!(retry.get("last_weapon_wear").is_none());
+    assert_eq!(retry, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// At strength 1 the bat takes both hands. Preserve the v0.13.3 storage
+/// failure across an upgrade and show the new shield conflict only on retry.
+#[test]
+fn legacy_pickup_shows_the_original_failure_until_the_shield_is_retried() {
+    let crt = Sandbox::new("");
+    let old = json!({
+        "game": {
+            "format":"crt-save-v1","version":"0.13.3","seed":42,"survival":true,
+            "survivor":{"strength":1,"dexterity":8,"melee":0,"stamina":10000},
+            "shelter_item":"shield_wooden","pickup":"manual","weapon_wear":"normal","actions":",2.,12.",
+            "menu":{"sort":"id","filter":"","editing":false,"id":null,"typing_id":false,"count":null,"aiming":false},
+            "mode":"move","guide":false,"rules":5491575900684666080_u64
+        },
+        "checksum":3473999125480109789_u64
+    });
+    fs::write(crt.dir.join(SAVE), old.to_string()).unwrap();
+    let upgraded = crt.success(&["--load", SAVE, "--lang", "en", "--save", SAVE]);
+    assert!(upgraded.contains("Not enough storage space."), "{upgraded}");
+    let saved: Value = serde_json::from_slice(&fs::read(crt.dir.join(SAVE)).unwrap()).unwrap();
+    assert_eq!(saved["game"]["version"], env!("CARGO_PKG_VERSION"));
+    let resumed = crt.success(&["--load", SAVE, "--lang", "ko"]);
+    assert!(resumed.contains("수납 공간이 부족합니다."), "{resumed}");
+
+    let retry = crt.replay(&["--load", SAVE, "--replay", ",12.", "--save", SAVE]);
+    assert_eq!(retry["elapsed_moves"], 100);
+    assert_eq!(retry["equipment"]["weapon"], "bat");
+    assert_eq!(instance(&retry, 2)["two_handed"], true);
+    assert_eq!(instance(&retry, 12)["position"], json!([101, 76]));
+    let blocked = crt.success(&["--load", SAVE, "--lang", "en"]);
+    assert!(
+        blocked.contains("This shield blocks two-handed use."),
+        "{blocked}"
+    );
+}

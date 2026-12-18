@@ -386,8 +386,10 @@ impl ItemCatalog {
                     self.weapons.insert(item, stats);
                 }
             }
-            ("ARMOR", Item::Jacket | Item::Kevlar) => {
-                self.armor.insert(item, ArmorStats::read(&loaded.slot)?);
+            ("ARMOR", _) => {
+                if let Some(stats) = ArmorStats::read(item, def, &loaded.slot)? {
+                    self.armor.insert(item, stats);
+                }
             }
             ("COMESTIBLE", Item::Bandage) => {
                 self.bandage = Some(BandageStats::read(&loaded.slot)?);

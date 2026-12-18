@@ -15,10 +15,10 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{BodyPart, Catalog, Item, Survivor, WeaponWear};
+use crt_core::{ArmorStats, BodyPart, Catalog, Item, Side, Survivor, WeaponWear};
 
 use controls::{Mode, Session};
-use mission::{Mission, Phase, PickupMode};
+use mission::{Mission, Phase, PickupMode, ShelterKit};
 use view::{Language, SpawnFormat, View};
 
 const NAME: &str = "Cataclysm: Rusty Twilight";
@@ -26,7 +26,7 @@ const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select d
 
 const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival]
     [--strength N] [--dexterity N] [--melee N] [--stamina N]
-    [--shelter-item ID | --water-kit] [--manual-pickup [--dangerous-pickups]]
+    [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
     [--weapon-wear normal|always|off] [--load PATH] [--save PATH]
     [--check-data | --list-items | --item-info ID | --list-maps |
      --mapgen ID [--spawns map|json] |
@@ -44,6 +44,8 @@ const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--su
                      (default bat_metal_bolted if present in the BN data)
   --water-kit      Start survival with a bottle of clean water and an empty IV bag
                    in place of the two bats north of the shelter start.
+  --armor-kit      Replace the two bats with gloves, a shield, a fencing gauntlet,
+                   steel plating and a greatclub for survival.
   --weapon-wear normal|always|off
                    Survival melee wear per hit. Normal uses material and skill,
                    always damages breakable weapons on every hit, off disables wear.
@@ -56,7 +58,7 @@ const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--su
   --route          Print a winning sequence for --replay
   --check-data     Validate tiles, palettes, supported maps, spawns and the mission
   --list-items     List concrete BN item ids, one per line
-  --item-info ID   Print the resolved BN fields and CRT weapon stats as JSON
+  --item-info ID   Print the resolved BN fields and CRT equipment stats as JSON
   --list-maps      List available BN mapgen ids, one per line
   --mapgen ID      Preview one 24x24 terrain and furniture map (default seed 0)
   --spawns map|json  With --mapgen, overlay placements or print JSON.
@@ -85,6 +87,8 @@ Enter an amount and press Enter or . to confirm. Omit the amount for all.
 Try --survival --shelter-item light_battery_cell --replay 'w;12c.;12u40.'.
 Esc or the menu key cancels. Try --survival --replay \",12. ;12e ;12d6\".
 In survival, step into Z (zombie), z (decayed) or B (tough) to strike.
+Select a worn shield with ; and its number. Use [ for the left side or ] for the right.
+Try --survival --armor-kit --replay 'w;14e;13e;13]'.
 Inspect weapon condition with ; or i. A broken weapon leaves your hands empty.
 Try --survival --weapon-wear always --shelter-item bat --replay 'w;13esssssss'.
 Press ! in movement mode to toggle running for free. Running needs over 10%
@@ -184,7 +188,7 @@ fn main() -> Result<()> {
     let mut dangerous = false;
     let mut stats = SurvivorOptions::default();
     let mut shelter_item = None;
-    let mut water_kit = false;
+    let mut kit = ShelterKit::Standard;
     let mut weapon_wear = None;
     let mut data_dir = None;
     let mut load_path = None;
@@ -253,9 +257,18 @@ fn main() -> Result<()> {
                 });
                 continue;
             }
-            Some("--water-kit") => {
-                ensure!(!water_kit, "--water-kit can only be used once");
-                water_kit = true;
+            Some(flag @ ("--armor-kit" | "--water-kit")) => {
+                let choice = if flag == "--armor-kit" {
+                    ShelterKit::Armor
+                } else {
+                    ShelterKit::Water
+                };
+                ensure!(kit != choice, "{flag} can only be used once");
+                ensure!(
+                    kit == ShelterKit::Standard,
+                    "choose either --water-kit or --armor-kit"
+                );
+                kit = choice;
                 continue;
             }
             Some(flag @ ("--item-info" | "--shelter-item")) => {
@@ -341,19 +354,26 @@ fn main() -> Result<()> {
     );
     let custom_stats = stats != SurvivorOptions::default();
     ensure!(
-        load_path.is_none() || (seed.is_none() && !survival && !custom_stats && shelter_item.is_none() && !water_kit && weapon_wear.is_none() && !manual && !dangerous),
-        "--load restores its own seed, mode and survivor. Omit --seed, --survival, --shelter-item, --water-kit, --weapon-wear, pickup and survivor options"
+        load_path.is_none() || (seed.is_none() && !survival && !custom_stats && shelter_item.is_none() && kit == ShelterKit::Standard && weapon_wear.is_none() && !manual && !dangerous),
+        "--load restores its own seed, mode and survivor. Omit --seed, --survival, --shelter-item, --water-kit, --armor-kit, --weapon-wear, pickup and survivor options"
     );
     ensure!(
         weapon_wear.is_none() || survival,
         "--weapon-wear requires --survival"
     );
     let weapon_wear = weapon_wear.unwrap_or_default();
-    ensure!(!water_kit || survival, "--water-kit requires --survival");
-    ensure!(
-        !water_kit || shelter_item.is_none(),
-        "choose either --water-kit or --shelter-item"
-    );
+    if kit != ShelterKit::Standard {
+        let flag = if kit == ShelterKit::Water {
+            "--water-kit"
+        } else {
+            "--armor-kit"
+        };
+        ensure!(survival, "{flag} requires --survival");
+        ensure!(
+            shelter_item.is_none(),
+            "choose either {flag} or --shelter-item"
+        );
+    }
     ensure!(
         !dangerous || (manual && survival),
         "--dangerous-pickups requires --survival and --manual-pickup"
@@ -416,6 +436,9 @@ fn main() -> Result<()> {
                 .with_context(|| format!("unknown concrete item {id:?}. Use --list-items"))?;
             let mut fields = serde_json::to_value(data.definition_for_item(item))?;
             fields["weapon"] = serde_json::to_value(data.weapon_stats(item))?;
+            if let Some(armor) = data.armor_stats(item) {
+                fields["armor"] = armor_report(armor, None);
+            }
             println!("{}", serde_json::to_string_pretty(&fields)?);
         }
         Command::ListMaps => {
@@ -439,7 +462,7 @@ fn main() -> Result<()> {
                 survivor(&data),
                 shelter_item,
                 pickup,
-                water_kit,
+                kit,
                 weapon_wear,
             )?;
             let map = mission.world.map();
@@ -499,7 +522,7 @@ fn main() -> Result<()> {
                 profile,
                 shelter_item,
                 pickup,
-                water_kit,
+                kit,
                 weapon_wear,
             )?);
             if let Some(seed) = seed {
@@ -515,8 +538,10 @@ fn main() -> Result<()> {
             if let Some(id) = shelter_item {
                 eprintln!("shelter_item={id}");
             }
-            if water_kit {
-                eprintln!("water_kit=true");
+            match kit {
+                ShelterKit::Water => eprintln!("water_kit=true"),
+                ShelterKit::Armor => eprintln!("armor_kit=true"),
+                ShelterKit::Standard => {}
             }
             match weapon_wear {
                 WeaponWear::Always => eprintln!("weapon_wear=always"),
@@ -539,7 +564,7 @@ fn main() -> Result<()> {
                     survivor(&data),
                     shelter_item,
                     pickup,
-                    water_kit,
+                    kit,
                     weapon_wear,
                 )?),
             };
@@ -593,6 +618,41 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// List the actual side of a worn shield. Before a side is chosen, use the
+/// original either-side tokens instead of implying that both arms are covered.
+fn armor_report(stats: ArmorStats, side: Option<Side>) -> serde_json::Value {
+    let mut covers = Vec::new();
+    let slot = if stats.is_shield() {
+        "shield"
+    } else if stats.is_gloves() {
+        "gloves"
+    } else {
+        "torso"
+    };
+    if stats.is_shield() && side.is_none() {
+        covers.push("arm_either");
+        if stats.covers_hand(Side::Left, None) {
+            covers.push("hand_either");
+        }
+    } else {
+        covers.extend(
+            BodyPart::ALL
+                .into_iter()
+                .filter(|&part| stats.covers_on(part, side))
+                .map(BodyPart::id),
+        );
+        for (hand, id) in [(Side::Left, "hand_l"), (Side::Right, "hand_r")] {
+            if stats.covers_hand(hand, side) {
+                covers.push(id);
+            }
+        }
+    }
+    serde_json::json!({
+        "slot":slot, "covers":covers, "protection":stats.protection,
+        "coverage":stats.coverage, "encumbrance":stats.encumbrance,
+    })
+}
+
 fn report(game: &Mission) -> serde_json::Value {
     use serde_json::json;
     let point = game.world.player();
@@ -610,6 +670,9 @@ fn report(game: &Mission) -> serde_json::Value {
         result["manual_pickup"] = true.into();
         result["dangerous_pickups"] = game.world.dangerous_pickups().into();
         result["battery"] = json!([game.battery.x, game.battery.y]);
+    }
+    if game.has_armor_kit() {
+        result["armor_kit"] = true.into();
     }
     if game.has_water_kit() {
         result["water_kit"] = true.into();
@@ -662,6 +725,26 @@ fn report(game: &Mission) -> serde_json::Value {
             "coverage": armor.map_or(0, |stats| stats.coverage),
             "covers": covers,
         });
+        let world = &game.world;
+        if game.has_armor_kit()
+            || world.gloves_instance().is_some()
+            || world.shield_instance().is_some()
+            || game
+                .extra_item()
+                .is_some_and(|item| world.armor_stats(item).is_some())
+        {
+            let item_id = |id| world.instance(id).map(|it| world.item_id(it.kind));
+            let gear = &mut result["equipment"];
+            gear["gloves"] = json!(world.gloves_instance().and_then(item_id));
+            gear["shield"] = json!(world.shield_instance().and_then(item_id));
+            gear["shield_side"] = json!(world.shield_side());
+            gear["encumbrance"] = json!({
+                "hand_l": world.hand_encumbrance(Side::Left),
+                "hand_r": world.hand_encumbrance(Side::Right),
+                "arm_l": world.arm_encumbrance(Side::Left),
+                "arm_r": world.arm_encumbrance(Side::Right),
+            });
+        }
         if let Some(part) = game.world.last_hit_part() {
             result["last_hit"] = json!({
                 "part": part.id(),
@@ -687,6 +770,18 @@ fn report(game: &Mission) -> serde_json::Value {
                     "count": it.count,
                     "equipped": it.equipped,
                 });
+                if game.survival {
+                    instance["handling_cost"] = json!(game.world.handling_cost(it.id));
+                    instance["two_handed"] = json!(game.world.is_two_handed(it.id));
+                    if let Some(stats) = game.world.armor_stats(it.kind) {
+                        let side = if it.equipped && stats.is_shield() {
+                            game.world.shield_side()
+                        } else {
+                            None
+                        };
+                        instance["armor"] = armor_report(stats, side);
+                    }
+                }
                 if let Some(condition) = game.world.weapon_condition(it.id) {
                     instance["weapon_condition"] = json!(condition);
                     instance["wear_one_in"] = json!(game.world.wear_chance(it.kind));
@@ -734,20 +829,12 @@ fn load_mission<'a>(
     survivor: Option<Survivor>,
     shelter_item: Option<&str>,
     pickup: PickupMode,
-    water_kit: bool,
+    kit: ShelterKit,
     weapon_wear: WeaponWear,
 ) -> Result<Mission<'a>> {
     match seed {
-        Some(n) => Mission::build_valley(
-            data,
-            n,
-            survivor,
-            shelter_item,
-            pickup,
-            water_kit,
-            weapon_wear,
-        )
-        .with_context(|| format!("generating valley seed {n}")),
+        Some(n) => Mission::build_valley(data, n, survivor, shelter_item, pickup, kit, weapon_wear)
+            .with_context(|| format!("generating valley seed {n}")),
         None => {
             let mut mission = Mission::new(data)?;
             pickup.configure(&mut mission.world);

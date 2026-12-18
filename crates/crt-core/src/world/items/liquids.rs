@@ -145,6 +145,21 @@ impl World<'_> {
                 charges: 1,
             },
         };
+        // An extra charge can make a wielded container a two-handed weapon.
+        if self.weapon_instance() == Some(to) && self.hands_restricted() {
+            let weight = self
+                .item_definition(target.kind)
+                .expect("checked vessel")
+                .weight_for(1)
+                .saturating_add(
+                    self.item_definition(destination.kind)
+                        .expect("placed liquid")
+                        .weight_for(destination.charges),
+                );
+            if self.needs_two_hands(target, weight) {
+                return Err(Outcome::HandsBusy);
+            }
+        }
         Ok(Pour {
             source: (stack.charges > 0).then_some(stack),
             destination,

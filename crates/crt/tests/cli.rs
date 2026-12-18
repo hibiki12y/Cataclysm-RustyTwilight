@@ -38,6 +38,10 @@ fn survival_replay(keys: &str) -> Value {
     serde_json::from_str(&success(&["--survival", "--replay", keys])).unwrap()
 }
 
+fn armor_kit_replay(keys: &str) -> Value {
+    serde_json::from_str(&success(&["--survival", "--armor-kit", "--replay", keys])).unwrap()
+}
+
 /// The default checkout should be discoverable even when Cargo starts us inside a crate.
 #[test]
 fn checks_game_data() {
@@ -105,6 +109,20 @@ fn item_queries_expose_playable_stats() {
             "capacity_ml":500, "rigid":false, "watertight":true, "seals":true
         })
     );
+    assert_eq!(
+        item("gloves_leather")["armor"],
+        json!({"slot":"gloves", "covers":["hand_l","hand_r"], "coverage":95,
+               "protection":1, "encumbrance":10})
+    );
+    assert_eq!(
+        item("shield_wooden")["armor"],
+        json!({"slot":"shield", "covers":["arm_either","hand_either"], "coverage":90,
+               "protection":3, "encumbrance":15})
+    );
+    assert_eq!(
+        item("shield_targe_wooden")["armor"]["covers"],
+        json!(["arm_either"])
+    );
 }
 
 /// Battery energy belongs to each cell. Emptying one disposable must not
@@ -152,9 +170,8 @@ fn battery_reports_keep_the_item_count_separate_from_charge() {
 }
 
 /// Ground transfers must update the contents later picked up automatically.
-/// Both pickup modes should still generate a route that reaches the relay.
 #[test]
-fn water_kit_preserves_automatic_pickup_and_relay_routes() {
+fn water_kit_preserves_transfers_on_automatic_pickup() {
     let state: Value = serde_json::from_str(&success(&[
         "--survival",
         "--water-kit",
@@ -166,20 +183,99 @@ fn water_kit_preserves_automatic_pickup_and_relay_routes() {
     assert_eq!(state["elapsed_moves"], 300);
     assert_eq!(state["load"]["volume_ml"], 1050);
     assert_eq!(state["load"]["weight_mg"], 523_000);
-    for manual in [false, true] {
-        let mut args = vec!["--survival", "--water-kit"];
-        if manual {
-            args.push("--manual-pickup");
+}
+
+/// Each kit replaces the same two bats. Check that the route names the kit
+/// on stderr and that its stdout is playable in both pickup modes.
+#[test]
+fn shelter_kit_routes_reach_the_relay() {
+    for (flag, key) in [("--water-kit", "water_kit"), ("--armor-kit", "armor_kit")] {
+        for manual in [false, true] {
+            let mut args = vec!["--survival", flag];
+            if manual {
+                args.push("--manual-pickup");
+            }
+            let route = run(&[&args[..], &["--route"]].concat());
+            let info = String::from_utf8_lossy(&route.stderr);
+            assert!(route.status.success(), "{args:?}: {info}");
+            assert!(
+                info.lines().any(|line| line == format!("{key}=true")),
+                "{info}"
+            );
+            let keys = String::from_utf8(route.stdout).unwrap();
+            args.extend(["--replay", keys.trim()]);
+            let result: Value = serde_json::from_str(&success(&args)).unwrap();
+            assert_eq!(result["phase"], "transmitted");
+            assert_eq!(result[key], true);
+            assert_eq!(result["elapsed_moves"], if manual { 19985 } else { 20285 });
         }
-        args.push("--route");
-        let route = success(&args);
-        args.pop();
-        args.extend(["--replay", route.trim()]);
-        let result: Value = serde_json::from_str(&success(&args)).unwrap();
-        assert_eq!(result["phase"], "transmitted");
-        assert_eq!(result["water_kit"], true);
-        assert_eq!(result["elapsed_moves"], if manual { 19985 } else { 20285 });
     }
+}
+
+/// Moving the shield frees one hand. Compare the battery preview and the
+/// actual time to drop spare gloves (one hand) or a steel plate (two hands).
+#[test]
+fn armor_kit_reports_the_worn_side_and_handling_costs() {
+    for (keys, side, elapsed, arms, hands, cost) in [
+        ("w;14e;13e", "left", 300, [15, 0], [15, 4], 129),
+        ("w;14e;13e;13]", "right", 550, [0, 15], [0, 19], 125),
+    ] {
+        let state = armor_kit_replay(keys);
+        assert_eq!(state["armor_kit"], true);
+        assert_eq!(state["elapsed_moves"], elapsed);
+        let gear = &state["equipment"];
+        assert_eq!(gear["gloves"], "gauntlet_fencing");
+        assert_eq!(gear["shield"], "shield_wooden");
+        assert_eq!(gear["shield_side"], side);
+        assert_eq!(
+            gear["encumbrance"],
+            json!({"arm_l":arms[0], "arm_r":arms[1], "hand_l":hands[0], "hand_r":hands[1]})
+        );
+        let items = state["item_instances"].as_array().unwrap();
+        let item = |id: u64| items.iter().find(|it| it["instance"] == id).unwrap();
+        assert_eq!(item(12)["equipped"], false);
+        assert_eq!(item(14)["equipped"], true);
+        assert_eq!(item(14)["armor"]["covers"], json!(["hand_r"]));
+        assert_eq!(item(13)["equipped"], true);
+        let covered = if side == "left" {
+            json!(["arm_l", "hand_l"])
+        } else {
+            json!(["arm_r", "hand_r"])
+        };
+        assert_eq!(item(13)["armor"]["covers"], covered);
+        assert_eq!(item(1)["id"], "medium_battery_cell");
+        assert_eq!(item(1)["two_handed"], false);
+        assert_eq!(item(1)["handling_cost"], cost);
+        assert_eq!(item(15)["id"], "steel_plate");
+        assert_eq!(item(15)["two_handed"], true);
+        assert_eq!(item(15)["handling_cost"], 269);
+
+        let gloves_cost = if side == "left" { 116 } else { 112 };
+        for (id, kind, moves) in [
+            (12, "gloves_leather", gloves_cost),
+            (15, "steel_plate", 269),
+        ] {
+            let dropped = armor_kit_replay(&format!("{keys};{id}."));
+            assert_eq!(dropped["elapsed_moves"], elapsed + moves);
+            assert!(dropped["inventory"].get(kind).is_none());
+        }
+    }
+}
+
+/// Try the shield and greatclub in both orders. The first stays equipped,
+/// and neither a rejected change nor reselecting the current side costs time.
+#[test]
+fn armor_kit_rejects_incompatible_gear_without_spending_moves() {
+    let shield = armor_kit_replay("w;13e;13];13[;13[;16e");
+    assert_eq!(shield["elapsed_moves"], 700);
+    assert_eq!(shield["equipment"]["shield"], "shield_wooden");
+    assert_eq!(shield["equipment"]["shield_side"], "left");
+    assert_eq!(shield["equipment"]["weapon"], Value::Null);
+    let club = armor_kit_replay("w;16e;13e");
+    assert_eq!(club["elapsed_moves"], 200);
+    assert_eq!(club["equipment"]["weapon"], "greatclub_wood");
+    assert_eq!(club["equipment"]["shield"], Value::Null);
+    assert_eq!(club["equipment"]["shield_side"], Value::Null);
 }
 
 /// A script can read one supported id per line without duplicates or blank grid sections.
@@ -523,6 +619,28 @@ fn invalid_arguments_return_failure() {
             "only be used once",
         ),
         (&["--load", "unused", "--water-kit"], "--load restores"),
+        (&["--armor-kit"], "--armor-kit requires --survival"),
+        (&["--load", "unused", "--armor-kit"], "--load restores"),
+        (
+            &["--survival", "--armor-kit", "--armor-kit"],
+            "only be used once",
+        ),
+        (
+            &["--survival", "--armor-kit", "--shelter-item", "bat"],
+            "choose either",
+        ),
+        (
+            &["--survival", "--armor-kit", "--water-kit"],
+            "choose either",
+        ),
+        (
+            &["--survival", "--water-kit", "--armor-kit"],
+            "choose either",
+        ),
+        (
+            &["--survival", "--armor-kit", "--replay", "w;13]"],
+            "select the shield you are wearing",
+        ),
         (
             &["--survival", "--shelter-item", "rag_abstract"],
             "unknown shelter item",
@@ -575,6 +693,8 @@ fn invalid_arguments_return_failure() {
     assert!(help.contains("--list-items") && help.contains("--shelter-item ID"));
     assert!(help.contains("--manual-pickup") && help.contains("--dangerous-pickups"));
     assert!(help.contains("--water-kit") && help.contains(",12f13.") && help.contains(";12f13."));
+    assert!(help.contains("--armor-kit") && help.contains("w;14e;13e;13]"));
+    assert!(help.contains("[ for the left") && help.contains("] for the right"));
     assert!(help.contains(", for nearby items") && help.contains("; for carried items"));
     assert!(help.contains("--mapgen ID [--spawns map|json]"));
     assert!(help.contains("place_loot") && help.contains("& mixed supplies"));

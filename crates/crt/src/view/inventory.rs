@@ -3,7 +3,9 @@
 use crt_core::{ArmorStats, BodyPart, Item, Outcome, MOVES_PER_TURN, PLAYER_MAX_HP};
 use unicode_width::UnicodeWidthStr;
 
-use super::{battery_level, fit_name, grams, seconds, View, AMBER, DIM, MINT, PALE, RUST, WATER};
+use super::{
+    battery_level, fit_name, grams, hands, seconds, View, AMBER, DIM, MINT, PALE, RUST, WATER,
+};
 use crate::controls::gear_key;
 use crate::mission::{Mission, Phase};
 
@@ -103,7 +105,10 @@ impl View {
         let world = &game.world;
         let load = world.load();
         let action_time = |moves| seconds(u64::from(load.elapsed(moves)));
-        let extra = game.extra_item();
+        let hand_gear = hands::has_hand_gear(game);
+        let extra = game
+            .extra_item()
+            .filter(|&item| hands::hand_armor(game, item).is_none());
         let water_kit = game.has_water_kit();
         let pos = world.player();
         let batteries = world.count(Item::Battery);
@@ -161,7 +166,9 @@ impl View {
         ]);
         // Keep the objective count and capacity. Its explanatory line makes room
         // for extra shelter supplies on a 21-line terminal.
-        if (extra.is_none() && !water_kit) || rows > super::MIN_ROWS {
+        if (extra.is_none() && !water_kit && !hand_gear)
+            || rows > super::MIN_ROWS + u16::from(hand_gear)
+        {
             lines.push(
                 match game.phase {
                     Phase::Transmitted => tr(
@@ -191,18 +198,20 @@ impl View {
         if let Some(stats) = world.bandage_stats().filter(|_| game.survival) {
             let count = world.count(Item::Bandage);
             let gain = stats.healing().min(PLAYER_MAX_HP - world.hp());
-            lines.push(self.paint(
-                MINT,
-                row(
-                    &format!("!  {} × {count}", tr("붕대", "Bandages")),
-                    &format!(
-                        "{} {} HP  /  {} s",
-                        tr("최대", "Up to"),
-                        stats.healing(),
-                        action_time(stats.move_cost)
-                    ),
-                ),
-            ));
+            let compact = hand_gear && rows == super::MIN_ROWS;
+            let label = format!("!  {} × {count}", tr("붕대", "Bandages"));
+            let effect = format!(
+                "{} {} HP  /  {} s",
+                tr("최대", "Up to"),
+                stats.healing(),
+                action_time(stats.move_cost)
+            );
+            let label = if compact && !game.phase.finished() {
+                format!("F  {label}")
+            } else {
+                label
+            };
+            lines.push(self.paint(MINT, row(&label, &effect)));
             let action = tr("F  붕대 사용", "F  Apply a bandage");
             let treatment = if game.phase.finished() {
                 row("", tr("임무 종료", "Mission ended"))
@@ -228,7 +237,29 @@ impl View {
                 )
             };
             let usable = !game.phase.finished() && count > 0 && gain > 0;
-            lines.push(self.paint(if usable { PALE } else { DIM }, treatment));
+            if !compact {
+                lines.push(self.paint(if usable { PALE } else { DIM }, treatment));
+            }
+        }
+        if hand_gear {
+            lines.push(self.hand_slots(game, width));
+            let focus = world
+                .weapon_instance()
+                .or_else(|| {
+                    world
+                        .instances()
+                        .find(|it| it.position.is_none() && world.weapon_stats(it.kind).is_some())
+                        .map(|it| it.id)
+                })
+                .or(world.shield_instance())
+                .or(world.gloves_instance())
+                .or_else(|| {
+                    world
+                        .instances()
+                        .find(|it| it.position.is_none())
+                        .map(|it| it.id)
+                });
+            lines.push(self.hand_summary(game, focus, cols));
         }
         if water_kit {
             let room = width.saturating_sub(1) / 2;
@@ -240,7 +271,7 @@ impl View {
                 ),
             ));
         }
-        let rule_height = if extra.is_some() {
+        let rule_height = if extra.is_some() || hand_gear {
             25
         } else {
             23 + u16::from(water_kit)
@@ -356,10 +387,15 @@ impl View {
                     tr("미보유", "Not carried")
                 };
                 let key = gear_key(item).to_ascii_uppercase();
-                let no_room = !game.phase.finished()
-                    && count > 0
-                    && world.gear_shortcut(item) == Outcome::NoStorage;
-                let warning = tr("수납 불가", "No room");
+                let warning = if game.phase.finished() || count == 0 {
+                    None
+                } else {
+                    match world.gear_shortcut(item) {
+                        Outcome::NoStorage => Some(tr("수납 불가", "No room")),
+                        Outcome::HandsBusy => Some(tr("양손 필요", "Hands busy")),
+                        _ => None,
+                    }
+                };
                 let action = if game.phase.finished() {
                     String::new()
                 } else if count == 0 {
@@ -372,7 +408,7 @@ impl View {
                     } else {
                         put_on
                     };
-                    if no_room {
+                    if let Some(warning) = warning {
                         format!("   {key}  {verb}  /  {warning}")
                     } else {
                         format!("   {key}  {verb}  /  {} s", action_time(MOVES_PER_TURN))
@@ -387,7 +423,7 @@ impl View {
                 };
                 if Some(item) == extra && rows < 23 {
                     let mark = if equipped { "✓" } else { " " };
-                    let suffix = if no_room {
+                    let suffix = if let Some(warning) = warning {
                         format!("  {warning}")
                     } else {
                         String::new()
