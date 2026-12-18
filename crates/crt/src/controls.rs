@@ -1,6 +1,6 @@
 mod items;
 
-pub use items::{ItemMenu, Sort};
+pub use items::{ItemMenu, PowerMode, Sort};
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Action, Direction, Item, Outcome};
@@ -134,6 +134,17 @@ impl<'a> Session<'a> {
             Action::Close(_) => self.commands.push('c'),
             Action::Reach(_) => self.commands.push('/'),
             Action::Pickup(id) => self.commands.push_str(&format!(",{id}")),
+            Action::Charge { id, amount } | Action::Discharge { id, amount } => {
+                let binding = if matches!(action, Action::Charge { .. }) {
+                    'c'
+                } else {
+                    'u'
+                };
+                self.commands.push_str(&format!(";{id}{binding}"));
+                if amount != u32::MAX {
+                    self.commands.push_str(&amount.to_string());
+                }
+            }
             Action::Pour { from, to } => {
                 // The destination can be on either list. Reopen the source's list.
                 let list = if mode == Mode::Carried { ';' } else { ',' };
@@ -202,8 +213,11 @@ impl<'a> Session<'a> {
                     keys.push_str(&format!(";{id}"));
                     'e'
                 }
-                Action::Drop { .. } | Action::Pour { .. } => {
-                    unreachable!("relay routes never discard or pour supplies")
+                Action::Drop { .. }
+                | Action::Pour { .. }
+                | Action::Charge { .. }
+                | Action::Discharge { .. } => {
+                    unreachable!("relay routes only collect and equip supplies")
                 }
             };
             keys.push(key);

@@ -77,6 +77,11 @@ fn grams(mg: u64) -> String {
         .to_owned()
 }
 
+fn battery_level(game: &Mission, id: u64) -> Option<String> {
+    let battery = game.world.battery(id)?;
+    Some(format!("{}/{}", battery.charges, battery.capacity))
+}
+
 /// Reserve space for shortcuts and quantities even with wide or long BN names.
 fn fit_name(name: &str, width: usize) -> String {
     if name.width() <= width {
@@ -136,6 +141,8 @@ impl View {
                     "bottle_plastic" => self.language.text("플라스틱 병", &def.name),
                     "bag_iv" => self.language.text("수액 주머니", &def.name),
                     "water_clean" => self.language.text("깨끗한 물", &def.name),
+                    "light_battery_cell" => self.language.text("소형 배터리", &def.name),
+                    "light_disposable_cell" => self.language.text("소형 일회용 배터리", &def.name),
                     _ => &def.name,
                 };
                 (symbol, name)
@@ -428,6 +435,28 @@ impl View {
         self.paint(MINT, line)
     }
 
+    /// Keep the preview and the outcome after confirming a failed operation in sync.
+    fn battery_error(&self, outcome: Outcome) -> &'static str {
+        let tr = |ko, en| self.language.text(ko, en);
+        match outcome {
+            Outcome::BatteryFull => tr("배터리가 가득 찼습니다.", "The battery is full."),
+            Outcome::BatteryEmpty => tr("배터리가 비었습니다.", "The battery is empty."),
+            Outcome::NotRechargeable => tr(
+                "충전할 수 없는 배터리입니다.",
+                "This battery is not rechargeable.",
+            ),
+            Outcome::NoCharger => tr(
+                "대피소 출발 지점 근처에서 충전하세요.",
+                "Charge at or next to the shelter start.",
+            ),
+            Outcome::NotBattery => tr("배터리를 선택하세요.", "Select a battery."),
+            _ => tr(
+                "충전 또는 방전할 수 없습니다.",
+                "Cannot charge or discharge.",
+            ),
+        }
+    }
+
     fn message(&self, session: &Session, cols: u16) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
@@ -515,7 +544,22 @@ impl View {
             )
             .into();
         };
+        let power;
         let text = match outcome {
+            Outcome::Charged(amount) | Outcome::Discharged(amount) => {
+                let action = if matches!(outcome, Outcome::Charged(_)) {
+                    tr("배터리 충전 +", "Battery charged +")
+                } else {
+                    tr("배터리 방전 -", "Battery discharged -")
+                };
+                power = format!("{action}{amount}");
+                &power
+            }
+            Outcome::BatteryFull
+            | Outcome::BatteryEmpty
+            | Outcome::NotRechargeable
+            | Outcome::NoCharger
+            | Outcome::NotBattery => self.battery_error(outcome),
             Outcome::Poured(_) => tr("액체를 옮겨 담았습니다.", "Poured the liquid."),
             Outcome::NotContainer => tr("액체를 담을 수 없습니다.", "Cannot hold liquid."),
             Outcome::EmptyContainer => tr("용기가 비어 있습니다.", "The container is empty."),

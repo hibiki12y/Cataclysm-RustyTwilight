@@ -56,6 +56,22 @@ fn assert_fits(session: &Session, cols: u16, rows: u16) {
     }
 }
 
+fn check_screen(run: &Session, labels: &[(&str, &str)]) {
+    for (cols, rows) in [(56, 21), (80, 24)] {
+        assert_fits(run, cols, rows);
+        for language in [Language::Ko, Language::En] {
+            let frame = View {
+                language,
+                color: false,
+            }
+            .frame(run, cols, rows);
+            for &(ko, en) in labels {
+                assert!(frame.contains(language.text(ko, en)), "{frame}");
+            }
+        }
+    }
+}
+
 /// The longest seed, both languages, both map scales and navigation overlays must fit the terminal.
 #[test]
 fn viewport_fits_across_resizes() {
@@ -766,5 +782,6 @@ fn new_collectible_is_carried_without_a_weapon_action() {
     assert_eq!(crate::report(&restored.mission), state);
 }
 
+mod batteries;
 mod pickup;
 mod pouring;

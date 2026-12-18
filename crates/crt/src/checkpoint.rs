@@ -15,6 +15,7 @@ use crate::mission::{Mission, PickupMode};
 const FORMAT: &str = "crt-save-v1";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BEFORE_LIQUIDS: &str = "0.13.0";
+const BEFORE_BATTERIES: &str = "0.13.1";
 const MAX_BYTES: u64 = 64 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -86,15 +87,17 @@ fn rules(data: &Catalog, initial: &Mission, version: &str) -> Result<u64> {
     for it in initial.world.instances() {
         let pos = it.position.map(|p| (p.x, p.y));
         let id = data.item_id(it.kind);
-        // v0.13.0 could place empty vessels and loose liquids as ordinary loot.
-        // Verify their original fields in exactly the old serialization order.
+        // Verify the fields that were serialized when the checkpoint was written.
         let mut legacy;
         let mut definition = data.item_definition(id);
-        if version == BEFORE_LIQUIDS {
+        if matches!(version, BEFORE_LIQUIDS | BEFORE_BATTERIES) {
             legacy = definition.cloned();
             if let Some(def) = &mut legacy {
-                def.container = None;
-                def.liquid = false;
+                def.battery = None;
+                if version == BEFORE_LIQUIDS {
+                    def.container = None;
+                    def.liquid = false;
+                }
             }
             definition = legacy.as_ref();
         }
@@ -146,7 +149,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     } = serde_json::from_slice(bytes).context("invalid CRT save file")?;
     ensure!(game.format == FORMAT, "unsupported save format");
     ensure!(
-        game.version == VERSION || game.version == BEFORE_LIQUIDS,
+        matches!(
+            game.version.as_str(),
+            VERSION | BEFORE_LIQUIDS | BEFORE_BATTERIES
+        ),
         "save requires CRT {}",
         game.version
     );
@@ -170,8 +176,12 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     );
     ensure!(
         !game.water_kit
-            || (game.survival && game.shelter_item.is_none() && game.version == VERSION),
+            || (game.survival && game.shelter_item.is_none() && game.version != BEFORE_LIQUIDS),
         "invalid saved water kit"
+    );
+    ensure!(
+        game.menu.power.is_none() || (game.survival && game.version == VERSION),
+        "invalid saved battery selection"
     );
     ensure!(
         game.survival || game.mode != Mode::Reach,
@@ -223,8 +233,12 @@ pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
         "cannot aim after the mission has ended"
     );
     ensure!(
+        saved.menu.power.is_none() || session.battery_controls_enabled(),
+        "cannot change battery charge after the mission has ended"
+    );
+    ensure!(
         saved.menu.valid_source(&session.mission.world, saved.mode),
-        "invalid saved pour source"
+        "invalid saved item selection"
     );
     session.mode = saved.mode;
     session.menu = saved.menu;

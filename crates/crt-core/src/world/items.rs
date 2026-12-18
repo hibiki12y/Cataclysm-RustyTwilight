@@ -1,7 +1,9 @@
 //! Stable item identities and their aggregate views on the ground and in inventory.
 
+mod batteries;
 mod liquids;
 
+pub use batteries::BatteryState;
 pub use liquids::LiquidStack;
 
 use std::collections::{BTreeMap, HashMap};
@@ -76,6 +78,8 @@ pub(super) struct Batch {
     pub(super) count: u16,
     /// A filled vessel always occupies a batch of its own.
     pub(super) contents: Option<LiquidStack>,
+    /// All untouched copies share the initial charge until one is isolated.
+    battery_charges: Option<u32>,
 }
 
 impl Batch {
@@ -275,6 +279,10 @@ impl World<'_> {
             position: Some(pos),
             count,
             contents: None,
+            battery_charges: self
+                .item_definition(item)
+                .and_then(|def| def.battery)
+                .map(|b| b.initial),
         };
         let last = self
             .items
@@ -488,6 +496,7 @@ impl World<'_> {
                     position: Some(position),
                     count,
                     contents: None,
+                    battery_charges: None,
                 },
             );
         } else {

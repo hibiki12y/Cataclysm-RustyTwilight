@@ -17,6 +17,13 @@ pub enum Sort {
     Volume,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PowerMode {
+    Charge,
+    Discharge,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemMenu {
@@ -31,6 +38,11 @@ pub struct ItemMenu {
     /// The list mode still identifies the source. The cursor now selects a destination.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pour_from: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<PowerMode>,
+    /// An empty amount means all available charge or space. Zero is an unfinished input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<u32>,
 }
 
 impl ItemMenu {
@@ -47,6 +59,18 @@ impl ItemMenu {
             && !(self.editing && self.aiming)
             && (self.pour_from.is_none()
                 || (self.pour_from != Some(0) && !self.aiming && self.count.is_none()))
+            && match self.power {
+                None => self.amount.is_none(),
+                Some(_) => {
+                    mode == Mode::Carried
+                        && self.id.is_some()
+                        && !self.typing_id
+                        && !self.editing
+                        && !self.aiming
+                        && self.count.is_none()
+                        && self.pour_from.is_none()
+                }
+            }
     }
 
     fn on_list(world: &World, mode: Mode, it: ItemInstance) -> bool {
@@ -58,6 +82,12 @@ impl ItemMenu {
 
     /// The source must still be on the original list after replaying a checkpoint.
     pub fn valid_source(&self, world: &World, mode: Mode) -> bool {
+        if self.power.is_some() {
+            return mode == Mode::Carried
+                && world.survivor().is_some()
+                && self.id.is_some_and(|id| world.battery(id).is_some())
+                && self.index(&self.rows(world, mode)).is_some();
+        }
         let Some(from) = self.pour_from else {
             return true;
         };
@@ -123,6 +153,43 @@ impl ItemMenu {
 }
 
 impl Session<'_> {
+    /// Finished missions keep the battery meters available for inspection.
+    pub fn battery_controls_enabled(&self) -> bool {
+        self.mission.survival && !self.mission.phase.finished()
+    }
+
+    fn power_key(&mut self, mode: PowerMode, key: char) -> Result<()> {
+        match key {
+            '0'..='9' => {
+                let value = self
+                    .menu
+                    .amount
+                    .unwrap_or(0)
+                    .checked_mul(10)
+                    .and_then(|n| n.checked_add(key as u32 - '0' as u32))
+                    .context("battery amount too large")?;
+                self.menu.amount = Some(value);
+            }
+            '\u{8}' => {
+                self.menu.amount = self.menu.amount.map(|n| n / 10).filter(|&n| n > 0);
+            }
+            '.' => {
+                let id = self.menu.id.context("select a battery")?;
+                let amount = self.menu.amount.unwrap_or(u32::MAX);
+                ensure!(amount > 0, "enter a positive battery amount");
+                self.act(
+                    key,
+                    match mode {
+                        PowerMode::Charge => Action::Charge { id, amount },
+                        PowerMode::Discharge => Action::Discharge { id, amount },
+                    },
+                );
+            }
+            _ => bail!("enter a battery amount or confirm with ."),
+        }
+        Ok(())
+    }
+
     pub fn cancel(&mut self) {
         self.mode = Mode::Move;
         self.menu = ItemMenu::default();
@@ -134,6 +201,9 @@ impl Session<'_> {
         if matches!((self.mode, key), (Mode::Carried, ';') | (Mode::Nearby, ',')) {
             self.cancel();
             return Ok(());
+        }
+        if let Some(mode) = self.menu.power {
+            return self.power_key(mode, key);
         }
         if self.menu.editing {
             match key {
@@ -235,6 +305,18 @@ impl Session<'_> {
                 );
             }
             (_, Some(_)) => bail!("select a destination container"),
+            ('c' | 'u', None) if carried && self.battery_controls_enabled() => {
+                let id = selected()?.id;
+                ensure!(world.battery(id).is_some(), "select a carried battery");
+                self.menu.id = Some(id);
+                self.menu.typing_id = false;
+                self.menu.count = None;
+                self.menu.power = Some(if key == 'c' {
+                    PowerMode::Charge
+                } else {
+                    PowerMode::Discharge
+                });
+            }
             ('f', None) if self.mission.survival => {
                 let from = selected()?.id;
                 ensure!(world.contents(from).is_some(), "select a filled container");

@@ -76,6 +76,10 @@ to drop nearby. T sorts, / searches by BN id or name (. ends search).
 In either list press F on a filled container, then choose a target and press Enter
 to pour one charge. With --survival --water-kit try ,12f13. twice at the start,
 or ;12f13. if carrying the bottle. F outside the lists still uses a bandage.
+In survival, select a carried battery with ; and its item number. Press C to
+charge within one square of the shelter start or U to discharge anywhere.
+Enter an amount and press Enter or . to confirm. Omit the amount for all.
+Try --survival --shelter-item light_battery_cell --replay 'w;12c.;12u40.'.
 Esc or the menu key cancels. Try --survival --replay \",12. ;12e ;12d6\".
 In survival, step into Z (zombie), z (decayed) or B (tough) to strike.
 Press ! in movement mode to toggle running for free. Running needs over 10%
@@ -643,6 +647,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     "count": it.count,
                     "equipped": it.equipped,
                 });
+                if let Some(cell) = game.world.battery(it.id) {
+                    instance["battery"] = json!(cell);
+                }
                 if let Some(slot) = game
                     .world
                     .item_definition(it.kind)

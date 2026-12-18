@@ -570,6 +570,7 @@ fn compact_mixed_pickup_preserves_the_combat_log() {
         let bag = frame(&session, language);
         assert_eq!(bag.matches("× 65535").count(), 6);
         assert!(bag.contains("× 65534") && bag.contains(language.text("Q 종료", "Q quit")));
+        assert!(bag.contains(language.text("; 개별 잔량", "; View levels")));
     }
 }
 

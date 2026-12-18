@@ -48,22 +48,6 @@ fn water_kit_seed_sweep() {
     }
 }
 
-fn check_screen(run: &Session, labels: &[(&str, &str)]) {
-    for (cols, rows) in [(56, 21), (80, 24)] {
-        assert_fits(run, cols, rows);
-        for language in [Language::Ko, Language::En] {
-            let frame = View {
-                language,
-                color: false,
-            }
-            .frame(run, cols, rows);
-            for &(ko, en) in labels {
-                assert!(frame.contains(language.text(ko, en)), "{frame}");
-            }
-        }
-    }
-}
-
 /// The water has its own number but is handled through its bottle. Check
 /// both lists at minimum size and cancel without recording a transfer.
 #[test]

@@ -11,6 +11,15 @@ use serde_json::Value;
 use super::{positive, string_set, weapon, ArmorStats, BandageStats, Catalog, WeaponStats};
 use crate::Item;
 
+/// A discrete BN magazine that accepts battery charges. Some vehicle and
+/// atomic cells hold 100,000 charges, beyond the range of a stack count.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct BatteryStats {
+    pub capacity: u32,
+    pub initial: u32,
+    pub rechargeable: bool,
+}
+
 /// Internal capacity and the properties used when carrying liquid.
 /// Flexible containers grow with their contents, rigid ones keep their outer volume.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -61,6 +70,9 @@ pub struct ItemDefinition {
     /// The item's own container slot, distinct from its default packaging.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub container: Option<ContainerStats>,
+    /// Stored power is independent of the number of physical cells.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery: Option<BatteryStats>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub liquid: bool,
     pub bashing: i32,
@@ -153,7 +165,9 @@ struct Loaded {
     has_volume: bool,
     // A parent can set rigid before a child introduces the container slot.
     rigid: Option<bool>,
-    // Armor, medicine and battery fields retained for the existing mission rules.
+    // Omitted ammo_type inherits the parent, an explicit list replaces it.
+    battery_ammo: Option<bool>,
+    // Armor, medicine and magazine fields resolved before final validation.
     slot: Value,
     location: String,
 }
@@ -286,7 +300,7 @@ impl Sources {
                 key
             };
             catalog
-                .read_stats(item, &loaded)
+                .read_stats(item, &mut loaded)
                 .with_context(|| format!("{}: {id}", loaded.location))?;
             ensure!(
                 !loaded.has_volume
@@ -328,8 +342,8 @@ impl Sources {
 }
 
 impl ItemCatalog {
-    fn read_stats(&mut self, item: Item, loaded: &Loaded) -> Result<()> {
-        let def = &loaded.definition;
+    fn read_stats(&mut self, item: Item, loaded: &mut Loaded) -> Result<()> {
+        let def = &mut loaded.definition;
         match (def.kind.as_str(), item) {
             ("GENERIC", Item::Bat | Item::Cudgel | Item::Flail) => {
                 self.weapons.insert(
@@ -352,8 +366,24 @@ impl ItemCatalog {
             ("COMESTIBLE", Item::Bandage) => {
                 self.bandage = Some(BandageStats::read(&loaded.slot)?);
             }
-            ("MAGAZINE", Item::Battery) => {
-                self.battery_capacity = Some(positive(&loaded.slot, "capacity")?);
+            // Early mission fixtures specify only the medium cell's capacity.
+            ("MAGAZINE", _) if loaded.battery_ammo.unwrap_or(item == Item::Battery) => {
+                let capacity = positive::<u32>(&loaded.slot, "capacity")?;
+                let initial = loaded
+                    .slot
+                    .get("count")
+                    .map_or(Some(0), Value::as_u64)
+                    .filter(|&count| count <= u64::from(capacity))
+                    .context("expected count between zero and capacity")?;
+                if item == Item::Battery {
+                    self.battery_capacity =
+                        Some(u16::try_from(capacity).context("invalid mission battery capacity")?);
+                }
+                def.battery = Some(BatteryStats {
+                    capacity,
+                    initial: initial as u32,
+                    rechargeable: def.flags.contains("RECHARGE"),
+                });
             }
             _ => {}
         }
@@ -469,7 +499,19 @@ impl Loaded {
         }
         tags(record, "flags", &mut def.flags)?;
         tags(record, "techniques", &mut def.techniques)?;
-        for key in ["material_thickness", "coverage", "encumbrance", "capacity"] {
+        let slot_fields: &[&str] = if kind == "MAGAZINE" {
+            if let Some(ammo) = record.get("ammo_type") {
+                self.battery_ammo = Some(
+                    string_set(ammo)
+                        .context("invalid ammo_type")?
+                        .contains("battery"),
+                );
+            }
+            &["capacity", "count"]
+        } else {
+            &["material_thickness", "coverage", "encumbrance"]
+        };
+        for &key in slot_fields {
             let base = self.slot[key].as_i64().unwrap_or_default();
             if let Some(n) = assigned(record, key, base, Value::as_i64)? {
                 self.slot[key] = n.into();

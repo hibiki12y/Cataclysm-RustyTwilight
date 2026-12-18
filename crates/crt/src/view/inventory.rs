@@ -3,7 +3,7 @@
 use crt_core::{ArmorStats, BodyPart, Item, Outcome, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP};
 use unicode_width::UnicodeWidthStr;
 
-use super::{fit_name, grams, seconds, View, AMBER, DIM, MINT, PALE, RUST, WATER};
+use super::{battery_level, fit_name, grams, seconds, View, AMBER, DIM, MINT, PALE, RUST, WATER};
 use crate::controls::gear_key;
 use crate::mission::{Mission, Phase};
 
@@ -28,6 +28,37 @@ impl View {
         let (_, name) = self.item(game, it.kind);
         let name = fit_name(name, width.saturating_sub(amount.width() + 1));
         format!("{name} {amount}")
+    }
+
+    /// Omit dropped cells, but keep empty ones visible as 0/capacity. If
+    /// individual levels overflow the summary, point to the paged item list.
+    fn battery_levels(&self, game: &Mission, kind: Item, room: usize) -> String {
+        let world = &game.world;
+        let mut cells = String::new();
+        if world.count(kind) == 0
+            || world
+                .item_definition(kind)
+                .and_then(|d| d.battery)
+                .is_none()
+        {
+            return cells;
+        }
+        for it in world
+            .instances()
+            .filter(|it| it.kind == kind && it.position.is_none())
+        {
+            let Some(level) = battery_level(game, it.id) else {
+                continue;
+            };
+            if !cells.is_empty() {
+                cells.push_str("  ");
+            }
+            cells.push_str(&format!("#{} {level}", it.id));
+            if cells.width() > room {
+                return self.language.text("; 개별 잔량", "; View levels").into();
+            }
+        }
+        cells
     }
 
     /// Combine matching left/right limbs without hiding asymmetric coverage in custom data.
@@ -76,10 +107,17 @@ impl View {
         let water_kit = game.has_water_kit();
         let pos = world.player();
         let batteries = world.count(Item::Battery);
-        let capacity = world
-            .battery_capacity()
-            .map(|value| format!("{} {value}", tr("용량", "Capacity")))
-            .unwrap_or_default();
+        let objective = format!("*  {} × {batteries}", tr("중형 배터리", "Medium battery"));
+        let mut capacity = self.battery_levels(
+            game,
+            Item::Battery,
+            width.saturating_sub(objective.width() + 1),
+        );
+        if capacity.is_empty() {
+            if let Some(value) = world.battery_capacity() {
+                capacity = format!("{} {value}", tr("용량", "Capacity"));
+            }
+        }
         let title = tr("소지품", "INVENTORY");
         let paused = tr("일시 정지", "PAUSED");
         let time = seconds(game.remaining());
@@ -119,13 +157,7 @@ impl View {
             } else {
                 String::new()
             },
-            self.paint(
-                AMBER,
-                row(
-                    &format!("*  {} × {batteries}", tr("중형 배터리", "Medium battery")),
-                    &capacity,
-                ),
-            ),
+            self.paint(AMBER, row(&objective, &capacity)),
         ]);
         // Keep the objective count and capacity. Its explanatory line makes room
         // for extra shelter supplies on a 21-line terminal.
@@ -295,7 +327,10 @@ impl View {
                     )
                 } else if Some(item) == extra {
                     let count = world.count(item);
-                    let status = if count > 0 {
+                    let cells = self.battery_levels(game, item, width.saturating_sub(20));
+                    let status = if !cells.is_empty() {
+                        &cells
+                    } else if count > 0 {
                         tr("가방 안", "In bag")
                     } else {
                         tr("미보유", "Not carried")

@@ -92,11 +92,59 @@ fn item_queries_expose_playable_stats() {
     assert_eq!(item("digital_urbex_map")["weapon"], Value::Null);
     assert_eq!(item("water_clean")["liquid"], true);
     assert_eq!(
+        item("light_battery_cell")["battery"],
+        json!({"capacity":100, "initial":0, "rechargeable":true})
+    );
+    assert_eq!(
         item("bag_iv")["container"],
         json!({
             "capacity_ml":500, "rigid":false, "watertight":true, "seals":true
         })
     );
+}
+
+/// Battery energy belongs to each cell. Emptying one disposable must not
+/// remove it, recharge it on a failed attempt or advance the relay objective.
+#[test]
+fn battery_reports_keep_the_item_count_separate_from_charge() {
+    let state: Value = serde_json::from_str(&success(&[
+        "--survival",
+        "--shelter-item",
+        "light_disposable_cell",
+        "--replay",
+        "w;12u999.;12c.;12u.",
+    ]))
+    .unwrap();
+    assert_eq!(state["phase"], "find_battery");
+    assert_eq!(state["inventory"], json!({"light_disposable_cell":2}));
+    assert_eq!(state["elapsed_moves"], 200);
+    let items = state["item_instances"].as_array().unwrap();
+    for (id, charges) in [(12, 0), (13, 300)] {
+        let cell = items.iter().find(|it| it["instance"] == id).unwrap();
+        assert_eq!(cell["count"], 1);
+        assert_eq!(
+            cell["battery"],
+            json!({"capacity":300,"charges":charges,"rechargeable":false})
+        );
+    }
+    for (keys, error) in [
+        ("w;12u0.", "positive battery amount"),
+        ("w;12u4294967296.", "battery amount too large"),
+        ("a;2c.", "select a carried battery"),
+    ] {
+        let out = run(&[
+            "--survival",
+            "--shelter-item",
+            "light_disposable_cell",
+            "--replay",
+            keys,
+        ]);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(error),
+            "{out:?}"
+        );
+    }
 }
 
 /// Ground transfers must update the contents later picked up automatically.
@@ -796,4 +844,51 @@ fn survival_restart_restores_combat_and_replay() {
     assert_eq!(won["hp"], 59);
     assert_eq!(won["kills"], 2);
     assert_eq!(won["zombies"].as_array().unwrap().len(), 6);
+}
+
+/// On seed 54, picking up both 150 kg batteries made the relay route lethal.
+/// Replay the suggested route, then walk north deliberately and time each transfer.
+#[test]
+fn relay_route_avoids_heavy_shelter_cells_but_direct_pickup_still_works() {
+    let args = [
+        "--survival",
+        "--seed",
+        "54",
+        "--shelter-item",
+        "large_storage_battery",
+    ];
+    let replay = |keys: &str| -> Value {
+        serde_json::from_str(&success(&[&args[..], &["--replay", keys]].concat())).unwrap()
+    };
+    let route = success(&[&args[..], &["--route"]].concat());
+    let won = replay(route.trim());
+    assert_eq!(won["phase"], "transmitted");
+    let ground: Vec<_> = won["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["id"] == "large_storage_battery")
+        .collect();
+    assert_eq!(ground.len(), 2);
+
+    // The first step costs 100 moves. At speed 25 each later action costs 400.
+    for (keys, elapsed, level) in [("w;12c.", 500, 100_000), ("w;12c.;12u40.", 900, 99_960)] {
+        let carried = replay(keys);
+        // On this seed the same square also holds three 70 g bandages.
+        assert_eq!(
+            carried["inventory"],
+            json!({"large_storage_battery":2, "bandages":3})
+        );
+        assert_eq!(carried["load"]["weight_mg"], 300_000_000 + 3 * 70_000);
+        assert_eq!(carried["load"]["speed"], 25);
+        assert_eq!(carried["elapsed_moves"], elapsed);
+        let items = carried["item_instances"].as_array().unwrap();
+        for (id, charges) in [(12, level), (13, 0)] {
+            let original = ground.iter().find(|it| it["instance"] == id).unwrap();
+            assert_eq!(original["position"], carried["player"]);
+            let cell = items.iter().find(|it| it["instance"] == id).unwrap();
+            assert_eq!(cell["position"], Value::Null);
+            assert_eq!(cell["battery"]["charges"], charges);
+        }
+    }
 }

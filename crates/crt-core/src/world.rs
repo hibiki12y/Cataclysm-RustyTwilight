@@ -8,7 +8,7 @@ mod survivor;
 
 use anyhow::{ensure, Context, Result};
 pub use carry::Load;
-pub use items::{Item, ItemInstance, LiquidStack};
+pub use items::{BatteryState, Item, ItemInstance, LiquidStack};
 pub use survivor::Survivor;
 
 use crate::{
@@ -35,6 +35,16 @@ pub enum Action {
     ToggleGear(Item),
     ToggleInstance(u64),
     Pickup(u64),
+    /// Request up to this many units from a nearby charger.
+    Charge {
+        id: u64,
+        amount: u32,
+    },
+    /// Draw up to this many units without consuming the physical cell.
+    Discharge {
+        id: u64,
+        amount: u32,
+    },
     /// Move one liquid charge between two accessible physical containers.
     Pour {
         from: u64,
@@ -77,6 +87,13 @@ pub enum Outcome {
     EmptyContainer,
     ContainerFull,
     IncompatibleLiquid,
+    Charged(u32),
+    Discharged(u32),
+    BatteryFull,
+    BatteryEmpty,
+    NotRechargeable,
+    NoCharger,
+    NotBattery,
     CannotDrop,
     NoStorage,
 }
@@ -111,6 +128,7 @@ pub struct World<'a> {
     last_target: Option<ZombieKind>,
     manual_pickup: bool,
     dangerous_pickups: bool,
+    charger: Option<Point>,
     items: items::Items,
     last_pickups: Vec<(Item, u16)>,
     healed: u16,
@@ -142,6 +160,7 @@ impl<'a> World<'a> {
             last_target: None,
             manual_pickup: false,
             dangerous_pickups: false,
+            charger: None,
             items: items::Items::default(),
             last_pickups: Vec::new(),
             healed: 0,
@@ -292,6 +311,13 @@ impl<'a> World<'a> {
             Action::ToggleGear(item) => self.toggle_gear(item),
             Action::ToggleInstance(id) => self.toggle_instance(id),
             Action::Pickup(id) => self.pickup(id),
+            Action::Charge { id, amount } | Action::Discharge { id, amount } => {
+                let charge = matches!(action, Action::Charge { .. });
+                match self.change_battery(id, amount, charge) {
+                    Ok(changed) => changed,
+                    Err(reason) => return reason,
+                }
+            }
             Action::Pour { from, to } => match self.pour(from, to) {
                 Ok(liquid) => Outcome::Poured(liquid),
                 Err(reason) => return reason,

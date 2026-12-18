@@ -171,6 +171,7 @@ impl<'a> Mission<'a> {
         );
         let (cache, shelter_item) = if let Some(player) = survivor {
             world.set_survivor(player)?;
+            world.set_charger(start)?;
             let cache = populate(&region, &mut world, catalog)?;
             let extra = stock_shelter(&mut world, catalog, requested_item, water_kit)?;
             (Some(cache), extra)

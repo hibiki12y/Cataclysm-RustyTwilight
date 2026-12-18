@@ -4,11 +4,63 @@
 use crt_core::{Outcome, MOVES_PER_TURN};
 use unicode_width::UnicodeWidthStr;
 
-use super::{fit_name, grams, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
-use crate::controls::{Mode, Session, Sort};
+use super::{
+    battery_level, fit_name, grams, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER,
+};
+use crate::controls::{Mode, PowerMode, Session, Sort};
 use crate::mission::Mission;
 
 impl View {
+    fn battery_hint(&self, session: &Session, rechargeable: bool) -> &'static str {
+        let tr = |ko, en| self.language.text(ko, en);
+        match (session.mode, rechargeable) {
+            (Mode::Nearby, true) => tr(
+                "충전식   주운 뒤 ;에서 C 충전 / U 방전",
+                "Rechargeable   Take, then ; C charge / U discharge",
+            ),
+            (Mode::Nearby, false) => tr(
+                "충전 불가   주운 뒤 ;에서 U 방전",
+                "Not rechargeable   Take, then ; U discharge",
+            ),
+            (_, false) => tr("충전 불가   U 방전", "Not rechargeable   U discharge"),
+            (_, true) if session.mission.world.near_charger() => tr(
+                "C 충전   U 방전   대피소 충전기 사용 가능",
+                "C charge   U discharge   Shelter charger in reach",
+            ),
+            (_, true) => tr(
+                "C 충전   U 방전   대피소 출발 지점에서 충전",
+                "C charge   U discharge   Charger at shelter start",
+            ),
+        }
+    }
+
+    /// The controller sends the requested amount, but the cell may accept
+    /// less. Show the effective change and new level before spending a turn.
+    fn power_preview(&self, session: &Session, id: u64, mode: PowerMode) -> String {
+        let world = &session.mission.world;
+        let amount = session.menu.amount.unwrap_or(u32::MAX);
+        if amount == 0 {
+            return self
+                .language
+                .text("1 이상 입력하세요.", "Enter at least 1.")
+                .into();
+        }
+        let Some(cell) = world.battery(id) else {
+            return self.battery_error(Outcome::NotBattery).into();
+        };
+        let (new, sign, delta) = match world.battery_preview(id, amount, mode == PowerMode::Charge)
+        {
+            Outcome::Charged(n) => (cell.charges + n, '+', n),
+            Outcome::Discharged(n) => (cell.charges - n, '-', n),
+            reason => return self.battery_error(reason).into(),
+        };
+        let time = seconds(u64::from(world.load().elapsed(MOVES_PER_TURN)));
+        format!(
+            "#{id}   {} → {new}/{}   {sign}{delta}   {time}s",
+            cell.charges, cell.capacity
+        )
+    }
+
     /// Show the liquid separately from the container's external dimensions.
     fn liquid_label(&self, game: &Mission, id: u64) -> Option<String> {
         let world = &game.world;
@@ -35,13 +87,19 @@ impl View {
         let world = &session.mission.world;
         let menu = &session.menu;
         let nearby = session.mode == Mode::Nearby;
+        let power_controls = session.battery_controls_enabled();
         let width = usize::from(cols.min(85) - 4);
         let line = |text: &str| format!("  {}", fit_name(text, width));
         let rule = self.paint(DIM, line(&"─".repeat(width)));
         let items = menu.rows(world, session.mode);
         let index = menu.index(&items);
         let selected = index.map(|i| items[i]);
-        let title = if menu.pour_from.is_some() {
+        let title = if let Some(mode) = menu.power {
+            match mode {
+                PowerMode::Charge => tr("배터리 충전", "CHARGE"),
+                PowerMode::Discharge => tr("배터리 방전", "DISCHARGE"),
+            }
+        } else if menu.pour_from.is_some() {
             tr("받을 용기", "POUR INTO")
         } else if nearby {
             tr("주변 물건", "NEARBY")
@@ -83,23 +141,32 @@ impl View {
                 )),
             ),
             self.paint(if overloaded { DANGER } else { MINT }, line(&summary)),
-            line(&format!(
-                "T {}  {order}    / {}  {}{}",
-                tr("정렬", "Sort"),
-                tr("검색", "Filter"),
-                menu.filter,
-                if menu.editing { "_" } else { "" }
-            )),
+            if menu.power.is_some() {
+                let amount = menu
+                    .amount
+                    .map_or_else(|| tr("최대", "max").to_owned(), |n| format!("{n}_"));
+                line(&format!("{}  {amount}", tr("입력량", "Amount")))
+            } else {
+                line(&format!(
+                    "T {}  {order}    / {}  {}{}",
+                    tr("정렬", "Sort"),
+                    tr("검색", "Filter"),
+                    menu.filter,
+                    if menu.editing { "_" } else { "" }
+                ))
+            },
             rule.clone(),
         ];
-        // Reserve one line for contents without changing pages as the cursor moves.
-        let containers = menu.pour_from.is_some()
+        // Reserve one line for contents or battery controls without changing
+        // pages as the cursor moves.
+        let show_details = menu.pour_from.is_some()
             || items.iter().any(|it| {
                 world
                     .item_definition(it.kind)
                     .is_some_and(|def| def.container.is_some())
+                    || (power_controls && world.battery(it.id).is_some())
             });
-        let page = usize::from(rows.saturating_sub(13 + u16::from(containers))).max(1);
+        let page = usize::from(rows.saturating_sub(13 + u16::from(show_details))).max(1);
         let start = index.unwrap_or(0) / page * page;
         for i in start..start + page {
             let Some(it) = items.get(i) else {
@@ -129,11 +196,9 @@ impl View {
             let (weight, volume) = world.dimensions(*it);
             let (_, name) = self.item(&session.mission, it.kind);
             let prefix = format!("{marker} #{:<3} ", it.id);
-            let detail = format!(
-                " ×{}   {location}  {}g  {volume}ml",
-                it.count,
-                grams(weight)
-            );
+            let quantity =
+                battery_level(&session.mission, it.id).unwrap_or_else(|| format!("×{}", it.count));
+            let detail = format!(" {quantity}   {location}  {}g  {volume}ml", grams(weight));
             let room = width.saturating_sub(prefix.width() + detail.width());
             let label = fit_name(name, room);
             let gap = " ".repeat(room.saturating_sub(label.width()));
@@ -147,6 +212,26 @@ impl View {
             lines.push(self.paint(color, line(&format!("{prefix}{label}{gap}{detail}"))));
         }
         lines.push(rule);
+        let shortcuts = tr(
+            "Esc 취소   P 저장   R 재시작   Q 종료",
+            "Esc cancel   P save   R restart   Q quit",
+        );
+        if let (Some(mode), Some(it)) = (menu.power, selected) {
+            lines.push(self.paint(WATER, line(&self.power_preview(session, it.id, mode))));
+            lines.push(self.paint(
+                AMBER,
+                line(tr(
+                    "숫자로 양 입력   비워 두면 최대량",
+                    "Type an amount or leave blank for maximum.",
+                )),
+            ));
+            lines.push(line(tr(
+                "Enter / . 확인   Backspace 지우기",
+                "Enter / . confirm   Backspace erase",
+            )));
+            lines.push(line(shortcuts));
+            return lines;
+        }
         let detail = if let Some(it) = selected {
             let count = menu.count.unwrap_or(it.count);
             let (action, cost) = if let Some(from) = menu.pour_from {
@@ -186,12 +271,17 @@ impl View {
             String::new()
         };
         lines.push(self.paint(WATER, line(&detail)));
-        if containers {
+        if show_details {
             let mut contents = selected
                 .and_then(|it| self.liquid_label(&session.mission, it.id))
                 .unwrap_or_default();
             if menu.pour_from.is_none() && !menu.editing && !menu.aiming {
-                if let Some(stack) = selected.and_then(|it| world.contents(it.id)) {
+                if let Some(cell) = selected
+                    .and_then(|it| world.battery(it.id))
+                    .filter(|_| power_controls)
+                {
+                    contents = self.battery_hint(session, cell.rechargeable).into();
+                } else if let Some(stack) = selected.and_then(|it| world.contents(it.id)) {
                     let ml = world
                         .item_definition(stack.kind)
                         .expect("liquid definition")
@@ -286,10 +376,7 @@ impl View {
                 "Backspace erase    Esc cancel",
             )
         } else {
-            tr(
-                "Esc 취소   P 저장   R 재시작   Q 종료",
-                "Esc cancel   P save   R restart   Q quit",
-            )
+            shortcuts
         }));
         lines
     }

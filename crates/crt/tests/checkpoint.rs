@@ -401,6 +401,139 @@ fn water_kit_checks_both_vessel_and_liquid_rules() {
     }
 }
 
+/// Save partway through a draw, resume in a new process and move the
+/// selected battery twice. The other copy and the relay objective stay intact.
+#[test]
+fn battery_charge_and_pending_amount_survive_reloads() {
+    let crt = Sandbox::new("");
+    let options = [
+        "--survival",
+        "--manual-pickup",
+        "--shelter-item",
+        "light_battery_cell",
+    ];
+    let first = ",5.,12.,13.;13c.;13u4";
+    let half = crt.replay(&[&options[..], &["--replay", first, "--save", SAVE]].concat());
+    assert_eq!(instance(&half, 13)["battery"]["charges"], 100);
+    assert_eq!(instance(&half, 12)["battery"]["charges"], 0);
+    assert_eq!(half["elapsed_moves"], 400);
+    let initial = fs::read(crt.dir.join(SAVE)).unwrap();
+    let saved: Value = serde_json::from_slice(&initial).unwrap();
+    assert_eq!(saved["game"]["menu"]["power"], "discharge");
+    assert_eq!(saved["game"]["menu"]["amount"], 4);
+    let after = crt.replay(&["--load", SAVE, "--replay", "0.;13.", "--save", "floor.json"]);
+    assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), initial);
+    assert_eq!(instance(&after, 13)["position"], after["player"]);
+    assert_eq!(instance(&after, 13)["battery"]["charges"], 60);
+    let recovered = crt.replay(&["--load", "floor.json", "--replay", ",13."]);
+    assert_eq!(recovered["inventory"]["light_battery_cell"], 2);
+    assert_eq!(recovered["load"], half["load"]);
+    assert_eq!(recovered["elapsed_moves"], 705);
+    assert_eq!(recovered["phase"], "find_battery");
+    assert_eq!(instance(&recovered, 1), instance(&half, 1));
+    assert_eq!(instance(&recovered, 12), instance(&half, 12));
+    assert_eq!(instance(&recovered, 13)["battery"]["charges"], 60);
+    let keys = format!("{first}0.;13.,13.");
+    assert_eq!(
+        recovered,
+        crt.replay(&[&options[..], &["--replay", &keys]].concat())
+    );
+    let restarted = crt.replay(&["--load", "floor.json", "--replay", "r"]);
+    assert_eq!(
+        restarted,
+        crt.replay(&[&options[..], &["--replay", ""]].concat())
+    );
+}
+
+/// Battery charge and capacity are inherited rules. Changing either must
+/// stop replay before an old charge action is applied or the save is replaced.
+#[test]
+fn checkpoints_bind_the_battery_rules_of_the_selected_catalog() {
+    let crt = Sandbox::with_local_tiles();
+    let path = crt.data.join("supplies.json");
+    let mut records = survival_records();
+    let items = records.as_array_mut().unwrap();
+    let parent = items.len();
+    items.push(
+        json!({"type":"MAGAZINE","abstract":"base_cell","ammo_type":"battery",
+        "capacity":100,"count":30,"flags":["RECHARGE"]}),
+    );
+    items.push(json!({"type":"MAGAZINE","id":"custom_cell","copy-from":"base_cell"}));
+    fs::write(&path, records.to_string()).unwrap();
+    let state = crt.replay(&[
+        "--survival",
+        "--shelter-item",
+        "custom_cell",
+        "--replay",
+        "w;12c10.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(instance(&state, 12)["battery"]["charges"], 40);
+    let original = fs::read(crt.dir.join(SAVE)).unwrap();
+    records
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"GENERIC","id":"a_decoy"}));
+    fs::write(&path, records.to_string()).unwrap();
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), state);
+    for (field, value) in [
+        ("capacity", json!(120)),
+        ("count", json!(20)),
+        ("flags", json!([])),
+        ("ammo_type", json!("other")),
+    ] {
+        let mut changed = records.clone();
+        changed[parent][field] = value;
+        fs::write(&path, changed.to_string()).unwrap();
+        let out = crt.run(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("save data mismatch"),
+            "{out:?}"
+        );
+        assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
+    }
+}
+
+/// Checkpoints from the v0.13.1 executable omit the new battery field but
+/// include container rules. Resume both kinds of selection before upgrading.
+#[test]
+fn pre_battery_saves_keep_their_selected_cells_and_water() {
+    let crt = Sandbox::new("");
+    let mut game = json!({
+        "format":"crt-save-v1","version":"0.13.1","seed":42,"survival":true,
+        "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+        "shelter_item":"light_battery_cell","pickup":"manual","actions":",5.,12.,13.",
+        "menu":{"sort":"id","filter":"","editing":false,"id":12,"typing_id":true,"count":null,"aiming":false},
+        "mode":"carried","guide":false,"rules":11113287310389302382_u64
+    });
+    let cell = json!({"game":game,"checksum":2837242535876716964_u64});
+    fs::write(crt.dir.join(SAVE), cell.to_string()).unwrap();
+    let updated = crt.replay(&["--load", SAVE, "--replay", "c.;12u40.", "--save", SAVE]);
+    assert_eq!(instance(&updated, 12)["battery"]["charges"], 60);
+    assert_eq!(instance(&updated, 13)["battery"]["charges"], 0);
+    let on_disk: Value = serde_json::from_slice(&fs::read(crt.dir.join(SAVE)).unwrap()).unwrap();
+    assert_eq!(on_disk["game"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), updated);
+
+    game["shelter_item"] = Value::Null;
+    game["water_kit"] = json!(true);
+    game["actions"] = json!(",12f13.");
+    game["menu"]["id"] = json!(1);
+    game["menu"]["pour_from"] = json!(12);
+    game["mode"] = json!("nearby");
+    game["rules"] = json!(12707401007389621918_u64);
+    let water = json!({"game":game,"checksum":10431243240081994750_u64});
+    fs::write(crt.dir.join(SAVE), water.to_string()).unwrap();
+    let poured = crt.replay(&["--load", SAVE, "--replay", "3."]);
+    assert_eq!(instance(&poured, 13)["contents"]["charges"], 2);
+    assert_eq!(
+        fs::read_to_string(crt.dir.join(SAVE)).unwrap(),
+        water.to_string()
+    );
+}
+
 /// This checkpoint came from the unmodified 0.13.0 binary with the bottle
 /// selected as an ordinary shelter item. Its original rules omit container fields.
 #[test]
