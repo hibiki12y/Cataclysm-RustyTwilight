@@ -263,6 +263,29 @@ impl<'a> Autosave<'a> {
         })
     }
 
+    /// An alternate graphics slot must never overwrite an autosave or
+    /// silently turn a backup into a primary checkpoint.
+    #[cfg(feature = "graphics")]
+    pub(crate) fn check_alternate(&self, path: &Path, load: Option<&Path>) -> Result<()> {
+        if let Some(auto) = &self.slot {
+            distinct_backups(path, auto.path)?;
+            ensure!(
+                absolute(path)? != absolute(auto.path)?,
+                "slot is reserved for autosave"
+            );
+        }
+        if let Some(load) = load {
+            distinct_backups(path, load)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "graphics")]
+    pub(crate) fn reset_interval(&mut self, game: &Session) {
+        self.saved_at = game.mission.world.elapsed_moves();
+        game.mission.world.active_zone().clone_into(&mut self.zone);
+    }
+
     /// Called after live input only. A fresh run starts a new interval. A
     /// rejected crossing and free cursor movement cannot advance the clock.
     pub fn after_input(&mut self, session: &Session) -> Result<()> {

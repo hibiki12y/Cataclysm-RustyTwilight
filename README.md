@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.33.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.34.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -22,7 +22,27 @@ guard the shelter, depot and cabins, two decayed zombies `z` guard the bridges a
 guards the tower. Time advances only when you act.
 
 Run from the repository root with Rust 1.75+ and Cargo in a UTF-8 terminal of at least 56 columns
-and 21 rows. The client reads the BN data in this checkout and runs without SDL or a tileset.
+and 21 rows. The terminal client uses the BN data in this checkout and needs no SDL libraries.
+
+## Play in a tile window
+
+![The starting shelter, survivor and action buttons](crates/docs/tiles.ko.png)
+
+On Debian or Ubuntu, install the SDL2 development packages and start a campaign from the repository root.
+Keep `gfx/`, `data/font/unifont.ttf` and `data/sound/Basic/` beside the game data.
+
+```sh
+sudo apt-get install libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev libsdl2-mixer-dev
+cargo run --release --locked --features graphics -- --graphics --campaign --lang en
+```
+
+Click a neighboring tile to step, or your current tile to wait. Use the wheel to zoom and **Home** to center the view.
+The right sidebar lists the available actions. **F4** shows more. In a vehicle, click above or below the driver to change speed, left or right to steer and the driver to brake.
+
+- **F1** opens settings for movement keys, tile sets, animation, sound effects, music and volume.
+- **F2** switches between Korean and English. Names and dialogue from BN keep their original text.
+- **F3** opens four slots. Select **1–4** and press **P** to save or **L** to load. Confirm with Enter when prompted.
+- **P** saves to the active slot. The other files append `.slot2`, `.slot3` and `.slot4` to the main path. The terminal and graphical clients share the same saves.
 
 ## Explore beyond the valley
 
@@ -796,7 +816,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.33.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.34.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

@@ -52,6 +52,7 @@ enum Revision {
     Vehicles,
     Tactics,
     Powers,
+    Graphics,
 }
 
 impl Revision {
@@ -82,6 +83,7 @@ impl Revision {
             "0.31.0" => Self::Vehicles,
             "0.32.0" => Self::Tactics,
             "0.33.0" => Self::Powers,
+            "0.34.0" => Self::Graphics,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -448,6 +450,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Vehicles => Revision::Vehicles,
             CampaignRules::Tactics => Revision::Tactics,
             CampaignRules::Powers => Revision::Powers,
+            CampaignRules::Graphics => Revision::Graphics,
         };
         ensure!(
             introduced <= revision,

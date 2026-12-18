@@ -6,6 +6,8 @@ mod combat;
 mod community;
 mod crafting;
 mod encounter;
+#[cfg(feature = "graphics")]
+pub(crate) mod graphical;
 mod hands;
 mod homestead;
 mod inventory;
@@ -397,7 +399,9 @@ impl View {
         }
         // A bracketed key distinguishes the run command from the bandage map symbol.
         // Paused screens and direction prompts show the mode without suggesting a toggle.
-        let (pace, key, tint) = if game.world.is_running() {
+        let (pace, key, tint) = if game.world.boarded_vehicle().is_some() {
+            (tr("운전", "Driving"), "", WATER)
+        } else if game.world.is_running() {
             (
                 tr("달리기", "Running"),
                 tr("  [!] 걷기", "  [!] Walk"),
@@ -1140,6 +1144,20 @@ impl View {
         format!("{text}{effect}{}{time}", wounds(&wound))
     }
 
+    fn guide(session: &Session, exits: &[campaign::Exit]) -> Option<Guide> {
+        let game = &session.mission;
+        if !session.guide || session.aim.is_some() || game.phase.finished() {
+            None
+        } else if let Some(direction) = session.guide_exit {
+            exits
+                .iter()
+                .find(|exit| exit.direction == direction)
+                .and_then(|exit| Guide::to(game, exit.position))
+        } else {
+            Guide::plan(game)
+        }
+    }
+
     fn local_map(
         &self,
         session: &Session,
@@ -1150,16 +1168,7 @@ impl View {
         let game = &session.mission;
         let map = game.world.map();
         let exits = campaign::exits(game);
-        let guide = if !session.guide || sight.is_some() || game.phase.finished() {
-            None
-        } else if let Some(direction) = session.guide_exit {
-            exits
-                .iter()
-                .find(|exit| exit.direction == direction)
-                .and_then(|exit| Guide::to(game, exit.position))
-        } else {
-            Guide::plan(game)
-        };
+        let guide = Self::guide(session, &exits);
         // Preserve the original relay view. Follow the player on larger maps and clamp at edges.
         let wide = cols >= 76;
         // Four columns separate the map from the left edge and the sidebar.
@@ -1273,6 +1282,10 @@ impl View {
     }
 
     pub fn frame(&self, session: &Session, cols: u16, rows: u16) -> String {
+        self.frame_content(session, cols, rows, true)
+    }
+
+    fn frame_content(&self, session: &Session, cols: u16, rows: u16, draw_map: bool) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         let subtitle = match game.seed() {
@@ -1458,7 +1471,9 @@ impl View {
             );
         } else {
             let sight = session.aim.map(|cursor| Sight::new(&game.world, cursor));
-            lines.extend(self.local_map(session, cols, rows, sight.as_ref()));
+            if draw_map {
+                lines.extend(self.local_map(session, cols, rows, sight.as_ref()));
+            }
             lines.push(if let Some(sight) = &sight {
                 self.aim_hint(sight)
             } else if session.mode == Mode::Move {

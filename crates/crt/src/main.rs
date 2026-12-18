@@ -4,6 +4,8 @@ mod checkpoint;
 mod controls;
 mod creation;
 mod garage;
+#[cfg(feature = "graphics")]
+mod graphics;
 mod mission;
 mod residents;
 mod terminal;
@@ -335,6 +337,7 @@ fn replay_file(path: &Path) -> Result<String> {
 
 fn main() -> Result<()> {
     let mut command = Command::Play;
+    let mut graphics = false;
     let mut language = Language::default();
     let mut seed = None;
     let mut spawns = None;
@@ -368,11 +371,22 @@ fn main() -> Result<()> {
         let selected = match arg.to_str() {
             Some("-h" | "--help") => {
                 println!("{NAME}\n\n{HELP}");
+                #[cfg(feature = "graphics")]
+                println!("  --graphics       Open the SDL client (F1 settings, F2 language, F3 save slots)");
                 return Ok(());
             }
             Some("-V" | "--version") => {
                 println!("{NAME} {}", env!("CARGO_PKG_VERSION"));
                 return Ok(());
+            }
+            Some("--graphics") => {
+                ensure!(
+                    cfg!(feature = "graphics"),
+                    "--graphics requires a build with --features graphics"
+                );
+                ensure!(!graphics, "--graphics can only be used once");
+                graphics = true;
+                continue;
             }
             Some("--data-dir") => {
                 data_dir = Some(PathBuf::from(
@@ -708,6 +722,10 @@ fn main() -> Result<()> {
         command = selected;
     }
 
+    ensure!(
+        !graphics || matches!(command, Command::Play),
+        "--graphics requires interactive play"
+    );
     ensure!(
         spawns.is_none() || matches!(command, Command::Mapgen(_)),
         "--spawns requires --mapgen ID"
@@ -1248,9 +1266,10 @@ fn main() -> Result<()> {
                 }
                 None => Session::new(start(&data).build(&data, maps.as_ref())?),
             };
-            let interactive = matches!(command, Command::Play)
-                && io::stdin().is_terminal()
-                && io::stdout().is_terminal();
+            let interactive = graphics
+                || (matches!(command, Command::Play)
+                    && io::stdin().is_terminal()
+                    && io::stdout().is_terminal());
             let slot = checkpoint::Slot {
                 path: save_path
                     .as_deref()
@@ -1270,8 +1289,20 @@ fn main() -> Result<()> {
                     slot.check()
                         .with_context(|| format!("checking save path {}", slot.path.display()))?;
                 }
-                let color = env::var_os("NO_COLOR").is_none();
-                terminal::play(&mut session, View { language, color }, &slot, &mut autosave)?;
+                if graphics {
+                    #[cfg(feature = "graphics")]
+                    graphics::play(
+                        &mut session,
+                        language,
+                        &slot,
+                        &mut autosave,
+                        maps.as_ref(),
+                        load_path.as_deref(),
+                    )?;
+                } else {
+                    let color = env::var_os("NO_COLOR").is_none();
+                    terminal::play(&mut session, View { language, color }, &slot, &mut autosave)?;
+                }
             } else if let Command::Replay(keys) = &command {
                 session.replay(keys)?;
             } else if matches!(command, Command::Overmap) {

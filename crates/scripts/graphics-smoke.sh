@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Exercise the real SDL event loop on an isolated X server. The same two
+# turns, split at a save boundary, must match the headless replay.
+set -euo pipefail
+
+binary=$(realpath "${1:-target/release/crt}")
+data=$(realpath "${2:-data/json}")
+sandbox=$(mktemp -d)
+pid=
+cleanup() {
+    if [[ -n "$pid" ]]; then
+        kill "$pid" 2>/dev/null || true
+        wait "$pid" 2>/dev/null || true
+    fi
+    rm -rf -- "$sandbox"
+}
+trap cleanup EXIT
+
+export SDL_RENDER_DRIVER=software SDL_AUDIODRIVER=dummy
+export XDG_DATA_HOME="$sandbox/settings"
+mkdir -p "$XDG_DATA_HOME"
+cd "$sandbox"
+"$binary" --data-dir "$data" --graphics --campaign --lang ko --save window.json &
+pid=$!
+window=
+for ((attempt = 0; attempt < 600; ++attempt)); do
+    kill -0 "$pid" || { wait "$pid"; exit 1; }
+    window=$(xdotool search --onlyvisible --all --pid "$pid" --name 'Rusty Twilight' 2>/dev/null | tail -n 1) || true
+    if [[ -n "$window" ]]; then break; fi
+    sleep 0.1
+done
+[[ -n "$window" ]] || { echo 'SDL window did not open' >&2; exit 1; }
+xdotool windowfocus --sync "$window"
+xdotool key --delay 120 F2 period p
+for ((attempt = 0; attempt < 600; ++attempt)); do
+    [[ -s window.json ]] && break
+    kill -0 "$pid" || { wait "$pid"; exit 1; }
+    sleep 0.1
+done
+[[ -s window.json ]] || { echo 'SDL save was not written' >&2; exit 1; }
+xdotool key q
+wait "$pid"
+pid=
+"$binary" --data-dir "$data" --load window.json --replay d --save resumed.json >resumed.txt
+"$binary" --data-dir "$data" --campaign --replay .d --save direct.json >direct.txt
+cmp direct.txt resumed.txt
+cmp direct.json resumed.json
+echo 'SDL input, saved state and resumed CLI replay agree.'

@@ -1,6 +1,6 @@
 [package]
 name = "cataclysm-rusty-twilight"
-description = "Cataclysm: Rusty Twilight terminal client"
+description = "Cataclysm: Rusty Twilight terminal and SDL clients"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,11 @@ publish.workspace = true
 name = "crt"
 path = "src/main.rs"
 
+[features]
+graphics = ["dep:sdl2"]
+
 [dependencies]
+sdl2 = { version = "0.37", optional = true, features = ["image", "ttf", "mixer"] }
 anyhow.workspace = true
 crt-core = { path = "../crt-core" }
 crossterm = { version = "0.28", default-features = false, features = ["events", "windows"] }

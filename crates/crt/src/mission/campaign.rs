@@ -47,8 +47,9 @@ pub enum CampaignRules {
     Mobility,
     Vehicles,
     Tactics,
-    #[default]
     Powers,
+    #[default]
+    Graphics,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

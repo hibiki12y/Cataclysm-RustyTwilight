@@ -1,0 +1,185 @@
+//! Extra slots are siblings of the CLI checkpoint. Every write uses the
+//! existing atomic save policy and every load validates the entire session.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use crt_core::MapLibrary;
+
+use super::{Autosave, Session, Slot};
+use crate::checkpoint;
+
+pub(super) struct Storage<'a, 'b> {
+    pub manual: &'b Slot<'a>,
+    pub autosave: &'b mut Autosave<'a>,
+    pub maps: Option<&'a MapLibrary>,
+    pub load: Option<&'b Path>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Write,
+    Read,
+}
+
+pub(super) struct Slots {
+    pub paths: [PathBuf; 4],
+    pub active: usize,
+    pub selected: Option<usize>,
+    pub pending: Option<Action>,
+}
+
+impl Slots {
+    pub fn new(path: &Path) -> Self {
+        let paths = std::array::from_fn(|i| {
+            let mut name = path.as_os_str().to_owned();
+            if i > 0 {
+                name.push(format!(".slot{}", i + 1));
+            }
+            PathBuf::from(name)
+        });
+        Self {
+            paths,
+            active: 0,
+            selected: None,
+            pending: None,
+        }
+    }
+
+    pub fn select(&mut self, selected: Option<usize>) {
+        self.selected = selected;
+        self.pending = None;
+    }
+
+    pub fn change(&mut self, delta: i32) {
+        if let Some(index) = self.selected {
+            self.select(Some(
+                (index as i32 + delta).rem_euclid(self.paths.len() as i32) as usize,
+            ));
+        }
+    }
+
+    /// A failed read leaves both the live session and the quick-save target
+    /// untouched. The CLI's explicit --save still owns its exit destination.
+    pub fn apply<'a>(
+        &mut self,
+        action: Action,
+        game: &mut Session<'a>,
+        storage: &mut Storage<'a, '_>,
+    ) -> Result<bool> {
+        let index = self.selected.unwrap_or(self.active);
+        let path = self.paths.get(index).context("invalid save slot")?;
+        if index != 0 {
+            storage.autosave.check_alternate(path, storage.load)?;
+        }
+        if self.selected.is_some()
+            && (action == Action::Read || path.try_exists()?)
+            && self.pending != Some(action)
+        {
+            self.pending = Some(action);
+            return Ok(false);
+        }
+        self.pending = None;
+        match action {
+            Action::Write => {
+                Slot {
+                    path,
+                    data: storage.manual.data,
+                    data_dir: storage.manual.data_dir,
+                }
+                .save(game)?;
+            }
+            Action::Read => {
+                let saved = checkpoint::load(path)?;
+                let restored = checkpoint::restore(saved, storage.manual.data, storage.maps)?;
+                storage.autosave.reset_interval(&restored);
+                *game = restored;
+            }
+        }
+        self.active = index;
+        self.select(None);
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Verify a real write, a rejected read and a successful reload in one
+    /// session. Restoring the clock must also restart the autosave interval.
+    #[test]
+    fn alternate_slots_preserve_the_live_session_and_autosave() {
+        let root = std::env::temp_dir().join(format!("crt-graphics-slots-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let data = crate::tests::catalog();
+        let path = root.join("manual");
+        let manual = Slot {
+            path: &path,
+            data_dir: &root,
+            data,
+        };
+        let mut slots = Slots::new(&path);
+        let auto_path = slots.paths[3].clone();
+        let mut game = Session::new(
+            crate::mission::Start {
+                seed: Some(42),
+                survivor: Some(crt_core::Survivor::new(data)),
+                ..Default::default()
+            }
+            .build(data, None)
+            .unwrap(),
+        );
+        let mut autosave = Autosave::new(&manual, Some(&auto_path), None, &game).unwrap();
+        let mut storage = Storage {
+            manual: &manual,
+            autosave: &mut autosave,
+            maps: None,
+            load: None,
+        };
+        slots.select(Some(3));
+        assert!(slots.apply(Action::Write, &mut game, &mut storage).is_err());
+        assert!(!auto_path.exists());
+        game.replay("555").unwrap();
+        let first = checkpoint::encode(data, &game).unwrap();
+        slots.select(Some(1));
+        assert!(slots.apply(Action::Write, &mut game, &mut storage).unwrap());
+        assert_eq!(slots.active, 1);
+        assert_eq!(std::fs::read(&slots.paths[1]).unwrap(), first);
+        game.replay("5555").unwrap();
+        let second = checkpoint::encode(data, &game).unwrap();
+        slots.select(Some(2));
+        std::fs::write(&slots.paths[2], b"unrelated").unwrap();
+        assert!(!slots.apply(Action::Read, &mut game, &mut storage).unwrap());
+        assert!(slots.apply(Action::Read, &mut game, &mut storage).is_err());
+        assert_eq!(checkpoint::encode(data, &game).unwrap(), second);
+        assert_eq!(slots.active, 1);
+        slots.select(Some(1));
+        assert!(!slots.apply(Action::Read, &mut game, &mut storage).unwrap());
+        assert!(slots.apply(Action::Read, &mut game, &mut storage).unwrap());
+        assert_eq!(checkpoint::encode(data, &game).unwrap(), first);
+        game.replay(&"5".repeat(59)).unwrap();
+        storage.autosave.after_input(&game).unwrap();
+        assert!(!auto_path.exists());
+        game.key('5').unwrap();
+        storage.autosave.after_input(&game).unwrap();
+        assert!(auto_path.is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Slot suffixes preserve the full path including extensions. Re-selecting
+    /// another row cancels confirmation so a click cannot overwrite that file.
+    #[test]
+    fn paths_and_confirmation_follow_the_selection() {
+        let mut slots = Slots::new(Path::new("saves/캠페인.json"));
+        assert_eq!(slots.paths[0], Path::new("saves/캠페인.json"));
+        assert_eq!(slots.paths[3], Path::new("saves/캠페인.json.slot4"));
+        slots.select(Some(0));
+        slots.pending = Some(Action::Write);
+        slots.change(-1);
+        assert_eq!(slots.selected, Some(3));
+        assert_eq!(slots.pending, None);
+        slots.change(1);
+        assert_eq!(slots.selected, Some(0));
+    }
+}

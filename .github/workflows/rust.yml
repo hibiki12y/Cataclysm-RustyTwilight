@@ -6,12 +6,20 @@ on:
       - "Cargo.*"
       - "crates/**"
       - "data/json/**"
+      - "data/mods/**"
+      - "data/font/**"
+      - "data/sound/Basic/**"
+      - "gfx/**"
       - ".github/workflows/rust.yml"
   push:
     paths:
       - "Cargo.*"
       - "crates/**"
       - "data/json/**"
+      - "data/mods/**"
+      - "data/font/**"
+      - "data/sound/Basic/**"
+      - "gfx/**"
       - ".github/workflows/rust.yml"
 
 permissions:
@@ -40,3 +48,22 @@ jobs:
           cargo +stable test --locked --release --bin crt seed_sweep -- --ignored
           cargo +stable test --locked --release --test library mapgen_id_sweep -- --ignored
           cargo +stable test --locked --release --test encounter_maps -- --ignored
+
+  optional-features:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install graphics dependencies and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev libsdl2-mixer-dev xvfb xauth xdotool
+      - name: Set up Rust
+        run: rustup toolchain install stable --profile minimal --component clippy
+      - name: Check optional features together
+        run: |
+          cargo +stable clippy --workspace --locked --all-features --all-targets -- -D warnings
+          cargo +stable test --workspace --locked --all-features --release
+      - name: Resume a graphical save in the terminal client
+        run: |
+          cargo +stable build --locked --release --all-features --bin crt
+          timeout 180s xvfb-run -a -s "-screen 0 1600x900x24" bash crates/scripts/graphics-smoke.sh
