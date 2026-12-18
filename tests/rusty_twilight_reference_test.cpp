@@ -11,9 +11,11 @@
 #include "mapgen/mapgendata.h"
 #include "math/line.h"
 #include "math/rng_scope.h"
+#include "mtype.h"
 #include "options_helpers.h"
 #include "output.h"
 #include "state_helpers.h"
+#include "type_id.h"
 #include "utils/path_info.h"
 
 #include <array>
@@ -21,6 +23,20 @@
 #include <string>
 
 namespace {
+
+/// Read the finalized base type before any spawned monster receives individual modifiers.
+auto write_zombie(JsonOut& json) -> void {
+    const auto id = mtype_id("mon_zombie");
+    REQUIRE(id.is_valid());
+    const auto& zombie = id.obj();
+    json.start_object();
+    json.member("hp", zombie.hp);
+    json.member("speed", zombie.speed);
+    json.member("vision_night", zombie.vision_night);
+    json.member("melee_dice", zombie.melee_dice);
+    json.member("melee_dice_sides", zombie.melee_sides);
+    json.end_object();
+}
 
 /// Export only concrete base-game entries. Catch also loads a separate test_data mod.
 auto write_layer(JsonOut& json, const auto& definitions) -> void {
@@ -156,6 +172,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_layer(json, ter_t::get_all());
     json.member("furniture");
     write_layer(json, furn_t::get_all());
+    json.member("mon_zombie");
+    write_zombie(json);
     json.member("lines");
     write_lines(json);
     json.member("steps");

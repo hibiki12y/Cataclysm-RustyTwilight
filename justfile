@@ -122,7 +122,7 @@ pull-po *LANGS:
 
 check: lint
 
-# Compare Rust tiles, sight lines, step costs and generated maps with the BN test executable.
+# Compare Rust tiles, zombie stats, sight lines, step costs and generated maps with the BN test executable.
 crt-compare:
     {{ quote(just_executable()) }} test tiles '[crt]' --user-dir=./test_user_dir_crt/
     cargo run --locked -p crt-core --example compare_bn -- test_user_dir_crt/crt-reference.json

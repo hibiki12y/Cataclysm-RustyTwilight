@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 struct Reference {
     terrain: BTreeMap<String, Value>,
     furniture: BTreeMap<String, Value>,
+    mon_zombie: BTreeMap<String, u16>,
     lines: Vec<Line>,
     steps: Vec<Step>,
     maps: BTreeMap<String, Vec<[String; 2]>>,
@@ -59,6 +60,29 @@ fn compare_layer<'a>(
         });
         ensure!(bn == &rust, "{}: BN {bn}, Rust {rust}", def.id);
     }
+    Ok(())
+}
+
+/// Compare the basic zombie's input stats independently of the combat simulation.
+fn compare_zombie(data: &Catalog, expected: &BTreeMap<String, u16>) -> Result<()> {
+    let zombie = data.zombie().context("Rust missing mon_zombie")?;
+    let fields = [
+        ("hp", zombie.hp),
+        ("speed", zombie.speed),
+        ("vision_night", zombie.vision_night),
+        ("melee_dice", u16::from(zombie.melee_dice)),
+        ("melee_dice_sides", u16::from(zombie.melee_dice_sides)),
+    ];
+    for (name, rust) in fields {
+        let bn = expected
+            .get(name)
+            .with_context(|| format!("BN missing mon_zombie {name}"))?;
+        ensure!(*bn == rust, "mon_zombie {name}: BN {bn}, Rust {rust}");
+    }
+    ensure!(
+        expected.len() == fields.len(),
+        "unexpected mon_zombie fields"
+    );
     Ok(())
 }
 
@@ -133,6 +157,7 @@ fn main() -> Result<()> {
     let (data, maps) = Catalog::load_with_maps(Path::new("data/json"))?;
     compare_layer(&reference.terrain, data.terrains(), "t_null")?;
     compare_layer(&reference.furniture, data.furnishings(), "f_null")?;
+    compare_zombie(&data, &reference.mon_zombie)?;
     ensure!(
         !reference.lines.is_empty() && !reference.steps.is_empty(),
         "missing BN samples"
@@ -150,9 +175,10 @@ fn main() -> Result<()> {
     }
     let squares = compare_maps(&data, &maps, &reference)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} lines, {} steps and {squares} map squares.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} lines, {} steps and {squares} map squares.",
         reference.terrain.len(),
         reference.furniture.len(),
+        reference.mon_zombie.len(),
         reference.lines.len(),
         reference.steps.len()
     );
