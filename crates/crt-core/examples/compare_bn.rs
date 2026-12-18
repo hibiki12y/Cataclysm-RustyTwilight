@@ -7,8 +7,9 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    Action, ArmorStats, BodyPart, Catalog, Definition, Direction, Distance, Item, Load, MapLibrary,
-    MapSpec, Outcome, Point, Side, SpawnKind, Survivor, World, ZombieKind,
+    Action, ArmorStats, BodyPart, Catalog, Definition, Direction, Distance, FactionRelation, Item,
+    Load, MapLibrary, MapSpec, MonsterAttitude, Outcome, Point, Side, SpawnKind, Survivor, World,
+    ZombieKind,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -18,6 +19,8 @@ struct Reference {
     terrain: BTreeMap<String, Value>,
     furniture: BTreeMap<String, Value>,
     zombies: BTreeMap<String, BTreeMap<String, u16>>,
+    monster_definitions: BTreeMap<String, BTreeMap<String, Value>>,
+    monster_drops: BTreeMap<String, Value>,
     // BN stores the heal actor's bandages_power as a float. Do not round it to a CRT integer.
     items: BTreeMap<String, f64>,
     item_definitions: BTreeMap<String, Value>,
@@ -202,6 +205,84 @@ fn compare_stats(data: &Catalog, reference: &Reference) -> Result<()> {
         }
     }
     compare_fields("items", &reference.items, fields)
+}
+
+/// Compare each resolved type with the finalized BN template and a fresh monster.
+/// The faction's attitude toward the player and the creature's reaction can differ.
+fn compare_monsters(data: &Catalog, reference: &Reference) -> Result<()> {
+    let definitions = data.monster_definitions();
+    let expected = &reference.monster_definitions;
+    ensure!(
+        definitions.len() == expected.len(),
+        "monster types: BN {}, Rust {}",
+        expected.len(),
+        definitions.len()
+    );
+    for def in definitions {
+        let id = &def.id;
+        let fields = expected
+            .get(id)
+            .with_context(|| format!("BN missing {id}"))?;
+        let relation = match def.player_relation {
+            FactionRelation::ByMood => "ByMood",
+            FactionRelation::Neutral => "Neutral",
+            FactionRelation::Friendly => "Friendly",
+            FactionRelation::Hate => "Hate",
+        };
+        let attitude = match def.attitude() {
+            MonsterAttitude::Attack => "MATT_ATTACK",
+            MonsterAttitude::Follow => "MATT_FOLLOW",
+            MonsterAttitude::Flee => "MATT_FLEE",
+            MonsterAttitude::Ignore => "MATT_IGNORE",
+            MonsterAttitude::Friend => "MATT_FRIEND",
+        };
+        compare_fields(
+            id,
+            fields,
+            [
+                ("symbol", json!(def.symbol)),
+                ("hp", json!(def.hp)),
+                ("speed", json!(def.speed)),
+                ("vision_night", json!(def.vision_night)),
+                ("melee_dice", json!(def.melee_dice)),
+                ("melee_dice_sides", json!(def.melee_dice_sides)),
+                ("attack_cost", json!(def.attack_cost)),
+                ("aggression", json!(def.aggression)),
+                ("morale", json!(def.morale)),
+                ("aggro_character", json!(def.aggro_character)),
+                ("tracking_distance", json!(def.tracking_distance)),
+                ("default_faction", json!(def.default_faction)),
+                ("species", json!(def.species)),
+                ("flags", json!(def.flags)),
+                ("player_relation", json!(relation)),
+                ("attitude", json!(attitude)),
+            ],
+        )?;
+    }
+    let mut drops = Vec::new();
+    for id in [
+        "mon_zombie",
+        "mon_zombie_prisoner",
+        "mon_dog",
+        "mon_dog_pup",
+        "mon_rabbit",
+    ] {
+        let def = data
+            .monster_definition(id)
+            .with_context(|| format!("Rust missing {id}"))?;
+        drops.push((id, json!(def.death_drops)));
+    }
+    // Other items and damage rolls are random in the prisoner's collection.
+    let loot = data.monster_loot("mon_zombie_prisoner", 42)?;
+    for id in ["striped_shirt", "striped_pants"] {
+        let count: u32 = loot
+            .iter()
+            .filter(|(kind, _)| data.item_id(*kind) == id)
+            .map(|(_, count)| u32::from(*count))
+            .sum();
+        drops.push((id, json!(count)));
+    }
+    compare_fields("monster_drops", &reference.monster_drops, drops)
 }
 
 /// Check inheritance independently of the seven built-in items. Keep the sample list
@@ -1072,7 +1153,7 @@ fn compare_spawns(
     maps: &MapLibrary,
     samples: BTreeMap<String, SpawnSample>,
 ) -> Result<usize> {
-    ensure!(samples.len() == 8, "expected eight BN placement samples");
+    ensure!(samples.len() == 9, "expected nine BN placement samples");
     let mut total = 0;
     for (id, mut sample) in samples {
         ensure!(
@@ -1121,6 +1202,7 @@ fn main() -> Result<()> {
     compare_layer(&reference.terrain, data.terrains(), "t_null")?;
     compare_layer(&reference.furniture, data.furnishings(), "f_null")?;
     compare_stats(&data, &reference)?;
+    compare_monsters(&data, &reference)?;
     compare_item_definitions(&data, &reference.item_definitions)?;
     compare_survivor(&data, &reference.survivor)?;
     compare_movement(&data, &reference.movement)?;
@@ -1149,10 +1231,12 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
+        reference.monster_definitions.values().map(BTreeMap::len).sum::<usize>(),
+        reference.monster_drops.len(),
         reference.items.len(),
         reference.item_definitions.len(),
         reference.survivor.len(),

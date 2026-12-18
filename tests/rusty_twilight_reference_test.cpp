@@ -1,3 +1,4 @@
+#include "all_enum_values.h"
 #include "anatomy.h"
 #include "avatar.h"
 #include "cached_options.h"
@@ -8,6 +9,7 @@
 #include "game.h"
 #include "game/bodypart.h"
 #include "game/damage.h"
+#include "game/monfaction.h"
 #include "item.h"
 #include "item/drop_token.h"
 #include "item_factory.h"
@@ -25,6 +27,8 @@
 #include "mapgen/mapgendata.h"
 #include "math/line.h"
 #include "math/rng_scope.h"
+#include "monster.h"
+#include "monstergenerator.h"
 #include "mtype.h"
 #include "options.h"
 #include "options_helpers.h"
@@ -39,6 +43,7 @@
 #include "type_id.h"
 #include "units.h"
 #include "units_mass.h"
+#include "utils/enum_conversions.h"
 #include "utils/path_info.h"
 #include "utils/string_formatter.h"
 
@@ -304,6 +309,96 @@ auto write_zombies(JsonOut& json) -> void {
         json.member("attack_cost", zombie.attack_cost);
         json.end_object();
     }
+    json.end_object();
+}
+
+/// Compare finalized types including species flags. A fresh monster's destination
+/// is its own square, which matters for KEEP_DISTANCE. Do not run a movement turn.
+auto write_monster_definitions(JsonOut& json) -> void {
+    namespace ranges = std::ranges;
+    using namespace std::views;
+    const auto scope = rng_scope(42U);
+    REQUIRE(get_option<int>("MONSTER_RESILIENCE") == 100);
+    const auto& you = get_avatar();
+    const auto player_faction = mfaction_id("player");
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    auto types =
+        MonsterGenerator::generator().get_all_mtypes() | filter([](const auto& type) {
+            return type.id && (type.src.empty() || type.src.back().second != mod_id("test_data"));
+        });
+    json.start_object();
+    for (const auto& type : types) {
+        const auto sample = monster(type.id, origin);
+        const auto flags =
+            all_enum_values<m_flag>() | filter([&](const auto flag) { return type.has_flag(flag); })
+            | transform([](const auto flag) { return io::enum_to_string(flag); })
+            | ranges::to<std::set<std::string>>();
+        const auto species =
+            type.species | transform([](const auto& id) { return id.str(); })
+            | ranges::to<std::set<std::string>>();
+        json.member(type.id.str());
+        json.start_object();
+        json.member("symbol", type.sym);
+        json.member("hp", type.hp);
+        json.member("speed", type.speed);
+        json.member("vision_night", type.vision_night);
+        json.member("melee_dice", type.melee_dice);
+        json.member("melee_dice_sides", type.melee_sides);
+        json.member("attack_cost", type.attack_cost);
+        json.member("aggression", type.agro);
+        json.member("morale", type.morale);
+        json.member("aggro_character", type.aggro_character);
+        json.member("tracking_distance", type.tracking_distance);
+        json.member("default_faction", type.default_faction.id().str());
+        json.member("species", species);
+        json.member("flags", flags);
+        json.member("player_relation",
+                    io::enum_to_string(type.default_faction.obj().attitude(player_faction)));
+        json.member("attitude", io::enum_to_string(sample.attitude(&you)));
+        json.end_object();
+    }
+    json.end_object();
+}
+
+/// Sample named groups across parent and child types. Anonymous item groups
+/// have process-local names, so their ids cannot be compared across engines.
+auto write_monster_drops(JsonOut& json) -> void {
+    namespace ranges = std::ranges;
+    using namespace std::views;
+    const auto scope = rng_scope(42U);
+    const auto item_rate = override_option("ITEM_SPAWNRATE", "1");
+    const auto clothing_rate = override_option("SPAWN_RATE_clothing", "1");
+    json.start_object();
+    for (const auto* name :
+         {"mon_zombie", "mon_zombie_prisoner", "mon_dog", "mon_dog_pup", "mon_rabbit"}) {
+        CAPTURE(name);
+        const auto id = mtype_id(name);
+        REQUIRE(id.is_valid());
+        const auto& groups = id->death_drops;
+        REQUIRE(groups.size() <= 1);
+        json.member(name);
+        if (groups.empty()) {
+            json.write_null();
+        } else {
+            json.write(groups.front().str());
+        }
+    }
+    // Compare only the two guaranteed pieces. The optional rolls use different RNGs.
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    auto& here = get_map();
+    here.ter_set(origin, ter_id("t_floor"));
+    here.furn_set(origin, furn_id("f_null"));
+    here.i_clear(origin);
+    auto prisoner = monster(mtype_id("mon_zombie_prisoner"), origin);
+    prisoner.drop_items_on_death();
+    const auto drops = here.i_at(origin) | transform([](const auto* it) { return it->typeId(); });
+    for (const auto* name : {"striped_shirt", "striped_pants"}) {
+        CAPTURE(name);
+        const auto count = ranges::count(drops, itype_id(name));
+        REQUIRE(count == 1);
+        json.member(name, count);
+    }
+    here.i_clear(origin);
     json.end_object();
 }
 
@@ -850,7 +945,8 @@ auto write_placements(JsonOut& json) -> void {
                 { "group": "GROUP_BEE", "x": 3, "y": 13, "pack_size": 3 },
                 { "group": "GROUP_DERMATIK", "x": 23, "y": 0, "repeat": 2 }
             ]
-        })"}};
+        })"},
+        placement_sample{.id = "prison_1_b_9_hidden"}};
     json.start_object();
     for (const auto& sample : samples) {
         CAPTURE(sample.id);
@@ -933,6 +1029,10 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_layer(json, furn_t::get_all());
     json.member("zombies");
     write_zombies(json);
+    json.member("monster_definitions");
+    write_monster_definitions(json);
+    json.member("monster_drops");
+    write_monster_drops(json);
     json.member("items");
     write_items(json);
     json.member("item_definitions");

@@ -39,3 +39,4 @@ jobs:
         run: |
           cargo +stable test --locked --release --bin crt seed_sweep -- --ignored
           cargo +stable test --locked --release --test library mapgen_id_sweep -- --ignored
+          cargo +stable test --locked --release --test encounter_maps -- --ignored
