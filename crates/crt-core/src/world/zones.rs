@@ -155,6 +155,7 @@ impl<'a> World<'a> {
             .active
             .replace(id.to_owned())
             .unwrap_or_else(|| "valley".to_owned());
+        self.enter_environment(&old, id, next.paused_at);
         self.enter_settlement(next.paused_at);
         self.change_senses_zone(&old, id);
         self.zones.parked.insert(old, Arc::new(previous));

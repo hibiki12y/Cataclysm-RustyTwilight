@@ -36,6 +36,7 @@ struct Planner<'a> {
     requirements: &'a Requirements,
     batch: u16,
     budget: u32,
+    nearby_fire: bool,
 }
 
 #[derive(Default, Clone)]
@@ -221,6 +222,16 @@ impl Planner<'_> {
         } else {
             return Ok(Some(plan.report));
         };
+        // BN supplies the pseudo-tool "fire" from the surroundings. Prefer
+        // an actual burning tile to draining a battery or a fuel canister.
+        if index >= materials
+            && self.nearby_fire
+            && choices
+                .iter()
+                .any(|tool| tool.id == "fire" && tool.count == -1)
+        {
+            return self.search(index + 1, plan);
+        }
         for input in choices {
             self.budget = self
                 .budget
@@ -342,6 +353,7 @@ impl World<'_> {
             requirements,
             batch,
             budget: 65_536,
+            nearby_fire: self.nearby_fire(),
         };
         planner
             .search(0, Plan::default())?

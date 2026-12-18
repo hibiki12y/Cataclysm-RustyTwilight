@@ -24,7 +24,40 @@ impl ClockStart {
     }
 }
 
+#[derive(Serialize)]
+pub struct ForecastTime {
+    #[serde(flatten)]
+    pub reading: ClockReading,
+    pub partial_moves: u64,
+}
+
+#[derive(Serialize)]
+pub struct Forecast {
+    pub hours: u64,
+    pub at: ForecastTime,
+    pub weather: crt_core::Weather,
+}
+
 impl Mission<'_> {
+    pub fn forecast(&self) -> [Forecast; 3] {
+        let calendar = self.calendar().expect("campaign calendar");
+        let seed = self.seed().expect("campaign seed");
+        [1, 3, 6].map(|hours| {
+            let moves = self
+                .world
+                .elapsed_moves()
+                .saturating_add(hours * 3600 * u64::from(MOVES_PER_TURN));
+            Forecast {
+                hours,
+                at: ForecastTime {
+                    reading: calendar.at(moves),
+                    partial_moves: moves % u64::from(MOVES_PER_TURN),
+                },
+                weather: self.world.map().catalog().weather_at(calendar, seed, moves),
+            }
+        })
+    }
+
     pub fn calendar(&self) -> Option<Calendar> {
         self.campaign.as_ref().map(|c| c.calendar)
     }

@@ -117,6 +117,13 @@ impl World<'_> {
 
     fn blast_at(&mut self, center: Point, stats: ExplosionStats, now: u64) {
         self.noise(center, 150, now);
+        if self.environment.is_some() && stats.damage > 0 && self.hp > 0 {
+            let _ = self.add_field(
+                center,
+                crate::FieldKind::Smoke,
+                if stats.radius >= 3 { 2 } else { 1 },
+            );
+        }
         let extent = stats.radius.max(stats.fragment_range);
         let mut index = 0;
         while index < self.zombies.len() {

@@ -1,0 +1,188 @@
+//! Weather and the four field families used by the local simulation.
+
+mod forecast;
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+use super::duration;
+use crate::{fingerprint::Fingerprint, Calendar, Catalog};
+pub use forecast::Weather;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+pub enum FieldKind {
+    #[serde(rename = "fd_fire")]
+    Fire,
+    #[serde(rename = "fd_smoke")]
+    Smoke,
+    #[serde(rename = "fd_toxic_gas")]
+    ToxicGas,
+    #[serde(rename = "fd_nuke_gas")]
+    NuclearGas,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct FieldRules {
+    pub half_life: u32,
+    pub outdoor_age: u32,
+    pub spread: u8,
+    pub protection: u16,
+    pub opaque: [bool; 3],
+    pub light: [u8; 3],
+    pub radiation: [u16; 3],
+    pub burns: [(u16, u16); 3],
+}
+
+impl FieldRules {
+    fn defaults(kind: FieldKind) -> Self {
+        use FieldKind::*;
+        // Small test catalogs may include terrain without BN field definitions.
+        let (minutes, outdoor_age, spread, protection, opaque) = match kind {
+            Fire => (30, 0, 0, 0, [false; 3]),
+            Smoke => (2, 0, 10, 7, [false, true, true]),
+            ToxicGas => (10, 180, 30, 15, [false, true, true]),
+            NuclearGas => (100, 60, 15, 0, [false, false, true]),
+        };
+        Self {
+            half_life: minutes * 60,
+            outdoor_age,
+            spread,
+            protection,
+            opaque,
+            light: if kind == Fire { [20, 60, 160] } else { [0; 3] },
+            radiation: if kind == NuclearGas {
+                [1, 2, 3]
+            } else {
+                [0; 3]
+            },
+            burns: if kind == NuclearGas {
+                [(0, 0), (0, 0), (1, 3)]
+            } else {
+                [(0, 0); 3]
+            },
+        }
+    }
+
+    fn read(&mut self, row: &Value) -> Result<()> {
+        for (key, out) in [
+            ("half_life", &mut self.half_life),
+            ("outdoor_age_speedup", &mut self.outdoor_age),
+        ] {
+            if let Some(v) = row.get(key) {
+                *out = duration(v)
+                    .and_then(|x| u32::try_from(x).ok())
+                    .with_context(|| format!("invalid {key}"))?;
+            }
+        }
+        ensure!(self.half_life > 0, "zero field half-life");
+        if let Some(n) = row.get("percent_spread") {
+            self.spread = serde_json::from_value(n.clone())?;
+            ensure!(self.spread <= 100, "invalid field spread");
+        }
+        if let Some(entries) = row["immunity_data"]["body_part_env_resistance"].as_array() {
+            for entry in entries {
+                if entry[0] == "mouth" {
+                    self.protection = serde_json::from_value(entry[1].clone())?;
+                }
+            }
+        }
+        if let Some(levels) = row.get("intensity_levels") {
+            let levels = levels.as_array().context("invalid field intensities")?;
+            ensure!(levels.len() == 3, "expected three intensity levels");
+            let mut opaque = false;
+            let mut light = 0;
+            for (i, level) in levels.iter().enumerate() {
+                if let Some(n) = level.get("transparent") {
+                    opaque = !serde_json::from_value::<bool>(n.clone())?;
+                }
+                if let Some(n) = level.get("light_emitted") {
+                    light = serde_json::from_value(n.clone())?;
+                }
+                self.opaque[i] = opaque;
+                self.light[i] = light;
+                for (key, out) in [
+                    ("extra_radiation_max", &mut self.radiation[i]),
+                    ("radiation_hurt_damage_min", &mut self.burns[i].0),
+                    ("radiation_hurt_damage_max", &mut self.burns[i].1),
+                ] {
+                    if let Some(n) = level.get(key) {
+                        *out = serde_json::from_value(n.clone())?;
+                    }
+                }
+                ensure!(
+                    self.burns[i].0 <= self.burns[i].1,
+                    "invalid radiation damage"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Climate {
+    base: forecast::Base,
+    types: BTreeMap<String, forecast::Condition>,
+    pub fields: BTreeMap<FieldKind, FieldRules>,
+}
+
+impl Default for Climate {
+    fn default() -> Self {
+        use FieldKind::*;
+        Self {
+            base: forecast::Base::default(),
+            types: BTreeMap::new(),
+            fields: [Fire, Smoke, ToxicGas, NuclearGas]
+                .into_iter()
+                .map(|k| (k, FieldRules::defaults(k)))
+                .collect(),
+        }
+    }
+}
+
+impl Climate {
+    pub(super) fn add(&mut self, kind: &str, text: &str) -> Result<()> {
+        let row: Value = serde_json::from_str(text)?;
+        let id = row["id"].as_str().context("missing environment id")?;
+        match kind {
+            "base_weather" if id == "default" => self.base = forecast::Base::read(&row)?,
+            "weather_type" => {
+                self.types
+                    .insert(id.into(), forecast::Condition::read(row)?);
+            }
+            "field_type" => {
+                if let Ok(key) = serde_json::from_value::<FieldKind>(row["id"].clone()) {
+                    self.fields.get_mut(&key).expect("known field").read(&row)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+impl Catalog {
+    pub(crate) fn environment_hash(&self, calendar: Calendar, seed: u64) -> Result<u64> {
+        let mut out = Fingerprint::new();
+        out.record(&(calendar, seed, &self.climate))?;
+        for id in self.item_ids() {
+            if let Some(mask) = self.item_kind(id).and_then(|i| self.mask(i)) {
+                out.record(&(id, mask))?;
+            }
+            if let Some(def) = self.item_definition(id) {
+                if def.firestarter_moves.is_some() || def.flags.contains("FIREWOOD") {
+                    out.record(&(id, def.firestarter_moves, def.charges_per_use, &def.flags))?;
+                }
+                if def.warmth != 0 {
+                    out.record(&(id, def.warmth))?;
+                }
+            }
+        }
+        for (id, t) in &self.terrain.entries {
+            out.record(&(id, &t.roof))?;
+        }
+        Ok(out.finish())
+    }
+}

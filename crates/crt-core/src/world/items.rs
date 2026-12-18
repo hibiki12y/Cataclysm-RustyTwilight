@@ -5,6 +5,7 @@ mod armor;
 mod batteries;
 mod crafting;
 mod durability;
+mod fire;
 mod food;
 mod liquids;
 mod profile;
@@ -754,11 +755,21 @@ impl World<'_> {
         }
     }
 
+    pub(super) fn spend_tool_charges(&mut self, id: u64, charges: u32) {
+        let n = self.tool_charges(id).expect("checked tool");
+        self.items.isolate(id).stored_charges = Some(n - charges);
+    }
+
     pub fn armor_protection(&self, item: Item) -> Option<u16> {
         self.armor_stats(item).map(|stats| stats.protection)
     }
 
     pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
+        if self.environment.is_some() {
+            if let Some((stats, _, _)) = self.map.catalog().mask(item) {
+                return Some(stats);
+            }
+        }
         if self.combat_enabled() {
             self.map.catalog().combat_armor_stats(item)
         } else {

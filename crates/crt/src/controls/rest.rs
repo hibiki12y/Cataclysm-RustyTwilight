@@ -55,6 +55,16 @@ impl Session<'_> {
             let remaining = (end - now) as u32;
             let explosives = world.active_explosives().len();
             let mut step = remaining;
+            // Fire or gas can hurt every second. Otherwise recheck after
+            // each weather update, before spreading fields can deal damage.
+            if world.weather().is_some() {
+                let tick = if world.fields_at(world.player()).next().is_some() {
+                    MOVES_PER_TURN
+                } else {
+                    60 * MOVES_PER_TURN
+                };
+                step = step.min(tick - (now % u64::from(tick)) as u32);
+            }
             if !world.monsters().is_empty()
                 || explosives != 0
                 || world

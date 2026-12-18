@@ -1,0 +1,215 @@
+//! Whole-body thermal balance in hundredths of a degree Celsius. The
+//! exposure counters are independent of the random streams used in combat.
+
+use super::{ensure, Deserialize, FieldKind, Result, Serialize, World};
+use crate::{BodyPart, DamageType, Direction};
+use FieldKind::{Fire, NuclearGas, Smoke, ToxicGas};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Exposure {
+    pub body_temp_centi_c: i16,
+    pub wetness: u8,
+    pub radiation: u16,
+    pub smoke: u16,
+    pub poison: u16,
+}
+impl Default for Exposure {
+    fn default() -> Self {
+        Self {
+            body_temp_centi_c: 3700,
+            wetness: 0,
+            radiation: 0,
+            smoke: 0,
+            poison: 0,
+        }
+    }
+}
+
+impl Exposure {
+    pub(super) fn validate(&self) -> Result<()> {
+        ensure!(
+            (2500..=4500).contains(&self.body_temp_centi_c)
+                && self.wetness <= 100
+                && self.smoke <= 600
+                && self.poison <= 600,
+            "invalid exposure"
+        );
+        Ok(())
+    }
+    pub fn speed_penalty(self) -> u32 {
+        let thermal = u32::from(self.body_temp_centi_c.abs_diff(3700)).saturating_sub(100) / 10;
+        (thermal
+            + u32::from(self.smoke) / 20
+            + u32::from(self.poison) / 10
+            + u32::from(self.radiation) / 20)
+            .min(70)
+    }
+}
+
+#[derive(Default)]
+struct Gear {
+    warmth: i32,
+    waterproof: bool,
+    sealed: bool,
+    heat: u16,
+    filter: Option<u64>,
+    mouth: u16,
+}
+
+impl World<'_> {
+    fn climate_gear(&self) -> Gear {
+        let mut gear = Gear::default();
+        for id in self.worn_armor_ids() {
+            let kind = self.instance(id).expect("worn").kind;
+            let Some(def) = self.item_definition(kind) else {
+                continue;
+            };
+            let Some(stats) = self.armor_stats(kind) else {
+                continue;
+            };
+            let damage = self.armor_damage(id).unwrap_or(0);
+            if let Some((_, mask, filter)) = self.map.catalog().mask(kind) {
+                gear.mouth = mask.environmental_protection(damage);
+                if filter > gear.mouth && self.tool_charges(id).is_some_and(|n| n > 0) {
+                    gear.mouth = filter;
+                    gear.filter = Some(id);
+                }
+            }
+            let torso = stats.covers(BodyPart::Torso);
+            let covered = BodyPart::MAIN
+                .into_iter()
+                .filter(|&part| stats.covers(part))
+                .count() as i32;
+            gear.warmth += i32::from(def.warmth) * (covered + 2 * i32::from(torso)) / 8;
+            if torso {
+                gear.waterproof |= def.flags.contains("WATERPROOF");
+                gear.sealed |= def.flags.contains("RAD_PROOF");
+                if let Some(armor) = self.armor_profile(kind) {
+                    gear.heat = gear
+                        .heat
+                        .saturating_add(armor.resistance(DamageType::Heat, damage));
+                }
+            }
+        }
+        gear
+    }
+
+    fn environmental_damage(&mut self, kind: DamageType, n: u16) {
+        if self.hp == 0 || n == 0 {
+            return;
+        }
+        if self.injuries.is_some() {
+            self.receive_units(BodyPart::Torso, [(kind, n)], false);
+        } else {
+            self.receive_damage(BodyPart::Torso, n, super::super::InjuryKind::Bash);
+            self.reset_aim();
+        }
+        if self.hp == 0 {
+            self.running = false;
+        }
+    }
+
+    pub(super) fn breathe(&mut self, second: u64) {
+        let gear = self.climate_gear();
+        let p = self.player;
+        let smoke = self.field_at(p, Smoke);
+        let toxic = self.field_at(p, ToxicGas);
+        let nuclear = self.field_at(p, NuclearGas);
+        let fire = self.field_at(p, Fire);
+        let mut damage = 0;
+        let rules = &self.map.catalog().climate.fields;
+        let e = self.environment.as_mut().expect("enabled");
+        let exp = &mut e.exposure;
+        if smoke > 0 && gear.mouth < rules[&Smoke].protection {
+            exp.smoke = (exp.smoke + u16::from(smoke)).min(600);
+            if second % 10 == 0 {
+                damage += u16::from(smoke);
+            }
+        }
+        if toxic > 0 && gear.mouth < rules[&ToxicGas].protection {
+            exp.poison = (exp.poison + 2 * u16::from(toxic)).min(600);
+            if second % 5 == 0 {
+                damage += 2 * u16::from(toxic);
+            }
+        }
+        if nuclear > 0 && !gear.sealed {
+            let i = usize::from(nuclear - 1);
+            let spec = &rules[&NuclearGas];
+            let (lo, hi) = spec.burns[i];
+            exp.radiation = exp
+                .radiation
+                .saturating_add(e.rolls.below(1 + u64::from(spec.radiation[i])) as u16);
+            if hi > 0 {
+                damage = damage.saturating_add(lo + e.rolls.below(1 + u64::from(hi - lo)) as u16);
+            }
+        }
+        if (smoke > 0 || toxic > 0) && second % 10 == 0 {
+            if let Some(id) = gear.filter {
+                self.spend_tool_charges(id, 1);
+            }
+        }
+        self.environmental_damage(DamageType::Biological, damage);
+        self.environmental_damage(
+            DamageType::Heat,
+            (u16::from(fire) * 4).saturating_sub(gear.heat),
+        );
+    }
+
+    pub(super) fn thermal_tick(&mut self, second: u64) {
+        let gear = self.climate_gear();
+        let indoors = self.sheltered(self.player);
+        let wet = self
+            .map
+            .at(self.player)
+            .is_some_and(|c| c.terrain.flags.contains("SWIMMABLE"));
+        let fire = Direction::ALL
+            .into_iter()
+            .filter_map(|d| self.player.neighbor(d))
+            .chain([self.player])
+            .map(|p| self.field_at(p, Fire))
+            .max()
+            .unwrap_or(0);
+        let e = self.environment.as_mut().expect("enabled");
+        let w = e.current.as_ref().expect("forecast");
+        let exp = &mut e.exposure;
+        if wet && !gear.waterproof {
+            exp.wetness = 100;
+        } else if !indoors && w.rain && !gear.waterproof {
+            exp.wetness = exp.wetness.saturating_add(w.precipitation * 2).min(100);
+        } else {
+            exp.wetness = exp.wetness.saturating_sub(1 + fire * 2);
+        }
+        let temp = w.temperature_c.round() as i32;
+        let ambient = if indoors {
+            temp.clamp(-100, 100) / 2 + 10
+        } else {
+            temp.clamp(-100, 100) - i32::from(w.wind_kmh.min(80)) / 8
+        };
+        let feels = ambient + gear.warmth.clamp(-40, 100) / 3 + i32::from(fire) * 8
+            - i32::from(exp.wetness) / 8;
+        let target = (3700 + (feels - 9).min(0) * 11 + (feels - 28).max(0) * 18).clamp(2500, 4500);
+        let delta = target - i32::from(exp.body_temp_centi_c);
+        exp.body_temp_centi_c += (delta.signum() * ((delta.abs() + 29) / 30)) as i16;
+        exp.smoke = exp.smoke.saturating_sub(15);
+        exp.poison = exp.poison.saturating_sub(10);
+        if second % 3600 == 0 {
+            exp.radiation = exp.radiation.saturating_sub(1);
+        }
+        let temp = exp.body_temp_centi_c;
+        let illness = u16::from(exp.radiation >= 100)
+            + u16::from(exp.poison >= 30)
+            + u16::from(exp.smoke >= 60);
+        let acid = !indoors && w.acidic && !gear.waterproof;
+        self.environmental_damage(DamageType::Biological, illness);
+        if temp < 3500 {
+            self.environmental_damage(DamageType::Cold, 1 + (3500 - temp) as u16 / 100);
+        }
+        if temp > 4000 {
+            self.environmental_damage(DamageType::Heat, 1 + (temp - 4000) as u16 / 100);
+        }
+        if acid {
+            self.environmental_damage(DamageType::Acid, 1);
+        }
+    }
+}

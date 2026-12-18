@@ -5,6 +5,7 @@ mod crafting;
 mod homestead;
 mod needs;
 mod senses;
+mod weather;
 
 use super::*;
 use crate::mission::Start;

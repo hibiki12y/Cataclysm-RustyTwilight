@@ -36,7 +36,7 @@ fn the_lamp_and_shout_update_the_hud_and_rest_panel() {
             "{screen}"
         );
         assert!(
-            screen.contains(lang.text("소음 81", "Noise 81")),
+            screen.contains(lang.text("소음 80", "Noise 80")),
             "{screen}"
         );
     });
@@ -44,7 +44,7 @@ fn the_lamp_and_shout_update_the_hud_and_rest_panel() {
     screens(&game, |lang, screen| {
         for (ko, en) in [
             ("현 위치 광량 255", "Local light 255"),
-            ("소음 81", "Noise 81"),
+            ("소음 80", "Noise 80"),
             ("냄새 160", "Scent 160"),
         ] {
             assert!(screen.contains(lang.text(ko, en)), "{screen}");

@@ -30,6 +30,7 @@ pub enum Mode {
     Character,
     Crafting,
     Homestead,
+    Weather,
     Open,
     Close,
     Reach,
@@ -400,6 +401,15 @@ impl<'a> Session<'a> {
     pub fn key(&mut self, key: char) -> Result<()> {
         let key = key.to_ascii_lowercase();
         self.notice = None;
+        if self.mode == Mode::Weather && key != 'r' {
+            ensure!(key == '#', "close weather with #");
+            self.cancel();
+            return Ok(());
+        }
+        if self.mode == Mode::Move && key == '#' && self.mission.world.weather().is_some() {
+            self.mode = Mode::Weather;
+            return Ok(());
+        }
         if self.mode == Mode::Homestead && (key != 'r' || self.homestead.editing) {
             return self.homestead_key(key);
         }
@@ -610,6 +620,7 @@ impl<'a> Session<'a> {
             Mode::Overmap
             | Mode::Rest
             | Mode::Character
+            | Mode::Weather
             | Mode::Homestead
             | Mode::Crafting
             | Mode::Inventory

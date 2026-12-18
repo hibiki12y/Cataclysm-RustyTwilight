@@ -21,9 +21,15 @@ pub enum HomesteadInput {
     Switch,
     Move,
     Bash,
+    Light,
+    Douse,
 }
 
 impl HomesteadInput {
+    pub(crate) fn available(self, game: &Mission) -> bool {
+        !matches!(self, Self::Light | Self::Douse) || game.world.weather().is_some()
+    }
+
     fn key(self) -> char {
         match self {
             Self::Inspect => 'i',
@@ -35,6 +41,8 @@ impl HomesteadInput {
             Self::Switch => 'v',
             Self::Move => 'm',
             Self::Bash => 'x',
+            Self::Light => 'l',
+            Self::Douse => 'e',
         }
     }
 }
@@ -184,6 +192,7 @@ impl HomesteadMenu {
             return *self == Self::default();
         }
         if !game.world.settlement_enabled()
+            || !self.input.available(game)
             || game.phase.finished()
             || game.recipes().is_none()
             || game.training().is_none()
@@ -314,6 +323,14 @@ impl Mission<'_> {
                 true
             }
             Bash => next.bash_at(target)?,
+            Light => {
+                next.ignite_at(target)?;
+                true
+            }
+            Douse => {
+                next.extinguish_at(target)?;
+                true
+            }
         };
         let moves = next.elapsed_moves() - self.world.elapsed_moves();
         self.clear_work_reports();
@@ -347,6 +364,12 @@ impl Session<'_> {
             details["terrain"] = json!(cell.terrain.id);
             details["furniture"] = json!(cell.furniture.map(|f| &f.id));
             details["crop"] = json!(game.world.crop_at(pos));
+            if game.world.weather().is_some() && game.world.can_see(pos) {
+                details["fields"] = json!(game
+                    .world
+                    .fields_at(pos)
+                    .collect::<std::collections::BTreeMap<_, _>>());
+            }
         }
         match menu.input {
             HomesteadInput::Build => {
@@ -471,10 +494,12 @@ impl Session<'_> {
                 self.commit_commands();
             }
             _ => {
-                let input = [Inspect, Build, Till, Sow, Harvest, Fill, Switch, Move, Bash]
-                    .into_iter()
-                    .find(|input| input.key() == key)
-                    .context("choose a task or close with |")?;
+                let input = [
+                    Inspect, Build, Till, Sow, Harvest, Fill, Switch, Move, Bash, Light, Douse,
+                ]
+                .into_iter()
+                .find(|input| input.key() == key && input.available(&self.mission))
+                .context("choose a task or close with |")?;
                 menu.select(input);
             }
         }

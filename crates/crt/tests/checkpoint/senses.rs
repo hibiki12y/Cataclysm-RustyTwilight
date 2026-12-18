@@ -30,7 +30,8 @@ fn a_shout_expires_but_lit_terrain_stays_in_memory() {
     let light = &lit["senses"];
     assert_eq!(light["light_on"], true);
     assert_eq!(light["lamp_seconds"], 9998);
-    assert_eq!(light["sound"], 81);
+    assert_eq!(lit["weather"]["sound_attenuation"], 4);
+    assert_eq!(light["sound"], 77);
     assert_eq!(light["scent"], 160);
     assert!(light["known_tiles"].as_u64() > before["known_tiles"].as_u64());
     assert_eq!(lit, crt.replay(&["--load", SAVE, "--replay", ""]));
@@ -63,10 +64,11 @@ fn a_portable_lamp_crosses_the_boundary_but_the_shout_does_not() {
         SAVE,
     ]);
     assert_eq!(city["region"]["x"], 1);
-    assert_eq!(city["senses"]["sound"], 81);
+    assert_eq!(city["weather"]["sound_attenuation"], 1);
+    assert_eq!(city["senses"]["sound"], 80);
     let home = crt.replay(&["--load", SAVE, "--replay", "a", "--save", SAVE]);
     assert_eq!(home["region"]["x"], 0);
-    assert_ne!(home["senses"]["sound"], 81);
+    assert_ne!(home["senses"]["sound"], city["senses"]["sound"]);
     assert!(home["senses"]["known_tiles"].as_u64() > city["senses"]["known_tiles"].as_u64());
     assert_eq!(home["senses"]["light_on"], true);
     assert!(home["senses"]["lamp_seconds"].as_u64() < city["senses"]["lamp_seconds"].as_u64());

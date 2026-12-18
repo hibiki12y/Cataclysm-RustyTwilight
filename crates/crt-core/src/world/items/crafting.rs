@@ -25,31 +25,28 @@ impl World<'_> {
         Ok(usage)
     }
 
+    pub(super) fn consume_material(&mut self, id: u64, count: u16) {
+        let kind = self.instance(id).expect("reserved item").kind;
+        let remaining = self.pack_charges(id).unwrap_or(1) - count;
+        self.items.isolate(id);
+        if kind == Item::Bandage {
+            for _ in 0..count {
+                self.items.consume_one(id);
+            }
+        } else if remaining == 0 {
+            self.items.consume_one(id);
+        } else {
+            self.items.portions.insert(id, remaining);
+        }
+    }
+
     fn apply_consumption(&mut self, usage: &Consumption) {
         for spent in &usage.components {
             if let Some(container) = spent.holder {
-                let batch = self.items.isolate(container);
-                let stack = batch.contents.as_mut().expect("reserved liquid");
-                stack.charges -= spent.count as u16;
-                if stack.charges == 0 {
-                    batch.contents = None;
-                    batch.born_at = 0;
-                }
+                self.remove_liquid_portions(container, spent.count as u16);
                 continue;
             }
-            let id = spent.id;
-            let kind = self.instance(id).expect("reserved item").kind;
-            let remaining = self.pack_charges(id).unwrap_or(1) - spent.count as u16;
-            self.items.isolate(id);
-            if kind == Item::Bandage {
-                for _ in 0..spent.count {
-                    self.items.consume_one(id);
-                }
-            } else if remaining == 0 {
-                self.items.consume_one(id);
-            } else {
-                self.items.portions.insert(id, remaining);
-            }
+            self.consume_material(spent.id, spent.count as u16);
         }
         for spent in &usage.tools {
             let current = self

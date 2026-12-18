@@ -141,6 +141,7 @@ pub struct InjuryStart {
 pub struct Start<'s> {
     pub campaign: bool,
     pub campaign_rules: CampaignRules,
+    pub hazard: Option<(crt_core::FieldKind, u8)>,
     pub character: Option<&'s crt_core::character::CharacterOptions>,
     pub clock: ClockStart,
     pub seed: Option<u64>,
@@ -167,6 +168,11 @@ impl Start<'_> {
             self.character.is_none()
                 || self.campaign && self.campaign_rules >= CampaignRules::Character,
             "a character needs a new campaign"
+        );
+        ensure!(
+            self.hazard.is_none()
+                || self.campaign && self.campaign_rules >= CampaignRules::Environment,
+            "hazards require a new campaign"
         );
         if self.campaign {
             ensure!(
@@ -268,7 +274,19 @@ impl Start<'_> {
                         game.world.place_single_by_id(north, id)?;
                     }
                     game.world.place_item_by_id(north, "pemmican", 6)?;
+                    if self.campaign_rules >= CampaignRules::Environment {
+                        for id in ["matches", "mask_gas"] {
+                            game.world.place_single_by_id(north, id)?;
+                        }
+                    }
                     game.world.enable_settlement(campaign.calendar)?;
+                }
+            }
+            if self.campaign_rules >= CampaignRules::Environment {
+                game.world.enable_environment(campaign.calendar, seed)?;
+                if let Some((kind, level)) = self.hazard {
+                    game.world.add_field(game.world.player(), kind, level)?;
+                    campaign.hazard = self.hazard;
                 }
             }
             if self.campaign_rules >= CampaignRules::Senses {

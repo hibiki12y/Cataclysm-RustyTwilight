@@ -3,6 +3,7 @@
 
 mod body;
 mod combat;
+mod environment;
 mod food;
 mod injury;
 mod items;
@@ -26,6 +27,7 @@ use serde_json::value::RawValue;
 
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
+pub use environment::{FieldKind, Weather};
 pub(crate) use food::duration;
 pub use food::{FoodStats, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
@@ -173,6 +175,7 @@ pub struct Catalog {
     injuries: InjuryRules,
     stamina: StaminaRules,
     needs: NeedsRates,
+    pub(crate) climate: environment::Climate,
     builds: BTreeMap<String, Construction>,
     pub(crate) groups: MonsterGroups,
     pub(crate) item_groups: ItemGroups,
@@ -354,6 +357,10 @@ impl Catalog {
             .or_else(|| self.items.garments.get(&item).copied())
     }
 
+    pub(crate) fn mask(&self, item: Item) -> Option<(ArmorStats, ArmorProfile, u16)> {
+        self.items.masks.get(&item).copied()
+    }
+
     pub fn armor_profile(&self, item: Item) -> Option<ArmorProfile> {
         self.items.profiles.get(&item).copied()
     }
@@ -516,6 +523,7 @@ struct Sources {
     injuries: injury::Sources,
     stamina: stamina::Options,
     needs: food::Options,
+    climate: environment::Climate,
     builds: BTreeMap<String, serde_json::Value>,
     groups: MonsterGroups,
     item_groups: ItemGroups,
@@ -550,6 +558,9 @@ impl Sources {
             | "TOOL" | "TOOLMOD" | "TOOL_ARMOR" | "BOOK" | "CONTAINER" | "ENGINE" | "WHEEL"
             | "FUEL" | "GUNMOD" | "BATTERY" | "BIONIC_ITEM" => {
                 return self.items.add(text, file, index)
+            }
+            "base_weather" | "weather_type" | "field_type" => {
+                return self.climate.add(header.kind.as_ref(), text)
             }
             "construction" => {
                 let row = serde_json::from_str(text)?;
@@ -657,6 +668,7 @@ impl Sources {
             hit_weights: self.hit_weights.resolve()?,
             stamina: self.stamina.resolve(),
             needs: self.needs.rates,
+            climate: self.climate,
             builds,
             palettes: self.palettes,
             region: Region::default(),

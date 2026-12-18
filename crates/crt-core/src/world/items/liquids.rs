@@ -19,6 +19,16 @@ struct Pour {
 }
 
 impl World<'_> {
+    pub(super) fn remove_liquid_portions(&mut self, id: u64, portions: u16) {
+        let batch = self.items.isolate(id);
+        let stack = batch.contents.as_mut().expect("reserved liquid");
+        stack.charges -= portions;
+        if stack.charges == 0 {
+            batch.contents = None;
+            batch.born_at = 0;
+        }
+    }
+
     pub fn contents(&self, container: u64) -> Option<LiquidStack> {
         self.items.batch(container)?.1.contents
     }

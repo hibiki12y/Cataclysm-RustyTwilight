@@ -18,6 +18,7 @@ mod senses;
 mod tests;
 mod treatment;
 mod valley;
+mod weather;
 
 use std::fmt::Display;
 
@@ -725,6 +726,7 @@ impl View {
             | Mode::Character
             | Mode::Crafting
             | Mode::Homestead
+            | Mode::Weather
             | Mode::Combat
             | Mode::Aim => {}
         }
@@ -1139,6 +1141,8 @@ impl View {
                         .any(|it| it.position == pos)
                 {
                     row.push_str(&self.paint(DANGER, '^'));
+                } else if let Some(field) = self.field_marker(&game.world, pos, in_sight) {
+                    row.push_str(&field);
                 } else if let Some(exit) = exits
                     .iter()
                     .find(|exit| exit.position == pos && pos != player)
@@ -1230,13 +1234,19 @@ impl View {
                         | Mode::Character
                         | Mode::Crafting
                         | Mode::Homestead
+                        | Mode::Weather
                 ) && !game.world.active_explosives().is_empty() =>
                 {
                     self.explosive_warning(game, cols)
                 }
                 None if matches!(
                     session.mode,
-                    Mode::Treat | Mode::Rest | Mode::Character | Mode::Crafting | Mode::Homestead
+                    Mode::Treat
+                        | Mode::Rest
+                        | Mode::Character
+                        | Mode::Crafting
+                        | Mode::Homestead
+                        | Mode::Weather
                 ) =>
                 {
                     self.paused_clock(game)
@@ -1278,6 +1288,8 @@ impl View {
             lines.extend(self.combat_panel(session, cols));
         } else if session.mode == Mode::Character {
             lines.extend(self.character_panel(session, cols, rows));
+        } else if session.mode == Mode::Weather {
+            lines.extend(self.weather_panel(game, cols));
         } else if session.mode == Mode::Homestead {
             lines.extend(self.homestead_panel(session, cols, rows));
         } else if session.mode == Mode::Crafting {

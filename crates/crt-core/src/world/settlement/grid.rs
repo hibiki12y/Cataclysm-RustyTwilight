@@ -41,7 +41,7 @@ impl Site {
             .sum()
     }
 
-    fn power(&self, map: &Map<'_>, clock: Calendar, now: u64) -> GridPower {
+    fn power(&self, map: &Map<'_>, clock: Calendar, now: u64, seed: Option<u64>) -> GridPower {
         let mut grid = GridPower {
             stored_kj: self.stored_kj,
             capacity_kj: self.capacity(),
@@ -49,7 +49,12 @@ impl Site {
             wind_watts: 0,
             chargers: 0,
         };
-        let sunlight = clock.at(now).solar_light;
+        let weather = seed.map(|n| map.catalog().weather_at(clock, n, now));
+        let mut sunlight = clock.at(now).solar_light;
+        if sunlight > 0. {
+            sunlight =
+                (sunlight + weather.as_ref().map_or(0., |w| f32::from(w.light_modifier))).max(0.);
+        }
         for (&i, d) in &self.devices {
             let outdoors = map
                 .at(point(map, i))
@@ -58,7 +63,23 @@ impl Site {
                 Device::Solar { watts } if outdoors => {
                     grid.solar_watts += (watts as f32 * sunlight / 100.0) as u64
                 }
-                Device::Wind { watts } if outdoors => grid.wind_watts += u64::from(watts),
+                Device::Wind { watts } if outdoors => {
+                    let from = point(map, i);
+                    let speed = weather.as_ref().map_or(1., |w| {
+                        let direction =
+                            crate::Direction::ALL[((usize::from(w.wind_degrees) + 22) / 45) % 8];
+                        let blocked = from
+                            .neighbor(direction)
+                            .and_then(|p| map.at(p))
+                            .is_some_and(|c| crate::world::items::has_flag(c, "BLOCK_WIND"));
+                        if blocked {
+                            0.
+                        } else {
+                            f64::from(w.wind_kmh) / 3.6
+                        }
+                    });
+                    grid.wind_watts += (f64::from(watts) * speed).round() as u64;
+                }
                 Device::Charger { .. } => grid.chargers += 1,
                 _ => {}
             }
@@ -72,6 +93,7 @@ impl Site {
         clock: Calendar,
         start: u64,
         end: u64,
+        seed: Option<u64>,
     ) -> bool {
         if self.devices.is_empty() || start / (60 * SECOND) == end / (60 * SECOND) {
             return false;
@@ -80,7 +102,7 @@ impl Site {
         let mut switches = Vec::new();
         for minute in start / (60 * SECOND) + 1..=end / (60 * SECOND) {
             let now = minute * (60 * SECOND);
-            let grid = self.power(map, clock, now);
+            let grid = self.power(map, clock, now, seed);
             let mut produced = 0;
             if minute % 10 == 0 {
                 produced += grid.solar_watts * 600 / 1000;
@@ -140,10 +162,12 @@ impl Site {
 impl World<'_> {
     pub fn grid(&self) -> Option<GridPower> {
         let s = self.settlement.as_ref()?;
-        Some(
-            self.site()?
-                .power(&self.map, s.calendar, self.elapsed_moves),
-        )
+        Some(self.site()?.power(
+            &self.map,
+            s.calendar,
+            self.elapsed_moves,
+            self.environment.as_ref().map(|e| e.seed),
+        ))
     }
 
     pub fn switch_appliance(&mut self, p: Point) -> Result<()> {

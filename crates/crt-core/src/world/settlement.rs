@@ -26,7 +26,7 @@ const SECOND: u64 = MOVES_PER_TURN as u64;
 #[serde(deny_unknown_fields)]
 pub(super) struct Settlement {
     #[serde(skip)]
-    calendar: Calendar,
+    pub(super) calendar: Calendar,
     rules: u64,
     rolls: Random,
     zones: BTreeMap<String, Site>,
@@ -72,11 +72,11 @@ pub struct BuildReport {
     pub completed: bool,
 }
 
-fn index(map: &Map<'_>, p: Point) -> u32 {
+pub(super) fn index(map: &Map<'_>, p: Point) -> u32 {
     u32::from(p.y) * u32::from(map.width()) + u32::from(p.x)
 }
 
-fn point(map: &Map<'_>, i: u32) -> Point {
+pub(super) fn point(map: &Map<'_>, i: u32) -> Point {
     let width = u32::from(map.width());
     Point {
         x: (i % width) as u16,
@@ -113,6 +113,7 @@ impl<'a> World<'a> {
             self.hp > 0
                 && self.elapsed_moves == 0
                 && self.zones.parked.is_empty()
+                && self.matches_climate(calendar)
                 && self.settlement.is_none(),
             "settlement requires a new world"
         );
@@ -183,11 +184,17 @@ impl<'a> World<'a> {
         let id = self.zones.active.as_deref().unwrap_or("valley");
         let site = s.zones.get_mut(id).expect("visited zone");
         let mut changed = site.grow(&mut self.map, s.calendar, self.elapsed_moves);
-        changed |= site.advance_grid(&mut self.map, s.calendar, start, self.elapsed_moves);
+        changed |= site.advance_grid(
+            &mut self.map,
+            s.calendar,
+            start,
+            self.elapsed_moves,
+            self.environment.as_ref().map(|e| e.seed),
+        );
         changed
     }
 
-    fn work_square(&self, p: Point) -> Result<Cell<'a>> {
+    pub(super) fn work_square(&self, p: Point) -> Result<Cell<'a>> {
         ensure!(
             self.settlement_enabled() && self.hp > 0,
             "settlement work is disabled"
@@ -203,7 +210,7 @@ impl<'a> World<'a> {
         self.survivor.map_or(8, |s| u16::from(s.strength))
     }
 
-    fn work(&mut self, moves: u32) -> Result<()> {
+    pub(super) fn work(&mut self, moves: u32) -> Result<()> {
         self.reset_aim();
         self.running = false;
         self.advance_time(moves)

@@ -143,3 +143,12 @@
 - Keep the main doorway and the adjacent diagonal floor clear when adding
   shelter fixtures. On seed 42 the northwest step takes 141 moves, and
   the eastern auto-walk first stops on the apron at (102,82).
+- Check a zero-move weather save in both system initialization orders.
+  When resetting observed terrain, clear the recorded-tile cache as well
+  as map memory. A reload must not reveal a single extra square.
+- Use a warm sowing day when testing a complete harvest. With 14-day
+  seasons, seed 42 is too cold on day offset 15. Check both that refusal
+  and a successful planting on day offset 18.
+- A BN heavy stick and splinter both use `stackable`. Spend one fuel
+  portion through the same allocation path as crafting. Check that the
+  other physical ids remain live and a second ignition is refused.

@@ -68,6 +68,8 @@ pub struct WorldSnapshot {
     senses: Option<super::senses::SenseSave>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     settlement: Option<super::settlement::Settlement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    environment: Option<super::environment::Environment>,
     hp: u16,
     injuries: Option<Injuries>,
     running: bool,
@@ -137,6 +139,7 @@ impl<'a> World<'a> {
             needs: self.needs.clone(),
             senses: self.save_senses()?,
             settlement: self.settlement.clone(),
+            environment: self.environment.clone(),
             hp: self.hp,
             injuries: self.injuries.clone(),
             running: self.running,
@@ -232,6 +235,7 @@ impl<'a> World<'a> {
         );
         next.kills = s.kills;
         next.restore_feedback(s)?;
+        next.restore_environment(s.environment.as_ref())?;
         next.restore_senses(s.senses.as_ref())?;
         ensure!(
             next.item_rules()? == s.item_rules,

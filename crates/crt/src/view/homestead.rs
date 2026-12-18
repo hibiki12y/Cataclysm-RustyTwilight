@@ -22,6 +22,8 @@ impl Language {
             Fill => self.text("물 긷기", "Fill vessel"),
             Move => self.text("가구 이동", "Move furniture"),
             Bash => self.text("강타", "Bash"),
+            Light => self.text("점화", "Light fire"),
+            Douse => self.text("소화", "Douse fire"),
             Switch => self.text("전원 전환", "Switch appliance"),
         }
     }
@@ -217,6 +219,22 @@ impl View {
             lines.push(line("7 ↖   8 ↑   9 ↗"));
             lines.push(line("4 ←    @    6 →"));
             lines.push(line("1 ↙   2 ↓   3 ↘"));
+            if world.weather().is_some() {
+                lines.push(line(tr(
+                    "L 점화   E 물로 끄기",
+                    "L light fire   E douse with water",
+                )));
+                if world.can_see(target) {
+                    let fields = world
+                        .fields_at(target)
+                        .map(|(kind, intensity)| format!("{} {intensity}", lang.field_name(kind)))
+                        .collect::<Vec<_>>()
+                        .join("   ");
+                    if !fields.is_empty() {
+                        lines.push(self.paint(DANGER, line(&fields)));
+                    }
+                }
+            }
             if let Some(crop) = world.crop_at(target) {
                 lines.push(self.paint(
                     MINT,
@@ -308,6 +326,14 @@ impl View {
                     Switch => tr(
                         "설치된 전기 기기의 스위치를 전환합니다.",
                         "Flip the switch on an installed appliance.",
+                    ),
+                    Light => tr(
+                        "선택한 칸의 땔감과 주변의 성냥이 필요합니다.",
+                        "Needs firewood on site and a charged firestarter.",
+                    ),
+                    Douse => tr(
+                        "물 한 잔으로 불의 세기를 1 낮춥니다.",
+                        "Use one serving of water to reduce fire by 1.",
                     ),
                     Bash => tr(
                         "한 번 강타합니다. 실패해도 시간이 흐릅니다.",

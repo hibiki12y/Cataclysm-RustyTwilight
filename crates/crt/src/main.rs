@@ -31,7 +31,7 @@ const HELP: &str =
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
     [--start-day N] [--start-hour N] [--season-days N]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
-    [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
+    [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
     [--weapon-wear normal|always|off] [--load PATH] [--save PATH] [--autosave PATH]
     [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
@@ -79,6 +79,10 @@ const HELP: &str =
                    T tills, S sows a carried seed, H harvests, V switches power,
                    F fills a nearby vessel from a pump or river. Boil raw water with +.
                    M moves furniture to a second direction and X bashes the square.
+                   L lights firewood with matches. E spends water to douse a fire.
+  --hazard FIELD:INTENSITY   Start a new campaign in fd_fire, fd_smoke, fd_toxic_gas
+                   or fd_nuke_gas at intensity 1-3. Use # for weather and exposure.
+                   Try --campaign --hazard fd_smoke:2 --replay '~1#'
   --start-day N    Campaign day offset from the first spring (0-65535, default 15)
   --start-hour N   Campaign starting hour (0-23, default 8)
   --season-days N  Campaign days per season (14-127, default 30)
@@ -274,6 +278,7 @@ fn main() -> Result<()> {
     let mut ranged = false;
     let mut ranged_kit = None;
     let mut wound = None;
+    let mut hazard = None;
     let mut encounter = None;
     let mut sector = None;
     let mut expanded = false;
@@ -362,6 +367,25 @@ fn main() -> Result<()> {
             Some("--injuries") => {
                 ensure!(!injuries, "--injuries can only be used once");
                 injuries = true;
+                continue;
+            }
+            Some("--hazard") => {
+                ensure!(hazard.is_none(), "--hazard can only be used once");
+                let text = args
+                    .next()
+                    .and_then(|s| s.into_string().ok())
+                    .context("--hazard requires FIELD:INTENSITY")?;
+                let (id, level) = text
+                    .split_once(':')
+                    .context("--hazard requires FIELD:INTENSITY")?;
+                let field = serde_json::from_value::<crt_core::FieldKind>(serde_json::json!(id))
+                    .context("unknown hazard field")?;
+                let intensity = level
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|n| (1..=3).contains(n))
+                    .context("hazard intensity must be 1-3")?;
+                hazard = Some((field, intensity));
                 continue;
             }
             Some("--wound") => {
@@ -617,6 +641,7 @@ fn main() -> Result<()> {
         !ranged || survival || matches!(command, Command::ItemInfo(_)),
         "--ranged requires --survival, --encounter or --item-info"
     );
+    ensure!(hazard.is_none() || campaign, "--hazard requires --campaign");
     let ranged = campaign || ranged || ranged_kit.is_some();
     let combat = combat || ranged;
     let inspect = matches!(command, Command::ItemInfo(_) | Command::MonsterInfo(_));
@@ -731,6 +756,7 @@ fn main() -> Result<()> {
     let start = |data: &Catalog| Start {
         campaign,
         campaign_rules: mission::CampaignRules::default(),
+        hazard,
         character: character.as_ref(),
         clock,
         seed,
@@ -1101,6 +1127,9 @@ fn main() -> Result<()> {
                 let mut state = report(&session.mission);
                 if session.mission.campaign.is_some() {
                     state["guide_exit"] = serde_json::to_value(session.guide_exit)?;
+                    if session.mode == Mode::Weather {
+                        state["forecast"] = serde_json::json!(session.mission.forecast());
+                    }
                     if session.mode == Mode::Homestead {
                         state["homestead"] = session.homestead_info();
                     }
@@ -1246,6 +1275,15 @@ fn report(game: &Mission) -> serde_json::Value {
     }
     if game.campaign.is_some() {
         result["campaign"] = true.into();
+        if let Some(weather) = game.world.weather() {
+            result["weather"] = json!(weather);
+            result["exposure"] = json!(game.world.exposure());
+            result["sheltered"] = json!(game.world.sheltered(point));
+            result["fields"] = json!(game
+                .world
+                .fields_at(point)
+                .collect::<std::collections::BTreeMap<_, _>>());
+        }
         if let Some(grid) = game.world.grid() {
             result["grid"] = json!(grid);
             result["homestead_report"] = json!(game.homestead_report());

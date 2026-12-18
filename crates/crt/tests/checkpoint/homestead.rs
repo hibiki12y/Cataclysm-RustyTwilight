@@ -18,7 +18,7 @@ fn restore_a_search_then_build_move_and_break_a_chair() {
     let built = crt.replay(&["--load", SAVE, "--replay", "air..|1", "--save", SAVE]);
     assert_eq!(built["homestead"]["furniture"], "f_chair");
     assert_eq!(built["homestead_report"]["moves"], 180_000);
-    assert_eq!(built["grid"]["stored_kj"], 162);
+    assert_eq!(built["grid"]["stored_kj"], 127);
     assert!(built["item_instances"]
         .as_array()
         .unwrap()
@@ -41,7 +41,7 @@ fn restore_a_search_then_build_move_and_break_a_chair() {
     assert_eq!(debris, crt.replay(&args));
 }
 
-/// In daylight a panel supplies 54 kJ in ten minutes. The ceiling lamp
+/// In drizzle a panel supplies 44 kJ in ten minutes. The ceiling lamp
 /// waits for power and turning it off must stop the scheduled drain.
 #[test]
 fn real_shelter_panel_lamp_and_charger_have_one_shared_balance() {
@@ -49,15 +49,15 @@ fn real_shelter_panel_lamp_and_charger_have_one_shared_balance() {
     let on = crt.replay(&["--campaign", "--replay", "|7v.~2~2|7", "--save", SAVE]);
     assert_eq!(on["homestead"]["furniture"], "f_olight_on");
     assert_eq!(on["grid"]["capacity_kj"], 10_000);
-    assert_eq!(on["grid"]["stored_kj"], 54);
+    assert_eq!(on["grid"]["stored_kj"], 44);
     let off = crt.replay(&["--load", SAVE, "--replay", "v.~2|7", "--save", SAVE]);
     assert_eq!(off["homestead"]["furniture"], "f_olight_off");
-    assert_eq!(off["grid"]["stored_kj"], 54);
-    let charged = crt.replay(&["--load", SAVE, "--replay", "|w;57c50.", "--save", SAVE]);
-    assert_eq!(instance(&charged, 57)["battery"]["charges"], 150);
+    assert_eq!(off["grid"]["stored_kj"], 44);
+    let charged = crt.replay(&["--load", SAVE, "--replay", "|w;57c40.", "--save", SAVE]);
+    assert_eq!(instance(&charged, 57)["battery"]["charges"], 140);
     assert_eq!(charged["grid"]["stored_kj"], 4);
     let last = crt.replay(&["--load", SAVE, "--replay", ";57c50.", "--save", SAVE]);
-    assert_eq!(instance(&last, 57)["battery"]["charges"], 154);
+    assert_eq!(instance(&last, 57)["battery"]["charges"], 144);
     assert_eq!(last["grid"]["stored_kj"], 0);
     assert_eq!(last, crt.replay(&["--load", SAVE, "--replay", ""]));
     let dark = crt.replay(&["--campaign", "--start-hour", "0", "--replay", "|7v.~3|7"]);
@@ -72,6 +72,8 @@ fn the_east_plot_and_west_pump_survive_a_round_trip() {
     let crt = Sandbox::new("");
     let planted = crt.replay(&[
         "--campaign",
+        "--start-day",
+        "18",
         "--season-days",
         "14",
         "--replay",
@@ -103,6 +105,8 @@ fn seven_days_from_planting_to_a_saved_harvest() {
     let mut keys = format!("{GARDEN}~7");
     crt.replay(&[
         "--campaign",
+        "--start-day",
+        "18",
         "--season-days",
         "14",
         "--replay",
@@ -138,7 +142,15 @@ fn seven_days_from_planting_to_a_saved_harvest() {
     assert_eq!(harvest, crt.replay(&["--load", SAVE, "--replay", ""]));
     assert_eq!(
         harvest,
-        crt.replay(&["--campaign", "--season-days", "14", "--replay", &keys])
+        crt.replay(&[
+            "--campaign",
+            "--start-day",
+            "18",
+            "--season-days",
+            "14",
+            "--replay",
+            &keys
+        ])
     );
 }
 

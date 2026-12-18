@@ -109,6 +109,10 @@ impl World<'_> {
     }
 
     pub fn sow(&mut self, p: Point, id: u64) -> Result<()> {
+        ensure!(
+            self.weather().map_or(true, |w| w.temperature_c >= 10.),
+            "too cold to plant"
+        );
         let mut cell = self.work_square(p)?;
         let data = self.map.catalog();
         let item = self

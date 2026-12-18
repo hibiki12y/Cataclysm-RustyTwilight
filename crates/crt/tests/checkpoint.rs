@@ -18,6 +18,8 @@ mod homestead;
 mod needs;
 #[path = "checkpoint/senses.rs"]
 mod senses;
+#[path = "checkpoint/weather.rs"]
+mod weather;
 
 use std::fs;
 use std::path::{Path, PathBuf};

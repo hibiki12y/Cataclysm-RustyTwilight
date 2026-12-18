@@ -51,6 +51,11 @@ impl World<'_> {
     }
 
     pub fn armor_profile(&self, item: Item) -> Option<ArmorProfile> {
+        if self.environment.is_some() {
+            if let Some((_, mask, _)) = self.map.catalog().mask(item) {
+                return Some(mask);
+            }
+        }
         self.map.catalog().armor_profile(item)
     }
 
@@ -171,6 +176,9 @@ impl World<'_> {
         let (Some(a), Some(b)) = (self.armor_profile(old), self.armor_profile(new)) else {
             return true;
         };
+        if self.map.catalog().mask(old).is_some() && self.map.catalog().mask(new).is_some() {
+            return true;
+        }
         let previous = self.armor_stats(old).expect("worn garment");
         a.layer == b.layer
             && BodyPart::ALL

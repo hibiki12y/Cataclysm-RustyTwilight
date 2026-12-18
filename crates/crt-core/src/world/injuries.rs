@@ -555,6 +555,7 @@ impl World<'_> {
             };
             let slice = self.until_needs_tick(slice);
             let slice = self.until_light_tick(slice);
+            let slice = self.until_environment_tick(slice);
             let slice = self.until_detonation(self.elapsed_moves, slice);
             self.advance_clock(Outcome::Waited, 0, slice, load);
             moves -= slice;

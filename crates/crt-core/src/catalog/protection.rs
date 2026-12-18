@@ -233,6 +233,11 @@ impl ArmorProfile {
         super::damage_level(damage, self.max_damage)
     }
 
+    pub fn environmental_protection(self, damage: u32) -> u16 {
+        let max = self.max_damage as f32 * 1000. + 1.;
+        (f32::from(self.environmental) * (max - damage.min(self.max_damage) as f32 * 1000.) / max)
+            .round() as u16
+    }
     pub fn resistance(self, kind: DamageType, damage: u32) -> u16 {
         let damage = damage.min(self.max_damage);
         match kind {

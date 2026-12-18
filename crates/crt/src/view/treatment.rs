@@ -65,6 +65,12 @@ impl View {
                 status.push_str(&limb);
             }
         }
+        if let Some(hint) = self.weather_hint(
+            &game.world,
+            usize::from(cols).saturating_sub(status.width()),
+        ) {
+            status.push_str(&hint);
+        }
         let color = if bleed > 0 || infected > 0 {
             DANGER
         } else if injuries.pain() > 0 || fractures > 0 || bites > 0 {

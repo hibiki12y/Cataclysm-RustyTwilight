@@ -5,6 +5,7 @@ mod chase;
 mod combat;
 mod drops;
 mod encounter;
+mod environment;
 mod injuries;
 mod items;
 mod movement;
@@ -24,6 +25,7 @@ pub use carry::Load;
 pub use combat::{
     ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, HitResult,
 };
+pub use environment::Exposure;
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
     BatteryState, FoodState, Freshness, Item, ItemInstance, LiquidStack, RangedWeaponState,
@@ -268,6 +270,7 @@ pub struct World<'a> {
     needs: Option<Needs>,
     senses: Option<senses::Senses>,
     settlement: Option<settlement::Settlement>,
+    environment: Option<environment::Environment>,
     running: bool,
     stopped_running: bool,
     pub distance: Distance,
@@ -316,6 +319,7 @@ impl<'a> World<'a> {
             needs: None,
             senses: None,
             settlement: None,
+            environment: None,
             running: false,
             stopped_running: false,
             distance: Distance::default(),
@@ -724,6 +728,7 @@ impl<'a> World<'a> {
         if self.hp > 0 && (!self.zombies.is_empty() || self.injuries.is_some()) {
             self.advance_zombies(elapsed);
         }
+        self.advance_environment(start);
         self.advance_settlement(start);
         self.spend_lamp_power(elapsed);
         self.advance_needs(start);

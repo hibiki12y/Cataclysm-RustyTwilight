@@ -278,6 +278,36 @@ impl ArmorStats {
         Self::from_fields(record, None)
     }
 
+    /// Mouth protection has no melee hit weight. Do not turn a filter mask
+    /// into a helmet or give it any eye coverage that was not in the definition.
+    pub(super) fn respirator(record: &Value) -> Result<Option<Self>> {
+        let Some(parts) = string_set(&record["covers"]).ok() else {
+            return Ok(None);
+        };
+        if !parts.contains("mouth")
+            || !parts.iter().all(|s| matches!(s.as_str(), "mouth" | "eyes"))
+            || record["material_thickness"].as_u64().unwrap_or(0) == 0
+            || record["coverage"].as_u64().unwrap_or(0) == 0
+        {
+            return Ok(None);
+        }
+        let mut hits = [false; BodyPart::ALL.len()];
+        hits[BodyPart::Eyes as usize] = parts.contains("eyes");
+        let coverage = positive(record, "coverage")?;
+        ensure!(coverage <= 100, "invalid respirator coverage");
+        Ok(Some(Self {
+            protection: positive(record, "material_thickness")?,
+            coverage,
+            encumbrance: record
+                .get("encumbrance")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()?
+                .unwrap_or(0),
+            parts: hits,
+            hand_armor: None,
+        }))
+    }
+
     fn from_fields(record: &Value, mut hand_armor: Option<HandArmor>) -> Result<Option<Self>> {
         let protection = positive(record, "material_thickness")?;
         let encumbrance = match record.get("encumbrance") {

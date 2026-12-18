@@ -75,6 +75,11 @@ pub struct ItemDefinition {
     pub tool_capacity: u32,
     #[serde(skip)]
     pub tool_initial: u32,
+    /// Costs for firestarters with a built-in reservoir, in BN moves and charges.
+    #[serde(skip)]
+    pub firestarter_moves: Option<u32>,
+    #[serde(skip)]
+    pub charges_per_use: u32,
     /// Number of charges represented by volume_ml, one for discrete objects.
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
@@ -98,6 +103,8 @@ pub struct ItemDefinition {
     pub materials: BTreeSet<String>,
     #[serde(skip)]
     pub seed: Option<super::Seed>,
+    #[serde(skip)]
+    pub warmth: i16,
     pub bashing: i32,
     pub cutting: i32,
     pub to_hit: i32,
@@ -136,6 +143,7 @@ pub(super) struct ItemCatalog {
     pub(super) weapons: BTreeMap<Item, WeaponStats>,
     pub(super) armor: BTreeMap<Item, ArmorStats>,
     pub(super) garments: BTreeMap<Item, ArmorStats>,
+    pub(super) masks: BTreeMap<Item, (ArmorStats, ArmorProfile, u16)>,
     pub(super) profiles: BTreeMap<Item, ArmorProfile>,
     pub(super) blades: BTreeMap<Item, (WeaponStats, DurabilityStats)>,
     pub(super) bandage: Option<BandageStats>,
@@ -362,10 +370,16 @@ impl Sources {
                         .iter()
                         .filter_map(|id| materials.get(id))
                         .any(|mat| mat.conductive));
+            let mask = if matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") {
+                ArmorStats::respirator(&loaded.slot)?
+            } else {
+                None
+            };
             let armor = catalog
                 .armor
                 .get(&item)
-                .or_else(|| catalog.garments.get(&item));
+                .or_else(|| catalog.garments.get(&item))
+                .or(mask.as_ref());
             let blade = def.kind == "GENERIC"
                 && def.bashing == 0
                 && def.cutting > 0
@@ -387,7 +401,17 @@ impl Sources {
                     let profile =
                         ArmorProfile::read(stats, def, &loaded.slot, &components, max_damage)
                             .with_context(|| format!("{}: {id}", loaded.location))?;
-                    catalog.profiles.insert(item, profile);
+                    if mask.is_some() {
+                        let filter = loaded
+                            .slot
+                            .get("environmental_protection_with_filter")
+                            .map(|v| serde_json::from_value(v.clone()))
+                            .transpose()?
+                            .unwrap_or(0);
+                        catalog.masks.insert(item, (stats, profile, filter));
+                    } else {
+                        catalog.profiles.insert(item, profile);
+                    }
                 } else if blade {
                     if let Ok(stats) = WeaponStats::melee(def, false) {
                         catalog.blades.insert(item, (stats, durability));
@@ -523,6 +547,9 @@ impl Loaded {
                 ensure!(value.is_object(), "invalid {key} object");
             }
         }
+        if let Some(n) = assigned(record, "warmth", i64::from(def.warmth), Value::as_i64)? {
+            def.warmth = i16::try_from(n).context("invalid warmth")?;
+        }
         if let Some(mg) = assigned(record, "weight", def.weight_mg, weapon::mass_mg)? {
             ensure!(mg >= 0, "negative weight");
             def.weight_mg = mg;
@@ -584,7 +611,21 @@ impl Loaded {
             def.default_container = (container != "null").then(|| container.to_owned());
         }
         if matches!(kind, "TOOL" | "TOOL_ARMOR") {
+            if let Some(actions) = record.get("use_action") {
+                def.firestarter_moves = actions
+                    .as_array()
+                    .map_or_else(|| std::slice::from_ref(actions), Vec::as_slice)
+                    .iter()
+                    .find(|a| {
+                        a.get("type").and_then(Value::as_str) == Some("firestarter")
+                            && a.get("need_sunlight").and_then(Value::as_bool) != Some(true)
+                    })
+                    .and_then(|a| a.get("moves")?.as_u64())
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|&n| n > 0);
+            }
             for (key, target) in [
+                ("charges_per_use", &mut def.charges_per_use),
                 ("max_charges", &mut def.tool_capacity),
                 ("initial_charges", &mut def.tool_initial),
             ] {
@@ -653,6 +694,7 @@ impl Loaded {
                 "coverage",
                 "encumbrance",
                 "environmental_protection",
+                "environmental_protection_with_filter",
             ]
         };
         for &key in slot_fields {

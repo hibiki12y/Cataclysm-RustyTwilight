@@ -130,7 +130,7 @@ impl World<'_> {
         let pain = self.injuries.as_ref().map_or(0, Injuries::speed_penalty);
         let needs = self.needs().map_or(0, super::Needs::speed_penalty);
         load.speed()
-            .saturating_sub(pain + needs)
+            .saturating_sub(pain + needs + self.exposure().map_or(0, |e| e.speed_penalty()))
             .max(MOVES_PER_TURN / 4)
     }
 

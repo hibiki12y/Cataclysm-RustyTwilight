@@ -1,0 +1,194 @@
+//! Opt-in local climate. The clock and seed determine the weather.
+//! Only physical exposure, surviving fields and their own random stream persist.
+
+mod fields;
+mod physiology;
+
+use super::{
+    settlement::{index, point},
+    World,
+};
+use crate::{random::Random, Calendar, FieldKind, Point, Weather, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+use fields::Fields;
+pub use physiology::Exposure;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
+const MINUTE: u64 = 60 * SECOND;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Environment {
+    #[serde(skip)]
+    calendar: Calendar,
+    #[serde(skip)]
+    pub(super) seed: u64,
+    #[serde(skip)]
+    pub(super) current: Option<Weather>,
+    rules: u64,
+    rolls: Random,
+    exposure: Exposure,
+    here: Fields,
+    parked: BTreeMap<String, Fields>,
+}
+
+impl World<'_> {
+    pub fn enable_environment(&mut self, calendar: Calendar, seed: u64) -> Result<()> {
+        ensure!(
+            self.hp > 0
+                && self.elapsed_moves == 0
+                && self.environment.is_none()
+                && self.zones.parked.is_empty(),
+            "environment requires a new world"
+        );
+        ensure!(
+            self.senses
+                .as_ref()
+                .map_or(true, |s| s.calendar == calendar)
+                && self
+                    .settlement
+                    .as_ref()
+                    .map_or(true, |s| s.calendar == calendar),
+            "conflicting calendar"
+        );
+        let data = self.map.catalog();
+        self.environment = Some(Environment {
+            calendar,
+            seed,
+            current: Some(data.weather_at(calendar, seed, 0)),
+            rules: data.environment_hash(calendar, seed)?,
+            rolls: Random(seed ^ 0x656e_765f_6669_656c),
+            exposure: Exposure::default(),
+            here: Fields::new(&self.map),
+            parked: BTreeMap::new(),
+        });
+        self.initialize_sky();
+        Ok(())
+    }
+
+    pub(super) fn matches_climate(&self, calendar: Calendar) -> bool {
+        self.environment
+            .as_ref()
+            .map_or(true, |e| e.calendar == calendar)
+    }
+
+    pub fn weather(&self) -> Option<&Weather> {
+        self.environment.as_ref()?.current.as_ref()
+    }
+
+    pub fn exposure(&self) -> Option<&Exposure> {
+        Some(&self.environment.as_ref()?.exposure)
+    }
+
+    pub fn sheltered(&self, p: Point) -> bool {
+        self.map.at(p).is_some_and(|c| c.terrain.roof.is_some())
+    }
+
+    pub(super) fn until_environment_tick(&self, moves: u32) -> u32 {
+        let Some(e) = &self.environment else {
+            return moves;
+        };
+        let tick = if e.here.cells.contains_key(&index(&self.map, self.player)) {
+            SECOND
+        } else {
+            MINUTE
+        };
+        moves.min((tick - self.elapsed_moves % tick) as u32)
+    }
+
+    pub(super) fn advance_environment(&mut self, start: u64) {
+        if self.environment.is_none() || self.hp == 0 {
+            return;
+        }
+        let mut previous = start / SECOND;
+        let end = self.elapsed_moves / SECOND;
+        while previous < end && self.hp > 0 {
+            let occupied = self
+                .environment
+                .as_ref()
+                .is_some_and(|e| e.here.cells.contains_key(&index(&self.map, self.player)));
+            let tick = if occupied {
+                previous + 1
+            } else {
+                (previous / 60 + 1) * 60
+            };
+            if tick > end {
+                break;
+            }
+            if occupied {
+                self.breathe(tick);
+            }
+            if tick % 60 == 0 {
+                let e = self.environment.as_mut().expect("enabled");
+                let next = self
+                    .map
+                    .catalog()
+                    .weather_at(e.calendar, e.seed, tick * SECOND);
+                let changed = e.current.as_ref().is_some_and(|w| w.id != next.id);
+                let field_changed = e.here.tick(&self.map, &next, &mut e.rolls);
+                e.current = Some(next);
+                if changed || field_changed {
+                    self.invalidate_visibility();
+                }
+                if self.hp > 0 {
+                    self.thermal_tick(tick);
+                }
+            }
+            previous = tick;
+        }
+    }
+
+    pub(super) fn enter_environment(&mut self, old: &str, new: &str, paused_at: u64) {
+        let Some(e) = &mut self.environment else {
+            return;
+        };
+        let mut next = e
+            .parked
+            .remove(new)
+            .unwrap_or_else(|| Fields::new(&self.map));
+        // Parked zones age in constant time per field. They never emit gas
+        // into another map or spend the active zone's random rolls.
+        next.age(
+            &self.map,
+            self.elapsed_moves / MINUTE - paused_at / MINUTE,
+            0,
+        );
+        e.parked
+            .insert(old.into(), std::mem::replace(&mut e.here, next));
+    }
+
+    pub(super) fn restore_environment(&mut self, saved: Option<&Environment>) -> Result<()> {
+        ensure!(
+            self.environment.is_some() == saved.is_some(),
+            "incompatible environment settings"
+        );
+        let Some(saved) = saved else { return Ok(()) };
+        let e = self.environment.as_ref().expect("enabled");
+        ensure!(
+            e.rules == saved.rules,
+            "weather, field or protection rules changed"
+        );
+        saved.exposure.validate()?;
+        ensure!(
+            saved.parked.keys().eq(self.zones.parked.keys()),
+            "invalid parked atmosphere"
+        );
+        saved.here.validate(&self.map)?;
+        for (id, fields) in &saved.parked {
+            fields.validate(self.zone_map(id).context("missing field zone")?)?;
+        }
+        self.environment = Some(Environment {
+            calendar: e.calendar,
+            seed: e.seed,
+            current: Some(
+                self.map
+                    .catalog()
+                    .weather_at(e.calendar, e.seed, self.elapsed_moves),
+            ),
+            ..saved.clone()
+        });
+        Ok(())
+    }
+}

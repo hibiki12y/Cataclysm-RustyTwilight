@@ -45,6 +45,7 @@ enum Revision {
     Character,
     Crafting,
     Settlement,
+    Environment,
 }
 
 impl Revision {
@@ -68,6 +69,7 @@ impl Revision {
             "0.24.0" => Self::Character,
             "0.25.0" => Self::Crafting,
             "0.26.0" => Self::Settlement,
+            "0.27.0" => Self::Environment,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -88,6 +90,8 @@ pub(crate) struct Checkpoint {
     pub(crate) campaign: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     campaign_rules: Option<crate::mission::CampaignRules>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sleeping: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -389,6 +393,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Character => Revision::Character,
             CampaignRules::Crafting => Revision::Crafting,
             CampaignRules::Settlement => Revision::Settlement,
+            CampaignRules::Environment => Revision::Environment,
         };
         ensure!(
             introduced <= revision,
@@ -563,6 +568,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Settlement)),
         "invalid homestead menu"
     );
+    ensure!(
+        (game.mode != Mode::Weather && game.hazard.is_none())
+            || (game
+                .campaign_rules
+                .is_some_and(|r| r >= crate::mission::CampaignRules::Environment)
+                && game.hazard.map_or(true, |(_, n)| (1..=3).contains(&n))),
+        "invalid saved weather or starting hazard"
+    );
     ensure!(game.menu.valid(game.mode), "invalid saved item menu");
     // In particular, reject restart commands before replaying any untrusted input.
     ensure!(
@@ -678,6 +691,7 @@ pub fn restore<'a>(
         campaign_rules: saved
             .campaign_rules
             .unwrap_or(crate::mission::CampaignRules::Original),
+        hazard: saved.hazard,
         clock: saved.clock.unwrap_or_default(),
         encounter: saved.encounter.as_deref(),
         sector: saved.sector.as_deref(),
@@ -784,6 +798,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         character_offset: session.character_offset,
         crafting: (session.mode == Mode::Crafting).then(|| session.crafting.clone()),
         homestead: (session.mode == Mode::Homestead).then(|| session.homestead.clone()),
+        hazard: session.initial.campaign.as_ref().and_then(|c| c.hazard),
         clock: session.initial.campaign.as_ref().map(|c| c.clock_start),
         guide_exit: session.guide_exit,
         encounter: session.initial.encounter.as_ref().map(|e| e.id.clone()),

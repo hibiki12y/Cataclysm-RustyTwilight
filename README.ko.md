@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.26.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
+**v0.27.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
 [대피소와 BN 구역을 오가고](#대피소에서-다른-구역으로-가기) [총과 활을 쏘거나 물건을 던질 수 있습니다](#사격과-투척).
 [다친 부위를 골라 치료할 수 있습니다](#부상-치료하기).
 [BN 구역을 탐험하고 몬스터와 싸워 전리품을 챙길 수 있습니다](#bn-구역-탐험하기).
@@ -143,13 +143,31 @@ cargo run --quiet --locked -- --construction-info constr_chair
 cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..|1m4.|4'
 cargo run --quiet --locked -- --campaign --replay '|7v.~2~2|7' --save grid-v026.json
 cargo run --quiet --locked -- --load grid-v026.json --replay 'v.~2|7'
-cargo run --quiet --locked -- --campaign --season-days 14 --replay 'aeddvawssssssssssss|6t.|6s*2.|6'
+cargo run --quiet --locked -- --campaign --season-days 14 --start-day 18 --replay 'aeddvawssssssssssss|6t.|6s*2.|6'
 ```
 
 시드 42에서 첫 번째 건설 예제는 방망이와 재킷을 챙긴 뒤 남서쪽에 의자를 만들고 서쪽으로 옮깁니다.
-**V**로 북서쪽 천장등을 켜고 10분 기다리면 태양광으로 발전한 54kJ가 축전지에 쌓입니다.
+**V**로 북서쪽 천장등을 켜고 10분 기다리면 가랑비 속에서 태양광으로 발전한 44kJ가 축전지에 쌓입니다.
 마지막 예제는 북쪽 선반에서 씨앗과 도구를 챙기고 출입구의 좀비를 쓰러뜨린 뒤 문밖 동쪽 땅을 **T**로 갈고 **S**로 주키니를 심습니다.
 계절 길이가 14일이면 7일 뒤 **H**로 수확할 수 있습니다. 서쪽 우물 펌프에서 **F**로 물을 긷고 `water_clean` 제작법으로 끓이세요.
+
+## 일기예보와 환경 위험
+
+캠페인에서 **#**으로 날씨와 노출 화면을 엽니다. 지붕이 있는지, 체온과 옷이 젖은 정도, 연기·중독·방사선 수치를 확인할 수 있습니다.
+아래에는 1시간, 3시간, 6시간 뒤의 예보가 나옵니다. 파종하려면 기온이 10°C 이상이어야 합니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --replay '#' --save forecast-v027.json
+cargo run --quiet --locked -- --load forecast-v027.json --replay '#~3~3~3#'
+cargo run --quiet --locked -- --campaign --replay '|3l.+/water_clean.*2.|3e.|3'
+cargo run --quiet --locked -- --campaign --hazard fd_fire:3 --replay 'a~1#'
+cargo run --quiet --locked -- --campaign --hazard fd_toxic_gas:3 --replay 'w;78es~1#'
+```
+
+시드 42에서 **|3L.**은 남동쪽 작업대의 막대 한 개와 북쪽 선반의 성냥 한 개로 불을 피웁니다.
+인접한 불로 물 두 잔을 끓이면 전지를 아낄 수 있습니다. **|3E.**는 물 한 잔으로 불의 세기를 1 낮추며, 끄고 나서도 연기는 남습니다.
+`--hazard`로 발밑에 강도 1–3의 불·연기·독가스·방사성 가스를 둘 수 있습니다. 마지막 예제는 북쪽으로 피한 뒤
+방독면을 쓰고 독가스가 있는 칸으로 돌아옵니다. 필터는 연기나 독가스 속에서 10초마다 1씩 줄어듭니다.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -627,7 +645,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.26.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.27.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

@@ -112,6 +112,7 @@ impl MissionState {
             ensure!(
                 game.world.settlement_enabled()
                     && nearby(report.target)
+                    && report.input.available(game)
                     && report.input != HomesteadInput::Inspect
                     && report.moves <= now
                     && (report.input == HomesteadInput::Move) == report.destination.is_some()

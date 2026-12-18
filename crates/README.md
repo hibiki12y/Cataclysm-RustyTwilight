@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.26.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.27.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -164,19 +164,43 @@ cargo run --quiet --locked -- --construction-info constr_chair
 cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..|1m4.|4'
 cargo run --quiet --locked -- --campaign --replay '|7v.~2~2|7' --save grid-v026.json
 cargo run --quiet --locked -- --load grid-v026.json --replay 'v.~2|7'
-cargo run --quiet --locked -- --campaign --season-days 14 --replay 'aeddvawssssssssssss|6t.|6s*2.|6'
+cargo run --quiet --locked -- --campaign --season-days 14 --start-day 18 --replay 'aeddvawssssssssssss|6t.|6s*2.|6'
 ```
 
 시드 42에서 첫 번째 건설 예제는 방망이와 재킷을 챙긴 뒤 남서쪽에 의자를 만들고 서쪽으로 옮깁니다.
-**V**로 북서쪽 천장등을 켜고 10분 기다리면 태양광으로 발전한 54kJ가 축전지에 쌓입니다.
+**V**로 북서쪽 천장등을 켜고 10분 기다리면 가랑비 속에서 태양광으로 발전한 44kJ가 축전지에 쌓입니다.
 마지막 예제는 북쪽 선반에서 씨앗과 도구를 챙기고 출입구의 좀비를 쓰러뜨린 뒤 문밖 동쪽 땅을 **T**로 갈고 **S**로 주키니를 심습니다.
 계절 길이가 14일이면 7일 뒤 **H**로 수확할 수 있습니다. 서쪽 우물 펌프에서 **F**로 물을 긷고 `water_clean` 제작법으로 끓이세요.
 
 [건설과 농사](crt-core/src/world/settlement.rs)는 BN의 단층 설계도 549종과 씨앗 69종을 지원합니다.
 별도 C++ 실행기가 필요한 공정은 목록에서 제외합니다. 지형·가구 변경과 작물은 구역마다 저장하며, 성장 기간은 계절 길이에 비례합니다.
 [전력망](crt-core/src/world/settlement/grid.rs)은 구역 안의 설비가 축전량 하나를 공유합니다. 접속한 충전기에서 휴대 전지 충전량을 1 올릴 때마다 1kJ를 사용합니다.
-시드 42에서 `w~2~2;57c50.`을 입력하면 휴대 전지가 100에서 150, 축전지가 54에서 4가 됩니다. 설치형 발전기는 연료 공급과 배선을 개별 모사하지 않습니다.
+시드 42에서 `w~2~2;57c40.`을 입력하면 휴대 전지가 100에서 140, 축전지가 44에서 4가 됩니다. 설치형 발전기는 연료 공급과 배선을 개별 모사하지 않습니다.
 `--list-constructions`로 전체 설계도 ID를 확인할 수 있습니다. 물을 끓일 때 빈 용기가 필요하면 남은 분량의 합이 맞는 용기 조합을 먼저 찾습니다.
+
+## 일기예보와 환경 위험
+
+캠페인에서 **#**으로 날씨와 노출 화면을 엽니다. 지붕이 있는지, 체온과 옷이 젖은 정도, 연기·중독·방사선 수치를 확인할 수 있습니다.
+아래에는 1시간, 3시간, 6시간 뒤의 예보가 나옵니다. 파종하려면 기온이 10°C 이상이어야 합니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --replay '#' --save forecast-v027.json
+cargo run --quiet --locked -- --load forecast-v027.json --replay '#~3~3~3#'
+cargo run --quiet --locked -- --campaign --replay '|3l.+/water_clean.*2.|3e.|3'
+cargo run --quiet --locked -- --campaign --hazard fd_fire:3 --replay 'a~1#'
+cargo run --quiet --locked -- --campaign --hazard fd_toxic_gas:3 --replay 'w;78es~1#'
+```
+
+시드 42에서 **|3L.**은 남동쪽 작업대의 막대 한 개와 북쪽 선반의 성냥 한 개로 불을 피웁니다.
+인접한 불로 물 두 잔을 끓이면 전지를 아낄 수 있습니다. **|3E.**는 물 한 잔으로 불의 세기를 1 낮추며, 끄고 나서도 연기는 남습니다.
+`--hazard`로 발밑에 강도 1–3의 불·연기·독가스·방사성 가스를 둘 수 있습니다. 마지막 예제는 북쪽으로 피한 뒤
+방독면을 쓰고 독가스가 있는 칸으로 돌아옵니다. 필터는 연기나 독가스 속에서 10초마다 1씩 줄어듭니다.
+
+[날씨](crt-core/src/catalog/environment/forecast.rs)는 BN의 기후 정의와 조건 순서를 읽고 계절·시각·월드 시드로 매분 다시 계산합니다.
+월드 전체에서 같은 날씨를 쓰며 BN의 위치별 기상 난수와는 차이가 있습니다. 강수와 바람은 발전·체온에, 날씨에 따른 소음 감쇠와 시야·사격 보정은 추적과 전투에 영향을 줍니다.
+[불과 기체](crt-core/src/world/environment/fields.rs)는 `fd_fire`, `fd_smoke`, `fd_toxic_gas`, `fd_nuke_gas`를 지원합니다.
+정지한 구역에 돌아오면 경과 시간만큼 위험 물질이 줄어듭니다. 그동안의 번짐과 강수는 따로 계산하지 않습니다.
+점화는 내장 연료를 쓰며 별도 부싯깃이나 햇빛이 필요 없는 도구를 지원합니다. 밭을 가꿀 때는 일기예보와 기온을 먼저 확인하세요.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -756,7 +780,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.26.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.25.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.27.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.26.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

@@ -1,0 +1,102 @@
+//! Weather inspection is free. Active fields, their map glyphs and the
+//! wait controller must agree about the survivor's current square.
+
+use super::*;
+use crt_core::FieldKind;
+
+fn climate() -> Session<'static> {
+    let mut game = campaign(None).mission;
+    if game.world.weather().is_none() {
+        game.world
+            .enable_environment(game.calendar().unwrap(), game.seed().unwrap())
+            .unwrap();
+    }
+    Session::new(game)
+}
+
+/// A three-hour forecast must agree with the next observed weather. Opening
+/// and closing the panel alone may change neither time nor replay history.
+#[test]
+fn forecast_matches_the_campaign_clock_without_advancing_it() {
+    let mut game = climate();
+    let initial = frame(&game, Language::En);
+    let expected = game.mission.world.map().catalog().weather_at(
+        game.mission.calendar().unwrap(),
+        game.mission.seed().unwrap(),
+        3 * 3600 * 100,
+    );
+    game.key('#').unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            lang.text("날씨와 노출", "WEATHER & EXPOSURE"),
+            lang.text("체온 37.00°C", "Body 37.00°C"),
+            "+3h   11:00",
+            lang.text("현 위치", "Here"),
+            lang.text("# / Esc 닫기", "# / Esc back"),
+        ] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    });
+    game.key('#').unwrap();
+    assert_eq!(frame(&game, Language::En), initial);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
+    game.replay("~3~3~3").unwrap();
+    assert_eq!(game.mission.world.weather(), Some(&expected));
+}
+
+/// An obscured square must not reveal its contents. The player marker
+/// stays visible in a fire and waiting stops at the first damaging second.
+#[test]
+fn field_visibility_and_wait_interruptions_share_the_same_hazards() {
+    let mut game = climate();
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let east = here.neighbor(Direction::East).unwrap();
+    let beyond = east.neighbor(Direction::East).unwrap();
+    world.add_field(beyond, FieldKind::NuclearGas, 1).unwrap();
+    world.add_field(east, FieldKind::Smoke, 3).unwrap();
+    world.add_field(here, FieldKind::Fire, 3).unwrap();
+    assert!(!world.can_see(beyond));
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("# ▲ 불 3", "# ▲ Fire 3")),
+            "{screen}"
+        );
+        assert!(screen.contains("@≋") || screen.contains("@ ≋"), "{screen}");
+        assert!(!screen.contains('☢'), "{screen}");
+    });
+    game.key('#').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("현 위치   ▲ 3", "Here   ▲ 3")),
+            "{screen}"
+        );
+    });
+    game.replay("#~3").unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), 100);
+    assert!(game.mission.world.damage_taken() > 0);
+}
+
+/// Show the selected tile's real fields beside the two fire commands.
+/// The controls must remain reachable at minimum terminal size.
+#[test]
+fn fire_and_smoke_are_visible_in_the_site_menu() {
+    let mut game = climate();
+    game.replay("|3l.~1|3").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            lang.text("L 점화", "L light fire"),
+            lang.text("E 물로 끄기", "E douse with water"),
+            lang.text("불 1", "Fire 1"),
+            lang.text("연기 1", "Smoke 1"),
+        ] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    });
+    game.replay("e.|3").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(screen.contains(lang.text("연기 1", "Smoke 1")), "{screen}");
+        assert!(!screen.contains(lang.text("불 1", "Fire 1")), "{screen}");
+    });
+}

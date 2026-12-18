@@ -38,6 +38,9 @@ impl World<'_> {
             if self.combat_enabled() && now / SCALE != (now - u64::from(slice)) / SCALE {
                 self.advance_monster_bleeding(now / SCALE);
             }
+            if now / SCALE != (now - u64::from(slice)) / SCALE {
+                self.field_damage_to_monsters(now / SCALE);
+            }
             for index in 0..self.zombies.len() {
                 let speed = self.zombies[index].stats.speed;
                 self.zombies[index].credit += u64::from(slice) * u64::from(speed);

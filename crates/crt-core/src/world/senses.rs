@@ -11,7 +11,7 @@ use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
 use self::field::{Field, Light, Signal};
-use super::{Monster, Outcome, World, MOVES_PER_TURN};
+use super::{environment::Environment, Monster, Outcome, World, MOVES_PER_TURN};
 use crate::{Calendar, Direction, Map, Point};
 pub(super) use save::SenseSave;
 
@@ -54,7 +54,7 @@ struct Trace {
 
 #[derive(Clone, Debug)]
 pub(super) struct Senses {
-    calendar: Calendar,
+    pub(super) calendar: Calendar,
     light_on: bool,
     battery_moves: u32,
     here: Trace,
@@ -166,7 +166,14 @@ impl Senses {
             .all(|p| p == to || self.lights[index(map, p) as usize].transparent)
     }
 
-    fn light(&self, map: &Map<'_>, player: Point, p: Point, sky: u8) -> u8 {
+    fn light(
+        &self,
+        map: &Map<'_>,
+        player: Point,
+        p: Point,
+        sky: u8,
+        env: Option<&Environment>,
+    ) -> u8 {
         let cell = self.lights[index(map, p) as usize];
         let mut light = cell
             .emitted
@@ -175,17 +182,31 @@ impl Senses {
         if self.light_on && d <= 12 && self.unobstructed(map, player, p) {
             light = light.max(field::falloff(LAMP, d));
         }
-        light
+        env.map_or(light, |e| light.max(e.fire_light(map, p)))
     }
 
-    fn visible(&self, map: &Map<'_>, player: Point, p: Point, sky: u8) -> bool {
+    fn visible(
+        &self,
+        map: &Map<'_>,
+        player: Point,
+        p: Point,
+        sky: u8,
+        env: Option<&Environment>,
+    ) -> bool {
         let d = distance(player, p);
         if d > VIEW || map.at(p).is_none() {
             return false;
         }
-        let light = self.light(map, player, p, sky);
+        let light = self.light(map, player, p, sky, env);
         let range = 2 + u16::from(light) * (VIEW - 2) / 100;
-        d <= range && self.unobstructed(map, player, p)
+        let penalty = env
+            .and_then(|e| e.current.as_ref())
+            .map_or(1., |w| w.sight_penalty);
+        // Even in a storm the survivor can make out the nearest two tiles.
+        // Opaque terrain and dense fields still obstruct those short rays.
+        (d <= 2 || f32::from(d) * penalty <= f32::from(range))
+            && self.unobstructed(map, player, p)
+            && env.map_or(true, |e| e.unobscured(map, player, p))
     }
 }
 
@@ -197,6 +218,7 @@ impl World<'_> {
             self.hp > 0
                 && self.elapsed_moves == 0
                 && self.zones.parked.is_empty()
+                && self.matches_climate(calendar)
                 && self.senses.is_none(),
             "perception requires a new world"
         );
@@ -275,9 +297,10 @@ impl World<'_> {
 
     /// Unobstructed ambient light. The BN equinox daylight baseline is 100.
     pub fn ambient_light(&self) -> u8 {
-        self.senses
-            .as_ref()
-            .map_or(100, |s| s.calendar.at(self.elapsed_moves).light as u8)
+        self.senses.as_ref().map_or(100, |s| {
+            let sky = s.calendar.at(self.elapsed_moves).light;
+            (sky + self.weather().map_or(0., |w| f32::from(w.light_modifier))).max(1.) as u8
+        })
     }
 
     pub fn light_at(&self, p: Point) -> u8 {
@@ -285,14 +308,34 @@ impl World<'_> {
             return 0;
         }
         self.senses.as_ref().map_or(100, |s| {
-            s.light(&self.map, self.player, p, self.ambient_light())
+            s.light(
+                &self.map,
+                self.player,
+                p,
+                self.ambient_light(),
+                self.environment.as_ref(),
+            )
         })
     }
 
     pub fn can_see(&self, p: Point) -> bool {
         self.senses.as_ref().map_or_else(
-            || self.map.sees(self.player, p),
-            |s| s.visible(&self.map, self.player, p, self.ambient_light()),
+            || {
+                self.map.sees(self.player, p)
+                    && self
+                        .environment
+                        .as_ref()
+                        .map_or(true, |e| e.unobscured(&self.map, self.player, p))
+            },
+            |s| {
+                s.visible(
+                    &self.map,
+                    self.player,
+                    p,
+                    self.ambient_light(),
+                    self.environment.as_ref(),
+                )
+            },
         )
     }
 
@@ -344,6 +387,15 @@ impl World<'_> {
 
     pub(super) fn noise(&mut self, position: Point, volume: u8, at: u64) {
         let Some(s) = &mut self.senses else { return };
+        let volume = volume.saturating_sub(
+            self.environment
+                .as_ref()
+                .and_then(|e| e.current.as_ref())
+                .map_or(0, |w| w.sound_attenuation),
+        );
+        if volume == 0 {
+            return;
+        }
         let sounds = &mut s.here.sounds;
         sounds.retain(|n| at.saturating_sub(n.at) < ACOUSTIC_WINDOW);
         if sounds.len() == MAX_NOISES {
@@ -443,7 +495,22 @@ impl World<'_> {
         })
     }
 
+    pub(super) fn initialize_sky(&mut self) {
+        if let Some(s) = &mut self.senses {
+            s.here.memory.clear();
+            s.recorded.fill(false);
+            s.observed = None;
+        }
+        self.observe();
+    }
+    pub(super) fn invalidate_visibility(&mut self) {
+        if let Some(s) = &mut self.senses {
+            s.observed = None;
+        }
+    }
+
     pub(super) fn observe(&mut self) {
+        let sky = self.ambient_light();
         let Some(s) = &mut self.senses else { return };
         s.here
             .sounds
@@ -454,7 +521,7 @@ impl World<'_> {
         if self.needs.as_ref().is_some_and(|n| n.sleeping) {
             return;
         }
-        let sky = s.calendar.at(self.elapsed_moves).light as u8;
+
         let key = (self.player, s.light_on, sky);
         if s.observed == Some(key) {
             return;
@@ -462,7 +529,9 @@ impl World<'_> {
         s.observed = Some(key);
         for p in square(&self.map, self.player, VIEW) {
             let i = index(&self.map, p);
-            if s.recorded[i as usize] || !s.visible(&self.map, self.player, p, sky) {
+            if s.recorded[i as usize]
+                || !s.visible(&self.map, self.player, p, sky, self.environment.as_ref())
+            {
                 continue;
             }
             let cell = self.map.at(p).expect("visible tile");
@@ -502,13 +571,21 @@ impl World<'_> {
                     &self.map,
                     self.player,
                     self.player,
-                    s.calendar.at(now).light as u8,
+                    self.ambient_light(),
+                    self.environment.as_ref(),
                 )
                 .min(100);
             let range = (u32::from(light) * u32::from(day)
                 + u32::from(100 - light) * u32::from(actor.stats.vision_night))
                 / 100;
-            if u32::from(d) <= range && self.map.sees(pos, self.player) {
+            let penalty = self.weather().map_or(1., |w| w.sight_penalty);
+            if f32::from(d) * penalty <= range as f32
+                && self.map.sees(pos, self.player)
+                && self
+                    .environment
+                    .as_ref()
+                    .map_or(true, |e| e.unobscured(&self.map, pos, self.player))
+            {
                 return Some(self.player);
             }
         }

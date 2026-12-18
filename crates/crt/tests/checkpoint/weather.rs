@@ -1,0 +1,168 @@
+//! Cross-process tests of changing weather, physical hazards and protection.
+use super::*;
+
+/// The weather screen is free. Preserve its forecast and terrain memory
+/// across an immediate reload and check the forecast again three hours later.
+#[test]
+fn a_saved_forecast_matches_the_later_sky() {
+    let crt = Sandbox::new("");
+    let now = crt.replay(&["--campaign", "--replay", "#", "--save", SAVE]);
+    assert_eq!(now["elapsed_moves"], 0);
+    assert_eq!(now["weather"]["id"], "drizzle");
+    assert_eq!(now["sheltered"], true);
+    assert!(now["senses"]["known_tiles"].as_u64().unwrap() > 0);
+    assert_eq!(
+        now,
+        crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE])
+    );
+    let later = crt.replay(&["--load", SAVE, "--replay", "#~3~3~3#", "--save", SAVE]);
+    assert_eq!(later["elapsed_moves"], 1_080_000);
+    assert_eq!(now["forecast"][1]["hours"], 3);
+    assert_eq!(now["forecast"][1]["weather"], later["weather"]);
+    assert_eq!(now["forecast"][1]["at"], later["clock"]);
+    assert_eq!(later["weather"]["id"], "lightning");
+    assert_eq!(later, crt.replay(&["--campaign", "--replay", "~3~3~3#"]));
+}
+
+/// Leave a dangerous square, or wait there until the first hit. Reopen the
+/// same slot and restart to prove that the starting plume is distinct from
+/// its current intensity and from the accumulated physiological dose.
+#[test]
+fn hazards_interrupt_waiting_and_restart_from_the_original_field() {
+    let crt = Sandbox::new("");
+    for (id, level, moves, hp) in [
+        ("fd_fire", 3, 100, 86),
+        ("fd_smoke", 2, 1_000, 98),
+        ("fd_toxic_gas", 1, 500, 98),
+        ("fd_nuke_gas", 3, 100, 97),
+    ] {
+        let field = format!("{id}:{level}");
+        let start = ["--campaign", "--hazard", &field, "--replay"];
+        let damage = crt.replay(&[&start[..], &["~1#", "--save", SAVE]].concat());
+        assert_eq!(damage["hp"], hp);
+        assert_eq!(damage["elapsed_moves"], moves);
+        assert_eq!(damage["fields"][id], level);
+        assert_eq!(damage, crt.replay(&["--load", SAVE, "--replay", ""]));
+        let escaped = crt.replay(&["--load", SAVE, "--replay", "ra~1#", "--save", SAVE]);
+        assert_eq!(escaped["hp"], 100);
+        assert_eq!(escaped["elapsed_moves"], 6100);
+        assert_eq!(escaped["fields"], json!({}));
+        assert_eq!(escaped, crt.replay(&[&start[..], &["a~1#"]].concat()));
+    }
+}
+
+/// Both survivors pick up the same filter. Only wearing it prevents gas
+/// inhalation. Six ten-second intervals consume six charges in the mask.
+#[test]
+fn the_mask_has_to_be_worn_to_filter_the_air() {
+    let crt = Sandbox::new("");
+    let opts = ["--campaign", "--hazard", "fd_toxic_gas:3", "--replay"];
+    let bare = crt.replay(&[&opts[..], &["ws~1#"]].concat());
+    assert_eq!(bare["exposure"]["poison"], 24);
+    assert_eq!(instance(&bare, 78)["tool_charges"], 100);
+    let masked = crt.replay(&[&opts[..], &["w;78es~1#", "--save", SAVE]].concat());
+    assert_eq!(masked["hp"], 100);
+    assert_eq!(masked["exposure"]["poison"], 0);
+    assert_eq!(instance(&masked, 78)["equipped"], true);
+    assert_eq!(instance(&masked, 78)["tool_charges"], 94);
+    assert_eq!(masked, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// An old grid has its original unattenuated output. Reject fire commands
+/// and malformed new hazards without replacing an existing checkpoint.
+#[test]
+fn old_grids_and_invalid_hazards_cannot_acquire_weather() {
+    let crt = Sandbox::new("");
+    fs::write(crt.dir.join(SAVE), include_bytes!("fixtures/grid-026.json")).unwrap();
+    let grid = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert!(grid.get("weather").is_none());
+    assert_eq!(grid["grid"]["stored_kj"], 54);
+    let original = fs::read(crt.dir.join(SAVE)).unwrap();
+    for cmd in ["3l", "3e", "|#"] {
+        crt.reject(&["--load", SAVE, "--replay", cmd, "--save", SAVE]);
+    }
+    for hazard in ["fd_fire", "fd_fire:4", "fd_smoke:0", "bad:1", "fd_fire:-1"] {
+        crt.reject(&[
+            "--campaign",
+            "--hazard",
+            hazard,
+            "--replay",
+            "",
+            "--save",
+            SAVE,
+        ]);
+    }
+    crt.reject(&["--survival", "--hazard", "fd_fire:1", "--replay", ""]);
+    assert_eq!(original, fs::read(crt.dir.join(SAVE)).unwrap());
+    assert_eq!(grid, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// A cold day must reject planting even after the ground is tilled. Check
+/// that the failed request leaves the seed, soil, clock and save untouched.
+#[test]
+fn cold_ground_refuses_a_seed_without_spending_it() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&[
+        "--campaign",
+        "--season-days",
+        "14",
+        "--replay",
+        "aeddvawssssssssssss|6t.|6s*2",
+        "--save",
+        SAVE,
+    ]);
+    assert!(start["weather"]["temperature_c"].as_f64().unwrap() < 10.);
+    assert_eq!(start["homestead"]["terrain"], "t_dirtmound");
+    crt.reject(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Start a real bench fire, check the physical items, cook over it instead
+/// of using the electric hotplate, then save the smoke after dousing it.
+#[test]
+fn a_saved_fire_heats_a_pan_without_spending_battery_power() {
+    let crt = Sandbox::new("");
+    let preview = crt.replay(&["--campaign", "--replay", "|3l", "--save", SAVE]);
+    assert_eq!(preview["homestead"]["input"], "light");
+    assert_eq!(instance(&preview, 77)["tool_charges"], 20);
+    assert_eq!(instance(&preview, 19)["id"], "stick");
+    let flame = crt.replay(&["--load", SAVE, "--replay", ".|3", "--save", SAVE]);
+    assert_eq!(flame["elapsed_moves"], 40);
+    assert_eq!(flame["homestead"]["fields"], json!({"fd_fire":1}));
+    assert_eq!(instance(&flame, 77)["tool_charges"], 19);
+    assert!(flame["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|it| it["instance"] != 19));
+    assert_eq!(instance(&flame, 20)["id"], "stick");
+    for key in ["l.", "4l.", "4e."] {
+        crt.reject(&["--load", SAVE, "--replay", key, "--save", SAVE]);
+    }
+    assert_eq!(flame, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let raw = crt.replay(&["--load", SAVE, "--replay", "e.|3"]);
+    assert_eq!(raw["homestead"]["fields"], json!({}));
+    assert_eq!(instance(&raw, 58)["contents"]["charges"], 1);
+    assert_eq!(instance(&raw, 58)["contents"]["instance"], 59);
+    assert_eq!(instance(&raw, 14)["contents"]["charges"], 6);
+    let boiled = crt.replay(&[
+        "--load",
+        SAVE,
+        "--replay",
+        "|+/water_clean.*2.|3",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(boiled["craft_report"]["consumption"]["tools"], json!([]));
+    assert_eq!(instance(&boiled, 57)["battery"]["charges"], 100);
+    assert_eq!(instance(&boiled, 58)["contents"]["id"], "water_clean");
+    assert_eq!(instance(&boiled, 58)["contents"]["charges"], 2);
+    let out = crt.replay(&["--load", SAVE, "--replay", "e.|3", "--save", SAVE]);
+    assert_eq!(out["homestead"]["fields"], json!({"fd_smoke":3}));
+    assert_eq!(instance(&out, 14)["contents"]["charges"], 5);
+    assert_eq!(out, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(
+        out,
+        crt.replay(&["--campaign", "--replay", "|3l.+/water_clean.*2.|3e.|3"])
+    );
+}

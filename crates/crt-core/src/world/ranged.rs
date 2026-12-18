@@ -289,7 +289,8 @@ impl World<'_> {
             linear: [
                 f64::from((20 - profile.dexterity) / 2),
                 f64::from(arms) / 5.0,
-                ((30.0 + 5.0 * weapon) * (1.0 - aim) + perception * 2.0).max(0.0),
+                ((30.0 + 5.0 * weapon) * (1.0 - aim) + perception * 2.0).max(0.0)
+                    + self.weather().map_or(0., |w| f64::from(w.ranged_penalty)),
                 start_recoil,
             ],
             multiplier: if gun.str_draw

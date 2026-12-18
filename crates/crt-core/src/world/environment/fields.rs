@@ -1,0 +1,294 @@
+//! Sparse, finite plumes. Diffusion transfers existing intensity. A closed
+//! door prevents spread, and a fire must find flammable fuel to ignite.
+
+use super::{
+    ensure, index, point, BTreeMap, Deserialize, Environment, FieldKind, Point, Random, Result,
+    Serialize, Weather, World,
+};
+use crate::world::items::has_flag;
+use crate::{Direction, Map};
+use FieldKind::{Fire, Smoke};
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Cloud {
+    intensity: u8,
+    age: u32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(super) struct Fields {
+    pub(super) cells: BTreeMap<u32, BTreeMap<FieldKind, Cloud>>,
+}
+
+impl Fields {
+    pub(super) fn new(map: &Map<'_>) -> Self {
+        let mut fields = Self::default();
+        for y in 0..map.height() {
+            for x in 0..map.width() {
+                let p = Point { x, y };
+                if map.at(p).is_some_and(|cell| cell.terrain.id == "t_lava") {
+                    fields.add(index(map, p), Fire, 3);
+                }
+            }
+        }
+        fields
+    }
+
+    fn add(&mut self, i: u32, kind: FieldKind, intensity: u8) {
+        let cloud = self
+            .cells
+            .entry(i)
+            .or_default()
+            .entry(kind)
+            .or_insert(Cloud {
+                intensity: 0,
+                age: 0,
+            });
+        cloud.intensity = (cloud.intensity + intensity).min(3);
+        cloud.age = 0;
+    }
+
+    pub(super) fn validate(&self, map: &Map<'_>) -> Result<()> {
+        let len = u32::from(map.width()) * u32::from(map.height());
+        for (&i, cell) in &self.cells {
+            ensure!(i < len && !cell.is_empty(), "invalid field location");
+            for (k, c) in cell {
+                ensure!(
+                    (1..=3).contains(&c.intensity)
+                        && c.age < map.catalog().climate.fields[k].half_life,
+                    "invalid field state"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn age(&mut self, map: &Map<'_>, minutes: u64, rain: u8) -> bool {
+        let mut changed = false;
+        self.cells.retain(|&i, row| {
+            let cell = map.at(point(map, i)).expect("field tile");
+            let outside = cell.terrain.roof.is_none();
+            row.retain(|kind, c| {
+                if *kind == Fire && cell.terrain.id == "t_lava" {
+                    return true;
+                }
+                let rules = &map.catalog().climate.fields[kind];
+                let mut rate = 60u64;
+                if outside {
+                    rate += u64::from(rules.outdoor_age);
+                    if *kind == Fire {
+                        rate += u64::from(rain) * 120;
+                    }
+                }
+                let age = u64::from(c.age).saturating_add(rate.saturating_mul(minutes));
+                let lost = age / u64::from(rules.half_life);
+                if lost > 0 {
+                    changed = true;
+                }
+                c.age = (age % u64::from(rules.half_life)) as u32;
+                c.intensity = c.intensity.saturating_sub(lost.min(3) as u8);
+                c.intensity > 0
+            });
+            !row.is_empty()
+        });
+        changed
+    }
+
+    pub(super) fn tick(&mut self, map: &Map<'_>, weather: &Weather, rng: &mut Random) -> bool {
+        if self.cells.is_empty() {
+            return false;
+        }
+        let mut changed = self.age(
+            map,
+            1,
+            if weather.rain {
+                weather.precipitation
+            } else {
+                0
+            },
+        );
+        let mut births = Vec::new();
+        for (&i, cell) in &mut self.cells {
+            let p = point(map, i);
+            for (kind, c) in cell {
+                let fire = *kind == Fire;
+                if fire {
+                    let tile = map.at(p).expect("field square");
+                    if !has_flag(tile, "SUPPRESS_SMOKE") {
+                        births.push((i, Smoke, 1));
+                    }
+                    if has_flag(tile, "FIRE_CONTAINER") {
+                        continue;
+                    }
+                }
+                let chance = if fire {
+                    15
+                } else {
+                    map.catalog().climate.fields[kind].spread
+                };
+                if c.intensity < 2 || rng.below(100) >= u64::from(chance) {
+                    continue;
+                }
+                let offset = rng.below(4) as usize;
+                for step in 0..4 {
+                    let d = [
+                        Direction::North,
+                        Direction::East,
+                        Direction::South,
+                        Direction::West,
+                    ][(offset + step) % 4];
+                    let Some(q) = p.neighbor(d) else { continue };
+                    let Some(tile) = map.at(q) else { continue };
+                    if fire {
+                        if !["FLAMMABLE", "FLAMMABLE_ASH", "FLAMMABLE_HARD"]
+                            .iter()
+                            .any(|s| has_flag(tile, s))
+                        {
+                            continue;
+                        }
+                    } else if tile.move_cost().is_none() {
+                        continue;
+                    }
+                    births.push((index(map, q), *kind, 1));
+                    c.intensity -= 1;
+                    break;
+                }
+            }
+        }
+        for (i, k, n) in births {
+            self.add(i, k, n);
+            changed = true;
+        }
+        changed
+    }
+}
+
+impl Environment {
+    pub(in crate::world) fn unobscured(&self, map: &Map<'_>, from: Point, to: Point) -> bool {
+        self.here.cells.is_empty()
+            || from.line_to(to).take_while(|&p| p != to).all(|p| {
+                self.here.cells.get(&index(map, p)).map_or(true, |row| {
+                    row.iter().all(|(k, c)| {
+                        !map.catalog().climate.fields[k].opaque[usize::from(c.intensity - 1)]
+                    })
+                })
+            })
+    }
+
+    pub(in crate::world) fn fire_light(&self, map: &Map<'_>, to: Point) -> u8 {
+        self.here
+            .cells
+            .iter()
+            .filter_map(|(&i, row)| {
+                let fire = row.get(&Fire)?;
+                let p = point(map, i);
+                let d = p.x.abs_diff(to.x).max(p.y.abs_diff(to.y));
+                if d > 16 || !map.sees(p, to) || !self.unobscured(map, p, to) {
+                    return None;
+                }
+                let power =
+                    map.catalog().climate.fields[&Fire].light[usize::from(fire.intensity - 1)];
+                Some((u32::from(power) * 4 / (4 + u32::from(d).pow(2))) as u8)
+            })
+            .max()
+            .unwrap_or(0)
+    }
+}
+
+impl World<'_> {
+    /// Each addition is bounded to the three intensities in field_type.json.
+    pub fn add_field(&mut self, p: Point, kind: FieldKind, intensity: u8) -> Result<()> {
+        ensure!(
+            self.hp > 0 && self.map.at(p).is_some() && (1..=3).contains(&intensity),
+            "invalid field"
+        );
+        let Some(e) = &mut self.environment else {
+            anyhow::bail!("environment disabled")
+        };
+        e.here.add(index(&self.map, p), kind, intensity);
+        self.invalidate_visibility();
+        self.observe();
+        Ok(())
+    }
+    pub(in crate::world) fn reduce_fire(&mut self, p: Point) {
+        let i = index(&self.map, p);
+        let cells = &mut self.environment.as_mut().expect("enabled").here.cells;
+        let row = cells.get_mut(&i).expect("fire square");
+        let cloud = row.get_mut(&Fire).expect("checked fire");
+        cloud.intensity -= 1;
+        if cloud.intensity == 0 {
+            row.remove(&Fire);
+        }
+        if row.is_empty() {
+            cells.remove(&i);
+        }
+        self.invalidate_visibility();
+        self.observe();
+    }
+
+    pub fn fields_at(&self, p: Point) -> impl Iterator<Item = (FieldKind, u8)> + '_ {
+        self.environment
+            .as_ref()
+            .and_then(|e| {
+                self.map.at(p)?;
+                e.here.cells.get(&index(&self.map, p))
+            })
+            .into_iter()
+            .flatten()
+            .map(|(&k, c)| (k, c.intensity))
+    }
+    pub fn field_at(&self, p: Point, kind: FieldKind) -> u8 {
+        self.fields_at(p)
+            .find_map(|(k, n)| (k == kind).then_some(n))
+            .unwrap_or(0)
+    }
+}
+
+impl World<'_> {
+    /// Moving through a burning or toxic square damages monsters too.
+    /// Process from the back so successful deaths never shift a pending actor.
+    pub(in crate::world) fn field_damage_to_monsters(&mut self, second: u64) {
+        if self
+            .environment
+            .as_ref()
+            .map_or(true, |e| e.here.cells.is_empty())
+        {
+            return;
+        }
+        for i in (0..self.zombies.len()).rev() {
+            let actor = &self.zombies[i];
+            let p = actor.position;
+            let def = actor
+                .definition
+                .or_else(|| self.monster_definition(actor.kind));
+            let mut damage = 0;
+            for (kind, n) in self.fields_at(p) {
+                let (ty, amount) = match kind {
+                    Fire => (crate::DamageType::Heat, 4 * u16::from(n)),
+                    FieldKind::ToxicGas
+                        if second % 5 == 0
+                            && !def.is_some_and(|d| d.flags.contains("NO_BREATHE")) =>
+                    {
+                        (crate::DamageType::Biological, 2 * u16::from(n))
+                    }
+                    _ => continue,
+                };
+                let after = def.map_or(amount, |d| {
+                    if d.combat.immune(ty) {
+                        0
+                    } else {
+                        u32::from(amount).saturating_sub(d.combat.resistance(ty)) as u16
+                    }
+                });
+                damage += after;
+            }
+            if damage >= actor.hp {
+                self.kill_monster(i);
+            } else {
+                self.zombies[i].hp -= damage;
+            }
+        }
+    }
+}

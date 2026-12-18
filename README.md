@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.26.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.27.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -149,13 +149,31 @@ cargo run --quiet --locked -- --construction-info constr_chair
 cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..|1m4.|4'
 cargo run --quiet --locked -- --campaign --replay '|7v.~2~2|7' --save grid-v026.json
 cargo run --quiet --locked -- --load grid-v026.json --replay 'v.~2|7'
-cargo run --quiet --locked -- --campaign --season-days 14 --replay 'aeddvawssssssssssss|6t.|6s*2.|6'
+cargo run --quiet --locked -- --campaign --season-days 14 --start-day 18 --replay 'aeddvawssssssssssss|6t.|6s*2.|6'
 ```
 
 On seed 42, the construction example picks up a bat and jacket, builds a chair to the southwest and moves it west.
-Switch the ceiling light on to the northwest with **V** and wait ten minutes. The solar panel supplies 54 kJ to the battery.
+Switch the ceiling light on to the northwest with **V** and wait ten minutes. The solar panel supplies 44 kJ to the battery in the drizzle.
 The last example collects supplies north of the start, defeats the guard outside the door, tills the soil to the east with **T** and sows zucchini with **S**.
 With 14-day seasons the crop is ready to harvest with **H** after seven days. Use **F** at the well pump to the west to refill a vessel, then boil the water with `water_clean`.
+
+## Forecasts and environmental hazards
+
+In a campaign, press **#** to check shelter, temperature, wetness, smoke, poisoning and radiation.
+The panel shows the weather one, three and six hours ahead. Seeds need a temperature of at least 10°C.
+
+```sh
+cargo run --quiet --locked -- --campaign --replay '#' --save forecast-v027.json
+cargo run --quiet --locked -- --load forecast-v027.json --replay '#~3~3~3#'
+cargo run --quiet --locked -- --campaign --replay '|3l.+/water_clean.*2.|3e.|3'
+cargo run --quiet --locked -- --campaign --hazard fd_fire:3 --replay 'a~1#'
+cargo run --quiet --locked -- --campaign --hazard fd_toxic_gas:3 --replay 'w;78es~1#'
+```
+
+On seed 42, press **|3L.** to light a stick on the southeast bench with a match from the north shelf.
+Boil two servings of water over the fire to conserve the battery. **|3E.** uses one serving of water to reduce fire intensity by one. Smoke lingers after the flames go out.
+Use `--hazard` to start in fire, smoke, toxic gas or radioactive gas of intensity 1–3. The last example moves north, puts on a gas mask and steps back into the gas.
+The mask spends one filter charge per ten seconds in smoke or toxic gas.
 
 ## Take a side trip
 
@@ -648,7 +666,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.26.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.27.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
