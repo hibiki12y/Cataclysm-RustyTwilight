@@ -3,7 +3,8 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.15.0**, you can [treat injuries to individual body parts](#treat-a-wound).
+In **v0.18.0**, you can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
+You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
 In survival mode, you can [wear gloves and switch your shield between arms](#wear-gloves-and-a-shield).
 Melee weapons can wear out and break. [Check the condition of each weapon](#check-weapon-wear) before your next fight.
@@ -21,6 +22,53 @@ guards the tower. Time advances only when you act.
 
 Run from the repository root with Rust 1.75+ and Cargo in a UTF-8 terminal of at least 56 columns
 and 21 rows. The client reads the BN data in this checkout and runs without SDL or a tileset.
+
+## Take a side trip
+
+Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
+**G** guides you back to its entrance. Stand on the entrance and press **<** to return.
+**M** shows the shelter on the valley map. A crossing normally takes one second of the relay deadline.
+The survivor keeps equipment, injuries and stamina. Doors, enemies and loose items stay on their own maps.
+Time pauses for enemies on the other map. A grenade with a live fuse keeps you on the current map until it explodes.
+
+```sh
+cargo run --locked -- --survival --sector cave --ranged-kit glock_19 --lang en
+cargo run --quiet --locked -- --survival --sector cave --ranged-kit glock_19 --replay ':>*+.;14.<' --save cave-v018.json
+cargo run --quiet --locked -- --load cave-v018.json --replay '>,14.;14e<'
+```
+
+With seed 42 and the default shelter supplies, this fires once and leaves pistol 14 at the cave entrance.
+Load the save to retrieve the same gun and return with **14 rounds** in magazine 15.
+Use `--list-maps --expanded` for 2,501 map IDs. A map without a free starting tile can still be previewed.
+A linked sector may be quiet. A standalone `--encounter` requires monsters.
+
+## Aim and fire
+
+Use `--ranged` to enable shooting and throwing with the equipment you find.
+`--ranged-kit ID` also supplies a weapon, matching ammunition, a magazine if needed and a grenade when available.
+Try `glock_19`, `ar15`, `shortbow`, `longbow`, `sw_619` or `remington_870`.
+
+| Key                             | Action                                                                                             |
+| ------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `:`                             | Reload. A revolver or pump shotgun loads one round at a time. A bow can draw when fired.           |
+| `-`                             | Eject the magazine. Press again to remove its rounds. An integral weapon unloads directly.         |
+| `*`                             | Open the sights. Move the cursor with the movement keys or cycle visible targets with `[` and `]`. |
+| `+`                             | Spend up to ten moves steadying the weapon. Enemies can act during that time.                      |
+| Enter or `.`                    | Fire or throw. Use `*` or Esc to cancel.                                                           |
+| `;` then an item number and `@` | Select one carried item to throw. A loose ammunition pack supplies one projectile.                 |
+| `?`                             | Review the last combat exchange. Use `[` and `]` to change pages.                                  |
+
+```sh
+cargo run --quiet --locked -- --survival --ranged-kit glock_19 --replay ':*ddd+d' --save aim-v017.json
+cargo run --quiet --locked -- --load aim-v017.json --replay '.-'
+cargo run --quiet --locked -- --encounter prison_1_b_9_hidden --ranged-kit shortbow --replay '*.'
+cargo run --quiet --locked -- --item-info glock_19 --ranged
+```
+
+Shooting enables `--combat` and `--injuries`. Use `--combat` separately for melee accuracy, dodge,
+critical hits, layered clothing and armor wear. A miss still costs time and stamina.
+Wear the leather jacket over the vest with `--survival --combat --replay aeddvdx`,
+or inspect a specific piece with `--item-info kevlar --combat`.
 
 ## Treat a wound
 
@@ -229,7 +277,7 @@ open the south door and strike twice with `/s`. On seed 42 you kill the first zo
 Use `--shelter-item ID` only when starting a survival mission. Abstract templates and the mission battery at the depot
 are unavailable as shelter items. Press `=` for a wieldable `GENERIC` weapon from this square. The original gear and
 bandages keep their usual keys. With manual pickup, items marked `NO_DROP`, such as digital files, need a container.
-CRT does not yet simulate most item-specific actions, crafting, cutting damage or hit rolls.
+Enable `--combat` for cutting damage and hit rolls. Most item-specific actions and crafting remain unimplemented.
 
 ### Wear gloves and a shield
 
@@ -258,7 +306,7 @@ Leather gloves cover both hands at 95% and add 10 encumbrance per hand. The wood
 and hand at 90% and can block up to 3 damage on that arm, independently of the jacket.
 It prevents you from wielding a two-handed weapon such as the greatclub. A wooden targe
 (`--shelter-item shield_targe_wooden`) covers one arm at 55% and leaves both hands free.
-CRT does not yet simulate direct hits to hands, active shield blocks or damage to worn armor.
+Use `--combat` for damage to worn armor. Direct hits to hands and active shield blocks are still pending.
 
 ### Check weapon wear
 
@@ -452,7 +500,7 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-CRT v0.15.0 can load saves from v0.13.0 through v0.14.0 with the original BN data. Saving again upgrades the file.
+CRT v0.18.0 can load saves from v0.13.0 through v0.17.0 with the original BN data. Saving again upgrades the file.
 The entire save file, including your action history, can be up to 1 MiB.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
@@ -478,7 +526,7 @@ survivor stats, stamina, movement and pickup modes, and each item's number, loca
 Loading also restores the shield's side, the weapon wear setting, each weapon's condition, container contents and each battery's charge.
 You can resume while choosing where to pour or entering an amount to charge or discharge.
 **R** restarts at a walk with your original stamina.
-Omit `--seed`, `--survival`, `--encounter`, `--injuries`, `--wound`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
+Omit `--seed`, `--survival`, `--encounter`, `--sector`, `--ranged`, `--ranged-kit`, `--combat`, `--injuries`, `--wound`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
 Use `--save` to save a replay.
 Resume with the same BN data you used to save. CRT checks the file for corruption
 before replaying your actions. It only replaces existing files that pass its save file checks.
@@ -573,8 +621,8 @@ The liquid has no separate entry in `inventory`.
 ## Preview BN maps
 
 Choose an ID from `--list-maps` to preview a 24×24 section of terrain and furniture.
-CRT reads **2,828 named item groups** and **1,281 mapgen records** in this checkout.
-The records cover **2,261 map IDs**. The default seed is 0.
+CRT reads **2,828 named item groups** and **1,281 base mapgen records** in this checkout.
+The base records cover **2,261 map IDs**. Another 232 records add 240 IDs with overlays and rotation. The default seed is 0.
 
 ```sh
 cargo run --locked -- --list-maps
@@ -603,7 +651,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **20,010 checks** include
+run `just crt-compare` to compare Rust results with the C++ engine. The **61,006 checks** include
+6,336 terrain and furniture squares from 11 maps, 38,082 checks of melee and armor rules, 1,186 ranged checks,
 220 checks of body health, injured movement, bleeding and bandages,
 10,096 checks of monster stats, species, flags, factions and initial reactions across 631 types,
 seven checks of death drop groups and guaranteed prisoner clothing,
@@ -618,7 +667,7 @@ walking and running costs, stamina recovery, the automatic switch to walking, we
 hit location weights, armor thickness and coverage,
 and 34 fixed item and monster placements across seven BN maps and two temporary maps built from JSON.
 
-CRT supports single-level missions and encounters with doors, monster pursuit, melee combat, gear, batteries,
+CRT supports single-level missions and encounters with doors, monster pursuit, melee and ranged combat, gear, batteries,
 bandages and water containers. Full BN world generation, the complete BN combat rules, mods and
 BN save files remain outside this version.
 The Rust code and missions follow the Cataclysm and Bright
