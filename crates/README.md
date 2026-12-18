@@ -1,8 +1,8 @@
 # Rust 이식 현황
 
-[한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [생존 모드 화면](docs/survival.ko.webp) · [평화 모드 화면](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
+[한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.3의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.4의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
 두 임무 모두 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -22,11 +22,12 @@ cargo run --quiet --locked -- --survival --replay "$keys"
 `--route`는 표준 출력에 이동과 공격에 필요한 키를, 표준 오류에 `seed=42 survival=true`를 기록합니다.
 `--replay`는 같은 모드와 시드에서 입력을 재생해 최종 상태를 JSON으로 출력합니다.
 생존 모드에는 `hp`, `kills`와 살아남은 좀비의 체력·위치 목록 `zombies`가 포함됩니다.
+모든 임무에서 소지품이 있으면 `inventory`에 아이템 ID별 수량을 기록합니다. 수량이 0인 아이템은 제외하고 소지품이 비면 `inventory` 자체를 생략합니다.
 시간 단위는 이동 점수이며 100점이 게임 시간 1초입니다.
 
 | 시드 42의 완주 경로 | 제한 시간 | 소요 시간 | 남은 시간 | 최종 상태 |
 | --- | ---: | ---: | ---: | --- |
-| 생존 모드 `--survival` | 279초 | 199.06초 | 79.94초 | 송신 성공, HP 53, 3마리 처치 |
+| 생존 모드 `--survival` | 279초 | 199.06초 | 79.94초 | 송신 성공, HP 53, 3마리 처치, 붕대 3개 |
 | 평화 모드 `--seed 42` | 271초 | 193.06초 | 77.94초 | 송신 성공 |
 
 ### 전투와 추적
@@ -44,6 +45,47 @@ cargo run --quiet --locked -- --survival --replay "$keys"
   닫힌 문을 스스로 열지 못하며, 목표가 없을 때는 이동 점수를 비축하지 않습니다.
 - 체력이 0이 되면 그 행동에서 중계탑에 도착했어도 사망합니다. 시간 초과와 송신 성공보다 사망 판정이 우선합니다.
 
+### 아이템과 소지품
+
+[월드의 아이템](crt-core/src/world/items.rs)은 바닥에 놓인 묶음과 생존자가 가진 수량으로 구분합니다.
+아이템 칸에 들어서면 그 묶음을 한 번에 줍습니다. 이동 외에 추가 시간은 들지 않습니다.
+**I**를 눌러 [소지품 화면](crt/src/view/inventory.rs)을 열면 시간이 멈춥니다. **I**나 **Esc**로 닫습니다.
+
+| 표시 | BN 정의 | CRT에서 하는 일 |
+| --- | --- | --- |
+| `*` 중형 배터리 | [`medium_battery_cell`](../data/json/items/battery.json), 용량 500 | 모든 임무에서 하나를 줍고, 제한 시간 안에 중계기에 도착하면 자동으로 장착해 송신합니다. |
+| `!` 붕대 | [`bandages`](../data/json/items/comestibles/med.json), 한 묶음 3개 | 생존 모드에서 대피소 한 곳과 오두막 세 곳에 한 묶음씩 놓입니다. 지도에서 보이는 붕대는 경로 안내를 켜도 표시됩니다. |
+
+생존 모드의 이동 화면이나 소지품 화면에서 **F**를 누르면 붕대 한 개를 사용합니다.
+CRT는 `bandages_power` 4에 5를 곱해 최대 20 HP를 먼저 회복한 뒤 `move_cost` 300점에 해당하는 3초 동안 좀비의 행동을 처리합니다.
+회복량은 잃은 체력까지만 적용합니다. 체력이 가득 찼거나 붕대가 없으면 아이템과 시간을 쓰지 않습니다.
+현재 지원하는 아이템은 이 두 종류입니다. 배터리 용량은 소지품에 표시하며 충전과 방전, BN의 부위별 치료는 아직 구현하지 않았습니다.
+
+## 저장과 재개
+
+플레이 중 **P**를 누르면 시간을 쓰지 않고 저장합니다. 소지품과 지역 지도 화면에서도 저장할 수 있습니다.
+**P**는 `--save 경로`, `--load 경로`, 현재 폴더의 `crt-save.json` 순서로 저장할 파일을 정합니다.
+**R**은 불러온 시점과 관계없이 임무 시작 시점의 지형, 소지품, 적, 체력, 전투 난수 상태를 복원합니다.
+
+```sh
+cargo run --quiet --locked -- --survival --replay sssssss --save demo.json
+cargo run --quiet --locked -- --load demo.json --replay if
+cargo run --quiet --locked -- --survival --replay sssssssif
+```
+
+첫 명령은 시드 42에서 첫 좀비를 처치한 직후인 7초째에 저장합니다. 이때 체력은 91이고 붕대가 세 개 있습니다.
+두 번째는 파일을 불러와 소지품을 열고 치료합니다. 세 번째는 처음부터 같은 행동을 이어서 수행합니다.
+두 결과는 모두 체력 100, `inventory` 값 `{"bandages":2}`, 경과 시간 1,000점으로 일치합니다.
+
+- `--save`를 지정하면 정상 종료 후 자동 저장합니다. 대화형 터미널이 없으면 화면에 표시한 상태를 저장하고,
+  `--replay`와 함께 쓰면 지정한 키를 모두 재생한 뒤 저장합니다. 리플레이 키에는 `p`를 넣을 수 없습니다.
+- `--load`와 `--save`는 일반 플레이나 `--replay`에서만 사용합니다. `--load`는 저장된 시드와 모드를 복원하므로
+  `--seed`와 `--survival`을 함께 지정할 수 없습니다. `--load`만 쓰면 **P**를 누르기 전까지 원본 파일을 유지합니다.
+- [CRT 저장 파일](crt/src/checkpoint.rs)은 행동 기록을 재생해 문, 소지품, 좀비의 위치와 남은 이동 점수, 전투 난수 상태를 복구합니다.
+  같은 CRT 버전과 BN 데이터를 사용해야 합니다. 체크섬으로 손상 여부를 검사하고 지도나 규칙 데이터가 달라지면 불러오기를 중단합니다.
+  기존 파일은 유효한 CRT 저장 파일인 경우에만 교체합니다. BN 저장 파일은 호환되지 않습니다.
+- 대화형 플레이에서는 시작 전에 `--save` 경로에 임시 파일을 쓸 수 있는지 확인합니다. 카탈로그가 읽는 BN 데이터 폴더 안에는 JSON 저장 파일을 만들 수 없습니다.
+
 ## 월드 생성과 경로 안내
 
 1. [지역 지도](crt-core/src/overmap/mod.rs)는 5×5 구역에 강, 다리 두 곳, 대피소, 창고, 중계탑과 오두막 세 채를 배치하고 도로를 잇습니다.
@@ -56,8 +98,7 @@ cargo run --quiet --locked -- --survival --replay "$keys"
    첫 구간의 문과 적, 난수 상태를 다음 구간에 이어서 사용합니다. 완주 시간에 40%를 더하고 초 단위로 올림해 제한 시간을 정합니다.
 4. [대화형 입력과 리플레이](crt/src/controls.rs)는 같은 키 처리 코드를 사용합니다.
    `M`으로 지역 지도를 보거나 `G`로 경로를 확인해도 게임 시간은 흐르지 않습니다.
-   [도보 안내](crt/src/view/valley.rs)는 이동과 문 열기에 걸리는 시간을 표시합니다. 전투에 걸리는 시간은 별도로 고려해야 합니다.
-   `R`은 문, 적, 체력과 전투 난수까지 시작 상태로 복원합니다.
+   [도보 안내](crt/src/view/valley.rs)는 이동과 문 열기에 걸리는 시간을 표시합니다. 전투와 치료에 걸리는 시간은 별도로 고려해야 합니다.
 
 [SplitMix64](crt-core/src/random.rs)를 사용하며 지도 생성과 전투의 난수열을 분리합니다.
 같은 CRT 빌드와 데이터에서 같은 모드와 시드로 시작하면 입력을 재현할 수 있습니다. 시드는 부호 없는 64비트 정수입니다.
@@ -131,7 +172,10 @@ cargo test --locked --release --test library mapgen_id_sweep -- --ignored
   [통합 테스트](crt-core/tests/checkout.rs)는 시드 42의 25개 구역을 역순으로 생성해 한 번에 만든 지도의 14,400칸과 대조합니다.
 - [전투 테스트](crt-core/tests/combat.rs)는 공격과 반격 순서, 속도별 행동 횟수, 추적과 문으로 가린 시야를 검사합니다.
   [기본 좀비 데이터 테스트](crt-core/tests/monsters.rs)는 원본 수치와 잘못된 입력 처리를 확인합니다.
+- [아이템 테스트](crt-core/tests/items.rs)는 습득과 소모, 치료와 피격 순서를 확인합니다.
+  [저장과 재개 테스트](crt/tests/checkpoint.rs)는 별도 프로세스에서 재개한 결과를 중단 없이 진행한 결과와 대조하고 손상된 파일을 보호하는지 확인합니다.
 - [`valley_seed_sweep`과 `survival_seed_sweep`](crt/src/tests.rs)은 평화 모드와 생존 모드에서 각각 시드 0부터 1023까지 1,024개의 완주 입력을 재생합니다.
+  생존 모드에서는 각 시드의 경로 중간에 저장 데이터를 만들고 다시 읽어 좀비의 추적 상태와 행동 점수, 완주 결과를 연속 플레이와 비교합니다.
   [`mapgen_id_sweep`](crt-core/tests/library.rs)은 시드 42로 모든 미리보기 ID의 크기와 지역 치환 결과를 확인합니다.
 - 고정 임무 [황혼 중계소](crt/data/relay.json)의 기존 입력도 유지합니다. 아래 경로는 3,800점 중 3,300점을 쓰고 송신에 성공합니다.
 
@@ -149,11 +193,12 @@ cargo run --quiet --locked -- --replay "dd wwwww wwwww dddddd dddddd dddddd"
 just crt-compare
 ```
 
-[Rust 비교 프로그램](crt-core/examples/compare_bn.rs)은 기준 커밋에서 총 8,520건을 대조합니다.
+[Rust 비교 프로그램](crt-core/examples/compare_bn.rs)은 기준 커밋에서 총 8,524건을 대조합니다.
 지형 815종과 가구 495종의 비용·기호·문 전환·플래그, 49×49 영역의 선분 2,401개, 이동 196가지,
-지도 8개 구역의 4,608칸, 기본 좀비의 수치 5개가 대상입니다. 각 칸의 지형과 가구 ID를 모두 확인하며, 차이가 있으면 첫 불일치를 출력하고 실패합니다.
+지도 8개 구역의 4,608칸, 기본 좀비의 수치 5개, 아이템 수치 4개가 대상입니다. 각 칸의 지형과 가구 ID를 모두 확인하며, 차이가 있으면 첫 불일치를 출력하고 실패합니다.
 좀비 비교 범위는 `hp`, `speed`, `vision_night`, `melee_dice`, `melee_dice_sides`입니다.
-C++과 전투 결과가 일치하는지는 이 검사로 판단할 수 없습니다.
+아이템은 중형 배터리의 `capacity`와 붕대의 `charges`, 치료 행동의 `bandages_power`와 `move_cost`를 대조합니다.
+이 검사는 BN이 읽은 수치를 확인합니다. 실제 전투와 치료 결과에는 CRT의 규칙을 적용합니다.
 지도 표본에는 큰 지도의 일부인 `urban_20_2`와 `lumbermill_1_1_roof`도 포함됩니다.
 
 원본 엔진과 기준 데이터가 그대로라면 기존 파일로 다시 비교할 수 있습니다.
@@ -164,9 +209,9 @@ cargo run --locked -p crt-core --example compare_bn -- test_user_dir_crt/crt-ref
 
 ## 다음 이식 단위
 
-1. 임무 전용 배터리를 일반 아이템으로 옮기고 인벤토리에서 습득과 사용을 처리합니다.
-2. 저장과 재개를 구현하고, 중단 없이 진행한 경우와 재개한 경우의 행동 결과를 비교합니다.
-3. 적과 무기 종류를 늘리고, 공격 범위와 피해량에 따른 전투 결과를 검증합니다.
+1. 적과 무기 종류를 늘리고 공격 범위와 피해량에 따른 전투 결과를 검증합니다.
+2. 무기와 방어구를 소지품에서 장착하고 교체할 수 있도록 확장합니다.
+3. 원본 지도에 지정된 아이템과 몬스터의 배치 규칙을 이식하고 BN과 대조합니다.
 
 원본을 갱신할 때는 `git fetch upstream` 후 기준 커밋과 새 `upstream/main` 사이의
 `src/map`, `src/mapgen`, `src/regional_settings.cpp`, `src/math`, `data/json` 변경을 확인합니다.
