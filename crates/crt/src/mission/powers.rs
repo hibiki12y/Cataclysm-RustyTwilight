@@ -70,6 +70,8 @@ pub struct PowerOptions {
     pub surgery_kit: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mutation_kit: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub smart_purifier: bool,
     #[serde(skip_serializing_if = "StartingPowers::is_empty")]
     pub(crate) active_mutations: StartingPowers,
     pub magical_nights: bool,
@@ -164,19 +166,28 @@ impl PowerOptions {
         }
         // Imported or profession traits and future doses may grant an
         // ability without an explicit starter. Retain older save rules.
-        let abilities =
-            powers_allowed && (self.mutation_kit || world.mutations().any(|m| m.power.is_some()));
+        let abilities = powers_allowed
+            && (self.mutation_kit
+                || self.smart_purifier
+                || world.mutations().any(|m| m.power.is_some()));
         if self.mutation_kit || abilities {
             world.enable_mutation_progression()?;
         }
         if abilities {
             world.enable_mutation_powers()?;
         }
+        if self.smart_purifier {
+            world.enable_smart_purification()?;
+        }
         let data = world.map().catalog();
         let kind = |id: &str| {
             data.item_kind(id)
                 .with_context(|| format!("missing starting item {id}"))
         };
+        if self.smart_purifier {
+            let id = world.give_starting_item(kind("purifier_smart_shot")?)?;
+            ensure!(world.is_smart_shot(id), "missing smart purifier action");
+        }
         if self.mutation_kit {
             world.give_starting_item(kind("syringe")?)?;
             for (name, count) in [

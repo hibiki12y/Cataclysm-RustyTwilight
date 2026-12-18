@@ -13,6 +13,7 @@ pub enum PowersPage {
     #[default]
     Mutations,
     Abilities,
+    Purify,
     Doses,
     Implants,
     Install,
@@ -29,6 +30,9 @@ impl PowersPage {
         if world.mutation_powers_enabled() {
             tabs.push(Abilities)
         }
+        if world.smart_purification_enabled() {
+            tabs.push(Purify)
+        }
         tabs.extend([Doses, Implants, Install, Fuel]);
         if world.surgery_enabled() {
             tabs.extend([Remove, Grid]);
@@ -42,6 +46,7 @@ impl PowersPage {
         match self {
             Self::Mutations => 'v',
             Self::Abilities => 'a',
+            Self::Purify => 'p',
             Self::Doses => 'd',
             Self::Implants => 'b',
             Self::Install => 'i',
@@ -217,6 +222,13 @@ impl PowersReport {
                 }
                 Install | Books => plain && self.units == 0 && self.moves > 0,
                 Remove => false,
+                Purify => {
+                    plain
+                        && self.complete
+                        && self.moves > 0
+                        && self.units == 1
+                        && world.last_purified().is_some()
+                }
                 Doses => {
                     plain
                         && self.complete
@@ -317,6 +329,7 @@ impl PowersMenu {
         match self.page {
             Mutations => world.mutations().count(),
             Abilities => world.mutation_powers().count(),
+            Purify => world.purification_targets().len(),
             Implants | Remove => world.installed_bionics().count(),
             Grid => usize::from(world.implant_grid_limit() > 0),
             Spells => world.known_spells().count(),
@@ -377,6 +390,15 @@ impl PowersMenu {
         };
         match self.page {
             Mutations => anyhow::bail!("traits are automatic"),
+            Purify => {
+                let target = *next
+                    .purification_targets()
+                    .get(self.index)
+                    .context("no eligible mutation")?;
+                let shot = next.smart_purifier().context("no smart shot")?;
+                next.purify_mutation(shot, target)?;
+                report.units = 1;
+            }
             Abilities => {
                 let (id, power) = next
                     .mutation_powers()
@@ -804,6 +826,19 @@ impl PowersMenu {
         }
         match self.page {
             Mutations => menu["id"] = json!(world.mutations().nth(self.index).map(|m| &m.id)),
+            Purify => {
+                let targets = world.purification_targets();
+                let target = targets.get(self.index);
+                let shot = world.smart_purifier();
+                let cost = shot
+                    .zip(target)
+                    .and_then(|(id, name)| world.purification_preview(id, name));
+                menu["id"] = json!(target);
+                menu["instance"] = json!(shot);
+                menu["moves"] = json!(cost.map(|c| c.moves));
+                menu["preview"] = json!(cost);
+                menu["accepts_mutagen"] = json!(world.accepts_mutagen());
+            }
             Abilities => {
                 if let Some((id, power)) = world.mutation_powers().nth(self.index) {
                     menu["id"] = json!(id);

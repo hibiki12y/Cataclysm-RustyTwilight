@@ -36,10 +36,10 @@ pub use world::{
     BnSave, BuildActivity, BuildReport, ButcheryReport, CombatCondition, CombatReport, Combatant,
     Corpse, Crop, CropStage, DamageReport, Exposure, FoodState, Freshness, GridPower, HitResult,
     Injuries, InjuryKind, Item, ItemInstance, LiquidStack, Load, Monster, NeedDeath, Needs,
-    Outcome, PartHealth, Posture, RangedPreview, RangedReport, RangedWeaponState, SpellHit,
-    SpellPreview, SpellProgress, SpellReport, SpellStatus, StartSite, SurgeryPreview,
-    SurgeryReport, Survivor, Visibility, WeaponCondition, WeaponWear, WeaponWearEvent, World,
-    WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
+    Outcome, PartHealth, Posture, PurificationPreview, RangedPreview, RangedReport,
+    RangedWeaponState, SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus, StartSite,
+    SurgeryPreview, SurgeryReport, Survivor, Visibility, WeaponCondition, WeaponWear,
+    WeaponWearEvent, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

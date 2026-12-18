@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub(super) struct DoseEvent {
     pub(super) at: u64,
     pub(super) item: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) target: Option<String>,
 }
 
 #[derive(Default)]
@@ -117,7 +119,9 @@ impl Mutations {
         let mut stack: Vec<_> = data
             .mutations()
             .filter(|m| {
-                (m.progression_supported() || (self.powered.is_some() && m.power.is_some()))
+                (m.progression_supported()
+                    || (self.powered.is_some() && m.power.is_some())
+                    || (self.smart && !m.limits.restricts_gear.is_empty()))
                     && !m.category.is_empty()
                     && (if category == "ANY" {
                         m.valid
@@ -141,7 +145,7 @@ impl Mutations {
             {
                 continue;
             }
-            if self.eligible(data, m) {
+            if self.eligible(data, m) || (self.smart && self.replace_conflicts(data, m).is_some()) {
                 candidates.push(m);
             } else {
                 for group in [&m.prereqs, &m.prereqs2] {
@@ -154,11 +158,17 @@ impl Mutations {
         if !candidates.is_empty() {
             candidates.sort_unstable_by_key(|m| &m.id);
             let index = self.rolls.below(candidates.len() as u64) as usize;
-            self.acquire(data, candidates[index]);
+            let selected = candidates[index];
+            if self.smart && !self.eligible(data, selected) {
+                *self = self
+                    .replace_conflicts(data, selected)
+                    .expect("checked replacement");
+            }
+            self.acquire(data, selected);
         }
     }
 
-    fn removable(&self, data: &Catalog, m: &Mutation) -> bool {
+    pub(super) fn removable(&self, data: &Catalog, m: &Mutation) -> bool {
         self.active.contains(&m.id)
             && !m.threshold
             && m.purifiable
@@ -267,7 +277,7 @@ impl Mutations {
         elapsed: u64,
     ) -> Result<()> {
         ensure!(
-            saved.progression.is_some() == self.progression.is_some(),
+            saved.smart == self.smart && saved.progression.is_some() == self.progression.is_some(),
             "changed mutation mode"
         );
         let Some(events) = &saved.progression else {
@@ -282,7 +292,13 @@ impl Mutations {
             );
             previous = Some(event.at);
             let def = data.item_definition(&event.item).context("unknown dose")?;
-            if let Some(iv) = &def.injection {
+            ensure!(check.accepts_mutagen(), "mutagen rejected by survivor");
+            if let Some(target) = &event.target {
+                ensure!(def.smart_shot.is_some(), "target on ordinary dose");
+                check = check
+                    .without_target(data, target)
+                    .context("invalid purifier target")?;
+            } else if let Some(iv) = &def.injection {
                 check.apply_iv(data, iv)?;
             } else {
                 check.oral(data, def.mutagen.as_ref().context("not a mutagen")?);
@@ -367,6 +383,7 @@ impl<'a> World<'a> {
     /// One dose consumes one charge. Keep the tool and the empty vessel.
     pub fn inject_mutagen(&mut self, id: u64) -> Result<()> {
         ensure!(self.hp > 0 && self.has_syringe(), "need a syringe");
+        ensure!(self.accepts_mutagen(), "mutagen rejected by survivor");
         let stack = self.injection(id).context("select a carried serum")?;
         let data = self.map.catalog();
         let def = data.definition_for_item(stack.kind).expect("known serum");
@@ -382,9 +399,11 @@ impl<'a> World<'a> {
             .push(DoseEvent {
                 at: next.elapsed_moves,
                 item: def.id.clone(),
+                target: None,
             });
         next.remove_liquid_portions(id, 1);
         next.resize_mutation_health();
+        next.displace_mutation_gear();
         next.spell_pain(-change.pain);
         next.adjust_morale(change.morale);
         if let Some(noise) = change.sound {

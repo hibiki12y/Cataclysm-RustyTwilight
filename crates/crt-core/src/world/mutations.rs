@@ -4,10 +4,12 @@
 mod abilities;
 mod effects;
 mod progression;
+mod purification;
 use super::World;
 use crate::{random::Random, Catalog, Item, Mutagen, Mutation, MutationEffects};
 use anyhow::{ensure, Context, Result};
 use progression::DoseEvent;
+pub use purification::PurificationPreview;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -29,6 +31,8 @@ pub(super) struct Mutations {
     progression: Option<Vec<DoseEvent>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     powered: Option<std::collections::BTreeMap<String, u64>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    smart: bool,
     #[serde(skip)]
     modifiers: crate::MutationModifiers,
     #[serde(skip)]
@@ -53,17 +57,25 @@ impl Mutations {
             && has(&m.prereqs2)
             && has(&m.threshreq)
             && (self.progression.is_none() || self.has_tier(data, m))
-            && self.active.is_disjoint(&m.cancels)
             && self.active.iter().all(|id| {
                 let other = data.mutation(id).expect("validated trait");
-                !other.cancels.contains(&m.id)
-                    && (other.types.is_disjoint(&m.types) || other.changes_to.contains(&m.id))
+                if self.smart {
+                    !other.limits.prevents.contains(&m.id)
+                        && (!Self::conflicts(m, other) || self.base.contains(id))
+                } else {
+                    !m.cancels.contains(id)
+                        && !other.cancels.contains(&m.id)
+                        && (other.types.is_disjoint(&m.types) || other.changes_to.contains(&m.id))
+                }
             })
     }
 
     fn acquire(&mut self, data: &Catalog, m: &Mutation) {
-        self.active
-            .retain(|id| !data.mutation(id).expect("known").changes_to.contains(&m.id));
+        self.active.retain(|id| {
+            let other = data.mutation(id).expect("known");
+            !(other.changes_to.contains(&m.id)
+                || self.smart && self.base.contains(id) && Self::conflicts(m, other))
+        });
         self.active.insert(m.id.clone());
         self.acquired.push(m.id.clone());
     }
@@ -245,6 +257,7 @@ impl<'a> World<'a> {
             acquired: Vec::new(),
             progression: None,
             powered: None,
+            smart: false,
             modifiers: Default::default(),
             #[cfg(feature = "lua")]
             appearance: Default::default(),
@@ -298,6 +311,7 @@ impl<'a> World<'a> {
             if let Some(events) = &mut state.progression {
                 events.push(DoseEvent {
                     at: self.elapsed_moves,
+                    target: None,
                     item: data
                         .definition_for_item(item)
                         .expect("known dose")
@@ -306,6 +320,7 @@ impl<'a> World<'a> {
                 });
                 state.oral(data, dose);
                 self.resize_mutation_health();
+                self.displace_mutation_gear();
             } else {
                 state.dose(data, dose);
             }

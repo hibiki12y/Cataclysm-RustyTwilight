@@ -66,8 +66,9 @@ pub enum CampaignRules {
     LuaDevices,
     Mutagenics,
     ActiveMutations,
-    #[default]
     CombatEffects,
+    #[default]
+    Purification,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

@@ -219,6 +219,13 @@ impl Slot {
         Ok(())
     }
 
+    pub(super) fn smart_shot(&self) -> Option<super::items::SmartShot> {
+        (self.category == "MED").then_some(super::items::SmartShot {
+            health: self.healthy,
+            stimulant: self.stimulant,
+        })
+    }
+
     pub(super) fn resolve(&self, def: &ItemDefinition) -> Option<FoodStats> {
         // Slots survive copy-from even when the child declares a different
         // type. In BN fungal_seeds is ammunition and still has a food slot.

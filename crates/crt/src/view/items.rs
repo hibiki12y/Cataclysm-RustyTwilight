@@ -458,6 +458,14 @@ impl View {
                     "Enter / . 놓기   D 방향 지정   E 벗기",
                     "Enter / . drop   D direction   E take off",
                 ),
+                Some(Outcome::Blocked)
+                    if selected.is_some_and(|it| world.mutation_blocks_gear(it.kind)) =>
+                {
+                    tr(
+                        "Enter / . 놓기   D 방향 지정   변이로 착용 불가",
+                        "Enter / . drop   D direction   Mutation prevents wearing",
+                    )
+                }
                 Some(Outcome::HandsBusy) => tr(
                     "Enter / . 놓기   D 방향   E 양손 무기·방패 충돌",
                     "Enter / . drop   D direction   E hands busy",

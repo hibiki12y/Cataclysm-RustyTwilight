@@ -220,3 +220,6 @@ fn invalid_chain_rejected_atomically() {
 mod abilities;
 #[path = "mutations/progression.rs"]
 mod progression;
+
+#[path = "mutations/purification.rs"]
+mod purification;

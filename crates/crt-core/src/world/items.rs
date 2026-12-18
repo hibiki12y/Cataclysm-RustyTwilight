@@ -682,6 +682,9 @@ impl World<'_> {
             return Outcome::Blocked;
         };
         let kind = item.kind;
+        if !item.equipped && self.mutation_blocks_gear(kind) {
+            return Outcome::Blocked;
+        }
         if !item.equipped && self.incompatible_gear(item) {
             return Outcome::HandsBusy;
         }
@@ -867,5 +870,17 @@ impl World<'_> {
             self.armor_protection(item)
                 .expect("placed armor requires stats")
         })
+    }
+}
+
+impl World<'_> {
+    /// A body change forces the garment off even if there is no pocket
+    /// space. On a NOITEM tile keep it in hand luggage until it can be dropped.
+    pub(super) fn push_off_armor(&mut self, id: u64) {
+        if self.can_drop_at(self.player) {
+            self.place_carried(id, 1, self.player);
+        } else {
+            self.items.worn.remove(id);
+        }
     }
 }

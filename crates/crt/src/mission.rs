@@ -204,6 +204,10 @@ impl Start<'_> {
             "a building site needs a new campaign"
         );
         ensure!(
+            !self.powers.smart_purifier || self.campaign_rules >= CampaignRules::Purification,
+            "smart purification requires a new campaign"
+        );
+        ensure!(
             self.powers.active_mutations.is_empty()
                 || self.campaign_rules >= CampaignRules::ActiveMutations,
             "active mutation starters require a new campaign"
@@ -229,6 +233,7 @@ impl Start<'_> {
                         && !self.powers.augmentation_kit
                         && !self.powers.surgery_kit
                         && !self.powers.mutation_kit
+                        && !self.powers.smart_purifier
                         && self.powers.active_mutations.is_empty()
                         && (self.powers.is_empty() || save.includes_progress())
                         && self.shelter_item.is_none()

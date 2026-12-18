@@ -35,7 +35,7 @@ const HELP: &str =
     [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
-    [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit] [--mutation-kit] [--active-mutation ID] [--magical-nights]
+    [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit] [--mutation-kit] [--smart-purifier] [--active-mutation ID] [--magical-nights]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--quest-giver NPC_ID] [--quest-id MISSION_ID] [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
@@ -99,6 +99,9 @@ const HELP: &str =
                    Use 0A and . to toggle or trigger. Choose BIOLUM1, BIOLUM2,
                    M_BLOOM, NAUSEA, SHELL2, VINES3, VOMITOUS, WEB_ROPE,
                    WEB_WEAVER or WINGS_INSECT. Can be combined with --mutation-kit.
+  --smart-purifier Carry one prefilled syringe. Enable mutation conflicts, clothing
+                   restrictions and selective purification. Use 0P, select a trait
+                   and press . to remove it. Try --mutation-kit --replay '0d.0p.'.
   --mutation-kit   Carry a syringe, alpha and beast serums, generic serum and purifier.
                    Open 0D, select a test tube and press . to inject one dose.
                    Check category scores and threshold progress in 0V.
@@ -681,6 +684,14 @@ fn main() -> Result<()> {
                 powers.active_mutations.add(&id)?;
                 continue;
             }
+            Some("--smart-purifier") => {
+                ensure!(
+                    !powers.smart_purifier,
+                    "--smart-purifier can only be used once"
+                );
+                powers.smart_purifier = true;
+                continue;
+            }
             Some("--mutation-kit") => {
                 ensure!(!powers.mutation_kit, "--mutation-kit can only be used once");
                 powers.mutation_kit = true;
@@ -894,6 +905,7 @@ fn main() -> Result<()> {
                     && quest_id.is_none()
                     && !powers.surgery_kit
                     && !powers.augmentation_kit
+                    && !powers.smart_purifier
                     && !powers.mutation_kit
                     && powers.active_mutations.is_empty()),
             "--import-bn-world cannot add a site, mission, hazard or supplies"
@@ -941,8 +953,8 @@ fn main() -> Result<()> {
                 && matches!(command, Command::Character(creation::Query::Profile))
                 && !powers.augmentation_kit
                 && !powers.surgery_kit
-                && !powers.mutation_kit && powers.active_mutations.is_empty()),
-        "--augmentation-kit, --mutation-kit, --active-mutation, --surgery-kit and --magical-nights require --campaign"
+                && !powers.smart_purifier && !powers.mutation_kit && powers.active_mutations.is_empty()),
+        "--augmentation-kit, --mutation-kit, --smart-purifier, --active-mutation, --surgery-kit and --magical-nights require --campaign"
     );
     ensure!(
         quest_giver.is_none() || campaign,
@@ -2061,6 +2073,14 @@ fn report(game: &Mission) -> serde_json::Value {
                     "threshold":w.mutation_threshold().map(|(id,tier)|json!({"category":id,"tier":tier})),
                     "modifiers":w.mutation_modifiers(),
                     "syringe":w.has_syringe(),
+                });
+            }
+            if w.smart_purification_enabled() {
+                result["powers"]["purification"] = json!({
+                    "shot":w.smart_purifier(),
+                    "targets":w.purification_targets(),
+                    "last":w.last_purified(),
+                    "accepts_mutagen":w.accepts_mutagen(),
                 });
             }
             if w.surgery_enabled() {

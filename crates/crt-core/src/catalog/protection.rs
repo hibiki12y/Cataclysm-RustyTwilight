@@ -51,12 +51,14 @@ const RESISTS: [&str; 5] = [
 pub(super) struct Material {
     pub(super) chip: i32,
     pub(super) conductive: bool,
+    pub(super) soft: bool,
     values: [u16; RESISTS.len()],
 }
 
 pub(super) struct MaterialEdit {
     chip: Option<i32>,
     conductive: Option<bool>,
+    soft: Option<bool>,
     values: [Option<u16>; RESISTS.len()],
 }
 
@@ -91,6 +93,7 @@ impl MaterialEdit {
         Ok(Self {
             chip,
             conductive,
+            soft: record.get("soft").and_then(Value::as_bool),
             values,
         })
     }
@@ -103,6 +106,7 @@ impl MaterialEdit {
     pub(super) fn apply(self, mut base: Material) -> Material {
         base.chip = self.chip.unwrap_or(base.chip);
         base.conductive = self.conductive.unwrap_or(base.conductive);
+        base.soft = self.soft.unwrap_or(base.soft);
         for (slot, value) in base.values.iter_mut().zip(self.values) {
             if let Some(value) = value {
                 *slot = value;

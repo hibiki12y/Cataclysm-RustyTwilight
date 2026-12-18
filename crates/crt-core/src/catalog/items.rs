@@ -129,6 +129,10 @@ pub struct ItemDefinition {
     pub mutagen: Option<super::Mutagen>,
     #[serde(skip)]
     pub injection: Option<super::Injection>,
+    #[serde(skip)]
+    pub(crate) smart_shot: Option<SmartShot>,
+    #[serde(skip)]
+    pub(crate) soft: bool,
     /// Martial manuals occur in both legacy BOOK and modern book_data records.
     #[serde(skip)]
     pub martial_art: Option<String>,
@@ -469,6 +473,9 @@ impl Sources {
                         .iter()
                         .filter_map(|id| materials.get(id))
                         .any(|mat| mat.conductive));
+            if loaded.slot["use_action"] == "PURIFY_SMART" {
+                def.smart_shot = loaded.food.smart_shot();
+            }
             let mask = if matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") {
                 ArmorStats::respirator(&loaded.slot)?
             } else {
@@ -497,6 +504,7 @@ impl Sources {
                     chip_resistance: chip_resistance(&components, true),
                 };
                 if let Some(&stats) = armor {
+                    def.soft = components.iter().any(|m| m.soft);
                     let profile =
                         ArmorProfile::read(stats, def, &loaded.slot, &components, max_damage)
                             .with_context(|| format!("{}: {id}", loaded.location))?;
@@ -960,4 +968,11 @@ pub(super) fn tags(record: &Value, key: &str, output: &mut BTreeSet<String>) -> 
         }
     }
     Ok(())
+}
+
+/// Medical use is separate from food so NO_INGEST shots cannot be eaten.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct SmartShot {
+    pub health: i32,
+    pub stimulant: i32,
 }

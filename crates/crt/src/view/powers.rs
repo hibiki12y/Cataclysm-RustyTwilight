@@ -14,6 +14,7 @@ impl Language {
         match page {
             Mutations => self.text("돌연변이", "Mutations"),
             Abilities => self.text("능동 변이", "Abilities"),
+            Purify => self.text("선택 정화", "Selective purification"),
             Doses => self.text("유발제·정화제", "Doses"),
             Implants => self.text("생체공학", "Bionics"),
             Install => self.text("모듈 설치", "Install CBM"),
@@ -55,6 +56,11 @@ impl View {
                 _ => tr("변이 사용", "Ability used"),
             }
             .into(),
+            Purify => format!(
+                "{} {}",
+                tr("정화 완료", "Purified"),
+                game.world.last_purified()?
+            ),
             Doses if game.world.mutation_progression() => {
                 format!("{} {}", tr("투여 후 변이 수", "Traits after dose"), r.units)
             }
@@ -132,7 +138,12 @@ impl View {
                     tr("일시 정지", "PAUSED")
                 )),
             ),
-            line(if w.mutation_powers_enabled() {
+            line(if w.smart_purification_enabled() {
+                tr(
+                    "V 변이  A 능동  D 투약  P 선택 정화  [ ] 이동",
+                    "V traits A abilities D doses P purify [ ] tabs",
+                )
+            } else if w.mutation_powers_enabled() {
                 tr(
                     "V 변이  A 능동 변이  D 투약  B 생체  [ ] 이동",
                     "V traits A abilities D doses B implants [ ] tabs",
@@ -383,6 +394,58 @@ impl View {
                 }
                 tr(". 켜기 / 끄기 / 사용", ". toggle or use")
             }
+            Purify => {
+                entries.extend(w.purification_targets().into_iter().map(str::to_owned));
+                if !w.accepts_mutagen() {
+                    details.push(tr("몸이 변이 약물을 거부합니다.", "Mutagens rejected.").into());
+                } else if let Some(shot) = w.smart_purifier() {
+                    details.push(format!(
+                        "#{shot}  {}",
+                        w.item_id(w.instance(shot).expect("held medicine").kind)
+                    ));
+                    if let Some(cost) = entries
+                        .get(menu.index)
+                        .and_then(|name| w.purification_preview(shot, name))
+                    {
+                        details.push(format!(
+                            "{} {}s  ·  {}",
+                            tr("소요", "Duration"),
+                            seconds(cost.moves.into()),
+                            if cost.syringe_on_ground {
+                                tr("빈 주사기는 바닥에", "Syringe on floor")
+                            } else {
+                                tr("빈 주사기 반환", "Returns a syringe")
+                            }
+                        ));
+                        details.push(format!(
+                            "{} +{}  {} {:+}  {} {:+}",
+                            tr("통증", "Pain"),
+                            cost.pain,
+                            tr("건강", "Health"),
+                            cost.health,
+                            tr("자극", "Stim"),
+                            cost.stimulant
+                        ));
+                    } else if !entries.is_empty() {
+                        details.push(
+                            tr("현재 사용할 수 없습니다.", "Unavailable in current state.").into(),
+                        );
+                    }
+                } else {
+                    details.push(tr("스마트 정화제 필요", "Smart shot required").into());
+                }
+                details.push(
+                    tr(
+                        "선천 특성과 임계점으로 보호된 변이는 제외됩니다.",
+                        "Innate and threshold-locked traits are protected.",
+                    )
+                    .into(),
+                );
+                tr(
+                    ". 선택한 변이 하나 정화   Esc 취소",
+                    ". purify one selected trait   Esc cancel",
+                )
+            }
             Doses => {
                 let mut injecting = false;
                 for it in menu.items(w) {
@@ -453,7 +516,9 @@ impl View {
                         it.id, food.portions, definition.id
                     ));
                 }
-                if injecting {
+                if !w.accepts_mutagen() {
+                    tr("몸이 변이 약물을 거부합니다.", "Mutagens rejected.")
+                } else if injecting {
                     tr(
                         ". 한 번 주사 · 빈 용기는 남습니다.",
                         ". inject one dose and keep the container",

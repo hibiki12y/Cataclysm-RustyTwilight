@@ -271,6 +271,9 @@ impl Language {
                 if world.mutation_powers_enabled() {
                     tabs.push(('a', tr("능동 변이", "Abilities")));
                 }
+                if world.smart_purification_enabled() {
+                    tabs.push(('p', tr("선택 정화", "Purify")));
+                }
                 if world.surgery_enabled() {
                     tabs.extend([('x', tr("제거", "Remove")), ('g', tr("전력망", "Grid"))]);
                 }

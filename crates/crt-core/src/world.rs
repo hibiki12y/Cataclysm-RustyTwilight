@@ -50,6 +50,7 @@ pub use lifecycle::{ButcheryReport, Corpse};
 pub use magic::{SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus};
 pub use martial::ActiveBuff;
 pub use mobility::Posture;
+pub use mutations::PurificationPreview;
 pub use needs::{NeedDeath, Needs};
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
 pub use senses::Visibility;

@@ -93,6 +93,13 @@ impl World<'_> {
         let Some(food) = self.food(id) else {
             return Outcome::NotFood;
         };
+        if !self.accepts_mutagen()
+            && self
+                .item_definition(food.kind)
+                .is_some_and(|def| def.mutagen.is_some())
+        {
+            return Outcome::Blocked;
+        }
         if food.freshness == Freshness::Rotten {
             return Outcome::Spoiled;
         }

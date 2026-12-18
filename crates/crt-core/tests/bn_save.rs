@@ -462,3 +462,44 @@ fn inborn_debug_traits_do_not_bypass_progress_checks() {
     assert!(w.import_bn_save(&bad).is_err());
     assert_eq!(before, bytes(&w));
 }
+
+/// BN imports can contain acquired mutations without individual dose events.
+/// Keep inborn traits and known prerequisites intact while replaying the cure.
+#[test]
+fn smart_shot_removes_only_imported_leaves() {
+    let mut v = fixture();
+    v["player"]["traits"] = json!(["QUICK"]);
+    v["player"]["mutations"] = json!({"QUICK":{}, "NIGHTVISION":{}, "FEL_EYE":{}});
+    let save = BnSave::parse(&encoded(v), data()).unwrap();
+    let start = || {
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        w.enable_mutation_progression().unwrap();
+        w.enable_mutation_powers().unwrap();
+        w.enable_smart_purification().unwrap();
+        let shot = w
+            .give_starting_item(data().item_kind("purifier_smart_shot").unwrap())
+            .unwrap();
+        (w, shot)
+    };
+    let (mut w, shot) = start();
+    assert_eq!(w.purification_targets(), ["FEL_EYE"]);
+    let before = bytes(&w);
+    assert!(w.purify_mutation(shot, "QUICK").is_err());
+    assert!(w.purify_mutation(shot, "NIGHTVISION").is_err());
+    assert_eq!(bytes(&w), before);
+    w.purify_mutation(shot, "FEL_EYE").unwrap();
+    assert!(w.has_mutation("QUICK") && w.has_mutation("NIGHTVISION"));
+    assert_eq!(w.purification_targets(), ["NIGHTVISION"]);
+    let (mut copy, _) = start();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&copy), bytes(&w));
+    let mut forged: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+    forged["mutations"]["imported"] = json!([]);
+    let (mut fresh, _) = start();
+    assert!(fresh
+        .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| unreachable!())
+        .is_err());
+    assert_eq!(bytes(&fresh), before);
+}

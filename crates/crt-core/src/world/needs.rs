@@ -160,9 +160,12 @@ impl Needs {
             self.bloated_seconds = 300;
         }
         self.hunger = self.deficit();
-        self.health = self.health.saturating_add(stats.healthy).clamp(-200, 200);
         self.fatigue = self.fatigue.saturating_sub(stats.fatigue_mod).max(0);
-        let stim = stats.stimulant;
+        self.medication(stats.healthy, stats.stimulant);
+    }
+
+    pub(super) fn medication(&mut self, health: i32, stim: i32) {
+        self.health = self.health.saturating_add(health).clamp(-200, 200);
         let cap = stim.saturating_mul(3);
         if (stim > 0 && self.stimulant < cap) || (stim < 0 && self.stimulant > cap) {
             let next = self.stimulant.saturating_add(stim);

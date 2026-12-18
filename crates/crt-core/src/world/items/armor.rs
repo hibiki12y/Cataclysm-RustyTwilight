@@ -191,6 +191,9 @@ impl World<'_> {
     }
 
     pub(super) fn free_armor_slot(&self, kind: Item, stats: ArmorStats) -> bool {
+        if self.mutation_blocks_gear(kind) {
+            return false;
+        }
         let worn = &self.items.worn;
         if stats.is_shield() {
             worn.shield.is_none()

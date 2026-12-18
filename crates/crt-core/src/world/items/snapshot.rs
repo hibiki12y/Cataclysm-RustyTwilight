@@ -143,6 +143,9 @@ impl World<'_> {
         }
         for (id, kind) in kinds {
             let definition = self.item_definition(kind);
+            if self.smart_purification_enabled() {
+                hash.record(&definition.map(|d| d.soft))?;
+            }
             if self.training.is_some() {
                 hash.record(
                     &definition.map(|d| (d.tool_capacity, d.tool_initial, &d.default_container)),

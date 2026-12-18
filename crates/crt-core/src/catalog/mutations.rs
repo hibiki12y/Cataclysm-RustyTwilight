@@ -67,6 +67,8 @@ pub struct Mutation {
     #[serde(skip)]
     pub power: Option<MutationPower>,
     #[serde(skip)]
+    pub(crate) limits: MutationLimits,
+    #[serde(skip)]
     pub non_thresh: bool,
     #[serde(skip)]
     pub threshold_tier: u8,
@@ -156,6 +158,9 @@ fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
         "cancels",
         "changes_to",
         "flags",
+        "prevents",
+        "allowed_items",
+        "restricts_gear",
     ] {
         let add = child["extend"].get(field);
         let remove = child["delete"].get(field);
@@ -191,6 +196,13 @@ pub(super) fn resolve(
         let mut branch: Mutation = serde_json::from_value(row.clone())?;
         branch.read_extras(&row)?;
         branch.power = MutationPower::read(&row, enchantments)?;
+        branch.limits = serde_json::from_value(row)?;
+        branch.limits.restricts_gear = branch
+            .limits
+            .restricts_gear
+            .into_iter()
+            .map(|part| part.to_ascii_lowercase())
+            .collect();
         let e = branch.effects;
         ensure!(
             [
@@ -210,4 +222,33 @@ pub(super) fn resolve(
         result.insert(id, branch);
     }
     Ok(result)
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct MutationLimits {
+    #[serde(deserialize_with = "super::string_set")]
+    pub prevents: BTreeSet<String>,
+    #[serde(deserialize_with = "super::string_set")]
+    pub restricts_gear: BTreeSet<String>,
+    #[serde(deserialize_with = "super::string_set")]
+    pub allowed_items: BTreeSet<String>,
+    pub allowed_items_only: bool,
+    pub allow_soft_gear: bool,
+}
+
+impl Catalog {
+    pub(crate) fn purification_hash(&self) -> Result<u64> {
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&self.mutation_power_hash()?)?;
+        for branch in self.mutations() {
+            hash.record(&(&branch.id, &branch.limits))?;
+        }
+        for def in self.item_ids().filter_map(|id| self.item_definition(id)) {
+            if def.smart_shot.is_some() || def.id == "syringe" {
+                hash.record(&(def, def.smart_shot))?;
+            }
+        }
+        Ok(hash.finish())
+    }
 }

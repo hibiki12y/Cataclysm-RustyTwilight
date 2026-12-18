@@ -71,6 +71,7 @@ enum Revision {
     Mutagenics,
     ActiveMutations,
     CombatEffects,
+    Purification,
 }
 
 impl Revision {
@@ -120,6 +121,7 @@ impl Revision {
             "0.50.0" => Self::Mutagenics,
             "0.51.0" => Self::ActiveMutations,
             "0.52.0" => Self::CombatEffects,
+            "0.53.0" => Self::Purification,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -514,6 +516,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Mutagenics => Revision::Mutagenics,
             CampaignRules::ActiveMutations => Revision::ActiveMutations,
             CampaignRules::CombatEffects => Revision::CombatEffects,
+            CampaignRules::Purification => Revision::Purification,
         };
         ensure!(
             introduced <= revision,
@@ -715,6 +718,13 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "invalid homestead menu"
     );
     ensure!(
+        !game.powers.smart_purifier
+            || game
+                .campaign_rules
+                .is_some_and(|r| r >= crate::mission::CampaignRules::Purification),
+        "invalid smart purifier rules"
+    );
+    ensure!(
         game.powers.active_mutations.is_empty()
             || game
                 .campaign_rules
@@ -828,6 +838,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         keys.chars()
             .all(|key| "0123456789wasdhjklyubnoc.,;*".contains(key)
                 || (vehicles && matches!(key, '$' | 'e'))
+                || (game.powers.smart_purifier && key == 'p')
                 || (game
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Crafting)

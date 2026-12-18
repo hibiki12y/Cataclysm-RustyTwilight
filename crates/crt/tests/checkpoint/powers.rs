@@ -499,3 +499,49 @@ fn active_setup_checks_initial_traits() {
     crt.reject(&["--active-mutation", "BIOLUM2", "--replay", ""]);
     crt.reject(&["--campaign", "--replay", "0a"]);
 }
+
+/// Stop on the second target and restart before confirmation. The same
+/// physical syringe must be spent and the other mutation must survive.
+#[test]
+fn smart_shot_resumes_selection_and_preserves_other_traits() {
+    let crt = Sandbox::new("");
+    let setup = ["--campaign", "--smart-purifier", "--mutation-kit"];
+    let pending = crt.replay(&[&setup[..], &["--replay", "0d.0p2", "--save", SAVE]].concat());
+    let menu = &pending["powers_menu"];
+    assert_eq!(menu["id"], "WEAKSTOMACH");
+    let shot = menu["instance"].as_u64().unwrap();
+    assert_eq!(instance(&pending, shot)["id"], "purifier_smart_shot");
+    assert_eq!(
+        menu["preview"],
+        json!({"moves":248,"pain":3,"health":-6,"stimulant":-5,"syringe_on_ground":false})
+    );
+    const CURED: &str = "cured.json";
+    let cured = crt.replay(&["--load", SAVE, "--replay", ".", "--save", CURED]);
+    assert_eq!(cured["powers"]["mutations"], json!(["QUICK"]));
+    assert_eq!(cured["powers"]["purification"]["last"], "WEAKSTOMACH");
+    assert_eq!(cured["powers"]["report"]["action"], "purify");
+    assert_eq!(cured["inventory"]["syringe"], 2);
+    assert_eq!(cured["needs"]["health"], -6);
+    assert_eq!(cured["elapsed_moves"], 498);
+    assert!(!cured["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["instance"] == shot));
+    assert_eq!(cured, crt.replay(&["--load", CURED, "--replay", ""]));
+    assert_eq!(
+        cured,
+        crt.replay(&[&setup[..], &["--replay", "0d.0p2."]].concat())
+    );
+    crt.reject(&["--load", CURED, "--replay", "0p.", "--save", CURED]);
+    crt.reject(&["--load", CURED, "--smart-purifier", "--replay", ""]);
+    crt.reject(&["--smart-purifier", "--replay", ""]);
+    crt.reject(&[
+        "--campaign",
+        "--smart-purifier",
+        "--smart-purifier",
+        "--replay",
+        "",
+    ]);
+    assert_eq!(cured, crt.replay(&["--load", CURED, "--replay", ""]));
+}

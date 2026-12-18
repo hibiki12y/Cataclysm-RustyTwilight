@@ -522,3 +522,68 @@ fn active_empty_stomach_is_refused() {
     });
     assert_eq!(state(&s.mission.world), before);
 }
+
+/// Navigate from a real serum to the second selectable mutation. Both
+/// languages must show the prefilled shot, exact cost and refusal after use.
+#[test]
+fn smart_shot_cost_selection_and_replay() {
+    let (data, maps) = populated_catalog();
+    let initial = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        powers: crate::mission::PowerOptions {
+            mutation_kit: true,
+            smart_purifier: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let mut s = Session::new(initial.clone());
+    let before = state(&s.mission.world);
+    s.replay("0p").unwrap();
+    assert!(s.key('.').is_err());
+    screens(&s, |lang, screen| {
+        for word in [
+            lang.text("선택할 대상이 없습니다.", "No eligible entries."),
+            lang.text("시간은 흐르지 않았습니다", "No time spent"),
+        ] {
+            assert!(screen.contains(word), "{word} missing from {screen}");
+        }
+    });
+    s.key('0').unwrap();
+    assert_eq!(before, state(&s.mission.world));
+    s.replay("0d.0pj").unwrap();
+    screens(&s, |lang, screen| {
+        for word in [
+            "purifier_smart_shot",
+            "WEAKSTOMACH",
+            "QUICK",
+            "2.48s",
+            lang.text("선택 2/2", "Selection 2/2"),
+            lang.text("빈 주사기 반환", "Returns a syringe"),
+            lang.text("통증 +3", "Pain +3"),
+            lang.text("건강 -6", "Health -6"),
+            lang.text("자극 -5", "Stim -5"),
+            lang.text(". 선택한 변이 하나 정화", ". purify one selected trait"),
+        ] {
+            assert!(screen.contains(word), "{word} missing from {screen}");
+        }
+    });
+    s.key('.').unwrap();
+    assert!(s.mission.world.has_mutation("QUICK"));
+    assert_eq!(s.mission.world.last_purified(), Some("WEAKSTOMACH"));
+    replayed(initial, &s);
+    let after = state(&s.mission.world);
+    s.replay("0p").unwrap();
+    assert!(s.key('.').is_err());
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("스마트 정화제 필요", "Smart shot required")),
+            "{screen}"
+        )
+    });
+    assert_eq!(state(&s.mission.world), after);
+}
