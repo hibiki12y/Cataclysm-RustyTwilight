@@ -3,8 +3,9 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.8.0** you can switch between a baseball bat and a faster cudgel, and choose a leather
-jacket or a Kevlar vest. You can also [preview loot and monster groups on BN maps](#preview-bn-maps).
+In **v0.9.0** the wooden flail can hit a zombie two squares away. When a zombie hits you,
+the body part it strikes and your armor's coverage determine how much damage you take.
+You can also [preview loot and monster groups on BN maps](#preview-bn-maps).
 
 In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
 then cross the river to send a rescue signal from the radio tower `>`. Five regular zombies `Z`
@@ -22,11 +23,11 @@ cargo run --locked -- --survival --lang en
 
 The default seed is **42**, with a 285-second limit. Start in the E4 shelter.
 
-1. Type `aeddva` (or `4e66v4`) to gear up in six seconds. Step left onto the bat `/` and press **E**
-   to wield it. Step right twice onto the jacket `[` and press **V** to put it on. Step left to return
-   to the starting square.
+1. Type `aeddva` (or `4e66v4`) to gear up in six seconds. Step left onto the baseball bat `/`
+   and press **E** to wield it. Step right twice onto the leather jacket `[` and press **V** to put
+   it on. Step left to return to the starting square.
 2. Press `s` seven times. You pick up three bandages `!`, open the south door, step into the doorway
-   and strike the zombie twice. You have **97 HP** after the kill at **13.22 seconds**.
+   and strike the zombie twice. You have **94 HP** after the kill at **13.22 seconds**.
 3. Press **I** to open your inventory and **F** to use one bandage. This brings you back to **100 HP**.
 
 To try the other gear, restart with **R**. Walk two steps left from the start and press **T**
@@ -37,7 +38,23 @@ The following command replays the first fight with this gear.
 cargo run --quiet --locked -- --survival --replay "aa t dddd x aa sssssss"
 ```
 
-You collect all four pieces of gear and kill the zombie in **16.60 seconds** with **100 HP**.
+You collect four pieces of gear and kill the zombie in **16.60 seconds** with **95 HP**.
+
+### Strike from inside the shelter
+
+Restart with **R**. Walk three steps west, press **Z** to wield the wooden flail `}`, then walk
+three steps east. Press `s` four times to open the south door. Press `/` followed by `s` to hit
+the zombie two squares south. It steps closer with 10 HP left. Press `/s` again to finish it.
+
+```sh
+cargo run --quiet --locked -- --survival --replay "aaa z ddd ssss /s /s"
+```
+
+Both swings leave you on the same square inside the shelter. You finish the fight at **13.40 seconds**
+with **100 HP**. The flail hits the first enemy in the chosen direction, including diagonals.
+Closed doors, windows and other barriers stop the swing. If there is no valid target, no time passes.
+
+### Find supplies and send the signal
 
 A bandage restores up to 20 missing HP, then three seconds pass. Zombies can attack during that time.
 Each of the three cabins also has three bandages. The cabin closest to your starting square
@@ -47,6 +64,8 @@ On seed 42, step onto `&` inside the C4 cabin to pick up all three bandages and 
 Press **M** to find the depot in B4 and the tower in E2. Press **M** again, then **G** to
 mark a route to the next objective. Allow extra time for gear changes, fighting and healing.
 Stepping onto `*` picks up the battery. Reaching `>` installs it in the relay and sends the signal.
+
+### Controls and armor
 
 | Keys                        | Action                                                                  |
 | --------------------------- | ----------------------------------------------------------------------- |
@@ -58,17 +77,24 @@ Stepping onto `*` picks up the battery. Reaching `>` installs it in the relay an
 | I                           | Open or close the inventory. Time pauses. Esc closes it.                |
 | E                           | Wield or stow the bat `/`. Each hit deals 66 damage in 1.11 seconds.    |
 | T                           | Wield or stow the cudgel `)`. Each hit deals 48 damage in 0.80 seconds. |
-| V                           | Wear or remove the jacket `[`. It blocks up to 3 damage per hit.        |
-| X                           | Wear or remove the vest `]`. It blocks up to 6 damage per hit.          |
+| Z                           | Wield or stow the flail `}`. Each hit deals 70 damage in 1.20 seconds.  |
+| `/` then a direction        | Strike up to two squares away with the flail. Esc cancels.              |
+| V                           | Wear or remove the jacket `[`. It covers 90% of the torso and arms.     |
+| X                           | Wear or remove the vest `]`. It covers 85% of the torso.                |
 | F                           | Use a bandage                                                           |
 | P                           | Save the current mission                                                |
 | . or 5                      | Wait one turn                                                           |
 | R / Q                       | Restart with the same map / quit                                        |
 
-In survival mode, **E**, **T**, **V**, **X** and **F** also work from the inventory. You can
+In survival mode, **E**, **T**, **Z**, **V**, **X** and **F** also work from the inventory. You can
 equip one weapon and one piece of armor at a time. For example, with the bat equipped and the
 cudgel in your bag, press **T** to switch to the cudgel. Press **T** again to stow it.
 Each change takes one second. Trying to equip a missing item costs no time and leaves your gear in place.
+
+Each incoming hit lands on the torso, head, eyes, left or right arm, or left or right leg.
+The game checks coverage on each hit. The jacket has a 90% chance to block up to 3 damage on
+the torso or either arm. The vest has an 85% chance to block up to 6 damage on the torso.
+It leaves both arms exposed. All body parts share one HP bar.
 
 <details>
 <summary>Watch a v0.5 run with the bat, jacket and three zombie types (24 seconds, Korean)</summary>
@@ -113,23 +139,23 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-**Upgrading from v0.7?** CRT v0.8.0 cannot load or overwrite saves from other versions.
+**Upgrading from v0.8?** CRT v0.9.0 cannot load or overwrite saves from other versions.
 If `crt-save.json` holds an older mission, start a new one with a separate save path.
 
 ```sh
-cargo run --locked -- --survival --save crt-v08.json --lang en
+cargo run --locked -- --survival --save crt-v09.json --lang en
 ```
 
 To try saving and resuming without an interactive terminal, run these two commands.
 
 ```sh
-cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v08.json
-cargo run --quiet --locked -- --load demo-v08.json --replay if
+cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v09.json
+cargo run --quiet --locked -- --load demo-v09.json --replay if
 ```
 
 The first command saves just after the first kill with both items equipped. The second opens your
 inventory, uses a bandage and prints the result as JSON. You have 100 HP and two bandages.
-Omitting `--save` leaves `demo-v08.json` unchanged.
+Omitting `--save` leaves `demo-v09.json` unchanged.
 
 `--load` and `--save` work only with regular play or `--replay`. A save includes its seed and mode,
 so omit `--seed` and `--survival` when loading. The replay input cannot contain `p`.
@@ -171,12 +197,16 @@ cargo run --quiet --locked -- --survival --replay "$keys"
 `--help` lists the options and controls. `--overmap` prints the regional map. `--demo` shows the
 final frame of a winning run. `--route` prints the keys for that run, including gear changes and
 attacks, and reports the seed and mode on standard error. On seed 42 this route sends the signal
-in **203.50 seconds** with **58 HP**, two kills and three bandages left.
+in **203.50 seconds** with **49 HP**, two kills and three bandages left.
 
 Pass the keys to `--replay` with the same mode and seed to get the final state as JSON.
 In survival mode, `equipment` shows the weapon, armor, attack damage, attack cost and protection.
-Both `equipment.attack_cost` and `elapsed_moves` use 100 moves per game second. Each entry in
-`zombies` gives a surviving enemy's BN ID, position and HP. When you carry items, `inventory`
+It also gives the weapon's `reach` in squares, the body parts the armor `covers` and its
+`coverage` percentage. Both `equipment.attack_cost` and `elapsed_moves` use 100 moves per game second.
+If you were hit during the last action, `last_hit.part` identifies the last body part struck and
+`last_hit.blocked` gives the damage prevented on that hit. For example, `--survival --replay "aeddva ssssss"`
+reports `arm_l` and `3`. One more `s` kills the zombie without a counterattack, so `last_hit` is absent.
+Each entry in `zombies` gives a surviving enemy's BN ID, position and HP. When you carry items, `inventory`
 lists counts by BN ID, including equipped gear.
 
 ## Preview BN maps
@@ -209,9 +239,9 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **8,575 checks** include
-weapon damage and attack costs, armor thickness and 32 fixed item and monster placements
-across six BN maps and two temporary maps built from JSON.
+run `just crt-compare` to compare Rust results with the C++ engine. The **8,601 checks** include
+weapon damage, attack costs and reach, hit location weights, armor thickness and coverage,
+and 32 fixed item and monster placements across six BN maps and two temporary maps built from JSON.
 
 CRT supports single-level missions with doors, zombie pursuit, melee combat, gear, batteries and
 bandages. Full BN world generation, the complete BN combat rules, mods and BN save files remain

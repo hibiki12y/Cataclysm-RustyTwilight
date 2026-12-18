@@ -11,6 +11,8 @@
   so keep checkpoints outside it and check explicit autosave paths before entering the terminal.
 - Check data-dependent assumptions against the checkout. In particular, passability and
   transparency are independent. An open cardboard door is passable and still blocks sight.
+  For reach attacks, check the occupant of a passable square before testing whether its
+  opacity hides the next square. Test both the destination and an intermediate door.
 - When updating BN, investigate changed counts and replay results before adjusting tests.
   Keep the baseline and any deliberate differences in `crates/README.md` up to date.
 - For C++ mapgen comparisons, set `disable_mapgen = false` after `clear_all_state()` with
