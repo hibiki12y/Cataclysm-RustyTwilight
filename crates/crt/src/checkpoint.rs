@@ -44,7 +44,7 @@ fn checksum(bytes: &[u8]) -> u64 {
     })
 }
 
-/// Include every potential door replacement and the concrete layout produced by the palettes.
+/// Include every potential door replacement, the generated tiles and the initial ground supplies.
 fn rules(data: &Catalog, initial: &Mission) -> Result<u64> {
     let map = initial.world.map();
     let mut bytes = serde_json::to_vec(&(
@@ -61,11 +61,16 @@ fn rules(data: &Catalog, initial: &Mission) -> Result<u64> {
     ))?;
     for y in 0..map.height() {
         for x in 0..map.width() {
-            let cell = map.at(Point { x, y }).expect("in-bounds square");
+            let point = Point { x, y };
+            let cell = map.at(point).expect("in-bounds square");
             serde_json::to_writer(
                 &mut bytes,
                 &(&cell.terrain.id, cell.furniture.map(|f| &f.id)),
             )?;
+            // items_at orders stacks by kind, independently of the world's hash table.
+            for &(item, count) in initial.world.items_at(point) {
+                serde_json::to_writer(&mut bytes, &(x, y, item.id(), count))?;
+            }
         }
     }
     Ok(checksum(&bytes))

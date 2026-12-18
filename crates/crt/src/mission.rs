@@ -3,7 +3,7 @@
 use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{Landscape, Overmap, Site, REGION_SIZE, SECTOR_SIZE};
 use crt_core::{
-    Action, Catalog, Cell, Direction, Item, MapSpec, Outcome, Point, World, ZombieKind,
+    Action, Catalog, Cell, Direction, Item, ItemSource, MapSpec, Outcome, Point, World, ZombieKind,
     MOVES_PER_TURN,
 };
 use serde::Deserialize;
@@ -38,6 +38,8 @@ impl Phase {
 pub struct Valley {
     pub region: Overmap,
     pub solution: Vec<Action>,
+    /// Location of the survival cabin's extra equipment, even after it has been collected.
+    pub cache: Option<Point>,
 }
 
 #[derive(Clone)]
@@ -108,9 +110,11 @@ impl<'a> Mission<'a> {
         let relay = region.landmark(Site::Tower).context("no tower")?;
         let mut world = World::new(region.generate(catalog)?, start)?;
         world.place_item(battery, Item::Battery, 1)?;
-        if survival {
-            populate(&region, &mut world, catalog)?;
-        }
+        let cache = if survival {
+            Some(populate(&region, &mut world, catalog)?)
+        } else {
+            None
+        };
         let mut trial = world.clone();
         let mut solution = Vec::new();
         if survival {
@@ -168,7 +172,11 @@ impl<'a> Mission<'a> {
             battery,
             relay,
             limit,
-            valley: Some(Valley { region, solution }),
+            valley: Some(Valley {
+                region,
+                solution,
+                cache,
+            }),
             survival,
             phase: Phase::FindBattery,
             last: None,
@@ -211,7 +219,7 @@ impl<'a> Mission<'a> {
 
 /// Each building has a guard just outside its main door. A zombie occupies one lane of
 /// each bridge. Row-major spawn order also fixes the order of simultaneous enemy actions.
-fn populate(region: &Overmap, world: &mut World, catalog: &Catalog) -> Result<()> {
+fn populate(region: &Overmap, world: &mut World, catalog: &Catalog) -> Result<Point> {
     let bandage = catalog
         .bandage()
         .context("survival requires the BN bandages definition")?;
@@ -226,17 +234,21 @@ fn populate(region: &Overmap, world: &mut World, catalog: &Catalog) -> Result<()
             .context("missing shelter floor")?;
         world.place_item(pos, item, 1)?;
     }
+    let mut cabins = Vec::new();
     for y in 0..REGION_SIZE {
         for x in 0..REGION_SIZE {
             let sector = Point { x, y };
-            if let Some(square) = region.supply_square(sector) {
-                world.place_item(square, Item::Bandage, bandage.charges)?;
-            }
-            let (position, kind) = match region
+            let landscape = region
                 .sector(sector)
                 .context("missing valley sector")?
-                .landscape
-            {
+                .landscape;
+            if let Some(square) = region.supply_square(sector) {
+                world.place_item(square, Item::Bandage, bandage.charges)?;
+                if landscape == Landscape::Building(Site::Cabin) {
+                    cabins.push(square);
+                }
+            }
+            let (position, kind) = match landscape {
                 Landscape::Building(site) => {
                     let kind = if site == Site::Tower {
                         ZombieKind::Tough
@@ -257,5 +269,23 @@ fn populate(region: &Overmap, world: &mut World, catalog: &Catalog) -> Result<()
             world.spawn_enemy(position, kind)?;
         }
     }
-    Ok(())
+    // Use Manhattan distance from the start and break ties in sector order.
+    let start = world.player();
+    let cache = cabins
+        .into_iter()
+        .min_by_key(|p| start.x.abs_diff(p.x) + start.y.abs_diff(p.y))
+        .context("no cabin supplies")?;
+    let gear: ItemSource = serde_json::from_str(include_str!("../data/cabin_loot.json"))
+        .context("reading the cabin equipment distribution")?;
+    // A fresh stream keeps the draw independent of both terrain and combat.
+    let loot = gear.generate(catalog, region.seed() ^ 0x6361_6269_6e73_0001)?;
+    let [(id, 1)] = loot.as_slice() else {
+        anyhow::bail!("expected one spare piece of cabin equipment");
+    };
+    let item = [Item::Bat, Item::Jacket]
+        .into_iter()
+        .find(|item| item.id() == id)
+        .with_context(|| format!("unsupported cabin equipment {id}"))?;
+    world.place_item(cache, item, 1)?;
+    Ok(cache)
 }

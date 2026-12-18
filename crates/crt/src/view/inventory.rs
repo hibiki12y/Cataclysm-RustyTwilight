@@ -141,7 +141,9 @@ impl View {
             for (item, name, bonus, equipped, put_on, take_off) in gear {
                 let Some(bonus) = bonus else { continue };
                 let count = world.count(item);
-                let status = if equipped {
+                let status = if equipped && count > 1 {
+                    tr("1개 장착 중", "1 equipped")
+                } else if equipped {
                     tr("장착 중", "Equipped")
                 } else if count > 0 {
                     tr("가방 안", "In bag")

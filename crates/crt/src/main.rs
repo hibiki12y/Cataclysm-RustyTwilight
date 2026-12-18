@@ -52,7 +52,8 @@ Run crt without arguments to play the fixed relay mission.
 Move with arrows, WASD, hjkl or numpad 1-9. Diagonals also use yubn.
 Bump a door to open it, or type o/c followed by a direction to open/close.
 In the valley, m toggles the overmap and g toggles guidance to the next goal.
-Step on items to collect them, including * batteries and ! bandages. Press i for inventory.
+Step on * batteries, ! bandages or & mixed supplies to collect everything.
+Press i for inventory.
 In survival, step into Z (zombie), z (decayed) or B (tough) to strike.
 Press e to wield/stow the bat (/), v to wear/remove the jacket ([), f to bandage.
 Press p in live play to save to --save, --load or crt-save.json, in that order.

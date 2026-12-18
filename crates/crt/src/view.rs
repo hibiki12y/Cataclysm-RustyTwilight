@@ -12,6 +12,7 @@ pub use preview::{preview, SpawnFormat};
 use valley::Guide;
 
 use crt_core::{Cell, Direction, Item, Outcome, Point, ZombieKind, MOVES_PER_TURN};
+use unicode_width::UnicodeWidthStr;
 
 use crate::controls::{Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
@@ -85,11 +86,12 @@ impl View {
         }
         // The battery is a known objective. Other supplies are revealed by line of sight.
         let visible = game.world.map().sees(player, pos);
-        match game.world.item_at(pos) {
-            Some(Item::Battery) => return self.paint(AMBER, '*'),
-            Some(Item::Bandage) if visible => return self.paint(MINT, '!'),
-            Some(Item::Bat) if visible => return self.paint(WATER, '/'),
-            Some(Item::Jacket) if visible => return self.paint(WATER, '['),
+        match game.world.items_at(pos) {
+            [(Item::Battery, _), ..] => return self.paint(AMBER, '*'),
+            [_, _, ..] if visible => return self.paint(MINT, '&'),
+            [(Item::Bandage, _)] if visible => return self.paint(MINT, '!'),
+            [(Item::Bat, _)] if visible => return self.paint(WATER, '/'),
+            [(Item::Jacket, _)] if visible => return self.paint(WATER, '['),
             _ => {}
         }
         let symbol = match cell.furniture {
@@ -218,6 +220,32 @@ impl View {
         labels
     }
 
+    /// Use the spare line above the combat log so retaliation never hides a mixed pickup.
+    fn pickup_line(&self, game: &Mission, cols: u16) -> String {
+        let stacks = game.world.last_pickups();
+        if stacks.len() < 2 {
+            return String::new();
+        }
+        let mut names = String::new();
+        let mut icons = String::new();
+        for &(item, count) in stacks {
+            let (symbol, name) = match item {
+                Item::Battery => ('*', self.language.text("배터리", "Battery")),
+                Item::Bandage => ('!', self.language.text("붕대", "Bandages")),
+                Item::Bat => ('/', self.language.text("방망이", "Bat")),
+                Item::Jacket => ('[', self.language.text("재킷", "Jacket")),
+            };
+            names.push_str(&format!("  {symbol} {name} × {count}"));
+            icons.push_str(&format!("  {symbol}×{count}"));
+        }
+        let line = if names.width() <= usize::from(cols) {
+            names
+        } else {
+            icons
+        };
+        self.paint(MINT, line)
+    }
+
     fn message(&self, session: &Session) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
@@ -274,6 +302,9 @@ impl View {
             .into();
         };
         let text = match outcome {
+            Outcome::Moved if game.world.last_pickups().len() > 1 => {
+                tr("보급품 획득", "Supplies collected.")
+            }
             Outcome::Moved => match game.world.last_pickup() {
                 Some(Item::Battery) => tr("배터리 획득", "Picked up the battery."),
                 Some(Item::Bandage) => tr("붕대 획득", "Picked up bandages."),
@@ -426,7 +457,11 @@ impl View {
             );
         } else {
             lines.extend(self.local_map(session, cols, rows));
-            lines.push(String::new());
+            lines.push(if session.mode == Mode::Move {
+                self.pickup_line(game, cols)
+            } else {
+                String::new()
+            });
             lines.push(format!(" {}", self.paint(PALE, self.message(session))));
             if game.survival {
                 lines.push(

@@ -14,7 +14,8 @@ use crate::view::{Language, View};
 fn catalog() -> &'static Catalog {
     static CATALOG: OnceLock<Catalog> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+        Catalog::load_for_mission(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
+            .unwrap()
     })
 }
 
@@ -190,6 +191,31 @@ fn death_precedes_transmission_and_timeout() {
     assert_eq!(game.world.elapsed_moves(), 200);
 }
 
+/// Keep tiles and commands fixed. Rules must detect a changed stack, but inserting the same
+/// supplies in the opposite order must still produce identical save bytes.
+#[test]
+fn checkpoint_rules_cover_initial_ground_stacks() {
+    let initial = Mission::new(catalog()).unwrap();
+    let save = |point, stacks: &[(Item, u16)]| {
+        let mut mission = initial.clone();
+        for &(item, count) in stacks {
+            mission.world.place_item(point, item, count).unwrap();
+        }
+        checkpoint::encode(catalog(), &Session::new(mission)).unwrap()
+    };
+    let spot = crt_core::Point { x: 5, y: 2 };
+    let supplies = [(Item::Bandage, 3), (Item::Bat, 1)];
+    let bytes = save(spot, &supplies);
+    assert_eq!(bytes, save(spot, &[(Item::Bat, 1), (Item::Bandage, 3)]));
+    assert_ne!(bytes, save(spot, &[(Item::Bandage, 3), (Item::Bat, 2)]));
+    assert_ne!(bytes, save(spot, &[(Item::Bandage, 3), (Item::Jacket, 1)]));
+    assert_ne!(bytes, save(crt_core::Point { x: 6, y: 2 }, &supplies));
+    assert!(matches!(
+        checkpoint::decode(&bytes, catalog()),
+        Err(error) if error.to_string().contains("save data mismatch")
+    ));
+}
+
 /// A long series of failed attempts must retain the visible message without filling the save.
 #[test]
 fn checkpoints_preserve_free_actions_and_pending_doors() {
@@ -289,6 +315,106 @@ fn gear_commands_require_survival() {
     }
 }
 
+/// Each valley has three cabins. The closest supply square has one seeded spare in survival,
+/// and all other cabin squares keep just the original bandages.
+#[test]
+fn cabin_cache_follows_the_shelter_and_uses_both_gear_choices() {
+    use crt_core::overmap::{Landscape, Site, REGION_SIZE};
+    use crt_core::Point;
+
+    assert!(valley(42).mission.valley.unwrap().cache.is_none());
+    for (seed, gear) in [(0, Item::Bat), (1, Item::Jacket), (42, Item::Bat)] {
+        let game = survival(seed).mission;
+        let valley = game.valley.as_ref().unwrap();
+        let cache = valley.cache.unwrap();
+        let start = game.world.player();
+        let distance = |p: Point| start.x.abs_diff(p.x) + start.y.abs_diff(p.y);
+        let mut cabins = 0;
+        let mut stocked = 0;
+        for y in 0..REGION_SIZE {
+            for x in 0..REGION_SIZE {
+                let sector = Point { x, y };
+                if valley.region.sector(sector).unwrap().landscape
+                    != Landscape::Building(Site::Cabin)
+                {
+                    continue;
+                }
+                cabins += 1;
+                let pos = valley.region.supply_square(sector).unwrap();
+                assert!(distance(cache) <= distance(pos));
+                if pos == cache {
+                    stocked += 1;
+                    assert_eq!(game.world.items_at(pos), [(Item::Bandage, 3), (gear, 1)]);
+                } else {
+                    assert_eq!(game.world.items_at(pos), [(Item::Bandage, 3)]);
+                }
+            }
+        }
+        assert_eq!((cabins, stocked), (3, 1));
+    }
+}
+
+/// Take the detour to C4 via ordinary keys. Saving before the final step and after collecting
+/// the spare must preserve the map, pickup details and equipped unit across both reloads.
+#[test]
+fn cabin_loot_is_restored_on_reload_and_restart() {
+    let mut run = survival(42);
+    let pos = crt_core::Point { x: 53, y: 78 };
+    let show = |s: &Session, language, cols, rows| {
+        View {
+            language,
+            color: false,
+        }
+        .frame(s, cols, rows)
+    };
+    let reload = |s: &Session| {
+        checkpoint::decode(&checkpoint::encode(catalog(), s).unwrap(), catalog()).unwrap()
+    };
+    run.key('m').unwrap();
+    for (cols, rows) in [(56, 21), (80, 24)] {
+        assert_fits(&run, cols, rows);
+        assert!(show(&run, Language::Ko, cols, rows).contains("&  C4  보급품 (53, 78)"));
+        assert!(show(&run, Language::En, cols, rows).contains("&  C4  Loot (53, 78)"));
+    }
+    run.replay(&format!(
+        "m aeddva 222221 44444 1 {} 7 44444 7 88",
+        "4".repeat(36)
+    ))
+    .unwrap();
+    let pile = [(Item::Bandage, 3), (Item::Bat, 1)];
+    assert_eq!(run.mission.world.items_at(pos), pile);
+    let mut resumed = reload(&run);
+    for s in [&mut run, &mut resumed] {
+        s.key('8').unwrap();
+        let world = &s.mission.world;
+        assert_eq!(world.player(), pos);
+        assert!(world.items_at(pos).is_empty());
+        assert_eq!(world.last_pickups(), pile);
+        assert_eq!((world.count(Item::Bandage), world.count(Item::Bat)), (6, 2));
+        assert!(world.bat_equipped() && world.jacket_equipped());
+        assert_eq!((world.attack_damage(), world.protection()), (66, 3));
+        assert_eq!((world.hp(), world.elapsed_moves()), (93, 6568));
+    }
+    resumed = reload(&resumed);
+    for (cols, rows) in [(56, 21), (80, 24)] {
+        assert_fits(&resumed, cols, rows);
+        for language in [Language::Ko, Language::En] {
+            let frame = show(&resumed, language, cols, rows);
+            assert_eq!(frame, show(&run, language, cols, rows));
+            assert!(frame.contains(language.text("& 묶음", "& Pile")));
+            assert!(frame
+                .contains(language.text("! 붕대 × 3  / 방망이 × 1", "! Bandages × 3  / Bat × 1")));
+            assert!(frame.contains(language.text("I 소지품", "I bag")));
+        }
+    }
+    resumed.key('m').unwrap();
+    assert!(!show(&resumed, Language::En, 80, 24).contains('&'));
+    resumed.key('r').unwrap();
+    assert_eq!(resumed.mission.world.items_at(pos), pile);
+    assert!(resumed.mission.world.last_pickups().is_empty());
+    assert_eq!(resumed.mission.world.count(Item::Bat), 0);
+}
+
 /// Pin a route with many incoming hits to catch changes in enemy timing and protection.
 #[test]
 fn survival_route_through_sustained_attacks() {
@@ -339,6 +465,8 @@ fn survival_seed_sweep() {
             "seed {seed}"
         );
         assert_eq!(game.world.count(Item::Battery), 0);
+        let cache = game.valley.as_ref().unwrap().cache.unwrap();
+        assert_eq!(game.world.items_at(cache).len(), 2, "seed {seed}");
         assert_eq!(game.phase, Phase::Transmitted, "seed {seed}");
         assert_eq!(game.world.player(), game.relay);
         assert!(game.world.hp() > 0);

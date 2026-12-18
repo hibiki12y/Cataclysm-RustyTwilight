@@ -66,6 +66,7 @@ fn arena(enemy_x: u16, door: bool, supplies: Option<Point>) -> Session<'static> 
         valley: Some(Valley {
             region: Overmap::new(u64::MAX),
             solution: vec![],
+            cache: None,
         }),
         survival: true,
         battery,
@@ -171,6 +172,82 @@ fn supplies_appear_on_the_route_when_the_door_opens() {
     assert!(picked.contains("붕대 획득") && picked.contains("붕대 × 3"));
     session.key('a').unwrap();
     assert!(frame(&session, Language::En).contains("@••••*"));
+}
+
+/// A closed door hides mixed supplies. The objective still has priority over any extra supplies.
+/// Check the split pickup report and inventory at the minimum and normal terminal sizes.
+#[test]
+fn mixed_supplies_respect_sight_and_report_each_stack() {
+    let supplies = Point { x: 2, y: 0 };
+    let mut session = arena(34, true, Some(supplies));
+    let game = &mut session.mission;
+    game.world.place_item(supplies, Item::Bat, 1).unwrap();
+    game.world.place_item(supplies, Item::Bat, 1).unwrap();
+    game.world
+        .place_item(game.battery, Item::Jacket, 1)
+        .unwrap();
+    assert!(frame(&session, Language::Ko).contains("@+....*"));
+    session.replay("dg").unwrap();
+    assert!(frame(&session, Language::En).contains("@•&•••*"));
+    session.replay("dd").unwrap();
+    for (language, items, message, key) in [
+        (
+            Language::Ko,
+            "! 붕대 × 3  / 방망이 × 2",
+            "보급품 획득",
+            "I 소지품",
+        ),
+        (
+            Language::En,
+            "! Bandages × 3  / Bat × 2",
+            "Supplies collected.",
+            "I bag",
+        ),
+    ] {
+        let view = View {
+            language,
+            color: false,
+        };
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let picked = view.frame(&session, cols, rows);
+            assert!(
+                picked.contains(items) && picked.contains(message) && picked.contains(key),
+                "{picked}"
+            );
+            assert!(picked.lines().all(|line| line.width() <= usize::from(cols)));
+            assert!(picked.lines().count() <= usize::from(rows));
+        }
+    }
+    session.replay("ei").unwrap();
+    for (language, equipped) in [(Language::Ko, "1개 장착 중"), (Language::En, "1 equipped")] {
+        let bag = frame(&session, language);
+        assert!(bag.contains(equipped) && bag.contains("× 2"));
+    }
+    session.replay("idddd").unwrap();
+    assert_eq!(session.mission.phase, Phase::ReachRelay);
+    let frame = frame(&session, Language::En);
+    assert!(frame.contains("* Battery × 1  [ Jacket × 1") && frame.contains("Battery secured."));
+}
+
+/// Even maximum counts on all four stacks must leave room for damage and the key hints.
+#[test]
+fn compact_mixed_pickup_preserves_the_combat_log() {
+    let mut session = encounter(1, false);
+    for item in Item::ALL {
+        let count = u16::MAX - u16::from(item == Item::Battery);
+        session
+            .mission
+            .world
+            .place_item(Point { x: 0, y: 1 }, item, count)
+            .unwrap();
+    }
+    session.key('s').unwrap();
+    for language in [Language::Ko, Language::En] {
+        let screen = frame(&session, language);
+        assert!(screen.contains("*×65534  !×65535  /×65535  [×65535"));
+        assert!(screen.contains("-5 HP") && screen.contains("1.00 s"));
+        assert!(screen.contains(language.text("Q 종료", "Q quit")));
+    }
 }
 
 /// Show the catalog values and actual HP changes even if the survivor takes damage while healing.

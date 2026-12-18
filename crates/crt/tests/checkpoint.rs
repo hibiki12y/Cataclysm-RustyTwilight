@@ -125,6 +125,56 @@ fn survival_resume_preserves_combat_and_supplies() {
     );
 }
 
+/// Cross a save boundary one step from the C4 cache. Both stacks should transfer together,
+/// leave the equipped bat in use and reappear on the overmap only after restarting.
+#[test]
+fn cabin_pickup_survives_reloading_and_restarts() {
+    let crt = Sandbox::new("");
+    let approach = format!("aeddva222221444441{}744444788", "4".repeat(36));
+    let overmap = || crt.success(&["--load", SAVE, "--lang", "en"]);
+    let before = crt.replay(&[
+        "--survival",
+        "--seed",
+        "42",
+        "--replay",
+        &format!("{approach}m"),
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(before["player"], json!([53, 79]));
+    assert_eq!(
+        before["inventory"],
+        json!({"bandages":3, "bat":1, "jacket_leather":1})
+    );
+    assert!(overmap().contains("&  C4  Loot (53, 78)"));
+
+    let after = crt.replay(&["--load", SAVE, "--replay", "m8m", "--save", SAVE]);
+    assert_eq!(after["player"], json!([53, 78]));
+    assert_eq!(
+        after["inventory"],
+        json!({"bandages":6, "bat":2, "jacket_leather":1})
+    );
+    assert_eq!(after["equipment"], before["equipment"]);
+    assert_eq!(after["equipment"]["weapon"], "bat");
+    assert_eq!(after["equipment"]["armor"], "jacket_leather");
+    assert_eq!(
+        after,
+        crt.replay(&[
+            "--survival",
+            "--seed",
+            "42",
+            "--replay",
+            &format!("{approach}8")
+        ])
+    );
+    assert!(!overmap().contains('&'));
+
+    let restarted = crt.replay(&["--load", SAVE, "--replay", "RM", "--save", SAVE]);
+    assert!(restarted.get("inventory").is_none());
+    assert_eq!(restarted["elapsed_moves"], 0);
+    assert!(overmap().contains("&  C4  Loot (53, 78)"));
+}
+
 /// The relay consumes the saved battery once. Restarting the same save returns to the original map.
 #[test]
 fn relay_resume_can_transmit_or_restart() {
@@ -231,7 +281,7 @@ fn previous_versions_are_neither_loaded_nor_overwritten() {
     crt.success(&["--save", SAVE]);
     let path = crt.dir.join(SAVE);
     let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    for version in ["0.4.0", "0.5.0"] {
+    for version in ["0.4.0", "0.5.0", "0.6.0"] {
         saved["game"]["version"] = json!(version);
         let old = serde_json::to_vec(&saved).unwrap();
         fs::write(&path, &old).unwrap();

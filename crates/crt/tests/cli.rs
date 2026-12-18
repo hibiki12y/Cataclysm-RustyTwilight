@@ -289,6 +289,7 @@ fn invalid_arguments_return_failure() {
     let help = success(&["--data-dir", "missing-dir", "--help"]);
     assert!(help.contains("Cataclysm: Rusty Twilight"));
     assert!(help.contains("--mapgen ID [--spawns map|json]"));
+    assert!(help.contains("place_loot") && help.contains("& mixed supplies"));
 }
 
 /// Redirecting the default command should yield one Korean frame without control sequences.

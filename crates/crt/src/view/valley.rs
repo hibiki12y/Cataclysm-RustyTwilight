@@ -210,7 +210,10 @@ impl View {
                 }
             }
             // At 21 rows the shelter has room for the equipment key or the enemy legend.
-            labels.push(self.paint(WATER, tr("/ 방망이  [ 재킷", "/ Bat  [ Jacket")));
+            labels.push(self.paint(
+                WATER,
+                tr("/ 방망이  [ 재킷  & 묶음", "/ Bat  [ Jacket  & Pile"),
+            ));
             if visible.is_empty() && !game.phase.finished() {
                 labels.push(tr("Z 일반  z 부패  B 강인", "Z Basic  z Rot  B Tough").into());
             }
@@ -264,6 +267,11 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let here = game.world.player();
         let location = Overmap::sector_of(here);
+        let cache = game
+            .valley
+            .as_ref()
+            .and_then(|v| v.cache)
+            .filter(|&p| !game.world.items_at(p).is_empty());
         let label = |s: &str| format!("  {s}{}", " ".repeat(24usize.saturating_sub(s.width())));
         let mut rows = vec![
             self.paint(
@@ -281,6 +289,8 @@ impl View {
                 let sector = region.sector(p).unwrap();
                 let icon = if p == location {
                     self.paint(AMBER, '@')
+                } else if cache.is_some_and(|square| p == Overmap::sector_of(square)) {
+                    self.paint(MINT, '&')
                 } else {
                     self.sector_icon(sector)
                 };
@@ -322,7 +332,20 @@ impl View {
                 ),
             ),
             format!("   ({}, {})", game.relay.x, game.relay.y),
-            String::new(),
+            cache
+                .map(|p| {
+                    self.paint(
+                        MINT,
+                        format!(
+                            "&  {}  {} ({}, {})",
+                            address(p),
+                            tr("보급품", "Loot"),
+                            p.x,
+                            p.y
+                        ),
+                    )
+                })
+                .unwrap_or_default(),
             tr("H 대피소  C 오두막", "H Shelter  C Cabin").into(),
             tr("♣ 숲      · 초지", "♣ Woods    · Meadow").into(),
             tr("≈ 강      ─ 도로", "≈ River    ─ Road").into(),
