@@ -1,6 +1,10 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
+mod valley;
+
 use std::fmt::Display;
+
+use valley::Guide;
 
 use crt_core::{Cell, Direction, Outcome, Point, MOVES_PER_TURN};
 
@@ -52,7 +56,7 @@ impl View {
         }
     }
 
-    fn tile(&self, game: &Mission, pos: Point, cell: Cell) -> String {
+    fn tile(&self, game: &Mission, pos: Point, cell: Cell, guided: bool) -> String {
         let player = game.world.player();
         if pos == player {
             return self.paint(AMBER, '@');
@@ -63,22 +67,42 @@ impl View {
         if pos == game.relay {
             return self.paint(MINT, '>');
         }
-        // BN uses '#' for both a bench and a wall. Give the bench a distinct map key.
         let symbol = match cell.furniture {
-            Some(f) if f.id == "f_bench" => '=',
-            Some(f) => f.symbol,
-            None => game
-                .world
-                .map()
-                .terrain_symbol(pos)
-                .unwrap_or(cell.terrain.symbol),
+            Some(f) => match f.id.as_str() {
+                "f_bench" if game.valley.is_none() => '=',
+                "f_bench" => 'h',
+                "f_counter" | "f_table" => 'T',
+                "f_bed" => 'b',
+                _ => f.symbol,
+            },
+            None => match cell.terrain.id.as_str() {
+                "t_tree" | "t_tree_pine" | "t_tree_dead" => '♣',
+                "t_tree_young" | "t_underbrush" | "t_shrub" => '%',
+                "t_grass" => '·',
+                "t_mud" | "t_sand" => '_',
+                "t_pavement" => '░',
+                "t_bridge" => '=',
+                "t_water_dp" => '≈',
+                _ => game
+                    .world
+                    .map()
+                    .terrain_symbol(pos)
+                    .unwrap_or(cell.terrain.symbol),
+            },
         };
+        if guided {
+            return self.paint(AMBER, if symbol == '+' { '+' } else { '•' });
+        }
         let color = if !game.world.map().sees(player, pos) {
             DIM
         } else {
             match symbol {
-                '~' | '"' => WATER,
+                '~' | '≈' | '"' => WATER,
                 '+' | '\'' | 'X' | '=' => RUST,
+                '♣' | '%' => 108,
+                '·' | ',' => 65,
+                ':' => AMBER,
+                '░' => 245,
                 '.' => 248,
                 _ => PALE,
             }
@@ -121,19 +145,26 @@ impl View {
         self.paint(color, text)
     }
 
-    fn sidebar(&self, game: &Mission) -> Vec<String> {
+    fn clock(&self, game: &Mission, title: &str) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let remaining = game.remaining();
         let bars = (remaining * 16).div_ceil(game.limit) as usize;
         let time_color = if bars <= 4 { RUST } else { MINT };
-        let point = game.world.player();
         vec![
-            self.paint(RUST, tr("황혼 중계소", "THE LAST SIGNAL")),
+            self.paint(RUST, title),
             format!("{}  {} s", tr("남은 시간", "Time left"), seconds(remaining)),
             self.paint(
                 time_color,
                 format!("[{}{}]", "=".repeat(bars), " ".repeat(16 - bars)),
             ),
+        ]
+    }
+
+    fn sidebar(&self, game: &Mission) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let point = game.world.player();
+        let mut labels = self.clock(game, tr("황혼 중계소", "THE LAST SIGNAL"));
+        labels.extend([
             String::new(),
             format!(
                 "{}  {} ({}, {})",
@@ -151,18 +182,23 @@ impl View {
             tr("X  상자", "X  Crate").into(),
             tr("=  벤치", "=  Bench").into(),
             tr("~  얕은 물", "~  Shallow water").into(),
-        ]
+        ]);
+        labels
+    }
+
+    fn message_time(&self, game: &Mission) -> String {
+        format!(
+            "{}  {} s",
+            self.language.text("소요 시간", "Elapsed"),
+            seconds(game.world.elapsed_moves())
+        )
     }
 
     fn message(&self, session: &Session) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         if game.phase.finished() {
-            return format!(
-                "{}  {} s",
-                tr("소요 시간", "Elapsed"),
-                seconds(game.world.elapsed_moves())
-            );
+            return self.message_time(game);
         }
         match session.mode {
             Mode::Open => {
@@ -179,7 +215,7 @@ impl View {
                 )
                 .into()
             }
-            Mode::Move => {}
+            Mode::Move | Mode::Overmap => {}
         }
         let Some((outcome, cost)) = game.last else {
             return tr(
@@ -198,28 +234,32 @@ impl View {
         format!("{text}  {} s", seconds(cost))
     }
 
-    pub fn frame(&self, session: &Session, cols: u16) -> String {
-        let tr = |ko, en| self.language.text(ko, en);
+    fn local_map(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
         let game = &session.mission;
         let map = game.world.map();
-        let mut lines = vec![
-            format!(
-                " {}  {}    v{}",
-                self.paint(PALE, "CATACLYSM"),
-                self.paint(RUST, "RUSTY TWILIGHT"),
-                env!("CARGO_PKG_VERSION")
-            ),
-            format!(" {}", self.objective(game.phase)),
-            String::new(),
-        ];
-        let panel = self.sidebar(game);
+        let guide = session.guide.then(|| Guide::plan(game)).flatten();
+        let panel = match &game.valley {
+            Some(valley) => self.valley_sidebar(game, &valley.region, guide.as_ref()),
+            None => self.sidebar(game),
+        };
+        // Preserve the original relay view. Follow the player on larger maps and clamp at edges.
         let wide = cols >= 76;
-        for y in 0..map.height() {
+        let width = (cols.saturating_sub(28) / if wide { 2 } else { 1 }).min(map.width());
+        let height = rows.saturating_sub(7).min(map.height());
+        let player = game.world.player();
+        let left = player.x.saturating_sub(width / 2).min(map.width() - width);
+        let top = player
+            .y
+            .saturating_sub(height / 2)
+            .min(map.height() - height);
+        let mut lines = Vec::new();
+        for y in top..top + height {
             let mut row = String::from(" ");
-            for x in 0..map.width() {
+            for x in left..left + width {
                 let pos = Point { x, y };
                 let cell = map.at(pos).expect("coordinates within map bounds");
-                row.push_str(&self.tile(game, pos, cell));
+                let guided = guide.as_ref().is_some_and(|g| g.path.contains(&pos));
+                row.push_str(&self.tile(game, pos, cell, guided));
                 if wide {
                     if cell.terrain.connect_group.as_deref() == Some("WALL")
                         && map.connects(pos, Direction::East)
@@ -230,29 +270,93 @@ impl View {
                     }
                 }
             }
-            row.push_str("   ");
-            if let Some(label) = panel.get(usize::from(y)) {
+            if let Some(label) = panel.get(usize::from(y - top)) {
+                row.push_str("   ");
                 row.push_str(label);
             }
             row.truncate(row.trim_end().len());
             lines.push(row);
         }
-        lines.push(String::new());
-        lines.push(format!(" {}", self.paint(PALE, self.message(session))));
-        lines.push(
-            tr(
-                " WASD / 방향키 이동   숫자패드 8방향   . 대기",
-                " WASD / arrows move   Numpad 8-way   . wait",
-            )
-            .into(),
-        );
-        lines.push(
-            tr(
-                " O / C + 방향 열기·닫기   R 재시작   Q 종료",
-                " O / C + direction open/close   R restart   Q quit",
-            )
-            .into(),
-        );
+        lines
+    }
+
+    pub fn frame(&self, session: &Session, cols: u16, rows: u16) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let game = &session.mission;
+        let subtitle = match &game.valley {
+            Some(valley) => format!("{} {}", tr("시드", "Seed"), valley.region.seed()),
+            None => format!("v{}", env!("CARGO_PKG_VERSION")),
+        };
+        let mut lines = vec![
+            format!(
+                " {}  {}    {}",
+                self.paint(PALE, "CATACLYSM"),
+                self.paint(RUST, "RUSTY TWILIGHT"),
+                subtitle
+            ),
+            format!(" {}", self.objective(game.phase)),
+            String::new(),
+        ];
+        if let (Some(valley), Mode::Overmap) = (&game.valley, session.mode) {
+            lines.extend(self.overmap(game, &valley.region));
+            lines.push(String::new());
+            lines.push(
+                tr(
+                    " @ 현재 구역   * 창고   > 중계탑",
+                    " @ Your sector   * Depot   > Radio tower",
+                )
+                .into(),
+            );
+            lines.push(
+                tr(
+                    " 지도를 보는 동안 시간은 멈춥니다.",
+                    " Time is paused while viewing the map.",
+                )
+                .into(),
+            );
+            lines.push(
+                tr(
+                    " M / Esc 돌아가기   R 재시작   Q 종료",
+                    " M / Esc back   R restart   Q quit",
+                )
+                .into(),
+            );
+        } else {
+            lines.extend(self.local_map(session, cols, rows));
+            lines.push(String::new());
+            lines.push(format!(" {}", self.paint(PALE, self.message(session))));
+            if game.valley.is_some() {
+                lines.push(
+                    tr(
+                        " WASD / 방향키 이동   M 지역 지도   G 경로 안내",
+                        " WASD / arrows move   M overmap   G route",
+                    )
+                    .into(),
+                );
+                lines.push(
+                    tr(
+                        " O / C 문 열기·닫기   . 대기   R 재시작   Q 종료",
+                        " O / C doors   . wait   R restart   Q quit",
+                    )
+                    .into(),
+                );
+            } else {
+                lines.push(
+                    tr(
+                        " WASD / 방향키 이동   숫자패드 8방향   . 대기",
+                        " WASD / arrows move   Numpad 8-way   . wait",
+                    )
+                    .into(),
+                );
+                lines.push(
+                    tr(
+                        " O / C + 방향 열기·닫기   R 재시작   Q 종료",
+                        " O / C + direction open/close   R restart   Q quit",
+                    )
+                    .into(),
+                );
+            }
+        }
         lines.join("\n")
     }
 }

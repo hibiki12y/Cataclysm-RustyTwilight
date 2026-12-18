@@ -1,7 +1,8 @@
-//! The original relay scenario. Keep the mission rules separate from BN map behavior.
+//! The fixed relay and seeded valley share the same two-stage mission rules.
 
 use anyhow::{ensure, Context, Result};
-use crt_core::{Action, Catalog, Cell, MapSpec, Outcome, Point, World, MOVES_PER_TURN};
+use crt_core::overmap::{Overmap, Site};
+use crt_core::{Action, Catalog, Cell, Direction, MapSpec, Outcome, Point, World, MOVES_PER_TURN};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -30,8 +31,15 @@ impl Phase {
 }
 
 #[derive(Clone)]
+pub struct Valley {
+    pub region: Overmap,
+    pub solution: Vec<Direction>,
+}
+
+#[derive(Clone)]
 pub struct Mission<'a> {
     pub world: World<'a>,
+    pub valley: Option<Valley>,
     pub battery: Point,
     pub relay: Point,
     pub limit: u64,
@@ -67,12 +75,60 @@ impl<'a> Mission<'a> {
         }
         Ok(Self {
             world: World::new(map, start)?,
+            valley: None,
             battery,
             relay,
             limit: u64::from(turn_limit) * u64::from(MOVES_PER_TURN),
             phase: Phase::FindBattery,
             last: None,
         })
+    }
+
+    /// Test the actual actions on a copy. The second leg uses any doors opened on the first.
+    pub fn generate(catalog: &'a Catalog, seed: u64) -> Result<Self> {
+        let region = Overmap::new(seed);
+        let start = region.landmark(Site::Shelter).context("no shelter")?;
+        let battery = region.landmark(Site::Depot).context("no depot")?;
+        let relay = region.landmark(Site::Tower).context("no tower")?;
+        let world = World::new(region.generate(catalog)?, start)?;
+        let mut trial = world.clone();
+        let mut solution = Vec::new();
+        for target in [battery, relay] {
+            let route = trial
+                .map()
+                .route(trial.player(), target, trial.distance)
+                .with_context(|| format!("seed {seed} has no route to {target:?}"))?;
+            let before = trial.elapsed_moves();
+            for &step in &route.steps {
+                let action = trial.apply(Action::Step(step));
+                ensure!(action != Outcome::Blocked, "blocked route on seed {seed}");
+            }
+            ensure!(
+                trial.player() == target && trial.elapsed_moves() - before == route.moves,
+                "route mismatch on seed {seed}"
+            );
+            solution.extend(route.steps);
+        }
+        // Allow 40% for navigation and round up to a whole game second.
+        let rate = u64::from(MOVES_PER_TURN);
+        let limit = (trial.elapsed_moves() * 7).div_ceil(5 * rate) * rate;
+        Ok(Self {
+            world,
+            battery,
+            relay,
+            limit,
+            valley: Some(Valley { region, solution }),
+            phase: Phase::FindBattery,
+            last: None,
+        })
+    }
+
+    pub fn target(&self) -> Option<Point> {
+        match self.phase {
+            Phase::FindBattery => Some(self.battery),
+            Phase::ReachRelay => Some(self.relay),
+            Phase::Transmitted | Phase::TimedOut => None,
+        }
     }
 
     pub fn remaining(&self) -> u64 {

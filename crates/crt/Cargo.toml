@@ -17,6 +17,7 @@ crt-core = { path = "../crt-core" }
 crossterm = { version = "0.28", default-features = false, features = ["events", "windows"] }
 serde.workspace = true
 serde_json.workspace = true
+unicode-width.workspace = true
 
 [lints]
 workspace = true

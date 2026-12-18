@@ -41,7 +41,7 @@ pub fn play(mut session: Session, view: View) -> io::Result<()> {
                 view.language.text("터미널 최소 크기", "Minimum size")
             )
         } else {
-            view.frame(&session, cols)
+            view.frame(&session, cols, rows)
         };
         queue!(out, MoveTo(0, 0), Clear(ClearType::All))?;
         out.write_all(frame.replace('\n', "\r\n").as_bytes())?;

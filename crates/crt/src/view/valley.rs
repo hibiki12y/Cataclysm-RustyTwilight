@@ -1,0 +1,269 @@
+//! Navigation aids for the continuous valley map. All predictions run on a copy.
+
+use std::collections::HashSet;
+
+use crt_core::overmap::{Landscape, Overmap, Sector, Site, REGION_SIZE};
+use crt_core::{Action, Direction, Point};
+use unicode_width::UnicodeWidthStr;
+
+use super::{seconds, Language, View, AMBER, DIM, MINT, PALE, RUST, WATER};
+use crate::mission::{Mission, Phase};
+
+pub(super) struct Guide {
+    pub path: HashSet<Point>,
+    first: Direction,
+    moves: u64,
+}
+
+impl Guide {
+    pub fn plan(game: &Mission) -> Option<Self> {
+        let world = &game.world;
+        let route = world
+            .map()
+            .route(world.player(), game.target()?, world.distance)?;
+        let first = *route.steps.first()?;
+        let mut trial = world.clone();
+        let mut path = HashSet::new();
+        for direction in route.steps {
+            trial.apply(Action::Step(direction));
+            path.insert(trial.player());
+        }
+        Some(Self {
+            path,
+            first,
+            moves: route.moves,
+        })
+    }
+}
+
+fn address(square: Point) -> String {
+    let sector = Overmap::sector_of(square);
+    format!("{}{}", char::from(b'A' + sector.x as u8), sector.y + 1)
+}
+
+fn offset(language: Language, from: Point, to: Point) -> String {
+    let tr = |ko, en| language.text(ko, en);
+    let mut axes = Vec::new();
+    if to.x != from.x {
+        let label = if to.x > from.x {
+            tr("동", "E")
+        } else {
+            tr("서", "W")
+        };
+        axes.push(format!("{label} {}", from.x.abs_diff(to.x)));
+    }
+    if to.y != from.y {
+        let label = if to.y > from.y {
+            tr("남", "S")
+        } else {
+            tr("북", "N")
+        };
+        axes.push(format!("{label} {}", from.y.abs_diff(to.y)));
+    }
+    axes.join("  ")
+}
+
+fn arrow(direction: Direction) -> char {
+    use Direction::*;
+    match direction {
+        North => '↑',
+        NorthEast => '↗',
+        East => '→',
+        SouthEast => '↘',
+        South => '↓',
+        SouthWest => '↙',
+        West => '←',
+        NorthWest => '↖',
+    }
+}
+
+impl View {
+    fn location(&self, region: &Overmap, here: Point) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let label = match region.sector(Overmap::sector_of(here)).unwrap().landscape {
+            Landscape::Woods => tr("숲", "Woods"),
+            Landscape::Meadow => tr("초지", "Meadow"),
+            Landscape::River => tr("강변", "River"),
+            Landscape::Bridge => tr("다리", "Bridge"),
+            Landscape::Building(site) => match site {
+                Site::Shelter => tr("대피소", "Shelter"),
+                Site::Depot => tr("창고", "Depot"),
+                Site::Tower => tr("중계탑", "Radio tower"),
+                Site::Cabin => tr("오두막", "Cabin"),
+            },
+        };
+        format!("{}  {label}", address(here))
+    }
+
+    pub(super) fn valley_sidebar(
+        &self,
+        game: &Mission,
+        region: &Overmap,
+        guide: Option<&Guide>,
+    ) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let here = game.world.player();
+        let mut labels = self.clock(game, tr("황혼 계곡", "DUSK VALLEY"));
+        labels.extend([
+            String::new(),
+            self.paint(PALE, self.location(region, here)),
+            format!("@  ({}, {})", here.x, here.y),
+            String::new(),
+        ]);
+        if let Some(target) = game.target() {
+            let (marker, label, color) = if game.phase == Phase::FindBattery {
+                ('*', tr("창고", "Depot"), AMBER)
+            } else {
+                ('>', tr("중계탑", "Tower"), MINT)
+            };
+            labels.push(self.paint(color, format!("{marker}  {}  {label}", address(target))));
+            labels.push(format!("   ({}, {})", target.x, target.y));
+            labels.push(format!("   {}", offset(self.language, here, target)));
+            labels.push(match guide {
+                Some(plan) => self.paint(
+                    MINT,
+                    format!(
+                        "{}  {}  {} s",
+                        arrow(plan.first),
+                        tr("경로", "Route"),
+                        seconds(plan.moves)
+                    ),
+                ),
+                None => tr("G  경로 표시", "G  Show route").into(),
+            });
+        } else {
+            labels.extend([
+                self.paint(PALE, tr("임무 종료", "Mission ended")),
+                tr("R  다시 도전", "R  Try again").into(),
+                tr("M  지역 지도", "M  Overmap").into(),
+                String::new(),
+            ]);
+        }
+        labels.extend([
+            String::new(),
+            tr("♣ 나무  ~ 물  = 다리", "♣ Tree  ~ Water = Bridge").into(),
+            tr("+ 문   \" 창문  ░ 도로", "+ Door  \" Glass  ░ Road").into(),
+        ]);
+        labels
+    }
+
+    fn sector_icon(&self, sector: &Sector) -> String {
+        use Landscape::*;
+        use Site::*;
+        let (color, symbol) = match sector.landscape {
+            Building(Shelter) => (PALE, 'H'),
+            Building(Cabin) => (RUST, 'C'),
+            Building(Depot) => (AMBER, '*'),
+            Building(Tower) => (MINT, '>'),
+            Woods => (108, '♣'),
+            Meadow => (DIM, '·'),
+            Bridge if sector.road(Direction::East) => (AMBER, '╪'),
+            Bridge => (AMBER, '╫'),
+            River => (WATER, '≈'),
+        };
+        self.paint(color, symbol)
+    }
+
+    fn link(&self, region: &Overmap, p: Point, dir: Direction) -> String {
+        let across = dir == Direction::East;
+        let sector = region.sector(p).unwrap();
+        let water = |s: &Sector| matches!(s.landscape, Landscape::River | Landscape::Bridge);
+        if sector.road(dir) {
+            self.paint(PALE, if across { "────" } else { "│" })
+        } else if water(sector)
+            && p.neighbor(dir)
+                .and_then(|next| region.sector(next))
+                .is_some_and(water)
+        {
+            self.paint(WATER, if across { "≈≈≈≈" } else { "≈" })
+        } else if across {
+            "    ".into()
+        } else {
+            " ".into()
+        }
+    }
+
+    pub(super) fn overmap(&self, game: &Mission, region: &Overmap) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let here = game.world.player();
+        let location = Overmap::sector_of(here);
+        let label = |s: &str| format!("  {s}{}", " ".repeat(24usize.saturating_sub(s.width())));
+        let mut rows = vec![
+            self.paint(
+                RUST,
+                label(tr("황혼 계곡  /  지역 지도", "DUSK VALLEY  /  OVERMAP")),
+            ),
+            label(""),
+            "     A    B    C    D    E".into(),
+        ];
+        for y in 0..REGION_SIZE {
+            let mut row = format!("  {}  ", y + 1);
+            let mut below = "     ".to_owned();
+            for x in 0..REGION_SIZE {
+                let p = Point { x, y };
+                let sector = region.sector(p).unwrap();
+                let icon = if p == location {
+                    self.paint(AMBER, '@')
+                } else {
+                    self.sector_icon(sector)
+                };
+                row.push_str(&icon);
+                if x + 1 < REGION_SIZE {
+                    row.push_str(&self.link(region, p, Direction::East));
+                }
+                if y + 1 < REGION_SIZE {
+                    below.push_str(&self.link(region, p, Direction::South));
+                    if x + 1 < REGION_SIZE {
+                        below.push_str("    ");
+                    }
+                }
+            }
+            rows.push(row);
+            if y + 1 < REGION_SIZE {
+                rows.push(below);
+            }
+        }
+        rows.extend([
+            label(""),
+            label(tr("구역당 24 × 24칸", "24 × 24 per sector")),
+        ]);
+        let labels = [
+            self.paint(PALE, self.location(region, here)),
+            format!("@  ({}, {})", here.x, here.y),
+            String::new(),
+            self.paint(
+                AMBER,
+                format!("*  {}  {}", address(game.battery), tr("창고", "Depot")),
+            ),
+            format!("   ({}, {})", game.battery.x, game.battery.y),
+            self.paint(
+                MINT,
+                format!(
+                    ">  {}  {}",
+                    address(game.relay),
+                    tr("중계탑", "Radio tower")
+                ),
+            ),
+            format!("   ({}, {})", game.relay.x, game.relay.y),
+            String::new(),
+            tr("H 대피소  C 오두막", "H Shelter  C Cabin").into(),
+            tr("♣ 숲      · 초지", "♣ Woods    · Meadow").into(),
+            tr("≈ 강      ─ 도로", "≈ River    ─ Road").into(),
+            tr("╪ ╫ 다리", "╪ ╫ Bridge").into(),
+            String::new(),
+            format!(
+                "{}  {} s",
+                tr("남은 시간", "Time left"),
+                seconds(game.remaining())
+            ),
+        ];
+        for (row, label) in rows.iter_mut().zip(labels) {
+            if !label.is_empty() {
+                row.push_str("    ");
+                row.push_str(&label);
+            }
+            row.truncate(row.trim_end().len());
+        }
+        rows
+    }
+}

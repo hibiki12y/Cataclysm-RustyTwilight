@@ -4,7 +4,7 @@ use crt_core::{Action, Direction};
 use crate::mission::Mission;
 
 /// A complete, deterministic run through the northern corridor.
-pub const DEMO: &str = "dd wwwww wwwww dddddd dddddd dddddd";
+const DEMO: &str = "dd wwwww wwwww dddddd dddddd dddddd";
 
 #[derive(Default, Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mode {
@@ -12,6 +12,7 @@ pub enum Mode {
     Move,
     Open,
     Close,
+    Overmap,
 }
 
 /// The terminal and headless replays share the same key-to-action mapping.
@@ -19,6 +20,7 @@ pub struct Session<'a> {
     initial: Mission<'a>,
     pub mission: Mission<'a>,
     pub mode: Mode,
+    pub guide: bool,
 }
 
 impl<'a> Session<'a> {
@@ -27,12 +29,52 @@ impl<'a> Session<'a> {
             initial: mission.clone(),
             mission,
             mode: Mode::Move,
+            guide: false,
         }
+    }
+
+    /// Numpad digits can be passed straight back to --replay.
+    pub fn solution(&self) -> String {
+        use Direction::*;
+        let Some(valley) = &self.initial.valley else {
+            return DEMO.into();
+        };
+        valley
+            .solution
+            .iter()
+            .map(|step| match step {
+                North => '8',
+                NorthEast => '9',
+                East => '6',
+                SouthEast => '3',
+                South => '2',
+                SouthWest => '1',
+                West => '4',
+                NorthWest => '7',
+            })
+            .collect()
     }
 
     pub fn key(&mut self, key: char) -> Result<()> {
         use Direction::*;
-        let direction = match key.to_ascii_lowercase() {
+        let key = key.to_ascii_lowercase();
+        if self.mode == Mode::Overmap && !matches!(key, 'm' | 'r') {
+            bail!("close the overmap with m first");
+        }
+        let direction = match key {
+            'm' if self.mission.valley.is_some() => {
+                self.mode = if self.mode == Mode::Overmap {
+                    Mode::Move
+                } else {
+                    Mode::Overmap
+                };
+                return Ok(());
+            }
+            'g' if self.mission.valley.is_some() => {
+                self.guide = !self.guide;
+                self.mode = Mode::Move;
+                return Ok(());
+            }
             'w' | 'k' | '8' => North,
             'u' | '9' => NorthEast,
             'd' | 'l' | '6' => East,
@@ -51,6 +93,7 @@ impl<'a> Session<'a> {
             }
             'r' => {
                 self.mission = self.initial.clone();
+                self.guide = false;
                 self.mode = Mode::Move;
                 return Ok(());
             }
@@ -65,6 +108,7 @@ impl<'a> Session<'a> {
             Mode::Move => Action::Step(direction),
             Mode::Open => Action::Open(direction),
             Mode::Close => Action::Close(direction),
+            Mode::Overmap => unreachable!("map view handles input first"),
         });
         Ok(())
     }
@@ -76,7 +120,10 @@ impl<'a> Session<'a> {
                     .with_context(|| format!("replay character {}", i + 1))?;
             }
         }
-        ensure!(self.mode == Mode::Move, "expected a direction after o or c");
+        ensure!(
+            !matches!(self.mode, Mode::Open | Mode::Close),
+            "expected a direction after o or c"
+        );
         Ok(())
     }
 }

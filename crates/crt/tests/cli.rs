@@ -88,6 +88,11 @@ fn invalid_arguments_return_failure() {
         (&["--lang", "unknown"], "ko or en"),
         (&["--demo", "--check-data"], "choose one"),
         (&["--replay"], "requires keys"),
+        (&["--seed"], "requires"),
+        (&["--seed", "-1"], "unsigned"),
+        (&["--seed", "18446744073709551616"], "unsigned"),
+        (&["--seed", "42", "--seed", "43"], "only be used once"),
+        (&["--overmap", "--route"], "choose one"),
         (&["--unknown"], "--help"),
         (
             &[
@@ -124,4 +129,43 @@ fn non_interactive_start_is_a_snapshot() {
     let frame = success(&["--data-dir", "../../data/json/furniture_and_terrain"]);
     assert!(frame.contains("황혼 중계소") && frame.contains("38.00 s"));
     assert!(frame.contains("배터리를 찾아") && !frame.contains('\x1b'));
+}
+
+/// Guard the seed-42 replay format and route across releases, including a mid-run restart.
+#[test]
+fn seeded_route_round_trips_through_the_cli() {
+    let keys = success(&["--seed", "42", "--route"]);
+    assert!(keys
+        .trim()
+        .chars()
+        .all(|key| matches!(key,'1'..='4'|'6'..='9')));
+    let replay = success(&["--seed", "42", "--replay", &format!("mmg{keys}r{keys}")]);
+    let result: Value = serde_json::from_str(&replay).unwrap();
+    assert_eq!(
+        result,
+        json!({
+            "seed":42, "world_size":[120,120], "phase":"transmitted",
+            "player":[114,29], "battery":[42,77], "relay":[114,29],
+            "elapsed_moves":19306, "remaining_moves":7794
+        })
+    );
+}
+
+/// A randomly selected seed is printed and can be reused verbatim to regenerate the same map.
+#[test]
+fn random_overmap_reports_a_reusable_seed() {
+    let snapshot = success(&["--seed", "random", "--overmap", "--lang", "en"]);
+    let seed = snapshot
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .last()
+        .unwrap();
+    assert!(seed.parse::<u64>().is_ok());
+    assert!(snapshot.contains("DUSK VALLEY") && snapshot.contains("OVERMAP"));
+    assert_eq!(
+        snapshot,
+        success(&["--overmap", "--lang", "en", "--seed", seed])
+    );
 }
