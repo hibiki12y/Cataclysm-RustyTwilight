@@ -1,0 +1,382 @@
+//! Persistent survivors, jobs, faction trust and settlements. Definitions
+//! are shared by navigation copies and validated when restoring a campaign.
+
+mod data;
+mod interactions;
+mod save;
+mod turns;
+pub use data::{Class, CommunityCatalog, Faction, Gift, Goal, MissionDefinition, NpcTemplate};
+pub use interactions::{Conversation, NpcAction, NpcReport};
+
+use super::{Needs, World};
+use crate::{overmap::SiteSection, random::Random, Point};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_NPCS: usize = 4096;
+const MAX_STOCK: usize = 256;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Duty {
+    Guard,
+    Follow,
+    Settled,
+    Forage,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuestStatus {
+    Offered,
+    Active,
+    Completed,
+    Failed,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Quest {
+    pub id: String,
+    pub status: QuestStatus,
+    pub kills: u32,
+    pub deadline: Option<u64>,
+    pub accepted_at: Option<u64>,
+}
+
+impl Quest {
+    fn offered(id: String) -> Self {
+        Self {
+            id,
+            status: QuestStatus::Offered,
+            kills: 0,
+            deadline: None,
+            accepted_at: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reputation {
+    pub likes: i16,
+    pub respect: i16,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Camp {
+    pub zone: String,
+    pub position: Point,
+    pub faction: String,
+    pub food_kcal: u32,
+    /// Quench units, using the same scale as survivor thirst.
+    pub water: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Npc {
+    pub id: u32,
+    pub template: String,
+    pub name: String,
+    pub faction: String,
+    pub zone: String,
+    pub position: Point,
+    pub hp: u16,
+    pub strength: u16,
+    pub hostile: bool,
+    pub duty: Duty,
+    pub needs: Needs,
+    pub quest: Option<Quest>,
+    pub completed: BTreeSet<String>,
+    /// Positive credit is spendable at this trader, in BN cents.
+    pub credit: u32,
+    pub stock: BTreeMap<String, u16>,
+    pub kills: u32,
+    pub food_kcal: u32,
+    pub water: u32,
+    moves: u32,
+}
+
+impl Npc {
+    pub fn alive(&self) -> bool {
+        self.hp > 0
+    }
+    pub fn max_hp(&self) -> u16 {
+        60 + 3 * self.strength
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct State {
+    rules: u64,
+    npcs: Vec<Npc>,
+    factions: BTreeMap<String, Reputation>,
+    camps: BTreeMap<String, Camp>,
+    populated: BTreeSet<String>,
+    recipes: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Community {
+    data: CommunityCatalog,
+    pub(super) state: State,
+}
+
+fn distance(from: Point, to: Point) -> u16 {
+    from.x.abs_diff(to.x).max(from.y.abs_diff(to.y))
+}
+
+impl World<'_> {
+    pub fn enable_community(&mut self, data: &CommunityCatalog) -> Result<()> {
+        ensure!(
+            self.community.is_none() && self.elapsed_moves == 0 && self.hp > 0,
+            "community needs a live new world"
+        );
+        let factions = data
+            .factions()
+            .iter()
+            .map(|(id, group)| {
+                (
+                    id.clone(),
+                    Reputation {
+                        likes: group.likes,
+                        respect: group.respect,
+                    },
+                )
+            })
+            .collect();
+        let mut fingerprint = crate::fingerprint::Fingerprint::new();
+        fingerprint.record(&(data.0.hash, self.map.catalog().needs_rates()))?;
+        for id in self.map.catalog().item_ids() {
+            let item = self.map.catalog().item_definition(id).expect("catalog key");
+            fingerprint.record(&(id, item.price_postapoc.unwrap_or(item.price)))?;
+        }
+        self.community = Some(Community {
+            data: data.clone(),
+            state: State {
+                rules: fingerprint.finish(),
+                factions,
+                ..State::default()
+            },
+        });
+        Ok(())
+    }
+    pub fn community_enabled(&self) -> bool {
+        self.community.is_some()
+    }
+    pub fn npcs(&self) -> impl Iterator<Item = &Npc> {
+        self.community.iter().flat_map(|c| &c.state.npcs)
+    }
+    pub fn npc(&self, id: u32) -> Option<&Npc> {
+        self.community
+            .as_ref()?
+            .state
+            .npcs
+            .get(id.checked_sub(1)? as usize)
+    }
+    pub fn npc_at(&self, position: Point) -> Option<&Npc> {
+        self.npc_in_zone(self.active_zone(), position)
+    }
+    pub(super) fn npc_in_zone(&self, zone: &str, position: Point) -> Option<&Npc> {
+        self.npcs()
+            .find(|n| n.alive() && n.position == position && n.zone == zone)
+    }
+    pub fn camps(&self) -> impl Iterator<Item = &Camp> {
+        self.community.iter().flat_map(|c| c.state.camps.values())
+    }
+    pub fn camp(&self) -> Option<&Camp> {
+        self.community.as_ref()?.state.camps.get(self.active_zone())
+    }
+    pub fn reputation(&self, faction: &str) -> Option<Reputation> {
+        self.community
+            .as_ref()?
+            .state
+            .factions
+            .get(faction)
+            .copied()
+    }
+    pub fn community_recipes(&self) -> impl Iterator<Item = &str> {
+        self.community
+            .iter()
+            .flat_map(|c| c.state.recipes.iter().map(String::as_str))
+    }
+
+    pub fn learned_from_npcs(&self, recipe: &str) -> bool {
+        self.community
+            .as_ref()
+            .is_some_and(|c| c.state.recipes.contains(recipe))
+    }
+    pub fn npc_quest(&self, id: u32) -> Option<&MissionDefinition> {
+        let quest = self.npc(id)?.quest.as_ref()?;
+        self.community.as_ref()?.data.missions().get(&quest.id)
+    }
+    fn npc_mut(&mut self, id: u32) -> &mut Npc {
+        &mut self.community.as_mut().expect("registered NPC").state.npcs[id as usize - 1]
+    }
+    fn npc_square_free(&self, p: Point) -> bool {
+        p != self.player
+            && self.map.standing_cost(p).is_some()
+            && self.npc_at(p).is_none()
+            && !self.zombies.iter().any(|z| z.position == p)
+            && self
+                .map
+                .at(p)
+                .is_some_and(|c| !c.terrain.flags.contains("DEEP_WATER"))
+    }
+    fn near_free(&self, at: Point, radius: u16) -> Option<Point> {
+        (at.y.saturating_sub(radius)..=at.y.saturating_add(radius))
+            .flat_map(|y| {
+                (at.x.saturating_sub(radius)..=at.x.saturating_add(radius))
+                    .map(move |x| Point { x, y })
+            })
+            .filter(|&p| self.npc_square_free(p))
+            .min_by_key(|&p| (distance(p, at), p.y, p.x))
+    }
+    /// A manual placement is exact. Seeded template rolls use a separate
+    /// stream and never perturb the player's combat or loot sequence.
+    pub fn spawn_npc(&mut self, template: &str, at: Point) -> Result<u32> {
+        ensure!(self.hp > 0, "the survivor is dead");
+        self.spawn_npc_seeded(template, at, self.combat.0)
+    }
+    fn spawn_npc_seeded(&mut self, template: &str, at: Point, seed: u64) -> Result<u32> {
+        let c = self.community.as_ref().context("community disabled")?;
+        ensure!(
+            c.state.npcs.len() < MAX_NPCS && self.npc_square_free(at),
+            "blocked NPC position"
+        );
+        let rule = c
+            .data
+            .templates()
+            .get(template)
+            .context("unknown NPC template")?;
+        let class = &c.data.classes()[&rule.class];
+        let faction = &c.data.factions()[&rule.faction];
+        let id = c.state.npcs.len() as u32 + 1;
+        let mut rolls = Random(seed ^ 0x6e70_635f_7370_6177 ^ u64::from(id));
+        let [low, high] = class.strength.map(i32::from);
+        let strength = (8 + low + rolls.below((high - low + 1) as u64) as i32).clamp(1, 40) as u16;
+        let hostile = rule.hostile || faction.hostile;
+        let mut stock = BTreeMap::new();
+        let items = self.map.catalog();
+        if !hostile {
+            let mut contents = vec![
+                ("bandages".to_owned(), 1),
+                ("jerky".to_owned(), 2),
+                ("light_disposable_cell".to_owned(), 1),
+            ];
+            if let Some(group) = &class.shop {
+                if items.item_groups.contains(group) {
+                    contents.extend(items.roll_death_drops(Some(group), &[], &mut rolls)?);
+                }
+            }
+            for (name, count) in contents {
+                if count == 0 || stock.len() >= MAX_STOCK || self.trade_base(&name).is_none() {
+                    continue;
+                }
+                let n = stock.entry(name).or_insert(0u16);
+                *n = n.saturating_add(count.min(u32::from(u16::MAX)) as u16);
+            }
+        }
+        let npc = Npc {
+            id,
+            template: template.into(),
+            name: rule.name.clone(),
+            zone: self.active_zone().into(),
+            faction: rule.faction.clone(),
+            position: at,
+            hp: 60 + 3 * strength,
+            strength,
+            hostile,
+            duty: Duty::Guard,
+            needs: Needs::new(rolls.next()),
+            quest: rule.mission.clone().map(Quest::offered),
+            completed: BTreeSet::new(),
+            credit: 0,
+            stock,
+            kills: 0,
+            food_kcal: 0,
+            water: 0,
+            moves: 0,
+        };
+        self.community
+            .as_mut()
+            .expect("enabled")
+            .state
+            .npcs
+            .push(npc);
+        Ok(id)
+    }
+
+    /// Return the projected section for a scenario, a frontier sector or
+    /// a generated floor. Multi-section buildings supply their own layout.
+    pub fn populate_residents(
+        &mut self,
+        building: Option<&[SiteSection]>,
+        seed: u64,
+    ) -> Result<Vec<u32>> {
+        let section = self.map.section.clone();
+        self.populate_sections(building.unwrap_or(section.as_slice()), seed)
+    }
+
+    /// A single unrotated sector with a named mapgen definition.
+    pub fn populate_npcs(&mut self, map_id: &str, seed: u64) -> Result<Vec<u32>> {
+        self.populate_sections(
+            &[SiteSection {
+                map: map_id.into(),
+                origin: Point { x: 0, y: 0 },
+                turns: 0,
+            }],
+            seed,
+        )
+    }
+
+    /// Register all residents of one floor together, including rotated
+    /// sibling sections. Re-entering never replaces a casualty or recruit.
+    fn populate_sections(&mut self, sections: &[SiteSection], seed: u64) -> Result<Vec<u32>> {
+        let c = self.community.as_ref().context("community disabled")?;
+        let zone = self.active_zone().to_owned();
+        if c.state.populated.contains(&zone) {
+            return Ok(vec![]);
+        }
+        let mut next = self.clone();
+        let mut ids = Vec::new();
+        for section in sections {
+            for (template, local) in c.data.0.placements.get(&section.map).into_iter().flatten() {
+                if !c.data.templates().contains_key(template) {
+                    continue;
+                }
+                let at = section
+                    .translate(*local)
+                    .context("invalid NPC map coordinates")?;
+                if let Some(p) = next.near_free(at, 2) {
+                    ids.push(next.spawn_npc_seeded(template, p, seed)?);
+                }
+            }
+        }
+        next.community
+            .as_mut()
+            .expect("enabled")
+            .state
+            .populated
+            .insert(zone);
+        *self = next;
+        Ok(ids)
+    }
+
+    /// Campaign initialization registers even empty areas. A missing entry
+    /// would repopulate a previously visited zone after loading the save.
+    pub fn validate_resident_zones(&self) -> Result<()> {
+        if let Some(c) = &self.community {
+            ensure!(
+                self.visited_zones()
+                    .all(|zone| c.state.populated.contains(zone)),
+                "missing NPC population record"
+            );
+        }
+        Ok(())
+    }
+}

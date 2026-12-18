@@ -167,6 +167,7 @@ pub struct Definition {
 pub struct Catalog {
     source: Option<PathBuf>,
     recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
+    community: std::sync::OnceLock<crate::community::CommunityCatalog>,
     terrain: Definitions,
     furniture: Definitions,
     items: items::ItemCatalog,
@@ -294,6 +295,18 @@ impl Catalog {
         let root = self.source().context("recipe data directory is missing")?;
         let recipes = crate::crafting::RecipeCatalog::load(root)?;
         Ok(self.recipes.get_or_init(|| recipes))
+    }
+
+    /// Resolve optional survivor, faction and mission data once per data root.
+    pub fn community_catalog(&self) -> Result<&crate::community::CommunityCatalog> {
+        if let Some(catalog) = self.community.get() {
+            return Ok(catalog);
+        }
+        let root = self
+            .source()
+            .context("community data directory is missing")?;
+        let catalog = crate::community::CommunityCatalog::load(root)?;
+        Ok(self.community.get_or_init(|| catalog))
     }
 
     pub fn terrain(&self, id: &str) -> Option<&Definition> {
@@ -691,6 +704,7 @@ impl Sources {
         let mut catalog = Catalog {
             source: None,
             recipes: Default::default(),
+            community: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             groups: self.groups,

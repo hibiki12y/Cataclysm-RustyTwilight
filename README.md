@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.28.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.29.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -187,7 +187,7 @@ cargo run --quiet --locked -- --list-start-locations --scenario basement_dweller
 cargo run --quiet --locked -- --list-sites --seed 42
 cargo run --quiet --locked -- --campaign --site hospital --replay 'gad'
 cargo run --quiet --locked -- --campaign --freeform --start-location water_tower --replay 'w[]s]w]s]w]s]w]'
-cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,122.aaaab]wwwwwwwwwwwwwwwwwwww|7c.www'
+cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,/id_science..aaaab]wwwwwwwwwwwwwwwwwwww|7c.www'
 ```
 
 `--list-sites` shows buildings with a western entrance for the chosen seed. At a `--site` entrance, press **A** to reach the valley and **D** to return.
@@ -195,6 +195,29 @@ A scenario restricts your starting location. Use `--freeform` to pick any of the
 In the water tower press **|**, a numpad direction and **G** to operate a gate or **U** to climb a fence.
 **N** shows the drop before you descend. Confirming with **.** can injure or kill you.
 The last example retrieves a science ID underground and uses **|7C.** at the surface reader to unlock the lab and disarm its turret.
+
+## Travel with a survivor
+
+Press **"** beside a friendly survivor to talk. Switch between neighbors with **[** and **]**. Use **I** for a greeting and **M** to read a job.
+Press **A** to accept, **C** to turn it in or **X** to abandon it at a cost to your reputation. Confirm an action with **.**.
+
+Press **S** to sell or **B** to buy, then pick a row with **J**, **K** or a number. Credit stays with the trader.
+The trade below sells a bat and saves on the battery row. Confirm after loading to receive a battery at your feet and keep 1,260 cents in credit.
+
+```sh
+cargo run --quiet --locked -- --npc-info NPC_evac_shelter_survivor
+cargo run --quiet --locked -- --faction-info hells_raiders
+cargo run --quiet --locked -- --mission-info MISSION_LEARN_ABOUT_CATTAIL_JELLY
+cargo run --quiet --locked -- --campaign --replay 'ws"s1."b4' --save trade-v029.json
+cargo run --quiet --locked -- --load trade-v029.json --replay '.'
+cargo run --quiet --locked -- --campaign --replay '"f.y[]"g.'
+cargo run --quiet --locked -- --campaign --replay 'ws"f."t."d1."v.'
+cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.222223666988888888777887788222333333333333333333332333322222222144478888"c.'
+```
+
+Use **F** to ask a survivor to follow you. A nearby follower can travel between floors and regions. Press **G** to stand guard or **T** to settle.
+Use **D** to donate a serving or **V** to send a resident to forage for camp supplies.
+The last example returns 20 cattail stalks from the river and the borrowed bag. The survivor teaches you the recipe and gives you seven portions of jelly.
 
 ## Take a side trip
 
@@ -687,7 +710,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.28.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.29.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

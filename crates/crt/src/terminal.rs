@@ -81,7 +81,10 @@ pub fn play(
             }
             KeyCode::Enter
                 if session.mode.item_list()
-                    || matches!(session.mode, Mode::Aim | Mode::Crafting | Mode::Homestead) =>
+                    || matches!(
+                        session.mode,
+                        Mode::Aim | Mode::Crafting | Mode::Homestead | Mode::Community
+                    ) =>
             {
                 '.'
             }
@@ -92,6 +95,10 @@ pub fn play(
                 '\u{8}'
             }
             _ if session.editing() => continue,
+            KeyCode::Up if session.mode == Mode::Community => 'k',
+            KeyCode::Down if session.mode == Mode::Community => 'j',
+            KeyCode::Left if session.mode == Mode::Community => '[',
+            KeyCode::Right if session.mode == Mode::Community => ']',
             KeyCode::Up => 'w',
             KeyCode::Left => 'a',
             KeyCode::Down => 's',

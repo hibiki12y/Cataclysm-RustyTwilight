@@ -61,6 +61,11 @@ pub struct ItemDefinition {
     pub kind: String,
     pub name: String,
     pub symbol: char,
+    /// Trade prices in cents, resolved before post-apocalyptic fallback.
+    #[serde(skip)]
+    pub price: i64,
+    #[serde(skip)]
+    pub price_postapoc: Option<i64>,
     pub weight_mg: i64,
     pub volume_ml: i64,
     pub count_by_charges: bool,
@@ -219,6 +224,27 @@ pub(super) struct Sources {
     concrete: BTreeMap<String, Loaded>,
     templates: BTreeMap<String, Loaded>,
     deferred: Vec<Source>,
+}
+
+fn money(value: &Value) -> Option<i64> {
+    if let Some(n) = value.as_i64() {
+        return Some(n);
+    }
+    let mut input = value.as_str()?.trim();
+    if input.is_empty() {
+        return None;
+    }
+    let mut cents = 0_i64;
+    while !input.is_empty() {
+        let split = input.find(|c: char| c.is_ascii_alphabetic())?;
+        let n = input[..split].trim_end().parse::<i64>().ok()?;
+        let (factor, tail) = [("cent", 1), ("USD", 100), ("kUSD", 100_000)]
+            .into_iter()
+            .find_map(|(unit, v)| input[split..].strip_prefix(unit).map(|tail| (v, tail)))?;
+        cents = cents.checked_add(n.checked_mul(factor)?)?;
+        input = tail.trim_start();
+    }
+    Some(cents)
 }
 
 fn identifier(value: &Value) -> Result<String> {
@@ -533,6 +559,19 @@ impl Loaded {
         };
         ensure!(!name.chars().any(char::is_control), "invalid item name");
         name.clone_into(&mut def.name);
+        if let Some(n) = assigned(record, "price", def.price, money)? {
+            ensure!(n >= 0, "negative price");
+            def.price = n;
+        }
+        if let Some(n) = assigned(
+            record,
+            "price_postapoc",
+            def.price_postapoc.unwrap_or_default(),
+            money,
+        )? {
+            ensure!(n >= 0, "negative barter price");
+            def.price_postapoc = Some(n);
+        }
         if let Some(symbol) = record.get("symbol") {
             let mut chars = symbol.as_str().context("invalid item symbol")?.chars();
             def.symbol = chars

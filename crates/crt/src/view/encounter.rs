@@ -153,12 +153,19 @@ impl View {
                     world.reach()
                 )
             }),
-            format!(
-                "{} × {}   {}",
-                tr("! 붕대", "! Bandages"),
-                world.count(Item::Bandage),
-                tr("& 묶음", "& Pile")
-            ),
+            if crate::controls::CommunityMenu::neighbors(world)
+                .next()
+                .is_some()
+            {
+                self.paint(MINT, tr("N  \" 대화", "N  \" talk"))
+            } else {
+                format!(
+                    "{} × {}   {}",
+                    tr("! 붕대", "! Bandages"),
+                    world.count(Item::Bandage),
+                    tr("& 묶음", "& Pile")
+                )
+            },
         ]);
         if let Some(part) = world.last_hit_part() {
             let part = self.language.body_part(part);

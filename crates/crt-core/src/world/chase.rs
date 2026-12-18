@@ -16,7 +16,8 @@ fn range(a: Point, b: Point) -> u16 {
 impl World<'_> {
     /// A slow step can let several actors act more than once. Resolve each second in spawn order.
     pub(super) fn advance_zombies(&mut self, mut remaining: u32) {
-        if self.zombies.is_empty() && self.active_explosives().is_empty() {
+        if self.zombies.is_empty() && self.active_explosives().is_empty() && !self.has_active_npcs()
+        {
             self.advance_injuries(remaining, self.elapsed_moves);
             return;
         }
@@ -40,6 +41,10 @@ impl World<'_> {
             }
             if now / SCALE != (now - u64::from(slice)) / SCALE {
                 self.field_damage_to_monsters(now / SCALE);
+                self.advance_npc_turn();
+                if self.hp == 0 {
+                    return;
+                }
             }
             for index in 0..self.zombies.len() {
                 let speed = self.zombies[index].stats.speed;
@@ -54,6 +59,15 @@ impl World<'_> {
 
     fn act(&mut self, index: usize, now: u64) {
         loop {
+            if let Some(id) = self.npc_melee_target(index) {
+                let stats = self.zombies[index].stats;
+                if !self.zombies[index].spend(u32::from(stats.attack_cost)) {
+                    return;
+                }
+                let damage = self.roll_melee_dice(stats);
+                self.hurt_npc(id, damage);
+                continue;
+            }
             let typed_attack = self.combat_enabled()
                 && self.zombies[index].stats.melee_dice_sides == 0
                 && self
@@ -187,6 +201,9 @@ impl World<'_> {
     }
 
     fn monster_step_cost(&self, actor: &Zombie, from: Point, to: Point) -> Option<u32> {
+        if self.npc_at(to).is_some() {
+            return None;
+        }
         let cost = self.map.step_cost(from, to, self.distance)?;
         if let Some(def) = actor.definition {
             if !def.allows_water_depth(self.map.at(to)?) {

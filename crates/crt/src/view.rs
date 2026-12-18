@@ -3,6 +3,7 @@
 mod campaign;
 mod character;
 mod combat;
+mod community;
 mod crafting;
 mod encounter;
 mod hands;
@@ -506,6 +507,9 @@ impl View {
     /// Wear and pickup are mutually exclusive. Use this row for either
     /// event so the hit, retaliation and elapsed time keep their own line.
     fn pickup_line(&self, game: &Mission, cols: u16) -> String {
+        if let Some(feedback) = self.community_feedback(game, usize::from(cols).saturating_sub(2)) {
+            return self.paint(WATER, format!("  {feedback}"));
+        }
         if let Some(feedback) = self.homestead_feedback(game, usize::from(cols).saturating_sub(2)) {
             return self.paint(WATER, format!("  {feedback}"));
         }
@@ -732,6 +736,7 @@ impl View {
             | Mode::Character
             | Mode::Crafting
             | Mode::Homestead
+            | Mode::Community
             | Mode::Weather
             | Mode::Combat
             | Mode::Aim => {}
@@ -1149,6 +1154,11 @@ impl View {
                     row.push_str(&self.paint(DANGER, '^'));
                 } else if let Some(field) = self.field_marker(&game.world, pos, in_sight) {
                     row.push_str(&field);
+                } else if let Some(hostile) = self.visible_npc(game, pos, in_sight) {
+                    row.push_str(&self.paint(
+                        if hostile { DANGER } else { MINT },
+                        if hostile { 'X' } else { 'N' },
+                    ));
                 } else if let Some(exit) = exits
                     .iter()
                     .find(|exit| exit.position == pos && pos != player)
@@ -1240,6 +1250,7 @@ impl View {
                         | Mode::Character
                         | Mode::Crafting
                         | Mode::Homestead
+                        | Mode::Community
                         | Mode::Weather
                 ) && !game.world.active_explosives().is_empty() =>
                 {
@@ -1252,6 +1263,7 @@ impl View {
                         | Mode::Character
                         | Mode::Crafting
                         | Mode::Homestead
+                        | Mode::Community
                         | Mode::Weather
                 ) =>
                 {
@@ -1296,6 +1308,8 @@ impl View {
             lines.extend(self.character_panel(session, cols, rows));
         } else if session.mode == Mode::Weather {
             lines.extend(self.weather_panel(game, cols));
+        } else if session.mode == Mode::Community {
+            lines.extend(self.community_panel(session, cols, rows));
         } else if session.mode == Mode::Homestead {
             lines.extend(self.homestead_panel(session, cols, rows));
         } else if session.mode == Mode::Crafting {

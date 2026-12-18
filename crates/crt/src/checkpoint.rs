@@ -47,6 +47,7 @@ enum Revision {
     Settlement,
     Environment,
     Levels,
+    Community,
 }
 
 impl Revision {
@@ -72,6 +73,7 @@ impl Revision {
             "0.26.0" => Self::Settlement,
             "0.27.0" => Self::Environment,
             "0.28.0" => Self::Levels,
+            "0.29.0" => Self::Community,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -108,6 +110,8 @@ pub(crate) struct Checkpoint {
     crafting: Option<crate::controls::CraftMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     homestead: Option<crate::controls::HomesteadMenu>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    community: Option<crate::controls::CommunityMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     clock: Option<crate::mission::ClockStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -399,6 +403,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Settlement => Revision::Settlement,
             CampaignRules::Environment => Revision::Environment,
             CampaignRules::Levels => Revision::Levels,
+            CampaignRules::Community => Revision::Community,
         };
         ensure!(
             introduced <= revision,
@@ -589,6 +594,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 .is_some_and(|r| r >= crate::mission::CampaignRules::Levels)),
         "invalid saved site"
     );
+    ensure!(
+        game.community.is_some() == (game.mode == Mode::Community)
+            && (game.community.is_none()
+                || game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Community)),
+        "invalid community menu"
+    );
     ensure!(game.menu.valid(game.mode), "invalid saved item menu");
     // In particular, reject restart commands before replaying any untrusted input.
     ensure!(
@@ -603,6 +616,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Settlement)
                     && "|vibtshmx".contains(key))
+                || (game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Community)
+                    && key == '"')
                 || (game
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Levels)
@@ -792,6 +809,13 @@ pub fn restore<'a>(
         );
         session.crafting = menu;
     }
+    if let Some(menu) = saved.community {
+        ensure!(
+            menu.valid(&session.mission, saved.mode),
+            "invalid community selection"
+        );
+        session.community = menu;
+    }
     if let Some(menu) = saved.homestead {
         ensure!(
             menu.valid(&session.mission, saved.mode),
@@ -831,6 +855,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         character_offset: session.character_offset,
         crafting: (session.mode == Mode::Crafting).then(|| session.crafting.clone()),
         homestead: (session.mode == Mode::Homestead).then(|| session.homestead.clone()),
+        community: (session.mode == Mode::Community).then(|| session.community.clone()),
         hazard: session.initial.campaign.as_ref().and_then(|c| c.hazard),
         site: session
             .initial

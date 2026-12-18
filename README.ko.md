@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.28.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
+**v0.29.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
 [대피소와 BN 구역을 오가고](#대피소에서-다른-구역으로-가기) [총과 활을 쏘거나 물건을 던질 수 있습니다](#사격과-투척).
 [다친 부위를 골라 치료할 수 있습니다](#부상-치료하기).
 [BN 구역을 탐험하고 몬스터와 싸워 전리품을 챙길 수 있습니다](#bn-구역-탐험하기).
@@ -181,7 +181,7 @@ cargo run --quiet --locked -- --list-start-locations --scenario basement_dweller
 cargo run --quiet --locked -- --list-sites --seed 42
 cargo run --quiet --locked -- --campaign --site hospital --replay 'gad'
 cargo run --quiet --locked -- --campaign --freeform --start-location water_tower --replay 'w[]s]w]s]w]s]w]'
-cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,122.aaaab]wwwwwwwwwwwwwwwwwwww|7c.www'
+cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,/id_science..aaaab]wwwwwwwwwwwwwwwwwwww|7c.www'
 ```
 
 `--list-sites`는 지정한 시드에서 서쪽으로 출입할 수 있는 건물을 보여 줍니다. `--site`로 시작하면 **A**로 계곡에 나가고 **D**로 돌아옵니다.
@@ -189,6 +189,29 @@ cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-l
 물탑 내부에서는 **|**와 숫자판 방향을 누른 뒤 **G**로 레버를 조작하거나 **U**로 철망을 넘습니다.
 **N**은 낙하 높이를 먼저 표시합니다. **.**으로 내려가면 다치거나 사망할 수 있습니다.
 마지막 예제는 연구소 지하에서 출입증을 줍고, 지상 단말기에 **|7C.**로 사용해 문을 열고 포탑을 정지시킵니다.
+
+## 생존자와 동행하기
+
+대피소 옆에서 **"**를 누르면 이웃과 대화합니다. **[**와 **]**로 상대를 바꾸고 **I**로 인사하거나 **M**으로 의뢰를 읽으세요.
+**A**로 수락하고 **C**로 물건을 건네 완료합니다. **X**로 포기하면 평판이 떨어집니다. 행동을 고른 뒤 **.**으로 확정하세요.
+
+**S**는 판매, **B**는 구매입니다. **J**와 **K** 또는 행 번호로 물건을 고릅니다. 판매 대금은 그 상인에게만 쓸 수 있습니다.
+다음 예제는 방망이를 팔고 전지를 고른 뒤 저장합니다. 다시 불러와 구매하면 잔액이 1,260센트이고 전지는 발밑에 놓입니다.
+
+```sh
+cargo run --quiet --locked -- --npc-info NPC_evac_shelter_survivor
+cargo run --quiet --locked -- --faction-info hells_raiders
+cargo run --quiet --locked -- --mission-info MISSION_LEARN_ABOUT_CATTAIL_JELLY
+cargo run --quiet --locked -- --campaign --replay 'ws"s1."b4' --save trade-v029.json
+cargo run --quiet --locked -- --load trade-v029.json --replay '.'
+cargo run --quiet --locked -- --campaign --replay '"f.y[]"g.'
+cargo run --quiet --locked -- --campaign --replay 'ws"f."t."d1."v.'
+cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.222223666988888888777887788222333333333333333333332333322222222144478888"c.'
+```
+
+**F**로 동행을 요청하세요. 가까운 동료는 층과 구역을 함께 이동합니다. **G**로 경계를 맡기거나 **T**로 정착시킵니다.
+**D**로 한 끼를 기부하고 **V**로 주변 식량을 모으게 할 수 있습니다.
+마지막 예제는 강가에서 부들 줄기 20개를 모아 빌린 가방과 함께 돌려줍니다. 보상은 부들 젤리 7회분과 제작법입니다.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -666,7 +689,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.28.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.29.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

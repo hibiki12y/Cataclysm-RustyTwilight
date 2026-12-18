@@ -1,0 +1,276 @@
+//! Show the exact physical trade row and faction balance before an action.
+
+use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use crate::controls::{CommunityInput, CommunityMenu, Session};
+use crate::mission::Mission;
+use crt_core::{
+    community::{Duty, Goal, QuestStatus},
+    Point,
+};
+
+impl Language {
+    fn duty(self, duty: Duty) -> &'static str {
+        match duty {
+            Duty::Guard => self.text("경계", "Guarding"),
+            Duty::Follow => self.text("동행", "Following"),
+            Duty::Settled => self.text("정착", "Settled"),
+            Duty::Forage => self.text("채집", "Foraging"),
+        }
+    }
+
+    fn topic(self, input: CommunityInput) -> &'static str {
+        use CommunityInput::*;
+        match input {
+            Talk => self.text("대화", "Talk"),
+            Mission => self.text("의뢰", "Mission"),
+            Follow => self.text("동행 요청", "Follow"),
+            Guard => self.text("경계 요청", "Guard"),
+            Settle => self.text("정착 요청", "Settle"),
+            Forage => self.text("채집 요청", "Forage"),
+            Accept => self.text("의뢰 수락", "Accept mission"),
+            Complete => self.text("의뢰 완료", "Complete mission"),
+            Abandon => self.text("의뢰 포기", "Abandon mission"),
+            Buy => self.text("구매", "Buy"),
+            Sell => self.text("판매", "Sell"),
+            Donate => self.text("식량 기부", "Donate"),
+        }
+    }
+
+    fn quest_status(self, status: QuestStatus) -> &'static str {
+        match status {
+            QuestStatus::Offered => self.text("제안", "Offered"),
+            QuestStatus::Active => self.text("진행 중", "Active"),
+            QuestStatus::Completed => self.text("완료", "Complete"),
+            QuestStatus::Failed => self.text("실패", "Failed"),
+        }
+    }
+
+    fn mission_goal(self, goal: &Goal, kills: u32, required: u32) -> String {
+        match goal {
+            Goal::Item { item, count } => format!("{item} ×{count}"),
+            Goal::Skill { skill, level } => format!("{} {level}", self.skill(skill)),
+            Goal::KillType(id) | Goal::KillSpecies(id) => format!("{id} {kills}/{required}"),
+            Goal::All(goals) | Goal::Any(goals) => {
+                let op = if matches!(goal, Goal::All(_)) {
+                    " + "
+                } else {
+                    " / "
+                };
+                goals
+                    .iter()
+                    .map(|g| self.mission_goal(g, kills, required))
+                    .collect::<Vec<_>>()
+                    .join(op)
+            }
+            Goal::Unsupported => self
+                .text("지원하지 않는 목표", "Unsupported objective")
+                .into(),
+        }
+    }
+}
+
+impl View {
+    pub(super) fn visible_npc(&self, game: &Mission, p: Point, visible: bool) -> Option<bool> {
+        if !visible || p == game.world.player() {
+            return None;
+        }
+        game.world.npc_at(p).map(|npc| npc.hostile)
+    }
+
+    pub(super) fn community_feedback(&self, game: &Mission, width: usize) -> Option<String> {
+        let report = game.community_report()?;
+        let npc = game.world.npc(report.id)?;
+        let lang = self.language;
+        let detail = if let Some(recipe) = report.learned.first() {
+            format!("{} {recipe}", lang.text("학습", "Learned"))
+        } else if report.input.trade() {
+            format!("{} {}¢", lang.text("잔액", "Credit"), npc.credit)
+        } else if report.received > 0 {
+            format!("{} {}", lang.text("수령", "Received"), report.received)
+        } else {
+            npc.name.clone()
+        };
+        Some(fit_name(
+            &format!(
+                "{}   {}s   {detail}",
+                lang.topic(report.input),
+                seconds(report.moves)
+            ),
+            width,
+        ))
+    }
+
+    pub(super) fn community_panel(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
+        use CommunityInput::*;
+        let menu = &session.community;
+        let world = &session.mission.world;
+        let lang = self.language;
+        let tr = |ko, en| lang.text(ko, en);
+        let width = usize::from(cols.saturating_sub(4));
+        let line = |s: &str| format!("  {}", fit_name(s, width));
+        let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
+        let count = CommunityMenu::neighbors(world).count();
+        let title = self.paint(
+            RUST,
+            line(&format!(
+                "{}   {}   {}",
+                tr("생존자", "SURVIVORS"),
+                lang.topic(menu.input),
+                tr("일시 정지", "PAUSED")
+            )),
+        );
+        let close = line(tr(
+            "\" / Esc 닫기   P 저장   R 재시작   Q 종료",
+            "\" / Esc back   P save   R restart   Q quit",
+        ));
+        let Some(npc) = menu.selected(world) else {
+            return vec![
+                title,
+                rule,
+                line(tr(
+                    "우호적인 생존자(N) 옆으로 이동하세요.",
+                    "Stand next to a friendly survivor (N).",
+                )),
+                close,
+            ];
+        };
+        let rep = world.reputation(&npc.faction).expect("known faction");
+        let mut lines = vec![
+            title,
+            self.paint(
+                MINT,
+                line(&format!(
+                    "[ ] {}/{}   {}   HP {}/{}   {}",
+                    menu.npc + 1,
+                    count,
+                    lang.duty(npc.duty),
+                    npc.hp,
+                    npc.max_hp(),
+                    npc.name
+                )),
+            ),
+            line(&format!(
+                "{} {}¢   {} {:+}   {} {:+}",
+                tr("잔액", "Credit"),
+                npc.credit,
+                tr("호감", "Likes"),
+                rep.likes,
+                tr("존중", "Respect"),
+                rep.respect
+            )),
+            line(&format!(
+                "{}   {}   {},{}",
+                npc.faction, npc.template, npc.position.x, npc.position.y
+            )),
+            rule.clone(),
+        ];
+        let space = usize::from(rows.saturating_sub(15)).max(1);
+        if menu.input.trade() {
+            let goods = menu.goods(world, npc);
+            let start = menu.index / space * space;
+            if goods.is_empty() {
+                lines.push(line(tr("거래할 물품이 없습니다.", "No eligible items.")));
+            }
+            for (i, row) in goods.iter().enumerate().skip(start).take(space) {
+                let (marker, color) = if i == menu.index {
+                    ('>', AMBER)
+                } else {
+                    (' ', WATER)
+                };
+                let id = row.physical.map_or(String::new(), |n| format!("#{n} "));
+                let price = row.price.map_or(String::new(), |n| format!("{n}¢ "));
+                lines.push(self.paint(
+                    color,
+                    line(&format!(
+                        "{marker} {}   {price}{id}×{}  {}",
+                        i + 1,
+                        row.quantity,
+                        row.name
+                    )),
+                ));
+            }
+        } else {
+            if matches!(menu.input, Mission | Accept | Complete | Abandon) {
+                if let Some((q, def)) = npc.quest.as_ref().zip(world.npc_quest(npc.id)) {
+                    let deadline = q.deadline.map_or(String::new(), |time| {
+                        format!(
+                            "   {}s",
+                            seconds(time.saturating_sub(world.elapsed_moves()))
+                        )
+                    });
+                    lines.push(self.paint(
+                        AMBER,
+                        line(&format!(
+                            "{}   {}¢{deadline}",
+                            lang.quest_status(q.status),
+                            def.value
+                        )),
+                    ));
+                    lines.push(line(&lang.mission_goal(&def.goal, q.kills, def.kills)));
+                } else {
+                    lines.push(line(tr("의뢰가 없습니다.", "No mission.")));
+                }
+            } else {
+                lines.push(line(&format!(
+                    "{} {} kcal   {} {}",
+                    tr("보유 식량", "Food"),
+                    npc.food_kcal,
+                    tr("물", "Water"),
+                    npc.water
+                )));
+                if let Some(camp) = world.camp() {
+                    lines.push(line(&format!(
+                        "{} {},{}   {} kcal   {} {}",
+                        tr("야영지", "Camp"),
+                        camp.position.x,
+                        camp.position.y,
+                        camp.food_kcal,
+                        tr("물", "Water"),
+                        camp.water
+                    )));
+                }
+            }
+            let dialogue = menu.dialogue(world, npc);
+            for text in dialogue
+                .iter()
+                .skip(menu.index)
+                .take(space.saturating_sub(2))
+            {
+                lines.push(line(text));
+            }
+        }
+        if menu.blocked {
+            lines.push(self.paint(
+                DANGER,
+                line(tr(
+                    "조건을 충족하지 못했습니다.",
+                    "Requirements are not met.",
+                )),
+            ));
+        }
+        lines.extend([
+            rule,
+            line(tr(
+                "I 대화   M 의뢰   A 수락   C 완료   X 포기",
+                "I talk   M job   A accept   C finish   X abandon",
+            )),
+            line(tr(
+                "F 동행   G 경계   T 정착   V 채집",
+                "F follow   G guard   T settle   V forage",
+            )),
+            line(tr(
+                "B 구매   S 판매   D 식량 기부",
+                "B buy   S sell   D donate one serving",
+            )),
+            self.paint(
+                AMBER,
+                line(tr(
+                    "J/K 이동   [ ] 사람 변경   . 실행",
+                    "J/K scroll   [ ] switch survivor   . confirm",
+                )),
+            ),
+            close,
+        ]);
+        lines
+    }
+}

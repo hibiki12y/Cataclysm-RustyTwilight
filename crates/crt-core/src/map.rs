@@ -79,6 +79,9 @@ pub struct Map<'a> {
     width: u16,
     height: u16,
     pub(crate) initial_fields: Vec<FieldPlacement>,
+    // A standalone map or a scenario projected onto the valley. Connected
+    // buildings keep all sections on the corresponding Building floor.
+    pub(crate) section: Option<crate::overmap::SiteSection>,
     cells: Vec<Cell<'a>>,
     elevation: i8,
     // Only changed cells need their initial value for the map fingerprint.
@@ -96,6 +99,7 @@ impl<'a> Map<'a> {
         Self {
             catalog,
             initial_fields: Vec::new(),
+            section: None,
             width,
             height,
             cells,
@@ -144,6 +148,10 @@ impl<'a> Map<'a> {
     /// Bake a scenario site into the initial terrain. A subsequent save
     /// verifies the composed map before applying any player-made changes.
     pub(crate) fn install_site(&mut self, origin: Point, site: &Self) {
+        self.section = site.section.clone().map(|mut section| {
+            section.origin = origin;
+            section
+        });
         self.initial_fields.retain(|f| {
             let p = f.position;
             p.x < origin.x

@@ -1,0 +1,158 @@
+//! Check catalog identities and all active and parked occupancy before
+//! replacing the recipient world. Never spawn a second copy on restore.
+use super::{Duty, QuestStatus, State, World, MAX_NPCS, MAX_STOCK};
+use anyhow::{ensure, Context, Result};
+use std::collections::HashSet;
+
+impl World<'_> {
+    pub(in crate::world) fn restore_community(&mut self, saved: Option<&State>) -> Result<()> {
+        ensure!(
+            saved.is_some() == self.community.is_some(),
+            "community rule mismatch"
+        );
+        let Some(saved) = saved else { return Ok(()) };
+        let community = self.community.as_ref().expect("enabled");
+        let data = &community.data;
+        // Permanent IDs are never recycled, even when a resident dies or
+        // moves away. Original residents must survive as the same records.
+        ensure!(
+            community.state.npcs.iter().all(|n| {
+                saved.npcs.get(n.id as usize - 1).is_some_and(|saved| {
+                    n.template == saved.template && n.strength == saved.strength
+                })
+            }),
+            "missing or replaced starting resident"
+        );
+        ensure!(
+            saved.rules == community.state.rules
+                && saved.npcs.len() <= MAX_NPCS
+                && saved.factions.keys().eq(data.factions().keys()),
+            "NPC rules changed"
+        );
+        ensure!(
+            saved.populated.iter().all(|id| self.zone_map(id).is_some()),
+            "unknown settlement zone"
+        );
+        let mut occupied = HashSet::new();
+        let mut recipes = std::collections::BTreeSet::new();
+        let mut kills = 0_u64;
+        for (i, n) in saved.npcs.iter().enumerate() {
+            let template = data
+                .templates()
+                .get(&n.template)
+                .context("unknown NPC template")?;
+            let [low, high] = data.classes()[&template.class]
+                .strength
+                .map(|v| (8 + i32::from(v)).clamp(1, 40) as u16);
+            ensure!(
+                n.id as usize == i + 1
+                    && template.name == n.name
+                    && n.faction == template.faction
+                    && n.hostile == (template.hostile || data.factions()[&n.faction].hostile)
+                    && (low..=high).contains(&n.strength)
+                    && n.hp <= n.max_hp()
+                    && n.moves <= 5_000_000,
+                "invalid NPC statistics"
+            );
+            n.needs.validate(n.hp)?;
+            kills += u64::from(n.kills);
+            let map = self.zone_map(&n.zone).context("unknown NPC zone")?;
+            ensure!(
+                map.at(n.position).is_some()
+                    && (!n.alive() || map.standing_cost(n.position).is_some()),
+                "invalid NPC position"
+            );
+            if n.alive() {
+                let actors = if n.zone == self.active_zone() {
+                    ensure!(n.position != self.player, "NPC on player");
+                    self.monsters()
+                } else {
+                    &self.zones.parked[&n.zone].monsters
+                };
+                ensure!(
+                    occupied.insert((&n.zone, n.position))
+                        && !actors.iter().any(|a| a.position == n.position),
+                    "NPC on occupied square"
+                );
+            }
+            if matches!(n.duty, Duty::Settled | Duty::Forage) {
+                ensure!(saved.camps.contains_key(&n.zone), "missing NPC camp");
+            }
+            if n.duty == Duty::Follow && n.alive() {
+                ensure!(n.zone == self.active_zone(), "stranded follower");
+            }
+            ensure!(
+                n.stock.len() <= MAX_STOCK
+                    && n.stock
+                        .iter()
+                        .all(|(name, count)| *count > 0 && self.trade_base(name).is_some()),
+                "invalid shop inventory"
+            );
+            let mut expected = template.mission.as_ref();
+            let mut finished = HashSet::new();
+            while let Some(id) = expected.filter(|id| n.completed.contains(*id)) {
+                ensure!(finished.insert(id), "cyclic completed mission");
+                let def = data
+                    .missions()
+                    .get(id)
+                    .context("unknown completed mission")?;
+                recipes.extend(def.recipes.iter().cloned());
+                if n.quest
+                    .as_ref()
+                    .is_some_and(|q| q.id == *id && q.status == QuestStatus::Completed)
+                {
+                    break;
+                }
+                expected = def.followup.as_ref();
+            }
+            ensure!(
+                finished.len() == n.completed.len() && expected == n.quest.as_ref().map(|q| &q.id),
+                "invalid mission history"
+            );
+            if let Some(q) = &n.quest {
+                let def = data.missions().get(&q.id).context("unknown mission")?;
+                ensure!(
+                    (q.status != QuestStatus::Offered || q.kills == 0)
+                        && q.kills <= def.kills
+                        && q.kills <= self.kills
+                        && q.accepted_at.map_or(true, |t| t <= self.elapsed_moves)
+                        && (q.status == QuestStatus::Offered) == q.accepted_at.is_none()
+                        && (q.status == QuestStatus::Completed) == n.completed.contains(&q.id)
+                        && (q.status != QuestStatus::Active
+                            || (n.alive() && q.deadline.map_or(true, |v| v >= self.elapsed_moves))),
+                    "invalid quest state"
+                );
+                match (def.deadline_days, q.accepted_at, q.deadline) {
+                    (Some([low, high]), Some(start), Some(end)) => {
+                        let delta = end.checked_sub(start).context("invalid deadline")?;
+                        ensure!(
+                            delta % 100 == 0
+                                && (u64::from(low) * 86400..=u64::from(high) * 86400)
+                                    .contains(&(delta / 100)),
+                            "invalid deadline"
+                        );
+                    }
+                    (None, _, None) | (_, None, None) => {}
+                    _ => anyhow::bail!("unexpected mission deadline"),
+                }
+            }
+        }
+        ensure!(
+            kills <= u64::from(self.kills) && recipes == saved.recipes,
+            "invalid NPC progress"
+        );
+        for (zone, camp) in &saved.camps {
+            ensure!(
+                zone == &camp.zone
+                    && saved.factions.contains_key(&camp.faction)
+                    && self
+                        .zone_map(zone)
+                        .and_then(|m| m.standing_cost(camp.position))
+                        .is_some(),
+                "invalid camp"
+            );
+        }
+        self.community.as_mut().expect("enabled").state = saved.clone();
+        Ok(())
+    }
+}

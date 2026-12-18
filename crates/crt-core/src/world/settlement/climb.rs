@@ -66,7 +66,7 @@ impl World<'_> {
                     && (open
                         || (trial.player != p
                             && trial.items_at(p).is_empty()
-                            && !trial.monsters().iter().any(|m| m.position == p))),
+                            && trial.work_site_clear(p))),
                 "gate is obstructed"
             );
             c.terrain = target;
@@ -97,7 +97,8 @@ impl World<'_> {
             .standing_cost(landing)
             .context("no landing past the fence")?;
         ensure!(
-            !self.monsters().iter().any(|m| m.position == landing),
+            self.npc_at(landing).is_none()
+                && !self.monsters().iter().any(|m| m.position == landing),
             "blocked landing"
         );
         let dex = self.survivor.map_or(8, |s| s.dexterity);

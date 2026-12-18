@@ -1,6 +1,7 @@
 //! Exercise the campaign through ordinary keys and rendered terminal frames.
 
 mod character;
+mod community;
 mod crafting;
 mod homestead;
 mod levels;

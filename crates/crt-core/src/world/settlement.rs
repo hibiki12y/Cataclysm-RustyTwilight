@@ -198,13 +198,19 @@ impl<'a> World<'a> {
         changed
     }
 
+    fn work_site_clear(&self, p: Point) -> bool {
+        self.npc_at(p).is_none()
+            && self.camp().map_or(true, |camp| camp.position != p)
+            && !self.zombies.iter().any(|m| m.position == p)
+    }
+
     pub(super) fn work_square(&self, p: Point) -> Result<Cell<'a>> {
         ensure!(
             self.settlement_enabled() && self.hp > 0,
             "settlement work is disabled"
         );
         ensure!(
-            range(self.player, p) == 1 && !self.zombies.iter().any(|m| m.position == p),
+            range(self.player, p) == 1 && self.work_site_clear(p),
             "expected an unoccupied adjacent tile"
         );
         self.map.at(p).context("outside the map")
@@ -303,7 +309,7 @@ impl<'a> World<'a> {
         let start = self.elapsed_moves;
         self.noise(p, 72, start);
         self.work(plan.duration_moves)?;
-        let completed = self.hp > 0 && !self.zombies.iter().any(|m| m.position == p);
+        let completed = self.hp > 0 && self.work_site_clear(p);
         if completed {
             self.edit_site(p, cell);
         }

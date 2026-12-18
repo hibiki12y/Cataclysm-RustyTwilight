@@ -545,6 +545,7 @@ impl World<'_> {
         while moves > 0 && self.hp > 0 {
             // Advancing time can be interrupted by a fatal wound or enemy attack.
             let slice = if self.zombies.is_empty()
+                && !self.has_active_npcs()
                 && self.active_explosives().is_empty()
                 && !self.injuries.as_ref().is_some_and(Injuries::has_effects)
             {

@@ -24,6 +24,9 @@ struct Reference {
     fields: BTreeMap<String, [(bool, u8); 3]>,
     starting_maps: BTreeMap<String, std::collections::BTreeSet<String>>,
     vertical: BTreeMap<String, [bool; 2]>,
+    missions: BTreeMap<String, Value>,
+    npc_classes: BTreeMap<String, String>,
+    npc_templates: BTreeMap<String, Value>,
     terrain: BTreeMap<String, Value>,
     furniture: BTreeMap<String, Value>,
     zombies: BTreeMap<String, BTreeMap<String, u16>>,
@@ -2263,6 +2266,102 @@ fn compare_access(data: &Catalog, maps: &MapLibrary, r: &Reference) -> Result<()
     Ok(())
 }
 
+/// Compare authored mission values and static targets. A conditional goal
+/// holds a predicate in BN, so it cannot be read through the item_id slot.
+fn compare_community(r: &Reference) -> Result<()> {
+    use crt_core::community::{CommunityCatalog, Goal};
+    let data = CommunityCatalog::load(Path::new("data/json"))?;
+    ensure!(
+        !r.missions.is_empty() && data.missions().len() == r.missions.len(),
+        "unexpected mission count"
+    );
+    let mut goals = 0;
+    for (id, rule) in data.missions() {
+        let m = r
+            .missions
+            .get(id)
+            .with_context(|| format!("missing BN mission {id}"))?;
+        let [low, high] = rule
+            .deadline_days
+            .unwrap_or_default()
+            .map(|days| u64::from(days) * 86400);
+        ensure!(m["value"] == rule.value, "mission {id} value");
+        ensure!(
+            m["low"] == low && m["high"] == high,
+            "mission {id} deadline"
+        );
+        ensure!(
+            m["follow"] == rule.followup.as_deref().unwrap_or("MISSION_NULL"),
+            "mission {id} follow-up"
+        );
+        ensure!(
+            m["kills"].as_i64().context("mission kill count")?.max(0) == i64::from(rule.kills),
+            "mission {id} kill count"
+        );
+        match &rule.goal {
+            Goal::Item { item, count } if m["goal"] == "MGOAL_FIND_ITEM" => {
+                ensure!(
+                    m["item"] == item.as_str() && m["count"] == *count,
+                    "mission {id} item goal"
+                );
+            }
+            Goal::KillType(monster) => {
+                ensure!(
+                    m["goal"] == "MGOAL_KILL_MONSTER_TYPE" && m["monster"] == monster.as_str(),
+                    "mission {id} monster goal"
+                );
+            }
+            Goal::KillSpecies(species) => {
+                ensure!(
+                    m["goal"] == "MGOAL_KILL_MONSTER_SPEC" && m["species"] == species.as_str(),
+                    "mission {id} species goal"
+                );
+            }
+            Goal::Unsupported => continue,
+            _ => {
+                ensure!(
+                    m["goal"] == "MGOAL_CONDITION",
+                    "mission {id} conditional goal"
+                );
+                continue;
+            }
+        }
+        goals += 1;
+    }
+    compare_fields(
+        "NPC shop",
+        &r.npc_classes,
+        data.classes().iter().map(|(id, class)| {
+            (
+                id,
+                class.shop.clone().unwrap_or_else(|| "EMPTY_GROUP".into()),
+            )
+        }),
+    )?;
+    ensure!(r.npc_templates.len() == 3, "missing BN NPC samples");
+    for (id, expected) in &r.npc_templates {
+        let npc = data
+            .templates()
+            .get(id)
+            .with_context(|| format!("unknown NPC {id}"))?;
+        let fields = json!([
+            npc.class,
+            npc.chat,
+            npc.faction,
+            npc.hostile,
+            npc.mission.iter().collect::<Vec<_>>()
+        ]);
+        compare_record("NPC template", id, fields, Some(expected))?;
+    }
+    println!(
+        "Matched BN on {} missions ({goals} static targets), {} NPC classes and {} NPC templates.",
+        r.missions.len(),
+        r.npc_classes.len(),
+        r.npc_templates.len()
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let path = env::args_os()
         .nth(1)
@@ -2276,6 +2375,7 @@ fn main() -> Result<()> {
     compare_homestead(&data, &reference)?;
     compare_climate(&data, &reference)?;
     compare_access(&data, &maps, &reference)?;
+    compare_community(&reference)?;
     compare_stats(&data, &reference)?;
     compare_food(&data, &reference.food)?;
     compare_training(&data, &reference.training)?;

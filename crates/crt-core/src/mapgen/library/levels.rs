@@ -91,6 +91,12 @@ impl MapLibrary {
         let choices = Weighted::from_counts(variants.iter().map(|(spec, w)| (spec, *w)))
             .map_err(anyhow::Error::msg)?;
         let selected = choices.pick(&mut Random(!seed));
-        Ok((selected.build_populated(data, seed)?, true))
+        let mut floor = selected.build_populated(data, seed)?;
+        floor.map.section = Some(crate::overmap::SiteSection {
+            map: id.into(),
+            origin: crate::Point { x: 0, y: 0 },
+            turns: 0,
+        });
+        Ok((floor, true))
     }
 }

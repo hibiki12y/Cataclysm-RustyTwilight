@@ -4,6 +4,7 @@ mod checkpoint;
 mod controls;
 mod creation;
 mod mission;
+mod residents;
 mod terminal;
 #[cfg(test)]
 mod tests;
@@ -83,6 +84,13 @@ const HELP: &str =
                    F fills a nearby vessel from a pump or river. Boil raw water with +.
                    M moves furniture to a second direction and X bashes the square.
                    L lights firewood with matches. E spends water to douse a fire.
+                   Press \" near a friendly survivor. [ and ] switch neighbors.
+                   I talks, M shows the mission, A accepts, C completes, X abandons.
+                   F follows, G guards, T settles, V forages. S sells, B buys, D donates.
+                   Select a row with J/K or a number and confirm with . or Enter.
+  --list-npcs      List survivor and hostile NPC templates. Use --npc-info ID for details.
+  --list-missions  List BN quests. Use --mission-info ID for the goal and rewards.
+  --list-factions  List factions. Use --faction-info ID for starting relations.
   --list-sites     List building IDs with a connected entrance for this seed (default 42).
   --site BUILDING  Start at a connected building east of the valley. Try hospital,
                    school, campground or town_hall. Step west to return to the valley.
@@ -210,6 +218,7 @@ enum Command {
     ItemInfo(String),
     ListMaps,
     ListSites,
+    Residents(residents::Query),
     Mapgen(String),
     Overmap,
     Route,
@@ -542,6 +551,9 @@ fn main() -> Result<()> {
             Some("--list-constructions") => Command::ListConstructions,
             Some("--list-recipes") => Command::ListRecipes,
             Some("--list-monsters") => Command::ListMonsters,
+            Some("--list-npcs") => Command::Residents(residents::Query::Npcs(None)),
+            Some("--list-missions") => Command::Residents(residents::Query::Missions(None)),
+            Some("--list-factions") => Command::Residents(residents::Query::Factions(None)),
             Some("--expanded") => {
                 ensure!(!expanded, "--expanded can only be used once");
                 expanded = true;
@@ -551,6 +563,9 @@ fn main() -> Result<()> {
                 flag @ ("--construction-info"
                 | "--recipe-info"
                 | "--monster-info"
+                | "--npc-info"
+                | "--mission-info"
+                | "--faction-info"
                 | "--encounter"
                 | "--sector"),
             ) => {
@@ -571,12 +586,13 @@ fn main() -> Result<()> {
                     encounter = Some(id);
                     continue;
                 }
-                if flag == "--construction-info" {
-                    Command::ConstructionInfo(id)
-                } else if flag == "--recipe-info" {
-                    Command::RecipeInfo(id)
-                } else {
-                    Command::MonsterInfo(id)
+                match flag {
+                    "--construction-info" => Command::ConstructionInfo(id),
+                    "--recipe-info" => Command::RecipeInfo(id),
+                    "--npc-info" => Command::Residents(residents::Query::Npcs(Some(id))),
+                    "--faction-info" => Command::Residents(residents::Query::Factions(Some(id))),
+                    "--mission-info" => Command::Residents(residents::Query::Missions(Some(id))),
+                    _ => Command::MonsterInfo(id),
                 }
             }
             Some("--list-maps") => Command::ListMaps,
@@ -726,6 +742,7 @@ fn main() -> Result<()> {
                 Command::Mapgen(_)
                     | Command::ListMaps
                     | Command::ListSites
+                    | Command::Residents(_)
                     | Command::ListItems
                     | Command::ItemInfo(_)
                     | Command::ListConstructions
@@ -766,6 +783,7 @@ fn main() -> Result<()> {
                 Command::Mapgen(_)
                     | Command::ListMaps
                     | Command::ListSites
+                    | Command::Residents(_)
                     | Command::ListItems
                     | Command::ItemInfo(_)
                     | Command::ListConstructions
@@ -805,6 +823,10 @@ fn main() -> Result<()> {
     };
     match command {
         Command::Character(query) => query.run(&data_dir, character.as_ref(), seed)?,
+        Command::Residents(query) => {
+            ensure!(seed.is_none(), "NPC and mission queries do not take a seed");
+            query.run(load()?.community_catalog()?)?;
+        }
         Command::ListConstructions => {
             ensure!(seed.is_none(), "--list-constructions does not take a seed");
             print_ids(load()?.constructions().map(|c| c.id.as_str()))?;
@@ -1180,6 +1202,9 @@ fn main() -> Result<()> {
                     if session.mode == Mode::Weather {
                         state["forecast"] = serde_json::json!(session.mission.forecast());
                     }
+                    if session.mode == Mode::Community {
+                        state["community"] = session.community_info();
+                    }
                     if session.mode == Mode::Homestead {
                         state["homestead"] = session.homestead_info();
                     }
@@ -1333,6 +1358,17 @@ fn report(game: &Mission) -> serde_json::Value {
                 .world
                 .fields_at(point)
                 .collect::<std::collections::BTreeMap<_, _>>());
+        }
+        if game.world.community_enabled() {
+            result["npcs"] = json!(game.world.npcs().collect::<Vec<_>>());
+            result["camps"] = json!(game.world.camps().collect::<Vec<_>>());
+            result["reputation"] = json!(game
+                .world
+                .npcs()
+                .filter_map(|npc| Some((&npc.faction, game.world.reputation(&npc.faction)?)))
+                .collect::<std::collections::BTreeMap<_, _>>());
+            result["community_report"] = json!(game.community_report());
+            result["community_recipes"] = json!(game.world.community_recipes().collect::<Vec<_>>());
         }
         if let Some(grid) = game.world.grid() {
             result["grid"] = json!(grid);

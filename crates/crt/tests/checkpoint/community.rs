@@ -1,0 +1,158 @@
+//! Real residents, stock, quest items and faction relations across separate processes.
+use super::*;
+
+const JOB: &str = "MISSION_LEARN_ABOUT_CATTAIL_JELLY";
+
+/// The inspection commands and the camp's live offer must come from
+/// the same BN definitions. Unknown ids should produce no partial output.
+#[test]
+fn resident_reference_matches_the_offer() {
+    let crt = Sandbox::new("");
+    for (mode, count) in [
+        ("--list-npcs", 111),
+        ("--list-missions", 177),
+        ("--list-factions", 17),
+    ] {
+        assert_eq!(crt.success(&[mode]).lines().count(), count);
+    }
+    let template = crt.replay(&["--npc-info", "NPC_evac_shelter_survivor"]);
+    let mission = crt.replay(&["--mission-info", JOB]);
+    let camp = crt.replay(&["--campaign", "--replay", "\"m"]);
+    assert_eq!(template["mission"], JOB);
+    assert_eq!(template["id"], camp["npcs"][0]["template"]);
+    assert_eq!(mission["objective_supported"], true);
+    assert_eq!(mission["goal"], camp["community"]["mission"]["goal"]);
+    assert_eq!(mission["recipes"], json!(["cattail_jelly"]));
+    assert_eq!(mission["offer"], camp["community"]["conversation"]["offer"]);
+    let bandits = crt.replay(&["--faction-info", "hells_raiders"]);
+    assert_eq!(bandits["hostile"], true);
+    for flag in ["--npc-info", "--mission-info", "--faction-info"] {
+        crt.reject(&[flag, "missing"]);
+        crt.reject(&[flag]);
+    }
+}
+
+/// Sell a particular bat, save on the battery row, and confirm in a
+/// separate process. Empty credit and out-of-range rows must be atomic.
+#[test]
+fn trade_preserves_credit_and_row_identity() {
+    let crt = Sandbox::new("");
+    let sell = crt.replay(&["--campaign", "--replay", "ws\"s1", "--save", SAVE]);
+    assert_eq!(sell["community"]["goods"][0]["physical"], 12);
+    assert_eq!(sell["community"]["goods"][0]["price"], 1500);
+    let before = fs::read(crt.dir.join(SAVE)).unwrap();
+    for keys in ["b.", "b9", "t."] {
+        crt.reject(&["--load", SAVE, "--replay", keys, "--save", SAVE]);
+    }
+    assert_eq!(before, fs::read(crt.dir.join(SAVE)).unwrap());
+    let buy = crt.replay(&["--load", SAVE, "--replay", ".\"b4", "--save", SAVE]);
+    assert_eq!(buy["npcs"][0]["credit"], 1500);
+    assert_eq!(buy["community"]["index"], 3);
+    assert_eq!(
+        buy["community"]["goods"][3]["name"],
+        "light_disposable_cell"
+    );
+    assert_eq!(buy["community"]["goods"][3]["price"], 240);
+    assert_eq!(
+        buy,
+        crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE])
+    );
+    let done = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(done["npcs"][0]["credit"], 1260);
+    assert!(done["npcs"][0]["stock"]
+        .get("light_disposable_cell")
+        .is_none());
+    assert_eq!(done["elapsed_moves"], 400);
+    let items = done["item_instances"].as_array().unwrap();
+    assert!(items.iter().all(|it| it["instance"] != 12));
+    assert_eq!(instance(&done, 13)["id"], "bat_metal_bolted");
+    assert!(items.iter().any(|it| it["id"] == "light_disposable_cell"
+        && it["position"] == done["player"]
+        && it["battery"]["charges"].as_u64().unwrap() > 0));
+    assert_eq!(
+        done,
+        crt.replay(&["--campaign", "--replay", "ws\"s1.\"b4."])
+    );
+}
+
+/// Run the whole errand with a save on the shore. The reward contains
+/// seven real portions and a second turn-in cannot mint another reward.
+#[test]
+fn wetland_errand_consumes_twenty_stalks_and_teaches_a_recipe() {
+    let crt = Sandbox::new("");
+    let args = ["--campaign", "--skill", "survival:2", "--replay"];
+    let bank = "\"a.222223666988888888777887788";
+    let home = "222333333333333333333332333322222222144478888\"c.";
+    let gathered = crt.replay(&[&args[..], &[bank, "--save", SAVE]].concat());
+    assert_eq!(gathered["inventory"]["cattail_stalk"], 20);
+    assert_eq!(gathered["npcs"][0]["quest"]["status"], "active");
+    let paid = crt.replay(&["--load", SAVE, "--replay", home, "--save", SAVE]);
+    assert_eq!(paid["community_report"]["completed"], JOB);
+    assert_eq!(paid["community_recipes"], json!(["cattail_jelly"]));
+    assert_eq!(paid["reputation"]["no_faction"]["likes"], 5);
+    assert_eq!(paid["npcs"][0]["quest"]["status"], "completed");
+    let items = paid["item_instances"].as_array().unwrap();
+    assert!(items
+        .iter()
+        .all(|it| it["id"] != "duffelbag" && it["id"] != "cattail_stalk"));
+    let reward = items
+        .iter()
+        .find(|it| it["id"] == "bag_zipper_small")
+        .unwrap();
+    assert_eq!(reward["contents"]["id"], "cattail_jelly");
+    assert_eq!(reward["contents"]["charges"], 7);
+    crt.reject(&["--load", SAVE, "--replay", "\"c.", "--save", SAVE]);
+    assert_eq!(paid, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(
+        paid,
+        crt.replay(&[&args[..], &[&format!("{bank}{home}")]].concat())
+    );
+}
+
+/// A paused world keeps the same residents and order. Return up the
+/// shelter stairs and give one canteen serving to that follower's camp.
+#[test]
+fn the_same_follower_crosses_floors_and_stocks_the_camp() {
+    let crt = Sandbox::new("");
+    let cellar = crt.replay(&["--campaign", "--replay", "ws\"f.y[\"", "--save", SAVE]);
+    assert_eq!(cellar["community"]["nearby"], json!([1]));
+    assert_eq!(cellar["npcs"][0]["zone"], "level/0/0/-1");
+    assert_eq!(cellar["npcs"][0]["duty"], "follow");
+    let donation = crt.replay(&["--load", SAVE, "--replay", "\"]\"t.\"d1", "--save", SAVE]);
+    assert_eq!(donation["npcs"][0]["zone"], "valley");
+    assert_eq!(donation["community"]["goods"][0]["quantity"], 6);
+    let camp = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(instance(&camp, 14)["contents"]["charges"], 5);
+    assert_eq!(camp["camps"][0]["water"], 50);
+    assert_eq!(camp["npcs"][0]["duty"], "settled");
+    assert_eq!(
+        camp,
+        crt.replay(&["--campaign", "--replay", "ws\"f.y[]\"t.\"d1."])
+    );
+    let reset = crt.replay(&["--load", SAVE, "--replay", "r\"a.\"x.", "--save", SAVE]);
+    assert_eq!(reset["npcs"][0]["quest"]["status"], "failed");
+    assert_eq!(reset["camps"], json!([]));
+    assert_eq!(reset["reputation"]["no_faction"]["likes"], -3);
+    crt.reject(&["--load", SAVE, "--replay", "\"f."]);
+}
+
+/// A v0.28 cellar has no NPC roster. Resaving and returning to the
+/// valley must preserve that rule and the original light and clock.
+#[test]
+fn a_prior_cellar_never_gains_a_resident() {
+    let crt = Sandbox::new("");
+    fs::write(
+        crt.dir.join(SAVE),
+        include_bytes!("fixtures/cellar-028.json"),
+    )
+    .unwrap();
+    let down = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(down["region"]["z"], -1);
+    assert_eq!(down["senses"]["light_on"], true);
+    assert!(down.get("npcs").is_none());
+    let back = crt.replay(&["--load", SAVE, "--replay", "m]", "--save", SAVE]);
+    assert_eq!(back["region"]["z"], 0);
+    assert!(back.get("npcs").is_none());
+    crt.reject(&["--load", SAVE, "--replay", "\"", "--save", SAVE]);
+    assert_eq!(back, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

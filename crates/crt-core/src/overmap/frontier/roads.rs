@@ -172,6 +172,8 @@ pub(super) fn connect(
             cells.push(cell);
         }
     }
+    let section = generated.map.section.take();
     generated.map = Map::from_cells(catalog, SECTOR_SIZE, SECTOR_SIZE, cells);
+    generated.map.section = section;
     Ok(modified)
 }

@@ -42,8 +42,9 @@ pub enum CampaignRules {
     Crafting,
     Settlement,
     Environment,
-    #[default]
     Levels,
+    #[default]
+    Community,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -71,6 +72,7 @@ pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
 pub struct Campaign<'a> {
     pub(crate) rules: CampaignRules,
     pub(crate) hazard: Option<(crt_core::FieldKind, u8)>,
+    pub(crate) community_report: Option<crate::controls::CommunityReport>,
     pub(crate) homestead_report: Option<crate::controls::HomesteadReport>,
     pub(crate) recipes: Option<&'a crt_core::crafting::RecipeCatalog>,
     pub(crate) learned: BTreeSet<String>,
@@ -108,6 +110,7 @@ impl<'a> Campaign<'a> {
             rules,
             hazard: None,
             character: None,
+            community_report: None,
             homestead_report: None,
             recipes: None,
             learned: BTreeSet::new(),
@@ -256,7 +259,9 @@ impl Mission<'_> {
         } else {
             return Ok(());
         }
-        if let Some((kind, level)) = c.hazard {
+        let hazard = c.hazard;
+        self.populate_residents()?;
+        if let Some((kind, level)) = hazard {
             self.world.add_field(self.world.player(), kind, level)?;
         }
         self.world.finish_start_observation()
@@ -368,6 +373,13 @@ impl Mission<'_> {
             self.can_travel_vertical(dir),
             "no accessible stairs in that direction"
         );
+        let mut next = self.clone();
+        next.change_floor(dir)?;
+        *self = next;
+        Ok(())
+    }
+
+    fn change_floor(&mut self, dir: Vertical) -> Result<()> {
         let c = self.campaign.as_ref().context("no campaign")?;
         let before = self.world.elapsed_moves();
         if let Some(stairs) = c.stairs().filter(|s| s.matches_vertical(&self.world, dir)) {
@@ -377,6 +389,7 @@ impl Mission<'_> {
         } else {
             c.plan.travel_vertical(&mut self.world, c.maps, dir)?;
         }
+        self.populate_residents()?;
         self.clear_work_reports();
         self.last = Some((Outcome::Moved, self.world.elapsed_moves() - before));
         if self.world.hp() == 0 {
@@ -456,6 +469,15 @@ impl Mission<'_> {
             self.world.active_explosives().is_empty(),
             "wait for the active explosive"
         );
+        // A map is only a valid destination once every resident is
+        // registered. A failed placement must leave the old gate intact.
+        let mut next = self.clone();
+        next.change_region(dir)?;
+        *self = next;
+        Ok(())
+    }
+
+    fn change_region(&mut self, dir: Direction) -> Result<()> {
         let coord = self
             .region_coord()
             .neighbor(dir)
@@ -487,6 +509,7 @@ impl Mission<'_> {
         if let Some(name) = name {
             campaign.names.insert(coord, name);
         }
+        self.populate_residents()?;
         self.clear_work_reports();
         self.world.advance_time(cost)?;
         self.last = Some((Outcome::Moved, self.world.elapsed_moves() - before));

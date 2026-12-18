@@ -25,6 +25,7 @@ pub use catalog::{
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route};
 pub use mapgen::{GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
+pub use world::community;
 pub use world::{
     Action, ActiveExplosive, ArmorDamage, AttackReport, AttackSource, BatteryState, BuildReport,
     CombatReport, Combatant, Crop, CropStage, DamageReport, Exposure, FoodState, Freshness,

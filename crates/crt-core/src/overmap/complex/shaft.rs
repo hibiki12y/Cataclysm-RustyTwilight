@@ -52,6 +52,11 @@ impl<'a> Building<'a> {
             self.gate(Direction::West)
                 .context("missing tower entrance")?,
         )?;
+        // The freshly parked ground floor must have the same population
+        // history as one visited on foot, even for a start below it.
+        if next.community_enabled() {
+            next.populate_residents(self.sections(0), self.seed)?;
+        }
         next.enter_zone_at(&lower.zone_id(), Some(shaft), at)?;
         *w = next;
         Ok(())

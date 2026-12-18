@@ -2,6 +2,7 @@
 
 mod campaign;
 mod clock;
+mod community;
 mod crafting;
 pub use clock::ClockStart;
 mod ranged;
@@ -361,6 +362,9 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::Senses {
                 game.world.enable_senses(self.clock.resolve()?)?;
+            }
+            if self.campaign_rules >= CampaignRules::Community {
+                game.start_community(data)?;
             }
             return Ok(game);
         }

@@ -1,0 +1,370 @@
+//! Browse adjacent friendly survivors for free. Only a confirmed NPC
+//! action changes the world and enters the replay history.
+
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::{
+    community::{Npc, NpcAction},
+    Freshness, World,
+};
+use serde::{Deserialize, Serialize};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use super::{Mode, Session};
+use crate::mission::{Mission, Phase};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommunityInput {
+    #[default]
+    Talk,
+    Mission,
+    Follow,
+    Guard,
+    Settle,
+    Forage,
+    Accept,
+    Complete,
+    Abandon,
+    Buy,
+    Sell,
+    Donate,
+}
+
+impl CommunityInput {
+    fn key(self) -> char {
+        use CommunityInput::*;
+        match self {
+            Talk => 'i',
+            Mission => 'm',
+            Follow => 'f',
+            Guard => 'g',
+            Settle => 't',
+            Forage => 'v',
+            Accept => 'a',
+            Complete => 'c',
+            Abandon => 'x',
+            Buy => 'b',
+            Sell => 's',
+            Donate => 'd',
+        }
+    }
+
+    pub fn trade(self) -> bool {
+        matches!(self, Self::Buy | Self::Sell | Self::Donate)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommunityReport {
+    pub id: u32,
+    pub input: CommunityInput,
+    pub moves: u64,
+    pub received: usize,
+    pub learned: Vec<String>,
+    pub completed: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CommunityMenu {
+    pub npc: usize,
+    pub input: CommunityInput,
+    pub index: usize,
+    typing: bool,
+    #[serde(skip)]
+    pub blocked: bool,
+}
+
+#[derive(Serialize)]
+pub struct TradeRow {
+    pub name: String,
+    pub physical: Option<u64>,
+    pub price: Option<u32>,
+    pub quantity: u16,
+}
+
+/// Fixed-width lines keep a saved reading position meaningful across resizes.
+fn wrap(text: &str, out: &mut Vec<String>) {
+    const WIDTH: usize = 52;
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() {
+            if line.width() + 1 + word.width() > WIDTH {
+                out.push(std::mem::take(&mut line));
+            } else {
+                line.push(' ');
+            }
+        }
+        for ch in word.chars().filter(|ch| !ch.is_control()) {
+            if line.width() + ch.width().unwrap_or(0) > WIDTH {
+                out.push(std::mem::take(&mut line));
+            }
+            line.push(ch);
+        }
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+}
+
+impl CommunityMenu {
+    pub fn neighbors<'a>(world: &'a World) -> impl Iterator<Item = &'a Npc> {
+        let here = world.player();
+        world.npcs().filter(move |npc| {
+            npc.alive()
+                && !npc.hostile
+                && npc.zone == world.active_zone()
+                && here
+                    .x
+                    .abs_diff(npc.position.x)
+                    .max(here.y.abs_diff(npc.position.y))
+                    == 1
+        })
+    }
+
+    pub fn selected<'a>(&self, world: &'a World) -> Option<&'a Npc> {
+        Self::neighbors(world).nth(self.npc)
+    }
+
+    pub fn dialogue(&self, world: &World, npc: &Npc) -> Vec<String> {
+        use CommunityInput::*;
+        let mut rows = Vec::new();
+        if self.input == Talk {
+            if let Ok(chat) = world.talk_npc(npc.id) {
+                wrap(&chat.greeting, &mut rows);
+            }
+        } else if matches!(self.input, Mission | Accept | Complete | Abandon) {
+            if let Some(q) = world.npc_quest(npc.id) {
+                for text in [&q.name, &q.offer, &q.advice] {
+                    wrap(text, &mut rows);
+                }
+            }
+        }
+        rows
+    }
+
+    pub fn goods(&self, world: &World, npc: &Npc) -> Vec<TradeRow> {
+        if self.input == CommunityInput::Buy {
+            return npc
+                .stock
+                .iter()
+                .filter_map(|(name, &quantity)| {
+                    Some(TradeRow {
+                        name: name.clone(),
+                        physical: None,
+                        price: Some(world.npc_buy_price(npc.id, name)?),
+                        quantity,
+                    })
+                })
+                .collect();
+        }
+        world
+            .instances()
+            .filter(|it| it.position.is_none() && !it.equipped)
+            .filter_map(|it| {
+                let (kind, price, quantity) = match self.input {
+                    CommunityInput::Sell => {
+                        (it.kind, Some(world.npc_sell_price(npc.id, it.id)?), 1)
+                    }
+                    CommunityInput::Donate => {
+                        let food = world.food(it.id)?;
+                        if food.freshness == Freshness::Rotten
+                            || food.stats.unsafe_to_eat
+                            || (food.stats.effective_kcal() <= 0 && food.stats.quench <= 0)
+                        {
+                            return None;
+                        }
+                        (food.kind, None, food.portions)
+                    }
+                    _ => return None,
+                };
+                Some(TradeRow {
+                    name: world.item_id(kind).into(),
+                    physical: Some(it.id),
+                    price,
+                    quantity,
+                })
+            })
+            .collect()
+    }
+
+    fn len(&self, world: &World, npc: &Npc) -> usize {
+        if self.input.trade() {
+            self.goods(world, npc).len()
+        } else {
+            self.dialogue(world, npc).len()
+        }
+    }
+
+    pub fn valid(&self, game: &Mission, mode: Mode) -> bool {
+        if mode != Mode::Community {
+            return *self == Self::default();
+        }
+        let world = &game.world;
+        if game.phase.finished() || !world.community_enabled() || game.campaign.is_none() {
+            return false;
+        }
+        let Some(npc) = self.selected(world) else {
+            return *self == Self::default() && Self::neighbors(world).next().is_none();
+        };
+        let len = self.len(world, npc);
+        self.index < len.max(1) && (!self.typing || (self.input.trade() && len > 0))
+    }
+
+    fn action(&self, game: &Mission, npc: &Npc) -> Result<NpcAction> {
+        use CommunityInput::*;
+        Ok(match self.input {
+            Talk | Mission => bail!("select an order, mission or trade"),
+            Follow => NpcAction::Follow,
+            Guard => NpcAction::Guard,
+            Settle => NpcAction::Settle,
+            Forage => NpcAction::Forage,
+            Accept => NpcAction::Accept,
+            Complete => NpcAction::Complete {
+                skills: game
+                    .training()
+                    .map(|t| t.skills.clone())
+                    .unwrap_or_default(),
+            },
+            Abandon => NpcAction::Abandon,
+            Buy | Sell | Donate => {
+                let rows = self.goods(&game.world, npc);
+                let selected = rows.get(self.index).context("no matching goods")?;
+                match self.input {
+                    Buy => NpcAction::Buy(selected.name.clone()),
+                    Sell => NpcAction::Sell(selected.physical.context("select a carried item")?),
+                    _ => NpcAction::Donate(selected.physical.context("select a donation")?),
+                }
+            }
+        })
+    }
+}
+
+impl Mission<'_> {
+    pub fn community_report(&self) -> Option<&CommunityReport> {
+        self.campaign.as_ref()?.community_report.as_ref()
+    }
+
+    fn interact(&mut self, menu: &CommunityMenu) -> Result<()> {
+        let npc = menu.selected(&self.world).context("no adjacent survivor")?;
+        let action = menu.action(self, npc)?;
+        ensure!(self.campaign.is_some(), "not a campaign");
+        let report = self.world.interact_npc(npc.id, action)?;
+        self.clear_work_reports();
+        let campaign = self.campaign.as_mut().expect("campaign");
+        campaign.community_report = Some(CommunityReport {
+            id: report.id,
+            input: menu.input,
+            moves: report.elapsed,
+            received: report.received.len(),
+            learned: report.learned,
+            completed: report.completed,
+        });
+        self.last = None;
+        if self.world.hp() == 0 {
+            self.phase = Phase::Dead;
+        }
+        Ok(())
+    }
+}
+
+impl Session<'_> {
+    pub(super) fn begin_community(&mut self) -> Result<()> {
+        ensure!(
+            self.mission.campaign.is_some()
+                && self.mission.world.community_enabled()
+                && !self.mission.phase.finished(),
+            "community unavailable"
+        );
+        self.cancel();
+        self.mode = Mode::Community;
+        Ok(())
+    }
+
+    pub(super) fn community_key(&mut self, key: char) -> Result<()> {
+        use CommunityInput::*;
+        if key == '"' {
+            self.cancel();
+            return Ok(());
+        }
+        let world = &self.mission.world;
+        let menu = &mut self.community;
+        let npc = menu.selected(world).context("no adjacent survivor")?;
+        menu.blocked = false;
+        match key {
+            '[' | ']' => {
+                let count = CommunityMenu::neighbors(world).count();
+                let npc = (menu.npc + if key == '[' { count - 1 } else { 1 }) % count;
+                *menu = CommunityMenu {
+                    npc,
+                    ..Default::default()
+                };
+            }
+            'j' | 'k' => {
+                let len = menu.len(world, npc).max(1);
+                menu.index = (menu.index + if key == 'k' { len - 1 } else { 1 }) % len;
+                menu.typing = false;
+            }
+            '0'..='9' if menu.input.trade() => {
+                let base = if menu.typing { menu.index + 1 } else { 0 };
+                let n = base * 10 + (key as usize - '0' as usize);
+                ensure!((1..=menu.len(world, npc)).contains(&n), "invalid trade row");
+                menu.index = n - 1;
+                menu.typing = true;
+            }
+            '.' => {
+                if let Err(error) = self.mission.interact(menu) {
+                    menu.blocked = true;
+                    return Err(error);
+                }
+                let mut command = format!("\"{}{}", "]".repeat(menu.npc), menu.input.key());
+                if menu.input.trade() {
+                    command.push_str(&(menu.index + 1).to_string());
+                }
+                command.push('.');
+                self.cancel();
+                self.legacy_pickup = None;
+                self.commands.truncate(self.committed);
+                self.commands.push_str(&command);
+                self.commit_commands();
+            }
+            _ => {
+                let input = [
+                    Talk, Mission, Follow, Guard, Settle, Forage, Accept, Complete, Abandon, Buy,
+                    Sell, Donate,
+                ]
+                .into_iter()
+                .find(|i| i.key() == key)
+                .context("choose a conversation action")?;
+                *menu = CommunityMenu {
+                    npc: menu.npc,
+                    input,
+                    ..Default::default()
+                };
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Session<'_> {
+    pub(crate) fn community_info(&self) -> serde_json::Value {
+        use serde_json::json;
+        let menu = &self.community;
+        let world = &self.mission.world;
+        let mut info = json!(menu);
+        info["nearby"] = json!(CommunityMenu::neighbors(world)
+            .map(|n| n.id)
+            .collect::<Vec<_>>());
+        if let Some(npc) = menu.selected(world) {
+            info["selected"] = json!(npc.id);
+            info["conversation"] = json!(world.talk_npc(npc.id).ok());
+            info["mission"] = json!(world.npc_quest(npc.id));
+            if menu.input.trade() {
+                info["goods"] = json!(menu.goods(world, npc));
+            }
+        }
+        info
+    }
+}

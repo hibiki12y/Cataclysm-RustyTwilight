@@ -1,0 +1,170 @@
+//! Exercise conversation, orders and trade through normal terminal keys.
+
+use super::*;
+use crt_core::community::{CommunityCatalog, Duty, QuestStatus};
+
+fn neighbors(templates: &[&str]) -> Session<'static> {
+    let mut game = campaign(None).mission;
+    let (data, _) = populated_catalog();
+    static COMMUNITY: OnceLock<CommunityCatalog> = OnceLock::new();
+    let catalog = COMMUNITY.get_or_init(|| CommunityCatalog::load(data.source().unwrap()).unwrap());
+    let map: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows":[".....",".....",".....",".....","....."], "fill_ter":"t_floor"
+    }))
+    .unwrap();
+    let mut world = World::new(map.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    let mut profile = game.character().unwrap().clone();
+    profile.skills.insert("survival".into(), 1);
+    world.set_survivor(profile.survivor(data)).unwrap();
+    world.enable_training(&profile).unwrap();
+    world.enable_needs().unwrap();
+    world.enable_community(catalog).unwrap();
+    for (&template, dir) in
+        templates
+            .iter()
+            .zip([Direction::East, Direction::South, Direction::West])
+    {
+        world
+            .spawn_npc(template, world.player().neighbor(dir).unwrap())
+            .unwrap();
+    }
+    game.world = world;
+    Session::new(game)
+}
+
+/// Select the second neighbor, accept a real BN job and confirm that the
+/// quest reward and learned recipe match when replaying only paid inputs.
+#[test]
+fn mission_handover_uses_the_selected_npc_and_survivor_skills() {
+    let mut game = neighbors(&["survivor_camper", "NPC_evac_shelter_survivor"]);
+    game.mission
+        .world
+        .place_item_by_id(Point { x: 2, y: 3 }, "cattail_stalk", 20)
+        .unwrap();
+    let initial = game.mission.clone();
+    game.replay("\" ]m").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            "2/2",
+            "cattail_stalk",
+            lang.text("의뢰", "Mission"),
+            lang.text("일시 정지", "PAUSED"),
+        ] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    });
+    game.replay("jka.\"]c.").unwrap();
+    let report = game.mission.community_report().unwrap();
+    assert_eq!(report.id, 2);
+    assert_eq!(report.learned, ["cattail_jelly"]);
+    assert_eq!(
+        game.mission
+            .world
+            .npc(2)
+            .unwrap()
+            .quest
+            .as_ref()
+            .unwrap()
+            .status,
+        QuestStatus::Completed
+    );
+    assert_eq!(game.mission.world.elapsed_moves(), 200);
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(replay.mission.community_report(), Some(report));
+    assert!(replay.mission.world.learned_from_npcs("cattail_jelly"));
+}
+
+/// A rejected purchase must cost nothing. Sell a physical battery,
+/// earn mission credit and buy from the same NPC's finite inventory.
+#[test]
+fn trade_changes_the_selected_stock_and_credit_once() {
+    let mut game = neighbors(&["NPC_homeless_broker"]);
+    let (data, _) = populated_catalog();
+    let item = "light_disposable_cell";
+    let battery = game
+        .mission
+        .world
+        .give_starting_item(data.item_kind(item).unwrap())
+        .unwrap();
+    game.mission
+        .world
+        .place_item_by_id(Point { x: 3, y: 2 }, "slime_scrap", 6)
+        .unwrap();
+    let initial = game.mission.clone();
+    game.replay("\"b").unwrap();
+    assert!(game.key('.').is_err());
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    game.key('s').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(screen.contains(lang.text("판매", "Sell")), "{screen}");
+        assert!(screen.contains(item), "{screen}");
+    });
+    game.replay(".\"a.\"c.\"b").unwrap();
+    assert!(game.mission.world.instance(battery).is_none());
+    let npc = game.mission.world.npc(1).unwrap();
+    let before = npc.credit;
+    let price = game.mission.world.npc_buy_price(1, item).unwrap();
+    let index = game
+        .community
+        .goods(&game.mission.world, npc)
+        .iter()
+        .position(|row| row.name == item)
+        .unwrap();
+    game.replay(&format!("{}.", index + 1)).unwrap();
+    let npc = game.mission.world.npc(1).unwrap();
+    assert_eq!(npc.credit, before - price);
+    assert_eq!(npc.stock[item], 1);
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(replay.mission.world.npc(1).unwrap(), npc);
+}
+
+/// A guard cannot settle without following first. A successful donation
+/// consumes just one serving and increases stores at the new camp.
+#[test]
+fn settlement_orders_and_donation_affect_the_local_camp() {
+    let mut game = neighbors(&["NPC_homeless_broker"]);
+    let (data, _) = populated_catalog();
+    let meal = game
+        .mission
+        .world
+        .give_starting_item(data.item_kind("apple").unwrap())
+        .unwrap();
+    game.replay("\"t").unwrap();
+    assert!(game.key('.').is_err());
+    game.replay("f.\"t.\"d").unwrap();
+    let before = game.mission.world.camp().unwrap().food_kcal;
+    screens(&game, |_, screen| {
+        assert!(screen.contains("apple"), "{screen}")
+    });
+    game.key('.').unwrap();
+    assert_eq!(game.mission.world.camp().unwrap().food_kcal, before + 95);
+    assert!(game.mission.world.instance(meal).is_none());
+    assert_eq!(game.mission.world.npc(1).unwrap().duty, Duty::Settled);
+    game.replay("\"g.").unwrap();
+    assert_eq!(game.mission.world.npc(1).unwrap().duty, Duty::Guard);
+}
+
+/// Hostile or absent survivors cannot open a trade. The empty panel
+/// remains closable and forged selections never survive validation.
+#[test]
+fn empty_and_hostile_dialogue_positions_are_checked() {
+    let mut game = neighbors(&["bandit"]);
+    game.key('"').unwrap();
+    assert!(game.community.valid(&game.mission, game.mode));
+    assert!(game.key('b').is_err());
+    let mut invalid = game.community.clone();
+    invalid.npc = usize::MAX;
+    assert!(!invalid.valid(&game.mission, game.mode));
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("우호적인 생존자", "friendly survivor")),
+            "{screen}"
+        )
+    });
+    game.key('"').unwrap();
+    assert!(game.community.valid(&game.mission, game.mode));
+    assert!(game.commands().is_empty());
+}

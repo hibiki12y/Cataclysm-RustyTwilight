@@ -15,6 +15,7 @@
 #include "game.h"
 #include "game/bodypart.h"
 #include "game/damage.h"
+#include "game/mission.h"
 #include "game/monfaction.h"
 #include "item.h"
 #include "item/ammo_effect.h"
@@ -43,6 +44,8 @@
 #include "morale_types.h"
 #include "mtype.h"
 #include "mutation.h"
+#include "npc.h"
+#include "npc_class.h"
 #include "options.h"
 #include "options_helpers.h"
 #include "output.h"
@@ -2002,6 +2005,51 @@ auto write_access(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Read static mission rewards and deadlines before any random NPC accepts
+/// a mission. Check authored class and dialogue ids without translating names.
+auto write_community(JsonOut& json) -> void {
+    json.member("missions");
+    json.start_object();
+    for (const auto& m : mission_type::get_all()) {
+        json.member(m.id.str());
+        json.start_object();
+        json.member("value", m.value);
+        json.member("goal", io::enum_to_string(m.goal));
+        json.member("kills", m.monster_kill_goal);
+        json.member("monster", m.monster_type.str());
+        json.member("species", m.monster_species.str());
+        json.member("item", m.item_id.str());
+        json.member("count", m.item_count);
+        json.member("low", to_seconds<int>(m.deadline_low));
+        json.member("high", to_seconds<int>(m.deadline_high));
+        json.member("follow", m.follow_up.str());
+        json.end_object();
+    }
+    json.end_object();
+    json.member("npc_classes");
+    json.start_object();
+    for (const auto& job : npc_class::get_all()) {
+        json.member(job.id.str(), job.get_shopkeeper_items().str());
+    }
+    json.end_object();
+    json.member("npc_templates");
+    json.start_object();
+    for (const auto& id : {"NPC_evac_shelter_survivor", "NPC_homeless_broker", "survivor_camper"}) {
+        const auto ref = string_id<npc_template>(id);
+        REQUIRE(ref.is_valid());
+        const auto& actor = *ref->npc_;
+        json.member(id);
+        json.start_array();
+        json.write(actor.myclass.str());
+        json.write(actor.chatbin.first_topic);
+        json.write(actor.get_fac_id().str());
+        json.write(actor.get_attitude() == NPCATT_KILL);
+        json.write(actor.miss_ids);
+        json.end_array();
+    }
+    json.end_object();
+}
+
 } // namespace
 
 /// Run explicitly with just crt-compare to check the Rust port against a freshly loaded BN world.
@@ -2075,6 +2123,7 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_homestead(json);
     write_climate(json);
     write_access(json);
+    write_community(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

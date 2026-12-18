@@ -158,3 +158,13 @@
   Starting on another floor must leave no memory of the staging maps.
   Compare physical ids and locations across a trip, then check food age
   separately. A two-second detour must add two seconds even to water.
+- Validate restored menu rows against the saved mode before publishing
+  the session. Resume halfway through buying, selling and donating actual
+  items. A field on the same tile as a survivor must remain visible.
+- Save before leaving the water tower shaft. The unobserved ground
+  floor needs its population record even when it has no residents.
+  For new quest supplies, check that searching for a lab ID still
+  selects the real card after all the earlier item numbers change.
+- Put a closer meal behind a wall and a second one along a clear route.
+  Foragers must bring only the accessible portions back to camp and
+  finish the assignment even when an inaccessible stack remains.

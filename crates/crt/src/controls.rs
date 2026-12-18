@@ -1,5 +1,7 @@
 mod campaign;
 mod combat;
+mod community;
+pub use community::{CommunityInput, CommunityMenu, CommunityReport};
 mod crafting;
 pub use crafting::CraftMenu;
 mod homestead;
@@ -31,6 +33,7 @@ pub enum Mode {
     Character,
     Crafting,
     Homestead,
+    Community,
     Weather,
     Open,
     Close,
@@ -126,6 +129,7 @@ pub struct Session<'a> {
     pub combat_page: usize,
     pub crafting: CraftMenu,
     pub homestead: HomesteadMenu,
+    pub community: CommunityMenu,
     pub character_page: usize,
     pub character_offset: usize,
     pub aim: Option<AimCursor>,
@@ -150,6 +154,7 @@ impl<'a> Session<'a> {
             combat_page: 0,
             crafting: CraftMenu::default(),
             homestead: HomesteadMenu::default(),
+            community: CommunityMenu::default(),
             character_page: 0,
             character_offset: 0,
             aim: None,
@@ -402,6 +407,12 @@ impl<'a> Session<'a> {
     pub fn key(&mut self, key: char) -> Result<()> {
         let key = key.to_ascii_lowercase();
         self.notice = None;
+        if self.mode == Mode::Community && key != 'r' {
+            return self.community_key(key);
+        }
+        if self.mode == Mode::Move && key == '"' {
+            return self.begin_community();
+        }
         if self.mode == Mode::Weather && key != 'r' {
             ensure!(key == '#', "close weather with #");
             self.cancel();
@@ -625,6 +636,7 @@ impl<'a> Session<'a> {
             | Mode::Rest
             | Mode::Character
             | Mode::Weather
+            | Mode::Community
             | Mode::Homestead
             | Mode::Crafting
             | Mode::Inventory

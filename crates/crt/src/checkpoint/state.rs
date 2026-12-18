@@ -17,6 +17,8 @@ pub(super) struct MissionState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     homestead_report: Option<crate::controls::HomesteadReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    community_report: Option<crate::controls::CommunityReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     work_report: Option<crt_core::crafting::WorkReport>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
@@ -44,6 +46,7 @@ impl MissionState {
             phase: game.phase,
             craft_report: game.craft_report().cloned(),
             homestead_report: game.homestead_report().cloned(),
+            community_report: game.community_report().cloned(),
             work_report: game.work_report().cloned(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
@@ -89,6 +92,7 @@ impl MissionState {
         })?;
         if let Some(campaign) = &game.campaign {
             campaign.validate()?;
+            game.world.validate_resident_zones()?;
             if game.levels_enabled() {
                 game.world.validate_site_zones(campaign.stairs())?;
             }
@@ -98,6 +102,7 @@ impl MissionState {
                 self.work_report.is_some(),
                 self.craft_report.is_some(),
                 self.homestead_report.is_some(),
+                self.community_report.is_some(),
                 self.last.is_some(),
             ]
             .into_iter()
@@ -109,6 +114,38 @@ impl MissionState {
         game.restore_work(self.work_report.clone(), &self.learned)?;
         game.restore_craft(self.craft_report.clone())?;
         let now = game.world.elapsed_moves();
+        if let Some(report) = &self.community_report {
+            use crate::controls::CommunityInput;
+            let npc = game.world.npc(report.id).context("invalid reported NPC")?;
+            let done = report.input == CommunityInput::Complete;
+            ensure!(
+                npc.zone == game.world.active_zone()
+                    && !npc.hostile
+                    && report.moves > 0
+                    && report.moves <= now
+                    && !matches!(report.input, CommunityInput::Talk | CommunityInput::Mission)
+                    && (report.completed.is_some() == done)
+                    && report
+                        .completed
+                        .as_ref()
+                        .map_or(true, |id| npc.completed.contains(id))
+                    && (done || report.learned.is_empty())
+                    && report
+                        .learned
+                        .iter()
+                        .all(|r| game.world.learned_from_npcs(r))
+                    && (report.received == 0
+                        || matches!(
+                            report.input,
+                            CommunityInput::Accept | CommunityInput::Complete | CommunityInput::Buy
+                        )),
+                "invalid community report"
+            );
+            game.campaign
+                .as_mut()
+                .context("no community campaign")?
+                .community_report = Some(report.clone());
+        }
         if let Some(report) = self.homestead_report {
             use crate::controls::HomesteadInput;
             let nearby = |p: Point| {

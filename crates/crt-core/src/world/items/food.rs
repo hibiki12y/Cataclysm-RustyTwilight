@@ -38,6 +38,10 @@ impl World<'_> {
     /// reference temperature the elapsed seconds equal BN's accumulated rot.
     pub fn food(&self, id: u64) -> Option<FoodState> {
         self.needs()?;
+        self.food_for_npc(id)
+    }
+
+    pub(in crate::world) fn food_for_npc(&self, id: u64) -> Option<FoodState> {
         let (_, batch) = self.items.batch(id)?;
         let (kind, child) = batch
             .contents
@@ -130,6 +134,16 @@ impl World<'_> {
             .expect("edible item")
             .flags
             .contains("NO_BLOAT");
+        self.remove_portion(id, food);
+        self.needs.as_mut().expect("needs enabled").ingest(
+            food.stats,
+            no_bloat,
+            self.map.catalog().needs_rates(),
+        );
+        Ok(kind)
+    }
+
+    pub(in crate::world) fn remove_portion(&mut self, id: u64, food: FoodState) {
         let batch = self.items.isolate(id);
         if let Some(mut stack) = batch.contents {
             stack.charges -= 1;
@@ -142,11 +156,5 @@ impl World<'_> {
         } else {
             self.items.consume_one(id);
         }
-        self.needs.as_mut().expect("needs enabled").ingest(
-            food.stats,
-            no_bloat,
-            self.map.catalog().needs_rates(),
-        );
-        Ok(kind)
     }
 }

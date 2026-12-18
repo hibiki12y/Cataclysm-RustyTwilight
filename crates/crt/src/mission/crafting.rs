@@ -76,6 +76,7 @@ impl<'a> Mission<'a> {
         self.campaign
             .as_ref()
             .is_some_and(|c| c.learned.contains(id))
+            || self.world.learned_from_npcs(id)
             || self
                 .character()
                 .is_some_and(|profile| recipe.can_learn(&profile.skills))
@@ -92,6 +93,7 @@ impl<'a> Mission<'a> {
             c.craft_report = None;
             c.work_report = None;
             c.homestead_report = None;
+            c.community_report = None;
         }
     }
 

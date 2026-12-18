@@ -102,7 +102,7 @@ impl World<'_> {
             .terrain("t_dirtmound")
             .context("missing planting mound")?;
         self.work(300 * MOVES_PER_TURN)?;
-        if self.hp > 0 && !self.zombies.iter().any(|m| m.position == p) {
+        if self.hp > 0 && self.work_site_clear(p) {
             self.edit_site(p, cell);
         }
         Ok(())
@@ -145,7 +145,7 @@ impl World<'_> {
         }
         cell.furniture = data.furniture(CropStage::Seed.furniture());
         self.work(30 * MOVES_PER_TURN)?;
-        if self.hp > 0 && !self.zombies.iter().any(|m| m.position == p) {
+        if self.hp > 0 && self.work_site_clear(p) {
             self.spend_seed(id);
             let i = index(&self.map, p);
             let crop = Crop {

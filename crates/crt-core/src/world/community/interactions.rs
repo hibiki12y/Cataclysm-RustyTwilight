@@ -1,0 +1,343 @@
+//! Dialogue, equipment offers, mission conditions and finite barter stock.
+use super::{distance, Duty, Gift, Goal, Quest, QuestStatus, Reputation, World, MAX_STOCK};
+use crate::{community::Camp, random::Random, Freshness, MOVES_PER_TURN};
+use anyhow::{bail, ensure, Context, Result};
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NpcAction {
+    Follow,
+    Guard,
+    Settle,
+    Forage,
+    Accept,
+    Complete { skills: BTreeMap<String, u8> },
+    Abandon,
+    Buy(String),
+    Sell(u64),
+    Donate(u64),
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Conversation {
+    pub id: u32,
+    pub greeting: String,
+    pub offer: Option<String>,
+    pub advice: Option<String>,
+    pub reputation: Reputation,
+    pub stock: BTreeMap<String, u32>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct NpcReport {
+    pub id: u32,
+    pub credit: u32,
+    pub received: Vec<u64>,
+    pub learned: Vec<String>,
+    pub completed: Option<String>,
+    pub message: String,
+    pub elapsed: u64,
+}
+
+impl World<'_> {
+    fn can_talk(&self, id: u32) -> Result<()> {
+        let npc = self.npc(id).context("unknown NPC")?;
+        ensure!(
+            self.hp > 0
+                && npc.alive()
+                && !npc.hostile
+                && npc.zone == self.active_zone()
+                && distance(self.player, npc.position) == 1,
+            "no friendly survivor adjacent"
+        );
+        Ok(())
+    }
+
+    pub fn talk_npc(&self, id: u32) -> Result<Conversation> {
+        self.can_talk(id)?;
+        let n = self.npc(id).expect("nearby");
+        let data = &self.community.as_ref().expect("enabled").data;
+        let template = &data.templates()[&n.template];
+        let greeting = data
+            .0
+            .greetings
+            .get(&template.chat)
+            .unwrap_or(&data.classes()[&template.class].description)
+            .clone();
+        let quest = self.npc_quest(id);
+        let stock = n
+            .stock
+            .keys()
+            .filter_map(|name| Some((name.clone(), self.npc_buy_price(id, name)?)))
+            .collect();
+        Ok(Conversation {
+            id,
+            greeting,
+            stock,
+            offer: quest.map(|q| q.offer.clone()),
+            advice: quest.map(|q| q.advice.clone()),
+            reputation: self.reputation(&n.faction).expect("checked faction"),
+        })
+    }
+
+    pub fn npc_buy_price(&self, id: u32, name: &str) -> Option<u32> {
+        let n = self.npc(id)?;
+        n.stock.get(name)?;
+        let likes = self.reputation(&n.faction)?.likes.clamp(-50, 50);
+        let raw = u64::from(self.trade_base(name)?) * (120 - i32::from(likes) / 2) as u64;
+        u32::try_from(raw.div_ceil(100)).ok()
+    }
+
+    pub fn npc_sell_price(&self, id: u32, item: u64) -> Option<u32> {
+        let name = self.trader_item(item)?;
+        let n = self.npc(id)?;
+        let likes = self.reputation(&n.faction)?.likes.clamp(-50, 50);
+        let raw = u64::from(self.trade_base(name)?) * (60 + i32::from(likes) / 2) as u64;
+        Some((raw / 100).max(1) as u32)
+    }
+
+    fn earn_trust(&mut self, id: u32, points: i16) {
+        let community = self.community.as_mut().expect("enabled");
+        let faction = &community.state.npcs[id as usize - 1].faction;
+        let r = community.state.factions.get_mut(faction).expect("faction");
+        r.likes = r.likes.saturating_add(points);
+        r.respect = r.respect.saturating_add(points.signum());
+    }
+
+    /// Execute on a staging copy so a missing second ingredient, a full
+    /// output stack or a rejected trade cannot consume an item or a turn.
+    pub fn interact_npc(&mut self, id: u32, action: NpcAction) -> Result<NpcReport> {
+        self.can_talk(id)?;
+        let mut next = self.clone();
+        let mut report = NpcReport {
+            id,
+            ..NpcReport::default()
+        };
+        next.perform_npc(id, action, &mut report)?;
+        next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
+        report.elapsed = next.elapsed_moves - self.elapsed_moves;
+        report.credit = next.npc(id).expect("registered").credit;
+        *self = next;
+        Ok(report)
+    }
+
+    fn perform_npc(&mut self, id: u32, action: NpcAction, report: &mut NpcReport) -> Result<()> {
+        let npc = self.npc(id).expect("registered");
+        let zone = npc.zone.clone();
+        let faction = npc.faction.clone();
+        match action {
+            NpcAction::Follow => {
+                ensure!(
+                    self.reputation(&faction).is_some_and(|r| r.likes >= 0),
+                    "faction distrusts you"
+                );
+                self.npc_mut(id).duty = Duty::Follow;
+            }
+            NpcAction::Guard => self.npc_mut(id).duty = Duty::Guard,
+            NpcAction::Settle => {
+                ensure!(npc.duty == Duty::Follow, "recruit this survivor first");
+                let at = npc.position;
+                let c = self.community.as_mut().expect("enabled");
+                let camp = c.state.camps.entry(zone.clone()).or_insert(Camp {
+                    zone,
+                    position: at,
+                    faction,
+                    food_kcal: 0,
+                    water: 0,
+                });
+                ensure!(distance(camp.position, at) <= 3, "outside the local camp");
+                let n = &mut c.state.npcs[id as usize - 1];
+                camp.food_kcal = camp
+                    .food_kcal
+                    .saturating_add(std::mem::take(&mut n.food_kcal));
+                camp.water = camp.water.saturating_add(std::mem::take(&mut n.water));
+                n.duty = Duty::Settled;
+            }
+            NpcAction::Forage => {
+                ensure!(npc.duty == Duty::Settled, "assign a resident to forage");
+                self.npc_mut(id).duty = Duty::Forage;
+            }
+            NpcAction::Donate(item) => {
+                ensure!(
+                    self.instance(item)
+                        .is_some_and(|it| it.position.is_none() && !it.equipped),
+                    "carry the donation first"
+                );
+                let food = self.food_for_npc(item).context("not a provision")?;
+                ensure!(
+                    food.freshness != Freshness::Rotten
+                        && !food.stats.unsafe_to_eat
+                        && (food.stats.effective_kcal() > 0 || food.stats.quench > 0),
+                    "unsafe or empty provision"
+                );
+                let calories = food.stats.effective_kcal().max(0) as u32;
+                let water = food.stats.quench.max(0) as u32;
+                if matches!(npc.duty, Duty::Settled | Duty::Forage) {
+                    let camp = self
+                        .community
+                        .as_mut()
+                        .expect("enabled")
+                        .state
+                        .camps
+                        .get_mut(&zone)
+                        .context("missing camp")?;
+                    camp.food_kcal = camp
+                        .food_kcal
+                        .checked_add(calories)
+                        .context("camp stores full")?;
+                    camp.water = camp.water.checked_add(water).context("camp water full")?;
+                } else {
+                    let n = self.npc_mut(id);
+                    n.food_kcal = n.food_kcal.checked_add(calories).context("food full")?;
+                    n.water = n.water.checked_add(water).context("water full")?;
+                }
+                self.remove_portion(item, food);
+                self.earn_trust(id, 1);
+            }
+            NpcAction::Sell(item) => {
+                let price = self.npc_sell_price(id, item).context("cannot trade item")?;
+                let name = self.trader_item(item).context("invalid trade")?.to_owned();
+                self.remove_sale(item)?;
+                let n = self.npc_mut(id);
+                ensure!(
+                    n.stock.len() < MAX_STOCK || n.stock.contains_key(&name),
+                    "shop full"
+                );
+                let count = n.stock.entry(name).or_default();
+                *count = count.checked_add(1).context("shop stack full")?;
+                n.credit = n.credit.checked_add(price).context("too much credit")?;
+            }
+            NpcAction::Buy(name) => {
+                let price = self.npc_buy_price(id, &name).context("not in stock")?;
+                let def = self
+                    .map
+                    .catalog()
+                    .item_definition(&name)
+                    .context("unknown item")?;
+                let count = if def.count_by_charges {
+                    def.default_charges.max(1)
+                } else {
+                    1
+                };
+                let n = self.npc_mut(id);
+                n.credit = n
+                    .credit
+                    .checked_sub(price)
+                    .context("insufficient trade credit")?;
+                let stock = n.stock.get_mut(&name).expect("in stock");
+                *stock -= 1;
+                if *stock == 0 {
+                    n.stock.remove(&name);
+                }
+                self.pay_gifts(
+                    &[Gift {
+                        item: name,
+                        count,
+                        container: None,
+                    }],
+                    report,
+                )?;
+            }
+            NpcAction::Accept => {
+                let quest = npc.quest.as_ref().context("no mission")?;
+                ensure!(quest.status == QuestStatus::Offered, "no outstanding offer");
+                let def = self.npc_quest(id).context("unknown mission")?;
+                ensure!(
+                    def.goal != Goal::Unsupported,
+                    "unsupported mission objective"
+                );
+                let now = self.elapsed_moves;
+                let deadline = def.deadline_days.map(|[low, high]| {
+                    let seconds = u64::from(low) * 86400
+                        + Random(now ^ u64::from(id)).below(u64::from(high - low) * 86400 + 1);
+                    now.saturating_add(seconds * u64::from(MOVES_PER_TURN))
+                });
+                let supplies = def.supplies.clone();
+                self.pay_gifts(&supplies, report)?;
+                let q = self.npc_mut(id).quest.as_mut().expect("offered");
+                q.status = QuestStatus::Active;
+                q.deadline = deadline;
+                q.accepted_at = Some(now);
+            }
+            NpcAction::Complete { skills } => {
+                let q = npc.quest.as_ref().context("no mission")?;
+                ensure!(q.status == QuestStatus::Active, "mission is not active");
+                let kills = q.kills;
+                let def = self.npc_quest(id).context("unknown mission")?.clone();
+                self.fulfill(&def.goal, &skills, kills >= def.kills)?;
+                self.pay_gifts(&def.rewards, report)?;
+                report.message = def.success;
+                report.completed = Some(def.id.clone());
+                report.learned = def.recipes;
+                let c = self.community.as_mut().expect("enabled");
+                c.state.recipes.extend(report.learned.iter().cloned());
+                let next = def.followup.filter(|id| c.data.missions().contains_key(id));
+                let n = self.npc_mut(id);
+                n.credit = n.credit.checked_add(def.value).context("too much credit")?;
+                n.completed.insert(def.id);
+                if let Some(followup) = next.filter(|id| !n.completed.contains(id)) {
+                    n.quest = Some(Quest::offered(followup));
+                } else {
+                    n.quest.as_mut().expect("active").status = QuestStatus::Completed;
+                }
+                self.earn_trust(id, 5);
+            }
+            NpcAction::Abandon => {
+                let q = self.npc_mut(id).quest.as_mut().context("no mission")?;
+                ensure!(q.status == QuestStatus::Active, "mission is not active");
+                q.status = QuestStatus::Failed;
+                self.earn_trust(id, -3);
+            }
+        }
+        Ok(())
+    }
+
+    fn fulfill(&mut self, goal: &Goal, skills: &BTreeMap<String, u8>, kills: bool) -> Result<()> {
+        match goal {
+            Goal::Item { item, count } => self.hand_in(item, *count)?,
+            Goal::Skill { skill, level } => ensure!(
+                skills.get(skill).copied().unwrap_or_default() >= *level,
+                "need {skill} {level}"
+            ),
+            Goal::KillType(_) | Goal::KillSpecies(_) => ensure!(kills, "kill target not reached"),
+            Goal::All(goals) => {
+                for g in goals {
+                    self.fulfill(g, skills, kills)?;
+                }
+            }
+            Goal::Any(goals) => {
+                for g in goals {
+                    let mut branch = self.clone();
+                    if branch.fulfill(g, skills, kills).is_ok() {
+                        *self = branch;
+                        return Ok(());
+                    }
+                }
+                bail!("no mission alternative satisfied")
+            }
+            Goal::Unsupported => bail!("unsupported mission objective"),
+        }
+        Ok(())
+    }
+
+    fn pay_gifts(&mut self, gifts: &[Gift], report: &mut NpcReport) -> Result<()> {
+        if gifts.is_empty() {
+            return Ok(());
+        }
+        ensure!(
+            self.can_drop_at(self.player),
+            "no accessible place for reward"
+        );
+        for gift in gifts {
+            self.make_product(
+                &gift.item,
+                u32::from(gift.count),
+                self.player,
+                gift.container.as_deref(),
+                &mut report.received,
+            )?;
+        }
+        Ok(())
+    }
+}

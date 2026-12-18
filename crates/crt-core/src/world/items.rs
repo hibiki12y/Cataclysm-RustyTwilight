@@ -3,6 +3,7 @@
 mod ammunition;
 mod armor;
 mod batteries;
+mod commerce;
 mod crafting;
 mod durability;
 mod fire;

@@ -1,0 +1,92 @@
+//! Mission hand-ins and barter operate on real carried or adjacent objects.
+//! Loaded or worn items stay with the survivor until explicitly unloaded.
+use super::{Item, World};
+use crate::Freshness;
+use anyhow::{ensure, Context, Result};
+
+impl World<'_> {
+    pub(in crate::world) fn trade_base(&self, name: &str) -> Option<u32> {
+        let def = self.map.catalog().item_definition(name)?;
+        let price = u32::try_from(def.price_postapoc.unwrap_or(def.price)).ok()?;
+        (price > 0
+            && !def.liquid
+            && !def.flags.contains("NO_DROP")
+            && !def.flags.contains("TRADER_AVOID"))
+        .then_some(price)
+    }
+
+    fn transferable(&self, id: u64) -> bool {
+        self.instance(id).is_some_and(|it| {
+            !it.equipped
+                && !self.needs_container(it.kind)
+                && it.position.map_or(true, |p| self.can_access_items(p))
+        }) && self.contents(id).is_none()
+            && !self.items.ammo.loads.contains_key(&id)
+            && !self.items.ammo.installed.contains_key(&id)
+            && !self
+                .food_for_npc(id)
+                .is_some_and(|f| f.freshness == Freshness::Rotten)
+    }
+
+    pub(in crate::world) fn trader_item(&self, id: u64) -> Option<&str> {
+        let item = self.instance(id)?;
+        let batch = self.items.batch(id)?.1;
+        let def = self.item_definition(item.kind)?;
+        if item.position.is_some()
+            || !self.transferable(id)
+            || batch.damage != 0
+            || self
+                .food_for_npc(id)
+                .is_some_and(|f| f.stats.spoils_seconds > 0)
+            || self.items.portions.contains_key(&id)
+            || (item.kind == Item::Bandage && item.count != def.default_charges)
+            || batch
+                .stored_charges
+                .is_some_and(|n| n != def.battery.map_or(def.tool_initial, |b| b.initial))
+        {
+            return None;
+        }
+        Some(&def.id)
+    }
+
+    pub(in crate::world) fn remove_sale(&mut self, id: u64) -> Result<()> {
+        ensure!(self.trader_item(id).is_some(), "not an unworn whole item");
+        let count = self.items.isolate(id).count;
+        for _ in 0..count {
+            self.items.consume_one(id);
+        }
+        Ok(())
+    }
+
+    pub(in crate::world) fn hand_in(&mut self, name: &str, mut remaining: u16) -> Result<()> {
+        let kind = self
+            .map
+            .catalog()
+            .item_kind(name)
+            .context("unknown quest item")?;
+        let ids: Vec<_> = self
+            .instances()
+            .filter(|it| it.kind == kind && self.transferable(it.id))
+            .map(|it| it.id)
+            .collect();
+        for id in ids {
+            let charges = self.pack_charges(id).unwrap_or(1);
+            let given = charges.min(remaining);
+            self.items.isolate(id);
+            if kind == Item::Bandage {
+                for _ in 0..given {
+                    self.items.consume_one(id);
+                }
+            } else if charges == given {
+                self.items.consume_one(id);
+            } else {
+                self.items.portions.insert(id, charges - given);
+            }
+            remaining -= given;
+            if remaining == 0 {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("need {remaining} more {name}")
+    }
+}

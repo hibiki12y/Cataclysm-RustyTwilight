@@ -20,6 +20,12 @@ struct Passage {
 }
 
 impl<'a> Map<'a> {
+    /// Apply the same door and terrain checks to short searches for
+    /// supplies that we use when planning a walk through the whole map.
+    pub(crate) fn can_walk_or_open(&self, at: Point) -> bool {
+        self.at(at).and_then(|cell| self.passage(cell)).is_some()
+    }
+
     fn passage(&self, cell: crate::Cell<'a>) -> Option<Passage> {
         if let Some(cost) = self.walk_cost(cell) {
             Some(Passage { cost, opens: false })

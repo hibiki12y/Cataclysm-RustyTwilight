@@ -219,15 +219,26 @@ fn the_science_card_is_spent_only_by_a_successful_swipe() {
     ];
     let no_card = "]wwwwwwwwwwwwwwwwwwww|7c.";
     crt.reject(&[&args[..], &[no_card]].concat());
-    let at_reader = "ddddu,122.aaaab]wwwwwwwwwwwwwwwwwwww|7c";
+    let at_reader = "ddddu,/id_science..aaaab]wwwwwwwwwwwwwwwwwwww|7c";
     let ready = crt.replay(&[&args[..], &[at_reader, "--save", SAVE]].concat());
     assert_eq!(ready["homestead"]["terrain"], "t_card_science");
-    assert_eq!(instance(&ready, 122)["id"], "id_science");
+    let card = ready["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|it| it["id"] == "id_science" && it["position"].is_null())
+        .unwrap();
+    let physical = card["instance"].as_u64().unwrap();
     assert_eq!(ready["inventory"]["id_science"], 1);
     let open = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
     assert_eq!(open["homestead_report"]["input"], "card");
     assert_eq!(open["homestead_report"]["moves"], 100);
     assert!(open["inventory"].get("id_science").is_none());
+    assert!(open["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|it| it["instance"] != physical));
     assert_eq!(
         open["monsters"].as_array().unwrap().len() + 1,
         ready["monsters"].as_array().unwrap().len()

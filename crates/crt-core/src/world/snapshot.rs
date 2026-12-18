@@ -54,6 +54,8 @@ struct Streams {
 #[serde(deny_unknown_fields)]
 pub struct WorldSnapshot {
     active: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    community: Option<super::community::State>,
     zones: Vec<Area>,
     elapsed_moves: u64,
     inventory: Inventory,
@@ -128,6 +130,7 @@ impl<'a> World<'a> {
         ensure!(tiles <= MAX_TILES, "too many loaded tiles");
         let s = WorldSnapshot {
             active: self.active_zone().to_owned(),
+            community: self.community.as_ref().map(|c| c.state.clone()),
             zones: self
                 .visited_zones()
                 .map(|id| Area::save(self, id))
@@ -242,6 +245,7 @@ impl<'a> World<'a> {
             "invalid kill count"
         );
         next.kills = s.kills;
+        next.restore_community(s.community.as_ref())?;
         next.restore_feedback(s)?;
         next.restore_environment(s.environment.as_ref())?;
         next.restore_senses(s.senses.as_ref())?;

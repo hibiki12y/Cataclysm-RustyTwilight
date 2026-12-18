@@ -9,7 +9,7 @@ use crate::{random::Random, FoodStats, NeedsRates};
 
 const DAY_KCAL: i32 = 2500;
 const CAPACITY: i32 = DAY_KCAL * 7;
-const TICK: u32 = MOVES_PER_TURN * 300;
+pub(super) const TICK: u32 = MOVES_PER_TURN * 300;
 const NEEDS_SEED: u64 = 0x6e65_6564_735f_726e;
 const MAX_DEBT: i32 = 6 * 24 * 60;
 
@@ -52,7 +52,7 @@ fn rounded(rolls: &mut Random, value: f32) -> i32 {
 }
 
 impl Needs {
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         Self {
             stored_kcal: CAPACITY - 100,
             healthy_kcal: CAPACITY,
@@ -173,6 +173,22 @@ impl Needs {
         }
     }
 
+    pub(super) fn settle_tick(&mut self, rates: NeedsRates, food: &mut u32, water: &mut u32) {
+        self.sleeping = self.fatigue >= 192;
+        if self.hunger >= 250 {
+            let meal = (*food).min(self.hunger as u32).min(500);
+            *food -= meal;
+            self.stomach_kcal += meal as i32;
+        }
+        if self.thirst >= 40 {
+            let drink = (*water).min(self.thirst as u32);
+            *water -= drink;
+            self.thirst -= drink as i32;
+        }
+        self.tick(rates, 0, false);
+        self.sleeping = false;
+    }
+
     fn tick(&mut self, rates: NeedsRates, pain: u16, slow_thirst: bool) {
         // stomach_contents::get_digest_rates uses 100 kcal or half the meal,
         // whichever is larger, capped by what remains in the stomach.
@@ -239,7 +255,7 @@ impl World<'_> {
     }
 
     pub(super) fn until_needs_tick(&self, moves: u32) -> u32 {
-        if self.needs.is_none() {
+        if self.needs.is_none() && self.community.is_none() {
             return moves;
         }
         moves.min(TICK - (self.elapsed_moves % u64::from(TICK)) as u32)

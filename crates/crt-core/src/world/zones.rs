@@ -99,6 +99,14 @@ impl<'a> World<'a> {
             self.active_explosives().is_empty(),
             "cannot leave an active explosive"
         );
+        let landing = arrival
+            .or_else(|| destination.as_ref().map(World::player))
+            .or_else(|| self.zones.parked.get(id).map(|zone| zone.player))
+            .with_context(|| format!("zone {id} has not been visited"))?;
+        ensure!(
+            self.npc_in_zone(id, landing).is_none(),
+            "NPC blocking arrival"
+        );
         let mut next = if let Some(new) = destination {
             ensure!(
                 !self.zones.parked.contains_key(id),
@@ -111,6 +119,7 @@ impl<'a> World<'a> {
             ensure!(
                 new.elapsed_moves == 0
                     && new.hp > 0
+                    && new.community.is_none()
                     && new.zones.parked.is_empty()
                     && new.active_explosives().is_empty(),
                 "expected a fresh map for zone {id}"
@@ -143,7 +152,7 @@ impl<'a> World<'a> {
         }
         let previous = Zone {
             map: replace(&mut self.map, next.map),
-            player: replace(&mut self.player, arrival.unwrap_or(next.player)),
+            player: replace(&mut self.player, landing),
             ground: self.items.change_ground(next.ground),
             monsters: replace(&mut self.zombies, next.monsters),
             unplaced: replace(&mut self.unplaced_monsters, next.unplaced),
@@ -158,6 +167,7 @@ impl<'a> World<'a> {
         self.enter_environment(&old, id, next.paused_at);
         self.enter_settlement(next.paused_at);
         self.change_senses_zone(&old, id);
+        self.follow_across(&old, previous.player);
         self.zones.parked.insert(old, Arc::new(previous));
         self.clear_action_feedback();
         self.reset_aim();

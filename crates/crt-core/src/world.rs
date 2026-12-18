@@ -3,6 +3,7 @@
 mod carry;
 mod chase;
 mod combat;
+pub mod community;
 mod drops;
 mod encounter;
 mod environment;
@@ -263,6 +264,7 @@ pub use Monster as Zombie;
 pub struct World<'a> {
     map: Map<'a>,
     zones: zones::Zones<'a>,
+    community: Option<community::Community>,
     player: Point,
     elapsed_moves: u64,
     survivor: Option<Survivor>,
@@ -312,6 +314,7 @@ impl<'a> World<'a> {
         Ok(Self {
             map,
             zones: zones::Zones::default(),
+            community: None,
             player,
             elapsed_moves: 0,
             survivor: None,
@@ -468,7 +471,9 @@ impl<'a> World<'a> {
             "invalid zombie position {position:?}"
         );
         ensure!(
-            self.player != position && self.zombies.iter().all(|z| z.position != position),
+            self.player != position
+                && self.npc_at(position).is_none()
+                && self.zombies.iter().all(|z| z.position != position),
             "occupied zombie position {position:?}"
         );
         self.zombies.push(Monster {
@@ -654,7 +659,14 @@ impl<'a> World<'a> {
                 let Some(target) = self.player.neighbor(direction) else {
                     return Outcome::Blocked;
                 };
-                if let Some(index) = self.zombies.iter().position(|z| z.position == target) {
+                let npc = self.npc_at(target);
+                if npc.is_some() && !matches!(action, Action::Step(_)) {
+                    return Outcome::Blocked;
+                }
+                if npc.is_some_and(|n| n.hostile) {
+                    cost = self.attack_cost();
+                    self.strike_npc(target)
+                } else if let Some(index) = self.zombies.iter().position(|z| z.position == target) {
                     if !matches!(action, Action::Step(_)) {
                         return Outcome::Blocked;
                     }
@@ -667,6 +679,7 @@ impl<'a> World<'a> {
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
                             cost = self.movement_cost(moves, diagonal, self.running);
                             self.leave_scent();
+                            self.yield_square(target);
                             self.player = target;
                             if !self.manual_pickup && self.can_access_items(target) {
                                 self.last_pickups = self.items.take_at(target);
@@ -720,18 +733,21 @@ impl<'a> World<'a> {
         // The breaking blow still uses the weapon's original damage, time,
         // weight and stamina cost. Only later attacks are made bare-handed.
         if matches!(result, Outcome::Hit | Outcome::Killed) {
-            if self.combat_enabled() {
+            if self.combat_enabled() && self.last_target.is_some() {
                 self.contact_retaliation();
             }
             self.wear_after_strike();
         }
-        if self.hp > 0 && (!self.zombies.is_empty() || self.injuries.is_some()) {
+        if self.hp > 0
+            && (!self.zombies.is_empty() || self.injuries.is_some() || self.has_active_npcs())
+        {
             self.advance_zombies(elapsed);
         }
         self.advance_environment(start);
         self.advance_settlement(start);
         self.spend_lamp_power(elapsed);
         self.advance_needs(start);
+        self.advance_settlements(start);
         self.advance_training(start, result);
         self.observe();
     }
@@ -795,7 +811,8 @@ impl<'a> World<'a> {
                 return false;
             }
         }
-        self.zombies.remove(index);
+        let slain = self.zombies.remove(index);
+        self.record_quest_kill(slain.kind);
         self.kills += 1;
         true
     }
