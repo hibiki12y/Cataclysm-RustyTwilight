@@ -1,16 +1,22 @@
 //! One implanted energy reserve in joules. A physical battery charge is
 //! one kilojoule. Ongoing drains use the same whole seconds as stamina.
 
+mod fuel;
+mod surgery;
 use super::{Outcome, World, MOVES_PER_TURN};
 use crate::{Bionic, BodyPart, Catalog, DamageType, DamageUnit};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use surgery::Operations;
+pub use surgery::{SurgeryPreview, SurgeryReport};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Bionics {
     rules: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    surgery: Option<Operations>,
     installed: BTreeMap<String, u16>,
     active: BTreeSet<String>,
     power: u64,
@@ -27,7 +33,12 @@ impl Bionics {
         for (id, &n) in &self.installed {
             let b = data.bionic(id).context("unknown bionic")?;
             ensure!(
-                b.supported() && n != 0 && (n == 1 || b.flags.contains("MULTIINSTALL")),
+                (if self.surgery.is_some() {
+                    b.surgical()
+                } else {
+                    b.supported()
+                }) && n != 0
+                    && (n == 1 || b.flags.contains("MULTIINSTALL")),
                 "unsupported bionic or duplicate installation: {id}"
             );
             ensure!(
@@ -58,12 +69,19 @@ impl Bionics {
         );
         ensure!(
             self.active.iter().all(|id| self.installed.contains_key(id)
-                && data.bionic(id).is_some_and(Bionic::switchable)),
+                && data.bionic(id).is_some_and(|b| self.switchable(b))),
             "invalid active bionic"
         );
         Ok(())
     }
 
+    fn switchable(&self, b: &Bionic) -> bool {
+        if self.surgery.is_some() {
+            b.surgical_switch()
+        } else {
+            b.switchable()
+        }
+    }
     fn drain(&self, data: &Catalog) -> u64 {
         self.active
             .iter()
@@ -99,6 +117,31 @@ impl Bionics {
 
 impl<'a> World<'a> {
     pub fn enable_bionics(&mut self, installed: &[&str], power_j: u64) -> Result<()> {
+        self.init_bionics(installed, power_j, None)
+    }
+    /// Opt into the physical operating station and its independent save rules.
+    pub fn enable_surgery(
+        &mut self,
+        installed: &[&str],
+        power_j: u64,
+        intelligence: u8,
+    ) -> Result<()> {
+        ensure!(
+            self.injuries.is_some() && (1..=20).contains(&intelligence),
+            "surgery requires injuries and intelligence"
+        );
+        self.init_bionics(
+            installed,
+            power_j,
+            Some(Operations::new(self, intelligence)?),
+        )
+    }
+    fn init_bionics(
+        &mut self,
+        installed: &[&str],
+        power_j: u64,
+        surgery: Option<Operations>,
+    ) -> Result<()> {
         ensure!(
             self.bionics.is_none()
                 && self.survivor.is_some()
@@ -108,6 +151,7 @@ impl<'a> World<'a> {
         );
         let mut state = Bionics {
             rules: self.map.catalog().bionic_hash()?,
+            surgery,
             installed: BTreeMap::new(),
             active: BTreeSet::new(),
             power: power_j,
@@ -160,10 +204,13 @@ impl<'a> World<'a> {
     pub fn bionic_active(&self, id: &str) -> bool {
         self.bionics.as_ref().is_some_and(|s| s.active.contains(id))
     }
+    pub fn bionic_switchable(&self, b: &Bionic) -> bool {
+        self.bionics.as_ref().is_some_and(|s| s.switchable(b))
+    }
     pub fn set_bionic(&mut self, id: &str, on: bool) -> Result<()> {
         let b = self.map.catalog().bionic(id).context("unknown bionic")?;
         ensure!(
-            self.hp > 0 && b.switchable() && self.has_bionic(id),
+            self.hp > 0 && self.bionic_switchable(b) && self.has_bionic(id),
             "cannot switch this bionic"
         );
         let state = self.bionics.as_mut().expect("installed");
@@ -186,6 +233,9 @@ impl<'a> World<'a> {
     /// Consume a matching carried CBM only after an uninterrupted procedure.
     /// Existing implants keep draining while work is in progress.
     pub fn install_bionic(&mut self, id: u64) -> Result<bool> {
+        if self.surgery_enabled() {
+            return Ok(self.operate(Some(id), None)?.is_some());
+        }
         let it = self.instance(id).context("missing CBM")?;
         let def = self
             .item_definition(it.kind)
@@ -224,6 +274,9 @@ impl<'a> World<'a> {
     }
     /// Draw only full charges that fit, retaining the same physical cell.
     pub fn fuel_bionics(&mut self, cell: u64, requested: u32) -> Result<u32> {
+        if self.surgery_enabled() && self.battery(cell).is_none() {
+            return self.fuel_liquid(cell, requested);
+        }
         ensure!(
             self.hp > 0 && self.has_bionic("bio_batteries"),
             "need a battery system"
@@ -277,7 +330,11 @@ impl<'a> World<'a> {
                 s.active.remove("bio_jointservo");
             }
         }
-        s.advance(data, turns);
+        if s.installed.contains_key("bio_drain") && s.surgery.is_some() {
+            s.advance_drain(data, turns);
+        } else {
+            s.advance(data, turns);
+        }
         if count != s.active.len() {
             self.invalidate_visibility();
         }
@@ -318,20 +375,26 @@ impl<'a> World<'a> {
             s.power = s.power.saturating_add_signed(delta).min(s.capacity);
         }
     }
-    pub(super) fn restore_bionics(&mut self, saved: Option<&Bionics>) -> Result<()> {
+    pub(super) fn restore_bionics(&mut self, saved: Option<&Bionics>, last_id: u64) -> Result<()> {
         let Some(saved) = saved else {
             ensure!(self.bionics.is_none(), "missing bionic rules");
             return Ok(());
         };
         let initial = self.bionics.as_ref().context("unexpected bionics")?;
-        ensure!(
-            saved.rules == initial.rules
-                && initial
+        ensure!(saved.rules == initial.rules, "changed implant rules");
+        match (&initial.surgery, &saved.surgery) {
+            (Some(ops), Some(received)) => {
+                ops.check_history(self, initial, saved, received, last_id)?
+            }
+            (None, None) => ensure!(
+                initial
                     .installed
                     .iter()
                     .all(|(id, n)| saved.installed.get(id) >= Some(n)),
-            "changed initial implants"
-        );
+                "changed initial implants"
+            ),
+            _ => anyhow::bail!("changed surgery rules"),
+        }
         if self.elapsed_moves == 0 {
             ensure!(
                 saved.installed == initial.installed && saved.power <= initial.power,

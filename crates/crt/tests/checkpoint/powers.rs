@@ -257,3 +257,97 @@ fn pocket_sand_consumes_the_real_reagent_once() {
     crt.reject(&["--load", SAVE, "--replay", "0s;.", "--save", SAVE]);
     assert_eq!(blinded, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// A restart before operating must retain the same procedure, future roll
+/// and partial kit. Failed installation still attaches the intended CBM.
+#[test]
+fn surgery_uses_saved_equipment_and_rolls() {
+    let crt = Sandbox::new("");
+    let preview = crt.replay(&[
+        "--campaign",
+        "--surgery-kit",
+        "--replay",
+        "0i",
+        "--save",
+        SAVE,
+    ]);
+    let op = &preview["powers_menu"]["operation"];
+    assert_eq!(
+        (op["chance"].as_u64(), op["anesthesia"].as_u64()),
+        (Some(20), Some(84))
+    );
+    let outcome = crt.replay(&["--load", SAVE, "--replay", ".0x", "--save", SAVE]);
+    let last = &outcome["powers"]["surgery"]["last"];
+    assert_eq!(last["success"], false);
+    assert_eq!(last["fault"], "bio_power_weakness");
+    assert_eq!(outcome["powers_menu"]["operation"]["available"], 2916);
+    assert!(outcome["inventory"].get("bio_flashlight").is_none());
+    assert_eq!(outcome, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(
+        outcome,
+        crt.replay(&["--campaign", "--surgery-kit", "--replay", "0i.0x"])
+    );
+    crt.reject(&["--surgery-kit", "--replay", ""]);
+    crt.reject(&[
+        "--campaign",
+        "--surgery-kit",
+        "--surgery-kit",
+        "--replay",
+        "",
+    ]);
+    crt.reject(&["--load", SAVE, "--surgery-kit", "--replay", ""]);
+}
+
+/// With the optional mod already loaded, each physical book must register
+/// only once. Keep an adjacent surgery kit usable across actual mod reloads.
+#[test]
+fn selected_mod_and_standalone_spell_option_share_the_same_books() {
+    let crt = Sandbox::new("");
+    let menu = crt.replay(&[
+        "--campaign",
+        "--mods",
+        "MagicalNights",
+        "--magical-nights",
+        "--surgery-kit",
+        "--replay",
+        "0m",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(menu["powers_menu"]["spell"], "magic_missile");
+    assert_eq!(menu["powers_menu"]["matches"], 1);
+    assert_eq!(menu, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let aftershock = crt.replay(&[
+        "--campaign",
+        "--mods",
+        "aftershock",
+        "--surgery-kit",
+        "--replay",
+        "0i",
+    ]);
+    assert_eq!(aftershock["powers_menu"]["operation"]["station"], true);
+}
+
+/// Pick up a bottle without the two bulky machines. Save while entering an
+/// amount, then burn exactly two ethanol charges and check the same flask.
+#[test]
+fn liquid_implant_fuel_resumes_without_taking_the_autodoc() {
+    let crt = Sandbox::new("");
+    let menu = crt.replay(&[
+        "--campaign",
+        "--surgery-kit",
+        "--replay",
+        "w0f3*2",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(menu["powers"]["surgery"]["autodoc"], true);
+    assert!(menu["inventory"].get("autodoc").is_none());
+    assert_eq!(menu["powers_menu"]["unit_j"], 12_000);
+    let flask = menu["powers_menu"]["instance"].as_u64().unwrap();
+    let result = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(result["powers"]["power_j"], 24_000);
+    assert_eq!(result["powers"]["report"]["units"], 2);
+    assert_eq!(instance(&result, flask)["contents"]["charges"], 6);
+    assert_eq!(result, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

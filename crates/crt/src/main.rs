@@ -35,7 +35,7 @@ const HELP: &str =
     [--import-bn SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
-    [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--magical-nights]
+    [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit] [--magical-nights]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--quest-giver NPC_ID] [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
@@ -86,12 +86,17 @@ const HELP: &str =
   --augmentation-kit   Add battery storage, a battery system, a cell and a light CBM.
                    Doses of beast mutagen and purifier are on the shelter shelf.
                    Try --campaign --augmentation-kit --replay '0i.0f*4.0b2.'
+  --surgery-kit    Start by an Autodoc, couch, anesthesia kit and ethanol flask.
+                   Includes storage, battery and ethanol implants and spare CBMs.
+                   Use 0I to install, 0X to remove, 0F for cells or bottled fuel,
+                   0G for a grid cable. Check risks and resources before pressing .
+                   A failed installation still attaches the CBM. Removal can fail.
   --magical-nights Enable Magical Nights spells and carry a beginner's spellbook.
                    Move into the light first (W in the default shelter).
                    Use 0M. to learn or practice, 0S to select and . to cast.
                    Aim with , or ; for creatures or H/L/U/N for ground tiles.
                    Use --shelter-item pyro for the fire spellbook north of camp.
-                   Both optional flags require a new campaign. Saves retain the choice.
+                   These options require a new campaign. Saves retain the choice.
   --character-info Resolve a character and equipment as JSON (default seed 42).
   --list-scenarios List BN scenario IDs. --list-professions accepts --scenario ID.
   --list-start-locations  List BN starting locations. Filter with --scenario ID.
@@ -621,6 +626,11 @@ fn main() -> Result<()> {
                 powers.augmentation_kit = true;
                 continue;
             }
+            Some("--surgery-kit") => {
+                ensure!(!powers.surgery_kit, "--surgery-kit can only be used once");
+                powers.surgery_kit = true;
+                continue;
+            }
             Some("--magical-nights") => {
                 ensure!(
                     !powers.magical_nights,
@@ -841,7 +851,7 @@ fn main() -> Result<()> {
     clock.resolve()?;
     ensure!(
         powers.is_empty() || campaign,
-        "--augmentation-kit and --magical-nights require --campaign"
+        "--augmentation-kit, --surgery-kit and --magical-nights require --campaign"
     );
     ensure!(
         quest_giver.is_none() || campaign,
@@ -1877,6 +1887,13 @@ fn report(game: &Mission) -> serde_json::Value {
                 })).collect::<Vec<_>>(),
                 "report": game.campaign.as_ref().and_then(|c| c.powers_report)
             });
+            if w.surgery_enabled() {
+                result["powers"]["surgery"] = json!({
+                    "autodoc":w.at_autodoc(),
+                    "last":w.last_surgery(),
+                    "grid_kj":w.implant_grid_limit()
+                });
+            }
             if w.magic_enabled() {
                 result["powers"]["magic"] = json!({
                     "mana":w.mana(),"max_mana":w.max_mana(),

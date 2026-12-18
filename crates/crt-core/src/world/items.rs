@@ -207,12 +207,21 @@ impl Items {
         }
     }
 
-    pub(super) fn take_at(&mut self, pos: Point) -> Vec<(Item, u16)> {
-        let Some(stacks) = self.ground.remove(&pos) else {
+    pub(super) fn take_at(&mut self, pos: Point, leave: impl Fn(Item) -> bool) -> Vec<(Item, u16)> {
+        let Some(mut stacks) = self.ground.remove(&pos) else {
             return Vec::new();
         };
+        // Keep deployed equipment on its tile while collecting loose supplies.
+        stacks.retain(|&(kind, count)| {
+            if leave(kind) {
+                self.add_ground(pos, kind, count);
+                false
+            } else {
+                true
+            }
+        });
         for batch in self.batches.values_mut() {
-            if batch.position == Some(pos) {
+            if batch.position == Some(pos) && !leave(batch.kind) {
                 batch.position = None;
             }
         }
@@ -321,7 +330,12 @@ impl World<'_> {
         Ok(())
     }
 
-    fn insert_items(&mut self, item: Item, count: u16, position: Option<Point>) -> Result<u64> {
+    pub(super) fn insert_items(
+        &mut self,
+        item: Item,
+        count: u16,
+        position: Option<Point>,
+    ) -> Result<u64> {
         let batch = Batch {
             kind: item,
             position,

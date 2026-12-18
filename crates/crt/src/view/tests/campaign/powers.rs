@@ -335,3 +335,52 @@ fn practice_and_ground_cursor_are_replayable() {
     s.key('.').unwrap();
     replayed(initial, &s);
 }
+
+/// Exercise both operation tabs through normal keys. Render prescription,
+/// time and risk in both languages before spending any of the shared kit.
+#[test]
+fn operation_tabs_and_fuel_are_visible_at_minimum_size() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        powers: crate::mission::PowerOptions {
+            surgery_kit: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let initial = start.build(data, Some(maps)).unwrap();
+    let mut s = Session::new(initial.clone());
+    s.replay("0i").unwrap();
+    screens(&s, |lang, screen| {
+        for label in [
+            "bio_flashlight",
+            "20%",
+            "84 / 3000",
+            "2400.00s",
+            lang.text("수술대 준비됨", "Autodoc ready"),
+            lang.text("X 제거", "X remove"),
+        ] {
+            assert!(screen.contains(label), "{label}\n{screen}");
+        }
+    });
+    s.key('x').unwrap();
+    s.key('3').unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("모듈 제거", "Remove CBM")) && screen.contains("40 / 3000"),
+            "{screen}"
+        );
+    });
+    s.key('g').unwrap();
+    assert!(s.key('.').is_err());
+    screens(&s, |lang, screen| {
+        assert!(screen.contains(lang.text("충전기", "charger")), "{screen}")
+    });
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    s.replay("i.").unwrap();
+    assert!(s.mission.world.last_surgery().unwrap().fault.is_some());
+    replayed(initial, &s);
+}

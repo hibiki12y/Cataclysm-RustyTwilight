@@ -240,7 +240,11 @@ impl World<'_> {
         }
         self.player = target;
         if !self.manual_pickup && self.can_access_items(target) {
-            self.last_pickups = self.items.take_at(target);
+            let surgery = self.surgery_enabled();
+            let data = self.map.catalog();
+            self.last_pickups = self.items.take_at(target, |kind| {
+                surgery && matches!(data.item_id(kind), "autodoc" | "autodoc_couch")
+            });
         }
         self.enter_water();
     }

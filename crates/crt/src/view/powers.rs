@@ -16,7 +16,9 @@ impl Language {
             Doses => self.text("유발제·정화제", "Doses"),
             Implants => self.text("생체공학", "Bionics"),
             Install => self.text("모듈 설치", "Install CBM"),
-            Fuel => self.text("배터리 충전", "Battery fuel"),
+            Fuel => self.text("연료 충전", "Refuel"),
+            Remove => self.text("모듈 제거", "Remove CBM"),
+            Grid => self.text("전력망 충전", "Grid charging"),
             Spells => self.text("주문", "Spells"),
             Books => self.text("주문 교재", "Spellbooks"),
         }
@@ -49,8 +51,31 @@ impl View {
             Doses => format!("{} {}", tr("섭취 후 변이 수", "Traits after dose"), r.units),
             Implants if r.units > 0 => tr("모듈 활성화", "Implant active").into(),
             Implants => tr("모듈 비활성화", "Implant off").into(),
+            Install | Remove if game.world.surgery_enabled() => {
+                let op = game.world.last_surgery()?;
+                if op.success && op.removal {
+                    tr(
+                        "제거 완료 · 회수품은 바닥에 있음",
+                        "Removed · item on ground",
+                    )
+                    .into()
+                } else if op.success {
+                    tr("모듈 설치 완료", "CBM installed").into()
+                } else if let Some(fault) = &op.fault {
+                    format!("{} {fault}", tr("설치 후 고장", "Installed with fault"))
+                } else {
+                    let status = if op.removal {
+                        tr("제거 실패", "Removal failed")
+                    } else {
+                        tr("설치 중 부상", "Installed with injury")
+                    };
+                    format!("{status}  -{} HP", op.damage)
+                }
+            }
             Install => tr("모듈 설치 완료", "CBM installed").into(),
-            Fuel => format!("{} +{} kJ", tr("충전", "Charged"), r.units),
+            Remove => return None,
+            Fuel if r.fuel_j.is_some() => format!("{} +{} J", tr("충전", "Charged"), r.fuel_j?),
+            Fuel | Grid => format!("{} +{} kJ", tr("충전", "Charged"), r.units),
             Spells if r.healed != 0 => format!("{} +{} HP", tr("치유", "Healed"), r.healed),
             Spells => format!(
                 "{} {}  {} {}",
@@ -93,7 +118,17 @@ impl View {
                     tr("일시 정지", "PAUSED")
                 )),
             ),
-            line(if w.magic_enabled() {
+            line(if w.surgery_enabled() && w.magic_enabled() {
+                tr(
+                    "V 변이 D 섭취 B 생체 I 설치 X 제거 F 연료 G 전력 S/M",
+                    "V/D traits B CBM I add X cut F fuel G grid S/M magic",
+                )
+            } else if w.surgery_enabled() {
+                tr(
+                    "V 변이 D 섭취 B 생체 I 설치 X 제거 F 연료 G 전력",
+                    "V traits D dose B CBM I add X remove F fuel G grid",
+                )
+            } else if w.magic_enabled() {
                 tr(
                     "V 변이 D 섭취 B 생체 I 설치 F 충전 S 주문 M 교재",
                     "V traits D dose B CBMs I add F fuel S cast M book",
@@ -181,7 +216,7 @@ impl View {
             }
             Implants => {
                 for (i, (b, n)) in w.installed_bionics().enumerate() {
-                    let state = if !b.switchable() {
+                    let state = if !w.bionic_switchable(b) {
                         tr("상시", "Passive")
                     } else if w.bionic_active(&b.id) {
                         tr("켬", "On")
@@ -219,6 +254,86 @@ impl View {
                     ". toggle an active device · passive CBMs stay on",
                 )
             }
+            Install | Remove if w.surgery_enabled() => {
+                let removal = menu.page == Remove;
+                let selected = if removal {
+                    entries.extend(
+                        w.installed_bionics()
+                            .map(|(b, n)| format!("×{n}  {}", b.id)),
+                    );
+                    w.installed_bionics()
+                        .nth(menu.index)
+                        .map(|(b, _)| b.id.as_str())
+                } else {
+                    let items = menu.items(w);
+                    entries.extend(
+                        items
+                            .iter()
+                            .map(|it| format!("#{}  {}", it.id, w.item_id(it.kind))),
+                    );
+                    items.get(menu.index).map(|it| w.item_id(it.kind))
+                };
+                if let Some(p) = selected.and_then(|id| w.surgery_preview(id, removal).ok()) {
+                    details.push(format!(
+                        "{} {}  {} {}%  {}s",
+                        tr("난이도", "Difficulty"),
+                        p.difficulty,
+                        tr("무사고", "Success"),
+                        p.chance,
+                        seconds(p.moves.into())
+                    ));
+                    details.push(format!(
+                        "{} {} / {}  {}",
+                        tr("마취제 필요", "Anesthetic needed"),
+                        p.anesthesia,
+                        p.available,
+                        if p.station {
+                            tr("수술대 준비됨", "Autodoc ready")
+                        } else {
+                            tr("수술대 필요", "No Autodoc")
+                        }
+                    ));
+                    details.push(
+                        if !p.compatible {
+                            tr(
+                                "슬롯과 선행 모듈을 확인하세요.",
+                                "Check slots and dependent implants.",
+                            )
+                        } else if removal {
+                            tr(
+                                "실패하면 장착 유지 · 회수품은 비멸균",
+                                "Failure keeps implant · recovered CBM is unsterile",
+                            )
+                        } else {
+                            tr(
+                                "실패해도 설치되며 부상이나 고장 발생",
+                                "Failure still installs with injury or a fault",
+                            )
+                        }
+                        .into(),
+                    );
+                }
+                if removal {
+                    tr(". 모듈 제거", ". remove implant")
+                } else {
+                    tr(". 모듈 설치", ". install CBM")
+                }
+            }
+            Remove => unreachable!("removal needs surgery"),
+            Grid => {
+                let n = w.implant_grid_limit();
+                if n > 0 {
+                    entries.push(format!("{}  {n} kJ", tr("전력망", "Local grid")));
+                }
+                details.push(
+                    tr(
+                        "케이블 모듈과 충전된 전력망 충전기 필요",
+                        "Requires a cable implant and powered grid charger.",
+                    )
+                    .into(),
+                );
+                tr(". 전력망에서 충전", ". draw from grid")
+            }
             Install => {
                 for it in menu.items(w) {
                     entries.push(format!("#{}  {}", it.id, w.item_id(it.kind)));
@@ -234,7 +349,21 @@ impl View {
                 )
             }
             Fuel => {
-                for it in menu.items(w) {
+                let mut unit = 1000;
+                for (i, it) in menu.items(w).into_iter().enumerate() {
+                    if let Some(energy) = w.liquid_fuel_j(it.id) {
+                        let stack = w.contents(it.id).expect("fuel");
+                        if i == menu.index {
+                            unit = energy;
+                        }
+                        entries.push(format!(
+                            "#{}  ×{}  {}",
+                            it.id,
+                            stack.charges,
+                            w.item_id(stack.kind)
+                        ));
+                        continue;
+                    }
                     let cell = w.battery(it.id).expect("charged cell");
                     entries.push(format!(
                         "#{}  {}/{} kJ  {}",
@@ -248,11 +377,11 @@ impl View {
                     .amount
                     .map_or_else(|| tr("최대", "Max").to_owned(), |n| n.to_string());
                 details.push(format!(
-                    "{} {n}  ·  1 kJ / {}",
+                    "{} {n}  ·  {unit} J / {}",
                     tr("* 수량", "* amount"),
                     tr("충전 단위", "charge")
                 ));
-                if !w.has_bionic("bio_batteries") {
+                if unit == 1000 && !w.has_bionic("bio_batteries") {
                     details.push(
                         tr(
                             "배터리 시스템이 필요합니다.",

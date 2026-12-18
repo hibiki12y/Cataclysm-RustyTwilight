@@ -59,6 +59,7 @@ enum Revision {
     Scripts,
     Spellcraft,
     Assembly,
+    Surgery,
 }
 
 impl Revision {
@@ -96,6 +97,7 @@ impl Revision {
             "0.38.0" => Self::Scripts,
             "0.39.0" => Self::Spellcraft,
             "0.40.0" => Self::Assembly,
+            "0.41.0" => Self::Surgery,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -476,6 +478,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Scripts => Revision::Scripts,
             CampaignRules::Spellcraft => Revision::Spellcraft,
             CampaignRules::Assembly => Revision::Assembly,
+            CampaignRules::Surgery => Revision::Surgery,
         };
         ensure!(
             introduced <= revision,
@@ -675,6 +678,13 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Settlement)),
         "invalid homestead menu"
+    );
+    ensure!(
+        !game.powers.surgery_kit
+            || game
+                .campaign_rules
+                .is_some_and(|r| r >= crate::mission::CampaignRules::Surgery),
+        "invalid surgery kit rules"
     );
     ensure!(
         game.powers.spell_progression

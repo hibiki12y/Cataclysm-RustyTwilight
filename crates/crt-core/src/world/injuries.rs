@@ -471,6 +471,16 @@ impl World<'_> {
         Ok(self.damage_taken)
     }
 
+    pub(super) fn surgery_infection(&mut self, part: BodyPart) {
+        let wound = &mut self
+            .injuries
+            .as_mut()
+            .expect("surgery requires injuries")
+            .parts[part.main_index()];
+        wound.bitten = false;
+        wound.infected = true;
+        wound.wound_seconds = wound.wound_seconds.max(1);
+    }
     pub(super) fn infect_bite(&mut self, part: BodyPart) {
         if let Some(health) = &mut self.injuries {
             health.parts[part.main_index()].bite();

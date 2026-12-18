@@ -19,7 +19,7 @@ struct Pour {
 }
 
 impl World<'_> {
-    pub(super) fn remove_liquid_portions(&mut self, id: u64, portions: u16) {
+    pub(in crate::world) fn remove_liquid_portions(&mut self, id: u64, portions: u16) {
         let batch = self.items.isolate(id);
         let stack = batch.contents.as_mut().expect("reserved liquid");
         stack.charges -= portions;

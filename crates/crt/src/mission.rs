@@ -234,7 +234,15 @@ impl Start<'_> {
                         characters.professions[&profile.profession]
                             .bionics
                             .iter()
-                            .filter(|id| data.bionic(id).is_some_and(crt_core::Bionic::supported))
+                            .filter(|id| {
+                                data.bionic(id).is_some_and(|b| {
+                                    if self.powers.surgery_kit {
+                                        b.surgical()
+                                    } else {
+                                        b.supported()
+                                    }
+                                })
+                            })
                             .cloned(),
                     );
                 }

@@ -126,6 +126,15 @@ pub struct ItemDefinition {
     pub study_minutes: Option<u16>,
     #[serde(skip)]
     pub teaches_spells: Vec<String>,
+    /// These fields use a separate fingerprint for campaigns with surgery.
+    #[serde(skip)]
+    pub cbm_difficulty: Option<u8>,
+    #[serde(skip)]
+    pub cbm_id: Option<String>,
+    #[serde(skip)]
+    pub cbm_upgrade: bool,
+    #[serde(skip)]
+    pub fuel_j: u32,
 }
 
 impl ItemDefinition {
@@ -600,6 +609,20 @@ impl Loaded {
         let def = &mut self.definition;
         id.clone_into(&mut def.id);
         kind.clone_into(&mut def.kind);
+        if kind == "BIONIC_ITEM" {
+            if let Some(d) = record.get("difficulty") {
+                def.cbm_difficulty = Some(serde_json::from_value(d.clone())?);
+            }
+            if let Some(u) = record.get("is_upgrade") {
+                def.cbm_upgrade = serde_json::from_value(u.clone())?;
+            }
+            if let Some(b) = record.get("bionic_id") {
+                def.cbm_id = Some(identifier(b)?);
+            }
+        }
+        if let Some(energy) = record["fuel"]["energy"].as_f64() {
+            def.fuel_j = (1000. * energy).round() as u32;
+        }
         let action = &record["use_action"];
         if action["type"] == "learn_spell" {
             def.teaches_spells = action["spells"]

@@ -528,7 +528,12 @@ impl World<'_> {
             _ => return,
         };
         let volume = if result == Outcome::Moved {
-            (f32::from(volume) * self.mutation_effects().noise_modifier) as u8
+            let extra: i32 = self
+                .installed_bionics()
+                .map(|(b, _)| i32::from(b.noise))
+                .sum();
+            ((f32::from(volume) * self.mutation_effects().noise_modifier) + extra as f32).max(0.)
+                as u8
         } else {
             volume
         };

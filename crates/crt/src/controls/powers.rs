@@ -16,6 +16,8 @@ pub enum PowersPage {
     Implants,
     Install,
     Fuel,
+    Remove,
+    Grid,
     Spells,
     Books,
 }
@@ -30,10 +32,15 @@ impl PowersPage {
         Self::Books,
     ];
     fn available(world: &World) -> &'static [Self] {
-        if world.magic_enabled() {
-            &Self::ALL
-        } else {
-            &Self::ALL[..5]
+        use PowersPage::*;
+        const SURGERY: [PowersPage; 9] = [
+            Mutations, Doses, Implants, Install, Fuel, Remove, Grid, Spells, Books,
+        ];
+        match (world.surgery_enabled(), world.magic_enabled()) {
+            (true, true) => &SURGERY,
+            (true, false) => &SURGERY[..7],
+            (false, true) => &Self::ALL,
+            (false, false) => &Self::ALL[..5],
         }
     }
     fn key(self) -> char {
@@ -43,6 +50,8 @@ impl PowersPage {
             Self::Implants => 'b',
             Self::Install => 'i',
             Self::Fuel => 'f',
+            Self::Remove => 'x',
+            Self::Grid => 'g',
             Self::Spells => 's',
             Self::Books => 'm',
         }
@@ -62,6 +71,8 @@ pub struct PowersReport {
     pub experience: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_damage: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fuel_j: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -93,17 +104,32 @@ impl PowersReport {
                     && self.action == Spells
                     && self.complete
                     && self.self_damage != Some(0)))
+            && match self.fuel_j {
+                Some(n) => self.action == Fuel && world.surgery_enabled() && n > 0,
+                None => self.action != Fuel || !world.surgery_enabled(),
+            }
             && match self.action {
                 Mutations => false,
                 Implants => plain && self.complete && self.moves == 0 && self.units <= 1,
+                Install | Remove if world.surgery_enabled() => {
+                    plain
+                        && self.units == 0
+                        && self.moves > 0
+                        && (!self.complete
+                            || world.last_surgery().is_some_and(|last| {
+                                last.removal == (self.action == Remove)
+                                    && u64::from(last.moves) == self.moves
+                            }))
+                }
                 Install | Books => plain && self.units == 0 && self.moves > 0,
+                Remove => false,
                 Doses => {
                     plain
                         && self.complete
                         && self.moves > 0
                         && self.units as usize == world.mutations().count()
                 }
-                Fuel => plain && self.complete && self.moves > 0 && self.units > 0,
+                Fuel | Grid => plain && self.complete && self.moves > 0 && self.units > 0,
                 Spells => {
                     (self.complete || world.spell_progression() && plain && self.units == 0)
                         && self.experience.is_some() == world.spell_progression()
@@ -170,19 +196,10 @@ impl PowersMenu {
                             .food(it.id)
                             .and_then(|food| world.item_definition(food.kind))
                             .is_some_and(|def| def.mutagen.is_some()),
-                        PowersPage::Install => {
-                            !it.equipped
-                                && world.item_definition(it.kind).is_some_and(|def| {
-                                    def.kind == "BIONIC_ITEM"
-                                        && world
-                                            .map()
-                                            .catalog()
-                                            .bionic(&def.id)
-                                            .is_some_and(|b| b.supported())
-                                })
-                        }
+                        PowersPage::Install => world.implant_item(it.id).is_some(),
                         PowersPage::Fuel => {
                             world.battery(it.id).is_some_and(|cell| cell.charges > 0)
+                                || world.liquid_fuel_j(it.id).is_some()
                         }
                         _ => false,
                     }
@@ -194,7 +211,8 @@ impl PowersMenu {
         use PowersPage::*;
         match self.page {
             Mutations => world.mutations().count(),
-            Implants => world.installed_bionics().count(),
+            Implants | Remove => world.installed_bionics().count(),
+            Grid => usize::from(world.implant_grid_limit() > 0),
             Spells => world.known_spells().count(),
             Books => Self::lessons(world).len(),
             Doses | Install | Fuel => self.items(world).len(),
@@ -237,6 +255,7 @@ impl PowersMenu {
             healed: 0,
             experience: None,
             self_damage: None,
+            fuel_j: None,
         };
         match self.page {
             Mutations => anyhow::bail!("traits are automatic"),
@@ -260,18 +279,30 @@ impl PowersMenu {
                             ensure!(amount > 0, "enter positive charges");
                             command.push_str(&format!("*{amount}"));
                         }
+                        let unit = next.liquid_fuel_j(item.id).unwrap_or(1000);
                         report.units =
                             next.fuel_bionics(item.id, self.amount.unwrap_or(u32::MAX))?;
+                        report.fuel_j = next
+                            .surgery_enabled()
+                            .then_some(u64::from(unit) * u64::from(report.units));
                     }
                     _ => unreachable!(),
                 }
+            }
+            Grid => report.units = next.charge_implant_grid(u32::MAX)?,
+            Remove => {
+                let (implant, _) = next
+                    .installed_bionics()
+                    .nth(self.index)
+                    .context("no implant")?;
+                report.complete = next.uninstall_bionic(&implant.id)?.is_some();
             }
             Implants => {
                 let (implant, _) = next
                     .installed_bionics()
                     .nth(self.index)
                     .context("no implant")?;
-                ensure!(implant.switchable(), "passive implant");
+                ensure!(next.bionic_switchable(implant), "passive implant");
                 let on = !next.bionic_active(&implant.id);
                 next.set_bionic(&implant.id, on)?;
                 report.units = u32::from(on);
@@ -462,11 +493,17 @@ impl PowersMenu {
         menu["matches"] = json!(self.len(world));
         match self.page {
             Mutations => menu["id"] = json!(world.mutations().nth(self.index).map(|m| &m.id)),
-            Implants => {
+            Grid => menu["limit_kj"] = json!(world.implant_grid_limit()),
+            Implants | Remove => {
                 menu["id"] = json!(world
                     .installed_bionics()
                     .nth(self.index)
-                    .map(|(b, _)| &b.id))
+                    .map(|(b, _)| &b.id));
+                if self.page == Remove {
+                    menu["operation"] = json!(menu["id"]
+                        .as_str()
+                        .and_then(|id| world.surgery_preview(id, true).ok()));
+                }
             }
             Books => {
                 if let Some((book, spell)) = Self::lessons(world).get(self.index) {
@@ -502,6 +539,13 @@ impl PowersMenu {
                 if let Some(item) = self.items(world).get(self.index) {
                     menu["instance"] = json!(item.id);
                     menu["id"] = json!(world.item_id(item.kind));
+                    if world.surgery_enabled() && self.page == Install {
+                        menu["operation"] =
+                            json!(world.surgery_preview(world.item_id(item.kind), false).ok());
+                    }
+                    if world.surgery_enabled() && self.page == Fuel {
+                        menu["unit_j"] = json!(world.liquid_fuel_j(item.id).unwrap_or(1000));
+                    }
                 }
             }
         }

@@ -33,6 +33,7 @@ mod wear;
 mod zones;
 
 use anyhow::{ensure, Context, Result};
+pub use bionics::{SurgeryPreview, SurgeryReport};
 pub use bn_save::BnSave;
 pub use carry::Load;
 pub use combat::{

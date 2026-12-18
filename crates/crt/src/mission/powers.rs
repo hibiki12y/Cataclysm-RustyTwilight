@@ -12,6 +12,8 @@ use super::Mission;
 #[serde(default, deny_unknown_fields)]
 pub struct PowerOptions {
     pub augmentation_kit: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub surgery_kit: bool,
     pub magical_nights: bool,
     /// Saves from the introductory spell implementation omit this field.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -72,24 +74,47 @@ impl PowerOptions {
     ) -> Result<()> {
         let traits: Vec<_> = character.traits.iter().map(String::as_str).collect();
         world.enable_mutations(&traits)?;
-        if self.augmentation_kit {
+        if self.augmentation_kit || self.surgery_kit {
             for id in ["bio_power_storage", "bio_batteries"] {
                 if !implants.iter().any(|b| b == id) {
                     implants.push(id.into());
                 }
             }
         }
+        if self.surgery_kit && !implants.iter().any(|b| b == "bio_ethanol") {
+            implants.push("bio_ethanol".into());
+        }
         let modules: Vec<_> = implants.iter().map(String::as_str).collect();
-        world.enable_bionics(&modules, 0)?;
+        if self.surgery_kit {
+            world.enable_surgery(&modules, 0, character.stats.intelligence)?;
+        } else {
+            world.enable_bionics(&modules, 0)?;
+        }
         let data = world.map().catalog();
         let kind = |id: &str| {
             data.item_kind(id)
                 .with_context(|| format!("missing starting item {id}"))
         };
-        if self.augmentation_kit {
+        if self.augmentation_kit || self.surgery_kit {
             world.give_starting_item(kind("bio_flashlight")?)?;
             let cell = world.give_starting_item(kind("light_battery_cell")?)?;
             world.set_initial_charge(cell, 12)?;
+        }
+        if self.surgery_kit {
+            let shelf = Direction::ALL
+                .into_iter()
+                .filter_map(|d| world.player().neighbor(d))
+                .find(|&p| {
+                    world.can_drop_at(p) && world.map().at(p).is_some_and(|c| c.terrain.cost > 0)
+                })
+                .context("no accessible square for Autodoc equipment")?;
+            for id in ["autodoc", "autodoc_couch", "anesthetic_kit"] {
+                world.place_single_by_id(shelf, id)?;
+            }
+            let flask = world.place_single_by_id(shelf, "flask_glass")?;
+            world.place_liquid(flask, kind("chem_ethanol")?, 8)?;
+            world.give_starting_item(kind("bio_power_storage_mkII")?)?;
+            world.give_starting_item(kind("bio_targeting")?)?;
         }
         if self.magical_nights {
             ensure!(

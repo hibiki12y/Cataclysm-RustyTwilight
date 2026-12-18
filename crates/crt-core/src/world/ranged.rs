@@ -299,7 +299,7 @@ impl World<'_> {
                 4.0
             } else {
                 2.0
-            },
+            } * self.implant_dispersion(),
         };
         let preview = RangedPreview {
             range: stats.range,

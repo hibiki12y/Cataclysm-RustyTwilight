@@ -191,3 +191,6 @@
 - When a workspace version matches a dependency version, update only
   the two workspace package records in Cargo.lock. Keep SDL and its
   bindings at the versions resolved by the feature manifest.
+- In a surgery campaign, walk onto the Autodoc shelf in automatic pickup mode
+  and save there. Check that the 120 kg machine and 100 kg couch stay on the
+  map, the kit and flask move into inventory, and the station still works.

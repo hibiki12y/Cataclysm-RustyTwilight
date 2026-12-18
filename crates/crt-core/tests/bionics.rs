@@ -261,3 +261,6 @@ fn reject_altered_bionics() {
         assert_eq!(saved(&w), original);
     }
 }
+
+#[path = "bionics/surgery.rs"]
+mod surgery;

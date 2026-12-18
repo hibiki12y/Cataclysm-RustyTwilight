@@ -158,7 +158,8 @@ impl World<'_> {
 
     fn load_with(&self, weapon: Option<u64>, worn: &Worn, dropped: Option<u64>) -> Load {
         let mut load = Load {
-            capacity_mg: self.survivor.map_or(u64::MAX, |s| {
+            capacity_mg: self.survivor.map_or(u64::MAX, |mut s| {
+                s.strength = self.implant_strength(s.strength);
                 (s.weight_capacity_mg() as f64 * self.mutation_effects().weight_capacity_modifier)
                     .round() as u64
             }),

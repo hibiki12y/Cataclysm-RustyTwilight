@@ -248,7 +248,7 @@ impl<'a> World<'a> {
         let mut next = self.clone();
         next.restore_player(s)?;
         next.restore_magic(s.magic.as_ref())?;
-        next.restore_bionics(s.bionics.as_ref())?;
+        next.restore_bionics(s.bionics.as_ref(), s.inventory.last_id)?;
         next.restore_mutations(s.mutations.as_ref())?;
         next.restore_arts(s.arts.as_ref())?;
         next.restore_tactics(s.tactics.as_ref())?;

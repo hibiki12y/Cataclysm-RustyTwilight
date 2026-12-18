@@ -43,6 +43,27 @@ pub struct Bionic {
     #[serde(skip_deserializing)]
     pub swim_bonus: f32,
     pub time: u32,
+    // Separate from the original implant fingerprint so old slots stay valid.
+    #[serde(skip_serializing)]
+    pub stat_bonus: Vec<(String, i16)>,
+    #[serde(skip_serializing)]
+    pub fuel_options: BTreeSet<String>,
+    #[serde(skip_serializing)]
+    pub fuel_efficiency: f64,
+    #[serde(skip_serializing)]
+    pub can_uninstall: Option<bool>,
+    #[serde(skip_serializing)]
+    pub upgraded_bionic: Option<String>,
+    #[serde(skip_serializing)]
+    pub available_upgrades: BTreeSet<String>,
+    #[serde(skip)]
+    pub active_strength: i16,
+    #[serde(skip)]
+    pub dispersion: f32,
+    #[serde(skip)]
+    pub noise: i16,
+    #[serde(skip)]
+    pub remote_j: u32,
 }
 impl Bionic {
     pub fn switchable(&self) -> bool {
@@ -52,6 +73,28 @@ impl Bionic {
                 || self.swim_bonus != 0.
                 || self.id == "bio_jointservo")
             && (self.upkeep_j == 0 || self.time == 1)
+    }
+    pub fn surgical_switch(&self) -> bool {
+        self.switchable()
+            || (self.active_strength != 0
+                && self.flags.contains("BIONIC_TOGGLED")
+                && self.time == 1)
+    }
+    pub fn surgical(&self) -> bool {
+        self.supported()
+            || self.surgical_switch()
+            || self.remote_j >= 1000
+            || !self.stat_bonus.is_empty()
+            || self.dispersion != 0.
+            || matches!(
+                self.id.as_str(),
+                "bio_ethanol"
+                    | "bio_fuel_cell_gasoline"
+                    | "bio_painkiller"
+                    | "bio_ankles"
+                    | "bio_power_weakness"
+                    | "bio_drain"
+            )
     }
     pub fn supported(&self) -> bool {
         self.switchable()
@@ -99,6 +142,7 @@ impl Implants {
         let mut b: Bionic = serde_json::from_value(row.clone())?;
         ensure!(!b.id.is_empty(), "missing bionic id");
         b.capacity_j = joules(&row["capacity"])?;
+        b.remote_j = joules(&row["remote_fuel_draw"])?;
         b.activation_j = joules(&row["act_cost"])?;
         b.upkeep_j = joules(&row["react_cost"])?;
         b.trigger_j = joules(&row["trigger_cost"])?;
@@ -111,6 +155,13 @@ impl Implants {
                 .is_some_and(|c| c.iter().any(|r| r == "ACTIVE"));
             for v in e["values"].as_array().into_iter().flatten() {
                 match (active, v["value"].as_str()) {
+                    (true, Some("STRENGTH")) => {
+                        b.active_strength = serde_json::from_value(v["add"].clone())?
+                    }
+                    (false, Some("RANGED_DISPERSION")) => {
+                        b.dispersion = serde_json::from_value(v["multiply"].clone())?
+                    }
+                    (false, Some("NOISE")) => b.noise = serde_json::from_value(v["add"].clone())?,
                     (true, Some("LUMINATION")) => {
                         b.light = serde_json::from_value(v["max"].clone())?
                     }
@@ -143,6 +194,38 @@ impl Catalog {
     }
     pub fn bionic_slots(&self, part: &str) -> u16 {
         self.implants.slots.get(part).copied().unwrap_or(0)
+    }
+    pub(crate) fn surgery_hash(&self) -> Result<u64> {
+        let mut h = crate::fingerprint::Fingerprint::new();
+        for b in self.bionics() {
+            h.record(&(
+                &b.id,
+                &b.stat_bonus,
+                &b.fuel_options,
+                b.fuel_efficiency,
+                b.can_uninstall,
+                &b.upgraded_bionic,
+                &b.available_upgrades,
+                b.active_strength,
+                b.dispersion,
+                b.noise,
+                b.remote_j,
+            ))?;
+        }
+        for d in self.item_ids().filter_map(|id| self.item_definition(id)) {
+            if d.kind == "BIONIC_ITEM" || d.fuel_j != 0 || d.id == "anesthetic_kit" {
+                h.record(&(
+                    &d.id,
+                    d.cbm_difficulty,
+                    &d.cbm_id,
+                    d.cbm_upgrade,
+                    d.fuel_j,
+                    d.tool_initial,
+                    d.tool_capacity,
+                ))?;
+            }
+        }
+        Ok(h.finish())
     }
     pub(crate) fn bionic_hash(&self) -> Result<u64> {
         let mut h = crate::fingerprint::Fingerprint::new();
