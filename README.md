@@ -3,8 +3,8 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.7.0** you can collect several kinds of supplies in one step and
-[preview loot and monster groups on BN maps](#preview-bn-maps).
+In **v0.8.0** you can switch between a baseball bat and a faster cudgel, and choose a leather
+jacket or a Kevlar vest. You can also [preview loot and monster groups on BN maps](#preview-bn-maps).
 
 In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
 then cross the river to send a rescue signal from the radio tower `>`. Five regular zombies `Z`
@@ -26,35 +26,49 @@ The default seed is **42**, with a 285-second limit. Start in the E4 shelter.
    to wield it. Step right twice onto the jacket `[` and press **V** to put it on. Step left to return
    to the starting square.
 2. Press `s` seven times. You pick up three bandages `!`, open the south door, step into the doorway
-   and strike the zombie twice. You have **97 HP** after the kill.
+   and strike the zombie twice. You have **97 HP** after the kill at **13.22 seconds**.
 3. Press **I** to open your inventory and **F** to use one bandage. This brings you back to **100 HP**.
+
+To try the other gear, restart with **R**. Walk two steps left from the start and press **T**
+to wield the cudgel `)`. Walk four steps right and press **X** to wear the Kevlar vest `]`.
+The following command replays the first fight with this gear.
+
+```sh
+cargo run --quiet --locked -- --survival --replay "aa t dddd x aa sssssss"
+```
+
+You collect all four pieces of gear and kill the zombie in **16.60 seconds** with **100 HP**.
 
 A bandage restores up to 20 missing HP, then three seconds pass. Zombies can attack during that time.
 Each of the three cabins also has three bandages. The cabin closest to your starting square
-by Manhattan distance has a spare bat or jacket with them. Look for `&` on the overmap.
+by Manhattan distance has a spare weapon or piece of armor with them. Look for `&` on the overmap.
 On seed 42, step onto `&` inside the C4 cabin to pick up all three bandages and a bat at once.
 
 Press **M** to find the depot in B4 and the tower in E2. Press **M** again, then **G** to
 mark a route to the next objective. Allow extra time for gear changes, fighting and healing.
 Stepping onto `*` picks up the battery. Reaching `>` installs it in the relay and sends the signal.
 
-| Keys                        | Action                                                       |
-| --------------------------- | ------------------------------------------------------------ |
-| Arrows, WASD, hjkl, numpad  | Move. Bump a closed door to open it, then step through.      |
-| 7/9/1/3 or y/u/b/n          | Move diagonally                                              |
-| Move toward `Z`, `z` or `B` | Strike an adjacent enemy for 40 damage, or 66 with the bat   |
-| O or C, then a direction    | Open or close a door. Esc cancels.                           |
-| M / G                       | Toggle the overmap / route guidance in Dusk Valley           |
-| I                           | Open or close the inventory. Time pauses. Esc closes it.     |
-| E                           | Wield or stow the bat                                        |
-| V                           | Wear or remove the jacket. It blocks up to 3 damage per hit. |
-| F                           | Use a bandage                                                |
-| P                           | Save the current mission                                     |
-| . or 5                      | Wait one turn                                                |
-| R / Q                       | Restart with the same map / quit                             |
+| Keys                        | Action                                                                  |
+| --------------------------- | ----------------------------------------------------------------------- |
+| Arrows, WASD, hjkl, numpad  | Move. Bump a closed door to open it, then step through.                 |
+| 7/9/1/3 or y/u/b/n          | Move diagonally                                                         |
+| Move toward `Z`, `z` or `B` | Strike an adjacent enemy. Unarmed hits deal 40 damage in 1 second.      |
+| O or C, then a direction    | Open or close a door. Esc cancels.                                      |
+| M / G                       | Toggle the overmap / route guidance in Dusk Valley                      |
+| I                           | Open or close the inventory. Time pauses. Esc closes it.                |
+| E                           | Wield or stow the bat `/`. Each hit deals 66 damage in 1.11 seconds.    |
+| T                           | Wield or stow the cudgel `)`. Each hit deals 48 damage in 0.80 seconds. |
+| V                           | Wear or remove the jacket `[`. It blocks up to 3 damage per hit.        |
+| X                           | Wear or remove the vest `]`. It blocks up to 6 damage per hit.          |
+| F                           | Use a bandage                                                           |
+| P                           | Save the current mission                                                |
+| . or 5                      | Wait one turn                                                           |
+| R / Q                       | Restart with the same map / quit                                        |
 
-In survival mode, **E**, **V** and **F** also work from the inventory. Each strike and each
-gear change takes one second. Trying to equip an item you do not have costs no time.
+In survival mode, **E**, **T**, **V**, **X** and **F** also work from the inventory. You can
+equip one weapon and one piece of armor at a time. For example, with the bat equipped and the
+cudgel in your bag, press **T** to switch to the cudgel. Press **T** again to stow it.
+Each change takes one second. Trying to equip a missing item costs no time and leaves your gear in place.
 
 <details>
 <summary>Watch a v0.5 run with the bat, jacket and three zombie types (24 seconds, Korean)</summary>
@@ -99,23 +113,23 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-**Upgrading from v0.6?** CRT v0.7.0 cannot load or overwrite saves from other versions.
+**Upgrading from v0.7?** CRT v0.8.0 cannot load or overwrite saves from other versions.
 If `crt-save.json` holds an older mission, start a new one with a separate save path.
 
 ```sh
-cargo run --locked -- --survival --save crt-v07.json --lang en
+cargo run --locked -- --survival --save crt-v08.json --lang en
 ```
 
 To try saving and resuming without an interactive terminal, run these two commands.
 
 ```sh
-cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v07.json
-cargo run --quiet --locked -- --load demo-v07.json --replay if
+cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v08.json
+cargo run --quiet --locked -- --load demo-v08.json --replay if
 ```
 
 The first command saves just after the first kill with both items equipped. The second opens your
 inventory, uses a bandage and prints the result as JSON. You have 100 HP and two bandages.
-Omitting `--save` leaves `demo-v07.json` unchanged.
+Omitting `--save` leaves `demo-v08.json` unchanged.
 
 `--load` and `--save` work only with regular play or `--replay`. A save includes its seed and mode,
 so omit `--seed` and `--survival` when loading. The replay input cannot contain `p`.
@@ -157,12 +171,13 @@ cargo run --quiet --locked -- --survival --replay "$keys"
 `--help` lists the options and controls. `--overmap` prints the regional map. `--demo` shows the
 final frame of a winning run. `--route` prints the keys for that run, including gear changes and
 attacks, and reports the seed and mode on standard error. On seed 42 this route sends the signal
-in **203.06 seconds** with **65 HP**, two kills and three bandages left.
+in **203.50 seconds** with **58 HP**, two kills and three bandages left.
 
 Pass the keys to `--replay` with the same mode and seed to get the final state as JSON.
-In survival mode, `equipment` shows the weapon, armor, attack damage and protection. Each entry in
+In survival mode, `equipment` shows the weapon, armor, attack damage, attack cost and protection.
+Both `equipment.attack_cost` and `elapsed_moves` use 100 moves per game second. Each entry in
 `zombies` gives a surviving enemy's BN ID, position and HP. When you carry items, `inventory`
-lists counts by BN ID, including equipped gear. Every 100 `elapsed_moves` is one game second.
+lists counts by BN ID, including equipped gear.
 
 ## Preview BN maps
 
@@ -194,8 +209,9 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **8,571 checks** include
-32 fixed item and monster placements across six BN maps and two temporary maps built from JSON.
+run `just crt-compare` to compare Rust results with the C++ engine. The **8,575 checks** include
+weapon damage and attack costs, armor thickness and 32 fixed item and monster placements
+across six BN maps and two temporary maps built from JSON.
 
 CRT supports single-level missions with doors, zombie pursuit, melee combat, gear, batteries and
 bandages. Full BN world generation, the complete BN combat rules, mods and BN save files remain

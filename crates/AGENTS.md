@@ -25,3 +25,5 @@
   `place_loot`, and one in N for `monsters`. Probe monster passability before regional replacement.
 - Catch resets the clock to turn zero. For deterministic monster group comparisons, restore the
   clock on scope exit and set it to eight hours after the cataclysm for the sample.
+- For an isolated BN data check, run `just run tiles --userdir PATH --check-mods`. The game
+  treats arguments after `--check-mods` as mod IDs. Catch2 spells its option `--user-dir=PATH`.
