@@ -12,18 +12,37 @@ use crt_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::controls::{gear_for_key, ItemMenu, Mode, Session};
-use crate::mission::{Mission, PickupMode, ShelterKit};
+use crate::mission::{InjuryStart, Mission, PickupMode, ShelterKit, Start};
 
 const FORMAT: &str = "crt-save-v1";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const BEFORE_LIQUIDS: &str = "0.13.0";
-const BEFORE_BATTERIES: &str = "0.13.1";
-const BEFORE_WEAR: &str = "0.13.2";
-const BEFORE_HAND_ARMOR: &str = "0.13.3";
-const BEFORE_ENCOUNTERS: &str = "0.13.4";
 
-fn supports_hand_armor(version: &str) -> bool {
-    matches!(version, BEFORE_ENCOUNTERS | VERSION)
+/// Each release is an explicit allowlist entry. An unknown release may
+/// serialize the same names with different semantics, so fail before replay.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Revision {
+    Manual,
+    Liquids,
+    Batteries,
+    Wear,
+    HandArmor,
+    Encounters,
+    Injuries,
+}
+
+impl Revision {
+    fn of(version: &str) -> Result<Self> {
+        Ok(match version {
+            "0.13.0" => Self::Manual,
+            "0.13.1" => Self::Liquids,
+            "0.13.2" => Self::Batteries,
+            "0.13.3" => Self::Wear,
+            "0.13.4" => Self::HandArmor,
+            "0.14.0" => Self::Encounters,
+            "0.15.0" => Self::Injuries,
+            _ => anyhow::bail!("save requires CRT {version}"),
+        })
+    }
 }
 
 // Encounters have no deadline. Bound the full checkpoint, including the action history.
@@ -48,6 +67,8 @@ pub(crate) struct Checkpoint {
     pickup: PickupMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     weapon_wear: Option<WeaponWear>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    injury_start: Option<InjuryStart>,
     actions: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     legacy_pickup: Option<u64>,
@@ -74,7 +95,7 @@ fn checksum(bytes: &[u8]) -> u64 {
 }
 
 /// Include every potential door replacement, the generated tiles and the initial ground supplies.
-fn rules(data: &Catalog, initial: &Mission, version: &str) -> Result<u64> {
+fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
     let map = initial.world.map();
     let mut bytes = serde_json::to_vec(&(
         data.terrains().collect::<Vec<_>>(),
@@ -109,14 +130,14 @@ fn rules(data: &Catalog, initial: &Mission, version: &str) -> Result<u64> {
         // Verify the fields that were serialized when the checkpoint was written.
         let mut legacy;
         let mut definition = data.item_definition(id);
-        if matches!(version, BEFORE_LIQUIDS | BEFORE_BATTERIES | BEFORE_WEAR) {
+        if revision < Revision::Wear {
             legacy = definition.cloned();
             if let Some(def) = &mut legacy {
                 def.durability = None;
-                if matches!(version, BEFORE_LIQUIDS | BEFORE_BATTERIES) {
+                if revision < Revision::Batteries {
                     def.battery = None;
                 }
-                if version == BEFORE_LIQUIDS {
+                if revision < Revision::Liquids {
                     def.container = None;
                     def.liquid = false;
                 }
@@ -134,7 +155,7 @@ fn rules(data: &Catalog, initial: &Mission, version: &str) -> Result<u64> {
                 data.weapon_stats(it.kind),
             ),
         )?;
-        if supports_hand_armor(version) {
+        if revision >= Revision::HandArmor {
             serde_json::to_writer(&mut bytes, &data.armor_stats(it.kind))?;
         }
         if let Some(stack) = initial.world.contents(it.id) {
@@ -180,6 +201,9 @@ fn rules(data: &Catalog, initial: &Mission, version: &str) -> Result<u64> {
             }
         }
     }
+    if let Some(start) = initial.injury_start {
+        serde_json::to_writer(&mut bytes, &(start, data.injury_rules()))?;
+    }
     Ok(checksum(&bytes))
 }
 
@@ -202,26 +226,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         checksum: stored,
     } = serde_json::from_slice(bytes).context("invalid CRT save file")?;
     ensure!(game.format == FORMAT, "unsupported save format");
-    ensure!(
-        matches!(
-            game.version.as_str(),
-            VERSION
-                | BEFORE_LIQUIDS
-                | BEFORE_BATTERIES
-                | BEFORE_WEAR
-                | BEFORE_HAND_ARMOR
-                | BEFORE_ENCOUNTERS
-        ),
-        "save requires CRT {}",
-        game.version
-    );
+    let revision = Revision::of(&game.version)?;
     ensure!(
         stored == checksum(&serde_json::to_vec(&game)?),
         "save checksum mismatch"
     );
     if let Some(id) = &game.encounter {
         ensure!(
-            game.version == VERSION
+            revision >= Revision::Encounters
                 && game.survival
                 && game.seed.is_some()
                 && !id.is_empty()
@@ -251,7 +263,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     );
     ensure!(
         !game.water_kit
-            || (game.survival && game.shelter_item.is_none() && game.version != BEFORE_LIQUIDS),
+            || (game.survival && game.shelter_item.is_none() && revision >= Revision::Liquids),
         "invalid saved water kit"
     );
     ensure!(
@@ -259,26 +271,29 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             || (game.survival
                 && !game.water_kit
                 && game.shelter_item.is_none()
-                && supports_hand_armor(&game.version)),
+                && revision >= Revision::HandArmor),
         "invalid saved armor kit"
     );
     ensure!(
-        game.weapon_wear.is_some()
-            == (game.survival
-                && matches!(
-                    game.version.as_str(),
-                    BEFORE_HAND_ARMOR | BEFORE_ENCOUNTERS | VERSION
-                )),
+        game.weapon_wear.is_some() == (game.survival && revision >= Revision::Wear),
         "invalid saved weapon wear mode"
     );
     ensure!(
-        game.menu.power.is_none()
-            || (game.survival
-                && matches!(
-                    game.version.as_str(),
-                    BEFORE_WEAR | BEFORE_HAND_ARMOR | BEFORE_ENCOUNTERS | VERSION
-                )),
+        game.menu.power.is_none() || (game.survival && revision >= Revision::Batteries),
         "invalid saved battery selection"
+    );
+    ensure!(
+        game.injury_start.is_none()
+            || (revision >= Revision::Injuries
+                && game.survival
+                && game.seed.is_some()
+                && game.legacy_pickup.is_none()
+                && game.weapon_wear != Some(WeaponWear::Legacy)),
+        "invalid saved injury rules"
+    );
+    ensure!(
+        game.mode != Mode::Treat || game.injury_start.is_some(),
+        "invalid treatment mode"
     );
     ensure!(
         game.survival || game.mode != Mode::Reach,
@@ -297,7 +312,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 || (game.survival
                     && (matches!(key, 'f' | '/' | '!' | '=')
                         || gear_for_key(key).is_some()
-                        || (supports_hand_armor(&game.version) && matches!(key, '[' | ']'))))),
+                        || (revision >= Revision::HandArmor && matches!(key, '[' | ']'))))),
         "invalid saved action"
     );
     Ok(game)
@@ -325,7 +340,7 @@ fn was_unwearable(session: &Session, id: u64) -> bool {
 /// a shield without room in the jacket. Only the last failed command survives
 /// in the log. Retain its feedback separately until the next action so a
 /// second reload cannot turn it into a successful pickup or revive an old hit.
-fn replay_actions(session: &mut Session, saved: &Checkpoint) -> Result<()> {
+fn replay_actions(session: &mut Session, saved: &Checkpoint, revision: Revision) -> Result<()> {
     let actions = saved.actions.as_str();
     let pickup = actions.rsplit_once(',').and_then(|(before, tail)| {
         let id = tail.strip_suffix('.')?.parse::<u64>().ok()?;
@@ -335,9 +350,7 @@ fn replay_actions(session: &mut Session, saved: &Checkpoint) -> Result<()> {
     let mut expected = actions;
     let mut start = 0;
     if let Some((before, id)) = pickup.filter(|_| {
-        !supports_hand_armor(&saved.version)
-            && saved.pickup != PickupMode::Automatic
-            && saved.survival
+        revision < Revision::HandArmor && saved.pickup != PickupMode::Automatic && saved.survival
     }) {
         session.replay(before)?;
         start = before.len();
@@ -350,7 +363,7 @@ fn replay_actions(session: &mut Session, saved: &Checkpoint) -> Result<()> {
     ensure!(session.commands() == expected, "inconsistent saved actions");
     if let Some(id) = failed {
         ensure!(
-            (saved.legacy_pickup.is_none() || supports_hand_armor(&saved.version))
+            (saved.legacy_pickup.is_none() || revision >= Revision::HandArmor)
                 && !saved.armor_kit
                 && !session.mission.phase.finished()
                 && was_unwearable(session, id),
@@ -373,41 +386,35 @@ pub fn restore<'a>(
     data: &'a Catalog,
     maps: Option<&MapLibrary>,
 ) -> Result<Session<'a>> {
-    let mission = if let Some(id) = &saved.encounter {
-        Mission::build_encounter(
-            data,
-            maps.context("missing encounter maps")?,
-            id,
-            saved.seed.context("missing encounter seed")?,
-            saved.survivor.context("missing encounter survivor")?,
-            saved.pickup,
-            saved.weapon_wear.context("missing encounter wear mode")?,
-        )?
-    } else {
-        crate::load_mission(
-            data,
-            saved.seed,
-            saved.survivor,
-            saved.shelter_item.as_deref(),
-            saved.pickup,
-            if saved.water_kit {
-                ShelterKit::Water
-            } else if saved.armor_kit {
-                ShelterKit::Armor
-            } else {
-                ShelterKit::Standard
-            },
-            // Do not roll new wear during combat that already happened. Keep the
-            // same rule for the generated solution and for subsequent saves.
-            saved.weapon_wear.unwrap_or(WeaponWear::Legacy),
-        )?
-    };
+    let revision = Revision::of(&saved.version)?;
+    let mission = Start {
+        seed: saved.seed,
+        encounter: saved.encounter.as_deref(),
+        survivor: saved.survivor,
+        shelter_item: saved.shelter_item.as_deref(),
+        pickup: saved.pickup,
+        kit: if saved.water_kit {
+            ShelterKit::Water
+        } else if saved.armor_kit {
+            ShelterKit::Armor
+        } else {
+            ShelterKit::Standard
+        },
+        // Pre-wear missions retain their original timing and combat rolls.
+        weapon_wear: saved.weapon_wear.unwrap_or(WeaponWear::Legacy),
+        injury_start: saved.injury_start,
+    }
+    .build(data, maps)?;
     ensure!(
-        rules(data, &mission, &saved.version)? == saved.rules,
+        rules(data, &mission, revision)? == saved.rules,
         "save data mismatch. Use the original BN data directory"
     );
     let mut session = Session::new(mission);
-    replay_actions(&mut session, &saved)?;
+    replay_actions(&mut session, &saved, revision)?;
+    ensure!(
+        saved.mode != Mode::Treat || !session.mission.phase.finished(),
+        "cannot treat after the mission has ended"
+    );
     ensure!(
         saved.mode != Mode::Reach || !session.mission.phase.finished(),
         "cannot aim after the mission has ended"
@@ -452,12 +459,13 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .initial
             .survival
             .then(|| session.initial.world.weapon_wear()),
+        injury_start: session.initial.injury_start,
         actions: session.commands().to_owned(),
         legacy_pickup: session.legacy_pickup,
         menu: session.menu.clone(),
         mode: session.mode,
         guide: session.guide,
-        rules: rules(data, &session.initial, VERSION)?,
+        rules: rules(data, &session.initial, Revision::of(VERSION)?)?,
     };
     let contents = FileContents {
         checksum: checksum(&serde_json::to_vec(&game)?),

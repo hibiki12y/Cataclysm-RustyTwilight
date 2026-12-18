@@ -109,7 +109,7 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &game.world;
         let damage = world.attack_damage();
-        let duration = seconds(u64::from(world.load().elapsed(world.attack_cost())));
+        let duration = seconds(u64::from(world.elapsed_cost(world.attack_cost())));
         let armor = world.protection();
         let stats = format!(
             "{} {damage}/{duration}s  {} {armor}",
@@ -160,9 +160,14 @@ impl View {
         } else {
             MINT
         };
+        let health = if game.world.injuries().is_some() {
+            format!("{} {hp}%", self.language.text("급소", "Vitals"))
+        } else {
+            format!("HP {hp}/{PLAYER_MAX_HP}")
+        };
         format!(
             "{}  {} {}",
-            self.paint(color, format!("HP {hp}/{PLAYER_MAX_HP}")),
+            self.paint(color, health),
             self.language.text("처치", "Kills"),
             game.world.kills()
         )

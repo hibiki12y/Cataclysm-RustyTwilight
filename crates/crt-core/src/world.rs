@@ -4,6 +4,7 @@ mod carry;
 mod chase;
 mod drops;
 mod encounter;
+mod injuries;
 mod items;
 mod movement;
 mod survivor;
@@ -11,6 +12,7 @@ mod wear;
 
 use anyhow::{ensure, Context, Result};
 pub use carry::Load;
+pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{BatteryState, Item, ItemInstance, LiquidStack, WeaponCondition};
 pub use survivor::Survivor;
 pub use wear::{WeaponWear, WeaponWearEvent};
@@ -27,6 +29,7 @@ pub const PLAYER_DAMAGE: u16 = 40;
 // Hit location and coverage must not change the sequence of damage dice.
 const HIT_SEED: u64 = 0x6869_745f_7061_7274;
 const SHIELD_SEED: u64 = 0x7368_6965_6c64_726e;
+const INJURY_SEED: u64 = 0x696e_6a75_7279_726e;
 const WEAR_SEED: u64 = 0x7765_6172_5f72_6e67;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,6 +40,7 @@ pub enum Action {
     Close(Direction),
     Wait,
     Bandage,
+    Treat(BodyPart),
     ToggleRun,
     ToggleGear(Item),
     ToggleInstance(u64),
@@ -137,6 +141,8 @@ pub struct World<'a> {
     drop_rolls: Random,
     unplaced_monsters: u64,
     hp: u16,
+    injuries: Option<Injuries>,
+    last_treated: Option<BodyPart>,
     kills: u32,
     damage_taken: u16,
     blocked_damage: u16,
@@ -153,6 +159,7 @@ pub struct World<'a> {
     hit_rolls: Random,
     wear_rolls: Random,
     shield_rolls: Random,
+    injury_rolls: Random,
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
 }
@@ -175,6 +182,8 @@ impl<'a> World<'a> {
             drop_rolls: Random(0),
             unplaced_monsters: 0,
             hp: PLAYER_MAX_HP,
+            injuries: None,
+            last_treated: None,
             kills: 0,
             damage_taken: 0,
             blocked_damage: 0,
@@ -191,6 +200,7 @@ impl<'a> World<'a> {
             hit_rolls: Random(HIT_SEED),
             wear_rolls: Random(WEAR_SEED),
             shield_rolls: Random(SHIELD_SEED),
+            injury_rolls: Random(INJURY_SEED),
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
         })
@@ -208,6 +218,8 @@ impl<'a> World<'a> {
         self.elapsed_moves
     }
 
+    /// Legacy health or, with injuries, the lower of head and torso health
+    /// as a percentage rounded up. Only a fatal wound returns zero.
     pub fn hp(&self) -> u16 {
         self.hp
     }
@@ -262,6 +274,7 @@ impl<'a> World<'a> {
         self.hit_rolls = Random(seed ^ HIT_SEED);
         self.wear_rolls = Random(seed ^ WEAR_SEED);
         self.shield_rolls = Random(seed ^ SHIELD_SEED);
+        self.injury_rolls = Random(seed ^ INJURY_SEED);
     }
 
     pub fn spawn_zombie(&mut self, position: Point, stats: ZombieStats) -> Result<()> {
@@ -351,6 +364,7 @@ impl<'a> World<'a> {
         self.last_hit = None;
         self.last_pickups.clear();
         self.healed = 0;
+        self.last_treated = None;
         self.stopped_running = false;
     }
 
@@ -394,6 +408,20 @@ impl<'a> World<'a> {
                 };
                 self.drop_item(id, count, position)
             }
+            Action::Treat(part) => {
+                cost = match self.treat(Some(part)) {
+                    Ok(moves) => moves,
+                    Err(reason) => return reason,
+                };
+                Outcome::Bandaged
+            }
+            Action::Bandage if self.injuries.is_some() => {
+                cost = match self.treat(None) {
+                    Ok(moves) => moves,
+                    Err(reason) => return reason,
+                };
+                Outcome::Bandaged
+            }
             Action::Bandage => {
                 let Some(stats) = self.bandage_stats() else {
                     return Outcome::NoBandage;
@@ -432,7 +460,7 @@ impl<'a> World<'a> {
                     match (action, step) {
                         (Action::Step(_), Some(moves)) => {
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
-                            cost = self.adjust_step(moves, diagonal, self.running);
+                            cost = self.movement_cost(moves, diagonal, self.running);
                             self.player = target;
                             if !self.manual_pickup && self.can_access_items(target) {
                                 self.last_pickups = self.items.take_at(target);
@@ -465,7 +493,12 @@ impl<'a> World<'a> {
         ) {
             return result;
         }
-        let elapsed = load.elapsed(cost);
+        let elapsed = self.elapsed_with_load(cost, load);
+        self.advance_clock(result, cost, elapsed, load);
+        result
+    }
+
+    fn advance_clock(&mut self, result: Outcome, cost: u32, elapsed: u32, load: Load) {
         let previous_turn = self.elapsed_moves / u64::from(MOVES_PER_TURN);
         self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(elapsed));
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
@@ -475,10 +508,9 @@ impl<'a> World<'a> {
         if matches!(result, Outcome::Hit | Outcome::Killed) {
             self.wear_after_strike();
         }
-        if !self.zombies.is_empty() {
+        if !self.zombies.is_empty() || self.injuries.is_some() {
             self.advance_zombies(elapsed);
         }
-        result
     }
 
     /// A reach attack stops at the first enemy and never opens doors or crosses obstacles.

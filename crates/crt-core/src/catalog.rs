@@ -2,6 +2,7 @@
 //! See src/map/mapdata.cpp and src/utils/assign.h in the BN checkout.
 
 mod body;
+mod injury;
 mod items;
 mod monsters;
 mod stamina;
@@ -18,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 pub use body::{ArmorStats, BodyPart, Side};
+pub use injury::{BandageTreatment, InjuryRules};
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub use monsters::MonsterDefinition;
 pub use stamina::StaminaRules;
@@ -38,7 +40,7 @@ pub struct BandageStats {
 }
 
 impl BandageStats {
-    /// CRT uses one health bar and grants five HP per point of bandaging power.
+    /// Single-bar missions grant five HP per point of bandaging power.
     pub fn healing(self) -> u16 {
         self.power.saturating_mul(5).min(crate::PLAYER_MAX_HP)
     }
@@ -136,6 +138,7 @@ pub struct Catalog {
     items: items::ItemCatalog,
     monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
+    injuries: InjuryRules,
     stamina: StaminaRules,
     pub(crate) groups: MonsterGroups,
     pub(crate) item_groups: ItemGroups,
@@ -269,6 +272,11 @@ impl Catalog {
     /// Relative weights in hundredths, indexed in BodyPart::ALL order.
     pub fn hit_weights(&self) -> [u16; BodyPart::ALL.len()] {
         self.hit_weights
+    }
+
+    /// Only missions with individual health pools include these rules in checkpoints.
+    pub fn injury_rules(&self) -> &InjuryRules {
+        &self.injuries
     }
 
     pub fn stamina_rules(&self) -> StaminaRules {
@@ -426,6 +434,7 @@ struct Sources {
     monsters: monsters::Sources,
     factions: crate::attitude::Factions,
     hit_weights: body::HitWeights,
+    injuries: injury::Sources,
     stamina: stamina::Options,
     groups: MonsterGroups,
     item_groups: ItemGroups,
@@ -462,7 +471,12 @@ impl Sources {
                 return self.items.add(text, file, index)
             }
             "EXTERNAL_OPTION" => return self.stamina.add(&serde_json::from_str(text)?),
-            "body_part" => return self.hit_weights.add(&serde_json::from_str(text)?),
+            "body_part" => {
+                let record = serde_json::from_str(text)?;
+                self.hit_weights.add(&record)?;
+                return self.injuries.add_part(&record);
+            }
+            "effect_type" => return self.injuries.add_effect(&serde_json::from_str(text)?),
             "item_group" | "monstergroup" if self.mission_only => return Ok(()),
             "item_group" => return self.item_groups.add(text),
             "monstergroup" => return self.groups.add(text),
@@ -518,7 +532,8 @@ impl Sources {
     fn resolve(self) -> Result<Catalog> {
         // Item and monster queries can use a stand-alone pack. A map or mission still
         // validates the actual terrain and furniture it needs when it builds.
-        let items = self.items.resolve()?;
+        let mut injuries = self.injuries;
+        let items = self.items.resolve(&mut injuries)?;
         let monsters = self.monsters.resolve(&self.factions)?;
         ensure!(
             !self.terrain.is_empty()
@@ -534,6 +549,7 @@ impl Sources {
             groups: self.groups,
             item_groups: self.item_groups,
             monsters,
+            injuries: injuries.rules,
             items,
             hit_weights: self.hit_weights.resolve()?,
             stamina: self.stamina.resolve(),

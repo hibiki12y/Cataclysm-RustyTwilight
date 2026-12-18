@@ -1,16 +1,37 @@
-//! Movement of a survivor with two healthy legs.
+//! Movement cost, limb impairment and time estimates for a survivor.
 
-use super::{Action, Load, Outcome, Survivor, World, MOVES_PER_TURN};
+use super::{Action, Injuries, Load, Outcome, Survivor, World, MOVES_PER_TURN};
 use crate::{Distance, Point, Route, StaminaRules};
+
+fn elapsed_at_speed(moves: u32, speed: u32) -> u32 {
+    if speed == MOVES_PER_TURN {
+        return moves;
+    }
+    let elapsed = (u64::from(moves) * u64::from(MOVES_PER_TURN)).div_ceil(u64::from(speed));
+    u32::try_from(elapsed).unwrap_or(u32::MAX)
+}
 
 impl StaminaRules {
     /// Character::run_cost takes map::combined_movecost as its base. BN normalizes
     /// a diagonal with the rounded float 0.7071f, then rescales it using double
     /// precision and stores it back into a float. For example, 142 becomes 141.
     pub fn move_cost(self, base: u32, diagonal: bool, running: bool) -> u32 {
+        self.adjusted_cost(base, diagonal, running, None)
+    }
+
+    fn adjusted_cost(
+        self,
+        base: u32,
+        diagonal: bool,
+        running: bool,
+        injuries: Option<&Injuries>,
+    ) -> u32 {
         let mut cost = base as f32;
         if diagonal {
             cost *= 7071.0 / 10_000.0;
+        }
+        if let Some(wounds) = injuries {
+            cost = wounds.adjust_legs(cost);
         }
         if running {
             cost /= 2.0;
@@ -64,6 +85,7 @@ impl World<'_> {
 
     pub fn can_run(&self) -> bool {
         self.survivor.is_some_and(|s| s.can_run(self.stamina_max()))
+            && self.injuries.as_ref().map_or(true, Injuries::can_run)
     }
 
     /// True only when the previous step ended a run automatically.
@@ -85,15 +107,40 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn adjust_step(&self, base: u32, diagonal: bool, running: bool) -> u32 {
+    /// Raw movement points for the current legs, before speed affects elapsed time.
+    pub fn movement_cost(&self, base: u32, diagonal: bool, running: bool) -> u32 {
         if self.survivor.is_none() {
             return base;
         }
         let diagonal = diagonal && self.distance == Distance::Circular;
-        self.map
-            .catalog()
-            .stamina_rules()
-            .move_cost(base, diagonal, running)
+        self.map.catalog().stamina_rules().adjusted_cost(
+            base,
+            diagonal,
+            running,
+            self.injuries.as_ref(),
+        )
+    }
+
+    /// BN subtracts load and pain penalties from the same speed bonus.
+    pub fn speed(&self) -> u32 {
+        self.speed_with_load(self.load())
+    }
+
+    fn speed_with_load(&self, load: Load) -> u32 {
+        let pain = self.injuries.as_ref().map_or(0, Injuries::speed_penalty);
+        load.speed().saturating_sub(pain).max(MOVES_PER_TURN / 4)
+    }
+
+    /// Preview the time for an action with the current load and pain.
+    pub fn elapsed_cost(&self, moves: u32) -> u32 {
+        self.elapsed_with_load(moves, self.load())
+    }
+
+    pub(super) fn elapsed_with_load(&self, moves: u32, load: Load) -> u32 {
+        if self.injuries.is_none() {
+            return load.elapsed(moves);
+        }
+        elapsed_at_speed(moves, self.speed_with_load(load))
     }
 
     /// Plan a walk at the current speed, then price the selected path with
@@ -106,19 +153,26 @@ impl World<'_> {
     /// monster movement. The player can always walk off the starting square.
     pub fn walking_route_avoiding(&self, to: Point, avoid: Option<Point>) -> Option<Route> {
         let load = self.load();
+        let speed = self.speed_with_load(load);
         let mut route = self.map.route_with(
             self.player,
             to,
             self.distance,
-            load.elapsed(MOVES_PER_TURN),
+            elapsed_at_speed(MOVES_PER_TURN, speed),
             avoid,
-            |base, diagonal| load.elapsed(self.adjust_step(base, diagonal, false)),
+            |base, diagonal| elapsed_at_speed(self.movement_cost(base, diagonal, false), speed),
         )?;
-        if self.hp > 0 && self.pickups_can_slow(load) {
+        if self.hp > 0
+            && (self.pickups_can_slow(load)
+                || self.injuries.as_ref().is_some_and(Injuries::has_effects))
+        {
             let mut trial = self.navigation_copy();
             trial.running = false;
             for &step in &route.steps {
                 trial.apply(Action::Step(step));
+                if trial.hp() == 0 {
+                    return None;
+                }
             }
             route.moves = trial.elapsed_moves() - self.elapsed_moves();
         }

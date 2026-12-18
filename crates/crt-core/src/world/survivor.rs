@@ -126,6 +126,10 @@ impl World<'_> {
     /// Opt in before the first paid action. Legacy worlds keep base item timings.
     pub fn set_survivor(&mut self, survivor: Survivor) -> Result<()> {
         ensure!(
+            self.injuries.is_none(),
+            "cannot replace a survivor with active injury rules"
+        );
+        ensure!(
             self.elapsed_moves == 0,
             "cannot set survivor after play begins"
         );

@@ -1745,3 +1745,210 @@ fn v0134_armor_kit_keeps_gloves_shield_and_wear_in_combat() {
     assert_eq!(fight["elapsed_moves"], 1634);
     assert_eq!(fight["hp"], 95);
 }
+
+/// These checksums are from the v0.14.0 executable. Its immediate bandage
+/// healing and its pending prison loot pickup must survive an in-place upgrade.
+#[test]
+fn v014_health_and_prison_loot_keep_their_original_rules() {
+    let crt = Sandbox::new("");
+    let valley = json!({
+        "format":"crt-save-v1","version":"0.14.0","seed":42,"survival":true,
+        "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+        "shelter_item":"bat_metal_bolted","pickup":"automatic","weapon_wear":"normal",
+        "actions":"aeddvasssssssf",
+        "menu":{"sort":"id","filter":"","editing":false,"id":null,"typing_id":false,"count":null,"aiming":false},
+        "mode":"move","guide":false,"rules":16492404480499565448_u64
+    });
+    let prison = json!({
+        "format":"crt-save-v1","version":"0.14.0","seed":42,
+        "encounter":"prison_1_b_9_hidden","survival":true,
+        "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+        "shelter_item":null,"pickup":"automatic","weapon_wear":"normal","actions":"sss",
+        "menu":{"sort":"id","filter":"","editing":false,"id":25,"typing_id":true,"count":null,"aiming":false},
+        "mode":"nearby","guide":false,"rules":12887714161413719669_u64
+    });
+    for (game, checksum, keys) in [
+        (valley, 10344363181146332511_u64, ""),
+        (prison, 14673214756389415318_u64, "."),
+    ] {
+        let path = crt.dir.join(SAVE);
+        fs::write(&path, json!({"game":game,"checksum":checksum}).to_string()).unwrap();
+        let state = crt.replay(&["--load", SAVE, "--replay", keys, "--save", SAVE]);
+        let upgraded: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(upgraded["game"]["version"], env!("CARGO_PKG_VERSION"));
+        assert!(upgraded["game"].get("injury_start").is_none());
+        assert!(state.get("injuries").is_none());
+        assert_eq!(state["hp"], 100);
+        if keys.is_empty() {
+            assert_eq!(state["inventory"]["bandages"], 2);
+            assert_eq!(state["elapsed_moves"], 1606);
+        } else {
+            assert_eq!(state["inventory"], json!({"striped_shirt":1}));
+            assert_eq!(instance(&state, 26)["position"], json!([20, 12]));
+        }
+        assert_eq!(state, crt.replay(&["--load", SAVE, "--replay", ""]));
+    }
+}
+
+/// Resume at the treatment picker, confirm a left leg dressing, then undo
+/// the entire run. The original cut must be applied exactly once each time.
+#[test]
+fn wounded_valley_restarts_with_the_initial_cut_and_resumes_mid_treatment() {
+    let crt = Sandbox::new("");
+    let start = ["--survival", "--wound", "leg_l:cut:18", "--replay"];
+    let run = |keys| crt.replay(&[start.as_slice(), &[keys]].concat());
+    let before = run("");
+    assert_eq!(before["injuries"]["parts"]["leg_l"]["hp"], 66);
+    assert!(
+        before["injuries"]["parts"]["leg_l"]["bleeding"]
+            .as_u64()
+            .unwrap()
+            > 0
+    );
+    assert!(before["movement"]["floor_walk_cost"].as_u64().unwrap() > 100);
+    let pending = crt.replay(&[start.as_slice(), &["sf", "--save", SAVE]].concat());
+    assert_eq!(pending["treatment_pending"], true);
+    assert_eq!(pending["inventory"]["bandages"], 3);
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), pending);
+    let after = crt.replay(&["--load", SAVE, "--replay", "5", "--save", SAVE]);
+    assert_eq!(after, run("sf5"));
+    assert_eq!(after["inventory"]["bandages"], 2);
+    assert_eq!(after["injuries"]["last_treated"], "leg_l");
+    assert_eq!(after["injuries"]["parts"]["leg_l"]["bandaged"], true);
+    assert_eq!(
+        after["injuries"]["parts"]["leg_r"],
+        before["injuries"]["parts"]["leg_r"]
+    );
+    assert!(after.get("treatment_pending").is_none());
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), after);
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", "r"]), before);
+    for option in [&["--injuries"][..], &["--wound", "torso:bash:1"]] {
+        crt.reject(&[&["--load", SAVE, "--replay", ""], option].concat());
+    }
+}
+
+/// Let a prisoner land a blow and save again inside the treatment picker.
+/// Even without a dressing, the canceled or failed action costs no time.
+#[test]
+fn encounter_restores_a_real_hit_and_the_treatment_prompt() {
+    let crt = Sandbox::new("");
+    let map = "prison_1_b_9_hidden";
+    let hit = crt.replay(&[
+        "--encounter",
+        map,
+        "--injuries",
+        "--replay",
+        "..",
+        "--save",
+        SAVE,
+    ]);
+    assert!(hit.get("last_hit").is_some(), "{hit}");
+    assert!(hit["injuries"]["parts"]
+        .as_object()
+        .unwrap()
+        .values()
+        .any(|s| s["hp"] != s["max_hp"]));
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), hit);
+    let choosing = crt.replay(&["--load", SAVE, "--replay", "f", "--save", SAVE]);
+    assert_eq!(choosing["treatment_pending"], true);
+    let continued = crt.replay(&["--load", SAVE, "--replay", "1ss", "--save", SAVE]);
+    assert_eq!(
+        continued,
+        crt.replay(&["--encounter", map, "--injuries", "--replay", "..f1ss"])
+    );
+    assert_eq!(continued, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Body HP and the heal actor affect injury histories only. Verify the
+/// refusal happens before replacing the checkpoint in the same slot.
+#[test]
+fn changing_injury_rules_protects_only_saves_using_them() {
+    let crt = Sandbox::with_local_tiles();
+    let file = crt.data.join("survival.json");
+    let mut records = survival_records();
+    records[7]["use_action"]["bleed"] = json!(0.9);
+    let parts = crt_core::BodyPart::ALL.map(
+        |part| json!({"type":"body_part","id":part.id(),"base_hp":60,"hit_size_relative":[1,1,1]}),
+    );
+    let torso = records.as_array().unwrap().len();
+    records.as_array_mut().unwrap().extend(parts);
+    fs::write(&file, records.to_string()).unwrap();
+    let old = crt.replay(&["--survival", "--replay", "s", "--save", "basic.json"]);
+    let live = crt.replay(&["--survival", "--injuries", "--replay", "sf", "--save", SAVE]);
+    let original = fs::read(crt.dir.join(SAVE)).unwrap();
+    for change in [
+        "/7/use_action/bleed".to_owned(),
+        format!("/{torso}/base_hp"),
+    ] {
+        let mut altered = records.clone();
+        *altered.pointer_mut(&change).unwrap() = if change.ends_with("bleed") {
+            json!(0.8)
+        } else {
+            json!(61)
+        };
+        fs::write(&file, altered.to_string()).unwrap();
+        let out = crt.run(&["--load", SAVE, "--replay", "1", "--save", SAVE]);
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("save data mismatch"),
+            "{out:?}"
+        );
+        assert_eq!(original, fs::read(crt.dir.join(SAVE)).unwrap());
+        assert_eq!(old, crt.replay(&["--load", "basic.json", "--replay", ""]));
+    }
+    fs::write(&file, records.to_string()).unwrap();
+    assert_eq!(live, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// An automatic walker can die with a broken leg, but the player can
+/// still choose a different route, save and continue at the slower pace.
+#[test]
+fn severe_injuries_allow_manual_play_when_the_solver_dies() {
+    let crt = Sandbox::new("");
+    for wound in ["leg_r:bash:84", "torso:bash:75", "head:cut:83"] {
+        let opts = ["--survival", "--wound", wound];
+        let before = crt.replay(&[opts.as_slice(), &["--replay", "", "--save", SAVE]].concat());
+        assert_eq!(before["phase"], "find_battery");
+        assert!(before["remaining_moves"].as_u64().unwrap() > 0);
+        let restored = crt.replay(&["--load", SAVE, "--replay", ""]);
+        assert_eq!(restored, before);
+        for cmd in ["--route", "--demo"] {
+            let out = crt.run(&[opts.as_slice(), &[cmd]].concat());
+            assert!(!out.status.success() && out.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&out.stderr).contains("no surviving automatic route"));
+        }
+    }
+}
+
+/// The guard lands two blows on seed 42. Save after the second, then
+/// dress only the worse injury. The jacket must still absorb the arm hit.
+#[test]
+fn wounded_valley_combat_preserves_coverage_and_treatment_choice() {
+    let crt = Sandbox::new("");
+    let hit = crt.replay(&[
+        "--survival",
+        "--injuries",
+        "--replay",
+        "aeddvassssss",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(hit["last_hit"], json!({"part":"arm_l","blocked":3}));
+    assert_eq!(hit["injuries"]["parts"]["arm_l"]["hp"], 83);
+    assert_eq!(hit["injuries"]["parts"]["leg_r"]["hp"], 79);
+    assert_eq!(hit["injuries"]["treatment_target"], "leg_r");
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), hit);
+    let pending = crt.replay(&["--load", SAVE, "--replay", "sif", "--save", SAVE]);
+    assert_eq!(pending["treatment_pending"], true);
+    let dressed = crt.replay(&["--load", SAVE, "--replay", "6", "--save", SAVE]);
+    assert_eq!(dressed["injuries"]["parts"]["leg_r"]["bandaged"], true);
+    assert_eq!(
+        dressed["injuries"]["parts"]["arm_l"],
+        hit["injuries"]["parts"]["arm_l"]
+    );
+    assert_eq!(
+        dressed,
+        crt.replay(&["--survival", "--injuries", "--replay", "aeddvassssss sif6"])
+    );
+    assert_eq!(dressed, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

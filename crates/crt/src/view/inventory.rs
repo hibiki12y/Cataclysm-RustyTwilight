@@ -107,7 +107,7 @@ impl View {
         let rule = self.paint(DIM, format!("  {}", "─".repeat(width)));
         let world = &game.world;
         let load = world.load();
-        let action_time = |moves| seconds(u64::from(load.elapsed(moves)));
+        let action_time = |moves| seconds(u64::from(world.elapsed_cost(moves)));
         let hand_gear = hands::has_hand_gear(game);
         let extra = game
             .extra_item()
@@ -198,7 +198,21 @@ impl View {
                 .into(),
             );
         }
-        if let Some(stats) = world.bandage_stats().filter(|_| game.survival) {
+        if world.injuries().is_some() {
+            let count = world.count(Item::Bandage);
+            let action = if game.phase.finished() {
+                ""
+            } else {
+                tr("F  부위별 치료", "F  Treat wounds")
+            };
+            lines.push(self.paint(
+                MINT,
+                row(&format!("!  {} × {count}", tr("붕대", "Bandages")), action),
+            ));
+            if !hand_gear || rows > super::MIN_ROWS {
+                lines.push(self.injury_summary(game, cols));
+            }
+        } else if let Some(stats) = world.bandage_stats().filter(|_| game.survival) {
             let count = world.count(Item::Bandage);
             let gain = stats.healing().min(PLAYER_MAX_HP - world.hp());
             let compact = hand_gear && rows == super::MIN_ROWS;
@@ -293,7 +307,7 @@ impl View {
                     load.volume_ml,
                     load.storage_ml,
                     tr("속도", "Speed"),
-                    load.speed()
+                    world.speed()
                 );
                 if totals.width() <= width {
                     let color = if load.weight_mg > load.capacity_mg {

@@ -3,7 +3,7 @@ mod items;
 pub use items::{ItemMenu, PowerMode, Sort};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, Direction, Item, Outcome};
+use crt_core::{Action, BodyPart, Direction, Item, Outcome};
 
 use crate::mission::Mission;
 
@@ -19,10 +19,16 @@ pub enum Mode {
     Open,
     Close,
     Reach,
+    Treat,
     Overmap,
     Inventory,
     Nearby,
     Carried,
+}
+
+/// Display, live keys and replay all use the same six main HP pools.
+pub(crate) fn treatment_choices() -> impl Iterator<Item = (char, BodyPart)> {
+    ('1'..='6').zip(BodyPart::MAIN)
 }
 
 impl Mode {
@@ -137,6 +143,7 @@ impl<'a> Session<'a> {
             Action::Open(_) => self.commands.push('o'),
             Action::Close(_) => self.commands.push('c'),
             Action::Reach(_) => self.commands.push('/'),
+            Action::Treat(_) => self.commands.push('f'),
             Action::Pickup(id) => self.commands.push_str(&format!(",{id}")),
             Action::Charge { id, amount } | Action::Discharge { id, amount } => {
                 let binding = if matches!(action, Action::Charge { .. }) {
@@ -210,6 +217,13 @@ impl<'a> Session<'a> {
                 Action::Wait => '5',
                 Action::ToggleRun => '!',
                 Action::Bandage => 'f',
+                Action::Treat(part) => {
+                    keys.push('f');
+                    treatment_choices()
+                        .find(|&(_, candidate)| part.main() == candidate)
+                        .expect("body part has a treatment key")
+                        .0
+                }
                 Action::ToggleGear(item) => gear_key(item),
                 Action::Pickup(id) => {
                     keys.push_str(&format!(",{id}"));
@@ -237,6 +251,17 @@ impl<'a> Session<'a> {
         self.notice = None;
         if self.mode.item_list() && (key != 'r' || self.menu.editing) {
             return self.item_key(key);
+        }
+        if self.mode == Mode::Treat && key != 'r' {
+            if key == 'f' {
+                self.cancel();
+            } else {
+                let (_, part) = treatment_choices()
+                    .find(|&(binding, _)| binding == key)
+                    .context("choose a body part with 1-6 or cancel with f")?;
+                self.act(key, Action::Treat(part));
+            }
+            return Ok(());
         }
         if matches!(self.mode, Mode::Move | Mode::Inventory) && matches!(key, ',' | ';') {
             self.mode = if key == ',' {
@@ -280,7 +305,17 @@ impl<'a> Session<'a> {
                 return Ok(());
             }
             'f' if self.mission.survival => {
-                self.act(key, Action::Bandage);
+                if self.mission.world.injuries().is_some() {
+                    ensure!(
+                        matches!(self.mode, Mode::Move | Mode::Inventory),
+                        "choose a direction first"
+                    );
+                    if !self.mission.phase.finished() {
+                        self.mode = Mode::Treat;
+                    }
+                } else {
+                    self.act(key, Action::Bandage);
+                }
                 return Ok(());
             }
             '!' if self.mission.survival && self.mode == Mode::Move => {
@@ -333,7 +368,12 @@ impl<'a> Session<'a> {
             Mode::Move => Action::Step(direction),
             Mode::Open => Action::Open(direction),
             Mode::Close => Action::Close(direction),
-            Mode::Overmap | Mode::Inventory | Mode::Reach | Mode::Nearby | Mode::Carried => {
+            Mode::Overmap
+            | Mode::Inventory
+            | Mode::Reach
+            | Mode::Treat
+            | Mode::Nearby
+            | Mode::Carried => {
                 unreachable!("modal input handled above")
             }
         };

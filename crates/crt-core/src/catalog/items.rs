@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    positive, string_set, weapon, ArmorStats, BandageStats, Catalog, DurabilityStats, WeaponStats,
+    injury, positive, string_set, weapon, ArmorStats, BandageStats, Catalog, DurabilityStats,
+    WeaponStats,
 };
 use crate::Item;
 
@@ -262,7 +263,7 @@ impl Sources {
         Ok(())
     }
 
-    pub(super) fn resolve(mut self) -> Result<ItemCatalog> {
+    pub(super) fn resolve(mut self, injuries: &mut injury::Sources) -> Result<ItemCatalog> {
         // Match DynamicDataLoader::load_deferred's FIFO passes. An intervening
         // redefinition can change what a child will inherit on the next pass.
         while !self.deferred.is_empty() {
@@ -309,7 +310,7 @@ impl Sources {
                 key
             };
             catalog
-                .read_stats(item, &mut loaded)
+                .read_stats(item, &mut loaded, injuries)
                 .with_context(|| format!("{}: {id}", loaded.location))?;
             ensure!(
                 !loaded.has_volume
@@ -368,7 +369,12 @@ impl Sources {
 }
 
 impl ItemCatalog {
-    fn read_stats(&mut self, item: Item, loaded: &mut Loaded) -> Result<()> {
+    fn read_stats(
+        &mut self,
+        item: Item,
+        loaded: &mut Loaded,
+        injuries: &mut injury::Sources,
+    ) -> Result<()> {
         let def = &mut loaded.definition;
         match (def.kind.as_str(), item) {
             ("GENERIC", Item::Bat | Item::Cudgel | Item::Flail) => {
@@ -392,7 +398,9 @@ impl ItemCatalog {
                 }
             }
             ("COMESTIBLE", Item::Bandage) => {
-                self.bandage = Some(BandageStats::read(&loaded.slot)?);
+                let pack = BandageStats::read(&loaded.slot)?;
+                injuries.add_treatment(pack, &loaded.slot["use_action"])?;
+                self.bandage = Some(pack);
             }
             // Early mission fixtures specify only the medium cell's capacity.
             ("MAGAZINE", _) if loaded.battery_ammo.unwrap_or(item == Item::Battery) => {

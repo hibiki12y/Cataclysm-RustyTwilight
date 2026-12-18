@@ -1256,3 +1256,109 @@ fn generated_path_obeys_wear_with_water_kit_and_manual_pickup() {
         }
     }
 }
+
+/// Check all six HP pools and the eyes-to-head mapping in a populated
+/// sector. Only vital damage can directly reduce the overall health gauge.
+#[test]
+fn injured_survivors_have_six_strength_dependent_health_pools() {
+    for (strength, expected) in [("1", 63), ("8", 84), ("20", 120)] {
+        let info = encounter_replay(
+            PRISON,
+            &["--strength", strength, "--wound", "eyes:bash:10"],
+            "",
+        );
+        let parts = info["injuries"]["parts"].as_object().unwrap();
+        assert_eq!(parts.len(), 6);
+        for (part, state) in parts {
+            assert_eq!(state["max_hp"], expected);
+            assert_eq!(
+                state["hp"],
+                if part == "head" {
+                    expected - 10
+                } else {
+                    expected
+                }
+            );
+            assert_eq!(state["bleeding"], 0);
+        }
+        assert!(info["hp"].as_u64().unwrap() < 100);
+    }
+    let broken = encounter_replay(PRISON, &["--wound", "leg_r:bash:84"], "");
+    assert_eq!(broken["injuries"]["parts"]["leg_r"]["fractured"], true);
+    assert_eq!(broken["movement"]["can_run"], false);
+    assert_eq!(broken["hp"], 100);
+    let bite = encounter_replay(PRISON, &["--wound", "arm_l:bite:4"], "");
+    assert_eq!(bite["injuries"]["parts"]["arm_l"]["bitten"], true);
+    assert_eq!(bite["injuries"]["parts"]["arm_l"]["infected"], false);
+}
+
+/// Wrong part names, impossible vital injuries and non-survival modes are
+/// errors. Reject invalid treatment keys without moving to a different tile.
+#[test]
+fn wound_arguments_and_treatment_selection_are_checked() {
+    for wound in [
+        "",
+        "head",
+        "torso:cut",
+        "leg_l:cut:1:1",
+        "arm:bash:1",
+        "arm_r:fire:1",
+        "torso:cut:0",
+        "eyes:bash:84",
+        "head:stab:65536",
+        "leg_l:bite:-1",
+    ] {
+        let out = run(&["--survival", "--wound", wound, "--replay", ""]);
+        assert!(
+            !out.status.success() && out.stdout.is_empty(),
+            "{wound}: {out:?}"
+        );
+    }
+    for args in [
+        &["--seed", "42", "--injuries"][..],
+        &["--wound", "arm_l:cut:10"],
+        &["--survival", "--injuries", "--injuries"],
+        &[
+            "--survival",
+            "--wound",
+            "torso:bash:5",
+            "--wound",
+            "head:bash:1",
+        ],
+        &["--survival", "--injuries", "--replay", "f7"],
+        &["--survival", "--injuries", "--replay", "fw"],
+    ] {
+        let out = run(args);
+        assert!(
+            !out.status.success() && out.stdout.is_empty(),
+            "{args:?}: {out:?}"
+        );
+    }
+}
+
+/// A bleeding survivor must actually dress the injury before the long walk.
+/// Replaying the printed route verifies selection, timing and the deadline.
+#[test]
+fn wounded_valley_route_collects_dressings_and_treats_the_correct_leg() {
+    for pickup in [&[][..], &["--manual-pickup"]] {
+        let args = [&["--survival", "--wound", "leg_l:cut:18"][..], pickup].concat();
+        let route = run(&[args.as_slice(), &["--route"]].concat());
+        let labels = String::from_utf8(route.stderr).unwrap();
+        assert!(
+            route.status.success() && labels.contains("wound=leg_l:cut:18"),
+            "{labels}"
+        );
+        let keys = String::from_utf8(route.stdout).unwrap();
+        assert!(keys.contains("f5"), "{keys}");
+        let state: Value = serde_json::from_str(&success(
+            &[args.as_slice(), &["--replay", keys.trim()]].concat(),
+        ))
+        .unwrap();
+        assert_eq!(state["phase"], "transmitted");
+        assert_eq!(state["injuries"]["parts"]["leg_l"]["bandaged"], true);
+        assert_eq!(state["injuries"]["parts"]["leg_l"]["bleeding"], 0);
+        let moves = state["elapsed_moves"].as_u64().unwrap();
+        let left = state["remaining_moves"].as_u64().unwrap();
+        assert_eq!(moves + left, (moves * 7).div_ceil(500) * 100);
+    }
+}

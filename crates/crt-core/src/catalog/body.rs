@@ -1,7 +1,7 @@
 //! Same-size melee targets and the body parts covered by wearable equipment.
 
 use anyhow::{bail, ensure, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{positive, string_set};
@@ -25,7 +25,7 @@ impl Side {
 }
 
 /// Human parts with a nonzero same-size weight in BN's anatomy::select_body_part.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BodyPart {
     Torso,
@@ -38,6 +38,38 @@ pub enum BodyPart {
 }
 
 impl BodyPart {
+    /// Health pools follow the same order as the hit table, with eyes folded into head.
+    pub const MAIN: [Self; 6] = [
+        Self::Torso,
+        Self::Head,
+        Self::ArmL,
+        Self::ArmR,
+        Self::LegL,
+        Self::LegR,
+    ];
+
+    pub fn main(self) -> Self {
+        match self {
+            Self::Eyes => Self::Head,
+            part => part,
+        }
+    }
+
+    pub fn is_vital(self) -> bool {
+        matches!(self.main(), Self::Head | Self::Torso)
+    }
+
+    pub fn main_index(self) -> usize {
+        match self {
+            Self::Torso => 0,
+            Self::Head | Self::Eyes => 1,
+            Self::ArmL => 2,
+            Self::ArmR => 3,
+            Self::LegL => 4,
+            Self::LegR => 5,
+        }
+    }
+
     pub const ALL: [Self; 7] = [
         Self::Torso,
         Self::Head,
@@ -60,7 +92,7 @@ impl BodyPart {
         }
     }
 
-    fn from_id(id: &str) -> Option<Self> {
+    pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|part| part.id() == id)
     }
 }

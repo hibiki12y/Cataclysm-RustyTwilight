@@ -3,8 +3,8 @@
 use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{Landscape, Overmap, Site, REGION_SIZE, SECTOR_SIZE};
 use crt_core::{
-    Action, Catalog, Cell, Direction, Item, ItemSource, MapLibrary, MapSpec, Outcome, Point,
-    Survivor, WeaponWear, World, ZombieKind, MOVES_PER_TURN,
+    Action, BodyPart, Catalog, Cell, Direction, InjuryKind, Item, ItemSource, MapLibrary, MapSpec,
+    Outcome, Point, Survivor, WeaponWear, World, ZombieKind, MOVES_PER_TURN,
 };
 use serde::Deserialize;
 
@@ -83,6 +83,86 @@ pub struct Valley {
     pub kit: ShelterKit,
 }
 
+/// Optional starting injury, applied once before any movement or combat.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wound {
+    pub part: BodyPart,
+    pub kind: InjuryKind,
+    pub damage: u16,
+}
+
+impl std::str::FromStr for Wound {
+    type Err = anyhow::Error;
+
+    fn from_str(text: &str) -> Result<Self> {
+        let mut fields = text.split(':');
+        let part = fields
+            .next()
+            .and_then(BodyPart::from_id)
+            .context("expected torso, head, eyes, arm_l, arm_r, leg_l or leg_r")?;
+        let kind = match fields.next() {
+            Some("bash") => InjuryKind::Bash,
+            Some("cut") => InjuryKind::Cut,
+            Some("stab") => InjuryKind::Stab,
+            Some("bullet") => InjuryKind::Bullet,
+            Some("bite") => InjuryKind::Bite,
+            _ => anyhow::bail!("expected bash, cut, stab, bullet or bite"),
+        };
+        let damage = fields
+            .next()
+            .and_then(|s| s.parse().ok())
+            .filter(|&n| n > 0)
+            .context("expected positive wound damage")?;
+        ensure!(fields.next().is_none(), "expected PART:TYPE:DAMAGE");
+        Ok(Self { part, kind, damage })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InjuryStart {
+    pub wound: Option<Wound>,
+}
+
+/// A saved run and a new run must initialize and price the same world.
+/// Resolve the catalog-dependent fields before entering this shared path.
+#[derive(Clone, Copy, Default)]
+pub struct Start<'s> {
+    pub seed: Option<u64>,
+    pub encounter: Option<&'s str>,
+    pub survivor: Option<Survivor>,
+    pub shelter_item: Option<&'s str>,
+    pub pickup: PickupMode,
+    pub kit: ShelterKit,
+    pub weapon_wear: WeaponWear,
+    pub injury_start: Option<InjuryStart>,
+}
+
+impl Start<'_> {
+    pub fn build<'a>(self, data: &'a Catalog, maps: Option<&MapLibrary>) -> Result<Mission<'a>> {
+        if let Some(id) = self.encounter {
+            return Mission::build_encounter(
+                data,
+                maps.context("missing encounter maps")?,
+                id,
+                self.seed.context("missing encounter seed")?,
+                self.survivor.context("missing encounter survivor")?,
+                self.pickup,
+                self.weapon_wear,
+            )?
+            .with_injuries(self.injury_start);
+        }
+        if let Some(seed) = self.seed {
+            return Mission::prepare_valley(data, seed, self)
+                .with_context(|| format!("generating valley seed {seed}"));
+        }
+        let mut mission = Mission::new(data)?;
+        self.pickup.configure(&mut mission.world);
+        Ok(mission)
+    }
+}
+
 #[derive(Clone)]
 pub struct Encounter {
     pub id: String,
@@ -92,6 +172,7 @@ pub struct Encounter {
 #[derive(Clone)]
 pub struct Mission<'a> {
     pub world: World<'a>,
+    pub injury_start: Option<InjuryStart>,
     pub valley: Option<Valley>,
     pub encounter: Option<Encounter>,
     pub survival: bool,
@@ -131,6 +212,7 @@ impl<'a> Mission<'a> {
         let mut world = World::new(map, start)?;
         world.place_item(battery, Item::Battery, 1)?;
         Ok(Self {
+            injury_start: None,
             world,
             valley: None,
             encounter: None,
@@ -193,7 +275,7 @@ impl<'a> Mission<'a> {
             .is_some_and(|valley| valley.kit == ShelterKit::Armor)
     }
 
-    /// Test both legs on one copy. Door, monster and RNG state carry over to the second leg.
+    #[cfg(test)]
     pub(crate) fn build_valley(
         catalog: &'a Catalog,
         seed: u64,
@@ -203,6 +285,28 @@ impl<'a> Mission<'a> {
         kit: ShelterKit,
         weapon_wear: WeaponWear,
     ) -> Result<Self> {
+        Start {
+            seed: Some(seed),
+            survivor,
+            shelter_item: requested_item,
+            pickup,
+            kit,
+            weapon_wear,
+            ..Start::default()
+        }
+        .build(catalog, None)
+    }
+
+    fn prepare_valley(catalog: &'a Catalog, seed: u64, options: Start<'_>) -> Result<Self> {
+        let Start {
+            survivor,
+            shelter_item: requested_item,
+            pickup,
+            kit,
+            weapon_wear,
+            injury_start,
+            ..
+        } = options;
         ensure!(
             kit == ShelterKit::Standard || (survivor.is_some() && requested_item.is_none()),
             "a shelter kit requires survival without a separate shelter item"
@@ -229,14 +333,48 @@ impl<'a> Mission<'a> {
             (None, None)
         };
         pickup.configure(&mut world);
+        let game = Self {
+            world,
+            injury_start: None,
+            battery,
+            relay,
+            limit: 0,
+            encounter: None,
+            valley: Some(Valley {
+                region,
+                solution: Vec::new(),
+                avoid_pickup: None,
+                cache,
+                shelter_item,
+                kit,
+            }),
+            survival,
+            phase: Phase::FindBattery,
+            last: None,
+        };
+        game.with_injuries(injury_start)
+    }
+
+    /// Replay the starting equipment and both route legs using the actual
+    /// injury rules. A wounded survivor may spend more time on every step.
+    fn plan_valley(&mut self) -> Result<bool> {
+        let valley = self.valley.as_mut().context("missing valley")?;
+        let (shelter_item, kit) = (valley.shelter_item, valley.kit);
+        let world = &self.world;
+        let start = world.player();
+        let seed = valley.region.seed();
+        let (battery, relay) = (self.battery, self.relay);
         let mut trial = world.clone();
         let mut solution = Vec::new();
-        if survival {
+        if self.survival {
             if world.manual_pickup() {
                 // Both squares are reachable from the start. With no bag the first
                 // usable weapon and jacket go directly into their equipment slots.
                 for item in [Item::Bat, Item::Jacket] {
                     collect(&mut trial, &mut solution, item)?;
+                    if trial.hp() == 0 {
+                        return Ok(false);
+                    }
                 }
             } else {
                 use Direction::{East, West};
@@ -249,6 +387,9 @@ impl<'a> Mission<'a> {
                     Action::Step(West),
                 ] {
                     trial.apply(action);
+                    if trial.hp() == 0 {
+                        return Ok(false);
+                    }
                     solution.push(action);
                 }
             }
@@ -257,39 +398,59 @@ impl<'a> Mission<'a> {
                 "could not collect shelter gear on seed {seed}"
             );
         }
+        // Use an adjacent supply stack for an open cut before leaving
+        // the shelter. The same treatment rolls are replayed in live play.
+        if let Some(wound) = self.injury_start.and_then(|options| options.wound) {
+            let bleeding = |w: &World| {
+                w.injuries()
+                    .is_some_and(|h| h.part(wound.part).bleeding > 0)
+            };
+            if bleeding(&trial) && trial.count(Item::Bandage) == 0 {
+                collect(&mut trial, &mut solution, Item::Bandage)?;
+            }
+            while bleeding(&trial) && trial.count(Item::Bandage) > 0 {
+                let action = Action::Treat(wound.part.main());
+                if trial.apply(action) != Outcome::Bandaged {
+                    break;
+                }
+                solution.push(action);
+            }
+        }
+        if trial.hp() == 0 {
+            return Ok(false);
+        }
         // Keep a winning route and its checkpoint time budget unchanged. If
         // auto-pickup of the optional northern pair killed the survivor, retry
         // from the same initial state with that square excluded from A*.
         let setup = solution.len();
         let mut avoid_pickup = None;
         if !walk_to_relay(&mut trial, &mut solution, battery, relay, seed, None)? {
-            ensure!(
-                !world.manual_pickup()
-                    && (shelter_item.is_some_and(|kind| trial.count(kind) > 0)
-                        || (kit == ShelterKit::Armor
-                            && trial
-                                .inventory()
-                                .any(|(i, _)| matches!(i, Item::Dynamic(_)))))
-                    && trial.load().speed() < MOVES_PER_TURN,
-                "lethal route on seed {seed}"
-            );
+            let overloaded = !world.manual_pickup()
+                && (shelter_item.is_some_and(|kind| trial.count(kind) > 0)
+                    || (kit == ShelterKit::Armor
+                        && trial
+                            .inventory()
+                            .any(|(i, _)| matches!(i, Item::Dynamic(_)))))
+                && trial.load().speed() < MOVES_PER_TURN;
+            if !overloaded {
+                return Ok(false);
+            }
             avoid_pickup = start.neighbor(Direction::North);
             trial = world.clone();
             solution.truncate(setup);
             for &action in &solution {
                 trial.apply(action);
             }
-            ensure!(
-                walk_to_relay(
-                    &mut trial,
-                    &mut solution,
-                    battery,
-                    relay,
-                    seed,
-                    avoid_pickup
-                )?,
-                "lethal route on seed {seed}"
-            );
+            if !walk_to_relay(
+                &mut trial,
+                &mut solution,
+                battery,
+                relay,
+                seed,
+                avoid_pickup,
+            )? {
+                return Ok(false);
+            }
         }
         ensure!(
             trial.count(Item::Battery) == 1,
@@ -298,24 +459,41 @@ impl<'a> Mission<'a> {
         // Allow 40% for navigation and round up to a whole game second.
         let rate = u64::from(MOVES_PER_TURN);
         let limit = (trial.elapsed_moves() * 7).div_ceil(5 * rate) * rate;
-        Ok(Self {
-            world,
-            battery,
-            relay,
-            limit,
-            encounter: None,
-            valley: Some(Valley {
-                region,
-                solution,
-                avoid_pickup,
-                cache,
-                shelter_item,
-                kit,
-            }),
-            survival,
-            phase: Phase::FindBattery,
-            last: None,
-        })
+        self.limit = limit;
+        valley.solution = solution;
+        valley.avoid_pickup = avoid_pickup;
+        Ok(true)
+    }
+
+    /// Old saves and short missions retain their single health pool.
+    pub fn with_injuries(mut self, start: Option<InjuryStart>) -> Result<Self> {
+        let baseline = (start.is_some() && self.valley.is_some()).then(|| self.clone());
+        if start.is_some() {
+            self.world.enable_injuries()?;
+        }
+        if let Some(wound) = start.and_then(|s| s.wound) {
+            ensure!(wound.damage > 0, "expected positive wound damage");
+            self.world
+                .injure_with(wound.part, wound.damage, wound.kind)?;
+            ensure!(self.world.hp() > 0, "the starting wound would be fatal");
+        }
+        self.injury_start = start;
+        if self.valley.is_some() && !self.plan_valley()? {
+            // Severe wounds can kill the solver even before it leaves the
+            // shelter. Still let the player try. Price the original deadline
+            // at the new walking pace, without advertising a winning route.
+            let seed = self.seed().expect("valley seed");
+            let mut healthy = baseline.with_context(|| format!("lethal route on seed {seed}"))?;
+            ensure!(healthy.plan_valley()?, "lethal route on seed {seed}");
+            let second = u64::from(MOVES_PER_TURN);
+            let stride = self.world.movement_cost(MOVES_PER_TURN, false, false);
+            let step = u64::from(self.world.elapsed_cost(stride));
+            self.limit = (healthy.limit * step).div_ceil(second * second) * second;
+            let valley = self.valley.as_mut().expect("valley");
+            valley.avoid_pickup = healthy.valley.and_then(|v| v.avoid_pickup);
+            valley.solution.clear();
+        }
+        Ok(self)
     }
 
     /// Explore a single populated sector. The initial position and every
@@ -336,6 +514,7 @@ impl<'a> Mission<'a> {
         world.set_weapon_wear(weapon_wear);
         pickup.configure(&mut world);
         Ok(Self {
+            injury_start: None,
             encounter: Some(Encounter {
                 id: id.to_owned(),
                 seed,
@@ -422,15 +601,21 @@ fn walk_to_relay(
     avoid: Option<Point>,
 ) -> Result<bool> {
     for target in [battery, relay] {
-        let route = trial
-            .walking_route_avoiding(target, avoid)
-            .with_context(|| format!("seed {seed} has no route to {target:?}"))?;
+        let Some(route) = trial.walking_route_avoiding(target, avoid) else {
+            // The estimate can itself be lethal if a wound keeps bleeding.
+            // In that case the unwounded planner still verifies connectivity.
+            ensure!(
+                trial.injuries().is_some(),
+                "seed {seed} has no route to {target:?}"
+            );
+            return Ok(false);
+        };
         let mut expected = trial.elapsed_moves() + route.moves;
         for (index, &step) in route.steps.iter().enumerate() {
             // A strike replaces this step. Retry the original direction once the way clears.
             loop {
                 // A hit can change stamina and therefore the cost of the next swing.
-                let swing = trial.load().elapsed(trial.attack_cost());
+                let swing = trial.elapsed_cost(trial.attack_cost());
                 let outcome = trial.apply(Action::Step(step));
                 if trial.hp() == 0 {
                     return Ok(false);
@@ -456,11 +641,17 @@ fn walk_to_relay(
             }
         }
         ensure!(
-            trial.player() == target && trial.elapsed_moves() == expected,
+            // Wounds and their recovery can alter the price on any step. In
+            // that mode the trial's elapsed time determines the deadline.
+            trial.player() == target
+                && (trial.injuries().is_some() || trial.elapsed_moves() == expected),
             "route mismatch on seed {seed}"
         );
         if target == battery && trial.manual_pickup() {
             collect(trial, solution, Item::Battery)?;
+            if trial.hp() == 0 {
+                return Ok(false);
+            }
         }
     }
     Ok(true)
@@ -481,7 +672,8 @@ fn collect(world: &mut World, solution: &mut Vec<Action>, kind: Item) -> Result<
         world.item_id(kind)
     );
     solution.push(action);
-    if kind != Item::Battery && !world.instance(id).is_some_and(|it| it.equipped) {
+    if matches!(kind, Item::Bat | Item::Jacket) && !world.instance(id).is_some_and(|it| it.equipped)
+    {
         let equip = Action::ToggleInstance(id);
         world.apply(equip);
         solution.push(equip);

@@ -1,5 +1,7 @@
 //! Fixed 5d1 attacks keep HP predictable. Gear bonuses differ from BN to catch hardcoded labels.
 
+mod wounds;
+
 use std::sync::OnceLock;
 
 use crt_core::overmap::Overmap;
@@ -74,6 +76,7 @@ fn arena_with_data(
         )
         .unwrap();
     Session::new(Mission {
+        injury_start: None,
         world,
         encounter: None,
         valley: Some(Valley {
@@ -1232,6 +1235,7 @@ fn crowded_encounter_fits_the_shortfall_and_unicode_labels() {
     let mut world = World::from_encounter(spec.build_populated(&data, 42).unwrap(), 42).unwrap();
     world.set_survivor(Survivor::new(&data)).unwrap();
     let mut session = Session::new(Mission {
+        injury_start: None,
         encounter: Some(crate::mission::Encounter {
             id: "붐비는 광장".repeat(10),
             seed: u64::MAX,

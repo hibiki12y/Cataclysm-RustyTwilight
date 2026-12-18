@@ -1,0 +1,524 @@
+//! Optional human health pools, using a separate stream for wounds and treatment.
+//! The main parts own all effects, even when the hit roll selected an eye.
+
+use std::cmp::Reverse;
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::{Item, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
+use crate::{random::Random, BandageTreatment, BodyPart, InjuryRules};
+
+const HOUR: u32 = 3600;
+const DAY: u32 = 24 * HOUR;
+const REGEN_INTERVAL: u32 = 300;
+
+/// Post-armor damage. Bite means a deep bite that already passed the attack's
+/// infection check. Ordinary melee damage in CRT is bashing.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InjuryKind {
+    Bash,
+    Cut,
+    Stab,
+    Bullet,
+    Bite,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct PartHealth {
+    pub hp: u16,
+    pub max_hp: u16,
+    pub fractured: bool,
+    pub bleeding: u16,
+    pub bleed_seconds: u32,
+    pub bitten: bool,
+    pub infected: bool,
+    /// Age of the current bite or infection. A new stage starts at one turn.
+    pub wound_seconds: u32,
+    pub bandaged: bool,
+    pub bandage_seconds: u32,
+    /// Improvement from replacing this dressing. Full-strength wraps need no replacement.
+    #[serde(skip)]
+    bandage_improvement: u16,
+}
+
+impl PartHealth {
+    pub fn needs_treatment(&self) -> bool {
+        self.bleeding > 0
+            || ((!self.bandaged || self.bandage_improvement > 0)
+                && (self.hp < self.max_hp || self.bitten || self.infected))
+    }
+
+    /// Medicine heals a broken limb without a splint at one quarter speed.
+    pub fn healing_per_day_x100(&self, part: BodyPart, treatment: BandageTreatment) -> u32 {
+        let rate = treatment.healing_per_day_x100(part, self.bandage_seconds);
+        if self.fractured {
+            rate / 4
+        } else {
+            rate
+        }
+    }
+
+    fn set_dressing(&mut self, seconds: u32, treatment: BandageTreatment) {
+        self.bandage_seconds = seconds;
+        self.bandaged = seconds > 0;
+        let full = treatment.intensity(treatment.duration_seconds.saturating_sub(1));
+        self.bandage_improvement = if self.bandaged {
+            full.saturating_sub(treatment.intensity(seconds))
+        } else {
+            0
+        };
+    }
+
+    fn damage(
+        &mut self,
+        part: BodyPart,
+        amount: u16,
+        rules: &InjuryRules,
+        rolls: &mut Random,
+    ) -> u16 {
+        let lost = amount.min(self.hp);
+        self.hp -= lost;
+        if self.hp == 0 && !part.is_vital() {
+            self.fractured = true;
+        }
+        // Character::apply_damage removes six hours of dressing per five damage.
+        if self.bandaged {
+            let reduction = u32::from(rounded(rolls, u64::from(amount), 5)) * 6 * HOUR;
+            self.set_dressing(
+                self.bandage_seconds.saturating_sub(reduction),
+                rules.treatment().expect("active dressing"),
+            );
+        }
+        lost
+    }
+
+    fn heal(&mut self, amount: u16) -> u16 {
+        let gained = amount.min(self.max_hp - self.hp);
+        self.hp += gained;
+        if self.hp == self.max_hp {
+            self.fractured = false;
+        }
+        gained
+    }
+
+    fn start_bleeding(&mut self, damage: u16, rules: &InjuryRules, rolls: &mut Random) {
+        // Creature::deal_damage_handle_type adds one independently timed
+        // effect for each intensity level. Repeated effects add duration.
+        for _ in 0..(damage / 25).clamp(1, 3) {
+            let minutes = 1 + rolls.below(u64::from(damage)) as u32;
+            self.bleed_seconds = self.bleed_seconds.saturating_add(minutes * 60);
+            if rules.bleed_max_seconds != 0 {
+                self.bleed_seconds = self.bleed_seconds.min(rules.bleed_max_seconds);
+            }
+            self.bleeding = if self.bleeding == 0 {
+                1
+            } else {
+                (self.bleeding + u16::from(rules.bleed_increment))
+                    .min(u16::from(rules.bleed_max_intensity))
+            };
+        }
+    }
+
+    fn bite(&mut self) {
+        // Further bites accelerate whichever stage is already present.
+        if self.infected {
+            self.wound_seconds = self.wound_seconds.saturating_add(25 * 60);
+        } else if self.bitten {
+            self.wound_seconds = self.wound_seconds.saturating_add(40 * 60);
+        } else {
+            self.bitten = true;
+            self.wound_seconds = 1;
+        }
+    }
+
+    fn clear_wound(&mut self) {
+        self.bitten = false;
+        self.infected = false;
+        self.wound_seconds = 0;
+    }
+
+    /// The untreated progression from player_hardcoded_effects.cpp at neutral
+    /// health. Return true on systemic infection after a full day.
+    fn progress_wound(&mut self, rolls: &mut Random) -> bool {
+        let age = self.wound_seconds;
+        let limit = if self.infected { 5_184_000 } else { 648_000 };
+        if age % 10 == 0 && rolls.below(limit) < 100 {
+            self.clear_wound();
+        } else if self.bitten && age > 6 * HOUR {
+            self.bitten = false;
+            self.infected = true;
+            self.wound_seconds = 1;
+        } else if self.infected && age > DAY {
+            return true;
+        } else {
+            self.wound_seconds += 1;
+        }
+        false
+    }
+
+    fn immediate(&self, part: BodyPart, treatment: BandageTreatment) -> u16 {
+        if self.hp == 0 {
+            return 0;
+        }
+        treatment.immediate(part).min(self.max_hp - self.hp)
+    }
+
+    fn dress(&mut self, part: BodyPart, treatment: BandageTreatment, rolls: &mut Random) -> u16 {
+        let gained = self.heal(self.immediate(part, treatment));
+        let mut succeeds = |percent| rolls.below(100) < u64::from(percent);
+        if self.bleeding > 0 && succeeds(treatment.bleed_percent) {
+            self.bleeding = 0;
+            self.bleed_seconds = 0;
+        }
+        if (self.bitten && succeeds(treatment.bite_percent))
+            || (self.infected && succeeds(treatment.infect_percent))
+        {
+            self.clear_wound();
+        }
+        self.set_dressing(treatment.duration_seconds, treatment);
+        gained
+    }
+}
+
+/// BN uses stochastic rounding for fractional pain and five-minute healing.
+fn rounded(rolls: &mut Random, value: u64, divisor: u64) -> u16 {
+    let fraction = value % divisor;
+    let whole = value / divisor + u64::from(fraction != 0 && rolls.below(divisor) < fraction);
+    u16::try_from(whole).unwrap_or(u16::MAX)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Injuries {
+    parts: [PartHealth; BodyPart::MAIN.len()],
+    pain: u16,
+}
+
+impl Injuries {
+    pub fn part(&self, part: BodyPart) -> &PartHealth {
+        &self.parts[part.main_index()]
+    }
+
+    pub fn parts(&self) -> impl ExactSizeIterator<Item = (BodyPart, &PartHealth)> {
+        BodyPart::MAIN.into_iter().zip(&self.parts)
+    }
+
+    pub fn pain(&self) -> u16 {
+        self.pain
+    }
+
+    /// Character::body_window prioritizes bleeding, untreated damage, then worn wraps.
+    pub fn treatment_target(&self) -> Option<BodyPart> {
+        self.parts()
+            .filter(|(_, state)| state.needs_treatment())
+            .min_by_key(|(_, state)| {
+                if state.bleeding != 0 {
+                    (0, Reverse(0))
+                } else if !state.bandaged {
+                    (1, Reverse(state.max_hp - state.hp))
+                } else {
+                    (2, Reverse(state.bandage_improvement))
+                }
+            })
+            .map(|(part, _)| part)
+    }
+
+    /// Both legs must function before stamina can permit running.
+    pub fn can_run(&self) -> bool {
+        self.vital_health() > 0
+            && !self.part(BodyPart::LegL).fractured
+            && !self.part(BodyPart::LegR).fractured
+    }
+
+    /// Extra raw walking moves on flat ground.
+    pub fn leg_penalty(&self) -> u32 {
+        self.adjust_legs(100.0) as u32 - 100
+    }
+
+    pub(super) fn adjust_legs(&self, mut cost: f32) -> f32 {
+        for leg in [BodyPart::LegL, BodyPart::LegR] {
+            let state = self.part(leg);
+            cost += 50.0 * (1.0 - f32::from(state.hp) / f32::from(state.max_hp));
+        }
+        cost
+    }
+
+    /// character_effects::get_pain_penalty for a human without enchantments.
+    pub fn speed_penalty(&self) -> u32 {
+        (f64::from(self.pain).powf(f64::from(0.7_f32)) as u32).min(30)
+    }
+
+    pub(super) fn has_effects(&self) -> bool {
+        self.pain > 0
+            || self
+                .parts
+                .iter()
+                .any(|p| p.bleeding > 0 || p.wound_seconds > 0 || p.bandaged)
+    }
+
+    fn vital_health(&self) -> u16 {
+        let percent = |part| {
+            let p = self.part(part);
+            (u32::from(p.hp) * u32::from(PLAYER_MAX_HP)).div_ceil(u32::from(p.max_hp)) as u16
+        };
+        percent(BodyPart::Head).min(percent(BodyPart::Torso))
+    }
+
+    fn hit(
+        &mut self,
+        part: BodyPart,
+        damage: u16,
+        kind: InjuryKind,
+        rules: &InjuryRules,
+        rolls: &mut Random,
+    ) -> u16 {
+        let target = &mut self.parts[part.main_index()];
+        match kind {
+            InjuryKind::Cut | InjuryKind::Stab | InjuryKind::Bullet if damage > 15 => {
+                target.start_bleeding(damage, rules, rolls);
+            }
+            InjuryKind::Bite => target.bite(),
+            _ => {}
+        }
+        // Creature::deal_damage accumulates pain by type, then
+        // Character::apply_damage adds half of the total damage.
+        let divisor = if kind == InjuryKind::Bash { 5 } else { 4 };
+        self.pain = self.pain.saturating_add(damage / 2).saturating_add(rounded(
+            rolls,
+            u64::from(damage),
+            divisor,
+        ));
+        target.damage(part, damage, rules, rolls)
+    }
+
+    /// Process one elapsed second. A fatal infection also ends the encounter
+    /// when the original wound was on an arm or leg.
+    fn tick(&mut self, turn: u64, rules: &InjuryRules, rolls: &mut Random, first_aid: bool) -> u16 {
+        let regen = turn % u64::from(REGEN_INTERVAL) == 0;
+        if regen && self.pain > 0 {
+            self.pain = self
+                .pain
+                .saturating_sub(rounded(rolls, u64::from(self.pain) + 10, 50));
+        }
+        let mut lost = 0_u16;
+        for (part, state) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {
+            if state.bleeding > 0 {
+                if !first_aid && rolls.below((36 / u64::from(state.bleeding)).max(1)) == 0 {
+                    lost += state.damage(part, 1, rules, rolls);
+                    self.pain = self.pain.saturating_add(1);
+                    if part.is_vital() && state.hp == 0 {
+                        break;
+                    }
+                }
+                // effect::decay only reduces intensity below a positive cap.
+                if state.bleeding > 1
+                    && rules.bleed_max_seconds > state.bleed_seconds
+                    && rules.bleed_decay_seconds != 0
+                    && turn % u64::from(rules.bleed_decay_seconds) == 0
+                {
+                    state.bleeding -= 1;
+                }
+                state.bleed_seconds -= 1;
+                if state.bleed_seconds == 0 {
+                    state.bleeding = 0;
+                }
+            }
+            if state.wound_seconds > 0 && state.progress_wound(rolls) {
+                for (target, p) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {
+                    lost = lost.saturating_add(p.hp);
+                    p.hp = 0;
+                    p.fractured = !target.is_vital();
+                }
+                return lost;
+            }
+            if state.bandaged {
+                let treatment = rules.treatment().expect("active dressing");
+                if regen {
+                    let rate = state.healing_per_day_x100(part, treatment);
+                    let healing = rounded(
+                        rolls,
+                        u64::from(rate) * u64::from(REGEN_INTERVAL),
+                        u64::from(DAY) * 100,
+                    );
+                    state.heal(healing);
+                    if state.hp == state.max_hp {
+                        state.set_dressing(0, treatment);
+                        continue;
+                    }
+                }
+                state.set_dressing(state.bandage_seconds - 1, treatment);
+            }
+        }
+        lost
+    }
+}
+
+impl World<'_> {
+    /// Only opt in at creation. Re-enabling must never restore a damaged part.
+    pub fn enable_injuries(&mut self) -> Result<()> {
+        let survivor = self.survivor.context("injuries require a survivor")?;
+        ensure!(
+            self.elapsed_moves == 0 && self.injuries.is_none(),
+            "injuries must be enabled once before play begins"
+        );
+        let rules = self.map.catalog().injury_rules();
+        let parts = BodyPart::MAIN.map(|part| {
+            let hp = rules.max_hp(part, survivor.strength);
+            PartHealth {
+                hp,
+                max_hp: hp,
+                ..PartHealth::default()
+            }
+        });
+        self.injuries = Some(Injuries { parts, pain: 0 });
+        Ok(())
+    }
+
+    pub fn injuries(&self) -> Option<&Injuries> {
+        self.injuries.as_ref()
+    }
+
+    pub fn last_treated(&self) -> Option<BodyPart> {
+        self.last_treated
+    }
+
+    pub fn bandage_treatment(&self) -> Option<BandageTreatment> {
+        self.map.catalog().injury_rules().treatment()
+    }
+
+    pub fn treatment_healing(&self, part: BodyPart) -> u16 {
+        match (self.injuries(), self.bandage_treatment()) {
+            (Some(wounds), Some(rule)) => wounds.part(part).immediate(part, rule),
+            _ => 0,
+        }
+    }
+
+    pub fn treatment_cost(&self) -> Option<u32> {
+        Some(self.elapsed_cost(self.bandage_treatment()?.move_cost))
+    }
+
+    pub(super) fn treat(&mut self, requested: Option<BodyPart>) -> Result<u32, Outcome> {
+        let available = self.count(Item::Bandage);
+        let injuries = self.injuries.as_mut().ok_or(Outcome::Blocked)?;
+        let rule = self
+            .map
+            .catalog()
+            .injury_rules()
+            .treatment()
+            .ok_or(Outcome::NoBandage)?;
+        if available == 0 {
+            return Err(Outcome::NoBandage);
+        }
+        let part = requested
+            .or_else(|| injuries.treatment_target())
+            .ok_or(Outcome::FullHealth)?
+            .main();
+        let state = &mut injuries.parts[part.main_index()];
+        if !state.needs_treatment() {
+            return Err(Outcome::FullHealth);
+        }
+        self.healed = state.dress(part, rule, &mut self.injury_rolls);
+        self.hp = injuries.vital_health();
+        self.last_treated = Some(part);
+        self.consume(Item::Bandage);
+        Ok(rule.move_cost)
+    }
+
+    /// Apply a post-armor blunt hit without advancing time or drawing combat dice.
+    pub fn injure(&mut self, part: BodyPart, damage: u16) -> Result<u16> {
+        self.injure_with(part, damage, InjuryKind::Bash)
+    }
+
+    /// A scenario can supply environmental damage or a deep bite directly.
+    pub fn injure_with(&mut self, part: BodyPart, damage: u16, kind: InjuryKind) -> Result<u16> {
+        ensure!(self.injuries.is_some(), "injuries are disabled");
+        ensure!(self.hp > 0, "the survivor is dead");
+        ensure!(damage > 0, "expected positive injury damage");
+        self.clear_action_feedback();
+        self.last_hit = Some((part, 0));
+        self.receive_damage(part, damage, kind);
+        Ok(self.damage_taken)
+    }
+
+    pub(super) fn receive_damage(&mut self, part: BodyPart, damage: u16, kind: InjuryKind) {
+        if damage == 0 {
+            return;
+        }
+        let lost = if let Some(injuries) = &mut self.injuries {
+            let lost = injuries.hit(
+                part,
+                damage,
+                kind,
+                self.map.catalog().injury_rules(),
+                &mut self.injury_rolls,
+            );
+            self.sync_injuries();
+            lost
+        } else {
+            let lost = damage.min(self.hp);
+            self.hp -= lost;
+            lost
+        };
+        self.damage_taken = self.damage_taken.saturating_add(lost);
+    }
+
+    fn sync_injuries(&mut self) {
+        let injuries = self.injuries.as_ref().expect("enabled");
+        self.hp = injuries.vital_health();
+        if self.running && !injuries.can_run() {
+            self.running = false;
+            self.stopped_running = true;
+        }
+    }
+
+    /// Advance an explicit amount of world time, in hundredths of a second.
+    /// Unlike an action cost, this duration is already adjusted for speed.
+    pub fn advance_time(&mut self, mut moves: u32) -> Result<()> {
+        ensure!(self.hp > 0, "the survivor is dead");
+        if moves == 0 {
+            return Ok(());
+        }
+        self.clear_action_feedback();
+        let load = self.load();
+        while moves > 0 && self.hp > 0 {
+            // Advancing time can be interrupted by a fatal wound or enemy attack.
+            let slice = if self.zombies.is_empty()
+                && !self.injuries.as_ref().is_some_and(Injuries::has_effects)
+            {
+                moves
+            } else {
+                let partial = self.elapsed_moves % u64::from(MOVES_PER_TURN);
+                moves.min(MOVES_PER_TURN - partial as u32)
+            };
+            self.advance_clock(Outcome::Waited, 0, slice, load);
+            moves -= slice;
+        }
+        Ok(())
+    }
+
+    pub(super) fn advance_injuries(&mut self, moves: u32, now: u64) {
+        let Some(injuries) = &mut self.injuries else {
+            return;
+        };
+        let turn = u64::from(MOVES_PER_TURN);
+        let before = (now - u64::from(moves)) / turn;
+        let rules = self.map.catalog().injury_rules();
+        for second in before + 1..=now / turn {
+            if !injuries.has_effects() {
+                break;
+            }
+            let lost = injuries.tick(
+                second,
+                rules,
+                &mut self.injury_rolls,
+                self.last_treated.is_some(),
+            );
+            self.damage_taken = self.damage_taken.saturating_add(lost);
+            if injuries.vital_health() == 0 {
+                break;
+            }
+        }
+        self.sync_injuries();
+    }
+}

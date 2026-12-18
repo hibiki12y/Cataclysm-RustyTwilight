@@ -66,7 +66,7 @@ impl View {
             Outcome::Discharged(n) => (cell.charges - n, '-', n),
             reason => return self.battery_error(&session.mission, reason).into(),
         };
-        let time = seconds(u64::from(world.load().elapsed(MOVES_PER_TURN)));
+        let time = seconds(u64::from(world.elapsed_cost(MOVES_PER_TURN)));
         format!(
             "#{id}   {} → {new}/{}   {sign}{delta}   {time}s",
             cell.charges, cell.capacity
@@ -139,7 +139,7 @@ impl View {
                 load.volume_ml,
                 load.storage_ml,
                 tr("속도", "Speed"),
-                load.speed()
+                world.speed()
             )
         } else {
             format!("{} g    {} ml", grams(load.weight_mg), load.volume_ml)
@@ -269,7 +269,7 @@ impl View {
                 (tr("놓기", "Drop"), world.drop_cost(it.id, count))
             };
             let time = match cost {
-                Ok(moves) => format!("{}s", seconds(u64::from(load.elapsed(moves)))),
+                Ok(moves) => format!("{}s", seconds(u64::from(world.elapsed_cost(moves)))),
                 Err(Outcome::NeedsContainer) => tr("용기 필요", "Needs container").into(),
                 Err(Outcome::CannotDrop) => tr("내려놓기 불가", "Cannot drop").into(),
                 Err(Outcome::NoStorage) => tr("수납 불가", "No room").into(),

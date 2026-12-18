@@ -1,0 +1,268 @@
+//! Six main health pools share one set of keys with replay. Eyes use head HP.
+
+use crt_core::{BodyPart, Item, MOVES_PER_TURN};
+use unicode_width::UnicodeWidthStr;
+
+use super::{fit_name, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
+use crate::controls::treatment_choices;
+use crate::mission::Mission;
+
+/// Pad before colorizing so that Korean headings align with the same rows
+/// as English, even for a five-digit maximum HP and bleeding intensity.
+fn columns(prefix: &str, cells: [&str; 7]) -> String {
+    let mut row = format!(" {prefix}");
+    for (cell, width) in cells.into_iter().zip([8usize, 11, 5, 4, 8, 6, 4]) {
+        row.push(' ');
+        row.push_str(&" ".repeat(width.saturating_sub(cell.width())));
+        row.push_str(cell);
+    }
+    row
+}
+
+impl View {
+    pub(super) fn injury_summary(&self, game: &Mission, cols: u16) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let injuries = game.world.injuries().expect("injury display enabled");
+        let mut bleed = 0_u32;
+        let mut fractures = 0_u8;
+        let mut infected = 0_u8;
+        let mut bites = 0_u8;
+        for (_, state) in injuries.parts() {
+            bleed += u32::from(state.bleeding);
+            fractures += u8::from(state.fractured);
+            infected += u8::from(state.infected);
+            bites += u8::from(state.bitten);
+        }
+        let mut status = format!(
+            "  {} {}   {} {bleed}   {} {}",
+            tr("통증", "Pain"),
+            injuries.pain(),
+            tr("출혈", "Bleed"),
+            tr("속도", "Speed"),
+            game.world.speed()
+        );
+        for (label, count) in [
+            (tr("교상", "Bite"), bites),
+            (tr("골절", "Break"), fractures),
+            (tr("감염", "Inf"), infected),
+        ] {
+            if count > 0 {
+                status.push_str(&format!("  {label} {count}"));
+            }
+        }
+        if status.width() > usize::from(cols) {
+            status = status.replace("  ", " ");
+        }
+        if let Some(part) = injuries.treatment_target().or(game.world.last_treated()) {
+            let state = injuries.part(part);
+            let limb = format!(
+                "   {} {}/{}",
+                self.language.body_part(part),
+                state.hp,
+                state.max_hp
+            );
+            if status.width() + limb.width() <= usize::from(cols) {
+                status.push_str(&limb);
+            }
+        }
+        let color = if bleed > 0 || infected > 0 {
+            DANGER
+        } else if injuries.pain() > 0 || fractures > 0 || bites > 0 {
+            AMBER
+        } else {
+            MINT
+        };
+        self.paint(color, fit_name(&status, usize::from(cols)))
+    }
+
+    pub(super) fn treatment_clock(&self, game: &Mission) -> String {
+        let (label, moves) = if game.encounter.is_some() {
+            (
+                self.language.text("경과", "Elapsed"),
+                game.world.elapsed_moves(),
+            )
+        } else {
+            (
+                self.language.text("남은 시간", "Time left"),
+                game.remaining(),
+            )
+        };
+        format!("  {}    {label} {}s", self.health(game), seconds(moves))
+    }
+
+    pub(super) fn treatment_panel(&self, game: &Mission, cols: u16) -> Vec<String> {
+        let world = &game.world;
+        let injuries = world
+            .injuries()
+            .expect("treatment requires injury tracking");
+        let tr = |ko, en| self.language.text(ko, en);
+        let width = usize::from(cols.saturating_sub(4));
+        let line = |s: &str| format!("  {}", fit_name(s, width));
+        let rule = self.paint(DIM, line(&"─".repeat(width.min(67))));
+        let count = world.count(Item::Bandage);
+        let here = world.player();
+        let recommended = injuries.treatment_target();
+        let step = |running| {
+            let moves = world.movement_cost(MOVES_PER_TURN, false, running);
+            seconds(u64::from(world.elapsed_cost(moves)))
+        };
+        let running = if world.is_running() || world.can_run() {
+            format!("{}s", step(true))
+        } else {
+            tr("불가", "N/A").to_owned()
+        };
+        let mut lines = vec![
+            self.paint(
+                RUST,
+                line(&format!(
+                    "{}  @{},{}   {} × {count}   {}",
+                    tr("부위별 치료", "TREAT WOUNDS"),
+                    here.x,
+                    here.y,
+                    tr("붕대", "Bandages"),
+                    tr("일시 정지", "PAUSED")
+                )),
+            ),
+            line(&format!(
+                "{} {}   {} {}   {} {}s   {} {running}",
+                tr("통증", "Pain"),
+                injuries.pain(),
+                tr("속도", "Speed"),
+                world.speed(),
+                tr("평지 걷기", "Walk"),
+                step(false),
+                tr("달리기", "Run"),
+            )),
+            rule.clone(),
+            self.paint(
+                DIM,
+                columns(
+                    " #",
+                    [
+                        tr("부위", "Part"),
+                        "HP",
+                        tr("출혈", "Bleed"),
+                        tr("교상", "Bite"),
+                        tr("골절", "Fracture"),
+                        tr("감염", "Infect"),
+                        tr("붕대", "Wrap"),
+                    ],
+                ),
+            ),
+        ];
+        for (key, part) in treatment_choices() {
+            let state = injuries.part(part);
+            let marker = if recommended == Some(part) { '>' } else { ' ' };
+            let flag = |value| if value { "✓" } else { "-" };
+            let label = if part == BodyPart::Head {
+                tr("머리·눈", "Head/eye")
+            } else {
+                self.language.body_part(part)
+            };
+            let row = columns(
+                &format!("{marker}{key}"),
+                [
+                    label,
+                    &format!("{}/{}", state.hp, state.max_hp),
+                    &state.bleeding.to_string(),
+                    flag(state.bitten),
+                    flag(state.fractured),
+                    flag(state.infected),
+                    flag(state.bandaged),
+                ],
+            );
+            let color = if state.bleeding > 0 || state.infected || state.fractured {
+                DANGER
+            } else if state.needs_treatment() {
+                AMBER
+            } else if state.bandaged {
+                MINT
+            } else {
+                PALE
+            };
+            lines.push(self.paint(color, row));
+        }
+        lines.push(rule);
+        if let (Some(treatment), Some(cost)) = (world.bandage_treatment(), world.treatment_cost()) {
+            let duration = seconds(u64::from(cost));
+            lines.push(self.paint(
+                WATER,
+                line(&format!(
+                    "{} {duration}s   {} {}%   {} {}",
+                    tr("치료 시간", "Time"),
+                    tr("지혈", "Stop bleed"),
+                    treatment.bleed_percent,
+                    tr("붕대 강도", "Level"),
+                    treatment.level
+                )),
+            ));
+            let span = if treatment.duration_seconds % 3600 == 0 {
+                format!("{}h", treatment.duration_seconds / 3600)
+            } else {
+                format!("{}s", treatment.duration_seconds)
+            };
+            lines.push(line(&format!(
+                "{} {span}   {} {}%   {} {}%",
+                tr("지속", "Duration"),
+                tr("교상 치료", "Cure bite"),
+                treatment.bite_percent,
+                tr("감염 치료", "Cure infection"),
+                treatment.infect_percent,
+            )));
+            // The immediate HP gain can be zero. Show the current, decaying
+            // recovery rate separately from the effect of applying another wrap.
+            let active = world
+                .last_treated()
+                .map(|part| (part, injuries.part(part)))
+                .filter(|(_, state)| state.bandaged)
+                .or_else(|| injuries.parts().find(|(_, state)| state.bandaged));
+            if let Some((part, state)) = active {
+                let left = state.bandage_seconds;
+                let rate = state.healing_per_day_x100(part, treatment);
+                lines.push(self.paint(
+                    MINT,
+                    line(&format!(
+                        "{}  {} {:02}:{:02}:{:02}  +{}.{:02} {}",
+                        self.language.body_part(part),
+                        tr("붕대 남은 시간", "Wrap left"),
+                        left / 3600,
+                        left / 60 % 60,
+                        left % 60,
+                        rate / 100,
+                        rate % 100,
+                        tr("HP/일", "HP/day")
+                    )),
+                ));
+            }
+        }
+        let hint = if let Some(part) = recommended {
+            let healing = world.treatment_healing(part);
+            format!(
+                "> {} {}   {} +{healing} HP",
+                tr("추천", "Suggested"),
+                self.language.body_part(part),
+                tr("즉시 회복", "Immediate")
+            )
+        } else {
+            tr("치료가 필요한 부위가 없습니다.", "No part needs treatment.").to_owned()
+        };
+        lines.push(self.paint(AMBER, line(&hint)));
+        lines.push(line(if count == 0 {
+            tr("붕대가 없습니다.", "No bandages left.")
+        } else {
+            tr(
+                "치료하는 동안 공격받을 수 있습니다.",
+                "Enemies can attack during treatment.",
+            )
+        }));
+        lines.push(line(tr(
+            "1~6 부위 선택   F / Esc 취소",
+            "1-6 treat a part   F / Esc cancel",
+        )));
+        lines.push(line(tr(
+            "P 저장   R 재시작   Q 종료",
+            "P save   R restart   Q quit",
+        )));
+        lines
+    }
+}

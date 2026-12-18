@@ -7,6 +7,7 @@ mod items;
 mod preview;
 #[cfg(test)]
 mod tests;
+mod treatment;
 mod valley;
 
 use std::fmt::Display;
@@ -489,7 +490,7 @@ impl View {
             } else {
                 self.language.text("자동", "Auto")
             };
-            if game.encounter.is_some() {
+            if game.encounter.is_some() && game.world.injuries().is_none() {
                 let carried = game
                     .world
                     .instances()
@@ -596,7 +597,9 @@ impl View {
             }
             result
         };
-        if game.phase.finished() {
+        // The injury screen keeps its last action (including the chosen limb)
+        // visible on the final turn and moves elapsed time into the footer.
+        if game.phase.finished() && game.world.injuries().is_none() {
             return format!(
                 "{}  {} s{}",
                 tr("소요 시간", "Elapsed"),
@@ -633,14 +636,18 @@ impl View {
                     )
                 );
             }
-            Mode::Move | Mode::Overmap | Mode::Inventory | Mode::Nearby | Mode::Carried => {}
+            Mode::Move
+            | Mode::Overmap
+            | Mode::Inventory
+            | Mode::Nearby
+            | Mode::Carried
+            | Mode::Treat => {}
         }
         let Some((outcome, cost)) = game.last else {
             if game.survival {
                 let damage = game.world.attack_damage();
-                let duration = seconds(u64::from(
-                    game.world.load().elapsed(game.world.attack_cost()),
-                ));
+                let duration =
+                    seconds(u64::from(game.world.elapsed_cost(game.world.attack_cost())));
                 let duration = duration.strip_suffix(".00").unwrap_or(&duration);
                 return match self.language {
                     Language::Ko => {
@@ -657,6 +664,10 @@ impl View {
             )
             .into();
         };
+        let leg_injury = game
+            .world
+            .injuries()
+            .is_some_and(|health| !health.can_run());
         let description;
         let text = match outcome {
             Outcome::Charged(amount) | Outcome::Discharged(amount) => {
@@ -704,10 +715,17 @@ impl View {
             Outcome::Dropped(_) => tr("물건을 내려놓았습니다.", "Dropped the item."),
             Outcome::Running => tr("달리기를 시작합니다.", "Started running."),
             Outcome::Walking => tr("걷기로 전환했습니다.", "Switched to walking."),
+            Outcome::TooTired if leg_injury => tr(
+                "다리 부상으로 달릴 수 없습니다.",
+                "Your leg injury prevents running.",
+            ),
             Outcome::TooTired => tr(
                 "지구력이 10%를 넘어야 달릴 수 있습니다.",
                 "Need over 10% stamina to run. Wait with 5.",
             ),
+            Outcome::Moved if game.world.stopped_running() && leg_injury => {
+                tr("다리 부상으로 걷기로 전환", "Leg injury. Now walking.")
+            }
             Outcome::Moved if game.world.stopped_running() => {
                 tr("지구력 부족으로 걷기로 전환", "Low stamina. Now walking.")
             }
@@ -748,7 +766,22 @@ impl View {
             }
             Outcome::Hit => tr("좀비 공격", "Hit zombie"),
             Outcome::Killed => tr("좀비 처치!", "Zombie killed!"),
-            Outcome::Bandaged => tr("붕대 사용", "Bandaged"),
+            Outcome::Bandaged => {
+                if let Some(part) = game.world.last_treated() {
+                    description = format!(
+                        "{}  {}",
+                        tr("붕대 사용", "Bandaged"),
+                        self.language.body_part(part)
+                    );
+                    &description
+                } else {
+                    tr("붕대 사용", "Bandaged")
+                }
+            }
+            Outcome::FullHealth if game.world.injuries().is_some() => tr(
+                "이 부위는 치료할 필요가 없습니다.",
+                "This part needs no treatment.",
+            ),
             Outcome::FullHealth => tr("체력이 가득 찼습니다.", "Already at full health."),
             Outcome::NoBandage => tr("붕대가 없습니다.", "No bandages left."),
             Outcome::Wielded(Item::Bat) => tr("방망이를 들었습니다.", "Wielding the bat."),
@@ -925,6 +958,15 @@ impl View {
                         " Save failed. Check the path and permissions.",
                     ),
                 ),
+                None if session.mode == Mode::Treat => self.treatment_clock(game),
+                None if game.world.injuries().is_some()
+                    && matches!(
+                        session.mode,
+                        Mode::Move | Mode::Open | Mode::Close | Mode::Reach
+                    ) =>
+                {
+                    self.injury_summary(game, cols)
+                }
                 None if session.mode == Mode::Inventory => game
                     .world
                     .weapon_instance()
@@ -950,7 +992,9 @@ impl View {
                 None => String::new(),
             },
         ];
-        if session.mode.item_list() {
+        if session.mode == Mode::Treat {
+            lines.extend(self.treatment_panel(game, cols));
+        } else if session.mode.item_list() {
             let items = session.menu.rows(&game.world, session.mode);
             if session.notice.is_none() && hands::has_hand_gear(game) {
                 let selected = session.menu.index(&items).map(|i| items[i].id);
@@ -1003,7 +1047,21 @@ impl View {
                 " {}",
                 self.paint(PALE, self.message(session, cols))
             ));
-            if game.encounter.is_some() {
+            if game.phase.finished() && game.world.injuries().is_some() {
+                lines.push(format!(
+                    " {}  {} s   {}",
+                    tr("소요 시간", "Elapsed"),
+                    seconds(game.world.elapsed_moves()),
+                    tr("[;] 소지품 상세", "[;] Item details")
+                ));
+                lines.push(
+                    tr(
+                        " I 소지품   P 저장   R 재시작   Q 종료",
+                        " I inventory   P save   R restart   Q quit",
+                    )
+                    .into(),
+                );
+            } else if game.encounter.is_some() {
                 lines.push(
                     tr(
                         " WASD/방향키 이동·공격  O/C 문  / 사거리 공격  . 대기",
@@ -1012,10 +1070,17 @@ impl View {
                     .into(),
                 );
                 lines.push(
-                    tr(
-                        " I 소지품   F 붕대   P 저장   R 재시작   Q 종료",
-                        " I inventory   F heal   P save   R restart   Q quit",
-                    )
+                    if game.world.injuries().is_some() {
+                        tr(
+                            " I 소지품   F 치료   P 저장   R 재시작   Q 종료",
+                            " I inventory   F treat   P save   R restart   Q quit",
+                        )
+                    } else {
+                        tr(
+                            " I 소지품   F 붕대   P 저장   R 재시작   Q 종료",
+                            " I inventory   F heal   P save   R restart   Q quit",
+                        )
+                    }
                     .into(),
                 );
             } else if game.survival {
@@ -1027,10 +1092,17 @@ impl View {
                     .into(),
                 );
                 lines.push(
-                    tr(
-                        " E/T/Z 무기 V/X 방어구 F 붕대 P 저장 R 재시작 Q 종료",
-                        " E/T/Z weapon V/X armor F heal P save R reset Q quit",
-                    )
+                    if game.world.injuries().is_some() {
+                        tr(
+                            " E/T/Z 무기 V/X 방어구 F 치료 P 저장 R 재시작 Q 종료",
+                            " E/T/Z weapon V/X armor F treat P save R reset Q quit",
+                        )
+                    } else {
+                        tr(
+                            " E/T/Z 무기 V/X 방어구 F 붕대 P 저장 R 재시작 Q 종료",
+                            " E/T/Z weapon V/X armor F heal P save R reset Q quit",
+                        )
+                    }
                     .into(),
                 );
             } else {

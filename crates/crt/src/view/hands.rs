@@ -109,7 +109,7 @@ impl View {
             world.hand_encumbrance(Side::Right),
         );
         if let Some((id, cost)) = id.and_then(|id| world.handling_cost(id).map(|cost| (id, cost))) {
-            let time = seconds(u64::from(world.load().elapsed(cost)));
+            let time = seconds(u64::from(world.elapsed_cost(cost)));
             let mode = if world.is_two_handed(id) {
                 tr("양손 취급", "2H handling")
             } else {

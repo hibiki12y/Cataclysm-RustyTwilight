@@ -196,11 +196,17 @@ impl View {
                     load.volume_ml,
                     load.storage_ml,
                     tr("속도", "Speed"),
-                    load.speed()
+                    world.speed()
                 )),
             ),
             rule.clone(),
         ];
+        if world.injuries().is_some() {
+            lines.push(self.injury_summary(game, cols));
+            if !game.phase.finished() {
+                lines.push(line(tr("F  부위별 치료", "F  Treat wounds")));
+            }
+        }
         let mut carried = world
             .instances()
             .filter(|it| it.position.is_none())

@@ -16,10 +16,18 @@ fn range(a: Point, b: Point) -> u16 {
 impl World<'_> {
     /// A slow step can let several actors act more than once. Resolve each second in spawn order.
     pub(super) fn advance_zombies(&mut self, mut remaining: u32) {
+        if self.zombies.is_empty() {
+            self.advance_injuries(remaining, self.elapsed_moves);
+            return;
+        }
         while remaining != 0 {
             let slice = remaining.min(MOVES_PER_TURN);
             remaining -= slice;
             let now = self.elapsed_moves - u64::from(remaining);
+            self.advance_injuries(slice, now);
+            if self.hp == 0 {
+                return;
+            }
             for index in 0..self.zombies.len() {
                 let speed = self.zombies[index].stats.speed;
                 self.zombies[index].credit += u64::from(slice) * u64::from(speed);
@@ -153,9 +161,7 @@ impl World<'_> {
         let blocked = damage.min(jacket.saturating_add(shield));
         self.last_hit = Some((part, blocked));
         self.blocked_damage = self.blocked_damage.saturating_add(blocked);
-        let lost = (damage - blocked).min(self.hp);
-        self.hp -= lost;
-        self.damage_taken += lost;
+        self.receive_damage(part, damage - blocked, super::InjuryKind::Bash);
     }
 
     fn monster_step_cost(&self, actor: &Zombie, from: Point, to: Point) -> Option<u32> {
