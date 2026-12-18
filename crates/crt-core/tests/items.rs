@@ -44,6 +44,7 @@ fn world(catalog: &Catalog) -> World<'_> {
 const ZOMBIE: ZombieStats = ZombieStats {
     hp: 40,
     speed: 100,
+    attack_cost: 100,
     vision_night: 3,
     melee_dice: 4,
     melee_dice_sides: 1,

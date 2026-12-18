@@ -13,6 +13,7 @@ use serde_json::json;
 const BASIC: ZombieStats = ZombieStats {
     hp: 80,
     speed: 100,
+    attack_cost: 100,
     vision_night: 3,
     melee_dice: 1,
     melee_dice_sides: 1,
@@ -56,6 +57,10 @@ fn spawn_checks_both_occupancy_and_stats() {
     for stats in [
         ZombieStats { speed: 0, ..BASIC },
         ZombieStats { hp: 0, ..BASIC },
+        ZombieStats {
+            attack_cost: 0,
+            ..BASIC
+        },
         ZombieStats {
             vision_night: 0,
             ..BASIC

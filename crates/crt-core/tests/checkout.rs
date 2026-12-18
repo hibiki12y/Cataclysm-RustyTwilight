@@ -43,10 +43,12 @@ fn loads_checkout() {
     assert_eq!(catalog.furniture("f_minifridge_off").unwrap().cost, -1);
 }
 
-/// Pin the battery capacity and the pack size, potency and duration used in survival mode.
+/// Pin the battery, bandage and equipment values used in the terminal missions.
 #[test]
 fn reads_mission_supplies_from_bn() {
     assert_eq!(catalog().battery_capacity(), Some(500));
+    assert_eq!(catalog().bat_damage(), Some(26));
+    assert_eq!(catalog().jacket_protection(), Some(3));
     let stats = catalog().bandage().unwrap();
     assert_eq!(
         stats,

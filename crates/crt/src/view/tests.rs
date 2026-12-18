@@ -51,6 +51,7 @@ fn arena(enemy_x: u16, door: bool, supplies: Option<Point>) -> Session<'static> 
                 vision_night: 3,
                 melee_dice: 5,
                 melee_dice_sides: 1,
+                attack_cost: 100,
             },
         )
         .unwrap();

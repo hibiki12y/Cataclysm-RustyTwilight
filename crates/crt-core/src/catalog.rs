@@ -45,7 +45,27 @@ fn positive<T: TryFrom<u64>>(record: &serde_json::Value, field: &str) -> Result<
         .with_context(|| format!("expected a positive integer in range for {field}"))
 }
 
-/// Combat fields read from the base game's standalone `mon_zombie` definition.
+/// Standalone monster definitions used in the valley.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+pub enum ZombieKind {
+    Basic,
+    Decayed,
+    Tough,
+}
+
+impl ZombieKind {
+    pub const ALL: [Self; 3] = [Self::Basic, Self::Decayed, Self::Tough];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Basic => "mon_zombie",
+            Self::Decayed => "mon_zombie_rot",
+            Self::Tough => "mon_zombie_tough",
+        }
+    }
+}
+
+/// Combat fields read from a standalone BN monster definition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct ZombieStats {
     pub hp: u16,
@@ -53,6 +73,7 @@ pub struct ZombieStats {
     pub vision_night: u16,
     pub melee_dice: u8,
     pub melee_dice_sides: u8,
+    pub attack_cost: u16,
 }
 
 impl ZombieStats {
@@ -63,25 +84,28 @@ impl ZombieStats {
             vision_night: positive(record, "vision_night")?,
             melee_dice: positive(record, "melee_dice")?,
             melee_dice_sides: positive(record, "melee_dice_sides")?,
+            // mtype::attack_cost defaults to 100 when omitted in BN.
+            attack_cost: match record.get("attack_cost") {
+                None => 100,
+                Some(_) => positive(record, "attack_cost")?,
+            },
         })
     }
 
     /// Also check stats constructed directly by simulation clients.
     pub(crate) fn validate(self) -> Result<()> {
-        ensure!(self.hp > 0, "mon_zombie hp must be positive");
-        ensure!(self.speed > 0, "mon_zombie speed must be positive");
+        ensure!(self.hp > 0, "zombie hp must be positive");
+        ensure!(self.speed > 0, "zombie speed must be positive");
         ensure!(
             self.vision_night > 0,
-            "mon_zombie vision_night must be positive"
+            "zombie vision_night must be positive"
         );
-        ensure!(
-            self.melee_dice > 0,
-            "mon_zombie melee_dice must be positive"
-        );
+        ensure!(self.melee_dice > 0, "zombie melee_dice must be positive");
         ensure!(
             self.melee_dice_sides > 0,
-            "mon_zombie melee_dice_sides must be positive"
+            "zombie melee_dice_sides must be positive"
         );
+        ensure!(self.attack_cost > 0, "zombie attack_cost must be positive");
         Ok(())
     }
 }
@@ -105,7 +129,9 @@ pub struct Definition {
 pub struct Catalog {
     terrain: Definitions,
     furniture: Definitions,
-    zombie: Option<ZombieStats>,
+    zombies: BTreeMap<ZombieKind, ZombieStats>,
+    bat_damage: Option<u16>,
+    jacket_protection: Option<u16>,
     bandage: Option<BandageStats>,
     battery_capacity: Option<u16>,
     pub(crate) palettes: BTreeMap<String, Palette>,
@@ -182,7 +208,21 @@ impl Catalog {
 
     /// Terrain-only data sets can still be used for missions without enemies.
     pub fn zombie(&self) -> Option<ZombieStats> {
-        self.zombie
+        self.zombie_stats(ZombieKind::Basic)
+    }
+
+    pub fn zombie_stats(&self, kind: ZombieKind) -> Option<ZombieStats> {
+        self.zombies.get(&kind).copied()
+    }
+
+    /// Base bashing damage of a baseball bat.
+    pub fn bat_damage(&self) -> Option<u16> {
+        self.bat_damage
+    }
+
+    /// CRT uses the leather jacket's material thickness as flat protection.
+    pub fn jacket_protection(&self) -> Option<u16> {
+        self.jacket_protection
     }
 
     pub fn bandage(&self) -> Option<BandageStats> {
@@ -284,7 +324,9 @@ type Table = BTreeMap<String, Source>;
 struct Sources {
     terrain: Table,
     furniture: Table,
-    zombie: Option<ZombieStats>,
+    zombies: BTreeMap<ZombieKind, ZombieStats>,
+    bat_damage: Option<u16>,
+    jacket_protection: Option<u16>,
     bandage: Option<BandageStats>,
     battery_capacity: Option<u16>,
     palettes: BTreeMap<String, Palette>,
@@ -310,41 +352,8 @@ impl Sources {
     fn add_record(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
         let header: Header = serde_json::from_str(text)?;
         let table = match header.kind.as_ref() {
-            kind @ ("MONSTER" | "MAGAZINE" | "COMESTIBLE") => {
-                // Only decode fields for the standalone definitions used by CRT.
-                #[derive(Deserialize)]
-                struct RecordId {
-                    #[serde(default)]
-                    id: serde_json::Value,
-                }
-                let record = serde_json::from_str::<RecordId>(text)?;
-                match (kind, record.id.as_str()) {
-                    ("MONSTER", Some("mon_zombie")) => {
-                        ensure!(self.zombie.is_none(), "duplicate MONSTER mon_zombie");
-                        self.zombie = Some(
-                            ZombieStats::read(&serde_json::from_str(text)?)
-                                .context("mon_zombie")?,
-                        );
-                    }
-                    ("MAGAZINE", Some("medium_battery_cell")) => {
-                        ensure!(
-                            self.battery_capacity.is_none(),
-                            "duplicate MAGAZINE medium_battery_cell"
-                        );
-                        self.battery_capacity = Some(
-                            positive(&serde_json::from_str(text)?, "capacity")
-                                .context("medium_battery_cell")?,
-                        );
-                    }
-                    ("COMESTIBLE", Some("bandages")) => {
-                        ensure!(self.bandage.is_none(), "duplicate COMESTIBLE bandages");
-                        self.bandage = Some(
-                            BandageStats::read(&serde_json::from_str(text)?).context("bandages")?,
-                        );
-                    }
-                    _ => {}
-                }
-                return Ok(());
+            kind @ ("MONSTER" | "MAGAZINE" | "COMESTIBLE" | "GENERIC" | "ARMOR") => {
+                return self.add_stats(kind, text);
             }
             "region_settings" => {
                 if let Some(settings) = RegionSettings::read(text)? {
@@ -392,6 +401,46 @@ impl Sources {
         Ok(())
     }
 
+    /// Only decode fields for the standalone definitions used by CRT.
+    fn add_stats(&mut self, kind: &str, text: &str) -> Result<()> {
+        #[derive(Deserialize)]
+        struct RecordId {
+            #[serde(default)]
+            id: serde_json::Value,
+        }
+        let record = serde_json::from_str::<RecordId>(text)?;
+        let Some(id) = record.id.as_str() else {
+            return Ok(());
+        };
+        let (slot, field) = match (kind, id) {
+            ("MONSTER", _) => {
+                if let Some(zombie) = ZombieKind::ALL.into_iter().find(|k| k.id() == id) {
+                    ensure!(
+                        !self.zombies.contains_key(&zombie),
+                        "duplicate MONSTER {id}"
+                    );
+                    let stats =
+                        ZombieStats::read(&serde_json::from_str(text)?).context(zombie.id())?;
+                    self.zombies.insert(zombie, stats);
+                }
+                return Ok(());
+            }
+            ("COMESTIBLE", "bandages") => {
+                ensure!(self.bandage.is_none(), "duplicate COMESTIBLE bandages");
+                self.bandage =
+                    Some(BandageStats::read(&serde_json::from_str(text)?).context("bandages")?);
+                return Ok(());
+            }
+            ("MAGAZINE", "medium_battery_cell") => (&mut self.battery_capacity, "capacity"),
+            ("GENERIC", "bat") => (&mut self.bat_damage, "bashing"),
+            ("ARMOR", "jacket_leather") => (&mut self.jacket_protection, "material_thickness"),
+            _ => return Ok(()),
+        };
+        ensure!(slot.is_none(), "duplicate {kind} {id}");
+        *slot = Some(positive(&serde_json::from_str(text)?, field).with_context(|| id.to_owned())?);
+        Ok(())
+    }
+
     fn resolve(self) -> Result<Catalog> {
         ensure!(
             !self.terrain.is_empty() || !self.furniture.is_empty(),
@@ -400,7 +449,9 @@ impl Sources {
         let mut catalog = Catalog {
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
-            zombie: self.zombie,
+            zombies: self.zombies,
+            bat_damage: self.bat_damage,
+            jacket_protection: self.jacket_protection,
             bandage: self.bandage,
             battery_capacity: self.battery_capacity,
             palettes: self.palettes,
