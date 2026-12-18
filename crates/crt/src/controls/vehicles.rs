@@ -4,7 +4,7 @@
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     vehicles::{Vehicle, VehicleAction, VehicleWork},
-    ItemInstance, World,
+    Direction, ItemInstance, World,
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +24,10 @@ pub enum VehicleInput {
     Repair,
     Remove,
     Install,
+    Build,
+    Extend,
+    Fold,
+    Unfold,
 }
 
 impl VehicleInput {
@@ -39,11 +43,27 @@ impl VehicleInput {
             Repair => 'm',
             Remove => 'x',
             Install => 'i',
+            Build => 'n',
+            Extend => 'h',
+            Fold => 'z',
+            Unfold => 'v',
         }
     }
 
     pub fn work(self) -> bool {
-        matches!(self, Self::Repair | Self::Remove | Self::Install)
+        matches!(
+            self,
+            Self::Repair | Self::Remove | Self::Install | Self::Extend
+        )
+    }
+    pub fn assembly(self) -> bool {
+        matches!(self, Self::Build | Self::Extend | Self::Fold | Self::Unfold)
+    }
+    pub fn targeted(self) -> bool {
+        matches!(self, Self::Build | Self::Extend | Self::Unfold)
+    }
+    pub fn independent(self) -> bool {
+        matches!(self, Self::Build | Self::Unfold)
     }
     pub fn transfer(self) -> bool {
         matches!(self, Self::Refuel | Self::Charge | Self::Discharge)
@@ -71,6 +91,8 @@ pub struct VehicleMenu {
     pub amount: Option<u32>,
     pub part: String,
     pub editing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<char>,
     typing: bool,
     #[serde(skip)]
     pub blocked: bool,
@@ -126,7 +148,24 @@ impl VehicleMenu {
             .collect()
     }
 
-    fn len(&self, world: &World, v: &Vehicle) -> usize {
+    pub fn heading(&self) -> Direction {
+        match self.direction {
+            Some('w') => Direction::North,
+            Some('s') => Direction::South,
+            Some('a') => Direction::West,
+            _ => Direction::East,
+        }
+    }
+    pub fn len(&self, world: &World, v: Option<&Vehicle>) -> usize {
+        if self.input == VehicleInput::Build {
+            return world.initial_frames().len();
+        }
+        if self.input == VehicleInput::Unfold {
+            return world.folded_vehicles().count();
+        }
+        let Some(v) = v else {
+            return 0;
+        };
         if self.input.work() {
             v.parts.len()
         } else if self.input == VehicleInput::Drive {
@@ -145,23 +184,37 @@ impl VehicleMenu {
             return false;
         }
         let vehicles = Self::nearby(world);
-        let Some(v) = vehicles.get(self.vehicle) else {
+        let v = vehicles.get(self.vehicle).copied();
+        if self.input.assembly()
+            && (!world.vehicle_assembly_enabled() || world.boarded_vehicle().is_some())
+        {
+            return false;
+        }
+        if self.input.independent() {
+            if self.vehicle != 0 {
+                return false;
+            }
+        } else if v.is_none() {
             return vehicles.is_empty() && *self == Self::default();
-        };
+        }
         let count = self.len(world, v);
         self.index < count.max(1)
             && (!self.typing || (count > 0 && self.amount.is_none() && !self.editing))
             && (self.amount.is_none() || (count > 0 && self.input.transfer()))
             && (self.input != VehicleInput::Refuel
                 || self.amount.unwrap_or_default() <= u32::from(u16::MAX))
-            && (self.input == VehicleInput::Install || (self.part.is_empty() && !self.editing))
+            && (matches!(self.input, VehicleInput::Install | VehicleInput::Extend)
+                || (self.part.is_empty() && !self.editing))
+            && self
+                .direction
+                .map_or(true, |d| self.input.targeted() && "wasd".contains(d))
             && self.part.len() <= 80
             && self.part.chars().all(part_char)
     }
 
     fn select(&mut self, input: VehicleInput) {
         *self = Self {
-            vehicle: self.vehicle,
+            vehicle: if input.independent() { 0 } else { self.vehicle },
             input,
             ..Default::default()
         };
@@ -196,8 +249,15 @@ impl VehicleMenu {
         let mut command = format!("${}", "]".repeat(self.vehicle));
         if self.input != VehicleInput::Drive {
             command.push(self.input.key());
-            command.push_str(&(self.index + 1).to_string());
-            if self.input == VehicleInput::Install {
+            if self.input != VehicleInput::Fold {
+                command.push_str(&(self.index + 1).to_string());
+            }
+            if let Some(dir) = self.direction {
+                command.push(dir);
+            }
+            if self.input == VehicleInput::Install
+                || (self.input == VehicleInput::Extend && !self.part.is_empty())
+            {
                 command.push_str(&format!("/{}.", self.part));
             }
             if let Some(amount) = self.amount {
@@ -212,10 +272,13 @@ impl VehicleMenu {
 /// Return the actions after a complete canonical installation. Input begins
 /// immediately after the vehicle key and can contain literal command letters.
 pub(crate) fn install_suffix(command: &str) -> Option<&str> {
-    let (row, input) = command
-        .trim_start_matches(']')
-        .strip_prefix('i')?
-        .split_once('/')?;
+    let work = command.trim_start_matches(']');
+    let (row, input) = work.strip_prefix(['i', 'h'])?.split_once('/')?;
+    let row = if work.starts_with('h') {
+        row.strip_suffix(['w', 'a', 's', 'd']).unwrap_or(row)
+    } else {
+        row
+    };
     let (id, tail) = input.split_once("..")?;
     (!row.is_empty()
         && row.bytes().all(|b| b.is_ascii_digit())
@@ -236,82 +299,141 @@ impl Mission<'_> {
 
     fn use_vehicle(&mut self, menu: &VehicleMenu, key: char) -> Result<()> {
         use VehicleInput::*;
-        let v = *VehicleMenu::nearby(&self.world)
-            .get(menu.vehicle)
-            .context("no vehicle nearby")?;
-        let id = v.id;
-        let report = if menu.input.work() {
-            let work = match menu.input {
-                Repair => VehicleWork::Repair(menu.index),
-                Remove => VehicleWork::Remove(menu.index),
-                _ => {
-                    ensure!(!menu.part.is_empty(), "enter a vehicle part id");
-                    VehicleWork::Install {
-                        part: menu.part.clone(),
-                        offset: v.parts.get(menu.index).context("invalid mount")?.offset,
-                    }
-                }
-            };
-            let mut next = self.world.clone();
-            let result = next.vehicle_work(
-                id,
-                work,
-                self.recipes().context("missing recipes")?,
-                &self.training().context("missing skills")?.skills,
-            )?;
-            self.world = next;
-            result
-        } else {
-            let action = if menu.input == Drive {
-                use VehicleAction::*;
-                match key {
-                    'b' => {
-                        if self.world.boarded_vehicle().is_some() {
-                            Exit
-                        } else {
-                            Board
-                        }
-                    }
-                    'e' => {
-                        if v.engine_on {
-                            Stop
-                        } else {
-                            Start
-                        }
-                    }
-                    'l' => ToggleLights,
-                    '5' => Brake,
-                    'w' | 's' | 'a' | 'd' | '.' => Drive {
-                        steer: i8::from(key == 'd') - i8::from(key == 'a'),
-                        throttle: i8::from(key == 'w') - i8::from(key == 's'),
-                    },
-                    _ => bail!("unknown driving action"),
-                }
-            } else {
-                let item = menu
-                    .items(&self.world, v)
+        let (id, report) = if menu.input.independent() {
+            let at = self
+                .world
+                .player()
+                .neighbor(menu.heading())
+                .context("outside map")?;
+            if menu.input == Build {
+                let frame = self
+                    .world
+                    .initial_frames()
                     .get(menu.index)
-                    .context("no eligible item")?
+                    .context("no frame available")?
+                    .0
+                    .to_owned();
+                let skills = self.training().context("missing skills")?.skills.clone();
+                let recipes = self.recipes().context("missing recipes")?;
+                self.world.build_vehicle(at, &frame, recipes, &skills)?
+            } else {
+                let id = self
+                    .world
+                    .folded_vehicles()
+                    .nth(menu.index)
+                    .context("no folded vehicle available")?
+                    .0
                     .id;
-                ensure!(menu.amount != Some(0), "enter an amount");
-                let amount = menu.amount.unwrap_or(u32::MAX);
-                match menu.input {
-                    Store => VehicleAction::Store(item),
-                    Take => VehicleAction::Retrieve(item),
-                    Refuel => VehicleAction::Refuel {
-                        item,
-                        amount: amount.min(u32::from(u16::MAX)) as u16,
-                    },
-                    Charge => VehicleAction::Charge { item, amount },
-                    Discharge => VehicleAction::Discharge { item, amount },
-                    _ => unreachable!(),
+                (id, self.world.unfold_vehicle(id, at)?)
+            }
+        } else {
+            let v = *VehicleMenu::nearby(&self.world)
+                .get(menu.vehicle)
+                .context("no vehicle nearby")?;
+            let id = v.id;
+            let report = if menu.input == Fold {
+                self.world.fold_vehicle(id)?
+            } else if menu.input.work() {
+                let work = match menu.input {
+                    Repair => VehicleWork::Repair(menu.index),
+                    Remove => VehicleWork::Remove(menu.index),
+                    Extend => {
+                        let anchor = v.parts.get(menu.index).context("invalid anchor")?;
+                        let part = if menu.part.is_empty() {
+                            &anchor.part
+                        } else {
+                            &menu.part
+                        };
+                        let [x, y] = anchor.offset;
+                        let (dx, dy) = match menu.heading() {
+                            Direction::North => (0, -1),
+                            Direction::West => (-1, 0),
+                            Direction::South => (0, 1),
+                            _ => (1, 0),
+                        };
+                        let offset = [
+                            x.checked_add(dx).context("invalid mount")?,
+                            y.checked_add(dy).context("invalid mount")?,
+                        ];
+                        ensure!(
+                            !v.parts.iter().any(|p| p.offset == offset),
+                            "choose an empty mount"
+                        );
+                        VehicleWork::Install {
+                            part: part.clone(),
+                            offset,
+                        }
+                    }
+                    _ => {
+                        ensure!(!menu.part.is_empty(), "enter a vehicle part id");
+                        VehicleWork::Install {
+                            part: menu.part.clone(),
+                            offset: v.parts.get(menu.index).context("invalid mount")?.offset,
+                        }
+                    }
+                };
+                let mut next = self.world.clone();
+                let result = next.vehicle_work(
+                    id,
+                    work,
+                    self.recipes().context("missing recipes")?,
+                    &self.training().context("missing skills")?.skills,
+                )?;
+                self.world = next;
+                result
+            } else {
+                let action = if menu.input == Drive {
+                    use VehicleAction::*;
+                    match key {
+                        'b' => {
+                            if self.world.boarded_vehicle().is_some() {
+                                Exit
+                            } else {
+                                Board
+                            }
+                        }
+                        'e' => {
+                            if v.engine_on {
+                                Stop
+                            } else {
+                                Start
+                            }
+                        }
+                        'l' => ToggleLights,
+                        '5' => Brake,
+                        'w' | 's' | 'a' | 'd' | '.' => Drive {
+                            steer: i8::from(key == 'd') - i8::from(key == 'a'),
+                            throttle: i8::from(key == 'w') - i8::from(key == 's'),
+                        },
+                        _ => bail!("unknown driving action"),
+                    }
+                } else {
+                    let item = menu
+                        .items(&self.world, v)
+                        .get(menu.index)
+                        .context("no eligible item")?
+                        .id;
+                    ensure!(menu.amount != Some(0), "enter an amount");
+                    let amount = menu.amount.unwrap_or(u32::MAX);
+                    match menu.input {
+                        Store => VehicleAction::Store(item),
+                        Take => VehicleAction::Retrieve(item),
+                        Refuel => VehicleAction::Refuel {
+                            item,
+                            amount: amount.min(u32::from(u16::MAX)) as u16,
+                        },
+                        Charge => VehicleAction::Charge { item, amount },
+                        Discharge => VehicleAction::Discharge { item, amount },
+                        _ => unreachable!(),
+                    }
+                };
+                if matches!(action, VehicleAction::Drive { .. } | VehicleAction::Brake) {
+                    self.drive(action)?
+                } else {
+                    self.world.vehicle_action(id, action)?
                 }
             };
-            if matches!(action, VehicleAction::Drive { .. } | VehicleAction::Brake) {
-                self.drive(action)?
-            } else {
-                self.world.vehicle_action(id, action)?
-            }
+            (id, report)
         };
         self.clear_work_reports();
         self.campaign.as_mut().expect("campaign").vehicle_report = Some(VehicleFeedback {
@@ -339,11 +461,19 @@ impl Session<'_> {
         let nearby = VehicleMenu::nearby(world);
         let mut info = json!(menu);
         info["nearby"] = json!(nearby.iter().map(|v| v.id).collect::<Vec<_>>());
-        if let Some(v) = nearby.get(menu.vehicle) {
+        if menu.input.independent() {
+            info["rows"] = json!(menu.len(world, None));
+            info["target"] = json!(world.player().neighbor(menu.heading()));
+            if menu.input == VehicleInput::Build {
+                info["frames"] = json!(world.initial_frames());
+            } else {
+                info["folded"]=json!(world.folded_vehicles().map(|(v,it)|json!({"vehicle":v.id,"item":it.id,"dimensions":world.dimensions(it)})).collect::<Vec<_>>());
+            }
+        } else if let Some(v) = nearby.get(menu.vehicle) {
             info["selected"] = json!(v.id);
             info["capacity"] = json!(world.vehicle_capacity(v.id));
             info["storage"] = json!(world.vehicle_storage(v.id));
-            info["rows"] = json!(menu.len(world, v));
+            info["rows"] = json!(menu.len(world, Some(v)));
             if menu.input.work() {
                 info["mount"] = json!(v.parts.get(menu.index));
             } else if menu.input != VehicleInput::Drive {
@@ -393,9 +523,25 @@ impl Session<'_> {
         ensure!(!self.mission.phase.finished(), "cannot drive after death");
         let world = &self.mission.world;
         let vehicles = VehicleMenu::nearby(world);
-        let v = *vehicles.get(menu.vehicle).context("no vehicle nearby")?;
+        let v = vehicles.get(menu.vehicle).copied();
+        if let Some(tab) = [Build, Extend, Fold, Unfold]
+            .into_iter()
+            .find(|tab| tab.key() == key)
+        {
+            ensure!(
+                world.vehicle_assembly_enabled()
+                    && world.boarded_vehicle().is_none()
+                    && (tab.independent() || v.is_some()),
+                "assembly unavailable"
+            );
+            menu.select(tab);
+            return Ok(());
+        }
+        ensure!(menu.input.independent() || v.is_some(), "no vehicle nearby");
         match key {
-            '[' | ']' => {
+            'w' | 'a' | 's' | 'd' if menu.input.targeted() => menu.direction = Some(key),
+            'g' if menu.input.independent() => menu.select(Drive),
+            '[' | ']' if !vehicles.is_empty() => {
                 let len = vehicles.len();
                 let vehicle = (menu.vehicle + if key == '[' { len - 1 } else { 1 }) % len;
                 *menu = VehicleMenu {
@@ -403,7 +549,7 @@ impl Session<'_> {
                     ..Default::default()
                 };
             }
-            '/' if menu.input == Install => {
+            '/' if matches!(menu.input, Install | Extend) => {
                 menu.part.clear();
                 menu.editing = true;
                 menu.typing = false;
@@ -439,6 +585,7 @@ impl Session<'_> {
                 self.commit_commands();
             }
             _ => {
+                ensure!(v.is_some(), "no vehicle nearby");
                 let tab = [
                     Drive, Store, Take, Refuel, Charge, Discharge, Repair, Remove, Install,
                 ]

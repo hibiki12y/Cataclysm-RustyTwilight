@@ -431,7 +431,9 @@ impl World<'_> {
 
     /// Remove one unequipped unit, for example when installing a battery at the relay.
     pub fn consume(&mut self, item: Item) -> bool {
-        if self.hp == 0 {
+        if self.hp == 0
+            || (self.vehicle_assembly_enabled() && self.item_id(item) == "generic_folded_vehicle")
+        {
             return false;
         }
         let Some((&first, _)) = self

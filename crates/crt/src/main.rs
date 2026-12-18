@@ -126,6 +126,10 @@ const HELP: &str =
                    L toggles lights, O stores cargo, T retrieves it, F refuels,
                    C charges a cell and U charges the vehicle. M repairs, X removes
                    and I installs a part by /id. W/S throttle, A/D steer, 5 brakes.
+                   $N starts a chassis with a nearby frame. H extends a selected
+                   mount (optional /id). W/A/S/D choose direction and . confirms.
+                   Z folds an empty parked vehicle and $V unfolds a nearby one.
+                   Try --campaign --profession mechanic --skill fabrication:2.
   --list-vehicles       List vehicles. Use --vehicle-info ID for the ordered mounts.
   --list-vehicle-parts  List parts. Use --vehicle-part-info ID for tools and flags.
   --list-vehicle-groups List spawn groups. Use --vehicle-group-info ID for weights.

@@ -12,7 +12,14 @@ use std::{
     sync::Arc,
 };
 
-const KINDS: &[&str] = &["vehicle_part", "vehicle", "vehicle_group", "mapgen", "AMMO"];
+const KINDS: &[&str] = &[
+    "vehicle_part",
+    "vehicle",
+    "vehicle_group",
+    "mapgen",
+    "AMMO",
+    "construction",
+];
 
 #[derive(Clone, Debug, Serialize)]
 pub struct PartDefinition {
@@ -22,6 +29,9 @@ pub struct PartDefinition {
     pub durability: u16,
     pub flags: BTreeSet<String>,
     pub size_ml: u64,
+    /// Included in the assembly rules fingerprint, separately from v31.
+    #[serde(skip)]
+    pub folded_ml: u64,
     pub power: i32,
     pub epower: i32,
     pub consumption: u32,
@@ -49,6 +59,8 @@ pub(super) struct Rules {
     pub groups: BTreeMap<String, Vec<(String, u32)>>,
     pub placements: BTreeMap<String, Vec<super::place::Variant>>,
     pub fuel_j: BTreeMap<String, u32>,
+    #[serde(skip)]
+    pub start: Option<Value>,
     #[serde(skip)]
     pub hash: u64,
 }
@@ -137,11 +149,13 @@ fn read_part(row: &Value) -> Result<PartDefinition> {
     // BN derives FOLDABLE after applying parent data and flag edits. The
     // generated directional variants must inherit the resolved flag too.
     let mut flags = catalog::string_set(&row["flags"])?;
+    let mut folded_ml = 0;
     if let Some(value) = row.get("folded_volume") {
         let ml = catalog::volume_ml(value).context("invalid folded vehicle volume")?;
         ensure!(ml >= 0, "negative folded vehicle volume");
         if ml > 0 {
             flags.insert("FOLDABLE".to_owned());
+            folded_ml = ml as u64;
         }
     }
     let size_ml = match row.get("size") {
@@ -161,6 +175,7 @@ fn read_part(row: &Value) -> Result<PartDefinition> {
         symbol: text(&row["symbol"]).chars().next().unwrap_or('#'),
         flags,
         size_ml,
+        folded_ml,
         durability,
         fuels,
         power: integer("power")?,
@@ -263,6 +278,15 @@ impl VehicleCatalog {
         let mut prototypes = vec![];
         for (index, mut row) in rows.into_iter().enumerate() {
             let overlay = index >= base_len;
+            if row["type"] == "construction" {
+                if row["vehicle_start"] == true && row["post_special"] == "done_vehicle" {
+                    ensure!(
+                        rules.start.replace(row).is_none() || overlay,
+                        "duplicate vehicle construction"
+                    );
+                }
+                continue;
+            }
             if row["type"] == "mapgen" {
                 super::place::read(&mut rules, &row)?;
                 continue;

@@ -137,15 +137,23 @@ impl<'a> Mission<'a> {
             } else {
                 Direction::West
             };
-            // An occupied curb must not prevent a scenario from starting.
-            // Keep a tool at the saddle, within reach from either side.
-            if self
-                .world
-                .spawn_vehicle("bicycle_electric", bike, dir, 60)
-                .is_ok()
-                && data.item_kind("screwdriver").is_some()
-            {
-                self.world.place_single_by_id(bike, "screwdriver")?;
+            // The home mechanic can reclaim both end frames from a pedal
+            // bicycle. All its components must still be removed with tools.
+            let salvage = self.world.vehicle_assembly_enabled()
+                && self.character().is_some_and(|p| p.profession == "mechanic");
+            let model = if salvage {
+                "bicycle"
+            } else {
+                "bicycle_electric"
+            };
+            if self.world.spawn_vehicle(model, bike, dir, 60).is_ok() {
+                if salvage && data.item_kind("hacksaw").is_some() {
+                    self.world.place_single_by_id(bike, "hacksaw")?;
+                }
+                // Keep a tool at the saddle, within reach from either side.
+                if data.item_kind("screwdriver").is_some() {
+                    self.world.place_single_by_id(bike, "screwdriver")?;
+                }
             }
             self.park_roadside_vehicle();
             self.world.finish_start_observation()?;

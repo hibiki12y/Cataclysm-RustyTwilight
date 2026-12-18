@@ -21,6 +21,18 @@ impl Language {
             Repair => self.text("수리", "Repair"),
             Remove => self.text("분리", "Remove"),
             Install => self.text("설치", "Install"),
+            Build => self.text("새 차체", "New chassis"),
+            Extend => self.text("차체 연장", "Extend chassis"),
+            Fold => self.text("접기", "Fold"),
+            Unfold => self.text("펼치기", "Unfold"),
+        }
+    }
+
+    fn vehicle_name(self, v: &Vehicle) -> &str {
+        if v.prototype == "none" {
+            self.text("조립 차량", "Custom vehicle")
+        } else {
+            &v.prototype
         }
     }
 
@@ -110,14 +122,94 @@ impl View {
                 tr("일시 정지", "PAUSED")
             )),
         );
+        let assembly = world.vehicle_assembly_enabled() && world.boarded_vehicle().is_none();
+        let actions = line(tr(
+            "N 새 차체   H 연장   Z 접기   V 펼치기",
+            "N new chassis   H extend   Z fold   V unfold",
+        ));
+        if menu.input.independent() {
+            let mut lines = vec![title, rule.clone()];
+            let choices = if menu.input == Build {
+                world
+                    .initial_frames()
+                    .into_iter()
+                    .map(|(part, item)| format!("{part}   {item}"))
+                    .collect::<Vec<_>>()
+            } else {
+                world
+                    .folded_vehicles()
+                    .map(|(v, item)| {
+                        let (mg, ml) = world.dimensions(item);
+                        format!(
+                            "#{}  {}   {} g   {ml} ml",
+                            item.id,
+                            lang.vehicle_name(v),
+                            mg / 1000
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            if choices.is_empty() {
+                lines.push(line(if menu.input == Build {
+                    tr(
+                        "주변에 시작 프레임이 없습니다.",
+                        "No starter frame in reach.",
+                    )
+                } else {
+                    tr(
+                        "주변에 접은 차량이 없습니다.",
+                        "No folded vehicle in reach.",
+                    )
+                }));
+            }
+            let page = usize::from(rows.saturating_sub(12)).max(1);
+            for (i, choice) in choices
+                .iter()
+                .enumerate()
+                .skip(menu.index / page * page)
+                .take(page)
+            {
+                let mark = if i == menu.index { ">" } else { " " };
+                lines.push(self.paint(
+                    if i == menu.index { AMBER } else { WATER },
+                    line(&format!("{mark} {}   {choice}", i + 1)),
+                ));
+            }
+            lines.push(rule);
+            lines.push(line(&format!(
+                "W/A/S/D  {} {}    J/K {}    . {}",
+                tr("놓을 방향", "place"),
+                arrow(menu.heading()),
+                tr("선택", "select"),
+                tr("실행", "confirm")
+            )));
+            if menu.blocked {
+                lines.push(self.paint(
+                    DANGER,
+                    line(tr(
+                        "빈 땅과 재료를 확인하세요.",
+                        "Check the site and materials.",
+                    )),
+                ));
+            }
+            lines.push(close);
+            return lines;
+        }
         let Some(v) = vehicles.get(menu.vehicle) else {
             return vec![
                 title,
                 rule,
-                line(tr(
-                    "차량(V) 옆으로 이동하세요.",
-                    "Stand next to a vehicle (V).",
-                )),
+                if assembly {
+                    line(tr(
+                        "N 새 차체 조립   V 접은 차량 펼치기",
+                        "N start a chassis   V unfold vehicle",
+                    ))
+                } else {
+                    line(tr(
+                        "차량(V) 옆으로 이동하세요.",
+                        "Stand next to a vehicle (V).",
+                    ))
+                },
                 close,
             ];
         };
@@ -137,7 +229,7 @@ impl View {
                     menu.vehicle + 1,
                     vehicles.len(),
                     v.id,
-                    v.prototype
+                    lang.vehicle_name(v)
                 )),
             ),
             line(&lang.vehicle_state(world, v)),
@@ -178,6 +270,18 @@ impl View {
                     "M repair   X remove   I install",
                 )),
             ]);
+            if assembly {
+                lines.push(actions);
+            }
+        } else if menu.input == Fold {
+            lines.push(line(tr(
+                "적재함을 비우고 시동과 조명을 꺼야 합니다.",
+                "Empty cargo and turn off the engine and lights.",
+            )));
+            lines.push(line(tr(
+                "모든 부품이 접이식이면 . 으로 접습니다.",
+                "Press . to fold if all parts are foldable.",
+            )));
         } else {
             let page = usize::from(rows.saturating_sub(15)).max(1);
             let start = menu.index / page * page;
@@ -212,7 +316,15 @@ impl View {
                     lines.push(line(tr("사용할 물품이 없습니다.", "No eligible items.")));
                 }
             }
-            if menu.input == Install {
+            if menu.input == Extend {
+                lines.push(line(&format!(
+                    "W/A/S/D   {} {}   {}",
+                    tr("차체 기준", "local"),
+                    arrow(menu.heading()),
+                    tr("기본값은 선택 부품", "default selected part")
+                )));
+            }
+            if matches!(menu.input, Install | Extend) {
                 let cursor = if menu.editing { "_" } else { "" };
                 let offset = menu.part.len().saturating_sub(width.saturating_sub(16));
                 lines.push(line(&format!(

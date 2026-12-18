@@ -5,6 +5,13 @@ use super::*;
 use crt_core::vehicles::VehicleCatalog;
 
 fn garage(model: &str, fuel: u8) -> Mission<'static> {
+    let mut game = empty_garage();
+    game.world
+        .spawn_vehicle(model, Point { x: 10, y: 10 }, Direction::East, fuel)
+        .unwrap();
+    game
+}
+fn empty_garage() -> Mission<'static> {
     let mut game = campaign(None).mission;
     let (data, _) = populated_catalog();
     static VEHICLES: OnceLock<VehicleCatalog> = OnceLock::new();
@@ -18,9 +25,6 @@ fn garage(model: &str, fuel: u8) -> Mission<'static> {
     world.enable_training(game.character().unwrap()).unwrap();
     world
         .enable_vehicles(cars, game.calendar().unwrap())
-        .unwrap();
-    world
-        .spawn_vehicle(model, Point { x: 10, y: 10 }, Direction::East, fuel)
         .unwrap();
     game.world = world;
     game
@@ -198,4 +202,60 @@ fn workbench_part_selection_and_id_entry_survive_replay() {
         game.mission.world.vehicle(1),
         replay.mission.world.vehicle(1)
     );
+}
+
+/// The assembly and deployment pages remain usable with no nearby vehicle.
+/// Check both translations and minimum-size rendering through ordinary keys.
+#[test]
+fn assembly_actions_stay_visible_before_and_after_folding() {
+    let mut initial = empty_garage();
+    initial
+        .world
+        .enable_settlement(initial.calendar().unwrap())
+        .unwrap();
+    initial.world.enable_vehicle_assembly().unwrap();
+    let mut game = Session::new(initial);
+    let tile = game
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::East)
+        .unwrap();
+    game.mission
+        .world
+        .place_single_by_id(tile, "foldframe")
+        .unwrap();
+    game.replay("$n1s").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            "folding_frame",
+            "foldframe",
+            lang.text("놓을 방향", "place"),
+        ] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    });
+    game.replay(".$h1d").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            lang.text("조립 차량", "Custom vehicle"),
+            lang.text("차체 기준", "local"),
+            "folding_frame",
+        ] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    });
+    let before = game.mission.world.elapsed_moves();
+    assert!(game.key('.').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    game.replay("z.$v1s").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("조립 차량", "Custom vehicle")),
+            "{screen}"
+        );
+        assert!(screen.contains(" ml"), "{screen}");
+    });
+    game.key('.').unwrap();
+    assert!(game.mission.world.folded_vehicles().next().is_none());
 }

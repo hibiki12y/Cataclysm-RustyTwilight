@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.39.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.40.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -481,6 +481,22 @@ cargo run --quiet --locked -- --campaign --magical-nights --shelter-item druid_s
 [시전](crt-core/src/world/magic/progression.rs)은 실패 시 경험치 일부를, 성공 시 주문에 맞는 경험치를 줍니다. 채혈 비용은 지불 가능한 가장 건강한 부위에서 차감합니다.
 [조준](crt-core/src/world/magic/targeting.rs)은 투사체가 통과할 수 없는 칸 직전의 지점을 구하고 폭발, 직선, 부채꼴 범위를 나눕니다.
 지속 피해의 초당 처리와 경계 타일, 아군·NPC를 향한 주문은 BN의 동작과 다릅니다. 이전 캠페인은 기존 교재와 시전 규칙을 유지합니다.
+
+## 접이식 자전거 조립하기
+
+첫 프레임과 공구를 준비한 뒤 **$ N**을 누르세요. 부품을 고르고 **W/A/S/D**로 옆의 빈 평지를 지정한 뒤 **.**으로 확정합니다.
+**$ H**로 프레임을 연장하고 **$ I**로 부품을 장착합니다. 다른 부품을 쓰려면 **/** 뒤에 부품 ID를 입력하세요.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --profession mechanic --skill fabrication:2 --replay-file crates/crt/data/folding-bike.keys --save bike-v040.json
+```
+
+시드 42의 정비공이 기존 자전거에서 부품을 떼어 접이식 프레임 두 개를 만들고, 부품 여덟 개로 새 자전거를 조립합니다.
+**$ Z**로 접고 **$ V**로 다시 펼친 뒤 주행하고 내려서 저장합니다. 접기 전에는 짐을 내리고 조명과 동력을 끄세요.
+
+[조립 작업](crt-core/src/world/vehicles/assembly.rs)은 첫 프레임의 건설 조건과 이후 부품별 정비 조건을 따로 검사합니다.
+이 예제의 첫 프레임은 60,000 이동력, 두 번째는 360,000 이동력과 용접 전지 50을 씁니다. 모든 부품이 접혀야 하며 탑승자와 짐이 없는 정차 차량만 접습니다.
+조립 한 건의 시간은 한 번에 흐릅니다. 펼치면 동쪽을 바라봅니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -1060,7 +1076,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.39.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.38.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.40.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.39.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

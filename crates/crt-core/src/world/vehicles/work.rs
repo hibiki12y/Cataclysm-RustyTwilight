@@ -21,15 +21,27 @@ impl Vehicle {
         self.working(data)
             .any(|(p, d)| p.offset == offset && d.flags.contains(flag))
     }
-    fn supports(&self, data: &VehicleCatalog, part: &VehiclePart) -> bool {
+    /// Broken mounts still physically support attached parts in a save.
+    pub(super) fn supports(
+        &self,
+        data: &VehicleCatalog,
+        part: &VehiclePart,
+        need_working: bool,
+    ) -> bool {
         data.parts()[&part.part]
             .flags
             .iter()
             .filter_map(|f| f.strip_prefix("NEEDS_"))
             .filter(|f| f.contains("MOUNT"))
-            .all(|mount| self.mounts(data, part.offset, mount))
+            .all(|mount| {
+                self.parts.iter().any(|p| {
+                    p.offset == part.offset
+                        && (!need_working || p.hp > 0)
+                        && data.parts()[&p.part].flags.contains(mount)
+                })
+            })
     }
-    fn connected(&self) -> bool {
+    pub(super) fn connected(&self) -> bool {
         let mut cells: BTreeSet<_> = self.parts.iter().map(|p| p.offset).collect();
         let Some(first) = cells.pop_first() else {
             return false;
@@ -118,7 +130,11 @@ impl World<'_> {
                 );
                 let frame = def.location == "structure";
                 ensure!(
-                    frame || v.mounts(data, offset, "MOUNTABLE"),
+                    frame
+                        || v.mounts(data, offset, "MOUNTABLE")
+                        || (self.vehicle_assembly_enabled()
+                            && v.working(data)
+                                .any(|(p, d)| p.offset == offset && d.location == "structure")),
                     "frame required"
                 );
                 ensure!(
@@ -135,7 +151,7 @@ impl World<'_> {
                     fuel: None,
                     charges: 0,
                 };
-                ensure!(v.supports(data, &new), "missing support");
+                ensure!(v.supports(data, &new, true), "missing support");
                 v.parts.push(new);
                 ensure!(!frame || v.connected(), "detached frame");
                 requirements.components.push(vec![Component {
@@ -163,6 +179,10 @@ impl World<'_> {
                 );
                 if def.location == "structure" {
                     ensure!(
+                        v.prototype != "none" || offset != [0, 0],
+                        "retain the starting frame"
+                    );
+                    ensure!(
                         !v.occupies(at) && v.connected(),
                         "removal would disconnect the frame"
                     );
@@ -171,7 +191,7 @@ impl World<'_> {
                     v.parts
                         .iter()
                         .filter(|p| p.offset == offset)
-                        .all(|p| v.supports(data, p)),
+                        .all(|p| v.supports(data, p, true)),
                     "remove dependents first"
                 );
                 ensure!(

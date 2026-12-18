@@ -171,6 +171,9 @@ impl World<'_> {
         let data = &fleet.data;
         let mut darkened = false;
         for v in &mut fleet.state.vehicles {
+            if v.folded_item.is_some() {
+                continue;
+            }
             let mut time = start / second;
             if time >= end {
                 break;

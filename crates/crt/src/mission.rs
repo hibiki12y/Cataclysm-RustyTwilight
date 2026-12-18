@@ -434,6 +434,9 @@ impl Start<'_> {
             if self.campaign_rules >= CampaignRules::Vehicles {
                 game.world
                     .enable_vehicles(data.vehicle_catalog()?, calendar)?;
+                if self.campaign_rules >= CampaignRules::Assembly {
+                    game.world.enable_vehicle_assembly()?;
+                }
             }
             if self.campaign_rules >= CampaignRules::Community {
                 game.start_community(data, self.quest_giver)?;

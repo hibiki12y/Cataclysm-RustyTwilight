@@ -1,5 +1,6 @@
 //! Optional grid vehicles. Parts retain BN mount coordinates while the vehicle
 //! rotates. All state, including parked vehicles, belongs to the campaign.
+mod assembly;
 mod data;
 mod drive;
 mod place;
@@ -59,12 +60,17 @@ pub struct Vehicle {
     pub cargo: Vec<u64>,
     /// Store joules so a 10 watt lamp draws a full kJ after 100 seconds.
     pub battery_j: u64,
+    /// A packed chassis keeps its fleet id, but occupies no map squares.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folded_item: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct State {
     rules: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assembly: Option<u64>,
     vehicles: Vec<Vehicle>,
     boarded: Option<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -104,9 +110,11 @@ impl Vehicle {
         })
     }
     pub fn occupies(&self, at: Point) -> bool {
-        self.parts
-            .iter()
-            .any(|p| self.position(p.offset) == Some(at))
+        self.folded_item.is_none()
+            && self
+                .parts
+                .iter()
+                .any(|p| self.position(p.offset) == Some(at))
     }
     pub fn charge(&self) -> u64 {
         self.battery_j / 1000
@@ -183,7 +191,10 @@ impl World<'_> {
         self.fleet.is_some()
     }
     pub fn vehicles(&self) -> impl Iterator<Item = &Vehicle> {
-        self.fleet.iter().flat_map(|f| &f.state.vehicles)
+        self.fleet
+            .iter()
+            .flat_map(|f| &f.state.vehicles)
+            .filter(|v| v.folded_item.is_none())
     }
     pub fn vehicle(&self, id: u32) -> Option<&Vehicle> {
         self.fleet
@@ -226,7 +237,8 @@ impl World<'_> {
             .try_fold(0u64, |n, &id| n.checked_add(self.cargo_size(id)?))
     }
     fn nearby(&self, v: &Vehicle) -> bool {
-        v.zone == self.active_zone()
+        v.folded_item.is_none()
+            && v.zone == self.active_zone()
             && v.parts
                 .iter()
                 .filter_map(|p| v.position(p.offset))
@@ -272,6 +284,7 @@ impl World<'_> {
             engine_on: false,
             lights_on: false,
             battery_j: 0,
+            folded_item: None,
             cargo: vec![],
             parts: vec![],
         };

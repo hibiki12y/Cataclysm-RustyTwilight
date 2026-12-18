@@ -162,6 +162,7 @@ impl View {
                     '?'
                 };
                 let name = match def.id.as_str() {
+                    "generic_folded_vehicle" => self.language.text("접은 차량", "folded vehicle"),
                     "striped_shirt" => self.language.text("줄무늬 셔츠", &def.name),
                     "striped_pants" => self.language.text("줄무늬 바지", &def.name),
                     "halter_top" => self.language.text("홀터넥 상의", &def.name),

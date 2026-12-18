@@ -481,21 +481,48 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 ('s', tr("판매", "Sell")),
                 ('d', tr("기부", "Donate")),
             ],
-            Mode::Vehicle => vec![
-                ('g', tr("운전", "Drive")),
-                ('b', tr("승하차", "Board")),
-                ('e', tr("엔진", "Engine")),
-                ('l', tr("조명", "Lights")),
-                ('o', tr("적재", "Store")),
-                ('t', tr("하역", "Take")),
-                ('f', tr("주유", "Refuel")),
-                ('c', tr("충전", "Charge")),
-                ('u', tr("방전", "Discharge")),
-                ('m', tr("수리", "Repair")),
-                ('i', tr("장착", "Install")),
-                ('x', tr("제거", "Remove")),
-                ('/', tr("부품 검색", "Filter")),
-            ],
+            Mode::Vehicle if game.vehicle.input.targeted() => {
+                let mut buttons = vec![
+                    ('w', tr("북쪽", "North")),
+                    ('s', tr("남쪽", "South")),
+                    ('a', tr("서쪽", "West")),
+                    ('d', tr("동쪽", "East")),
+                    ('k', tr("이전", "Previous")),
+                    ('j', tr("다음", "Next")),
+                    ('.', tr("실행", "Confirm")),
+                    ('g', tr("운전", "Drive")),
+                ];
+                if game.vehicle.input == crate::controls::VehicleInput::Extend {
+                    buttons.push(('/', tr("부품 ID", "Part ID")));
+                }
+                buttons
+            }
+            Mode::Vehicle => {
+                let mut tabs = vec![
+                    ('g', tr("운전", "Drive")),
+                    ('b', tr("승하차", "Board")),
+                    ('e', tr("엔진", "Engine")),
+                    ('l', tr("조명", "Lights")),
+                    ('o', tr("적재", "Store")),
+                    ('t', tr("하역", "Take")),
+                    ('f', tr("주유", "Refuel")),
+                    ('c', tr("충전", "Charge")),
+                    ('u', tr("방전", "Discharge")),
+                    ('m', tr("수리", "Repair")),
+                    ('i', tr("장착", "Install")),
+                    ('x', tr("제거", "Remove")),
+                    ('/', tr("부품 ID", "Part ID")),
+                ];
+                if world.vehicle_assembly_enabled() && world.boarded_vehicle().is_none() {
+                    tabs.extend([
+                        ('n', tr("새 차체", "New frame")),
+                        ('h', tr("연장", "Extend")),
+                        ('z', tr("접기", "Fold")),
+                        ('v', tr("펼치기", "Unfold")),
+                    ]);
+                }
+                tabs
+            }
             Mode::Mobility => vec![
                 ('u', tr("서기", "Stand")),
                 ('c', tr("웅크리기", "Crouch")),

@@ -15,6 +15,7 @@ impl World<'_> {
         };
         ensure!(
             saved.rules == fleet.state.rules
+                && saved.assembly == fleet.state.assembly
                 && saved.vehicles.len() <= MAX_VEHICLES
                 && saved.populated.iter().all(|s| self.zone_map(s).is_some()),
             "invalid vehicle data or zones"
@@ -23,21 +24,63 @@ impl World<'_> {
         let mut occupied = HashMap::new();
         let mut cargo = HashSet::new();
         let mut boarded = None;
+        let mut packages = if saved.assembly.is_some() {
+            self.packed_item_ids()?
+        } else {
+            HashSet::new()
+        };
         for (i, v) in saved.vehicles.iter().enumerate() {
             let map = self.zone_map(&v.zone).context("unknown vehicle zone")?;
-            let template = data
-                .prototypes()
-                .get(&v.prototype)
-                .context("unknown vehicle prototype")?;
+            let custom = v.prototype == "none" && saved.assembly.is_some();
+            let template = data.prototypes().get(&v.prototype);
             ensure!(
                 v.id as usize == i + 1
-                    && !template.parts.is_empty()
+                    && (custom || template.is_some_and(|model| !model.parts.is_empty()))
                     && (1..=MAX_PARTS).contains(&v.parts.len())
                     && map.at(v.origin).is_some()
                     && (-2..=4).contains(&v.speed)
                     && (v.speed == 0 || v.engine_on),
                 "invalid vehicle identity or motion"
             );
+            if custom {
+                let mut frames = HashSet::new();
+                let mut slots = HashSet::new();
+                for p in &v.parts {
+                    let d = data.parts().get(&p.part).context("unknown vehicle part")?;
+                    let key = if d.location.is_empty() {
+                        &p.part
+                    } else {
+                        &d.location
+                    };
+                    ensure!(
+                        slots.insert((p.offset, key)),
+                        "duplicate custom vehicle mount"
+                    );
+                    if d.location == "structure" {
+                        frames.insert(p.offset);
+                    }
+                }
+                ensure!(
+                    frames.contains(&[0, 0])
+                        && v.parts
+                            .iter()
+                            .all(|p| frames.contains(&p.offset) && v.supports(data, p, false))
+                        && v.connected(),
+                    "invalid custom chassis"
+                );
+            }
+            let packed = v.folded_item.is_some();
+            if let Some(item) = v.folded_item {
+                ensure!(
+                    packages.remove(&item)
+                        && saved.boarded != Some(v.id)
+                        && v.cargo.is_empty()
+                        && !v.lights_on
+                        && !v.engine_on
+                        && v.speed == 0,
+                    "invalid folded vehicle"
+                );
+            }
             let active = v.zone == self.active_zone();
             let (actors, player) = if active {
                 (self.monsters(), self.player)
@@ -51,18 +94,25 @@ impl World<'_> {
             for p in &v.parts {
                 let d = data.parts().get(&p.part).context("unknown vehicle part")?;
                 let at = v.position(p.offset).context("mount outside map")?;
-                ensure!(
-                    p.hp <= d.durability
-                        && road(map, at)
-                        && self.npc_in_zone(&v.zone, at).map_or(true, |n| aboard
-                            && saved.passengers.get(&n.id) == Some(&p.offset))
-                        && !actors.iter().any(|m| m.position == at)
-                        && *occupied.entry((&v.zone, at)).or_insert(v.id) == v.id,
-                    "invalid or obstructed mount"
-                );
-                if at == player {
-                    ensure!(active && aboard, "vehicle overlaps player");
-                    driver |= d.flags.contains("BOARDABLE");
+                ensure!(p.hp <= d.durability, "invalid vehicle part health");
+                if packed {
+                    ensure!(
+                        d.flags.contains("FOLDABLE") && map.at(at).is_some(),
+                        "invalid packed part"
+                    );
+                } else {
+                    ensure!(
+                        road(map, at)
+                            && self.npc_in_zone(&v.zone, at).map_or(true, |n| aboard
+                                && saved.passengers.get(&n.id) == Some(&p.offset))
+                            && !actors.iter().any(|m| m.position == at)
+                            && *occupied.entry((&v.zone, at)).or_insert(v.id) == v.id,
+                        "invalid or obstructed mount"
+                    );
+                    if at == player {
+                        ensure!(active && aboard, "vehicle overlaps player");
+                        driver |= d.flags.contains("BOARDABLE");
+                    }
                 }
                 if let Some(fuel) = &p.fuel {
                     let cap = tank_capacity(map.catalog(), d, fuel);
@@ -91,13 +141,16 @@ impl World<'_> {
                 "invalid vehicle energy"
             );
             ensure!(
-                v.cargo.iter().all(|id| cargo.insert(*id))
-                    && self.cargo_volume(v).is_some_and(|n| n <= v.storage(data)),
+                v.cargo
+                    .iter()
+                    .all(|id| cargo.insert(*id) && self.items.cargo.contains_key(id)),
                 "invalid vehicle cargo"
             );
         }
         ensure!(
-            boarded == saved.boarded && cargo.len() == self.items.cargo.len(),
+            boarded == saved.boarded
+                && cargo.len() == self.items.cargo.len()
+                && packages.is_empty(),
             "orphaned cargo or driver"
         );
         for (&id, &offset) in &saved.passengers {
@@ -117,7 +170,22 @@ impl World<'_> {
                 "invalid passenger seat"
             );
         }
+        // Cargo can include a folded vehicle, whose volume comes from its
+        // own saved mounts. Check sizes after resolving all package links.
         self.fleet.as_mut().expect("enabled").state = saved.clone();
+        let data = &self.fleet.as_ref().expect("enabled").data;
+        for v in &saved.vehicles {
+            if let Some(id) = v.folded_item {
+                ensure!(
+                    self.folded_dimensions(id).is_some(),
+                    "invalid vehicle dimensions"
+                );
+            }
+            ensure!(
+                self.cargo_volume(v).is_some_and(|n| n <= v.storage(data)),
+                "invalid vehicle cargo volume"
+            );
+        }
         self.refresh_vehicle_sight();
         Ok(())
     }

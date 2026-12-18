@@ -82,3 +82,43 @@ impl World<'_> {
         Ok(())
     }
 }
+
+impl World<'_> {
+    pub(in crate::world) fn packed_item_ids(&self) -> Result<std::collections::HashSet<u64>> {
+        let mut ids = std::collections::HashSet::new();
+        let parked = self
+            .zones
+            .parked
+            .values()
+            .flat_map(|z| z.ground.batches.iter());
+        for (&id, batch) in self
+            .items
+            .batches
+            .iter()
+            .chain(parked)
+            .chain(&self.items.cargo)
+        {
+            if self.item_id(batch.kind) == "generic_folded_vehicle" {
+                ensure!(
+                    batch.count == 1 && batch.contents.is_none(),
+                    "invalid vehicle package"
+                );
+                ensure!(ids.insert(id), "duplicate vehicle package");
+            }
+        }
+        Ok(ids)
+    }
+
+    pub(in crate::world) fn consume_package(&mut self, id: u64) -> Result<()> {
+        let item = self.instance(id).context("no folded vehicle")?;
+        ensure!(
+            self.item_id(item.kind) == "generic_folded_vehicle"
+                && !item.equipped
+                && item.position.map_or(true, |p| self.can_access_items(p)),
+            "inaccessible folded vehicle"
+        );
+        self.items.isolate(id);
+        self.items.consume_one(id);
+        Ok(())
+    }
+}

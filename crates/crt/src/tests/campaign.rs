@@ -1,6 +1,7 @@
 //! Reach all four sides by real player input rather than transplanting a
 //! survivor across a map boundary.
 
+mod assembly;
 mod community;
 mod vehicles;
 

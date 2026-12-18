@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.39.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.40.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -401,6 +401,18 @@ cargo run --quiet --locked -- --campaign --magical-nights --shelter-item druid_s
 ```
 
 The first example learns and practices Burning Hands, then saves while aiming east. The last one deals 8 damage and slows the enemy for 84 seconds with grasping vegetation.
+
+## Assemble a folding bicycle
+
+Bring a frame and tools, then press **$ N**. Choose the frame, point at clear level ground with **W/A/S/D** and confirm with **.**.
+Extend the chassis with **$ H** and fit parts with **$ I**. To switch parts, press **/** and enter the part ID.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --profession mechanic --skill fabrication:2 --replay-file crates/crt/data/folding-bike.keys --save bike-v040.json
+```
+
+On seed 42 the mechanic salvages an existing bike, crafts two folding frames and assembles an eight-part bicycle.
+The replay folds it with **$ Z**, unfolds it with **$ V**, rides it and saves after dismounting. Remove cargo and turn off the lights and engine before folding.
 
 ## Take a side trip
 
@@ -893,7 +905,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.39.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.40.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

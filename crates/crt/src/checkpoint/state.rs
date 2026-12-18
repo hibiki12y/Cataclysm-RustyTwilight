@@ -141,7 +141,10 @@ impl MissionState {
                         || (!report.collision && report.moved == 0))
                     && (report.input.transfer() || report.transferred == 0)
                     && (report.produced == 0
-                        || (report.input == VehicleInput::Remove && report.produced == 1)),
+                        || (matches!(report.input, VehicleInput::Remove | VehicleInput::Fold)
+                            && report.produced == 1))
+                    && (!report.input.assembly() || game.world.vehicle_assembly_enabled())
+                    && (report.input == VehicleInput::Fold) == v.folded_item.is_some(),
                 "invalid vehicle report"
             );
             game.campaign

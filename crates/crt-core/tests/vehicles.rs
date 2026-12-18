@@ -1049,3 +1049,245 @@ fn hospital_has_no_vehicle_entrance_on_its_east_side() {
     let report = plan.drive_vehicle(&mut w, &maps, 0, 1).unwrap();
     assert_eq!(report.edge, Some(West));
 }
+
+fn workshop() -> World<'static> {
+    let mut w = game();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    w.enable_vehicle_assembly().unwrap();
+    w
+}
+
+/// The first frame uses construction rules, while each extension actually
+/// needs the specified tool charges. Rejected work must not consume anything.
+#[test]
+fn start_and_extend_a_chassis_from_real_frames() {
+    let mut w = workshop();
+    let recipes = &checkout().2;
+    let skills = BTreeMap::from([("mechanics".into(), 2)]);
+    let sites = [p(10, 9), p(10, 10)];
+    let bench = p(8, 9);
+    let frame = w.place_single_by_id(bench, "foldframe").unwrap();
+    let second = w.place_single_by_id(bench, "foldframe").unwrap();
+    let battery = w.place_single_by_id(bench, "medium_battery_cell").unwrap();
+    w.set_initial_charge(battery, 100).unwrap();
+
+    assert_eq!(w.initial_frames(), vec![("folding_frame", "foldframe")]);
+    for (at, name) in [
+        (w.player(), "folding_frame"),
+        (bench, "folding_frame"),
+        (sites[0], "frame_vertical"),
+        (p(12, 8), "folding_frame"),
+    ] {
+        let before = bytes(&w);
+        assert!(w.build_vehicle(at, name, recipes, &skills).is_err());
+        assert_eq!(bytes(&w), before);
+    }
+    let (id, report) = w
+        .build_vehicle(sites[0], "folding_frame", recipes, &skills)
+        .unwrap();
+    assert_eq!(report.elapsed, 60000);
+    assert!(w.instance(frame).is_none());
+    let extend = |offset| Install {
+        part: "folding_frame".to_owned(),
+        offset,
+    };
+    let before = bytes(&w);
+    assert!(w
+        .vehicle_work(id, extend([0, 1]), recipes, &skills)
+        .is_err());
+    assert_eq!(bytes(&w), before);
+    w.place_single_by_id(bench, "goggles_welding").unwrap();
+    w.place_single_by_id(bench, "welder").unwrap();
+    let before = bytes(&w);
+    assert!(w
+        .vehicle_work(id, extend([-1, 1]), recipes, &skills)
+        .is_err());
+    assert!(w
+        .vehicle_work(id, extend([0, 1]), recipes, &BTreeMap::new())
+        .is_err());
+    assert_eq!(bytes(&w), before);
+    let report = w
+        .vehicle_work(id, extend([0, 1]), recipes, &skills)
+        .unwrap();
+    assert_eq!(report.elapsed, 360_000);
+    assert_eq!(w.battery(battery).unwrap().charges, 50);
+    assert!(w.instance(second).is_none());
+    assert_eq!(w.vehicle_at(sites[1]).unwrap().id, id);
+    let mut w = resume(workshop(), &w);
+    let saw = w.place_single_by_id(bench, "hacksaw").unwrap();
+    assert!(w.instance(saw).is_some());
+    let report = w.vehicle_work(id, Remove(1), recipes, &skills).unwrap();
+    assert_eq!(report.produced.len(), 1);
+    assert_eq!(
+        w.item_id(w.instance(report.produced[0]).unwrap().kind),
+        "foldframe"
+    );
+    assert!(w.vehicle_at(sites[1]).is_none());
+    resume(workshop(), &w);
+}
+
+/// Folding replaces a whole vehicle with one weighted item. Walk with the
+/// package, resume, refuse an obstructed placement, then deploy and drive.
+#[test]
+fn folding_keeps_mounts_weight_identity_and_placement_atomic() {
+    let mut w = workshop();
+    let id = spawn(&mut w, "bicycle_plastic", 0);
+    let original = w.vehicle(id).unwrap().parts.clone();
+    start(&mut w, id);
+    let before = bytes(&w);
+    assert!(w.fold_vehicle(id).is_err());
+    assert_eq!(bytes(&w), before);
+    w.vehicle_action(id, Stop).unwrap();
+    w.vehicle_action(id, Exit).unwrap();
+    let item = w.fold_vehicle(id).unwrap().produced[0];
+    assert!(w.vehicles().next().is_none());
+    assert!(w.vehicle_at(p(10, 10)).is_none());
+    let pack = w.instance(item).unwrap();
+    let size = w.dimensions(pack);
+    assert!(size.0 > 1_000_000 && size.1 > 10_000);
+    let mut w = resume(workshop(), &w);
+    assert_eq!(w.pickup_preview(item), Outcome::NoStorage);
+    let pos = w.player().neighbor(West).unwrap();
+    let bag = w.place_single_by_id(pos, "duffelbag").unwrap();
+    assert!(matches!(w.apply(Action::Pickup(bag)), Outcome::PickedUp(_)));
+    if !w.instance(bag).unwrap().equipped {
+        assert!(matches!(
+            w.apply(Action::ToggleInstance(bag)),
+            Outcome::Worn(_)
+        ));
+    }
+    assert_eq!(w.apply(Action::Pickup(item)), Outcome::PickedUp(pack.kind));
+    let old = w.player();
+    let _ = w.apply(Action::Step(West));
+    assert_ne!(old, w.player());
+    assert_eq!(w.dimensions(w.instance(item).unwrap()), size);
+    let mut w = resume(workshop(), &w);
+    let before = bytes(&w);
+    assert!(w.unfold_vehicle(id, w.player()).is_err());
+    assert_eq!(bytes(&w), before);
+    let origin = w.player().neighbor(South).unwrap();
+    w.unfold_vehicle(id, origin).unwrap();
+    assert!(w.instance(item).is_none());
+    assert_eq!(w.vehicle(id).unwrap().parts, original);
+    assert_eq!(w.vehicle_at(origin).unwrap().id, id);
+    start(&mut w, id);
+    assert_eq!(w.vehicle_action(id, drive(0, 1)).unwrap().moved, 1);
+    resume(workshop(), &w);
+}
+
+/// An ordinary bicycle has rigid frames. A forged link or detached mount
+/// in a custom vehicle snapshot must not turn an unrelated item into a bike.
+#[test]
+fn reject_rigid_folds_or_forged_assembly_snapshots() {
+    let mut w = workshop();
+    let id = spawn(&mut w, "bicycle", 0);
+    let before = bytes(&w);
+    assert!(w.fold_vehicle(id).is_err());
+    assert_eq!(bytes(&w), before);
+    let mut w = workshop();
+    w.place_single_by_id(p(8, 9), "foldframe").unwrap();
+    let (id, _) = w
+        .build_vehicle(p(10, 9), "folding_frame", &checkout().2, &BTreeMap::new())
+        .unwrap();
+    let item = w.fold_vehicle(id).unwrap().produced[0];
+    let saved: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+    for n in 0..3 {
+        let mut invalid = saved.clone();
+        let v = &mut invalid["vehicles"]["vehicles"][0];
+        match n {
+            0 => v["folded_item"] = json!(item + 1),
+            1 => {
+                let mut detached = v["parts"][0].clone();
+                detached["offset"] = json!([2, 0]);
+                v["parts"].as_array_mut().unwrap().push(detached);
+            }
+            _ => v["parts"][0]["part"] = json!("saddle"),
+        }
+        let mut target = workshop();
+        let before = bytes(&target);
+        assert!(target
+            .restore_snapshot(&serde_json::from_value(invalid).unwrap(), |_| Ok(plain(
+                p(9, 9),
+                None
+            )))
+            .is_err());
+        assert_eq!(bytes(&target), before);
+    }
+}
+
+/// A folded vehicle in a second vehicle occupies its real volume after a
+/// reload. Unloading must restore the exact same transferable package.
+#[test]
+fn folded_chassis_uses_real_cargo_space() {
+    let mut w = workshop();
+    let host = spawn(&mut w, "bicycle", 0);
+    let bag = w.place_single_by_id(p(8, 9), "duffelbag").unwrap();
+    w.place_single_by_id(p(8, 9), "foldframe").unwrap();
+    let (id, _) = w
+        .build_vehicle(p(9, 8), "folding_frame", &checkout().2, &BTreeMap::new())
+        .unwrap();
+    let item = w.fold_vehicle(id).unwrap().produced[0];
+    let pack = w.instance(item).unwrap();
+    let size = w.dimensions(pack);
+    assert!(size.1 > 0);
+    w.vehicle_action(host, Store(item)).unwrap();
+    assert_eq!(w.vehicle_storage(host).unwrap().0, size.1);
+    assert!(w.folded_vehicles().next().is_none());
+    let mut w = resume(workshop(), &w);
+    assert_eq!(w.vehicle_storage(host).unwrap().0, size.1);
+    let before = bytes(&w);
+    assert!(w.unfold_vehicle(id, p(9, 8)).is_err());
+    assert_eq!(bytes(&w), before);
+    assert!(matches!(w.apply(Action::Pickup(bag)), Outcome::PickedUp(_)));
+    if !w.instance(bag).unwrap().equipped {
+        assert!(matches!(
+            w.apply(Action::ToggleInstance(bag)),
+            Outcome::Worn(_)
+        ));
+    }
+    w.vehicle_action(host, Retrieve(item)).unwrap();
+    assert_eq!(w.dimensions(w.instance(item).unwrap()), size);
+    assert!(!w.consume(pack.kind));
+    w.unfold_vehicle(id, p(9, 8)).unwrap();
+    assert_eq!(w.vehicle_at(p(9, 8)).unwrap().id, id);
+    resume(workshop(), &w);
+}
+
+/// Damage in a saved custom frame must survive packing. Only a qualified
+/// repair with three pieces of scrap and a charged welder restores its HP.
+#[test]
+fn custom_frame_damage_survives_folding_until_repaired() {
+    let mut w = workshop();
+    let bench = p(8, 9);
+    for part in ["welder", "goggles_welding", "foldframe"] {
+        w.place_single_by_id(bench, part).unwrap();
+    }
+    let battery = w.place_single_by_id(bench, "medium_battery_cell").unwrap();
+    w.set_initial_charge(battery, 100).unwrap();
+    let skills = BTreeMap::from([("mechanics".into(), 3)]);
+    let recipes = &checkout().2;
+    let (id, _) = w
+        .build_vehicle(p(10, 9), "folding_frame", recipes, &skills)
+        .unwrap();
+    let mut damaged: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+    damaged["vehicles"]["vehicles"][0]["parts"][0]["hp"] = json!(19);
+    let mut w = workshop();
+    w.restore_snapshot(&serde_json::from_value(damaged).unwrap(), |_| Ok(game()))
+        .unwrap();
+    w.fold_vehicle(id).unwrap();
+    let mut w = resume(workshop(), &w);
+    w.unfold_vehicle(id, p(9, 8)).unwrap();
+    assert_eq!(w.vehicle(id).unwrap().parts[0].hp, 19);
+    let before = bytes(&w);
+    assert!(w.vehicle_work(id, Repair(0), recipes, &skills).is_err());
+    assert_eq!(bytes(&w), before);
+    let scrap = [0; 3].map(|_| w.place_single_by_id(bench, "scrap").unwrap());
+    let report = w.vehicle_work(id, Repair(0), recipes, &skills).unwrap();
+    assert_eq!(report.elapsed, 360_000);
+    assert_eq!(w.vehicle(id).unwrap().parts[0].hp, 50);
+    assert_eq!(w.battery(battery).unwrap().charges, 50);
+    assert!(scrap.iter().all(|&object| w.instance(object).is_none()));
+    resume(workshop(), &w);
+}

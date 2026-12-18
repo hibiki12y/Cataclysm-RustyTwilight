@@ -97,6 +97,11 @@ impl World<'_> {
         count: u16,
         contents: Option<LiquidStack>,
     ) -> (u64, u64) {
+        if self.vehicle_assembly_enabled() && self.item_id(kind) == "generic_folded_vehicle" {
+            if let Some(size) = self.folded_dimensions(id) {
+                return size;
+            }
+        }
         let base = self.batch_dimensions(kind, count, contents);
         self.ammunition_dimensions(id, kind, base)
     }
