@@ -46,6 +46,40 @@ fn checks_game_data() {
     );
 }
 
+/// A script can read one supported id per line without duplicates or blank grid sections.
+#[test]
+fn map_list_is_sorted_and_unique() {
+    let output = success(&["--list-maps"]);
+    let ids: Vec<_> = output.lines().collect();
+    assert_eq!(ids.len(), 1168);
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(ids
+        .iter()
+        .all(|id| !id.is_empty() && id.trim() == *id && *id != "null"));
+    assert!(ids.contains(&"cabin_3") && ids.contains(&"dairy_farm_NE"));
+}
+
+/// Two known seeds change the yard while the cabin retains its walls and sofa.
+#[test]
+fn mapgen_prints_a_plain_seeded_preview() {
+    let default = success(&["--mapgen", "cabin_3"]);
+    let seeded = success(&["--seed", "42", "--mapgen", "cabin_3", "--lang", "en"]);
+    let (ko, first) = default.split_once('\n').unwrap();
+    let (en, second) = seeded.split_once('\n').unwrap();
+    assert!(ko.starts_with("cabin_3") && ko.contains("24×24") && ko.ends_with("시드 0"));
+    assert!(en.starts_with("cabin_3") && en.contains("24×24") && en.ends_with("Seed 42"));
+    for map in [first, second] {
+        let rows: Vec<_> = map.lines().collect();
+        assert_eq!(rows.len(), 24);
+        assert!(rows
+            .iter()
+            .all(|row| row.chars().count() == 24 && !row.chars().any(char::is_control)));
+        assert!(rows[5].contains("┌─\"\"─+─\"\"─┐"));
+        assert!(rows[6].contains("HHH"));
+    }
+    assert_ne!(first.lines().next(), second.lines().next());
+}
+
 /// The public demo and a replay of the same keys should transmit with five turns left.
 #[test]
 fn winning_replay_is_deterministic() {
@@ -95,6 +129,20 @@ fn invalid_arguments_return_failure() {
         (&["--seed", "18446744073709551616"], "unsigned"),
         (&["--seed", "42", "--seed", "43"], "only be used once"),
         (&["--overmap", "--route"], "choose one"),
+        (&["--mapgen"], "requires a map id"),
+        (&["--mapgen", "--seed", "42"], "requires a map id"),
+        (&["--list-maps", "--seed", "42"], "--list-maps"),
+        (&["--mapgen", "cabin_3", "--demo"], "choose one"),
+        (&["--list-maps", "--mapgen", "cabin_3"], "choose one"),
+        (
+            &[
+                "--data-dir",
+                "../../data/json/furniture_and_terrain",
+                "--mapgen",
+                "missing_map_id",
+            ],
+            "--list-maps",
+        ),
         (&["--unknown"], "--help"),
         (
             &[
@@ -118,7 +166,7 @@ fn invalid_arguments_return_failure() {
         let output = run(args);
         let err = String::from_utf8_lossy(&output.stderr);
         assert!(
-            !output.status.success() && err.contains(expected),
+            !output.status.success() && output.stdout.is_empty() && err.contains(expected),
             "{args:?}: {err}"
         );
     }
