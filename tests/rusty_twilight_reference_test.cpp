@@ -46,6 +46,7 @@
 #include <array>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -559,6 +560,47 @@ auto write_batteries(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Damage one of two identical weapons. At the limit, force BN's normal melee
+/// wear path to apply one more increment and detach the broken weapon.
+auto write_weapon_damage(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    auto& you = get_avatar();
+    json.start_object();
+    for (const auto* name :
+         {"bat", "bat_metal_bolted", "cudgel", "2h_flail_wood", "2h_flail_steel", "battleaxe_fake",
+          "test_crt_club_zero", "test_crt_club_short", "test_crt_club_long"}) {
+        CAPTURE(name);
+        const auto id = itype_id(name);
+        REQUIRE(id.is_valid());
+        clear_character(you, false);
+        REQUIRE_FALSE(you.wield(item::spawn(id)));
+        auto& weapon = you.primary_weapon();
+        auto& spare = you.i_add(item::spawn(id));
+        REQUIRE(&weapon != &spare);
+        const auto prefix = id.str() + ".";
+        const auto limit = weapon.max_damage() / itype::damage_scale;
+        json.member(prefix + "max_damage", limit);
+        json.member(prefix + "chip_resistance", weapon.chip_resistance());
+        for (auto hits = 0; hits <= limit; ++hits) {
+            const auto sample = prefix + std::to_string(hits) + ".";
+            json.member(sample + "damage", weapon.damage() / itype::damage_scale);
+            json.member(sample + "level", weapon.damage_level(4));
+            json.member(sample + "bashing", weapon.damage_melee(DT_BASH));
+            // A large wear multiplier brings the one-in-N denominator to zero.
+            const auto destroyed =
+                hits == limit
+                    ? you.handle_melee_wear(weapon, std::numeric_limits<float>::max())
+                    : weapon.inc_damage();
+            json.member(sample + "destroyed", destroyed);
+            if (destroyed) { break; }
+        }
+        json.member(prefix + "armed", you.is_armed());
+        json.member(prefix + "spare.carried", you.has_item(spare));
+        json.member(prefix + "spare.damage", spare.damage() / itype::damage_scale);
+    }
+    json.end_object();
+}
+
 /// Each platinum bit weighs one gram. Sample the first whole percent of overburden
 /// and the first speed penalty on either side of their integer rounding boundaries.
 auto write_burden(JsonOut& json) -> void {
@@ -833,6 +875,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_containers(json);
     json.member("batteries");
     write_batteries(json);
+    json.member("weapon_damage");
+    write_weapon_damage(json);
     json.member("burden");
     write_burden(json);
     json.end_object();

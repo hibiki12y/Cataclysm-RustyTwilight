@@ -27,6 +27,7 @@ struct Reference {
     carry: BTreeMap<String, Value>,
     containers: BTreeMap<String, Value>,
     batteries: BTreeMap<String, Value>,
+    weapon_damage: BTreeMap<String, Value>,
     burden: BTreeMap<String, Value>,
     hit_weights: BTreeMap<String, u16>,
     lines: Vec<Line>,
@@ -688,6 +689,95 @@ fn compare_batteries(data: &Catalog, expected: &BTreeMap<String, Value>) -> Resu
     compare_fields("batteries", expected, fields)
 }
 
+/// Apply each increment to the second copy and compare the actual strike bonus.
+/// The isolated test catalog also exercises caps below and above four levels.
+fn compare_weapon_damage(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
+    let fixtures = Catalog::load(Path::new("data/mods/TEST_DATA/rusty_twilight"))?;
+    let base = [
+        "bat",
+        "bat_metal_bolted",
+        "cudgel",
+        "2h_flail_wood",
+        "2h_flail_steel",
+        "battleaxe_fake",
+    ]
+    .into_iter()
+    .map(|id| (data, "t_floor", id));
+    let custom = fixtures
+        .item_ids()
+        .map(|id| (&fixtures, "t_test_crt_floor", id));
+    let mut fields = Vec::new();
+    for (data, terrain, id) in base.chain(custom) {
+        let floor: MapSpec = serde_json::from_value(json!({"rows":[".."], "fill_ter":terrain}))?;
+        let mut world = World::new(floor.build(data)?, Point { x: 0, y: 0 })?;
+        world.set_survivor(Survivor::new(data))?;
+        let kind = data
+            .item_kind(id)
+            .with_context(|| format!("Rust missing {id}"))?;
+        let stats = data
+            .item_definition(id)
+            .and_then(|def| def.durability)
+            .with_context(|| format!("Rust missing {id} durability"))?;
+        let unarmed = world.attack_damage();
+        world.place_item(Point { x: 1, y: 0 }, kind, 2)?;
+        transfer_moves(&mut world, Action::Step(Direction::East), Outcome::Moved)?;
+        transfer_moves(
+            &mut world,
+            Action::ToggleInstance(2),
+            Outcome::Wielded(kind),
+        )?;
+        fields.extend([
+            (format!("{id}.max_damage"), json!(stats.max_damage)),
+            (
+                format!("{id}.chip_resistance"),
+                json!(stats.chip_resistance),
+            ),
+        ]);
+        for hits in 0..=stats.max_damage {
+            let state = world
+                .weapon_condition(2)
+                .with_context(|| format!("missing {id} after {hits} increments"))?;
+            ensure!(state.max_damage == stats.max_damage, "{id} limit changed");
+            ensure!(
+                world.attack_damage().checked_sub(unarmed) == Some(state.bashing),
+                "{id} strike differs from weapon condition after {hits} increments"
+            );
+            let destroyed = world
+                .damage_weapon(2)
+                .with_context(|| format!("could not damage {id} after {hits} increments"))?;
+            let prefix = format!("{id}.{hits}");
+            fields.extend([
+                (format!("{prefix}.damage"), json!(state.damage)),
+                (format!("{prefix}.level"), json!(state.level)),
+                (format!("{prefix}.bashing"), json!(state.bashing)),
+                (format!("{prefix}.destroyed"), json!(destroyed)),
+            ]);
+            if destroyed {
+                break;
+            }
+        }
+        ensure!(
+            world.instance(2).is_none() && world.count(kind) == 1,
+            "{id} destruction failed"
+        );
+        let spare = world
+            .weapon_condition(1)
+            .with_context(|| format!("missing spare {id}"))?;
+        fields.extend([
+            (
+                format!("{id}.armed"),
+                json!(world.weapon_instance().is_some()),
+            ),
+            (
+                format!("{id}.spare.carried"),
+                json!(world.instance(1).is_some_and(|i| i.position.is_none())),
+            ),
+            (format!("{id}.spare.damage"), json!(spare.damage)),
+        ]);
+    }
+    compare_fields("weapon_damage", expected, fields)
+}
+
 /// Compare independently generated weight probes with the actual BN avatar. Use
 /// one floor step per pace, so running consumes half the moves of walking.
 fn compare_burden(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
@@ -853,6 +943,7 @@ fn main() -> Result<()> {
     compare_carry(&data, &reference.carry)?;
     compare_containers(&data, &reference.containers)?;
     compare_batteries(&data, &reference.batteries)?;
+    compare_weapon_damage(&data, &reference.weapon_damage)?;
     compare_burden(&data, &reference.burden)?;
     ensure!(
         !reference.lines.is_empty() && !reference.steps.is_empty(),
@@ -872,7 +963,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
@@ -884,6 +975,7 @@ fn main() -> Result<()> {
         reference.carry.len(),
         reference.containers.len(),
         reference.batteries.len(),
+        reference.weapon_damage.len(),
         reference.burden.len(),
         reference.hit_weights.len(),
         reference.lines.len(),
