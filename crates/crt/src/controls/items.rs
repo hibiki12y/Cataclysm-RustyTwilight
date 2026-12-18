@@ -184,21 +184,17 @@ impl Session<'_> {
                     self.menu.id = self.menu.id.map(|id| id / 10).filter(|&id| id > 0);
                 }
             }
-            '*' if carried => {
-                selected()?;
-                self.menu.count = Some(0);
-            }
-            '+' | '-' if carried => {
+            '*' | '+' | '-' if carried => {
                 let it = selected()?;
+                // Bind the quantity to the highlighted item before a sort can
+                // change which item occupies the implicit first row.
+                self.menu.id = Some(it.id);
                 let n = self.menu.count.unwrap_or(it.count);
-                self.menu.count = Some(
-                    if key == '+' {
-                        n.saturating_add(1)
-                    } else {
-                        n.saturating_sub(1)
-                    }
-                    .clamp(1, it.count),
-                );
+                self.menu.count = Some(match key {
+                    '*' => 0,
+                    '+' => n.saturating_add(1).clamp(1, it.count),
+                    _ => n.saturating_sub(1).clamp(1, it.count),
+                });
             }
             'e' if carried && self.mission.survival => {
                 let id = selected()?.id;

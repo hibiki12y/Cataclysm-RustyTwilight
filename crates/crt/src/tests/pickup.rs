@@ -201,6 +201,29 @@ fn item_menus_preview_capacity_and_partial_drop_costs() {
     assert_eq!(run.mission.world.elapsed_moves(), 402);
 }
 
+/// The first row is selected implicitly. Choosing a quantity there must
+/// bind it to that pack even if a later sort puts the jacket first.
+#[test]
+fn sorting_does_not_redirect_a_partial_drop() {
+    for count_keys in ["*1", "--"] {
+        let mut run = manual_valley(42, true);
+        run.replay(",5.,10.;t").unwrap();
+        assert_eq!(
+            run.menu.rows(&run.mission.world, run.mode)[0].kind,
+            Item::Bandage
+        );
+        run.replay(count_keys).unwrap();
+        run = reload(&run);
+        run.replay("t.").unwrap();
+        assert_eq!(
+            run.mission.last,
+            Some((Outcome::Dropped(Item::Bandage), 101))
+        );
+        assert_eq!(run.mission.world.instance(10).unwrap().count, 2);
+        assert_eq!(run.mission.world.armor_instance(), Some(5));
+    }
+}
+
 /// A jacket has room for the integrated laser but cannot hold it loose.
 /// Check the preview and rejection, then reload and finish the original route.
 #[test]
