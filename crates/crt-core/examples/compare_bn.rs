@@ -7,9 +7,9 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    Action, ArmorStats, BodyPart, Catalog, Definition, Direction, Distance, FactionRelation, Item,
-    Load, MapLibrary, MapSpec, MonsterAttitude, Outcome, Point, Side, SpawnKind, Survivor, World,
-    ZombieKind,
+    Action, ArmorStats, BodyPart, Catalog, Definition, Direction, Distance, FactionRelation,
+    InjuryKind, Item, Load, MapLibrary, MapSpec, MonsterAttitude, Outcome, Point, Side, SpawnKind,
+    Survivor, World, ZombieKind,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -26,6 +26,7 @@ struct Reference {
     item_definitions: BTreeMap<String, Value>,
     survivor: BTreeMap<String, u32>,
     movement: BTreeMap<String, u32>,
+    injuries: BTreeMap<String, Value>,
     item_access: BTreeMap<String, bool>,
     carry: BTreeMap<String, Value>,
     containers: BTreeMap<String, Value>,
@@ -467,6 +468,136 @@ fn compare_movement(data: &Catalog, expected: &BTreeMap<String, u32>) -> Result<
         ]);
     }
     compare_fields("movement", expected, fields)
+}
+
+/// Hit the same targets as BN, checking every pool after each impact. A
+/// second, lethal hit distinguishes a broken limb from a fatal injury.
+fn compare_injuries(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
+    let floor: MapSpec = serde_json::from_value(json!({"rows":["."],"fill_ter":"t_floor"}))?;
+    let start = |strength| -> Result<World<'_>> {
+        let mut world = World::new(floor.build(data)?, Point { x: 0, y: 0 })?;
+        world.set_survivor(Survivor {
+            strength,
+            ..Survivor::new(data)
+        })?;
+        world.enable_injuries()?;
+        Ok(world)
+    };
+    let mut fields = Vec::new();
+    for strength in [1, 8, 20] {
+        let world = start(strength)?;
+        let body = world.injuries().context("missing injury state")?;
+        for part in BodyPart::MAIN {
+            fields.push((
+                format!("max.{strength}.{}", part.id()),
+                json!(body.part(part).max_hp),
+            ));
+        }
+    }
+    let initial = start(8)?;
+    for target in BodyPart::ALL {
+        let mut world = initial.clone();
+        let prefix = format!("hit.{}", target.id());
+        fields.push((format!("{prefix}.main"), json!(target.main().id())));
+        fields.push((format!("{prefix}.vital"), json!(target.is_vital())));
+        world.injure(target, 9)?;
+        let body = world.injuries().context("missing injury state")?;
+        for part in BodyPart::MAIN {
+            fields.push((format!("{prefix}.{}", part.id()), json!(body.part(part).hp)));
+        }
+        world.injure(target, 84)?;
+        fields.push((format!("{prefix}.dead"), json!(world.hp() == 0)));
+    }
+    for (left, right) in [
+        (0, 0),
+        (1, 0),
+        (18, 0),
+        (23, 11),
+        (42, 42),
+        (84, 0),
+        (0, 84),
+        (84, 84),
+    ] {
+        let mut world = initial.clone();
+        for (part, damage) in [(BodyPart::LegL, left), (BodyPart::LegR, right)] {
+            if damage > 0 {
+                world.injure(part, damage)?;
+            }
+        }
+        let prefix = format!("legs.{left}.{right}");
+        fields.push((format!("{prefix}.can_run"), json!(world.can_run())));
+        for (pace, running) in [("walk", false), ("run", true)] {
+            if running && !world.can_run() {
+                continue;
+            }
+            for (axis, base, diagonal) in [("axis", 100, false), ("diag", 142, true)] {
+                fields.push((
+                    format!("{prefix}.{pace}.{axis}"),
+                    json!(world.movement_cost(base, diagonal, running)),
+                ));
+            }
+        }
+    }
+    let rules = data.injury_rules();
+    for (name, kind) in [
+        ("DT_BASH", InjuryKind::Bash),
+        ("DT_CUT", InjuryKind::Cut),
+        ("DT_STAB", InjuryKind::Stab),
+        ("DT_BULLET", InjuryKind::Bullet),
+    ] {
+        for damage in [15, 16, 49, 50, 74, 75] {
+            let mut world = initial.clone();
+            world.injure_with(BodyPart::ArmL, damage, kind)?;
+            let arm = world
+                .injuries()
+                .context("missing injury state")?
+                .part(BodyPart::ArmL);
+            fields.push((format!("bleed.{name}.{damage}"), json!(arm.bleeding)));
+        }
+    }
+    // Cross the 120-second decay boundary with a freshly inflicted wound.
+    let mut tick = initial;
+    for _ in 0..119 {
+        tick.apply(Action::Wait);
+    }
+    tick.injure_with(BodyPart::ArmL, 75, InjuryKind::Cut)?;
+    tick.apply(Action::Wait);
+    let arm = tick
+        .injuries()
+        .context("missing injury state")?
+        .part(BodyPart::ArmL);
+    let bandage = rules.treatment().context("missing bandage treatment")?;
+    fields.extend([
+        ("bleed.maximum".into(), json!(rules.bleed_max_intensity)),
+        ("bleed.increment".into(), json!(rules.bleed_increment)),
+        ("bleed.max_seconds".into(), json!(rules.bleed_max_seconds)),
+        ("bleed.after_tick".into(), json!(arm.bleeding)),
+        ("bandage.level".into(), json!(bandage.level)),
+        ("bandage.moves".into(), json!(bandage.move_cost)),
+        ("bandage.bleed".into(), json!(bandage.bleed_percent)),
+        ("bandage.bite".into(), json!(bandage.bite_percent)),
+        ("bandage.infect".into(), json!(bandage.infect_percent)),
+    ]);
+    for part in BodyPart::MAIN {
+        let prefix = format!("bandage.{}", part.id());
+        fields.push((
+            format!("{prefix}.immediate"),
+            json!(bandage.immediate(part)),
+        ));
+        fields.push((format!("{prefix}.seconds"), json!(bandage.duration_seconds)));
+        for remaining in [86400, 86399, 21600, 21599, 1] {
+            let at = format!("{prefix}.{remaining}");
+            fields.push((
+                format!("{at}.intensity"),
+                json!(bandage.intensity(remaining)),
+            ));
+            fields.push((
+                format!("{at}.rate_x100"),
+                json!(bandage.healing_per_day_x100(part, remaining)),
+            ));
+        }
+    }
+    compare_fields("injuries", expected, fields)
 }
 
 /// Check the three independent permissions BN exposes on the same adjacent square.
@@ -1206,6 +1337,7 @@ fn main() -> Result<()> {
     compare_item_definitions(&data, &reference.item_definitions)?;
     compare_survivor(&data, &reference.survivor)?;
     compare_movement(&data, &reference.movement)?;
+    compare_injuries(&data, &reference.injuries)?;
     compare_item_access(&data, &reference.item_access)?;
     compare_carry(&data, &reference.carry)?;
     compare_containers(&data, &reference.containers)?;
@@ -1231,7 +1363,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
@@ -1241,6 +1373,7 @@ fn main() -> Result<()> {
         reference.item_definitions.len(),
         reference.survivor.len(),
         reference.movement.len(),
+        reference.injuries.len(),
         reference.item_access.len(),
         reference.carry.len(),
         reference.containers.len(),

@@ -5,6 +5,7 @@
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
+#include "effect.h"
 #include "flag.h"
 #include "game.h"
 #include "game/bodypart.h"
@@ -824,6 +825,147 @@ auto write_burden(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Read the six independent pools, then hit each of the seven weighted targets.
+/// Checking every pool also detects an eye hit that damages the head twice.
+auto write_injury_damage(JsonOut& json, avatar& you) -> void {
+    clear_character(you, false);
+    const auto pools = you.get_all_body_parts(true);
+    REQUIRE(pools.size() == 6);
+    for (const auto strength : {1, 8, 20}) {
+        you.str_max = strength;
+        you.recalc_hp();
+        for (const auto& pool : pools) {
+            json.member(string_format("max.%d.%s", strength, pool.id().str()),
+                        you.get_part_hp_max(pool));
+        }
+    }
+    for (const auto& part : hit_parts()) {
+        clear_character(you, false);
+        you.recalc_hp();
+        you.set_all_parts_hp_to_max();
+        const auto main = Character::bp_to_hp(part.id());
+        const auto prefix = "hit." + part.id().str() + ".";
+        json.member(prefix + "main", main.str());
+        json.member(prefix + "vital", main->essential);
+        you.apply_damage(nullptr, part, 9);
+        for (const auto& pool : pools) {
+            json.member(prefix + pool.id().str(), you.get_part_hp_cur(pool));
+        }
+        you.set_part_hp_cur(main.id(), 0);
+        json.member(prefix + "dead", you.is_dead_state());
+    }
+}
+
+/// Character::suffer marks broken legs as disabled. Only sample a run if
+/// the avatar can start it. Keep diagonal normalization inside run_cost.
+auto write_injury_movement(JsonOut& json, avatar& you) -> void {
+    struct wounds {
+        int left = 0;
+        int right = 0;
+    };
+    const auto samples = std::array{
+        wounds{},
+        wounds{.left = 1},
+        wounds{.left = 18},
+        wounds{.left = 23, .right = 11},
+        wounds{.left = 42, .right = 42},
+        wounds{.left = 84},
+        wounds{.right = 84},
+        wounds{.left = 84, .right = 84}};
+    const auto left = bodypart_id("leg_l");
+    const auto right = bodypart_id("leg_r");
+    for (const auto sample : samples) {
+        clear_character(you, false);
+        you.recalc_hp();
+        you.set_all_parts_hp_to_max();
+        you.set_part_hp_cur(left, you.get_part_hp_max(left) - sample.left);
+        you.set_part_hp_cur(right, you.get_part_hp_max(right) - sample.right);
+        you.suffer();
+        const auto prefix = string_format("legs.%d.%d.", sample.left, sample.right);
+        json.member(prefix + "can_run", you.can_run());
+        for (const auto mode : {CMM_WALK, CMM_RUN}) {
+            if (mode == CMM_RUN && !you.can_run()) { continue; }
+            you.set_movement_mode(mode);
+            REQUIRE(you.movement_mode_is(mode));
+            const auto pace = prefix + (mode == CMM_RUN ? "run." : "walk.");
+            json.member(pace + "axis", you.run_cost(100));
+            json.member(pace + "diag", you.run_cost(142, true));
+        }
+    }
+}
+
+/// Exercise real cut, stab and bullet damage around the bleeding thresholds.
+/// Durations draw from a random stream, but intensity and its cap are fixed.
+auto write_bleeding(JsonOut& json, avatar& you) -> void {
+    const auto bleed = efftype_id("bleed");
+    const auto arm = bodypart_str_id("arm_l");
+    for (const auto type : {DT_BASH, DT_CUT, DT_STAB, DT_BULLET}) {
+        for (const auto damage : {15, 16, 49, 50, 74, 75}) {
+            clear_character(you, false);
+            you.deal_damage(nullptr, arm.id(), damage_instance(type, damage));
+            json.member(string_format("bleed.%s.%d", io::enum_to_string(type), damage),
+                        you.get_effect_int(bleed, arm));
+        }
+    }
+    clear_character(you, false);
+    you.add_effect(bleed, 10_minutes, arm, 3);
+    auto& wound = you.get_effect(bleed, arm);
+    REQUIRE_FALSE(wound.is_null());
+    json.member("bleed.maximum", wound.get_max_intensity());
+    json.member("bleed.increment", wound.get_int_add_val());
+    json.member("bleed.max_seconds", to_seconds<int>(wound.get_max_duration()));
+    REQUIRE_FALSE(wound.decay(calendar::turn_zero + 120_seconds, false));
+    json.member("bleed.after_tick", wound.get_intensity());
+}
+
+/// Finish the heal actor on an untrained survivor. Sample full duration
+/// and both sides of an intensity boundary for each treatment site.
+auto write_injury_treatment(JsonOut& json, avatar& you) -> void {
+    const auto id = itype_id("bandages");
+    const auto* use = id->get_use("heal");
+    REQUIRE(use != nullptr);
+    const auto* actor = dynamic_cast<const heal_actor*>(use->get_actor_ptr());
+    REQUIRE(actor != nullptr);
+    clear_character(you, false);
+    json.member("bandage.level", actor->get_bandaged_level(you));
+    json.member("bandage.moves", actor->move_cost);
+    json.member("bandage.bleed", std::lround(100 * actor->bleed));
+    json.member("bandage.bite", std::lround(100 * actor->bite));
+    json.member("bandage.infect", std::lround(100 * actor->infect));
+    const auto bandaged = efftype_id("bandaged");
+    for (const auto& part : you.get_all_body_parts(true)) {
+        clear_character(you, false);
+        you.set_healthy(0);
+        you.set_part_hp_cur(part, 40);
+        auto pack = item::spawn(id);
+        actor->finish_using(you, you, *pack, part.id());
+        auto& applied = you.get_effect(bandaged, part.id());
+        REQUIRE_FALSE(applied.is_null());
+        const auto prefix = "bandage." + part.id().str() + ".";
+        json.member(prefix + "immediate", you.get_part_hp_cur(part) - 40);
+        json.member(prefix + "seconds", to_seconds<int>(applied.get_duration()));
+        for (const auto remaining : {86400, 86399, 21600, 21599, 1}) {
+            applied.set_duration(time_duration::from_seconds(remaining));
+            const auto at = prefix + std::to_string(remaining) + ".";
+            json.member(at + "intensity", applied.get_intensity());
+            json.member(at + "rate_x100",
+                        std::lround(you.healing_rate_medicine(0.0f, part) * 86400 * 100));
+        }
+    }
+}
+
+/// Keep injury scenarios separate from the healthy avatar used by legacy checks.
+auto write_injuries(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    auto& you = get_avatar();
+    json.start_object();
+    write_injury_damage(json, you);
+    write_injury_movement(json, you);
+    write_bleeding(json, you);
+    write_injury_treatment(json, you);
+    json.end_object();
+}
+
 /// Compare legal steps, including the passability check before combined_movecost.
 auto write_steps(JsonOut& json) -> void {
     const auto samples = std::array{
@@ -1069,6 +1211,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_hand_armor(json);
     json.member("burden");
     write_burden(json);
+    json.member("injuries");
+    write_injuries(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());
