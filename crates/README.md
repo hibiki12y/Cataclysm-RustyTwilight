@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.44.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.45.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -54,11 +54,11 @@ Lua 모드가 필요한 저장 파일은 명령줄에서 허용할 모드를 함
 cargo run --quiet --locked -- --campaign --overmap
 cargo run --quiet --locked -- --campaign --replay 'aeddva g>>>>>>>>d' --save city-v020.json
 cargo run --quiet --locked -- --load city-v020.json --replay '>d' --save road-v020.json
-cargo run --quiet --locked -- --load road-v020.json --replay 'agg>a'
+cargo run --quiet --locked -- --load road-v020.json --replay 'agg>@g1>a'
 ```
 
 위 예제는 방망이와 재킷을 장착하고 동쪽으로 갑니다. 좀비를 한 마리 처치한 뒤 도시 `(1,0)`의 `cs_public_art_piece`에서 저장합니다.
-다시 불러와 동쪽 교차로 `(2,0)`에 도착하면 한 번 더 저장합니다. 마지막 명령은 도시를 거쳐 계곡 동쪽 출구 `[119,58]`로 돌아옵니다.
+다시 불러와 동쪽 교차로 `(2,0)`에 도착하면 한 번 더 저장합니다. 마지막 명령은 도시에서 `@g`로 붙잡힘을 풀고 계곡 동쪽 출구 `[119,58]`로 돌아옵니다.
 **R**은 방문한 곳과 모든 변경 사항을 초기화합니다. `--sector`, `--encounter`, `--route`, `--demo`는 캠페인과 함께 쓸 수 없습니다.
 
 [지역 생성기](crt-core/src/overmap/frontier.rs)는 시드와 부호 있는 좌표로 지도를 선택합니다. 계곡은 120×120칸, 다른 지역은 24×24칸입니다.
@@ -440,7 +440,7 @@ cargo run --quiet --locked --features lua -- --load speed-v035.json --lua-mods s
 ```sh
 cargo run --quiet --locked -- --mission-info MISSION_ISHERWOOD_BARRY_1
 cargo run --quiet --locked -- --campaign --quest-giver isherwood_barry --replay '"a.aeddvag>>>>>>>>d' --save dairy-v036.json
-cargo run --quiet --locked -- --load dairy-v036.json --replay 'a774@g47474411222222222222222112222222214447888"c.'
+cargo run --quiet --locked -- --load dairy-v036.json --replay 'a77@g447474411222222222222222112222222214447888"c.'
 cargo run --quiet --locked -- --campaign --quest-giver isherwood_carlos --shelter-item anvil --replay '"a."c."m'
 ```
 
@@ -554,6 +554,22 @@ cargo run --quiet --locked -- --load usb-v044.json --replay '.'
 현장 목표는 [원본 의뢰 검사](crt-core/tests/community.rs)와 [프로세스 간 저장 검사](crt/tests/checkpoint/community.rs)에서 확인합니다.
 동물 구조, 협상, 특정 개체 처치, 단말 조작에 필요한 물품과 현장 개체는 고유 번호로 구분합니다. 현장은 대피소 동쪽의 연속 구역에 연결합니다.
 이전 단계의 보상은 건너뛰고 선택한 단계부터 진행합니다. 원본의 모든 대화와 완료 이벤트, 현장 사이의 지리적 거리는 이식 범위에 남아 있습니다.
+
+## 병원에서 빠져나와 추격 확인하기
+
+시드 42의 병원에서 왼쪽으로 두 번 움직여 계곡으로 빠져나갑니다. 세 턴을 기다린 뒤 저장하세요.
+`tactics.pursuers`는 다른 지역에서 이쪽으로 다가오는 적의 수입니다. 일곱 턴 더 기다리면 병원에서 따라온 적을 확인할 수 있습니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --site hospital --seed 42 --replay 'aa...' --save pursuit-v045.json
+cargo run --quiet --locked -- --load pursuit-v045.json --replay '.......'
+```
+
+붙잡혔을 때는 **@ G**로 빠져나오고 다시 이동하세요. 무술에 따라 무장을 해제하거나, 적을 기절시키거나, 여러 대상을 한꺼번에 공격할 수 있습니다.
+
+[추격](crt-core/tests/migration.rs)은 직전에 사용한 출구를 아는 적을 대상으로 최대 24칸, 32마리, 60초까지 계산합니다.
+공격의 원래 구역, 생성 번호, 부활 이력과 놓친 무기를 유지합니다. [전투 기술](crt-core/tests/advanced_tactics.rs)은 방어구와 장애물을 검사하고 개별 표적마다 피해와 전리품을 판정합니다.
+일반적인 월드 전체의 무리 이동과 세밀한 투사체 흩어짐은 남아 있습니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -1133,7 +1149,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.44.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.43.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.45.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.44.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

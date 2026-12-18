@@ -1,6 +1,8 @@
 //! Known BN styles, a chosen offensive technique and one guard/counter per
 //! combat turn. Counterattacks share the ordinary melee and death pipelines.
 
+mod effects;
+
 use super::{Item, Outcome, World, MOVES_PER_TURN};
 use crate::{BodyPart, DamageType, DamageUnit, Direction, MartialStyle, Technique};
 use anyhow::{ensure, Context, Result};
@@ -133,7 +135,7 @@ impl<'a> World<'a> {
 
     fn eligible(&self, style: &MartialStyle, t: &Technique, weapon: Option<Item>) -> bool {
         let Some(a) = &self.arts else { return false };
-        if !t.supported
+        if !t.supported_in(self.advanced_tactics_enabled())
             || a.unarmed < t.unarmed
             || !self.survivor.is_some_and(|s| s.melee >= t.melee)
         {
@@ -143,6 +145,19 @@ impl<'a> World<'a> {
         let Some(w) = weapon else {
             return unarmed;
         };
+        if t.effects.take_weapon
+            || (t.effects.min_cut > 0
+                && !self.item_definition(w).is_some_and(|d| {
+                    d.edge_type() == DamageType::Cut
+                        && d.cutting_at_level(
+                            self.preferred_gear_id(w)
+                                .and_then(|id| self.weapon_condition(id))
+                                .map_or(0, |c| c.level),
+                        ) >= t.effects.min_cut
+                }))
+        {
+            return false;
+        }
         let fist_weapon = self
             .item_definition(w)
             .is_some_and(|i| i.flags.contains("UNARMED_WEAPON"));
@@ -165,9 +180,9 @@ impl<'a> World<'a> {
     pub fn set_technique(&mut self, id: Option<&str>) -> Result<()> {
         ensure!(
             self.hp > 0
-                && id.map_or(true, |id| self
-                    .available_techniques()
-                    .any(|t| t.id == id && t.attack())),
+                && id.map_or(true, |id| self.available_techniques().any(
+                    |t| t.id == id && t.attack_enabled(self.advanced_tactics_enabled())
+                )),
             "unavailable attack"
         );
         self.arts.as_mut().context("martial arts disabled")?.attack = id.map(str::to_owned);
@@ -249,6 +264,9 @@ impl<'a> World<'a> {
             return;
         }
         let Some(t) = self.available_techniques().find(|t| {
+            if self.advanced_tactics_enabled() && t.effects.disarm && !self.zombies[index].armed() {
+                return false;
+            }
             if dodged {
                 t.dodge_counter
             } else {
@@ -258,7 +276,7 @@ impl<'a> World<'a> {
             return;
         };
         let load = self.load();
-        let outcome = self.strike_with_technique(index, Some(t));
+        let outcome = self.strike_with_technique(index, Some(t), now);
         if outcome == Outcome::Blocked {
             return;
         }
@@ -360,13 +378,13 @@ impl<'a> World<'a> {
             let t = data.technique(id).context("unknown technique")?;
             ensure!(
                 style.is_some_and(|s| s.techniques.contains(id))
-                    && t.supported
+                    && t.supported_in(self.advanced_tactics_enabled())
                     && t.unarmed <= saved.unarmed
                     && self.survivor.is_some_and(|s| s.melee >= t.melee)
                     && if counter {
                         (t.dodge_counter || t.block_counter) && saved.countered.is_some()
                     } else {
-                        t.attack()
+                        t.attack_enabled(self.advanced_tactics_enabled())
                     },
                 "invalid selected technique"
             );

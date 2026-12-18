@@ -16,7 +16,10 @@ fn range(a: Point, b: Point) -> u16 {
 impl World<'_> {
     /// A slow step can let several actors act more than once. Resolve each second in spawn order.
     pub(super) fn advance_zombies(&mut self, mut remaining: u32) {
-        if self.zombies.is_empty() && self.active_explosives().is_empty() && !self.has_active_npcs()
+        if self.zombies.is_empty()
+            && self.active_explosives().is_empty()
+            && !self.has_active_npcs()
+            && !self.has_pursuits()
         {
             self.advance_injuries(remaining, self.elapsed_moves);
             return;
@@ -56,8 +59,14 @@ impl World<'_> {
                     index += 1;
                     continue;
                 }
-                self.zombies[index].credit += u64::from(slice) * u64::from(speed);
-                self.act(index, now);
+                let until = self.zombies[index].disabled_until();
+                if until > start {
+                    self.zombies[index].credit = 0;
+                }
+                if until < now {
+                    self.zombies[index].credit += (now - start.max(until)) * u64::from(speed);
+                    self.act(index, now);
+                }
                 if self
                     .zombies
                     .get(index)
@@ -72,6 +81,7 @@ impl World<'_> {
             if self.spell_progression() && now / SCALE != (now - u64::from(slice)) / SCALE {
                 self.tick_monster_spells();
             }
+            self.advance_pursuits(now);
         }
     }
 
@@ -82,12 +92,16 @@ impl World<'_> {
             .get(index)
             .is_some_and(|m| m.spawn_index == slot)
         {
+            if self.zombies[index].disabled_until() > now {
+                self.zombies[index].credit = 0;
+                return;
+            }
             #[cfg(feature = "lua")]
             if self.lua_ai_turn(index, now) {
                 return;
             }
             if let Some(id) = self.npc_melee_target(index) {
-                let stats = self.zombies[index].stats;
+                let stats = self.zombies[index].melee_stats();
                 if !self.zombies[index].spend(u32::from(stats.attack_cost)) {
                     return;
                 }
@@ -100,6 +114,7 @@ impl World<'_> {
                 && self
                     .monster_definition(self.zombies[index].kind)
                     .is_some_and(|def| def.combat.melee_damage.iter().any(|unit| unit.amount > 0));
+            let rally = self.zombies[index].rally_destination(now);
             let clue = self
                 .perceived_target(&self.zombies[index], now)
                 .or_else(|| self.pack_target(index, now));
@@ -109,6 +124,16 @@ impl World<'_> {
             let pos = zombie.position;
             let distance = range(pos, self.player);
             let attitude = zombie.attitude(self.player);
+            // A rattlesnake can warn a nearby survivor without becoming hostile.
+            if let Some((kind @ crate::SpecialAttack::Rattle, cost)) = special {
+                if attitude != MonsterAttitude::Friend || distance == 1 {
+                    if !zombie.spend(cost) {
+                        return;
+                    }
+                    self.use_special(index, kind, now);
+                    continue;
+                }
+            }
             if matches!(attitude, MonsterAttitude::Ignore | MonsterAttitude::Friend)
                 || zombie.definition.is_some_and(|def| {
                     def.flags.contains("IMMOBILE")
@@ -127,6 +152,7 @@ impl World<'_> {
             let Some((target, _)) = zombie
                 .last_seen
                 .filter(|&(p, until)| p != pos && now <= until)
+                .or_else(|| rally.map(|p| (p, now)))
             else {
                 zombie.last_seen = None;
                 zombie.credit = 0;
@@ -192,6 +218,7 @@ impl World<'_> {
                     return;
                 }
                 zombie.position = next;
+                zombie.finish_rally(now);
             }
         }
     }

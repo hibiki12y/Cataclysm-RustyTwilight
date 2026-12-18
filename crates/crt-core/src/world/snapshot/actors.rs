@@ -58,7 +58,7 @@ struct Actor {
     last_seen: Option<(Point, u64)>,
 }
 
-fn fingerprint(actor: &Monster<'_>, data: &Catalog, combat: bool) -> Result<u64> {
+fn fingerprint(actor: &Monster<'_>, data: &Catalog, combat: bool, advanced: bool) -> Result<u64> {
     let loot: Vec<_> = actor
         .loot
         .iter()
@@ -74,17 +74,22 @@ fn fingerprint(actor: &Monster<'_>, data: &Catalog, combat: bool) -> Result<u64>
     };
     let detailed = def.filter(|_| combat).map(|d| &d.combat);
     hash.record(&(actor.stats, def, detailed, loot))?;
+    if advanced {
+        for &(item, count) in &actor.held {
+            hash.record(&(data.item_id(item), count))?;
+        }
+    }
     Ok(hash.finish())
 }
 
 impl Actor {
-    fn save(actor: &Monster<'_>, data: &Catalog, combat: bool) -> Result<Self> {
+    fn save(actor: &Monster<'_>, data: &Catalog, combat: bool, advanced: bool) -> Result<Self> {
         Ok(Self {
             slot: actor.spawn_index,
             timers: actor.timers.clone(),
             spell_effects: actor.spell_effects.clone(),
             kind: Kind::save(actor.kind),
-            rules: fingerprint(actor, data, combat)?,
+            rules: fingerprint(actor, data, combat, advanced)?,
             position: actor.position,
             hp: actor.hp,
             bleeding: actor.bleeding,
@@ -100,19 +105,31 @@ impl Actor {
         now: u64,
         combat: bool,
         tactics: bool,
+        advanced: bool,
     ) -> Result<Monster<'a>> {
         let data = initial.map.catalog();
-        let source = initial
+        let index = initial
             .zombies
-            .get(self.slot)
+            .binary_search_by_key(&self.slot, |m| m.spawn_index)
+            .ok()
             .context("unknown monster slot")?;
+        let source = &initial.zombies[index];
         ensure!(
             self.kind.resolve(data)? == source.kind
-                && fingerprint(source, data, combat)? == self.rules,
+                && fingerprint(source, data, combat, advanced)? == self.rules,
             "monster rules changed"
         );
-        self.timers
-            .validate(data.monster_definition(source.kind.id()), now, tactics)?;
+        ensure!(
+            !self.timers.disarmed || !source.held.is_empty(),
+            "invalid disarmed monster"
+        );
+        self.timers.validate(
+            data.monster_definition(source.kind.id()),
+            now,
+            tactics,
+            advanced,
+            &initial.map,
+        )?;
         let cell = initial
             .map
             .at(self.position)
@@ -203,7 +220,14 @@ impl Area {
             unplaced,
             monsters: monsters
                 .iter()
-                .map(|m| Actor::save(m, map.catalog(), w.combat_enabled()))
+                .map(|m| {
+                    Actor::save(
+                        m,
+                        map.catalog(),
+                        w.combat_enabled(),
+                        w.advanced_tactics_enabled(),
+                    )
+                })
                 .collect::<Result<_>>()?,
             ground: w.save_ground(parked.map(|z| &z.ground)),
         })
@@ -261,6 +285,7 @@ impl Area {
                 self.paused_at,
                 world.combat_enabled(),
                 world.monster_tactics_enabled(),
+                world.advanced_tactics_enabled(),
             )?;
             #[cfg(feature = "lua")]
             {

@@ -1989,6 +1989,10 @@ fn report(game: &Mission) -> serde_json::Value {
                 "corpses":world.corpses().filter(|body| world.can_see(body.position)).collect::<Vec<_>>(),
                 "report":game.campaign.as_ref().and_then(|c| c.tactics_report)
             });
+            if world.advanced_tactics_enabled() {
+                result["tactics"]["last_attacker"] = json!(world.last_special_attacker());
+                result["tactics"]["pursuers"] = world.approaching_monsters().into();
+            }
         }
         if game.world.mobility_enabled() {
             result["movement"]["posture"] = json!(game.world.posture());
@@ -2108,9 +2112,8 @@ fn report(game: &Mission) -> serde_json::Value {
                     if let Some(def) = world.monster_definition(m.kind) {
                         let cooldowns = def
                             .tactics
-                            .attacks
-                            .keys()
-                            .map(|&attack| {
+                            .enabled(world.advanced_tactics_enabled())
+                            .map(|(&attack, _)| {
                                 let left = m
                                     .special_ready_at(attack)
                                     .unwrap_or_default()
@@ -2119,6 +2122,17 @@ fn report(game: &Mission) -> serde_json::Value {
                             })
                             .collect::<std::collections::BTreeMap<_, _>>();
                         actor["special_cooldowns"] = json!(cooldowns);
+                        if world.advanced_tactics_enabled() {
+                            let now = world.elapsed_moves();
+                            actor["combat_status"] = json!({
+                                "origin":world.monster_origin(m),
+                                "armed":m.armed(),
+                                "disarmed":m.disarmed(),
+                                "stun_moves":m.stunned_until().saturating_sub(now),
+                                "down_moves":m.down_until().saturating_sub(now),
+                                "rally":m.rally_destination(now)
+                            });
+                        }
                     }
                 }
                 if world.combat_enabled() {

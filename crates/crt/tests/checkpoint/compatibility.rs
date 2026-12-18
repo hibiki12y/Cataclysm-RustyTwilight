@@ -556,3 +556,37 @@ fn explicit_training_robots_resume_their_separate_cooldowns() {
     assert_eq!(next["elapsed_moves"], both["elapsed_moves"]);
     crt.reject(&["--load", SAVE, "--replay", ""]);
 }
+
+/// A v30 import can select a new martial technique by row. After the
+/// input file is removed, the saved survivor must still own that technique.
+#[test]
+fn imported_judo_disarm_resumes_after_removing_the_source() {
+    let crt = Sandbox::new("");
+    let file = "judoka.sav";
+    let source = write_survivor(&crt, file);
+    let mut data: Value = serde_json::from_str(source.split_once('\n').unwrap().1).unwrap();
+    let player = &mut data["player"];
+    player["skills"]["unarmed"] = json!({"level":8});
+    player["martial_arts_data"] = json!({"ma_styles":["style_judo"],"style_selected":"style_judo"});
+    fs::write(crt.dir.join(file), format!("# version 30\n{data}")).unwrap();
+    let start = crt.replay(&["--import-bn", file, "--replay", "", "--save", SAVE]);
+    let n = start["tactics"]["techniques"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|id| id == "tec_judo_disarm")
+        .unwrap()
+        + 2;
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    let selected = crt.replay(&[
+        "--load",
+        SAVE,
+        "--replay",
+        &format!("@t{n}."),
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(selected["tactics"]["technique"], "tec_judo_disarm");
+    assert_eq!(selected["elapsed_moves"], start["elapsed_moves"]);
+    assert_eq!(selected, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

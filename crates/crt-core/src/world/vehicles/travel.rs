@@ -240,7 +240,7 @@ impl World<'_> {
         let arrival = next.seat(data).context("missing arrival seat")?;
         *self.vehicle_mut(v.id) = next.clone();
         self.move_passengers(&next);
-        self.transition(&id, fresh, Some(arrival), Some(v.id))?;
+        self.transition(&id, fresh, Some(arrival), Some((v.id, gate, entrance)))?;
         if let Some((name, seed)) = population {
             // Visiting on foot and driving in use the same seed and
             // resolve resident positions before parked vehicles.

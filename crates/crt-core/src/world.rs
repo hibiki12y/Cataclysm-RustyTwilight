@@ -265,6 +265,8 @@ pub struct Monster<'a> {
     pub kind: ZombieKind<'a>,
     pub definition: Option<&'a crate::MonsterDefinition>,
     loot: Vec<(Item, u16)>,
+    // Separate BN monster_weapon draw. A disarm releases this group once.
+    held: Vec<(Item, u16)>,
     pub position: Point,
     pub hp: u16,
     pub bleeding: u16,
@@ -533,6 +535,7 @@ impl<'a> World<'a> {
             kind,
             definition,
             loot,
+            held: Vec::new(),
             position,
             hp: stats.hp,
             bleeding: 0,
@@ -580,6 +583,7 @@ impl<'a> World<'a> {
         }
         if let Some(t) = &mut self.tactics {
             t.last = None;
+            t.last_attacker = None;
         }
         if let Some(state) = &mut self.combat_rules {
             state.report = None;
@@ -819,6 +823,9 @@ impl<'a> World<'a> {
         self.advance_vehicle_power(start);
         self.advance_training(start, result);
         self.expire_spells(turns);
+        if self.hp == 0 {
+            self.cancel_pursuits();
+        }
         self.observe();
     }
 
@@ -884,13 +891,17 @@ impl<'a> World<'a> {
     fn kill_monster(&mut self, index: usize) -> bool {
         // A failed placement (e.g. a full u16 stack in a constructed world)
         // must never charge an attack or remove only part of the loot.
-        if !self.zombies[index].loot.is_empty() {
-            let loot = std::mem::take(&mut self.zombies[index].loot);
+        let actor = &self.zombies[index];
+        let armed = self.advanced_tactics_enabled() && actor.armed();
+        if !actor.loot.is_empty() || armed {
+            let mut loot = actor.loot.clone();
+            if armed {
+                loot.extend_from_slice(&actor.held);
+            }
             if self
                 .drop_monster_loot(self.zombies[index].position, &loot)
                 .is_err()
             {
-                self.zombies[index].loot = loot;
                 return false;
             }
         }

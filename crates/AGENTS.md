@@ -199,3 +199,12 @@
 - Test the full u64 seed as a field in the title. At 80 columns a
   complete action hint can follow it. Check both widths in the live UI
   and parse the seed separately from the F1 hint in `--overmap` output.
+- Link each isolated verification tree directly to the checkout data.
+  Moving or retiring an earlier worktree must not hide inputs mid-test.
+- Keep named field targets on their assigned map. Ordinary actors in
+  the same group may pursue the survivor into an adjacent zone.
+- Validate rally and incapacitation timers even if all attack cooldowns
+  and the grip have expired. Lua timers have a separate validation path.
+- On the seed 42 road return, a valley zombie can now wait in town. Save
+  inside the grab, verify its original spawn slot, then break free and
+  pick up the bat on the western gate before crossing.

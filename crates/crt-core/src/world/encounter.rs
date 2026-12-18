@@ -115,7 +115,18 @@ impl<'a> World<'a> {
             def.id
         );
         let mut rolls = self.drop_rolls;
-        let loot = self.map.catalog().monster_loot(&def.id, rolls.next())?;
+        let seed = rolls.next();
+        let data = self.map.catalog();
+        let loot = data.monster_loot(&def.id, seed)?;
+        let held = match def
+            .tactics
+            .monster_weapon
+            .as_deref()
+            .filter(|g| data.item_groups.contains(g))
+        {
+            Some(group) => data.monster_weapon_loot(group, seed)?,
+            None => Vec::new(),
+        };
         self.insert_monster(
             position,
             ZombieKind::Dynamic(&def.id),
@@ -123,6 +134,7 @@ impl<'a> World<'a> {
             Some(def),
             loot,
         )?;
+        self.zombies.last_mut().expect("inserted monster").held = held;
         self.drop_rolls = rolls;
         Ok(())
     }

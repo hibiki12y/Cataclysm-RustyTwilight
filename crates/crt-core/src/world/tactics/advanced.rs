@@ -1,0 +1,167 @@
+//! Threats can communicate a fixed destination. No signal tracks a moving
+//! survivor or permits movement through occupied squares.
+use super::{
+    allies, distance, pack, Monster, MonsterAttitude, MonsterDefinition, Point, SpecialAttack,
+    World, RALLY,
+};
+use crate::{Direction, ZombieStats};
+use std::collections::VecDeque;
+
+impl Monster<'_> {
+    pub fn rally_destination(&self, now: u64) -> Option<Point> {
+        let (p, until) = self.timers.rally?;
+        (now < until && self.position != p).then_some(p)
+    }
+    pub(in crate::world) fn clear_pursuit(&mut self) {
+        self.last_seen = None;
+        self.timers.rally = None;
+        self.timers.release_grip();
+        self.credit = 0;
+    }
+    pub(in crate::world) fn finish_rally(&mut self, now: u64) {
+        if self.rally_destination(now).is_none() {
+            self.timers.rally = None;
+        }
+    }
+    pub fn disarmed(&self) -> bool {
+        self.timers.disarmed
+    }
+    pub fn stunned_until(&self) -> u64 {
+        self.timers.stunned_until
+    }
+    pub fn down_until(&self) -> u64 {
+        self.timers.down_until
+    }
+    pub(in crate::world) fn disabled_until(&self) -> u64 {
+        self.stunned_until().max(self.down_until())
+    }
+    pub(in crate::world) fn melee_stats(&self) -> ZombieStats {
+        let mut stats = self.stats;
+        if self.disarmed() {
+            stats.melee_dice_sides /= 2;
+        }
+        stats
+    }
+}
+
+impl World<'_> {
+    /// Audible warnings spread along visible links between members of the
+    /// same pack. Everyone receives the original expiry, even the last relay.
+    pub(in crate::world) fn rally_packs(
+        &mut self,
+        source: Point,
+        now: u64,
+        heard: impl Fn(Point) -> u8,
+    ) {
+        let mut pending = VecDeque::new();
+        let mut packmates = Vec::new();
+        let mut informed = vec![false; self.zombies.len()];
+        for (i, actor) in self.zombies.iter().enumerate() {
+            let Some(d) = self.monster_definition(actor.kind) else {
+                continue;
+            };
+            if !pack(d)
+                || actor.attitude(self.player) != MonsterAttitude::Attack
+                || d.flags.contains("IMMOBILE")
+                || actor.disabled_until() > now
+            {
+                continue;
+            }
+            packmates.push((i, d));
+            if d.flags.contains("HEARS")
+                && heard(actor.position)
+                    >= if d.flags.contains("GOODHEARING") {
+                        20
+                    } else {
+                        40
+                    }
+            {
+                informed[i] = true;
+                pending.push_back((i, d));
+            }
+        }
+        while let Some((i, d)) = pending.pop_front() {
+            let p = self.zombies[i].position;
+            self.zombies[i].timers.rally =
+                (p != source).then_some((source, now.saturating_add(RALLY)));
+            for &(j, other) in &packmates {
+                let q = self.zombies[j].position;
+                if !informed[j] && distance(p, q) <= 6 && allies(d, other) && self.sees(p, q) {
+                    informed[j] = true;
+                    pending.push_back((j, other));
+                }
+            }
+        }
+    }
+
+    pub(super) fn can_use_special(
+        &self,
+        index: usize,
+        kind: SpecialAttack,
+        range: u16,
+        now: u64,
+        def: &MonsterDefinition,
+    ) -> bool {
+        let actor = &self.zombies[index];
+        if !self.sees_survivor(actor) {
+            return false;
+        }
+        match kind {
+            SpecialAttack::ShriekAlert => range <= 15,
+            SpecialAttack::Howl | SpecialAttack::Rattle => range <= 4,
+            SpecialAttack::Acid => {
+                range <= 10
+                    && actor.position.line_to(self.player).all(|p| {
+                        self.map.standing_cost(p).is_some()
+                            && self.npc_at(p).is_none()
+                            && self.vehicle_at(p).is_none()
+                            && !self.zombies.iter().any(|m| m.position == p)
+                    })
+            }
+            SpecialAttack::AcidBarf => range == 1,
+            SpecialAttack::Smash => {
+                range == 1
+                    && self.boarded_vehicle().is_none()
+                    && (!def.tactics.smash_requires_grab || actor.timers.holding_until > now)
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn knock_player_back(&mut self, from: Point, strength: u16) {
+        let Some(dir) = Direction::ALL
+            .into_iter()
+            .find(|&d| from.neighbor(d) == Some(self.player))
+        else {
+            return;
+        };
+        self.reset_aim();
+        self.running = false;
+        let old = self.player;
+        for _ in 0..strength.div_ceil(35).min(4) {
+            let Some(to) = self.player.neighbor(dir) else {
+                break;
+            };
+            if self.map.step_cost(self.player, to, self.distance).is_none()
+                || self.npc_at(to).is_some()
+                || self.vehicle_at(to).is_some()
+                || self.zombies.iter().any(|z| z.position == to)
+                || self
+                    .map
+                    .at(to)
+                    .is_some_and(|c| c.terrain.flags.contains("DEEP_WATER"))
+            {
+                break;
+            }
+            self.player = to;
+        }
+        if old != self.player {
+            for actor in &mut self.zombies {
+                actor.timers.release_grip();
+            }
+            self.rider_scent(old);
+            self.enter_water();
+            self.refresh_senses();
+        }
+    }
+}

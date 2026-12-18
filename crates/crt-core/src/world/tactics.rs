@@ -1,6 +1,8 @@
 //! Local cooperation and per-creature attack clocks. Waiting, moving and
 //! surviving an attack all use the same combat accuracy and armor pipeline.
 
+mod advanced;
+
 use super::{Action, Monster, World, MOVES_PER_TURN};
 use crate::{random::Random, MonsterAttitude, MonsterDefinition, Point, SpecialAttack};
 use anyhow::{ensure, Context, Result};
@@ -8,6 +10,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
+const RALLY: u64 = 60 * SECOND;
+
+fn zero(value: &u64) -> bool {
+    *value == 0
+}
+fn unset(value: &bool) -> bool {
+    !value
+}
 fn distance(a: Point, b: Point) -> u16 {
     a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
 }
@@ -20,6 +30,14 @@ pub(super) struct Timers {
     #[cfg(feature = "lua")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) lua: Option<Box<crate::mods::AiState>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rally: Option<(Point, u64)>,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub(super) stunned_until: u64,
+    #[serde(default, skip_serializing_if = "zero")]
+    pub(super) down_until: u64,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub(super) disarmed: bool,
 }
 impl Timers {
     pub(super) fn release_grip(&mut self) {
@@ -30,24 +48,53 @@ impl Timers {
         if self.lua.is_some() {
             return false;
         }
-        self.ready.is_empty() && self.holding_until == 0
+        self.native_empty()
+    }
+    // Lua state is validated separately, including outside tactics campaigns.
+    fn native_empty(&self) -> bool {
+        self.ready.is_empty()
+            && self.holding_until == 0
+            && self.rally.is_none()
+            && self.stunned_until == 0
+            && self.down_until == 0
+            && !self.disarmed
     }
     pub(super) fn validate(
         &self,
         def: Option<&MonsterDefinition>,
         now: u64,
         enabled: bool,
+        advanced: bool,
+        map: &crate::Map<'_>,
     ) -> Result<()> {
-        if self.ready.is_empty() && self.holding_until == 0 {
+        if self.native_empty() {
             return Ok(());
         }
         ensure!(enabled, "unexpected monster tactics");
         let def = def.context("missing tactical definition")?;
+        ensure!(
+            advanced
+                || (self.rally.is_none()
+                    && self.stunned_until == 0
+                    && self.down_until == 0
+                    && !self.disarmed),
+            "unexpected advanced tactics"
+        );
+        ensure!(
+            self.stunned_until <= now.saturating_add(255 * SECOND)
+                && self.down_until <= now.saturating_add(255 * SECOND),
+            "invalid combat status"
+        );
+        if let Some((target, until)) = self.rally {
+            ensure!(
+                pack(def) && map.at(target).is_some() && until <= now.saturating_add(RALLY),
+                "invalid pack destination"
+            );
+        }
         for (kind, &deadline) in &self.ready {
             let attack = def
                 .tactics
-                .attacks
-                .get(kind)
+                .timing(*kind, advanced)
                 .context("unknown saved attack")?;
             ensure!(
                 deadline <= now.saturating_add(u64::from(attack.cooldown) * SECOND),
@@ -68,8 +115,12 @@ impl Timers {
 #[serde(deny_unknown_fields)]
 pub(super) struct TacticsState {
     rules: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    advanced: Option<u64>,
     rolls: Random,
     pub(super) last: Option<SpecialAttack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) last_attacker: Option<String>,
 }
 
 fn pack(d: &MonsterDefinition) -> bool {
@@ -103,14 +154,37 @@ impl<'a> World<'a> {
         );
         self.tactics = Some(TacticsState {
             rules: self.map.catalog().tactics_hash()?,
+            advanced: None,
             rolls: Random(self.combat.0 ^ 0x6372_745f_6772_6162),
             last: None,
+            last_attacker: None,
         });
         Ok(())
     }
 
+    /// New campaigns explicitly opt in after enabling the original attack clocks.
+    pub fn enable_advanced_tactics(&mut self) -> Result<()> {
+        ensure!(
+            self.hp > 0
+                && self.elapsed_moves == 0
+                && self.zones.parked.is_empty()
+                && !self.advanced_tactics_enabled(),
+            "advanced tactics require a new world"
+        );
+        let state = self.tactics.as_mut().context("monster tactics disabled")?;
+        state.advanced = Some(self.map.catalog().advanced_tactics_hash()?);
+        Ok(())
+    }
+
+    pub fn advanced_tactics_enabled(&self) -> bool {
+        self.tactics.as_ref().is_some_and(|t| t.advanced.is_some())
+    }
+
     pub fn monster_tactics_enabled(&self) -> bool {
         self.tactics.is_some()
+    }
+    pub fn last_special_attacker(&self) -> Option<&str> {
+        self.tactics.as_ref()?.last_attacker.as_deref()
     }
     pub fn last_special_attack(&self) -> Option<SpecialAttack> {
         self.tactics.as_ref()?.last
@@ -186,7 +260,11 @@ impl<'a> World<'a> {
         self.tactics.as_ref()?;
         let actor = &self.zombies[index];
         let def = self.monster_definition(actor.kind)?;
-        def.tactics.attacks.iter().find_map(|(&kind, timing)| {
+        let advanced = self.advanced_tactics_enabled();
+        def.tactics.enabled(advanced).find_map(|(&kind, timing)| {
+            if kind.advanced() && !self.can_use_special(index, kind, distance, now, def) {
+                return None;
+            }
             if actor
                 .special_ready_at(kind)
                 .is_some_and(|deadline| deadline > now)
@@ -194,6 +272,7 @@ impl<'a> World<'a> {
                 return None;
             }
             match kind {
+                _ if kind.advanced() => {}
                 SpecialAttack::Shriek if !(2..=4).contains(&distance) => return None,
                 SpecialAttack::Shriek => {}
                 SpecialAttack::Grab
@@ -212,24 +291,52 @@ impl<'a> World<'a> {
         let def = self
             .monster_definition(self.zombies[index].kind)
             .expect("attack definition");
-        let period = u64::from(def.tactics.attacks[&kind].cooldown) * SECOND;
+        let period = u64::from(
+            def.tactics
+                .timing(kind, self.advanced_tactics_enabled())
+                .expect("enabled attack")
+                .cooldown,
+        ) * SECOND;
         self.zombies[index]
             .timers
             .ready
             .insert(kind, now.saturating_add(period));
-        self.tactics.as_mut().expect("enabled").last = Some(kind);
-        if kind == SpecialAttack::Shriek {
-            self.noise(self.zombies[index].position, 120, now);
+        let state = self.tactics.as_mut().expect("enabled");
+        state.last = Some(kind);
+        if state.advanced.is_some() {
+            state.last_attacker = Some(def.id.clone());
+        }
+        let volume = match kind {
+            SpecialAttack::Shriek | SpecialAttack::ShriekAlert => Some(120),
+            SpecialAttack::Howl => Some(100),
+            SpecialAttack::Rattle => Some(60),
+            _ => None,
+        };
+        if let Some(volume) = volume {
+            self.noise(self.zombies[index].position, volume, now);
             return;
+        }
+        if kind == SpecialAttack::Acid {
+            self.noise(self.zombies[index].position, 60, now);
         }
         let slot = self.zombies[index].spawn_index;
         let hit = self.monster_strike(index, now, Some(kind));
+        if kind == SpecialAttack::Smash && hit && self.hp > 0 {
+            if let Some(actor) = self.zombies.get(index).filter(|m| {
+                m.spawn_index == slot
+                    && m.disabled_until() <= now
+                    && distance(m.position, self.player) == 1
+            }) {
+                self.knock_player_back(actor.position, def.tactics.throw_strength);
+            }
+        }
         if kind == SpecialAttack::Grab
             && hit
-            && self
-                .zombies
-                .get(index)
-                .is_some_and(|m| m.spawn_index == slot && distance(m.position, self.player) == 1)
+            && self.zombies.get(index).is_some_and(|m| {
+                m.spawn_index == slot
+                    && m.disabled_until() <= now
+                    && distance(m.position, self.player) == 1
+            })
         {
             self.zombies[index].timers.holding_until = now.saturating_add(2 * SECOND);
             self.running = false;
@@ -313,9 +420,30 @@ impl<'a> World<'a> {
 
     pub(super) fn restore_tactics(&mut self, s: Option<&TacticsState>) -> Result<()> {
         ensure!(
-            self.tactics.as_ref().map(|t| t.rules) == s.map(|t| t.rules),
+            self.tactics.as_ref().map(|t| (t.rules, t.advanced))
+                == s.map(|t| (t.rules, t.advanced))
+                && (self.advanced_tactics_enabled()
+                    || !s.and_then(|t| t.last).is_some_and(SpecialAttack::advanced)),
             "monster tactics changed"
         );
+        if let Some(t) = s {
+            ensure!(
+                match (t.last, t.last_attacker.as_deref()) {
+                    (Some(kind), Some(id)) =>
+                        t.advanced.is_some()
+                            && self
+                                .map
+                                .catalog()
+                                .monster_definition(id)
+                                .and_then(|d| d.tactics.timing(kind, true))
+                                .is_some(),
+                    (Some(_), None) => t.advanced.is_none(),
+                    (None, None) => true,
+                    _ => false,
+                },
+                "invalid special attack source"
+            );
+        }
         self.tactics = s.cloned();
         Ok(())
     }

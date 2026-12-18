@@ -275,6 +275,7 @@ impl World<'_> {
     /// Only the actual starting tile should reveal its surroundings.
     pub fn finish_start_observation(&mut self) -> Result<()> {
         ensure!(self.elapsed_moves == 0, "start already played");
+        self.cancel_pursuits();
         if let Some(s) = &mut self.senses {
             for trace in s.parked.values_mut() {
                 *trace = Arc::default();
@@ -461,12 +462,16 @@ impl World<'_> {
         if sounds.len() == MAX_NOISES {
             sounds.remove(0);
         }
+        let field = Arc::new(Signal::Sound.spread(&self.map, [(position, volume)]));
         sounds.push(Noise {
             position,
             volume,
             at,
-            field: Arc::new(Signal::Sound.spread(&self.map, [(position, volume)])),
+            field: Arc::clone(&field),
         });
+        if volume >= 95 && self.advanced_tactics_enabled() {
+            self.rally_packs(position, at, |p| field.get(&p).copied().unwrap_or(0));
+        }
     }
 
     pub(super) fn leave_scent(&mut self) {
@@ -634,23 +639,22 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn perceived_target(&self, actor: &Monster<'_>, now: u64) -> Option<Point> {
+    pub(super) fn sees_survivor(&self, actor: &Monster<'_>) -> bool {
         // Creature::sees handles adjacent actors even for a blind monster.
         let pos = actor.position;
         let d = distance(pos, self.player);
         if d <= 1 {
-            return Some(self.player);
+            return true;
         }
         let seen = !actor.blinded(self.map.catalog()) && !self.has_spell_effect("invisibility");
         let Some(s) = &self.senses else {
-            return (seen
+            return seen
                 && u32::from(d) * 100
                     <= u32::from(actor.stats.vision_night) * self.posture().visibility()
                 && actor
                     .definition
                     .map_or(true, |def| def.flags.contains("SEES"))
-                && self.sees(pos, self.player))
-            .then_some(self.player);
+                && self.sees(pos, self.player);
         };
         let def = actor
             .definition
@@ -680,9 +684,22 @@ impl World<'_> {
                     .as_ref()
                     .map_or(true, |e| e.unobscured(&self.map, pos, self.player))
             {
-                return Some(self.player);
+                return true;
             }
         }
+        false
+    }
+
+    pub(super) fn perceived_target(&self, actor: &Monster<'_>, now: u64) -> Option<Point> {
+        if self.sees_survivor(actor) {
+            return Some(self.player);
+        }
+        let pos = actor.position;
+        let s = self.senses.as_ref()?;
+        let def = actor
+            .definition
+            .or_else(|| self.monster_definition(actor.kind));
+        let has = |flag: &str| def.is_some_and(|d| d.flags.contains(flag));
         if has("HEARS") {
             if let Some((volume, source)) = s.heard(pos, now) {
                 if volume >= if has("GOODHEARING") { 20 } else { 40 } {

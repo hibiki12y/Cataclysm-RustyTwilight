@@ -2489,10 +2489,11 @@ fn compare_tactics(data: &Catalog, r: &Reference) -> Result<()> {
                 SpecialAttack::Shriek => "shriek",
                 SpecialAttack::Bite => "bite",
                 SpecialAttack::Scratch => "scratch",
+                _ => continue, // The v32 comparison intentionally covers only the original four.
             };
             timing[key] = match kind {
                 SpecialAttack::Grab | SpecialAttack::Shriek => json!({"cooldown":action.cooldown}),
-                SpecialAttack::Bite | SpecialAttack::Scratch => json!(action),
+                _ => json!(action),
             };
             attacks += 1;
         }

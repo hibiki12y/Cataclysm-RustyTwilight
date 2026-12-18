@@ -1,0 +1,317 @@
+//! Preserve the native identity of a paid, cross-map monster pursuit.
+use crt_core::{
+    community::CommunityCatalog,
+    vehicles::VehicleCatalog,
+    Action, Calendar, Catalog,
+    Direction::{East, West},
+    MapSpec, Outcome, Point, Survivor, World,
+};
+use serde_json::{json, Value};
+use std::sync::OnceLock;
+
+const EAST: &str = "frontier/1/0";
+const LOWER: &str = "level/0/0/-1";
+fn p(x: u16) -> Point {
+    Point { x, y: 1 }
+}
+fn catalog() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(||Catalog::from_json(&json!([
+        {"type":"terrain","id":"ground","name":"ground","move_cost":2,"symbol":".","flags":["TRANSPARENT","FLAT"]},
+        {"type":"terrain","id":"down","name":"down","move_cost":2,"symbol":">","flags":["TRANSPARENT","GOES_DOWN"]},
+        {"type":"terrain","id":"up","name":"up","move_cost":2,"symbol":"<","flags":["TRANSPARENT","GOES_UP"]},
+        {"type":"terrain","id":"wall","name":"wall","move_cost":0,"symbol":"#"},
+        {"type":"GENERIC","id":"coin","weight":"1 g","volume":"1 ml"},
+        {"type":"GENERIC","id":"club","weight":"100 g","volume":"50 ml","bashing":10},
+        {"type":"item_group","id":"gear","subtype":"collection","entries":[{"item":"club"}]},
+        {"type":"item_group","id":"pocket","subtype":"collection","entries":[{"item":"coin"}]},
+        {"type":"MONSTER","id":"hunter","hp":1,"speed":100,"vision_night":20,"vision_day":20,"aggression":100,"morale":100,"melee_skill":1,"melee_dice":1,"melee_dice_sides":1,"flags":["SEES","GROUP_BASH","REVIVES"],"death_drops":"pocket","monster_weapon":"gear"},
+        {"type":"MONSTER","id":"sentry","copy-from":"hunter","flags":["SEES","IMMOBILE"]},
+        {"type":"MONSTER","id":"juvenile","copy-from":"hunter","upgrades":{"age_grow":1,"into":"hunter"}}
+    ]).to_string()).unwrap())
+}
+fn fresh(row: &str, x: u16) -> World<'static> {
+    let spec: MapSpec = serde_json::from_value(
+        json!({"rows":vec![row;3],"fill_ter":"ground","terrain":{"#":"wall",">":"down","<":"up"}}),
+    )
+    .unwrap();
+    World::new(spec.build(catalog()).unwrap(), p(x)).unwrap()
+}
+fn start(row: &str, x: u16, monsters: &[(u16, &str)], advanced: bool) -> World<'static> {
+    let mut w = fresh(row, x);
+    w.set_survivor(Survivor {
+        strength: 20,
+        dexterity: 20,
+        melee: 10,
+        ..Survivor::new(catalog())
+    })
+    .unwrap();
+    w.enable_injuries().unwrap();
+    w.seed_combat(42);
+    w.enable_combat().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_lifecycle(51).unwrap();
+    if advanced {
+        w.enable_advanced_tactics().unwrap();
+    }
+    for &(x, name) in monsters {
+        w.spawn_monster(p(x), name).unwrap();
+    }
+    w
+}
+fn saved(w: &World<'_>) -> Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+fn other(id: &str) -> World<'static> {
+    match id {
+        LOWER => fresh("..<....", 2),
+        EAST => {
+            let mut zone = fresh(".......", 0);
+            zone.spawn_monster(p(6), "sentry").unwrap();
+            zone
+        }
+        _ => fresh(".......", 0),
+    }
+}
+fn reload(w: &World<'_>, mut initial: World<'static>) -> World<'static> {
+    initial
+        .restore_snapshot(&serde_json::from_value(saved(w)).unwrap(), |id| {
+            Ok(other(id))
+        })
+        .unwrap();
+    assert_eq!(saved(&initial), saved(w));
+    initial
+}
+fn valley() -> World<'static> {
+    start(
+        ".......",
+        6,
+        &[(4, "hunter"), (2, "hunter"), (1, "sentry")],
+        true,
+    )
+}
+fn travel(w: &mut World<'_>) {
+    w.enter_zone_at(EAST, Some(other(EAST)), p(0)).unwrap();
+    assert_eq!(w.apply(Action::Step(East)), Outcome::Moved);
+}
+
+/// Two paid steps and the crossing take three seconds. The first arrival
+/// retains its native slot beside an unrelated resident with local slot 0.
+#[test]
+fn paid_pursuit_survives_mid_route_save_and_native_slot_collisions() {
+    let mut w = valley();
+    travel(&mut w);
+    assert_eq!(w.approaching_monsters(), 2);
+    w.advance_time(299 - w.elapsed_moves() as u32).unwrap();
+    assert_eq!(w.monsters().len(), 1);
+    let mut copy = reload(&w, valley());
+    for a in [&mut w, &mut copy] {
+        a.advance_time(1).unwrap();
+        assert_eq!(a.monsters().len(), 2);
+        assert_eq!(a.monster_origin(&a.monsters()[0]), (EAST, 0));
+        assert_eq!(a.monster_origin(&a.monsters()[1]), ("valley", 0));
+        assert_eq!(a.monsters()[1].position, p(0));
+        assert_eq!(a.approaching_monsters(), 1);
+    }
+    assert_eq!(saved(&w), saved(&copy));
+    let mut w = reload(&w, valley());
+    assert_eq!(w.apply(Action::Step(West)), Outcome::Killed);
+    assert_eq!(w.corpses().count(), 1);
+    assert_eq!(w.items_at(p(0)).len(), 2);
+    w.advance_time(300).unwrap();
+    assert_eq!(w.monster_origin(&w.monsters()[1]), ("valley", 1));
+    assert_eq!(w.approaching_monsters(), 0);
+    reload(&w, valley());
+}
+
+/// Returning over a border restores the original native slot rather than
+/// creating another visitor. The source no longer contains a second copy.
+#[test]
+fn round_trip_restores_the_native_slot_and_history() {
+    let initial = || start(".......", 6, &[(4, "hunter")], true);
+    let mut w = initial();
+    travel(&mut w);
+    w.advance_time(300 - w.elapsed_moves() as u32).unwrap();
+    assert_eq!(w.monster_origin(&w.monsters()[1]), ("valley", 0));
+    // Go around the hunter onto the gate while it moves to our old tile.
+    w.apply(Action::Step(East));
+    assert_eq!(w.monsters()[1].position, p(1));
+    w.apply(Action::Step(crt_core::Direction::NorthWest));
+    w.apply(Action::Step(crt_core::Direction::SouthWest));
+    assert_eq!(w.player(), p(0));
+    w.enter_zone_at("valley", None, p(6)).unwrap();
+    assert_eq!(w.approaching_monsters(), 1);
+    w.apply(Action::Step(West));
+    w.advance_time(450).unwrap();
+    assert_eq!(w.monsters().len(), 1);
+    assert_eq!(w.monster_origin(&w.monsters()[0]), ("valley", 0));
+    assert!(saved(&w)["lifecycle"]["zones"][EAST]
+        .get("visitors")
+        .is_none());
+    reload(&w, initial());
+}
+
+/// A body and both drop groups stay on the map where the monster died.
+/// Reviving and killing the same visitor cannot duplicate either group.
+#[test]
+fn a_migrant_revives_in_its_destination_without_duplicating_gear() {
+    let initial = || start(".......", 6, &[(4, "hunter")], true);
+    let mut w = initial();
+    travel(&mut w);
+    w.advance_time(300 - w.elapsed_moves() as u32).unwrap();
+    assert_eq!(w.apply(Action::Step(West)), Outcome::Killed);
+    let mut w = reload(&w, initial());
+    w.enter_zone("rest", Some(other("rest"))).unwrap();
+    w.advance_time(6 * 360_000).unwrap();
+    w.enter_zone(EAST, None).unwrap();
+    assert!(!w.monsters()[1].armed());
+    assert_eq!(w.monster_origin(&w.monsters()[1]), ("valley", 0));
+    let mut w = reload(&w, initial());
+    for _ in 0..4 {
+        if w.apply(Action::Step(West)) == Outcome::Killed {
+            break;
+        }
+    }
+    assert_eq!(w.kills(), 2);
+    assert_eq!(w.instances().count(), 2);
+    reload(&w, initial());
+}
+
+/// Only matched stairs permit vertical pursuit. A legacy campaign, a
+/// featureless floor and an unrelated zone cannot create a shortcut.
+#[test]
+fn pursuit_requires_a_valid_route_and_both_stair_flags() {
+    for (advanced, exit, id, expected) in [
+        (true, "...>...", LOWER, 1),
+        (false, "...>...", LOWER, 0),
+        (true, ".......", LOWER, 0),
+        (true, "...>...", "level/0/0/-2", 0),
+    ] {
+        let initial = || start(exit, 3, &[(1, "hunter")], advanced);
+        let mut w = initial();
+        w.enter_zone_at(id, Some(other(id)), p(2)).unwrap();
+        assert_eq!(w.approaching_monsters(), expected);
+        let mut w = reload(&w, initial());
+        w.apply(Action::Step(East));
+        w.advance_time(250).unwrap();
+        assert_eq!(w.monsters().len(), expected);
+        reload(&w, initial());
+    }
+}
+
+/// A gate occupied by a survivor, parked mount or resident stays impassable.
+/// The pack eventually gives up and remains on the source side.
+#[test]
+fn blocked_landings_expire_without_eviction() {
+    let npcs = CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc","id":"guard","name_suffix":"guard","class":"helper","faction":"camp"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let cars = VehicleCatalog::from_json(
+        &json!([
+            {"type":"vehicle_part","id":"wheel","item":"wheel","durability":40},
+            {"type":"vehicle","id":"cart","parts":[{"x":1,"y":0,"part":"wheel"}]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    for blocker in ["survivor", "resident", "mount"] {
+        let mut w = valley();
+        w.enable_vehicles(&cars, Calendar::default()).unwrap();
+        w.enable_community(&npcs).unwrap();
+        w.enter_zone_at(EAST, Some(other(EAST)), p(0)).unwrap();
+        if blocker != "survivor" {
+            w.apply(Action::Step(East));
+        }
+        if blocker == "resident" {
+            w.spawn_npc("guard", p(0)).unwrap();
+        }
+        if blocker == "mount" {
+            w.spawn_vehicle("cart", p(1), West, 0).unwrap();
+        }
+        w.advance_time(6_001).unwrap();
+        assert_eq!(w.approaching_monsters(), 0);
+        assert_eq!(w.monsters().len(), 1, "{blocker}");
+        w.enter_zone_at("valley", None, p(6)).unwrap();
+        assert_eq!(w.monsters().len(), 3);
+    }
+}
+
+/// A destination can become inactive before the pursuer arrives. Continue
+/// the paid crossing there and resolve its original gear on regeneration.
+#[test]
+fn migration_continues_between_two_parked_maps() {
+    let initial = || start(".......", 6, &[(4, "hunter")], true);
+    let mut w = initial();
+    travel(&mut w);
+    w.enter_zone("rest", Some(other("rest"))).unwrap();
+    w.advance_time(300).unwrap();
+    let mut w = reload(&w, initial());
+    w.enter_zone(EAST, None).unwrap();
+    assert_eq!(w.monsters().len(), 2);
+    assert_eq!(w.monster_origin(&w.monsters()[1]), ("valley", 0));
+    reload(&w, initial());
+}
+
+/// A forged pending slot or duplicated native identity may never remove a
+/// real actor, grant another weapon or partially overwrite the fresh world.
+#[test]
+fn forged_pursuits_and_origins_are_atomic() {
+    let mut w = valley();
+    travel(&mut w);
+    let mut bad = saved(&w);
+    bad["lifecycle"]["pursuits"]["valley"]["slots"] = json!([0, 0]);
+    w.advance_time(300 - w.elapsed_moves() as u32).unwrap();
+    let mut duplicate = saved(&w);
+    let visitors = &mut duplicate["lifecycle"]["zones"][EAST]["visitors"];
+    let record = visitors
+        .as_object()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    visitors["4194305"] = record;
+    let mut invalid = saved(&w);
+    let visitors = &mut invalid["lifecycle"]["zones"][EAST]["visitors"];
+    visitors
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .next()
+        .unwrap()["slot"] = json!(999);
+    for state in [bad, duplicate, invalid] {
+        let mut fresh = valley();
+        let original = saved(&fresh);
+        assert!(fresh
+            .restore_snapshot(&serde_json::from_value(state).unwrap(), |id| Ok(other(id)))
+            .is_err());
+        assert_eq!(saved(&fresh), original);
+    }
+}
+
+/// Migration cannot reset a juvenile's birthday. After half a day at
+/// home and half a day away it evolves, using the original slot on reload.
+#[test]
+fn a_traveling_monster_keeps_its_birth_time_and_upgrade_seed() {
+    let initial = || start(".......", 6, &[(4, "juvenile")], true);
+    let mut w = initial();
+    w.enter_zone("rest", Some(other("rest"))).unwrap();
+    w.advance_time(12 * 360_000).unwrap();
+    w.enter_zone("valley", None).unwrap();
+    travel(&mut w);
+    w.advance_time(300).unwrap();
+    assert_eq!(w.monsters()[1].kind.id(), "juvenile");
+    let mut w = reload(&w, initial());
+    w.enter_zone("rest", None).unwrap();
+    w.advance_time(12 * 360_000).unwrap();
+    w.enter_zone(EAST, None).unwrap();
+    assert_eq!(w.monsters()[1].kind.id(), "hunter");
+    assert_eq!(w.monster_origin(&w.monsters()[1]), ("valley", 0));
+    reload(&w, initial());
+}

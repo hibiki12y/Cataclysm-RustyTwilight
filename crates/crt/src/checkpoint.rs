@@ -63,6 +63,7 @@ enum Revision {
     Actions,
     ScriptActions,
     Objectives,
+    AdvancedTactics,
 }
 
 impl Revision {
@@ -104,6 +105,7 @@ impl Revision {
             "0.42.0" => Self::Actions,
             "0.43.0" => Self::ScriptActions,
             "0.44.0" => Self::Objectives,
+            "0.45.0" => Self::AdvancedTactics,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -490,6 +492,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Actions => Revision::Actions,
             CampaignRules::ScriptActions => Revision::ScriptActions,
             CampaignRules::Objectives => Revision::Objectives,
+            CampaignRules::AdvancedTactics => Revision::AdvancedTactics,
         };
         ensure!(
             introduced <= revision,

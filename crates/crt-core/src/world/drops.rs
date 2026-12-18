@@ -26,6 +26,16 @@ impl Catalog {
             )
             .with_context(|| format!("{kind} death_drops"))?;
 
+        self.physical_loot(kind, entries)
+    }
+
+    pub(super) fn monster_weapon_loot(&self, group: &str, seed: u64) -> Result<Vec<(Item, u16)>> {
+        let entries =
+            self.roll_death_drops(Some(group), &[], &mut Random(seed ^ 0x7765_6170_6f6e_7301))?;
+        self.physical_loot(group, entries)
+    }
+
+    fn physical_loot(&self, kind: &str, entries: Vec<(String, u32)>) -> Result<Vec<(Item, u16)>> {
         // Reject a draw that cannot fit even in an otherwise empty world.
         let mut totals = BTreeMap::new();
         let mut loot = Vec::with_capacity(entries.len());

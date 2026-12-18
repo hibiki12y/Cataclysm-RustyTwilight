@@ -418,6 +418,9 @@ impl Start<'_> {
             if self.campaign_rules >= CampaignRules::Tactics {
                 game.world.enable_monster_tactics()?;
                 game.world.enable_lifecycle(seed)?;
+                if self.campaign_rules >= CampaignRules::AdvancedTactics {
+                    game.world.enable_advanced_tactics()?;
+                }
                 let styles: Vec<_> = self
                     .bn_import
                     .into_iter()

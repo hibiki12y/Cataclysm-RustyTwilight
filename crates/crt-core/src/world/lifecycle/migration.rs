@@ -1,0 +1,132 @@
+//! A migrant keeps its native map and spawn slot for regeneration, even
+//! when it dies elsewhere. A local slot orders turns and identifies bodies.
+mod pursuit;
+
+use super::{ensure, Context, Deserialize, Lifecycle, Monster, Result, Serialize, World};
+pub(super) use pursuit::Pursuit;
+use std::collections::{BTreeMap, BTreeSet};
+
+// A legal snapshot has at most 2^22 squares and at most one spawn on
+// each square. Reserve the next range for visitors and reuse vacant slots.
+const VISITOR: usize = 1 << 22;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Origin {
+    zone: String,
+    slot: usize,
+    pub(super) born: u64,
+}
+
+pub(super) fn origin<'a>(
+    visitors: &'a BTreeMap<usize, Origin>,
+    id: &'a str,
+    slot: usize,
+    arrived: u64,
+) -> (&'a str, usize, u64) {
+    visitors
+        .get(&slot)
+        .map_or((id, slot, arrived), |v| (&v.zone, v.slot, v.born))
+}
+
+impl Lifecycle {
+    /// Called after both endpoints are clear. The living actor, all prior
+    /// transformations and previous revival counts move as one.
+    fn migrate(&mut self, from: &str, to: &str, actor: &mut Monster<'_>) {
+        let source = self.zones.get_mut(from).expect("source population");
+        let prior = actor.spawn_index;
+        let home = source.visitors.remove(&prior).unwrap_or_else(|| Origin {
+            zone: from.into(),
+            slot: prior,
+            born: source.arrived,
+        });
+        let history = source.changed.remove(&prior);
+        let target = self.zones.get_mut(to).expect("destination population");
+        let next = if home.zone == to {
+            home.slot
+        } else {
+            let slot = (VISITOR..)
+                .find(|s| !target.visitors.contains_key(s))
+                .expect("bounded visitors");
+            target.visitors.insert(slot, home);
+            slot
+        };
+        if let Some(fate) = history {
+            debug_assert!(!fate.dead && fate.remains.is_none());
+            target.changed.insert(next, fate);
+        }
+        actor.spawn_index = next;
+        actor.clear_pursuit();
+    }
+}
+
+impl<'a> World<'a> {
+    /// Expose the regeneration identity, independent of current turn order.
+    pub fn monster_origin(&self, actor: &Monster<'_>) -> (&str, usize) {
+        let id = self.active_zone();
+        self.lifecycle
+            .as_ref()
+            .and_then(|s| s.zones.get(id))
+            .and_then(|z| z.visitors.get(&actor.spawn_index))
+            .map_or((id, actor.spawn_index), |v| (&v.zone, v.slot))
+    }
+
+    /// Validate every source before moving any regenerated actors. Never
+    /// take a saved kind, original HP, held weapon or loot draw on trust.
+    pub(in crate::world) fn route_original_monsters(
+        &self,
+        maps: &mut BTreeMap<&str, World<'a>>,
+    ) -> Result<()> {
+        let Some(state) = &self.lifecycle else {
+            return Ok(());
+        };
+        let mut away = BTreeMap::<&str, BTreeSet<usize>>::new();
+        let mut incoming = BTreeMap::<&str, Vec<Monster>>::new();
+        for (dest, pop) in &state.zones {
+            for (&slot, home) in &pop.visitors {
+                ensure!(
+                    self.advanced_tactics_enabled()
+                        && home.zone != *dest
+                        && (VISITOR..2 * VISITOR).contains(&slot)
+                        && home.slot < VISITOR
+                        && state
+                            .zones
+                            .get(&home.zone)
+                            .is_some_and(|z| z.arrived == home.born)
+                        && !self.is_retired(&home.zone, home.slot)
+                        && away.entry(&home.zone).or_default().insert(home.slot),
+                    "invalid or duplicate migrant origin"
+                );
+                let original = maps
+                    .get(home.zone.as_str())
+                    .filter(|world| {
+                        !world
+                            .map
+                            .assignment
+                            .as_ref()
+                            .is_some_and(|s| s.targets.contains(&home.slot))
+                    })
+                    .and_then(|map| map.zombies.get(home.slot))
+                    .context("unknown migrant source")?;
+                ensure!(
+                    original.spawn_index == home.slot,
+                    "changed native spawn order"
+                );
+                let mut actor = original.clone();
+                actor.spawn_index = slot;
+                incoming.entry(dest).or_default().push(actor);
+            }
+        }
+        for (id, slots) in away {
+            maps.get_mut(id)
+                .expect("verified source")
+                .zombies
+                .retain(|m| !slots.contains(&m.spawn_index));
+        }
+        for (id, actors) in incoming {
+            let dest = maps.get_mut(id).context("unknown migration destination")?;
+            dest.zombies.extend(actors);
+        }
+        Ok(())
+    }
+}

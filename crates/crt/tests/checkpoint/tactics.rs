@@ -110,3 +110,26 @@ fn an_older_eastbound_trip_keeps_its_combat_timing() {
     assert_eq!(city["kills"], 1);
     assert_eq!(city, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// A hospital pursuer reaches the valley after a mid-route checkpoint.
+/// Compare actual CLI saves, retaining its original hospital spawn identity.
+#[test]
+fn a_hospital_pursuer_crosses_the_gate_after_reloading() {
+    let crt = Sandbox::new("");
+    let start = ["--campaign", "--site", "hospital", "--seed", "42"];
+    let first = crt.replay(&[&start[..], &["--replay", "aa...", "--save", SAVE]].concat());
+    let count = first["tactics"]["pursuers"].as_u64().unwrap();
+    assert!(count > 0);
+    let arrived = crt.replay(&["--load", SAVE, "--replay", ".......", "--save", SAVE]);
+    assert!(arrived["tactics"]["pursuers"].as_u64().unwrap() < count);
+    assert!(arrived["monsters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["combat_status"]["origin"][0] == "frontier/1/0"));
+    assert_eq!(
+        arrived,
+        crt.replay(&[&start[..], &["--replay", "aa.........."]].concat())
+    );
+    assert_eq!(arrived, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

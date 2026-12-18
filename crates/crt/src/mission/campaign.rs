@@ -58,8 +58,9 @@ pub enum CampaignRules {
     Surgery,
     Actions,
     ScriptActions,
-    #[default]
     Objectives,
+    #[default]
+    AdvancedTactics,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

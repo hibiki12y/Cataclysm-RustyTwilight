@@ -260,6 +260,9 @@ impl<'a> World<'a> {
         let mut tiles = 0usize;
         let mut generated = 0usize;
         let mut alive = 0usize;
+        // Each map generator is called exactly once. Resolve transfers only
+        // after the total tile budget and all native spawn tables are known.
+        let mut generated_zones = std::collections::BTreeMap::new();
         for area in &s.zones {
             let initial = if area.id == "valley" {
                 self.clone()
@@ -286,6 +289,13 @@ impl<'a> World<'a> {
                     .checked_sub(1)
                     .context("invalid number of rescued creatures")?;
             }
+            generated_zones.insert(area.id.as_str(), initial);
+        }
+        next.route_original_monsters(&mut generated_zones)?;
+        for area in &s.zones {
+            let initial = generated_zones
+                .remove(area.id.as_str())
+                .expect("generated once");
             let active = area.id == s.active;
             let zone = area
                 .restore(initial, &mut next, &mut ids, active)
@@ -320,6 +330,7 @@ impl<'a> World<'a> {
         next.kills = s.kills;
         next.restore_community(s.community.as_ref())?;
         next.restore_vehicles(s.vehicles.as_ref())?;
+        next.validate_pursuits()?;
         next.restore_feedback(s)?;
         next.restore_mobility(s.mobility.as_ref())?;
         next.restore_environment(s.environment.as_ref())?;

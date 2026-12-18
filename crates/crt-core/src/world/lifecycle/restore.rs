@@ -1,7 +1,7 @@
 //! Reconstruct transformed actors from the regenerated zone. The save
 //! supplies no replacement monster stats or replacement loot tables.
 
-use super::{ensure, Context, Lifecycle, Result, World, DAY, REVIVAL};
+use super::{ensure, Context, Lifecycle, Result, World, DAY, MAX_STAGES, REVIVAL};
 use std::collections::BTreeSet;
 
 impl World<'_> {
@@ -49,7 +49,10 @@ impl World<'_> {
             "invalid arrival time"
         );
         let present: BTreeSet<_> = live.collect();
-        for (slot, actor) in initial.zombies.iter_mut().enumerate() {
+        for actor in &mut initial.zombies {
+            let slot = actor.spawn_index;
+            let (home, original, born) = super::migration::origin(&z.visitors, id, slot, z.arrived);
+            ensure!(born <= now, "invalid monster origin date");
             // A lab reader removes its turrets without a kill or a corpse.
             // The settlement record was checked against this generated zone.
             if self.is_retired(id, slot) || self.rescued_slot(id) == Some(slot) {
@@ -69,25 +72,48 @@ impl World<'_> {
                     && (f.dead || f.evolved || f.revivals > 0),
                 "inconsistent mortality"
             );
-            if f.evolved {
+            let advanced = self.advanced_tactics_enabled();
+            ensure!(
+                f.stages.len() <= MAX_STAGES
+                    && if advanced {
+                        f.evolved != f.stages.is_empty()
+                    } else {
+                        f.stages.is_empty()
+                    },
+                "invalid evolution stages"
+            );
+            let mut due = 0;
+            let lifetime = f
+                .remains
+                .as_ref()
+                .map_or(now, |c| c.died_at)
+                .saturating_sub(born);
+            // The legacy format records a single transformation with no date.
+            let legacy = (f.evolved && !advanced).then_some(None);
+            for recorded in f.stages.iter().copied().map(Some).chain(legacy) {
                 let (days, def) = initial
                     .map
                     .catalog()
-                    .growth(actor.kind.id(), s.seed, id, slot)
+                    .growth(actor.kind.id(), s.seed, home, original)
                     .context("missing upgrade")?;
-                ensure!(days <= (now - z.arrived) / DAY, "premature evolution");
+                due += days;
+                ensure!(
+                    due <= lifetime / DAY && recorded.map_or(true, |day| day == due),
+                    "premature evolution"
+                );
                 actor.transform(def);
             }
             let def = initial.map.catalog().monster_definition(actor.kind.id());
             let revives = def.is_some_and(|d| d.flags.contains("REVIVES"));
             if f.revivals > 0 {
                 ensure!(
-                    (revives || f.evolved) && u64::from(f.revivals) <= (now - z.arrived) / REVIVAL,
+                    (revives || f.evolved) && u64::from(f.revivals) <= (now - born) / REVIVAL,
                     "invalid revival history"
                 );
                 let def = def.context("unknown revived monster")?;
                 actor.transform(def);
                 actor.loot.clear();
+                actor.held.clear();
             }
             if let Some(c) = &f.remains {
                 ensure!(
@@ -108,7 +134,10 @@ impl World<'_> {
             }
         }
         ensure!(
-            z.changed.keys().all(|&slot| slot < initial.zombies.len()),
+            z.changed.keys().all(|&slot| initial
+                .zombies
+                .binary_search_by_key(&slot, |m| m.spawn_index)
+                .is_ok()),
             "unknown dead monster slot"
         );
         Ok(())

@@ -15,6 +15,12 @@ pub enum SpecialAttack {
     Bite,
     Scratch,
     Shriek,
+    ShriekAlert,
+    Howl,
+    Rattle,
+    Acid,
+    AcidBarf,
+    Smash,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -37,19 +43,56 @@ fn attack(row: &Value) -> Option<SpecialAttack> {
         "bite" | "BITE" => Some(Bite),
         "scratch" => Some(Scratch),
         "SHRIEK" => Some(Shriek),
+        "SHRIEK_ALERT" => Some(ShriekAlert),
+        "HOWL" => Some(Howl),
+        "RATTLE" => Some(Rattle),
+        "ACID" => Some(Acid),
+        "ACID_BARF" => Some(AcidBarf),
+        "SMASH" | "smash" => Some(Smash),
         _ => None,
     }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct Tactics {
+    // These fields have a separate fingerprint. Older campaigns retain the
+    // original four attacks, including their ordering and serialization.
+    #[serde(skip)]
+    pub advanced: BTreeMap<SpecialAttack, AttackTiming>,
+    #[serde(skip)]
+    pub smash_requires_grab: bool,
+    #[serde(skip)]
+    pub throw_strength: u16,
+    #[serde(skip)]
+    pub monster_weapon: Option<String>,
     pub attacks: BTreeMap<SpecialAttack, AttackTiming>,
     pub bash_skill: Option<u16>,
     pub grab_strength: Option<u16>,
 }
 
+impl SpecialAttack {
+    pub(crate) fn advanced(self) -> bool {
+        !matches!(self, Self::Grab | Self::Bite | Self::Scratch | Self::Shriek)
+    }
+}
+
 impl Tactics {
+    pub fn enabled(&self, advanced: bool) -> impl Iterator<Item = (&SpecialAttack, &AttackTiming)> {
+        self.advanced
+            .iter()
+            .filter(move |_| advanced)
+            .chain(&self.attacks)
+    }
+    pub(crate) fn timing(&self, kind: SpecialAttack, advanced: bool) -> Option<&AttackTiming> {
+        self.enabled(advanced)
+            .find(|(key, _)| **key == kind)
+            .map(|(_, v)| v)
+    }
+
     pub(super) fn apply(&mut self, row: &Value) -> Result<()> {
+        if let Some(value) = row.get("monster_weapon") {
+            self.monster_weapon = value.as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+        }
         if let Some(n) = row["bash_skill"].as_i64() {
             self.bash_skill = if n < 0 {
                 None
@@ -63,11 +106,13 @@ impl Tactics {
         if let Some(rows) = row["delete"]["special_attacks"].as_array() {
             for kind in rows.iter().filter_map(attack) {
                 self.attacks.remove(&kind);
+                self.advanced.remove(&kind);
             }
         }
         let vals = row["special_attacks"].as_array();
         if vals.is_some() {
             self.attacks.clear();
+            self.advanced.clear();
         }
         for value in vals.into_iter().flatten().chain(
             row["extend"]["special_attacks"]
@@ -83,6 +128,17 @@ impl Tactics {
                 SpecialAttack::Bite => (5, 100),
                 SpecialAttack::Scratch => (20, 150),
                 SpecialAttack::Shriek => (10, 240),
+                SpecialAttack::ShriekAlert => (60, 150),
+                SpecialAttack::Howl => (10, 200),
+                SpecialAttack::Rattle => (6, 20),
+                SpecialAttack::Acid => (20, 300),
+                SpecialAttack::AcidBarf => (10, 80),
+                SpecialAttack::Smash => {
+                    self.smash_requires_grab = value["requires_grab"].as_bool().unwrap_or(false);
+                    self.throw_strength =
+                        u16::try_from(value["throw_strength"].as_u64().unwrap_or(100))?;
+                    (20, 400)
+                }
             };
             let duration = if value.is_array() {
                 value[1].as_u64()
@@ -92,7 +148,17 @@ impl Tactics {
             let cooldown = u32::try_from(duration.unwrap_or(period))?.max(1);
             let cost = u16::try_from(value["move_cost"].as_u64().unwrap_or(cost))?;
             ensure!(cost > 0, "invalid special move cost");
-            self.attacks.insert(kind, AttackTiming { cooldown, cost });
+            let cooldown = if kind == SpecialAttack::ShriekAlert {
+                cooldown.max(60)
+            } else {
+                cooldown
+            };
+            let attacks = if kind.advanced() {
+                &mut self.advanced
+            } else {
+                &mut self.attacks
+            };
+            attacks.insert(kind, AttackTiming { cooldown, cost });
         }
         Ok(())
     }
@@ -123,6 +189,24 @@ impl MonsterDefinition {
     }
 }
 impl Catalog {
+    pub(crate) fn advanced_tactics_hash(&self) -> Result<u64> {
+        let mut rules = Fingerprint::new();
+        for d in self.monster_definitions() {
+            let t = &d.tactics;
+            rules.record(&(
+                &d.id,
+                &t.advanced,
+                t.smash_requires_grab,
+                t.throw_strength,
+                &t.monster_weapon,
+            ))?;
+        }
+        for t in self.techniques() {
+            rules.record(&(&t.id, t.effects))?;
+        }
+        Ok(rules.finish())
+    }
+
     pub(crate) fn tactics_hash(&self) -> Result<u64> {
         let mut rules = Fingerprint::new();
         for d in self.monster_definitions() {

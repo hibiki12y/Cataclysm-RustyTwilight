@@ -2,6 +2,7 @@
 //! never rolls or duplicates its equipment. Each slot has at most one body.
 
 mod harvest;
+mod migration;
 mod restore;
 
 use super::{Monster, World, MOVES_PER_TURN};
@@ -13,6 +14,8 @@ use std::collections::BTreeMap;
 
 const HOUR: u64 = 3600 * MOVES_PER_TURN as u64;
 const DAY: u64 = 24 * HOUR;
+// Bound malformed or cyclic content even after a very long absence.
+const MAX_STAGES: usize = 32;
 const REVIVAL: u64 = 6 * HOUR;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -30,6 +33,9 @@ pub struct Corpse {
 #[serde(deny_unknown_fields)]
 struct Fate {
     evolved: bool,
+    /// Cumulative days, derived again at load time from the original slot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    stages: Vec<u64>,
     revivals: u32,
     dead: bool,
     remains: Option<Corpse>,
@@ -40,6 +46,8 @@ struct Fate {
 struct Population {
     arrived: u64,
     changed: BTreeMap<usize, Fate>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    visitors: BTreeMap<usize, migration::Origin>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,6 +56,8 @@ pub(super) struct Lifecycle {
     #[serde(skip)]
     seed: u64,
     zones: BTreeMap<String, Population>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pursuits: BTreeMap<String, migration::Pursuit>,
 }
 
 fn distance(a: Point, b: Point) -> u16 {
@@ -61,7 +71,9 @@ impl<'a> Monster<'a> {
         self.hp =
             (u32::from(self.hp) * u32::from(def.hp)).div_ceil(u32::from(self.stats.hp)) as u16;
         self.stats = def.stats();
+        let disarmed = self.disarmed();
         self.timers = Default::default();
+        self.timers.disarmed = disarmed;
         self.last_seen = None;
         self.credit = 0;
     }
@@ -80,6 +92,7 @@ impl<'a> Monster<'a> {
             bleeding: 0,
             bleed_seconds: 0,
             loot: Vec::new(),
+            held: Vec::new(),
         }
     }
 }
@@ -89,6 +102,7 @@ impl Population {
         Self {
             arrived,
             changed: BTreeMap::new(),
+            visitors: BTreeMap::new(),
         }
     }
 
@@ -99,28 +113,43 @@ impl Population {
         now: u64,
         seed: u64,
         id: &str,
+        advanced: bool,
     ) {
-        let age = now.saturating_sub(self.arrived) / DAY;
-        if age == 0 {
-            return;
-        }
         for actor in monsters {
             let slot = actor.spawn_index;
-            if self.changed.get(&slot).is_some_and(|f| f.evolved) {
+            let (home, original, born) = migration::origin(&self.visitors, id, slot, self.arrived);
+            let age = now.saturating_sub(born) / DAY;
+            if age == 0 {
                 continue;
             }
-            let Some((days, def)) = map.catalog().growth(actor.kind.id(), seed, id, slot) else {
-                continue;
-            };
-            if days > age
-                || !map
-                    .at(actor.position)
-                    .is_some_and(|c| def.allows_water_depth(c))
+            while let Some((days, def)) =
+                map.catalog().growth(actor.kind.id(), seed, home, original)
             {
-                continue;
+                let history = self.changed.get(&slot);
+                if history.is_some_and(|f| (!advanced && f.evolved) || f.stages.len() >= MAX_STAGES)
+                {
+                    break;
+                }
+                let due = days
+                    + history
+                        .and_then(|f| f.stages.last())
+                        .copied()
+                        .unwrap_or_default();
+                if due > age
+                    || !map
+                        .at(actor.position)
+                        .is_some_and(|c| def.allows_water_depth(c))
+                {
+                    break;
+                }
+                actor.transform(def);
+                let fate = self.changed.entry(slot).or_default();
+                fate.evolved = true;
+                if !advanced {
+                    break;
+                }
+                fate.stages.push(due);
             }
-            actor.transform(def);
-            self.changed.entry(slot).or_default().evolved = true;
         }
     }
 
@@ -176,6 +205,7 @@ impl World<'_> {
             rules: self.map.catalog().life_hash(seed)?,
             seed,
             zones: BTreeMap::from([(self.active_zone().into(), Population::new(0))]),
+            pursuits: BTreeMap::new(),
         });
         Ok(())
     }
@@ -272,11 +302,16 @@ impl World<'_> {
             .or_insert_with(|| Population::new(now));
         population.revive(self, now);
         if reenter
+            || population
+                .visitors
+                .values()
+                .any(|v| start.saturating_sub(v.born) / DAY != now.saturating_sub(v.born) / DAY)
             || start.saturating_sub(population.arrived) / DAY
                 != now.saturating_sub(population.arrived) / DAY
         {
             let id = self.zones.active.as_deref().unwrap_or("valley");
-            population.grow(&self.map, &mut self.zombies, now, s.seed, id);
+            let advanced = self.advanced_tactics_enabled();
+            population.grow(&self.map, &mut self.zombies, now, s.seed, id, advanced);
         }
         self.lifecycle = Some(s);
     }

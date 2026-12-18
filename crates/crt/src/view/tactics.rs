@@ -25,6 +25,12 @@ impl Language {
             SpecialAttack::Bite => self.text("물기", "Bite"),
             SpecialAttack::Scratch => self.text("할퀴기", "Scratch"),
             SpecialAttack::Shriek => self.text("비명", "Shriek"),
+            SpecialAttack::ShriekAlert => self.text("경보 비명", "Wail"),
+            SpecialAttack::Howl => self.text("울부짖기", "Howl"),
+            SpecialAttack::Rattle => self.text("방울 소리", "Rattle"),
+            SpecialAttack::Acid => self.text("산성 침", "Acid spit"),
+            SpecialAttack::AcidBarf => self.text("산성 구토", "Acid barf"),
+            SpecialAttack::Smash => self.text("후려치기", "Smash"),
         }
     }
 }
@@ -57,6 +63,10 @@ impl View {
         }
         if let Some(reaction) = w.last_counter() {
             text.push(format!("{} {}", tr("반격", "Counter"), reaction.id));
+        }
+        let pursuing = w.approaching_monsters();
+        if pursuing > 0 {
+            text.push(format!("{} {pursuing}", tr("추격 중", "Pursuers")));
         }
         if let Some(attack) = w.last_special_attack() {
             text.push(self.language.special(attack).to_owned());
@@ -119,8 +129,32 @@ impl View {
                         self.live_monster(game, m).2
                     ));
                     if i == menu.index {
+                        if world.advanced_tactics_enabled() {
+                            if m.armed() {
+                                details.push(tr("무장", "Armed").into());
+                            }
+                            if m.disarmed() {
+                                details.push(tr("무장 해제", "Disarmed").into());
+                            }
+                            for (name, until) in [
+                                (tr("기절", "Stunned"), m.stunned_until()),
+                                (tr("넘어짐", "Down"), m.down_until()),
+                            ] {
+                                if until > world.elapsed_moves() {
+                                    details.push(format!(
+                                        "{name} {}s",
+                                        seconds(until - world.elapsed_moves())
+                                    ));
+                                }
+                            }
+                            if let Some(p) = m.rally_destination(world.elapsed_moves()) {
+                                details.push(format!("{} ({},{})", tr("집결", "Rally"), p.x, p.y));
+                            }
+                        }
                         if let Some(def) = world.monster_definition(m.kind) {
-                            for &attack in def.tactics.attacks.keys() {
+                            for (&attack, _) in
+                                def.tactics.enabled(world.advanced_tactics_enabled())
+                            {
                                 let left = m
                                     .special_ready_at(attack)
                                     .unwrap_or(0)
@@ -219,7 +253,34 @@ impl View {
                     };
                     choices.push(format!("{kind}  {}", t.id));
                     if menu.index + 1 == choices.len() {
-                        details.push(if t.attack() {
+                        if world.advanced_tactics_enabled() {
+                            let e = t.effects;
+                            if let Some(area) = e.area {
+                                details.push(
+                                    match area {
+                                        crt_core::AttackArea::Wide => tr("넓게 베기", "Wide"),
+                                        crt_core::AttackArea::Spin => tr("회전", "Spin"),
+                                        crt_core::AttackArea::Impale => tr("관통", "Impale"),
+                                    }
+                                    .into(),
+                                );
+                            }
+                            if e.critical_only {
+                                details.push(tr("치명타 시", "Critical hits only").into());
+                            }
+                            if e.disarm {
+                                details.push(tr("무장 해제", "Disarm").into());
+                            }
+                            for (name, n) in [
+                                (tr("기절", "Stun"), e.stun),
+                                (tr("넘어뜨리기", "Trip"), e.down),
+                            ] {
+                                if n > 0 {
+                                    details.push(format!("{name} {n}s"));
+                                }
+                            }
+                        }
+                        details.push(if t.attack_enabled(world.advanced_tactics_enabled()) {
                             format!(
                                 "{} {}%  {} {}",
                                 tr("시간", "Cost"),

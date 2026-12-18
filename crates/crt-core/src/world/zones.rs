@@ -101,8 +101,9 @@ impl<'a> World<'a> {
         id: &str,
         destination: Option<Self>,
         arrival: Option<Point>,
-        driver: Option<u32>,
+        crossing: Option<(u32, Point, Point)>,
     ) -> Result<()> {
+        let driver = crossing.map(|(id, _, _)| id);
         ensure!(self.hp > 0, "the survivor is dead");
         ensure!(!self.grabbed(), "break the grab first");
         ensure!(!id.trim().is_empty(), "empty zone id");
@@ -169,6 +170,11 @@ impl<'a> World<'a> {
                 .with_context(|| format!("zone {id} has not been visited"))?;
             Arc::try_unwrap(zone).unwrap_or_else(|shared| (*shared).clone())
         };
+
+        let gates = crossing
+            .map(|(_, a, b)| (a, b))
+            .or_else(|| arrival.map(|p| (self.player, p)));
+        self.departing_pursuit(id, &next.map, gates);
 
         // Pursuit deadlines are absolute. Time spent in another zone does
         // not consume the remaining memory of a suspended monster.

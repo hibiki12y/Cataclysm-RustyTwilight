@@ -21,8 +21,30 @@ pub struct MartialStyle {
     pub autolearn_melee: Option<u8>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttackArea {
+    Wide,
+    Spin,
+    Impale,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct TechniqueEffects {
+    pub area: Option<AttackArea>,
+    pub stun: u8,
+    pub down: u8,
+    pub disarm: bool,
+    pub take_weapon: bool,
+    pub critical_only: bool,
+    pub(crate) min_cut: u16,
+    available: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Technique {
+    #[serde(skip)]
+    pub effects: TechniqueEffects,
     pub id: String,
     pub melee: u8,
     pub unarmed: u8,
@@ -50,7 +72,15 @@ impl Technique {
     }
 
     pub fn attack(&self) -> bool {
-        self.supported
+        self.attack_enabled(false)
+    }
+
+    pub fn supported_in(&self, advanced: bool) -> bool {
+        self.supported || (advanced && self.effects.available)
+    }
+
+    pub fn attack_enabled(&self, advanced: bool) -> bool {
+        self.supported_in(advanced)
             && !self.dodge_counter
             && !self.block_counter
             && !self.grab_break
@@ -59,7 +89,27 @@ impl Technique {
 
     fn read(row: &Value) -> Result<Self> {
         let flag = |k: &str| row[k].as_bool().unwrap_or(false);
+        let area = match row["aoe"].as_str() {
+            Some("spin") => Some(AttackArea::Spin),
+            Some("impale") => Some(AttackArea::Impale),
+            Some("wide") => Some(AttackArea::Wide),
+            _ => None,
+        };
+        let min_cut = row["weapon_damage_requirements"]
+            .as_array()
+            .filter(|v| v.len() == 1 && v[0]["type"] == "cut")
+            .and_then(|v| u16::try_from(v[0]["min"].as_u64()?).ok());
         let mut t = Self {
+            effects: TechniqueEffects {
+                area,
+                stun: u8::try_from(row["stun_dur"].as_u64().unwrap_or(0))?,
+                down: u8::try_from(row["down_dur"].as_u64().unwrap_or(0))?,
+                disarm: flag("disarms") || flag("take_weapon"),
+                take_weapon: flag("take_weapon"),
+                critical_only: flag("crit_tec"),
+                min_cut: min_cut.unwrap_or(0),
+                available: false,
+            },
             id: super::optional::id(row)?.into(),
             melee: 0,
             unarmed: 0,
@@ -73,24 +123,15 @@ impl Technique {
             knockback: u8::try_from(row["knockback_dist"].as_u64().unwrap_or(0))?,
             cost_percent: 100,
             damage_percent: [100; 3],
-            supported: ![
-                "req_buffs",
-                "weapon_categories_allowed",
-                "weapon_damage_requirements",
-                "aoe",
-                "flat_bonuses",
-            ]
-            .iter()
-            .any(|k| row.get(k).is_some())
+            supported: !["req_buffs", "weapon_categories_allowed", "flat_bonuses"]
+                .iter()
+                .any(|k| row.get(k).is_some())
                 && ![
                     "dummy",
                     "wall_adjacent",
-                    "crit_tec",
                     "downed_target",
                     "stunned_target",
                     "miss_recovery",
-                    "disarms",
-                    "take_weapon",
                     "side_switch",
                 ]
                 .iter()
@@ -123,6 +164,17 @@ impl Technique {
                 _ => t.supported = false,
             }
         }
+        let effects = &mut t.effects;
+        effects.available = t.supported
+            && !flag("human_target")
+            && (row.get("aoe").is_none() || area.is_some())
+            && (row.get("weapon_damage_requirements").is_none() || min_cut.is_some())
+            && (!effects.critical_only || t.cost_percent == 100)
+            && (effects.area.is_some() || effects.disarm || effects.down > 0 || effects.stun > 0);
+        t.supported &= row.get("aoe").is_none()
+            && row.get("weapon_damage_requirements").is_none()
+            && !effects.critical_only
+            && !effects.disarm;
         t.supported &= t.grab_break
             || t.block_counter
             || t.dodge_counter
