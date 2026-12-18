@@ -9,6 +9,7 @@
 #include "game/bodypart.h"
 #include "game/damage.h"
 #include "item.h"
+#include "item/drop_token.h"
 #include "itype.h"
 #include "iuse_actor.h"
 #include "json.h"
@@ -27,6 +28,9 @@
 #include "options.h"
 #include "options_helpers.h"
 #include "output.h"
+#include "pickup.h"
+#include "pickup_token.h"
+#include "player_activity.h"
 #include "player_helpers.h"
 #include "skill.h"
 #include "sounds.h"
@@ -344,6 +348,145 @@ struct square {
     std::string furniture = "f_null";
 };
 
+/// Seed one item directly on each square so even a sealed container can hold loot.
+/// Test pickup through the same nearby search as the player, separately from walking and dropping.
+auto write_item_access(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    clear_map();
+    auto& here = get_map();
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    const auto east = origin + tripoint_rel_ms::east();
+    get_avatar().setpos(origin);
+    const auto samples = std::array{
+        square{.terrain = "t_floor"},
+        square{.terrain = "t_floor", .furniture = "f_rack"},
+        square{.terrain = "t_floor", .furniture = "f_locker"},
+        square{.terrain = "t_floor", .furniture = "f_safe_l"},
+        square{.terrain = "t_floor", .furniture = "f_crate_c"},
+        square{.terrain = "t_console_broken"}};
+    json.start_object();
+    for (const auto& tile : samples) {
+        CAPTURE(tile.terrain, tile.furniture);
+        here.ter_set(east, ter_id(tile.terrain));
+        here.furn_set(east, furn_id(tile.furniture));
+        here.add_item(east, item::spawn("bat"));
+        REQUIRE(here.i_at(east).size() == 1);
+        const auto prefix = tile.terrain + "." + tile.furniture + ".";
+        json.member(prefix + "walk", here.passable_ter_furn(east));
+        json.member(prefix + "pickup", pickup::nearby_items_for_pickup(origin).has_ground_items);
+        json.member(prefix + "drop", here.can_put_items(east));
+        here.i_clear(east);
+    }
+    json.end_object();
+}
+
+/// Measure a carried battery with worn storage and an occupied hand, then separately
+/// drop each item. Only inventory drops pay the volume-dependent handling cost.
+auto write_carry(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    const auto tokens = restore_on_out_of_scope(drop_token::get_provider());
+    clear_map();
+    auto& here = get_map();
+    auto& you = get_avatar();
+    clear_character(you, false);
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    const auto east = origin + tripoint_rel_ms::east();
+    you.setpos(origin);
+    here.ter_set(east, ter_id("t_floor"));
+    json.start_object();
+    for (const auto* name : {"bandages", "bandages_makeshift"}) {
+        const auto id = itype_id(name);
+        REQUIRE(id.is_valid());
+        json.member(id.str() + ".stack_size", id->stack_size);
+        for (const auto count : {1, 2, 3, 6, 9}) {
+            const auto pack = item::spawn(id, calendar::turn, count);
+            REQUIRE(pack->count() == count);
+            const auto prefix = id.str() + "." + std::to_string(count) + ".";
+            json.member(prefix + "weight_mg", units::to_milligram(pack->weight()));
+            json.member(prefix + "volume_ml", units::to_milliliter(pack->volume()));
+        }
+    }
+    json.member("empty.storage_ml", units::to_milliliter(you.volume_capacity()));
+    REQUIRE_FALSE(you.wear_item(item::spawn("jacket_leather"), false));
+    REQUIRE_FALSE(you.wield(item::spawn("bat_metal_bolted")));
+    here.add_item(east, item::spawn("medium_battery_cell"));
+    auto stack = here.i_at(east);
+    REQUIRE(stack.size() == 1);
+    auto& battery = **stack.begin();
+    REQUIRE(battery.ammo_remaining() == 0);
+    auto targets = std::vector<pickup::pick_drop_selection>{
+        {.target = &battery, .quantity = std::nullopt, .children = {}}};
+    you.set_moves(1000);
+    REQUIRE(pickup::do_pickup(targets, false));
+    REQUIRE(here.i_at(east).empty());
+    json.member("pickup.moves", 1000 - you.get_moves());
+    json.member("equipped.weight_mg", units::to_milligram(you.weight_carried()));
+    json.member("equipped.volume_ml", units::to_milliliter(you.volume_carried()));
+    json.member("equipped.storage_ml", units::to_milliliter(you.volume_capacity()));
+    json.member("spare_bat", you.can_pick_volume(you.primary_weapon()));
+    json.member("spare_battery", you.can_pick_volume(battery));
+    const auto drop = [&](const std::string& name, item& it, const int count) {
+        you.set_moves(1000);
+        you.drop(drop_locations{drop_location(it, count)}, east);
+        REQUIRE(you.activity);
+        you.activity->do_turn(you);
+        REQUIRE(here.i_at(east).size() == 1);
+        json.member("drop." + name + ".moves", 1000 - you.get_moves());
+        here.i_clear(east);
+    };
+    drop("battery", battery, 1);
+    auto& bandages = you.i_add(item::spawn("bandages"));
+    REQUIRE(bandages.count() == 3);
+    drop("bandage", bandages, 1);
+    json.member("bandages.left", bandages.count());
+    drop("remaining", bandages, 2);
+    drop("wielded", you.primary_weapon(), 1);
+    REQUIRE(you.worn.size() == 1);
+    drop("worn", *you.worn.front(), 1);
+    REQUIRE(you.weight_carried() == 0_gram);
+    json.end_object();
+}
+
+/// Each platinum bit weighs one gram. Sample the first whole percent of overburden
+/// and the first speed penalty on either side of their integer rounding boundaries.
+auto write_burden(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    auto& you = get_avatar();
+    clear_character(you, false);
+    json.start_object();
+    for (const auto strength : {1, 8, 20}) {
+        you.set_str_bonus(strength - you.str_max);
+        json.member("capacity_mg." + std::to_string(strength),
+                    units::to_milligram(you.weight_capacity()));
+    }
+    you.set_str_bonus(0);
+    for (const auto grams : {44999, 45000, 45001, 180000, 180001}) {
+        const auto prefix = std::to_string(grams) + ".";
+        json.member(prefix + "safe", you.can_pick_weight(grams * 1_gram, true));
+        json.member(prefix + "dangerous", you.can_pick_weight(grams * 1_gram, false));
+    }
+    for (const auto grams : {44999, 45000, 45001, 45449, 45450, 46799, 46800, 67500, 180000}) {
+        CAPTURE(grams);
+        clear_character(you, false);
+        you.i_add(item::spawn("test_platinum_bit", calendar::turn, grams));
+        REQUIRE(you.weight_carried() == grams * 1_gram);
+        const auto prefix = std::to_string(grams) + ".";
+        for (const auto mode : {CMM_WALK, CMM_RUN}) {
+            const auto maximum = you.get_stamina_max();
+            you.set_stamina(maximum);
+            you.set_movement_mode(mode);
+            REQUIRE(you.movement_mode_is(mode));
+            const auto moves = you.run_cost(100, false);
+            you.burn_move_stamina(moves);
+            json.member(prefix + (mode == CMM_RUN ? "run" : "walk"), maximum - you.get_stamina());
+        }
+        // Recalculate at turn start before the separate inventory overflow check.
+        you.reset();
+        json.member(prefix + "speed", you.get_speed());
+    }
+    json.end_object();
+}
+
 /// Compare legal steps, including the passability check before combined_movecost.
 auto write_steps(JsonOut& json) -> void {
     const auto samples = std::array{
@@ -570,6 +713,12 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_survivor(json);
     json.member("movement");
     write_movement(json);
+    json.member("item_access");
+    write_item_access(json);
+    json.member("carry");
+    write_carry(json);
+    json.member("burden");
+    write_burden(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

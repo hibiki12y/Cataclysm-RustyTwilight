@@ -7,8 +7,8 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    Action, BodyPart, Catalog, Definition, Direction, Distance, Item, MapLibrary, MapSpec, Outcome,
-    Point, SpawnKind, Survivor, World, ZombieKind,
+    Action, BodyPart, Catalog, Definition, Direction, Distance, Item, Load, MapLibrary, MapSpec,
+    Outcome, Point, SpawnKind, Survivor, World, ZombieKind,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -23,6 +23,9 @@ struct Reference {
     item_definitions: BTreeMap<String, Value>,
     survivor: BTreeMap<String, u32>,
     movement: BTreeMap<String, u32>,
+    item_access: BTreeMap<String, bool>,
+    carry: BTreeMap<String, Value>,
+    burden: BTreeMap<String, Value>,
     hit_weights: BTreeMap<String, u16>,
     lines: Vec<Line>,
     steps: Vec<Step>,
@@ -381,6 +384,171 @@ fn compare_movement(data: &Catalog, expected: &BTreeMap<String, u32>) -> Result<
     compare_fields("movement", expected, fields)
 }
 
+/// Check the three independent permissions BN exposes on the same adjacent square.
+fn compare_item_access(data: &Catalog, expected: &BTreeMap<String, bool>) -> Result<()> {
+    let mut fields = Vec::new();
+    for (terrain, furniture) in [
+        ("t_floor", "f_null"),
+        ("t_floor", "f_rack"),
+        ("t_floor", "f_locker"),
+        ("t_floor", "f_safe_l"),
+        ("t_floor", "f_crate_c"),
+        ("t_console_broken", "f_null"),
+    ] {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [".x"], "fill_ter": "t_floor",
+            "terrain": {"x": terrain}, "furniture": {"x": furniture}
+        }))?;
+        let world = World::new(spec.build(data)?, Point { x: 0, y: 0 })?;
+        let east = Point { x: 1, y: 0 };
+        let tile = world.map().at(east).context("missing access sample")?;
+        let prefix = format!("{terrain}.{furniture}");
+        fields.extend([
+            (format!("{prefix}.walk"), tile.move_cost().is_some()),
+            (format!("{prefix}.pickup"), world.can_access_items(east)),
+            (format!("{prefix}.drop"), world.can_drop_at(east)),
+        ]);
+    }
+    compare_fields("item_access", expected, fields)
+}
+
+fn transfer_moves(world: &mut World<'_>, action: Action, expected: Outcome) -> Result<u64> {
+    let start = world.elapsed_moves();
+    let outcome = world.apply(action);
+    ensure!(
+        outcome == expected,
+        "{action:?}: expected {expected:?}, got {outcome:?}"
+    );
+    Ok(world.elapsed_moves() - start)
+}
+
+/// Reproduce BN's loadout from empty hands. Drop one charge, then the remainder
+/// of the original pack, so the timed actions also check the split and its identity.
+fn compare_carry(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
+    let mut fields = Vec::new();
+    for id in ["bandages", "bandages_makeshift"] {
+        let def = data
+            .item_definition(id)
+            .with_context(|| format!("Rust missing {id}"))?;
+        fields.push((format!("{id}.stack_size"), json!(def.stack_size)));
+        for count in [1, 2, 3, 6, 9] {
+            fields.extend([
+                (
+                    format!("{id}.{count}.weight_mg"),
+                    json!(def.weight_for(count)),
+                ),
+                (
+                    format!("{id}.{count}.volume_ml"),
+                    json!(def.volume_for(count)),
+                ),
+            ]);
+        }
+    }
+    let floor: MapSpec = serde_json::from_value(json!({"rows":[".."],"fill_ter":"t_floor"}))?;
+    let mut world = World::new(floor.build(data)?, Point { x: 0, y: 0 })?;
+    world.set_survivor(Survivor::new(data))?;
+    world.set_manual_pickup(true);
+    fields.push((
+        "empty.storage_ml".to_owned(),
+        json!(world.load().storage_ml),
+    ));
+    let bat = data
+        .item_kind("bat_metal_bolted")
+        .context("missing bolted bat")?;
+    let east = Point { x: 1, y: 0 };
+    for (id, kind) in [(1, Item::Jacket), (2, bat), (3, Item::Battery)] {
+        world.place_item(east, kind, 1)?;
+        let moves = transfer_moves(&mut world, Action::Pickup(id), Outcome::PickedUp(kind))?;
+        if kind == Item::Battery {
+            fields.push(("pickup.moves".to_owned(), json!(moves)));
+        }
+    }
+    let load = world.load();
+    fields.extend([
+        ("equipped.weight_mg".to_owned(), json!(load.weight_mg)),
+        ("equipped.volume_ml".to_owned(), json!(load.volume_ml)),
+        ("equipped.storage_ml".to_owned(), json!(load.storage_ml)),
+        (
+            "spare_bat".to_owned(),
+            json!(world.can_store(bat, 1, false)),
+        ),
+        (
+            "spare_battery".to_owned(),
+            json!(world.can_store(Item::Battery, 1, false)),
+        ),
+    ]);
+    world.place_item(
+        east,
+        Item::Bandage,
+        data.bandage().context("missing bandages")?.charges,
+    )?;
+    transfer_moves(
+        &mut world,
+        Action::Pickup(4),
+        Outcome::PickedUp(Item::Bandage),
+    )?;
+    for (label, id, count, kind) in [
+        ("battery", 3, 1, Item::Battery),
+        ("bandage", 4, 1, Item::Bandage),
+        ("remaining", 4, 2, Item::Bandage),
+        ("wielded", 2, 1, bat),
+        ("worn", 1, 1, Item::Jacket),
+    ] {
+        let action = Action::Drop {
+            id,
+            count,
+            position: east,
+        };
+        let moves = transfer_moves(&mut world, action, Outcome::Dropped(kind))?;
+        fields.push((format!("drop.{label}.moves"), json!(moves)));
+        if label == "bandage" {
+            fields.push(("bandages.left".to_owned(), json!(world.count(kind))));
+        }
+    }
+    compare_fields("carry", expected, fields)
+}
+
+/// Compare independently generated weight probes with the actual BN avatar. Use
+/// one floor step per pace, so running consumes half the moves of walking.
+fn compare_burden(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
+    let mut fields = Vec::new();
+    let fresh = Survivor::new(data);
+    for strength in [1, 8, 20] {
+        let capacity = Survivor { strength, ..fresh }.weight_capacity_mg();
+        fields.push((format!("capacity_mg.{strength}"), json!(capacity)));
+    }
+    let empty = Load {
+        capacity_mg: fresh.weight_capacity_mg(),
+        ..Load::default()
+    };
+    for grams in [44_999, 45_000, 45_001, 180_000, 180_001] {
+        let mg = grams * 1000;
+        fields.extend([
+            (format!("{grams}.safe"), json!(empty.can_lift(mg, false))),
+            (
+                format!("{grams}.dangerous"),
+                json!(empty.can_lift(mg, true)),
+            ),
+        ]);
+    }
+    let rules = data.stamina_rules();
+    for grams in [
+        44_999, 45_000, 45_001, 45_449, 45_450, 46_799, 46_800, 67_500, 180_000,
+    ] {
+        let load = Load {
+            weight_mg: grams * 1000,
+            ..empty
+        };
+        for (pace, running) in [("walk", false), ("run", true)] {
+            let moves = rules.move_cost(100, false, running);
+            let burn = fresh.loaded_move_burn(moves, rules, running, load);
+            fields.push((format!("{grams}.{pace}"), json!(burn)));
+        }
+        fields.push((format!("{grams}.speed"), json!(load.speed())));
+    }
+    compare_fields("burden", expected, fields)
+}
+
 fn compare_step(data: &Catalog, step: &Step) -> Result<()> {
     let mut terrain = BTreeMap::new();
     let mut furniture = BTreeMap::new();
@@ -501,6 +669,9 @@ fn main() -> Result<()> {
     compare_item_definitions(&data, &reference.item_definitions)?;
     compare_survivor(&data, &reference.survivor)?;
     compare_movement(&data, &reference.movement)?;
+    compare_item_access(&data, &reference.item_access)?;
+    compare_carry(&data, &reference.carry)?;
+    compare_burden(&data, &reference.burden)?;
     ensure!(
         !reference.lines.is_empty() && !reference.steps.is_empty(),
         "missing BN samples"
@@ -519,7 +690,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} item access checks, {} carrying stats, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
@@ -527,6 +698,9 @@ fn main() -> Result<()> {
         reference.item_definitions.len(),
         reference.survivor.len(),
         reference.movement.len(),
+        reference.item_access.len(),
+        reference.carry.len(),
+        reference.burden.len(),
         reference.hit_weights.len(),
         reference.lines.len(),
         reference.steps.len()
