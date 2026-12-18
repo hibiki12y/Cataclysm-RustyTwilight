@@ -40,6 +40,9 @@ pub(crate) fn gear_for_key(key: char) -> Option<Item> {
 }
 
 pub(crate) fn gear_key(item: Item) -> char {
+    if matches!(item, Item::Dynamic(_)) {
+        return '=';
+    }
     GEAR_KEYS
         .into_iter()
         .find_map(|(key, i)| (i == item).then_some(key))
@@ -175,7 +178,14 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         if self.mission.survival {
-            if let Some(item) = gear_for_key(key) {
+            let gear = if key == '=' {
+                self.mission
+                    .extra_item()
+                    .filter(|&item| self.mission.world.weapon_stats(item).is_some())
+            } else {
+                gear_for_key(key)
+            };
+            if let Some(item) = gear {
                 self.act(key, Action::ToggleGear(item));
                 return Ok(());
             }

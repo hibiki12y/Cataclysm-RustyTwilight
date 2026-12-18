@@ -6,7 +6,7 @@ mod movement;
 mod survivor;
 
 use anyhow::{ensure, Context, Result};
-pub use items::Item;
+pub use items::{Item, ItemInstance};
 pub use survivor::Survivor;
 
 use crate::{
@@ -241,33 +241,10 @@ impl<'a> World<'a> {
         let result = match action {
             Action::Wait => Outcome::Waited,
             Action::ToggleRun => return self.toggle_run(),
-            Action::ToggleGear(item) => {
-                let count = self.count(item);
-                let (slot, equip, unequip) = match item {
-                    Item::Bat | Item::Cudgel | Item::Flail => (
-                        &mut self.items.weapon,
-                        Outcome::Wielded(item),
-                        Outcome::Stowed(item),
-                    ),
-                    Item::Jacket | Item::Kevlar => (
-                        &mut self.items.armor,
-                        Outcome::Worn(item),
-                        Outcome::Removed(item),
-                    ),
-                    Item::Battery | Item::Bandage => return Outcome::Blocked,
-                };
-                if count == 0 {
-                    return Outcome::MissingGear(item);
-                }
-                if *slot == Some(item) {
-                    *slot = None;
-                    unequip
-                } else {
-                    // Selecting a different item replaces the slot before retaliation.
-                    *slot = Some(item);
-                    equip
-                }
-            }
+            Action::ToggleGear(item) => match self.toggle_gear(item) {
+                failed @ (Outcome::MissingGear(_) | Outcome::Blocked) => return failed,
+                equipped => equipped,
+            },
             Action::Bandage => {
                 let Some(stats) = self.bandage_stats() else {
                     return Outcome::NoBandage;

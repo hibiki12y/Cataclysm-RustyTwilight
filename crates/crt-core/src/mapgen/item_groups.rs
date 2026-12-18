@@ -164,10 +164,14 @@ impl Entry {
                 }
             }
             count.sort_unstable();
-            ensure!(
-                count[1] <= i32::from(u16::MAX),
-                "item group count too large"
-            );
+            // A loose item's quantity occupies one preview entry at any size.
+            // A group count runs the draw repeatedly, so keep that work bounded.
+            if matches!(target, Target::Group(_)) {
+                ensure!(
+                    count[1] <= i32::from(u16::MAX),
+                    "item group count too large"
+                );
+            }
         }
         Ok(Some(Self {
             target,
@@ -664,7 +668,8 @@ mod tests {
             json!([{"item":"wood","group":"g"}]),
             json!([{"item":"wood","prob":0.5}]),
             json!([{"item":"wood","count":[1]}]),
-            json!([{"item":"wood","count":65536}]),
+            json!([{"item":"wood","count":2147483648_u32}]),
+            json!([{"group":"EMPTY_GROUP","count":65536}]),
             json!([{"item":"wood","count":null}]),
             json!([{"collection":true}]),
             json!({"groups":[null]}),
@@ -672,6 +677,20 @@ mod tests {
             json!(""),
         ] {
             assert!(draw(&data, value.clone(), 0).is_err(), "{value}");
+        }
+    }
+
+    /// A large quantity is still one placement. Keep BN's signed integer range
+    /// for a loose item without expanding a vector for each individual unit.
+    #[test]
+    fn large_item_counts_stay_in_one_placement() {
+        let data = catalog(vec![]).unwrap();
+        for count in [65_536, i32::MAX] {
+            let items = json!([{"item":"wood","count":count}]);
+            assert_eq!(
+                draw(&data, items, 0).unwrap(),
+                [("wood".into(), count as u32)]
+            );
         }
     }
 

@@ -2,6 +2,7 @@
 //! See src/map/mapdata.cpp and src/utils/assign.h in the BN checkout.
 
 mod body;
+mod items;
 mod stamina;
 mod weapon;
 
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 pub use body::{ArmorStats, BodyPart};
+pub use items::ItemDefinition;
 pub use stamina::StaminaRules;
 pub use weapon::WeaponStats;
 
@@ -142,15 +144,11 @@ pub struct Definition {
 pub struct Catalog {
     terrain: Definitions,
     furniture: Definitions,
-    item_ids: BTreeSet<String>,
+    items: items::ItemCatalog,
     monster_ids: BTreeSet<String>,
     zombies: BTreeMap<ZombieKind, ZombieStats>,
-    weapons: BTreeMap<Item, WeaponStats>,
-    armor: BTreeMap<Item, ArmorStats>,
     hit_weights: [u16; BodyPart::ALL.len()],
     stamina: StaminaRules,
-    bandage: Option<BandageStats>,
-    battery_capacity: Option<u16>,
     pub(crate) groups: MonsterGroups,
     pub(crate) item_groups: ItemGroups,
     pub(crate) palettes: BTreeMap<String, Palette>,
@@ -248,7 +246,7 @@ impl Catalog {
 
     /// Mapgen references many more concrete ids than CRT can simulate in combat.
     pub fn has_item(&self, id: &str) -> bool {
-        self.item_ids.contains(id)
+        self.items.kinds.contains_key(id)
     }
 
     pub fn has_monster(&self, id: &str) -> bool {
@@ -266,7 +264,7 @@ impl Catalog {
 
     /// Base damage, attack time and reach of one supported weapon.
     pub fn weapon_stats(&self, item: Item) -> Option<WeaponStats> {
-        self.weapons.get(&item).copied()
+        self.items.weapons.get(&item).copied()
     }
 
     /// Relative weights in hundredths, indexed in BodyPart::ALL order.
@@ -279,7 +277,7 @@ impl Catalog {
     }
 
     pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
-        self.armor.get(&item).copied()
+        self.items.armor.get(&item).copied()
     }
 
     /// Maximum damage absorbed by the item on a covered hit.
@@ -298,11 +296,11 @@ impl Catalog {
     }
 
     pub fn bandage(&self) -> Option<BandageStats> {
-        self.bandage
+        self.items.bandage
     }
 
     pub fn battery_capacity(&self) -> Option<u16> {
-        self.battery_capacity
+        self.items.battery_capacity
     }
 
     /// Named group definitions, excluding the engine's built-in EMPTY_GROUP.
@@ -425,15 +423,11 @@ struct Sources {
     mission_only: bool,
     terrain: Table,
     furniture: Table,
-    item_ids: BTreeSet<String>,
+    items: items::Sources,
     monster_ids: BTreeSet<String>,
     zombies: BTreeMap<ZombieKind, ZombieStats>,
-    weapons: BTreeMap<Item, WeaponStats>,
-    armor: BTreeMap<Item, ArmorStats>,
     hit_weights: body::HitWeights,
     stamina: stamina::Options,
-    bandage: Option<BandageStats>,
-    battery_capacity: Option<u16>,
     groups: MonsterGroups,
     item_groups: ItemGroups,
     palettes: BTreeMap<String, Palette>,
@@ -443,7 +437,7 @@ struct Sources {
 
 impl Sources {
     fn add(&mut self, text: &str, file: &Path) -> Result<()> {
-        // Borrow unrelated objects (items, recipes, etc.) instead of building a JSON tree.
+        // Borrow unrelated objects (recipes, scenarios, etc.) instead of building a JSON tree.
         let records: Vec<&RawValue> = if text.trim_start().starts_with('[') {
             serde_json::from_str(text)?
         } else {
@@ -460,11 +454,11 @@ impl Sources {
         let header: Header = serde_json::from_str(text)?;
         let table = match header.kind.as_ref() {
             // Item types registered by DynamicDataLoader in src/init.cpp.
-            kind @ ("MONSTER" | "MAGAZINE" | "COMESTIBLE" | "GENERIC" | "ARMOR" | "AMMO"
-            | "GUN" | "PET_ARMOR" | "TOOL" | "TOOLMOD" | "TOOL_ARMOR" | "BOOK"
-            | "CONTAINER" | "ENGINE" | "WHEEL" | "FUEL" | "GUNMOD" | "BATTERY"
-            | "BIONIC_ITEM") => {
-                return self.add_stats(kind, text);
+            "MONSTER" => return self.add_monster(text),
+            "MAGAZINE" | "COMESTIBLE" | "GENERIC" | "ARMOR" | "AMMO" | "GUN" | "PET_ARMOR"
+            | "TOOL" | "TOOLMOD" | "TOOL_ARMOR" | "BOOK" | "CONTAINER" | "ENGINE" | "WHEEL"
+            | "FUEL" | "GUNMOD" | "BATTERY" | "BIONIC_ITEM" => {
+                return self.items.add(text, file, index)
             }
             "EXTERNAL_OPTION" => return self.stamina.add(&serde_json::from_str(text)?),
             "body_part" => return self.hit_weights.add(&serde_json::from_str(text)?),
@@ -520,75 +514,40 @@ impl Sources {
         Ok(())
     }
 
-    /// Index concrete ids for mapgen. Only decode stats for the definitions used in missions.
-    fn add_stats(&mut self, kind: &str, text: &str) -> Result<()> {
+    /// Index concrete monster ids for mapgen. Only mission enemies require combat stats.
+    fn add_monster(&mut self, text: &str) -> Result<()> {
         #[derive(Deserialize)]
         struct RecordId {
             #[serde(default, deserialize_with = "crate::present")]
             id: Option<String>,
         }
         let record = serde_json::from_str::<RecordId>(text)?;
-        let Some(id) = record.id.as_deref() else {
+        let Some(id) = record.id else {
             return Ok(());
         };
         ensure!(
             !id.is_empty() && !id.chars().any(char::is_control),
-            "invalid {kind} id {id:?}"
+            "invalid MONSTER id {id:?}"
         );
-        if kind == "MONSTER" {
-            self.monster_ids.insert(id.to_owned());
-        } else {
-            self.item_ids.insert(id.to_owned());
+        if let Some(zombie) = ZombieKind::ALL.into_iter().find(|k| k.id() == id) {
+            ensure!(
+                !self.zombies.contains_key(&zombie),
+                "duplicate MONSTER {id}"
+            );
+            let stats = ZombieStats::read(&serde_json::from_str(text)?).context(zombie.id())?;
+            self.zombies.insert(zombie, stats);
         }
-        match (kind, id) {
-            ("MONSTER", _) => {
-                if let Some(zombie) = ZombieKind::ALL.into_iter().find(|k| k.id() == id) {
-                    ensure!(
-                        !self.zombies.contains_key(&zombie),
-                        "duplicate MONSTER {id}"
-                    );
-                    let stats =
-                        ZombieStats::read(&serde_json::from_str(text)?).context(zombie.id())?;
-                    self.zombies.insert(zombie, stats);
-                }
-            }
-            ("COMESTIBLE", "bandages") => {
-                ensure!(self.bandage.is_none(), "duplicate COMESTIBLE bandages");
-                self.bandage =
-                    Some(BandageStats::read(&serde_json::from_str(text)?).context("bandages")?);
-            }
-            ("MAGAZINE", "medium_battery_cell") => {
-                ensure!(self.battery_capacity.is_none(), "duplicate {kind} {id}");
-                self.battery_capacity = Some(
-                    positive(&serde_json::from_str(text)?, "capacity")
-                        .context("medium_battery_cell")?,
-                );
-            }
-            ("GENERIC", _) => {
-                if let Some(item) = Item::WEAPONS.into_iter().find(|item| item.id() == id) {
-                    ensure!(!self.weapons.contains_key(&item), "duplicate {kind} {id}");
-                    let stats =
-                        WeaponStats::read(&serde_json::from_str(text)?).context(item.id())?;
-                    self.weapons.insert(item, stats);
-                }
-            }
-            ("ARMOR", _) => {
-                if let Some(item) = Item::ARMORS.into_iter().find(|item| item.id() == id) {
-                    ensure!(!self.armor.contains_key(&item), "duplicate {kind} {id}");
-                    let stats =
-                        ArmorStats::read(&serde_json::from_str(text)?).context(item.id())?;
-                    self.armor.insert(item, stats);
-                }
-            }
-            _ => {}
-        }
+        self.monster_ids.insert(id);
         Ok(())
     }
 
     fn resolve(self) -> Result<Catalog> {
+        // Item queries can use a stand-alone pack. A map or mission still
+        // validates the actual terrain and furniture it needs when it builds.
+        let items = self.items.resolve()?;
         ensure!(
-            !self.terrain.is_empty() || !self.furniture.is_empty(),
-            "no terrain or furniture definitions"
+            !self.terrain.is_empty() || !self.furniture.is_empty() || !items.kinds.is_empty(),
+            "no terrain, furniture or concrete item definitions"
         );
         let mut catalog = Catalog {
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
@@ -596,14 +555,10 @@ impl Sources {
             groups: self.groups,
             item_groups: self.item_groups,
             monster_ids: self.monster_ids,
-            item_ids: self.item_ids,
+            items,
             zombies: self.zombies,
-            weapons: self.weapons,
-            armor: self.armor,
             hit_weights: self.hit_weights.resolve()?,
             stamina: self.stamina.resolve(),
-            bandage: self.bandage,
-            battery_capacity: self.battery_capacity,
             palettes: self.palettes,
             region: Region::default(),
         };

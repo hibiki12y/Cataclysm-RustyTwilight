@@ -160,7 +160,7 @@ fn compare_stats(data: &Catalog, reference: &Reference) -> Result<()> {
         ),
     ];
     for item in Item::WEAPONS {
-        let id = item.id();
+        let id = data.item_id(item);
         let stats = data
             .weapon_stats(item)
             .with_context(|| format!("Rust missing {id}"))?;
@@ -176,7 +176,7 @@ fn compare_stats(data: &Catalog, reference: &Reference) -> Result<()> {
         ]);
     }
     for item in Item::ARMORS {
-        let id = item.id();
+        let id = data.item_id(item);
         let stats = data
             .armor_stats(item)
             .with_context(|| format!("Rust missing {id}"))?;
@@ -213,7 +213,7 @@ fn compare_survivor(data: &Catalog, expected: &BTreeMap<String, u32>) -> Result<
     ];
     let mut armors = vec![("none", None)];
     for item in Item::ARMORS {
-        let id = item.id();
+        let id = data.item_id(item);
         let armor = data
             .armor_stats(item)
             .with_context(|| format!("Rust missing {id}"))?;
@@ -227,7 +227,7 @@ fn compare_survivor(data: &Catalog, expected: &BTreeMap<String, u32>) -> Result<
     }
     let mut weapons = vec![("unarmed", None)];
     for item in Item::WEAPONS {
-        let id = item.id();
+        let id = data.item_id(item);
         let stats = data
             .weapon_stats(item)
             .with_context(|| format!("Rust missing {id}"))?;

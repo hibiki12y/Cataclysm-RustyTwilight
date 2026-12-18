@@ -1,0 +1,395 @@
+//! Resolve the common BN item fields before interpreting mission-specific slots.
+//! As in Item_factory::load_definition, a copy observes the parent at load time.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use anyhow::{bail, ensure, Context, Result};
+use serde::Serialize;
+use serde_json::Value;
+
+use super::{positive, string_set, weapon, ArmorStats, BandageStats, Catalog, WeaponStats};
+use crate::Item;
+
+/// Shared data for one concrete item type. Dimensions describe the BN definition
+/// (a default-sized stack for charged items), independent of individual instances.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct ItemDefinition {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub symbol: char,
+    pub weight_mg: i64,
+    pub volume_ml: i64,
+    pub bashing: i32,
+    pub cutting: i32,
+    pub to_hit: i32,
+    pub flags: BTreeSet<String>,
+    pub techniques: BTreeSet<String>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct ItemCatalog {
+    pub(super) kinds: BTreeMap<String, Item>,
+    definitions: BTreeMap<Item, ItemDefinition>,
+    pub(super) weapons: BTreeMap<Item, WeaponStats>,
+    pub(super) armor: BTreeMap<Item, ArmorStats>,
+    pub(super) bandage: Option<BandageStats>,
+    pub(super) battery_capacity: Option<u16>,
+}
+
+impl Catalog {
+    /// Abstract templates are not spawnable and are excluded from this count.
+    pub fn item_count(&self) -> usize {
+        self.items.kinds.len()
+    }
+
+    /// Concrete BN ids in lexical order, including the built-in mission types.
+    pub fn item_ids(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.items.kinds.keys().map(String::as_str)
+    }
+
+    /// The compact key is local to this catalog. Use the BN id for persistence.
+    pub fn item_kind(&self, id: &str) -> Option<Item> {
+        self.items.kinds.get(id).copied()
+    }
+
+    /// Built-in objectives retain their ids when loading terrain-only fixtures.
+    pub fn item_id(&self, item: Item) -> &str {
+        match item.builtin_id() {
+            Some(id) => id,
+            None => self
+                .definition_for_item(item)
+                .map_or("<unknown>", |d| &d.id),
+        }
+    }
+
+    pub fn item_definition(&self, id: &str) -> Option<&ItemDefinition> {
+        self.definition_for_item(self.item_kind(id)?)
+    }
+
+    pub fn definition_for_item(&self, item: Item) -> Option<&ItemDefinition> {
+        self.items.definitions.get(&item)
+    }
+}
+
+/// Only unresolved references need their original JSON during deferred loading.
+struct Source {
+    id: String,
+    template: bool,
+    parent: Option<String>,
+    record: Value,
+    location: String,
+}
+
+#[derive(Clone, Default)]
+struct Loaded {
+    definition: ItemDefinition,
+    has_weight: bool,
+    has_volume: bool,
+    // Armor, medicine and battery fields retained for the existing mission rules.
+    slot: Value,
+    location: String,
+}
+
+#[derive(Default)]
+pub(super) struct Sources {
+    concrete: BTreeMap<String, Loaded>,
+    templates: BTreeMap<String, Loaded>,
+    deferred: Vec<Source>,
+}
+
+fn identifier(value: &Value) -> Result<String> {
+    value
+        .as_str()
+        .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+        .map(str::to_owned)
+        .context("invalid item id")
+}
+
+fn builtin(id: &str) -> Option<Item> {
+    Item::ALL
+        .into_iter()
+        .find(|item| item.builtin_id() == Some(id))
+}
+
+impl Sources {
+    pub(super) fn add(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
+        let record: Value = serde_json::from_str(text)?;
+        let (id, template) = match (record.get("id"), record.get("abstract")) {
+            (Some(id), None) => (identifier(id)?, false),
+            (None, Some(id)) => (identifier(id)?, true),
+            _ => bail!("expected exactly one item id or abstract"),
+        };
+        let parent = record
+            .get("copy-from")
+            .map(identifier)
+            .transpose()
+            .with_context(|| format!("{id} copy-from"))?;
+        self.load(Source {
+            id,
+            template,
+            parent,
+            record,
+            location: format!("{} entry {index}", file.display()),
+        })
+    }
+
+    fn load(&mut self, source: Source) -> Result<()> {
+        let mut loaded = if let Some(parent) = &source.parent {
+            let Some(base) = self
+                .concrete
+                .get(parent)
+                .or_else(|| self.templates.get(parent))
+            else {
+                self.deferred.push(source);
+                return Ok(());
+            };
+            base.clone()
+        } else {
+            Loaded::default()
+        };
+        let Source {
+            id,
+            template,
+            record,
+            location,
+            ..
+        } = source;
+        let kind = record["type"].as_str().context("missing item type")?;
+        // The seven fixed mission items have a stricter input contract than
+        // BN's general-purpose registry, in which later loads can replace an id.
+        if !template && builtin(&id).is_some() && self.concrete.contains_key(&id) {
+            bail!("{location}: duplicate {kind} {id}");
+        }
+        loaded
+            .apply(&record, &id, kind)
+            .with_context(|| format!("{location}: {kind} {id}"))?;
+        loaded.location = location;
+        if template {
+            self.templates.insert(id, loaded);
+        } else {
+            self.concrete.insert(id, loaded);
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolve(mut self) -> Result<ItemCatalog> {
+        // Match DynamicDataLoader::load_deferred's FIFO passes. An intervening
+        // redefinition can change what a child will inherit on the next pass.
+        while !self.deferred.is_empty() {
+            let pending = std::mem::take(&mut self.deferred);
+            let count = pending.len();
+            for source in pending {
+                self.load(source)?;
+            }
+            if self.deferred.len() == count {
+                let unresolved: BTreeMap<_, _> = self.deferred.iter().map(|s| (&s.id, s)).collect();
+                for source in &self.deferred {
+                    let parent = source.parent.as_ref().expect("deferred item has a parent");
+                    ensure!(
+                        unresolved.contains_key(parent),
+                        "{}: {} missing item parent {parent}",
+                        source.location,
+                        source.id
+                    );
+                }
+                // A dependent can appear before the loop. Report the repeated
+                // parent rather than implicating the first waiting child.
+                let mut visited = BTreeSet::new();
+                let mut source = &self.deferred[0];
+                while visited.insert(&source.id) {
+                    source =
+                        unresolved[source.parent.as_ref().expect("deferred item has a parent")];
+                }
+                bail!(
+                    "{}: item inheritance cycle involving {}",
+                    source.location,
+                    source.id
+                );
+            }
+        }
+        let mut catalog = ItemCatalog::default();
+        let mut next = 0_u32;
+        for (id, mut loaded) in self.concrete {
+            let item = if let Some(item) = builtin(&id) {
+                item
+            } else {
+                let key = Item::Dynamic(next);
+                next = next.checked_add(1).context("too many item definitions")?;
+                key
+            };
+            catalog
+                .read_stats(item, &loaded)
+                .with_context(|| format!("{}: {id}", loaded.location))?;
+            ensure!(
+                !loaded.has_volume
+                    || loaded.definition.volume_ml > 0
+                    || !loaded.definition.flags.contains("DIGITAL"),
+                "{}: {id} digital item volume must be at least 1 ml",
+                loaded.location
+            );
+            // BN finalizes volume after inheritance, so a zero-volume parent
+            // still contributes zero to a child's relative volume.
+            loaded.definition.volume_ml = loaded.definition.volume_ml.max(1);
+            catalog.kinds.insert(id, item);
+            catalog.definitions.insert(item, loaded.definition);
+        }
+        Ok(catalog)
+    }
+}
+
+impl ItemCatalog {
+    fn read_stats(&mut self, item: Item, loaded: &Loaded) -> Result<()> {
+        let def = &loaded.definition;
+        match (def.kind.as_str(), item) {
+            ("GENERIC", Item::Bat | Item::Cudgel | Item::Flail) => {
+                self.weapons.insert(
+                    item,
+                    WeaponStats::read(def, !loaded.has_weight && !loaded.has_volume)?,
+                );
+            }
+            ("GENERIC", Item::Dynamic(_))
+                if def.bashing > 0 && def.weight_mg > 0 && def.volume_ml > 0 =>
+            {
+                // Debris such as broken_uafv_xm246e1 has bashing damage but
+                // exceeds CRT's bounded swing cost. Keep it as ordinary loot.
+                if let Ok(stats) = WeaponStats::read(def, false) {
+                    self.weapons.insert(item, stats);
+                }
+            }
+            ("ARMOR", Item::Jacket | Item::Kevlar) => {
+                self.armor.insert(item, ArmorStats::read(&loaded.slot)?);
+            }
+            ("COMESTIBLE", Item::Bandage) => {
+                self.bandage = Some(BandageStats::read(&loaded.slot)?);
+            }
+            ("MAGAZINE", Item::Battery) => {
+                self.battery_capacity = Some(positive(&loaded.slot, "capacity")?);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+impl Loaded {
+    fn apply(&mut self, record: &Value, id: &str, kind: &str) -> Result<()> {
+        let def = &mut self.definition;
+        id.clone_into(&mut def.id);
+        kind.clone_into(&mut def.kind);
+        // BN names are translations. A small id-only preview fixture can omit one.
+        let name = match record.get("name") {
+            Some(value) => value
+                .as_str()
+                .or_else(|| value["str"].as_str())
+                .or_else(|| value["str_sp"].as_str())
+                .context("invalid item name")?,
+            None => id,
+        };
+        ensure!(!name.chars().any(char::is_control), "invalid item name");
+        name.clone_into(&mut def.name);
+        if let Some(symbol) = record.get("symbol") {
+            let mut chars = symbol.as_str().context("invalid item symbol")?.chars();
+            def.symbol = chars
+                .next()
+                .filter(|c| !c.is_control() && chars.next().is_none())
+                .context("invalid item symbol")?;
+        } else if def.symbol == '\0' {
+            def.symbol = '?';
+        }
+        for key in ["relative", "proportional", "extend", "delete"] {
+            if let Some(value) = record.get(key) {
+                ensure!(value.is_object(), "invalid {key} object");
+            }
+        }
+        if let Some(mg) = assigned(record, "weight", def.weight_mg, weapon::mass_mg)? {
+            ensure!(mg >= 0, "negative weight");
+            def.weight_mg = mg;
+            self.has_weight = true;
+        }
+        if let Some(ml) = assigned(record, "volume", def.volume_ml, weapon::volume_ml)? {
+            ensure!(ml >= 0, "negative volume");
+            def.volume_ml = ml;
+            self.has_volume = true;
+        }
+        for (key, stat) in [
+            ("bashing", &mut def.bashing),
+            ("cutting", &mut def.cutting),
+            ("to_hit", &mut def.to_hit),
+        ] {
+            if let Some(n) = assigned(record, key, i64::from(*stat), Value::as_i64)? {
+                ensure!(key == "to_hit" || n >= 0, "negative {key}");
+                *stat = i32::try_from(n).with_context(|| format!("invalid {key}"))?;
+            }
+        }
+        tags(record, "flags", &mut def.flags)?;
+        tags(record, "techniques", &mut def.techniques)?;
+        for key in [
+            "material_thickness",
+            "coverage",
+            "encumbrance",
+            "charges",
+            "capacity",
+        ] {
+            let base = self.slot[key].as_i64().unwrap_or_default();
+            if let Some(n) = assigned(record, key, base, Value::as_i64)? {
+                self.slot[key] = n.into();
+            }
+        }
+        for key in ["covers", "use_action"] {
+            if let Some(value) = record.get(key) {
+                self.slot[key] = value.clone();
+            }
+        }
+        Ok(())
+    }
+}
+
+/// BN's assign overloads apply exactly one operation per field, with relative
+/// taking precedence. Convert to base units before scaling and truncate once.
+fn assigned(
+    record: &Value,
+    key: &str,
+    base: i64,
+    parse: fn(&Value) -> Option<i64>,
+) -> Result<Option<i64>> {
+    let value = if let Some(delta) = record["relative"].get(key) {
+        parse(delta).and_then(|n| base.checked_add(n))
+    } else if let Some(scale) = record["proportional"].get(key) {
+        let factor = scale
+            .as_f64()
+            .filter(|&x| x > 0.0 && x != 1.0)
+            .with_context(|| format!("invalid proportional {key}"))?;
+        let scaled = (base as f64 * factor).trunc();
+        (scaled >= i64::MIN as f64 && scaled < -(i64::MIN as f64)).then_some(scaled as i64)
+    } else if let Some(value) = record.get(key) {
+        parse(value)
+    } else {
+        return Ok(None);
+    };
+    value
+        .map(Some)
+        .with_context(|| format!("invalid or overflowing {key}"))
+}
+
+fn tags(record: &Value, key: &str, output: &mut BTreeSet<String>) -> Result<()> {
+    let extra = record["extend"].get(key);
+    let remove = record["delete"].get(key);
+    if let Some(value) = record.get(key) {
+        ensure!(
+            extra.is_none() && remove.is_none(),
+            "both replaces and edits {key}"
+        );
+        *output = string_set(value).with_context(|| format!("invalid {key}"))?;
+    } else {
+        if let Some(value) = extra {
+            output.extend(string_set(value).with_context(|| format!("invalid extend.{key}"))?);
+        }
+        if let Some(value) = remove {
+            let remove = string_set(value).with_context(|| format!("invalid delete.{key}"))?;
+            output.retain(|tag| !remove.contains(tag));
+        }
+    }
+    Ok(())
+}

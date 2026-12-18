@@ -20,11 +20,11 @@ fn catalog() -> &'static Catalog {
 }
 
 fn valley(seed: u64) -> Session<'static> {
-    Session::new(Mission::valley(catalog(), seed, None).unwrap())
+    Session::new(Mission::valley(catalog(), seed, None, None).unwrap())
 }
 
 fn survival(seed: u64) -> Session<'static> {
-    Session::new(Mission::valley(catalog(), seed, Some(Survivor::new(catalog()))).unwrap())
+    Session::new(Mission::valley(catalog(), seed, Some(Survivor::new(catalog())), None).unwrap())
 }
 
 fn assert_fits(session: &Session, cols: u16, rows: u16) {
@@ -191,8 +191,8 @@ fn death_precedes_transmission_and_timeout() {
     assert_eq!(game.world.elapsed_moves(), 200);
 }
 
-/// Keep tiles and commands fixed. Rules must detect a changed stack, but inserting the same
-/// supplies in the opposite order must still produce identical save bytes.
+/// Keep tiles and commands fixed. Placement order now assigns persistent instance ids,
+/// so swapping two kinds changes which physical item an id identifies after reload.
 #[test]
 fn checkpoint_rules_cover_initial_ground_stacks() {
     let initial = Mission::new(catalog()).unwrap();
@@ -206,7 +206,8 @@ fn checkpoint_rules_cover_initial_ground_stacks() {
     let spot = crt_core::Point { x: 5, y: 2 };
     let supplies = [(Item::Bandage, 3), (Item::Bat, 1)];
     let bytes = save(spot, &supplies);
-    assert_eq!(bytes, save(spot, &[(Item::Bat, 1), (Item::Bandage, 3)]));
+    assert_eq!(bytes, save(spot, &supplies));
+    assert_ne!(bytes, save(spot, &[(Item::Bat, 1), (Item::Bandage, 3)]));
     assert_ne!(bytes, save(spot, &[(Item::Bandage, 3), (Item::Bat, 2)]));
     assert_ne!(bytes, save(spot, &[(Item::Bandage, 3), (Item::Jacket, 1)]));
     assert_ne!(bytes, save(crt_core::Point { x: 6, y: 2 }, &supplies));
@@ -606,7 +607,7 @@ fn reach_cannot_capture_input_on_the_results_screen() {
 fn survival_seed_sweep() {
     for seed in 0..1024 {
         let mut run = survival(seed);
-        // Each orientation must leave all five items within reach of the start.
+        // Each orientation must leave the five original items and the new pair within reach.
         let start = run.mission.world.player();
         run.replay("aaa z ddddd x aa").unwrap();
         let world = &run.mission.world;
@@ -617,6 +618,19 @@ fn survival_seed_sweep() {
         assert_eq!(world.weapon(), Some(Item::Flail), "seed {seed}");
         assert_eq!(world.armor(), Some(Item::Kevlar), "seed {seed}");
         assert_eq!(world.elapsed_moves(), 1200, "seed {seed}");
+        let extra = run.mission.extra_item().unwrap();
+        run.replay("w=").unwrap();
+        let world = &run.mission.world;
+        assert_eq!(world.count(extra), 2, "seed {seed}");
+        assert_eq!(world.weapon(), Some(extra), "seed {seed}");
+        assert_eq!(
+            world
+                .instances()
+                .filter(|it| it.kind == extra && it.equipped)
+                .count(),
+            1,
+            "seed {seed}"
+        );
         run.key('r').unwrap();
         for kind in ZombieKind::ALL {
             assert!(
@@ -663,4 +677,81 @@ fn survival_seed_sweep() {
             (game.world.elapsed_moves() * 7).div_ceil(500) * 100
         );
     }
+}
+
+/// New weapons share one shortcut. The map, inventory and save must agree on
+/// which copy is equipped, even when the terminal has room for one row only.
+#[test]
+fn shelter_weapon_shortcut_and_inventory_fit_across_resizes() {
+    let mut session = survival(42);
+    let initial = crate::report(&session.mission);
+    session.replay("=").unwrap();
+    assert_eq!(crate::report(&session.mission), initial);
+    for keys in ["w", "i", "=", "i", "=", "r"] {
+        session.replay(keys).unwrap();
+        for (cols, rows) in [(56, 21), (64, 22), (75, 23), (76, 24), (80, 25)] {
+            assert_fits(&session, cols, rows);
+            for language in [Language::Ko, Language::En] {
+                let frame = View {
+                    language,
+                    color: false,
+                }
+                .frame(&session, cols, rows);
+                assert!(
+                    frame.contains(language.text("볼트 방망이", "bolted bat")),
+                    "{frame}"
+                );
+                if session.mode == Mode::Inventory {
+                    assert!(
+                        frame.contains("× 2") && frame.contains("0.87") && frame.contains("-103")
+                    );
+                    assert!(frame.contains(language.text("Q 종료", "Q quit")));
+                }
+                if session.mission.world.weapon().is_some() {
+                    assert!(frame.contains("73/0.87s"), "{frame}");
+                    assert!(
+                        frame.contains("✓=")
+                            || frame.contains(language.text("1개 장착 중", "1 equipped"))
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(crate::report(&session.mission), initial);
+}
+
+/// A nonweapon remains ordinary loot. The control must be absent and a replay
+/// cannot forge a wield action, even from the paused inventory.
+#[test]
+fn new_collectible_is_carried_without_a_weapon_action() {
+    let mission = Mission::valley(
+        catalog(),
+        42,
+        Some(Survivor::new(catalog())),
+        Some("digital_urbex_map"),
+    )
+    .unwrap();
+    let mut session = Session::new(mission);
+    session.replay("wi").unwrap();
+    let state = crate::report(&session.mission);
+    assert_eq!(
+        state["inventory"],
+        serde_json::json!({"digital_urbex_map":2})
+    );
+    assert!(session.key('=').is_err());
+    assert_eq!(crate::report(&session.mission), state);
+    assert_eq!(session.mode, Mode::Inventory);
+    for (cols, rows) in [(56, 21), (80, 24)] {
+        assert_fits(&session, cols, rows);
+        let frame = View {
+            language: Language::En,
+            color: false,
+        }
+        .frame(&session, cols, rows);
+        assert!(frame.contains("× 2") && frame.contains("In bag"), "{frame}");
+        assert!(!frame.contains("=  Wield"));
+    }
+    let bytes = checkpoint::encode(catalog(), &session).unwrap();
+    let restored = checkpoint::decode(&bytes, catalog()).unwrap();
+    assert_eq!(crate::report(&restored.mission), state);
 }

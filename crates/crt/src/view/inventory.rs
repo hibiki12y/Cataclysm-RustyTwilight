@@ -3,7 +3,7 @@
 use crt_core::{ArmorStats, BodyPart, Item, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP};
 use unicode_width::UnicodeWidthStr;
 
-use super::{seconds, View, AMBER, DIM, MINT, PALE, RUST, WATER};
+use super::{fit_name, seconds, View, AMBER, DIM, MINT, PALE, RUST, WATER};
 use crate::controls::gear_key;
 use crate::mission::{Mission, Phase};
 
@@ -48,6 +48,7 @@ impl View {
         };
         let rule = self.paint(DIM, format!("  {}", "─".repeat(width)));
         let world = &game.world;
+        let extra = game.extra_item();
         let pos = world.player();
         let batteries = world.count(Item::Battery);
         let capacity = world
@@ -100,26 +101,32 @@ impl View {
                     &capacity,
                 ),
             ),
-            match game.phase {
-                Phase::Transmitted => tr(
-                    "     중계기에 배터리를 장착했습니다.",
-                    "     Battery installed in the relay.",
-                ),
-                Phase::Dead | Phase::TimedOut => tr(
-                    "     배터리를 전달하지 못했습니다.",
-                    "     Battery not delivered.",
-                ),
-                _ if batteries > 0 => tr(
-                    "     중계기에 도착하면 자동으로 사용합니다.",
-                    "     Used automatically at the relay.",
-                ),
-                _ => tr(
-                    "     * 칸으로 이동하면 자동으로 줍습니다.",
-                    "     Step onto * to pick it up.",
-                ),
-            }
-            .into(),
         ]);
+        // Keep the objective count and capacity. Its explanatory line makes room
+        // for a sixth equipment row on a 21-line terminal.
+        if extra.is_none() || rows > super::MIN_ROWS {
+            lines.push(
+                match game.phase {
+                    Phase::Transmitted => tr(
+                        "     중계기에 배터리를 장착했습니다.",
+                        "     Battery installed in the relay.",
+                    ),
+                    Phase::Dead | Phase::TimedOut => tr(
+                        "     배터리를 전달하지 못했습니다.",
+                        "     Battery not delivered.",
+                    ),
+                    _ if batteries > 0 => tr(
+                        "     중계기에 도착하면 자동으로 사용합니다.",
+                        "     Used automatically at the relay.",
+                    ),
+                    _ => tr(
+                        "     * 칸으로 이동하면 자동으로 줍습니다.",
+                        "     Step onto * to pick it up.",
+                    ),
+                }
+                .into(),
+            );
+        }
         if let Some(stats) = world.bandage_stats().filter(|_| game.survival) {
             let count = world.count(Item::Bandage);
             let gain = stats.healing().min(PLAYER_MAX_HP - world.hp());
@@ -157,14 +164,13 @@ impl View {
             let usable = !game.phase.finished() && count > 0 && gain > 0;
             lines.push(self.paint(if usable { PALE } else { DIM }, treatment));
         }
-        // A full survival bag takes 21 rows with both optional rules omitted.
-        let show_rules = !game.survival || rows >= 23;
+        let show_rules = !game.survival || rows >= if extra.is_some() { 25 } else { 23 };
         if game.survival {
             if show_rules {
                 lines.push(rule.clone());
             }
-            for item in Item::WEAPONS.into_iter().chain(Item::ARMORS) {
-                let (symbol, short_name) = self.item(item);
+            for item in Item::WEAPONS.into_iter().chain(Item::ARMORS).chain(extra) {
+                let (symbol, short_name) = self.item(game, item);
                 let name = match item {
                     Item::Bat => tr("야구 방망이", "Baseball bat"),
                     Item::Flail => tr("목제 도리깨", "Wooden flail"),
@@ -216,6 +222,19 @@ impl View {
                         tr("입기", "Wear"),
                         tr("벗기", "Take off"),
                     )
+                } else if Some(item) == extra {
+                    let count = world.count(item);
+                    let status = if count > 0 {
+                        tr("가방 안", "In bag")
+                    } else {
+                        tr("미보유", "Not carried")
+                    };
+                    let name = fit_name(name, width.saturating_sub(status.width() + 13));
+                    lines.push(self.paint(
+                        if count > 0 { WATER } else { DIM },
+                        row(&format!("{symbol}  {name} × {count}"), status),
+                    ));
+                    continue;
                 } else {
                     continue;
                 };
@@ -255,6 +274,13 @@ impl View {
                 } else {
                     DIM
                 };
+                if Some(item) == extra && rows < 23 {
+                    let mark = if equipped { "✓" } else { " " };
+                    let name = fit_name(name, width.saturating_sub(compact.width() + 14));
+                    let label = format!("{mark}{key} {name} × {count}");
+                    lines.push(self.paint(color, row(&label, &compact)));
+                    continue;
+                }
                 // Long lists of covered parts need the second row to themselves.
                 let (label, hint) = if action.width() + detail.width() + status.width() + 4 > width
                 {
@@ -274,6 +300,12 @@ impl View {
                     } else {
                         stats
                     };
+                let label = if Some(item) == extra {
+                    let name = fit_name(name, width.saturating_sub(summary.width() + 10));
+                    format!("{symbol}  {name} × {count}")
+                } else {
+                    label
+                };
                 lines.push(self.paint(color, row(&label, &summary)));
                 lines.push(self.paint(if count == 0 { DIM } else { PALE }, hint));
             }

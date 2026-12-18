@@ -12,7 +12,7 @@ fn catalog(items: Vec<Value>) -> anyhow::Result<Catalog> {
     Catalog::from_json(&serde_json::to_string(&records)?)
 }
 
-/// Wrong types, abstracts and derived items cannot supply equipment for a terrain-only mission.
+/// An abstract template, the wrong BN type or a child with a different id cannot supply mission gear.
 #[test]
 fn only_concrete_equipment_with_the_expected_type_is_loaded() {
     let data = catalog(vec![

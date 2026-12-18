@@ -40,6 +40,8 @@ pub struct Valley {
     pub solution: Vec<Action>,
     /// Location of the survival cabin's extra equipment, even after it has been collected.
     pub cache: Option<Point>,
+    /// Two copies from the BN catalog on the floor north of the starting square.
+    pub shelter_item: Option<Item>,
 }
 
 #[derive(Clone)]
@@ -95,7 +97,12 @@ impl<'a> Mission<'a> {
     }
 
     /// Test both legs on one copy. Door, monster and RNG state carry over to the second leg.
-    pub fn valley(catalog: &'a Catalog, seed: u64, survivor: Option<Survivor>) -> Result<Self> {
+    pub fn valley(
+        catalog: &'a Catalog,
+        seed: u64,
+        survivor: Option<Survivor>,
+        requested_item: Option<&str>,
+    ) -> Result<Self> {
         let region = Overmap::new(seed);
         let start = region.landmark(Site::Shelter).context("no shelter")?;
         let battery = region.landmark(Site::Depot).context("no depot")?;
@@ -103,11 +110,17 @@ impl<'a> Mission<'a> {
         let mut world = World::new(region.generate(catalog)?, start)?;
         world.place_item(battery, Item::Battery, 1)?;
         let survival = survivor.is_some();
-        let cache = if let Some(player) = survivor {
+        ensure!(
+            survival || requested_item.is_none(),
+            "shelter supplies require survival"
+        );
+        let (cache, shelter_item) = if let Some(player) = survivor {
             world.set_survivor(player)?;
-            Some(populate(&region, &mut world, catalog)?)
+            let cache = populate(&region, &mut world, catalog)?;
+            let extra = stock_shelter(&mut world, catalog, requested_item)?;
+            (Some(cache), extra)
         } else {
-            None
+            (None, None)
         };
         let mut trial = world.clone();
         let mut solution = Vec::new();
@@ -171,11 +184,20 @@ impl<'a> Mission<'a> {
                 region,
                 solution,
                 cache,
+                shelter_item,
             }),
             survival,
             phase: Phase::FindBattery,
             last: None,
         })
+    }
+
+    /// Built-in gear already has its own inventory rows and key bindings.
+    pub fn extra_item(&self) -> Option<Item> {
+        self.valley
+            .as_ref()?
+            .shelter_item
+            .filter(|i| matches!(i, Item::Dynamic(_)))
     }
 
     pub fn target(&self) -> Option<Point> {
@@ -210,6 +232,41 @@ impl<'a> Mission<'a> {
             self.phase = Phase::ReachRelay;
         }
     }
+}
+
+/// A partial mission catalog can omit the default pair. An explicit choice
+/// must resolve, and the mission battery must remain unique to the depot.
+fn stock_shelter(
+    world: &mut World,
+    catalog: &Catalog,
+    requested: Option<&str>,
+) -> Result<Option<Item>> {
+    let item = if let Some(id) = requested {
+        catalog
+            .item_kind(id)
+            .with_context(|| format!("unknown shelter item {id:?}"))?
+    } else if let Some(default) = catalog.item_kind("bat_metal_bolted") {
+        default
+    } else {
+        return Ok(None);
+    };
+    ensure!(
+        item != Item::Battery,
+        "the mission battery must stay at the depot"
+    );
+    let square = world
+        .player()
+        .neighbor(Direction::North)
+        .context("missing shelter floor")?;
+    let units = if item == Item::Bandage {
+        catalog.bandage().context("missing bandages")?.charges
+    } else {
+        1
+    };
+    for _ in 0..2 {
+        world.place_item(square, item, units)?;
+    }
+    Ok(Some(item))
 }
 
 /// Each building has a guard just outside its main door. A zombie occupies one lane of
@@ -275,14 +332,9 @@ fn populate(region: &Overmap, world: &mut World, catalog: &Catalog) -> Result<Po
         .context("reading the cabin equipment distribution")?;
     // A fresh stream keeps the draw independent of both terrain and combat.
     let loot = gear.generate(catalog, region.seed() ^ 0x6361_6269_6e73_0001)?;
-    let [(id, 1)] = loot.as_slice() else {
+    let [(id, count @ 1)] = loot.as_slice() else {
         anyhow::bail!("expected one spare piece of cabin equipment");
     };
-    let item = Item::WEAPONS
-        .into_iter()
-        .chain(Item::ARMORS)
-        .find(|item| item.id() == id)
-        .with_context(|| format!("unsupported cabin equipment {id}"))?;
-    world.place_item(cache, item, 1)?;
+    world.place_item_by_id(cache, id, *count)?;
     Ok(cache)
 }

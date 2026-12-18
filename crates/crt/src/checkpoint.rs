@@ -24,6 +24,7 @@ struct Checkpoint {
     seed: Option<u64>,
     survival: bool,
     survivor: Option<Survivor>,
+    shelter_item: Option<String>,
     actions: String,
     mode: Mode,
     guide: bool,
@@ -54,8 +55,8 @@ fn rules(data: &Catalog, initial: &Mission) -> Result<u64> {
         data.battery_capacity(),
         data.bandage(),
         data.stamina_rules(),
-        Item::WEAPONS.map(|item| (item.id(), data.weapon_stats(item))),
-        Item::ARMORS.map(|item| (item.id(), data.armor_stats(item))),
+        Item::WEAPONS.map(|item| (data.item_id(item), data.weapon_stats(item))),
+        Item::ARMORS.map(|item| (data.item_id(item), data.armor_stats(item))),
         BodyPart::ALL.map(BodyPart::id),
         data.hit_weights(),
         ZombieKind::ALL.map(|kind| (kind.id(), data.zombie_stats(kind))),
@@ -71,11 +72,24 @@ fn rules(data: &Catalog, initial: &Mission) -> Result<u64> {
                 &mut bytes,
                 &(&cell.terrain.id, cell.furniture.map(|f| &f.id)),
             )?;
-            // items_at orders stacks by kind, independently of the world's hash table.
-            for &(item, count) in initial.world.items_at(point) {
-                serde_json::to_writer(&mut bytes, &(x, y, item.id(), count))?;
-            }
         }
+    }
+    // Placement order assigns the physical ids. Persist the resolved rules
+    // and BN names, never a transient index into a particular catalog.
+    for it in initial.world.instances() {
+        let pos = it.position.map(|p| (p.x, p.y));
+        let id = data.item_id(it.kind);
+        serde_json::to_writer(
+            &mut bytes,
+            &(
+                it.id,
+                pos,
+                id,
+                it.count,
+                data.item_definition(id),
+                data.weapon_stats(it.kind),
+            ),
+        )?;
     }
     Ok(checksum(&bytes))
 }
@@ -119,6 +133,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "invalid saved survivor"
     );
     ensure!(
+        game.survival || game.shelter_item.is_none(),
+        "invalid saved shelter item"
+    );
+    ensure!(
         game.survival || game.mode != Mode::Reach,
         "invalid reach mode"
     );
@@ -128,7 +146,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             .chars()
             .all(|key| "123456789wasdhjklyubnoc.".contains(key)
                 || (game.survival
-                    && (matches!(key, 'f' | '/' | '!') || gear_for_key(key).is_some()))),
+                    && (matches!(key, 'f' | '/' | '!' | '=') || gear_for_key(key).is_some()))),
         "invalid saved action"
     );
     Ok(game)
@@ -140,7 +158,12 @@ pub fn load<'a>(path: &Path, data: &'a Catalog) -> Result<Session<'a>> {
 
 pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
     let saved = parse(bytes)?;
-    let mission = crate::load_mission(data, saved.seed, saved.survivor)?;
+    let mission = crate::load_mission(
+        data,
+        saved.seed,
+        saved.survivor,
+        saved.shelter_item.as_deref(),
+    )?;
     ensure!(
         rules(data, &mission)? == saved.rules,
         "save data mismatch. Use the original BN data directory"
@@ -167,6 +190,12 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         seed: session.initial.valley.as_ref().map(|v| v.region.seed()),
         survival: session.initial.survival,
         survivor: session.initial.world.survivor(),
+        shelter_item: session
+            .initial
+            .valley
+            .as_ref()
+            .and_then(|v| v.shelter_item)
+            .map(|item| data.item_id(item).to_owned()),
         actions: session.commands().to_owned(),
         mode: session.mode,
         guide: session.guide,

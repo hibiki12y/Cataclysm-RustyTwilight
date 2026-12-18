@@ -79,6 +79,7 @@ fn arena_with_data(
             region: Overmap::new(u64::MAX),
             solution: vec![],
             cache: None,
+            shelter_item: None,
         }),
         survival: true,
         battery,

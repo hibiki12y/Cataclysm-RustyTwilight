@@ -12,7 +12,7 @@ pub use preview::{preview, SpawnFormat};
 use valley::{Guide, SIDEBAR_COLS};
 
 use crt_core::{BodyPart, Cell, Direction, Item, Outcome, Point, ZombieKind, MOVES_PER_TURN};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::controls::{gear_key, Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
@@ -66,6 +66,26 @@ fn seconds(moves: u64) -> String {
     format!("{}.{:02}", moves / rate, moves % rate)
 }
 
+/// Reserve space for shortcuts and quantities even with wide or long BN names.
+fn fit_name(name: &str, width: usize) -> String {
+    if name.width() <= width {
+        return name.into();
+    }
+    let mut left = width.saturating_sub(1);
+    let mut label = String::new();
+    for ch in name.chars() {
+        let Some(remaining) = left.checked_sub(ch.width().unwrap_or(0)) else {
+            break;
+        };
+        left = remaining;
+        label.push(ch);
+    }
+    if width > 0 {
+        label.push('…');
+    }
+    label
+}
+
 impl View {
     /// The map, nearest-enemy panel and combat log share the same symbols.
     fn enemy(&self, kind: ZombieKind) -> (char, u8, &'static str) {
@@ -81,7 +101,7 @@ impl View {
     }
 
     /// Map, pickup report and equipment shortcuts share the same glyphs.
-    fn item(&self, item: Item) -> (char, &'static str) {
+    fn item<'a>(&self, game: &'a Mission, item: Item) -> (char, &'a str) {
         match item {
             Item::Battery => ('*', self.language.text("배터리", "Battery")),
             Item::Bandage => ('!', self.language.text("붕대", "Bandages")),
@@ -90,15 +110,37 @@ impl View {
             Item::Flail => ('}', self.language.text("도리깨", "Flail")),
             Item::Jacket => ('[', self.language.text("재킷", "Jacket")),
             Item::Kevlar => (']', self.language.text("조끼", "Kevlar")),
+            Item::Dynamic(_) => {
+                let def = game
+                    .world
+                    .item_definition(item)
+                    .expect("placed item definition");
+                let symbol = if def.symbol.width() == Some(1) && !def.symbol.is_whitespace() {
+                    def.symbol
+                } else {
+                    '?'
+                };
+                let name = if def.id == "bat_metal_bolted" {
+                    self.language.text("볼트 방망이", &def.name)
+                } else {
+                    &def.name
+                };
+                (symbol, name)
+            }
         }
     }
 
     /// A check mark identifies each occupied slot even when colors are disabled.
-    fn gear_keys(&self, game: &Mission) -> String {
+    fn gear_keys(&self, game: &Mission, cols: u16) -> String {
         let world = &game.world;
         let mut keys = String::new();
-        for item in Item::WEAPONS.into_iter().chain(Item::ARMORS) {
-            let (symbol, name) = self.item(item);
+        let extra = game
+            .extra_item()
+            .filter(|&item| world.weapon_stats(item).is_some());
+        let compact = extra.is_some() && cols < 76;
+        let mut used = 0;
+        for item in Item::WEAPONS.into_iter().chain(Item::ARMORS).chain(extra) {
+            let (symbol, name) = self.item(game, item);
             let key = gear_key(item).to_ascii_uppercase();
             let (mark, color) = if world.weapon() == Some(item) || world.armor() == Some(item) {
                 ('✓', MINT)
@@ -107,7 +149,14 @@ impl View {
             } else {
                 (' ', DIM)
             };
-            keys.push_str(&self.paint(color, format!(" {mark}{key} {symbol} {name}")));
+            let mut hint = format!(" {mark}{key} {symbol}");
+            if !compact || Some(item) == extra {
+                let room = usize::from(cols).saturating_sub(used + hint.width() + 1);
+                hint.push(' ');
+                hint.push_str(&fit_name(name, room));
+            }
+            used += hint.width();
+            keys.push_str(&self.paint(color, hint));
         }
         keys
     }
@@ -134,7 +183,7 @@ impl View {
             [(Item::Battery, _), ..] => return self.paint(AMBER, '*'),
             [_, _, ..] if visible => return self.paint(MINT, '&'),
             [(Item::Bandage, _)] if visible => return self.paint(MINT, '!'),
-            [(item, _)] if visible => return self.paint(WATER, self.item(*item).0),
+            [(item, _)] if visible => return self.paint(WATER, self.item(game, *item).0),
             _ => {}
         }
         let symbol = match cell.furniture {
@@ -316,13 +365,18 @@ impl View {
     /// Keep picked-up items visible when the combat log reports a forced stop.
     fn pickup_line(&self, game: &Mission, cols: u16) -> String {
         let stacks = game.world.last_pickups();
-        if stacks.is_empty() || (stacks.len() == 1 && !game.world.stopped_running()) {
+        if stacks.is_empty()
+            || (stacks.len() == 1
+                && !game.world.stopped_running()
+                && !matches!(stacks[0].0, Item::Dynamic(_)))
+        {
             return String::new();
         }
         let mut names = String::new();
         let mut icons = String::new();
         for &(item, count) in stacks {
-            let (symbol, name) = self.item(item);
+            let (symbol, name) = self.item(game, item);
+            let name = fit_name(name, usize::from(cols).saturating_sub(13));
             names.push_str(&format!("  {symbol} {name} × {count}"));
             icons.push_str(&format!(" {symbol}×{count}"));
         }
@@ -440,6 +494,7 @@ impl View {
                 Some(Item::Flail) => tr("목제 도리깨 획득", "Picked up a flail."),
                 Some(Item::Jacket) => tr("가죽 재킷 획득", "Picked up a jacket."),
                 Some(Item::Kevlar) => tr("케블라 조끼 획득", "Picked up a Kevlar vest."),
+                Some(Item::Dynamic(_)) => tr("보급품 획득", "Supplies collected."),
                 None => tr("이동", "Moved"),
             },
             Outcome::Opened => tr("문을 열었습니다.", "Opened the door."),
@@ -468,6 +523,13 @@ impl View {
             Outcome::MissingGear(Item::Flail) => tr("도리깨가 없습니다.", "No flail in inventory."),
             Outcome::MissingGear(Item::Jacket) => tr("재킷이 없습니다.", "No jacket in inventory."),
             Outcome::MissingGear(Item::Kevlar) => tr("조끼가 없습니다.", "No vest in inventory."),
+            Outcome::Wielded(Item::Dynamic(_)) => {
+                tr("새 무기를 들었습니다.", "Wielding the new weapon.")
+            }
+            Outcome::Stowed(Item::Dynamic(_)) => tr("무기를 넣었습니다.", "Stowed the weapon."),
+            Outcome::MissingGear(Item::Dynamic(_)) => {
+                tr("먼저 무기를 주우세요.", "Pick up the weapon first.")
+            }
             Outcome::Wielded(_)
             | Outcome::Stowed(_)
             | Outcome::Worn(_)
@@ -596,7 +658,7 @@ impl View {
                         Mode::Move | Mode::Open | Mode::Close | Mode::Reach
                     ) =>
                 {
-                    self.gear_keys(game)
+                    self.gear_keys(game, cols)
                 }
                 None => String::new(),
             },

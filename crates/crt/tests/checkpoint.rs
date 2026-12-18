@@ -82,6 +82,113 @@ impl Drop for Sandbox {
     }
 }
 
+/// Start with two physical copies on the floor. Equip one from the inventory,
+/// reload in a new process, swap to the wooden bat and finally restart.
+#[test]
+fn shelter_weapon_instances_survive_reload_and_restart() {
+    let crt = Sandbox::new("");
+    let initial = crt.replay(&["--survival", "--replay", ""]);
+    let copies = |state: &Value| -> Vec<Value> {
+        state["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|it| it["id"] == "bat_metal_bolted")
+            .cloned()
+            .collect()
+    };
+    let mut bats = copies(&initial);
+    assert_eq!(bats.len(), 2);
+    assert_ne!(bats[0]["instance"], bats[1]["instance"]);
+    for bat in &mut bats {
+        assert_eq!(bat["position"], json!([101, 76]));
+        assert_eq!(bat["count"], 1);
+        assert_eq!(bat["equipped"], false);
+        bat["position"] = Value::Null;
+    }
+    let equipped = crt.replay(&["--survival", "--replay", "wi=i", "--save", SAVE]);
+    bats[0]["equipped"] = true.into();
+    assert_eq!(copies(&equipped), bats);
+    assert_eq!(equipped["inventory"], json!({"bat_metal_bolted":2}));
+    assert_eq!(equipped["elapsed_moves"], 200);
+    assert_eq!(equipped["equipment"]["weapon"], "bat_metal_bolted");
+    assert_eq!(equipped["equipment"]["attack_damage"], 73);
+    assert_eq!(equipped["equipment"]["attack_cost"], 87);
+    assert_eq!(equipped["equipment"]["stamina_cost"], 103);
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), equipped);
+    let swapped = crt.replay(&["--load", SAVE, "--replay", "isae"]);
+    bats[0]["equipped"] = false.into();
+    assert_eq!(copies(&swapped), bats);
+    assert_eq!(swapped["equipment"]["weapon"], "bat");
+    assert_eq!(swapped["inventory"], json!({"bat":1,"bat_metal_bolted":2}));
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", "r"]), initial);
+}
+
+/// Give the shelter a new item without changing Rust. Adding an unrelated
+/// earlier id may change the compact index, but changing the inherited damage
+/// or the item's eligibility as a weapon must invalidate the original save.
+#[test]
+fn checkpoints_bind_the_resolved_definition_not_the_catalog_index() {
+    let crt = Sandbox::with_local_tiles();
+    let path = crt.data.join("supplies.json");
+    let mut records = json!([
+        {"type":"palette","id":"cabin_palette_common"},
+        {"type":"GENERIC","id":"bat","bashing":26},
+        {"type":"GENERIC","id":"cudgel","bashing":8},
+        {"type":"GENERIC","id":"2h_flail_wood","bashing":30},
+        {"type":"ARMOR","id":"jacket_leather","material_thickness":3},
+        {"type":"ARMOR","id":"kevlar","material_thickness":6},
+        {"type":"COMESTIBLE","id":"bandages","charges":3,
+         "use_action":{"type":"heal","bandages_power":4,"move_cost":300}},
+        {"type":"GENERIC","id":"my_club","copy-from":"base","relative":{"bashing":6}},
+        {"type":"GENERIC","abstract":"base","weight":"520 g","volume":"1 ml","bashing":11}
+    ]);
+    for id in ["mon_zombie", "mon_zombie_rot", "mon_zombie_tough"] {
+        records.as_array_mut().unwrap().push(json!({
+            "type":"MONSTER","id":id,"hp":5,"speed":10,"vision_night":2,
+            "melee_dice":1,"melee_dice_sides":1
+        }));
+    }
+    fs::write(&path, records.to_string()).unwrap();
+    let state = crt.replay(&[
+        "--survival",
+        "--shelter-item",
+        "my_club",
+        "--replay",
+        "w=",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(state["inventory"], json!({"my_club":2}));
+    assert_eq!(state["equipment"]["weapon"], "my_club");
+    assert_eq!(state["equipment"]["attack_damage"], 57);
+    let original = fs::read(crt.dir.join(SAVE)).unwrap();
+    records
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"GENERIC","id":"a_decoy"}));
+    fs::write(&path, records.to_string()).unwrap();
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), state);
+    for field in ["bashing", "volume"] {
+        let mut changed = records.clone();
+        let parent = changed
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|it| it["abstract"] == "base")
+            .unwrap();
+        parent.as_object_mut().unwrap().remove(field);
+        fs::write(&path, changed.to_string()).unwrap();
+        let out = crt.run(&["--load", SAVE, "--replay", "=", "--save", SAVE]);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("save data mismatch"),
+            "{out:?}"
+        );
+        assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
+    }
+}
+
 /// Save between strikes, bandage from the inventory, then compare later combat with an unbroken run.
 #[test]
 fn survival_resume_preserves_combat_and_supplies() {
@@ -445,7 +552,7 @@ fn previous_versions_are_neither_loaded_nor_overwritten() {
     let path = crt.dir.join(SAVE);
     let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     for version in [
-        "0.10.0", "0.9.0", "0.8.0", "0.7.0", "0.6.0", "0.5.0", "0.4.0",
+        "0.11.0", "0.10.0", "0.9.0", "0.8.0", "0.7.0", "0.6.0", "0.5.0", "0.4.0",
     ] {
         if version == "0.9.0" {
             saved["game"].as_object_mut().unwrap().remove("survivor");

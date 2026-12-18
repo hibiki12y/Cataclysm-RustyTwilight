@@ -50,6 +50,7 @@ fn checks_game_data() {
     );
     let survival = success(&["--check-data", "--survival"]);
     for stat in [
+        "items=6167",
         "stamina_max=10000",
         "stamina_regen=20",
         "walk_burn=15",
@@ -73,6 +74,22 @@ fn checks_game_data() {
     ] {
         assert!(survival.split_whitespace().any(|s| s == stat), "{survival}");
     }
+}
+
+/// Item discovery lists only spawnable ids. The detailed view distinguishes
+/// inherited bashing weapons from supplies that can only be carried.
+#[test]
+fn item_queries_expose_playable_stats() {
+    let output = success(&["--list-items"]);
+    let ids: Vec<_> = output.lines().collect();
+    assert_eq!(ids.len(), 6167);
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(ids.contains(&"bat_metal_bolted") && !ids.contains(&"rag_abstract"));
+    let item = |id| -> Value { serde_json::from_str(&success(&["--item-info", id])).unwrap() };
+    let weapon = item("bat_metal_bolted");
+    assert_eq!(weapon["weapon"]["attack_cost"], 107);
+    assert_eq!(weapon["weapon"]["bashing"], 33);
+    assert_eq!(item("digital_urbex_map")["weapon"], Value::Null);
 }
 
 /// A script can read one supported id per line without duplicates or blank grid sections.
@@ -298,6 +315,27 @@ fn invalid_arguments_return_failure() {
             "only available",
         ),
         (&["--list-maps", "--seed", "42"], "--list-maps"),
+        (&["--list-items", "--seed", "42"], "--list-items"),
+        (&["--item-info", "bat", "--survival"], "only available"),
+        (&["--item-info", "bat", "--seed", "42"], "--item-info"),
+        (&["--item-info", "--list-items"], "requires a BN item id"),
+        (&["--shelter-item", "bat"], "requires --survival"),
+        (
+            &["--survival", "--shelter-item", "rag_abstract"],
+            "unknown shelter item",
+        ),
+        (
+            &["--survival", "--shelter-item", "medium_battery_cell"],
+            "depot",
+        ),
+        (
+            &["--shelter-item", "bat", "--shelter-item", "cudgel"],
+            "only be used once",
+        ),
+        (
+            &["--load", "unused", "--shelter-item", "bat"],
+            "--load restores",
+        ),
         (&["--mapgen", "cabin_3", "--demo"], "choose one"),
         (&["--list-maps", "--mapgen", "cabin_3"], "choose one"),
         (&["--mapgen", "missing_map_id"], "--list-maps"),
@@ -330,6 +368,7 @@ fn invalid_arguments_return_failure() {
     }
     let help = success(&["--data-dir", "missing-dir", "--help"]);
     assert!(help.contains("Cataclysm: Rusty Twilight"));
+    assert!(help.contains("--list-items") && help.contains("--shelter-item ID"));
     assert!(help.contains("--mapgen ID [--spawns map|json]"));
     assert!(help.contains("place_loot") && help.contains("& mixed supplies"));
     assert!(help.contains("wooden flail (z)") && help.contains("press / then a direction"));
