@@ -60,6 +60,9 @@ fn ensure_reversible(recipe: &Recipe) -> Result<()> {
 }
 
 impl RecipeCatalog {
+    pub(crate) fn load_layers(root: &Path, extra: &[std::path::PathBuf]) -> Result<Self> {
+        Self::build(optional::layers(root, extra, KINDS)?)
+    }
     pub fn load(root: &Path) -> Result<Self> {
         Self::build(optional::load(root, KINDS)?)
     }
@@ -86,8 +89,10 @@ impl RecipeCatalog {
                     }
                 }
                 Some("recipe") => {
-                    if row["obsolete"] != true {
-                        recipes.insert(recipe::id(&row)?, row);
+                    if row["obsolete"] == true {
+                        recipes.remove(&recipe::id(&row)?);
+                    } else {
+                        optional::insert_revision(&mut recipes, recipe::id(&row)?, row)?;
                     }
                 }
                 Some("MIGRATION") => {
@@ -103,7 +108,11 @@ impl RecipeCatalog {
                     raw.insert(optional::id(&row)?.to_owned(), row);
                 }
                 _ => {
-                    items.insert(optional::id(&row)?.to_owned(), capabilities::project(row));
+                    optional::insert_revision(
+                        &mut items,
+                        optional::id(&row)?.to_owned(),
+                        capabilities::project(row),
+                    )?;
                 }
             }
         }

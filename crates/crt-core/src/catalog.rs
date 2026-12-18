@@ -11,6 +11,7 @@ mod items;
 mod lifecycle;
 mod magic;
 mod martial;
+pub mod mods;
 mod monsters;
 mod mutations;
 pub(crate) mod optional;
@@ -179,6 +180,12 @@ pub struct Definition {
 #[derive(Debug)]
 pub struct Catalog {
     source: Option<PathBuf>,
+    mod_files: Vec<PathBuf>,
+    mod_hash: Option<u64>,
+    #[cfg(feature = "lua")]
+    mod_sources: Vec<mods::ModInfo>,
+    excluded_items: BTreeSet<String>,
+    excluded_monsters: BTreeSet<String>,
     recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
     community: std::sync::OnceLock<crate::community::CommunityCatalog>,
     vehicles: std::sync::OnceLock<crate::vehicles::VehicleCatalog>,
@@ -312,7 +319,7 @@ impl Catalog {
             return Ok(recipes);
         }
         let root = self.source().context("recipe data directory is missing")?;
-        let recipes = crate::crafting::RecipeCatalog::load(root)?;
+        let recipes = crate::crafting::RecipeCatalog::load_layers(root, &self.mod_files)?;
         Ok(self.recipes.get_or_init(|| recipes))
     }
 
@@ -324,7 +331,7 @@ impl Catalog {
         let root = self
             .source()
             .context("community data directory is missing")?;
-        let catalog = crate::community::CommunityCatalog::load(root)?;
+        let catalog = crate::community::CommunityCatalog::load_layers(root, &self.mod_files)?;
         Ok(self.community.get_or_init(|| catalog))
     }
 
@@ -334,7 +341,7 @@ impl Catalog {
             return Ok(catalog);
         }
         let root = self.source().context("vehicle data directory is missing")?;
-        let catalog = crate::vehicles::VehicleCatalog::load(root)?;
+        let catalog = crate::vehicles::VehicleCatalog::load_layers(root, &self.mod_files)?;
         Ok(self.vehicles.get_or_init(|| catalog))
     }
 
@@ -562,12 +569,20 @@ struct Source {
     delete: Changes,
     #[serde(skip)]
     file: PathBuf,
+    #[serde(skip)]
+    layer: usize,
+    #[serde(skip)]
+    prior: Vec<Source>,
 }
 
 type Table = BTreeMap<String, Source>;
 
 #[derive(Default)]
 struct Sources {
+    layer: usize,
+    region_layer: usize,
+    palette_layers: BTreeMap<String, usize>,
+    migrations: Vec<(String, String)>,
     mission_only: bool,
     terrain: Table,
     furniture: Table,
@@ -626,7 +641,12 @@ impl Sources {
             "martial_art" | "technique" => return self.arts.add(header.kind.as_ref(), text),
             "mutation" => {
                 let row = serde_json::from_str(text)?;
-                self.mutations.insert(optional::id(&row)?.to_owned(), row);
+                let id = optional::id(&row)?.to_owned();
+                if self.layer > 0 {
+                    optional::insert_revision(&mut self.mutations, id, row)?;
+                } else {
+                    self.mutations.insert(id, row);
+                }
                 return Ok(());
             }
             "bionic" => return self.implants.add(text),
@@ -653,7 +673,12 @@ impl Sources {
             }
             "construction" => {
                 let row = serde_json::from_str(text)?;
-                self.builds.insert(optional::id(&row)?.to_owned(), row);
+                let id = optional::id(&row)?.to_owned();
+                if self.layer > 0 {
+                    optional::insert_revision(&mut self.builds, id, row)?;
+                } else {
+                    self.builds.insert(id, row);
+                }
                 return Ok(());
             }
             "disease_type" => return self.needs.add(&serde_json::from_str(text)?),
@@ -675,11 +700,25 @@ impl Sources {
             }
             "effect_type" => return self.injuries.add_effect(&serde_json::from_str(text)?),
             "item_group" | "monstergroup" if self.mission_only => return Ok(()),
+            "MIGRATION" if self.layer > 0 => {
+                let row: serde_json::Value = serde_json::from_str(text)?;
+                let replacement = row["replace"]
+                    .as_str()
+                    .context("missing item replacement")?;
+                for id in string_set(&row["id"])? {
+                    self.migrations.push((id, replacement.to_owned()));
+                }
+                return Ok(());
+            }
             "item_group" => return self.item_groups.add(text),
             "monstergroup" => return self.groups.add(text),
             "region_settings" => {
                 if let Some(settings) = RegionSettings::read(text)? {
-                    ensure!(self.region.is_none(), "duplicate default region");
+                    ensure!(
+                        self.region.is_none() || self.region_layer != self.layer,
+                        "duplicate default region"
+                    );
+                    self.region_layer = self.layer;
                     self.region = Some(settings);
                 }
                 return Ok(());
@@ -705,7 +744,10 @@ impl Sources {
                     palette.clear_spawns();
                 }
                 ensure!(!id.is_empty(), "empty palette id");
-                ensure!(!self.palettes.contains_key(&id), "duplicate palette {id}");
+                ensure!(
+                    self.palette_layers.insert(id.clone(), self.layer) != Some(self.layer),
+                    "duplicate palette {id}"
+                );
                 self.palettes.insert(id, palette);
                 return Ok(());
             }
@@ -718,12 +760,21 @@ impl Sources {
             (Some(id), None) | (None, Some(id)) if !id.is_empty() => id,
             _ => bail!("expected exactly one non-empty id or abstract"),
         };
-        if let Some(previous) = table.get(id) {
-            bail!(
+        source.layer = self.layer;
+        if let Some(mut previous) = table.remove(id) {
+            ensure!(
+                previous.layer != self.layer,
                 "duplicate {} {id} (first in {})",
                 header.kind,
                 previous.file.display()
             );
+            // A self-copy in a later mod inherits the previous definition,
+            // while duplicate ids in a single layer remain invalid.
+            if source.parent.as_deref() == Some(id) {
+                source.parent = previous.parent.take();
+                source.prior = std::mem::take(&mut previous.prior);
+                source.prior.push(previous);
+            }
         }
         ensure!(
             source.flags.is_none()
@@ -757,6 +808,12 @@ impl Sources {
         }
         let mut catalog = Catalog {
             source: None,
+            mod_files: vec![],
+            mod_hash: None,
+            #[cfg(feature = "lua")]
+            mod_sources: vec![],
+            excluded_items: BTreeSet::new(),
+            excluded_monsters: BTreeSet::new(),
             recipes: Default::default(),
             community: Default::default(),
             vehicles: Default::default(),
@@ -785,6 +842,7 @@ impl Sources {
             catalog.region = settings.compile(&catalog).context("default region")?;
         }
         catalog.groups.validate(&catalog)?;
+        catalog.item_groups.migrate(&self.migrations);
         catalog.item_groups.validate(&catalog)?;
         validate_palettes(&catalog)?;
         Ok(catalog)
@@ -932,6 +990,9 @@ fn resolve_table(sources: &Table, layer: Layer) -> Result<Definitions> {
             }
         };
         for (id, source) in chain.into_iter().rev() {
+            for prior in &source.prior {
+                fields.apply(prior, layer);
+            }
             fields.apply(source, layer);
             cache.insert(id, fields.clone());
         }

@@ -133,6 +133,10 @@ impl World<'_> {
             self.elapsed_moves == 0,
             "cannot set survivor after play begins"
         );
+        ensure!(
+            self.lua_stats.is_none(),
+            "cannot replace a survivor after Lua initialization"
+        );
         survivor.validate(self.map.catalog())?;
         self.survivor = Some(survivor);
         self.running = false;

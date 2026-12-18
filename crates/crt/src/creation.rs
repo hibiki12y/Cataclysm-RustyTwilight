@@ -25,6 +25,10 @@ pub struct Creation {
 }
 
 impl Creation {
+    pub fn is_empty(&self) -> bool {
+        self.flags.is_empty()
+    }
+
     pub fn parse(&mut self, flag: &str, value: Option<OsString>) -> Result<()> {
         let new = self.flags.insert(flag.to_owned());
         ensure!(
@@ -118,19 +122,30 @@ impl Query {
     pub fn run(
         self,
         root: &Path,
+        selected: Option<&Catalog>,
         options: Option<&CharacterOptions>,
         seed: Option<u64>,
     ) -> Result<()> {
-        let characters = CharacterCatalog::load(root)?;
+        let characters = match selected {
+            Some(data) => data.character_catalog()?,
+            None => CharacterCatalog::load(root)?,
+        };
         ensure!(
             self == Self::Profile || seed.is_none(),
             "character lists do not use a seed"
         );
         match self {
             Self::Profile => {
-                let data = Catalog::load_for_mission(root)?;
+                let vanilla;
+                let data = match selected {
+                    Some(data) => data,
+                    None => {
+                        vanilla = Catalog::load_for_mission(root)?;
+                        &vanilla
+                    }
+                };
                 let profile = characters.create(
-                    &data,
+                    data,
                     options.context("missing character settings")?,
                     seed.unwrap_or(42),
                 )?;

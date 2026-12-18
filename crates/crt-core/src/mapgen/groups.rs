@@ -85,6 +85,7 @@ impl Time {
                     "minute" | "minutes" | "m" => 60,
                     "hour" | "hours" | "h" => 3600,
                     "day" | "days" | "d" => 86400,
+                    "week" | "weeks" | "w" => 604800,
                     _ => bail!("unsupported monster group duration {text:?}"),
                 };
                 (n.parse()?, scale)

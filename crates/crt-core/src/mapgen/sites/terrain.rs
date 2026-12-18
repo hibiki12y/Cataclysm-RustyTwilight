@@ -279,6 +279,7 @@ impl Builtins {
         }
         let mut map = Map::from_cells(data, SECTOR_SIZE, SECTOR_SIZE, cells);
         map.resolve_region(&mut rng);
+        out.spawns.retain(|s| data.spawn_enabled(s.kind, &s.id));
         Ok(Some((
             id,
             GeneratedMap {

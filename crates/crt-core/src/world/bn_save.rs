@@ -1,0 +1,620 @@
+//! Import one living survivor from the UTF-8 save written by game::serialize.
+//! World terrain, NPCs and quests belong to separate BN files. Never write
+//! to the original save or interpret the source coordinates as CRT map ids.
+use super::World;
+use crate::{
+    character::{Attributes, CharacterProfile, Points, StartingEquipment, StartingItem},
+    BodyPart, Calendar, Catalog,
+};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+    path::Path,
+};
+
+const LIMIT: usize = 32 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BnSave {
+    version: u8,
+    turn: u32,
+    name: String,
+    position: Option<[i32; 3]>,
+    profile: CharacterProfile,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    styles: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selected_style: Option<String>,
+    health: [(u16, u16); 6],
+    stamina: u32,
+    pain: u16,
+    stored_kcal: i32,
+    stomach_kcal: i32,
+    thirst: i32,
+    fatigue: i32,
+    sleep_deprivation: i32,
+    stimulant: i32,
+    warnings: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+struct Player {
+    name: String,
+    abs_pos: Option<[i32; 3]>,
+    str_max: u8,
+    dex_max: u8,
+    int_max: u8,
+    per_max: u8,
+    profession: Option<String>,
+    scenario: Option<String>,
+    male: Option<bool>,
+    base_age: Option<u8>,
+    cash: Option<i32>,
+    stamina: u32,
+    #[serde(default)]
+    pain: u16,
+    #[serde(default)]
+    thirst: i32,
+    #[serde(default)]
+    fatigue: i32,
+    #[serde(default)]
+    stim: i32,
+    #[serde(default)]
+    sleep_deprivation: i32,
+    stored_calories: Option<i32>,
+    #[serde(default)]
+    traits: BTreeSet<String>,
+    #[serde(default)]
+    skills: BTreeMap<String, Value>,
+    #[serde(default)]
+    body: BTreeMap<String, Health>,
+    #[serde(default)]
+    items_identified: BTreeSet<String>,
+    #[serde(default)]
+    worn: Vec<Value>,
+    #[serde(default)]
+    inv: Vec<Value>,
+    weapon: Option<Value>,
+    #[serde(default)]
+    stomach: Value,
+    #[serde(default)]
+    mutations: BTreeMap<String, Value>,
+    #[serde(default)]
+    effects: Value,
+    #[serde(default)]
+    martial_arts_data: MartialArts,
+    ma_styles: Option<BTreeSet<String>>,
+    style_selected: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct MartialArts {
+    ma_styles: BTreeSet<String>,
+    style_selected: Option<String>,
+    keep_hands_free: bool,
+}
+#[derive(Deserialize)]
+struct Health {
+    hp_cur: u16,
+    hp_max: u16,
+}
+
+fn children(item: &Value) -> Result<&[Value]> {
+    match item.get("contents") {
+        None => Ok(&[]),
+        Some(v) => v
+            .as_array()
+            .or_else(|| v["items"].as_array())
+            .map(Vec::as_slice)
+            .context("unsupported BN contents"),
+    }
+}
+fn count(item: &Value) -> Result<Option<u32>> {
+    item.get("charges")
+        .map(|v| serde_json::from_value(v.clone()).context("invalid BN item charges"))
+        .transpose()
+}
+struct Inventory<'a> {
+    data: &'a Catalog,
+    warnings: &'a mut BTreeSet<String>,
+    remaining: usize,
+}
+impl Inventory<'_> {
+    fn item(&mut self, row: &Value, flag: Option<&str>, depth: u8) -> Result<StartingItem> {
+        self.remaining = self.remaining.checked_sub(1).context("too many BN items")?;
+        ensure!(depth < 24, "BN item nesting too deep");
+        let name = row["typeid"].as_str().context("missing BN item typeid")?;
+        let def = self
+            .data
+            .item_definition(name)
+            .with_context(|| format!("unknown BN item {name}"))?;
+        let mut gear = StartingItem {
+            id: name.to_owned(),
+            count: 1,
+            charges: count(row)?,
+            ..Default::default()
+        };
+        if let Some(flag) = flag {
+            gear.flags.insert(flag.to_owned());
+        }
+        if row["damage"].as_i64().unwrap_or(0) != 0 || row["rot"].as_i64().unwrap_or(0) > 0 {
+            self.warnings
+                .insert(format!("{name}: item wear or age reset"));
+        }
+        let inner = children(row)?;
+        if let Some(cell) = def.battery {
+            if let [child] = inner {
+                ensure!(
+                    child["typeid"] == "battery",
+                    "unsupported nested battery ammo"
+                );
+                gear.charges = Some(count(child)?.context("missing battery charge")?);
+            } else {
+                ensure!(inner.is_empty(), "multiple nested battery stacks");
+            }
+            let charges = gear.charges.unwrap_or(0);
+            ensure!(charges <= cell.capacity, "battery over capacity");
+            gear.charges = Some(charges);
+            return Ok(gear);
+        }
+        let kind = self.data.item_kind(name).context("missing BN item")?;
+        let gun = self.data.gun_stats(kind);
+        let mag = self.data.magazine_stats(kind);
+        if gun.is_some() || mag.is_some() {
+            // Integral guns use curammo and charges. Detachable magazines
+            // are physical items and can themselves contain a round stack.
+            let mut loaded = None;
+            if let Some(ammo) = row.get("curammo").and_then(Value::as_str) {
+                if ammo != "null" && gear.charges.unwrap_or_default() > 0 {
+                    loaded = Some((ammo.to_owned(), gear.charges));
+                }
+            }
+            for child in inner {
+                let id = child["typeid"].as_str().context("missing BN gun content")?;
+                let k = self.data.item_kind(id).context("unknown BN gun content")?;
+                if self.data.ammo_stats(k).is_some() {
+                    ensure!(
+                        children(child)?.is_empty() && loaded.is_none() && gear.magazine.is_none(),
+                        "ambiguous BN ammunition"
+                    );
+                    loaded = Some((id.to_owned(), count(child)?));
+                } else if self.data.magazine_stats(k).is_some() {
+                    ensure!(
+                        gun.is_some_and(|g| g.accepts_magazine(id))
+                            && gear.magazine.is_none()
+                            && loaded.is_none(),
+                        "incompatible BN magazine"
+                    );
+                    let m = self.item(child, None, depth + 1)?;
+                    ensure!(m.contents.is_empty(), "unsupported BN magazine contents");
+                    gear.magazine = Some(m.id);
+                    gear.ammo = m.ammo;
+                    gear.charges = m.charges;
+                } else {
+                    self.warnings
+                        .insert(format!("{name}: nested solid items separated"));
+                    gear.contents
+                        .push(self.item(child, Some("no_auto_equip"), depth + 1)?);
+                }
+            }
+            if let Some((ammo, amount)) = loaded {
+                let round = self
+                    .data
+                    .item_kind(&ammo)
+                    .and_then(|k| self.data.ammo_stats(k))
+                    .context("unknown BN ammunition")?;
+                let capacity = if let Some(holder) = mag {
+                    ensure!(holder.accepts_ammo(round), "incompatible BN ammunition");
+                    holder.capacity
+                } else {
+                    let gun = gun.context("missing BN gun")?;
+                    ensure!(
+                        gun.integral() && gun.accepts_ammo(round),
+                        "missing BN magazine or incompatible round"
+                    );
+                    gun.clip_size
+                };
+                let amount = amount.context("missing BN round count")?;
+                ensure!(
+                    (1..=u32::from(capacity)).contains(&amount),
+                    "invalid BN round count"
+                );
+                gear.ammo = Some(ammo);
+                gear.charges = Some(amount);
+            } else if gear.magazine.is_none() {
+                ensure!(gear.charges.unwrap_or(0) == 0, "missing BN ammunition type");
+                gear.charges = None;
+            }
+            return Ok(gear);
+        }
+        if let [child] = inner {
+            let inner_id = child["typeid"]
+                .as_str()
+                .context("missing contained item typeid")?;
+            let content = self
+                .data
+                .item_definition(inner_id)
+                .with_context(|| format!("unknown BN item {inner_id}"))?;
+            if let Some(slot) = def
+                .container
+                .filter(|_| content.liquid && content.count_by_charges)
+            {
+                let mut item = self.item(child, flag, depth + 1)?;
+                let n = u16::try_from(item.charges.context("missing liquid count")?)?;
+                ensure!(
+                    n > 0
+                        && slot.seals
+                        && slot.watertight
+                        && content.volume_for(n) <= slot.capacity_ml,
+                    "invalid liquid stack"
+                );
+                item.container = Some(name.into());
+                return Ok(item);
+            }
+        }
+        if !inner.is_empty() {
+            self.warnings
+                .insert(format!("{name}: nested solid items separated"));
+        }
+        for child in inner {
+            gear.contents
+                .push(self.item(child, Some("no_auto_equip"), depth + 1)?);
+        }
+        if def.count_by_charges {
+            let n = gear.charges.unwrap_or(u32::from(def.default_charges));
+            ensure!((1..=u32::from(u16::MAX)).contains(&n), "invalid BN stack");
+        } else if def.tool_capacity > 0 {
+            ensure!(
+                gear.charges.unwrap_or(0) <= def.tool_capacity,
+                "tool over capacity"
+            );
+        }
+        Ok(gear)
+    }
+}
+
+impl BnSave {
+    pub fn load(path: &Path, data: &Catalog) -> Result<Self> {
+        let mut text = String::new();
+        std::fs::File::open(path)?
+            .take(LIMIT as u64 + 1)
+            .read_to_string(&mut text)?;
+        Self::parse(&text, data).with_context(|| path.display().to_string())
+    }
+    pub fn parse(text: &str, data: &Catalog) -> Result<Self> {
+        ensure!(text.len() <= LIMIT, "BN save exceeds 32 MiB");
+        let (header, body) = text
+            .trim_start_matches('\u{feff}')
+            .split_once('\n')
+            .context("missing BN save header")?;
+        let version: u8 = header
+            .trim_end()
+            .strip_prefix("# version ")
+            .context("missing BN version")?
+            .parse()?;
+        ensure!(
+            (29..=30).contains(&version),
+            "unsupported BN save version {version}"
+        );
+        let mut root: Value = serde_json::from_str(body)?;
+        let turn: u32 = serde_json::from_value(root["turn"].take()).context("invalid BN turn")?;
+        let player: Player =
+            serde_json::from_value(root["player"].take()).context("invalid BN player")?;
+        ensure!(
+            !player.name.trim().is_empty()
+                && player.name.len() <= 256
+                && !player.name.chars().any(char::is_control),
+            "invalid BN player name"
+        );
+        let stats = Attributes {
+            strength: player.str_max,
+            dexterity: player.dex_max,
+            intelligence: player.int_max,
+            perception: player.per_max,
+        };
+        ensure!(
+            [
+                stats.strength,
+                stats.dexterity,
+                stats.intelligence,
+                stats.perception
+            ]
+            .iter()
+            .all(|n| (1..=20).contains(n)),
+            "unsupported BN attributes"
+        );
+        let mut warnings = BTreeSet::from([
+            "Only the survivor is transferred. Map, NPCs, quests and world history start fresh."
+                .to_owned(),
+        ]);
+        if !player.mutations.is_empty() || player.effects.as_object().is_some_and(|m| !m.is_empty())
+        {
+            warnings.insert("Mutation powers and temporary effects are not imported.".into());
+        }
+        // BN still reads legacy top-level styles ahead of martial_arts_data.
+        let (mut styles, selected) = match player.ma_styles {
+            Some(styles) => (styles, player.style_selected),
+            None => {
+                let arts = player.martial_arts_data;
+                if arts.keep_hands_free {
+                    warnings.insert("The hands-free combat preference is not imported.".into());
+                }
+                (arts.ma_styles, arts.style_selected)
+            }
+        };
+        styles.remove("style_none");
+        styles.retain(|id| {
+            if data.martial_style(id).is_some() {
+                true
+            } else {
+                warnings.insert("Unknown martial arts were omitted.".into());
+                false
+            }
+        });
+        let selected_style = selected.filter(|id| {
+            if id == "style_none" {
+                return false;
+            }
+            if styles.contains(id) {
+                return true;
+            }
+            warnings.insert("Unavailable martial style was deselected.".into());
+            false
+        });
+        let mut skills = BTreeMap::new();
+        for (id, value) in player.skills {
+            let n: u8 = serde_json::from_value(value.get("level").unwrap_or(&value).clone())?;
+            if n > 0 {
+                ensure!(n <= 10, "unsupported {id} level");
+                skills.insert(id, n);
+            }
+        }
+        let mut health = [(1, 1); 6];
+        if player.body.is_empty() {
+            warnings.insert("No BN body pools were supplied. Health starts at full.".into());
+        } else {
+            for part in BodyPart::MAIN {
+                let h = player.body.get(part.id()).context("missing BN body part")?;
+                ensure!(
+                    h.hp_max > 0 && h.hp_cur <= h.hp_max && (!part.is_vital() || h.hp_cur > 0),
+                    "invalid or dead BN survivor"
+                );
+                health[part.main_index()] = (h.hp_cur, h.hp_max);
+            }
+        }
+        let mut inventory = Inventory {
+            data,
+            warnings: &mut warnings,
+            remaining: 4096,
+        };
+        let mut items = vec![];
+        for row in &player.worn {
+            items.push(inventory.item(row, None, 0)?);
+        }
+        if let Some(weapon) = player.weapon.filter(|w| w["typeid"] != "null") {
+            items.push(inventory.item(&weapon, Some("auto_wield"), 0)?);
+        }
+        for row in &player.inv {
+            items.push(inventory.item(row, Some("no_auto_equip"), 0)?);
+        }
+        let stamina = player.stamina.min(data.stamina_rules().maximum);
+        if stamina != player.stamina {
+            warnings.insert("Stamina limited to CRT maximum.".into());
+        }
+        let profession = player.profession.unwrap_or_else(|| "unemployed".into());
+        let profile = CharacterProfile {
+            scenario: player.scenario.unwrap_or_else(|| "evacuee".into()),
+            title: profession.clone(),
+            profession,
+            female: !player.male.unwrap_or(true),
+            age: player.base_age.unwrap_or(25),
+            cash: player.cash.unwrap_or(0),
+            start_day: u16::try_from(turn / 86400)?,
+            location: "sloc_shelter".into(),
+            stats,
+            traits: player.traits,
+            skills,
+            items,
+            known_books: player
+                .items_identified
+                .into_iter()
+                .filter(|id| data.item_definition(id).is_some_and(|it| it.kind == "BOOK"))
+                .collect(),
+            points: Points {
+                stats: 0,
+                traits: 0,
+                skills: 0,
+            },
+        };
+        let stored = player.stored_calories.unwrap_or(17500);
+        ensure!(
+            stored > 0 && player.thirst < 1200 && (-200..=250).contains(&player.stim),
+            "fatal BN needs"
+        );
+        let stomach = player
+            .stomach
+            .get("calories")
+            .map(|v| serde_json::from_value::<i32>(v.clone()))
+            .transpose()?
+            .unwrap_or(0);
+        ensure!(
+            (0..=1_000_000).contains(&stomach),
+            "invalid stomach calories"
+        );
+        if stored > 17500
+            || player.fatigue < 0
+            || player.thirst < -100
+            || !(0..=8640).contains(&player.sleep_deprivation)
+        {
+            warnings.insert("Survival needs limited to CRT ranges.".into());
+        }
+        let save = Self {
+            version,
+            turn,
+            name: player.name,
+            position: player.abs_pos,
+            profile,
+            styles,
+            selected_style,
+            health,
+            pain: player.pain,
+            stamina,
+            stored_kcal: stored.min(17500),
+            stomach_kcal: stomach,
+            thirst: player.thirst.max(-100),
+            fatigue: player.fatigue.max(0),
+            sleep_deprivation: player.sleep_deprivation.clamp(0, 8640),
+            stimulant: player.stim,
+            warnings,
+        };
+        save.validate()?;
+        Ok(save)
+    }
+
+    /// A normalized import in a CRT checkpoint has not passed through the
+    /// original BN parser. Recheck its ranges before using it as a new start.
+    pub fn validate(&self) -> Result<()> {
+        fn text(value: &str) -> bool {
+            !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
+        }
+        fn gear(items: &[StartingItem], remaining: &mut usize, depth: u8) -> Result<()> {
+            for item in items {
+                *remaining = remaining.checked_sub(1).context("too many BN items")?;
+                ensure!(
+                    depth < 24
+                        && item.count == 1
+                        && text(&item.id)
+                        && item
+                            .ammo
+                            .iter()
+                            .chain(&item.container)
+                            .chain(&item.magazine)
+                            .all(|id| text(id))
+                        && (item.magazine.is_none() || item.container.is_none())
+                        && (item.ammo.is_none() || item.charges.is_some_and(|n| n > 0))
+                        && item
+                            .flags
+                            .iter()
+                            .all(|id| matches!(id.as_str(), "auto_wield" | "no_auto_equip")),
+                    "invalid imported BN equipment"
+                );
+                gear(&item.contents, remaining, depth + 1)?;
+            }
+            Ok(())
+        }
+        let p = &self.profile;
+        let stats = &p.stats;
+        ensure!(
+            (29..=30).contains(&self.version)
+                && text(&self.name)
+                && self.styles.iter().all(|id| text(id) && id != "style_none")
+                && self
+                    .selected_style
+                    .as_ref()
+                    .map_or(true, |id| self.styles.contains(id))
+                && u32::from(p.start_day) == self.turn / 86400
+                && p.location == "sloc_shelter"
+                && p.title == p.profession
+                && text(&p.profession)
+                && text(&p.scenario)
+                && p.traits.iter().chain(&p.known_books).all(|id| text(id))
+                && p.skills
+                    .iter()
+                    .all(|(id, n)| text(id) && (1..=10).contains(n))
+                && [
+                    stats.strength,
+                    stats.dexterity,
+                    stats.intelligence,
+                    stats.perception
+                ]
+                .iter()
+                .all(|n| (1..=20).contains(n))
+                && self
+                    .warnings
+                    .iter()
+                    .all(|s| !s.chars().any(char::is_control)),
+            "invalid imported BN profile"
+        );
+        for part in BodyPart::MAIN {
+            let (hp, max) = self.health[part.main_index()];
+            ensure!(
+                max > 0 && hp <= max && (!part.is_vital() || hp > 0),
+                "invalid imported BN health"
+            );
+        }
+        ensure!(
+            (1..=17500).contains(&self.stored_kcal)
+                && (0..=1_000_000).contains(&self.stomach_kcal)
+                && (-100..1200).contains(&self.thirst)
+                && (0..=1_000_000).contains(&self.fatigue)
+                && (0..=8640).contains(&self.sleep_deprivation)
+                && (-200..=250).contains(&self.stimulant),
+            "invalid imported BN needs"
+        );
+        gear(&p.items, &mut 4096, 0)
+    }
+    pub fn version(&self) -> u8 {
+        self.version
+    }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    pub fn profile(&self) -> &CharacterProfile {
+        &self.profile
+    }
+    pub fn martial_styles(&self) -> impl Iterator<Item = &str> {
+        self.styles.iter().map(String::as_str)
+    }
+    pub fn selected_style(&self) -> Option<&str> {
+        self.selected_style.as_deref()
+    }
+    pub fn calendar(&self) -> Calendar {
+        Calendar::from_bn_turn(self.turn)
+    }
+    pub fn position(&self) -> Option<[i32; 3]> {
+        self.position
+    }
+    pub fn warnings(&self) -> &BTreeSet<String> {
+        &self.warnings
+    }
+}
+
+impl World<'_> {
+    /// Import into an unused CRT map. Validate against the actual recipient
+    /// catalog, and commit the character and inventory together.
+    pub fn import_bn_save(&mut self, save: &BnSave) -> Result<StartingEquipment> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.visited_zones().count() == 1
+                && self.needs.is_none()
+                && self.injuries.is_none(),
+            "BN import needs a fresh world"
+        );
+        save.validate()?;
+        let mut next = self.clone();
+        let equipment = next.equip_profile(&save.profile)?;
+        next.enable_needs()?;
+        let survivor = next.survivor.as_mut().expect("equipped");
+        survivor.stamina = save.stamina;
+        survivor.validate(next.map.catalog())?;
+        let injuries = next.injuries.as_mut().expect("equipped");
+        injuries.import_health(save.health, save.pain);
+        next.hp = injuries.restore_health(survivor.strength, next.map.catalog().injury_rules())?;
+        let needs = next.needs.as_mut().expect("enabled");
+        needs.stored_kcal = save.stored_kcal;
+        needs.stomach_kcal = save.stomach_kcal;
+        needs.hunger = (needs.healthy_kcal - needs.stored_kcal - needs.stomach_kcal).max(0);
+        needs.thirst = save.thirst;
+        needs.fatigue = save.fatigue;
+        needs.sleep_deprivation = save.sleep_deprivation;
+        needs.stimulant = save.stimulant;
+        needs.validate(next.hp)?;
+        *self = next;
+        Ok(equipment)
+    }
+}

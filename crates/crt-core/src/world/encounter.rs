@@ -147,6 +147,7 @@ impl<'a> World<'a> {
 
     fn from_populated(generated: GeneratedMap<'a>, seed: u64, start: Start) -> Result<Self> {
         let GeneratedMap { map, mut spawns } = generated;
+        spawns.retain(|s| map.catalog().spawn_enabled(s.kind, &s.id));
         let passable: Vec<_> = (0..map.height())
             .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
             .filter(|&p| map.standing_cost(p).is_some())

@@ -180,6 +180,26 @@ impl Outfit {
             .definition_for_item(kind)
             .context("missing starting item definition")?;
         let ammo = gear.ammo.as_deref().map(resolve).transpose()?;
+        let magazine = gear.magazine.as_deref().map(resolve).transpose()?;
+        if let Some(mag) = magazine {
+            let gun = data.gun_stats(kind).context("magazine outside a gun")?;
+            let stats = data
+                .magazine_stats(mag)
+                .context("invalid starting magazine")?;
+            ensure!(
+                gun.accepts_magazine(world.item_id(mag))
+                    && gear.container.is_none()
+                    && match ammo {
+                        Some(round) =>
+                            world.accepts_round(gun, Some(mag), round)
+                                && gear
+                                    .charges
+                                    .is_some_and(|n| (1..=u32::from(stats.capacity)).contains(&n)),
+                        None => gear.charges.is_none(),
+                    },
+                "invalid starting magazine or rounds"
+            );
+        }
         let package = gear.container.as_deref().or(if def.liquid {
             def.default_container.as_deref()
         } else {
@@ -224,7 +244,15 @@ impl Outfit {
             };
             ensure!(count > 0, "empty starting pack");
             let id = self.insert(world, kind, count, gear, outer.is_none())?;
-            if let Some(cell) = def.battery {
+            if let Some(mag) = magazine {
+                let holder = world.insert_items(mag, 1, None)?;
+                world.install_magazine(id, holder);
+                self.issued.installed.push(holder);
+                if let Some(ammo) = ammo {
+                    let rounds = u16::try_from(gear.charges.context("missing round count")?)?;
+                    world.items.ammo.loads.insert(holder, Load { ammo, rounds });
+                }
+            } else if let Some(cell) = def.battery {
                 if let Some(level) = gear.charges {
                     world.items.isolate(id).stored_charges = Some(level.min(cell.capacity));
                 }

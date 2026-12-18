@@ -30,6 +30,9 @@ impl Catalog {
         let mut totals = BTreeMap::new();
         let mut loot = Vec::with_capacity(entries.len());
         for (id, count) in entries {
+            if !self.spawn_enabled(crate::SpawnKind::Item, &id) {
+                continue;
+            }
             let item = self
                 .item_kind(&id)
                 .with_context(|| format!("{kind} death_drops: unknown item {id}"))?;

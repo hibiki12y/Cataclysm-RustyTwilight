@@ -4,7 +4,7 @@
 mod slot;
 mod state;
 
-pub use slot::{Autosave, Slot};
+pub use slot::{protect_inputs, Autosave, Slot};
 
 use std::fs::{self, File};
 use std::io::Read;
@@ -53,6 +53,7 @@ enum Revision {
     Tactics,
     Powers,
     Graphics,
+    Compatibility,
 }
 
 impl Revision {
@@ -84,6 +85,7 @@ impl Revision {
             "0.32.0" => Self::Tactics,
             "0.33.0" => Self::Powers,
             "0.34.0" => Self::Graphics,
+            "0.35.0" => Self::Compatibility,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -176,6 +178,8 @@ pub(crate) struct Checkpoint {
     rules: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     state: Option<state::MissionState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) compatibility: Option<crate::compat::Compatibility>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -359,6 +363,9 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
             )?;
         }
     }
+    if let Some(setup) = &initial.compatibility {
+        serde_json::to_writer(&mut bytes, &("compatibility", setup.as_ref()))?;
+    }
     if let Some(profile) = initial.character() {
         serde_json::to_writer(&mut bytes, &("character", profile))?;
     }
@@ -451,6 +458,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Tactics => Revision::Tactics,
             CampaignRules::Powers => Revision::Powers,
             CampaignRules::Graphics => Revision::Graphics,
+            CampaignRules::Compatibility => Revision::Compatibility,
         };
         ensure!(
             introduced <= revision,
@@ -460,6 +468,32 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     let has_character = game
         .campaign_rules
         .is_some_and(|r| r >= crate::mission::CampaignRules::Character);
+    if let Some(setup) = &game.compatibility {
+        ensure!(
+            revision >= Revision::Compatibility
+                && game
+                    .campaign_rules
+                    .map_or(true, |r| r >= crate::mission::CampaignRules::Compatibility),
+            "compatibility settings are newer than the save"
+        );
+        setup.validate()?;
+        if let Some(save) = &setup.imported {
+            ensure!(
+                has_character
+                    && game.character.is_none()
+                    && game.ranged_kit.is_none()
+                    && !game.water_kit
+                    && !game.armor_kit
+                    && game.injury_start.and_then(|start| start.wound).is_none()
+                    && game
+                        .clock
+                        .is_some_and(|c| c.day == Some(save.profile().start_day)
+                            && c.hour == Some(save.calendar().at(0).hour)
+                            && c.season_days.is_none()),
+                "invalid imported campaign"
+            );
+        }
+    }
     ensure!(
         game.character.is_none() || has_character,
         "invalid character setup"
@@ -800,13 +834,27 @@ pub(crate) fn decode_with_maps<'a>(
     restore(parse(bytes)?, data, Some(maps))
 }
 
+#[cfg(test)]
 pub fn restore<'a>(
     saved: Checkpoint,
     data: &'a Catalog,
     maps: Option<&'a MapLibrary>,
 ) -> Result<Session<'a>> {
+    restore_authorized(saved, data, maps, &[])
+}
+
+pub fn restore_authorized<'a>(
+    saved: Checkpoint,
+    data: &'a Catalog,
+    maps: Option<&'a MapLibrary>,
+    approved: &[String],
+) -> Result<Session<'a>> {
     let revision = Revision::of(&saved.version)?;
     let mut mission = Start {
+        bn_import: saved
+            .compatibility
+            .as_ref()
+            .and_then(|setup| setup.imported.as_ref()),
         seed: saved.seed,
         campaign: saved.campaign,
         powers: saved.powers,
@@ -837,6 +885,7 @@ pub fn restore<'a>(
         ranged_kit: saved.ranged_kit.as_deref(),
     }
     .prepare(data, maps)?;
+    crate::compat::activate(&mut mission, data, saved.compatibility.clone(), approved)?;
     let surface = mission
         .campaign
         .as_ref()
@@ -1031,6 +1080,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         guide: session.guide,
         rules: rules(data, &session.initial, Revision::of(VERSION)?)?,
         state: Some(state::MissionState::capture(session, committed)?),
+        compatibility: session.initial.compatibility.as_deref().cloned(),
     };
     let contents = FileContents {
         checksum: checksum(&serde_json::to_vec(&game)?),

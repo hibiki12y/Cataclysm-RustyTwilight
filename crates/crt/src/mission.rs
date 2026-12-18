@@ -147,6 +147,7 @@ pub struct Start<'s> {
     pub powers: PowerOptions,
     pub site: Option<&'s str>,
     pub hazard: Option<(crt_core::FieldKind, u8)>,
+    pub bn_import: Option<&'s crt_core::BnSave>,
     pub character: Option<&'s crt_core::character::CharacterOptions>,
     pub clock: ClockStart,
     pub seed: Option<u64>,
@@ -195,6 +196,20 @@ impl Start<'_> {
             self.powers.is_empty() || self.campaign && self.campaign_rules >= CampaignRules::Powers,
             "augmentation and magic options require a new campaign"
         );
+        if let Some(save) = self.bn_import {
+            save.validate()?;
+            ensure!(
+                self.campaign
+                    && self.campaign_rules >= CampaignRules::Compatibility
+                    && self.character.is_none()
+                    && self.ranged_kit.is_none()
+                    && self.injury_start.and_then(|start| start.wound).is_none(),
+                "invalid campaign for BN import"
+            );
+            self.survivor = Some(save.profile().survivor(data));
+            self.clock.day = Some(save.profile().start_day);
+            self.clock.hour = Some(save.calendar().at(0).hour);
+        }
         if self.campaign {
             ensure!(
                 self.sector.is_none() && self.encounter.is_none() && self.survivor.is_some(),
@@ -203,11 +218,10 @@ impl Start<'_> {
             let seed = self.seed.context("missing campaign seed")?;
             let mut start_maps = Vec::new();
             let mut implants = Vec::new();
-            let profile = if let Some(options) = self.character {
-                let characters = crt_core::character::CharacterCatalog::load(
-                    data.source()
-                        .context("character data directory is missing")?,
-                )?;
+            let profile = if let Some(save) = self.bn_import {
+                Some(save.profile().clone())
+            } else if let Some(options) = self.character {
+                let characters = data.character_catalog()?;
                 let profile = characters.create(data, options, seed)?;
                 if self.campaign_rules >= CampaignRules::Powers {
                     implants.extend(
@@ -266,8 +280,7 @@ impl Start<'_> {
                 let region = &game.valley.as_ref().context("no valley")?.region;
                 let library = maps.context("missing campaign maps")?;
                 Some(if self.campaign_rules >= CampaignRules::Levels {
-                    let root = data.source().context("no site directory")?;
-                    let sites = crt_core::overmap::SiteCatalog::load(root)?;
+                    let sites = data.site_catalog()?;
                     sites.prepare_expedition(
                         &mut game.world,
                         region,
@@ -303,9 +316,7 @@ impl Start<'_> {
                     campaign.start_site.is_none(),
                     "choose either a scenario location or a building entrance"
                 );
-                let sites = crt_core::overmap::SiteCatalog::load(
-                    data.source().context("no site directory")?,
-                )?;
+                let sites = data.site_catalog()?;
                 let building = crt_core::overmap::Building::new(
                     &sites,
                     data,
@@ -326,6 +337,9 @@ impl Start<'_> {
                 }
                 campaign.building = Some(std::sync::Arc::new(building));
             }
+            if let Some(save) = self.bn_import {
+                campaign.calendar = save.calendar();
+            }
             if let Some(profile) = profile {
                 if self.character.is_some() {
                     game.world.equip_profile(&profile)?;
@@ -339,7 +353,9 @@ impl Start<'_> {
                 campaign.ranged_kit = Some(id.to_owned());
             }
             if self.campaign_rules >= CampaignRules::Provisions {
-                game.world.enable_needs()?;
+                if self.bn_import.is_none() {
+                    game.world.enable_needs()?;
+                }
                 if campaign.start_site.is_none() {
                     campaign::stock_provisions(&mut game.world)?;
                 }
@@ -383,8 +399,16 @@ impl Start<'_> {
             if self.campaign_rules >= CampaignRules::Tactics {
                 game.world.enable_monster_tactics()?;
                 game.world.enable_lifecycle(seed)?;
+                let styles: Vec<_> = self
+                    .bn_import
+                    .into_iter()
+                    .flat_map(crt_core::BnSave::martial_styles)
+                    .collect();
                 game.world
-                    .enable_martial_arts(game.world.skill("unarmed"), &[])?;
+                    .enable_martial_arts(game.world.skill("unarmed"), &styles)?;
+                if let Some(style) = self.bn_import.and_then(crt_core::BnSave::selected_style) {
+                    game.world.set_martial_style(Some(style))?;
+                }
             }
             let calendar = campaign.calendar;
             if self.campaign_rules >= CampaignRules::Powers {
@@ -399,7 +423,7 @@ impl Start<'_> {
                 }
             }
             if self.campaign_rules >= CampaignRules::Senses {
-                game.world.enable_senses(self.clock.resolve()?)?;
+                game.world.enable_senses(calendar)?;
             }
             if self.campaign_rules >= CampaignRules::Vehicles {
                 game.world
@@ -455,6 +479,7 @@ pub struct Encounter {
 
 #[derive(Clone)]
 pub struct Mission<'a> {
+    pub(crate) compatibility: Option<std::sync::Arc<crate::compat::Compatibility>>,
     pub campaign: Option<Campaign<'a>>,
     pub world: World<'a>,
     pub injury_start: Option<InjuryStart>,
@@ -500,6 +525,7 @@ impl<'a> Mission<'a> {
         world.place_item(battery, Item::Battery, 1)?;
         Ok(Self {
             injury_start: None,
+            compatibility: None,
             campaign: None,
             sector: None,
             sector_battery: None,
@@ -635,6 +661,7 @@ impl<'a> Mission<'a> {
         let game = Self {
             world,
             injury_start: None,
+            compatibility: None,
             campaign: None,
             sector: None,
             sector_battery: None,
@@ -817,7 +844,9 @@ impl<'a> Mission<'a> {
             .or_else(|| combat.then(InjuryStart::default));
         let baseline =
             (start.is_some() && self.valley.is_some() && !options.campaign).then(|| self.clone());
-        if start.is_some() {
+        if let Some(save) = options.bn_import {
+            self.world.import_bn_save(save)?;
+        } else if start.is_some() {
             self.world.enable_injuries()?;
         }
         if let Some(wound) = start.and_then(|s| s.wound) {
@@ -826,10 +855,10 @@ impl<'a> Mission<'a> {
                 .injure_with(wound.part, wound.damage, wound.kind)?;
             ensure!(self.world.hp() > 0, "the starting wound would be fatal");
         }
-        if combat {
+        if combat && options.bn_import.is_none() {
             self.world.enable_combat()?;
         }
-        if ranged {
+        if ranged && options.bn_import.is_none() {
             self.world.enable_ranged()?;
             if let Some(id) = options.ranged_kit {
                 let catalog = self.world.map().catalog();
@@ -890,6 +919,7 @@ impl<'a> Mission<'a> {
         pickup.configure(&mut world);
         Ok(Self {
             injury_start: None,
+            compatibility: None,
             campaign: None,
             sector: None,
             sector_battery: None,
@@ -1223,7 +1253,9 @@ fn populate(region: &Overmap, world: &mut World, catalog: &Catalog) -> Result<Po
                 ),
                 _ => continue,
             };
-            world.spawn_enemy(position, kind)?;
+            if catalog.spawn_enabled(crt_core::SpawnKind::Monster, kind.id()) {
+                world.spawn_enemy(position, kind)?;
+            }
         }
     }
     // Use Manhattan distance from the start and break ties in sector order.

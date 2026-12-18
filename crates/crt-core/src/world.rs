@@ -1,6 +1,7 @@
 //! Player actions and deterministic, speed-based monster turns.
 
 mod bionics;
+mod bn_save;
 mod carry;
 mod chase;
 mod combat;
@@ -11,6 +12,8 @@ mod environment;
 mod injuries;
 mod items;
 mod lifecycle;
+#[cfg(feature = "lua")]
+mod lua;
 mod magic;
 mod martial;
 mod mobility;
@@ -30,6 +33,7 @@ mod wear;
 mod zones;
 
 use anyhow::{ensure, Context, Result};
+pub use bn_save::BnSave;
 pub use carry::Load;
 pub use combat::{
     ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, HitResult,
@@ -278,6 +282,9 @@ pub struct World<'a> {
     zones: zones::Zones<'a>,
     community: Option<community::Community>,
     fleet: Option<vehicles::Fleet>,
+    lua_stats: Option<movement::LuaStats>,
+    #[cfg(feature = "lua")]
+    lua_session: Option<crate::mods::Session>,
     player: Point,
     elapsed_moves: u64,
     survivor: Option<Survivor>,
@@ -336,6 +343,9 @@ impl<'a> World<'a> {
             zones: zones::Zones::default(),
             community: None,
             fleet: None,
+            lua_stats: None,
+            #[cfg(feature = "lua")]
+            lua_session: None,
             player,
             elapsed_moves: 0,
             survivor: None,
@@ -495,6 +505,13 @@ impl<'a> World<'a> {
         loot: Vec<(Item, u16)>,
     ) -> Result<()> {
         ensure!(
+            self.map
+                .catalog()
+                .spawn_enabled(crate::SpawnKind::Monster, kind.id()),
+            "excluded monster {}",
+            kind.id()
+        );
+        ensure!(
             self.map.standing_cost(position).is_some(),
             "invalid zombie position {position:?}"
         );
@@ -505,6 +522,8 @@ impl<'a> World<'a> {
                 && self.zombies.iter().all(|z| z.position != position),
             "occupied zombie position {position:?}"
         );
+        #[cfg(feature = "lua")]
+        self.lua_actor_event(crate::mods::Event::Monster(kind.id(), false))?;
         self.zombies.push(Monster {
             timers: Default::default(),
             spawn_index: self.next_monster_slot(),
@@ -837,6 +856,10 @@ impl<'a> World<'a> {
         let outcome = if damage == self.zombies[index].hp {
             if !self.kill_monster(index) {
                 return Outcome::Blocked;
+            }
+            #[cfg(feature = "lua")]
+            if let Some(session) = self.lua_session.as_mut() {
+                session.notify_death(target.id());
             }
             Outcome::Killed
         } else {

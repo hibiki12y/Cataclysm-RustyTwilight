@@ -59,6 +59,16 @@ fn check_revision(bytes: &[u8]) -> Result<()> {
     if let Ok(Header { game }) = serde_json::from_slice(bytes) {
         if matches!(game.format.as_str(), FORMAT | LEGACY_FORMAT) {
             Revision::of(&game.version)?;
+            // A Lua-aware binary can read typed storage that the default
+            // build intentionally omits. Do not recover an older backup over it.
+            #[cfg(not(feature = "lua"))]
+            {
+                let file: serde_json::Value = serde_json::from_slice(bytes)?;
+                ensure!(
+                    file["game"]["compatibility"]["mods"]["lua_hash"].is_null(),
+                    "this save requires a build with --features lua"
+                );
+            }
         }
     }
     Ok(())
@@ -215,6 +225,29 @@ fn absolute(path: &Path) -> Result<PathBuf> {
     Ok(parent(path)
         .canonicalize()?
         .join(path.file_name().context("missing save file name")?))
+}
+
+/// Reserve both the primary and backup paths. Never write into a mod
+/// directory or rotate a source BN character into a CRT backup.
+pub fn protect_inputs(slot: &Path, source: Option<&Path>, mods: Option<&Path>) -> Result<()> {
+    if source.is_none() && mods.is_none() {
+        return Ok(());
+    }
+    let slot = absolute(slot)?;
+    if let Some(source) = source {
+        let input = source.canonicalize()?;
+        ensure!(
+            input != slot && input != sibling(&slot, ".bak")?,
+            "a save path conflicts with the BN import"
+        );
+    }
+    if let Some(mods) = mods {
+        ensure!(
+            !slot.starts_with(mods),
+            "choose a save path outside the BN mod directory"
+        );
+    }
+    Ok(())
 }
 
 fn distinct_backups(left: &Path, right: &Path) -> Result<()> {

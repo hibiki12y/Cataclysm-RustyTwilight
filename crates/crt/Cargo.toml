@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [features]
 graphics = ["dep:sdl2"]
+lua = ["crt-core/lua"]
 
 [dependencies]
 sdl2 = { version = "0.37", optional = true, features = ["image", "ttf", "mixer"] }

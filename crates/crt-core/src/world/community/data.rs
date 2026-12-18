@@ -269,6 +269,10 @@ fn placements(rules: &mut Rules, row: &Value) {
 }
 
 impl CommunityCatalog {
+    pub(crate) fn load_layers(root: &Path, extra: &[std::path::PathBuf]) -> Result<Self> {
+        let (rows, base_len) = optional::rows_and_base_len(root, extra, KINDS)?;
+        Self::build_layers(rows, base_len)
+    }
     pub fn load(root: &Path) -> Result<Self> {
         Self::build(optional::load(root, KINDS)?)
     }
@@ -288,8 +292,12 @@ impl CommunityCatalog {
         &self.0.missions
     }
     fn build(rows: Vec<Value>) -> Result<Self> {
+        let n = rows.len();
+        Self::build_layers(rows, n)
+    }
+    fn build_layers(rows: Vec<Value>, base_len: usize) -> Result<Self> {
         let mut rules = Rules::default();
-        for row in rows {
+        for (index, row) in rows.into_iter().enumerate() {
             let kind = text(&row["type"]);
             if kind == "mapgen" {
                 placements(&mut rules, &row);
@@ -368,7 +376,7 @@ impl CommunityCatalog {
                     .is_some(),
                 _ => false,
             };
-            ensure!(!duplicate, "duplicate {kind} {id}");
+            ensure!(index >= base_len || !duplicate, "duplicate {kind} {id}");
         }
         for npc in rules.templates.values() {
             ensure!(

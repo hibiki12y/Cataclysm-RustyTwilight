@@ -325,3 +325,41 @@ fn tank_capacity(items: &Catalog, def: &PartDefinition, fuel: &str) -> u32 {
         / liquid.volume_ml as u128;
     u32::try_from(capacity).unwrap_or(u32::MAX)
 }
+
+#[cfg(feature = "lua")]
+impl World<'_> {
+    /// Called only on an uncommitted world. Release all replaced footprints
+    /// before checking new ones, and retain ids and orientation across a swap.
+    pub(in crate::world) fn replace_generated_vehicles(
+        &mut self,
+        edits: &std::collections::BTreeMap<u32, String>,
+    ) -> Result<()> {
+        for &id in edits.keys() {
+            let v = self.vehicle(id).context("missing generated vehicle")?;
+            ensure!(
+                v.zone == self.active_zone()
+                    && v.cargo.is_empty()
+                    && !v.engine_on
+                    && v.speed == 0
+                    && self.boarded_vehicle().map(|v| v.id) != Some(id),
+                "vehicle has a driver, cargo or motion"
+            );
+            self.vehicle_mut(id).parts.clear();
+        }
+        for (&id, model) in edits {
+            let v = self.vehicle(id).expect("checked");
+            self.spawn_vehicle(model, v.origin, v.facing, 0)?;
+            let mut replacement = self
+                .fleet
+                .as_mut()
+                .expect("enabled")
+                .state
+                .vehicles
+                .pop()
+                .expect("just spawned");
+            replacement.id = id;
+            *self.vehicle_mut(id) = replacement;
+        }
+        Ok(())
+    }
+}

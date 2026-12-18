@@ -128,6 +128,8 @@ fn monster<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Selection>, D::Err
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SpawnRule {
+    #[serde(default)]
+    friendly: bool,
     #[serde(default, deserialize_with = "present")]
     item: Option<Selection>,
     #[serde(default, deserialize_with = "monster")]
@@ -182,7 +184,10 @@ impl SpawnRule {
         match kind {
             SpawnKind::Item => {
                 ensure!(
-                    self.monster.is_none() && self.group.is_none() && self.pack_size.is_none(),
+                    !self.friendly
+                        && self.monster.is_none()
+                        && self.group.is_none()
+                        && self.pack_size.is_none(),
                     "monster fields in an item rule"
                 );
                 for id in self.item.as_ref().context("missing item")?.values() {
@@ -218,6 +223,8 @@ impl SpawnRule {
         rng: &mut Random,
         out: &mut SpawnRolls,
     ) -> Result<()> {
+        // Do not quietly turn a friendly faction guard into an enemy.
+        ensure!(!self.friendly, "friendly monster placement is unsupported");
         // jmapgen_objects::apply takes the larger of the location and piece rolls.
         // Only explicit coordinates have a location repeat and only items have a piece repeat.
         let repeat = self.repeat.unwrap_or(Range::Fixed(1));

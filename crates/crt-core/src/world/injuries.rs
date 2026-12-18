@@ -639,6 +639,15 @@ impl World<'_> {
 }
 
 impl Injuries {
+    /// Scale a BN health pool onto the local species and strength limits.
+    pub(super) fn import_health(&mut self, health: [(u16, u16); 6], pain: u16) {
+        self.pain = pain;
+        for (dst, (hp, max)) in self.parts.iter_mut().zip(health) {
+            dst.hp = (u32::from(hp) * u32::from(dst.max_hp)).div_ceil(u32::from(max)) as u16;
+            dst.fractured = dst.hp == 0;
+        }
+    }
+
     /// Dressing strength is derived locally, never trusted from a save.
     pub(super) fn restore_health(&mut self, strength: u8, rules: &InjuryRules) -> Result<u16> {
         for (part, state) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {

@@ -91,9 +91,14 @@ impl Part {
 impl SiteCatalog {
     /// Optional pass for campaign sites. Legacy previews do not load these layouts.
     pub fn load(root: &Path) -> Result<Self> {
+        Self::load_layers(root, &[])
+    }
+
+    pub(crate) fn load_layers(root: &Path, extra: &[std::path::PathBuf]) -> Result<Self> {
         let mut sites = Self::default();
-        for row in optional::load(
+        let (rows, base_len) = optional::rows_and_base_len(
             root,
+            extra,
             &[
                 "overmap_special",
                 "city_building",
@@ -101,7 +106,8 @@ impl SiteCatalog {
                 "overmap_terrain",
                 "start_location",
             ],
-        )? {
+        )?;
+        for (index, row) in rows.into_iter().enumerate() {
             if !matches!(
                 row["type"].as_str(),
                 Some("overmap_special" | "city_building")
@@ -128,7 +134,11 @@ impl SiteCatalog {
                 plan.duplicate |= plan.cells.insert((x, y), Part::parse(map)).is_some();
             }
             if !floors.is_empty() {
-                sites.plans.entry(id.to_owned()).or_insert(floors);
+                if index < base_len {
+                    sites.plans.entry(id.to_owned()).or_insert(floors);
+                } else {
+                    sites.plans.insert(id.to_owned(), floors);
+                }
             }
         }
         Ok(sites)

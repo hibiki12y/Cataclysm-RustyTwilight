@@ -303,6 +303,8 @@ impl World<'_> {
             water: 0,
             moves: 0,
         };
+        #[cfg(feature = "lua")]
+        self.lua_actor_event(crate::mods::Event::Npc(&npc.name, false))?;
         self.community
             .as_mut()
             .expect("enabled")

@@ -2,7 +2,7 @@
 //! checks starting points and professions, which are not used by mutagen.
 
 use super::Catalog;
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,19 +29,19 @@ impl Mutagen {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Mutation {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::string_set")]
     pub category: BTreeSet<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::string_set")]
     pub types: BTreeSet<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::string_set")]
     pub prereqs: BTreeSet<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::string_set")]
     pub prereqs2: BTreeSet<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::string_set")]
     pub threshreq: BTreeSet<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::string_set")]
     pub cancels: BTreeSet<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::string_set")]
     pub changes_to: BTreeSet<String>,
     #[serde(default)]
     pub initial_ma_styles: Vec<String>,
@@ -126,9 +126,48 @@ impl Catalog {
     }
 }
 
+/// A mod can self-copy a branch, adding and removing dependencies. Apply
+/// changes exactly once, before a descendant inherits the resolved sets.
+fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
+    let mut clean = parent.clone();
+    let object = clean.as_object_mut().context("invalid mutation parent")?;
+    object.remove("extend");
+    object.remove("delete");
+    super::optional::fill_missing(&clean, child)?;
+    for field in [
+        "category",
+        "types",
+        "prereqs",
+        "prereqs2",
+        "threshreq",
+        "cancels",
+        "changes_to",
+    ] {
+        let add = child["extend"].get(field);
+        let remove = child["delete"].get(field);
+        if add.is_none() && remove.is_none() {
+            continue;
+        }
+        let mut values = child
+            .get(field)
+            .map(super::string_set)
+            .transpose()?
+            .unwrap_or_default();
+        if let Some(extra) = add {
+            values.extend(super::string_set(extra)?);
+        }
+        if let Some(deleted) = remove {
+            let exclude = super::string_set(deleted)?;
+            values.retain(|v| !exclude.contains(v));
+        }
+        child[field] = serde_json::to_value(values)?;
+    }
+    Ok(())
+}
+
 pub(super) fn resolve(rows: BTreeMap<String, Value>) -> Result<BTreeMap<String, Mutation>> {
     let mut result = BTreeMap::new();
-    for (id, row) in super::optional::inherit(rows, super::optional::fill_missing)? {
+    for (id, row) in super::optional::inherit(rows, inherit)? {
         if row.get("abstract").is_some() {
             continue;
         }

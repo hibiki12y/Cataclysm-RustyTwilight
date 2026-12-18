@@ -91,7 +91,17 @@ impl Slots {
             }
             Action::Read => {
                 let saved = checkpoint::load(path)?;
-                let restored = checkpoint::restore(saved, storage.manual.data, storage.maps)?;
+                let approved = game
+                    .mission
+                    .compatibility
+                    .as_ref()
+                    .map_or(&[][..], |s| s.approved_scripts());
+                let restored = checkpoint::restore_authorized(
+                    saved,
+                    storage.manual.data,
+                    storage.maps,
+                    approved,
+                )?;
                 storage.autosave.reset_interval(&restored);
                 *game = restored;
             }
@@ -164,6 +174,89 @@ mod tests {
         game.key('5').unwrap();
         storage.autosave.after_input(&game).unwrap();
         assert!(auto_path.is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Store a real Lua campaign, then try reading it in two sessions with
+    /// identical data. Only the one started with explicit approval may load it.
+    #[cfg(feature = "lua")]
+    #[test]
+    fn slot_selection_does_not_grant_script_permission() {
+        use crate::{compat, mission::Start};
+        let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let options = compat::Options {
+            mods: Some(vec!["speedydex".into()]),
+            ..Default::default()
+        };
+        let plan = options.plan(&data_dir, None).unwrap().unwrap();
+        let (data, maps) = plan.load_with_maps().unwrap();
+        let start = |lua| {
+            let mut mission = Start {
+                campaign: true,
+                seed: Some(42),
+                survivor: Some(crt_core::Survivor::new(&data)),
+                ..Default::default()
+            }
+            .prepare(&data, Some(&maps))
+            .unwrap();
+            let opts = compat::Options {
+                lua,
+                ..Default::default()
+            };
+            let setup = opts.setup(&data, Some(&plan), None).unwrap();
+            compat::activate(
+                &mut mission,
+                &data,
+                setup,
+                opts.lua.as_deref().unwrap_or_default(),
+            )
+            .unwrap();
+            mission.activate_start().unwrap();
+            Session::new(mission)
+        };
+        let mut enabled = start(Some(vec!["speedydex".into()]));
+        enabled.replay("d").unwrap();
+        let root = std::env::temp_dir().join(format!("crt-gfx-lua-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("manual");
+        let manual = Slot {
+            path: &path,
+            data: &data,
+            data_dir: &data_dir,
+        };
+        let mut autosave = Autosave::new(&manual, None, None, &enabled).unwrap();
+        let mut storage = Storage {
+            manual: &manual,
+            autosave: &mut autosave,
+            maps: Some(&maps),
+            load: None,
+        };
+        let mut slots = Slots::new(&path);
+        slots.select(Some(1));
+        assert!(slots
+            .apply(Action::Write, &mut enabled, &mut storage)
+            .unwrap());
+        let original = checkpoint::encode(&data, &enabled).unwrap();
+        let mut disabled = start(None);
+        let before = checkpoint::encode(&data, &disabled).unwrap();
+        slots.select(Some(1));
+        assert!(!slots
+            .apply(Action::Read, &mut disabled, &mut storage)
+            .unwrap());
+        let error = slots
+            .apply(Action::Read, &mut disabled, &mut storage)
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("explicit --lua-mods"));
+        assert_eq!(checkpoint::encode(&data, &disabled).unwrap(), before);
+        enabled.replay(".").unwrap();
+        slots.select(Some(1));
+        assert!(!slots
+            .apply(Action::Read, &mut enabled, &mut storage)
+            .unwrap());
+        assert!(slots
+            .apply(Action::Read, &mut enabled, &mut storage)
+            .unwrap());
+        assert_eq!(checkpoint::encode(&data, &enabled).unwrap(), original);
         std::fs::remove_dir_all(root).unwrap();
     }
 

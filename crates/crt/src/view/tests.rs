@@ -80,6 +80,7 @@ fn arena_with_data(
         )
         .unwrap();
     Session::new(Mission {
+        compatibility: None,
         campaign: None,
         injury_start: None,
         sector: None,
@@ -1246,6 +1247,7 @@ fn crowded_encounter_fits_the_shortfall_and_unicode_labels() {
     let mut world = World::from_encounter(spec.build_populated(&data, 42).unwrap(), 42).unwrap();
     world.set_survivor(Survivor::new(&data)).unwrap();
     let mut session = Session::new(Mission {
+        compatibility: None,
         campaign: None,
         injury_start: None,
         sector: None,

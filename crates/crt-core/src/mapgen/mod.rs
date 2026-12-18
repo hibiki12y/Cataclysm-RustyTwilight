@@ -233,6 +233,9 @@ impl MapSpec {
                 .with_context(|| format!("coordinate placement {}", i + 1))?;
         }
         map.resolve_region(&mut rng);
+        rolls
+            .spawns
+            .retain(|s| catalog.spawn_enabled(s.kind, &s.id));
         Ok(GeneratedMap {
             map,
             spawns: rolls.spawns,

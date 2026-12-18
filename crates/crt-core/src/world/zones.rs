@@ -142,8 +142,18 @@ impl<'a> World<'a> {
                     && new.active_explosives().is_empty(),
                 "expected a fresh map for zone {id}"
             );
+            // The candidate map was populated before receiving the active
+            // world's Lua hooks. Notify only for fresh arrivals, and delay
+            // committing hook state until item registration succeeds.
+            #[cfg(feature = "lua")]
+            let session = self.lua_entering_zone(&new)?;
+            let ground = self.items.register_ground(new.items)?;
+            #[cfg(feature = "lua")]
+            {
+                self.lua_session = session;
+            }
             Zone {
-                ground: self.items.register_ground(new.items)?,
+                ground,
                 map: new.map,
                 player: new.player,
                 monsters: new.zombies,

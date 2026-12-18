@@ -1,6 +1,6 @@
 //! Outer-to-inner damage mitigation, per-copy armor wear and contact defenses.
 
-use super::{ArmorDamage, AttackReport, CombatReport, DamageReport};
+use super::{ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport};
 use crate::{random::Random, ArmorProfile, BodyPart, DamageType, DamageUnit, Side, World};
 
 /// Character::armor_absorb with NEW_ARMOR_CALCULATION enabled. The chance to
@@ -65,7 +65,8 @@ impl World<'_> {
             let damage = self.armor_damage(id).expect("worn armor");
             let incoming = *unit;
             let resistance = u32::from(profile.resistance(unit.kind, damage));
-            unit.mitigate((resistance * u32::from(armor_percent)).div_ceil(100));
+            let spent = resistance.min(u32::from(unit.penetration));
+            unit.mitigate(spent + ((resistance - spent) * u32::from(armor_percent)).div_ceil(100));
             let increment = wear(&mut self.combat_state().armor, profile, incoming);
             if increment == 0 {
                 continue;
@@ -122,8 +123,18 @@ impl World<'_> {
             } else {
                 None
             };
-            self.protect(part, &mut unit, hand, armor_percent);
-            self.implant_protect(part, &mut unit, armor_percent);
+            let percent = match (&report.attacker, report.source, report.retaliation) {
+                (Combatant::Monster(id), AttackSource::Melee, false) => self
+                    .map
+                    .catalog()
+                    .monster_definition(id)
+                    .and_then(|d| d.combat.melee_armor_percent.get(&unit.kind))
+                    .copied()
+                    .unwrap_or(armor_percent),
+                _ => armor_percent,
+            };
+            self.protect(part, &mut unit, hand, percent);
+            self.implant_protect(part, &mut unit, percent);
             let prevented = raw - unit.amount;
             blocked = blocked.saturating_add(prevented);
             report.damage.push(DamageReport {

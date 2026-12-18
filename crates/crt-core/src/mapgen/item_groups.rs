@@ -324,6 +324,37 @@ impl Group {
 }
 
 impl ItemGroups {
+    /// Item_factory applies replacements in declaration order, including
+    /// references inside nested collections and distributions.
+    pub(crate) fn migrate(&mut self, edits: &[(String, String)]) {
+        fn apply(group: &mut Group, ids: &BTreeMap<&str, &str>) {
+            for entry in &mut group.entries {
+                for target in std::iter::once(&mut entry.target).chain(entry.modifiers.iter_mut()) {
+                    match target {
+                        Target::Item(name) => {
+                            if let Some(new) = ids.get(name.as_str()) {
+                                *name = (*new).to_owned();
+                            }
+                        }
+                        Target::Inline(child) => apply(child, ids),
+                        Target::Group(_) => {}
+                    }
+                }
+            }
+        }
+        if edits.is_empty() {
+            return;
+        }
+        let mut ids = BTreeMap::new();
+        for (before, after) in edits.iter().rev() {
+            let end = ids.get(after.as_str()).copied().unwrap_or(after.as_str());
+            ids.insert(before.as_str(), end);
+        }
+        for group in self.0.values_mut() {
+            apply(group, &ids);
+        }
+    }
+
     pub(crate) fn add(&mut self, text: &str) -> Result<()> {
         let value: Value = serde_json::from_str(text)?;
         self.insert(&value, false)

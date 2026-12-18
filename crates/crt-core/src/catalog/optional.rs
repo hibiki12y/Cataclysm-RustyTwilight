@@ -8,6 +8,30 @@ use serde_json::{value::RawValue, Value};
 
 use super::{collect_files, read_data_file, Header};
 
+pub(crate) fn layers(
+    root: &Path,
+    extra: &[std::path::PathBuf],
+    kinds: &[&str],
+) -> Result<Vec<Value>> {
+    Ok(rows_and_base_len(root, extra, kinds)?.0)
+}
+
+/// The base game keeps its duplicate-id checks even when a mod is enabled.
+pub(crate) fn rows_and_base_len(
+    root: &Path,
+    extra: &[std::path::PathBuf],
+    kinds: &[&str],
+) -> Result<(Vec<Value>, usize)> {
+    let mut rows = load(root, kinds)?;
+    let base_len = rows.len();
+    for path in extra {
+        rows.extend(
+            parse(&read_data_file(path)?, kinds).with_context(|| path.display().to_string())?,
+        );
+    }
+    Ok((rows, base_len))
+}
+
 pub(crate) fn load(root: &Path, kinds: &[&str]) -> Result<Vec<Value>> {
     let mut files = Vec::new();
     collect_files(root, &mut files)?;
@@ -79,6 +103,28 @@ pub(crate) fn inherit(
         }
     }
     Ok(ready)
+}
+
+/// Preserve a self-copy as a reference to the preceding revision. Keep the
+/// older row abstract so callers only see the final public id.
+pub(crate) fn insert_revision(
+    records: &mut BTreeMap<String, Value>,
+    id: String,
+    mut row: Value,
+) -> Result<()> {
+    if row["copy-from"].as_str() == Some(&id) {
+        if let Some(mut old) = records.remove(&id) {
+            let key = format!("\0prior:{}:{id}", records.len());
+            ensure!(!records.contains_key(&key), "invalid revision id");
+            let old_map = old.as_object_mut().context("expected parent record")?;
+            old_map.remove("id");
+            old["abstract"] = Value::String(key.clone());
+            records.insert(key.clone(), old);
+            row["copy-from"] = Value::String(key);
+        }
+    }
+    records.insert(id, row);
+    Ok(())
 }
 
 pub(crate) fn fill_missing(parent: &Value, child: &mut Value) -> Result<()> {

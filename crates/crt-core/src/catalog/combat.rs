@@ -1,6 +1,6 @@
 //! Damage units and the combat fields of a finalized BN monster type.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -114,6 +114,9 @@ pub struct MonsterCombat {
     pub dodge: u16,
     pub size_penalty: i16,
     pub melee_damage: Vec<DamageUnit>,
+    /// Non-default effectiveness of remaining armor after penetration.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub melee_armor_percent: BTreeMap<DamageType, u16>,
     /// monster::on_hit rolls in the inclusive range 0..=100.
     pub zapback: Option<u8>,
     pub acid_splash: Option<u8>,
@@ -208,12 +211,12 @@ impl MonsterSource {
         let damage = &mut self.combat.melee_damage;
         if let Some(value) = record.get("melee_damage") {
             damage.clear();
+            self.combat.melee_armor_percent.clear();
             let entries = value
                 .as_array()
                 .map_or(std::slice::from_ref(value), Vec::as_slice);
             for entry in entries {
                 for key in [
-                    "armor_multiplier",
                     "damage_multiplier",
                     "constant_armor_multiplier",
                     "constant_damage_multiplier",
@@ -225,7 +228,18 @@ impl MonsterSource {
                         );
                     }
                 }
-                let unit = serde_json::from_value(entry.clone()).context("invalid melee_damage")?;
+                let unit: DamageUnit =
+                    serde_json::from_value(entry.clone()).context("invalid melee_damage")?;
+                if let Some(value) = entry.get("armor_multiplier") {
+                    let factor = value
+                        .as_f64()
+                        .filter(|n| (0.0..=100.0).contains(n))
+                        .context("invalid melee armor_multiplier")?;
+                    let percent = (factor * 100.0).round() as u16;
+                    if percent != 100 {
+                        self.combat.melee_armor_percent.insert(unit.kind, percent);
+                    }
+                }
                 damage.push(unit);
             }
         }

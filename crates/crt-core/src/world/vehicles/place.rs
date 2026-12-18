@@ -183,6 +183,14 @@ impl World<'_> {
                 }
             }
         }
+        #[cfg(feature = "lua")]
+        if let Err(error) = self.lua_mapgen(&ids) {
+            let fleet = self.fleet.as_mut().expect("enabled");
+            let count = fleet.state.vehicles.len() - ids.len();
+            fleet.state.vehicles.truncate(count);
+            self.refresh_vehicle_sight();
+            return Err(error);
+        }
         self.fleet
             .as_mut()
             .expect("enabled")

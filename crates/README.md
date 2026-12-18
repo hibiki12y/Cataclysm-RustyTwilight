@@ -2,8 +2,8 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.34.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
-원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
+CRT 0.35.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
 ## 타일 창에서 플레이하기
@@ -387,6 +387,37 @@ cargo run --quiet --locked -- --campaign --freeform --profession bionic_worker -
 설치와 학습은 10분씩 걸립니다. 피격되어 중단되면 물품이 남습니다. 손전등은 정전 중에도 시야를 넓히고, 차량의 불투명한 부품은 적과의 시선을 차단합니다.
 직업별 장치와 후천 변이, 충전량과 켜진 상태, 배운 주문과 조준한 대상을 각각 저장합니다.
 두 선택 사항을 같이 사용할 수 있습니다. `--magical-nights`는 `data/mods/MagicalNights`의 주문과 교재를 읽습니다.
+
+## BN 생존자를 데려오고 모드 사용하기
+
+BN 버전 29·30 형식의 `.sav`를 읽습니다. 아래 `player.sav`는 원하는 캐릭터 파일로 바꾸세요.
+`--character-info`로 먼저 이름, 시각, 능력치, 장비와 경고를 확인하세요. `--site hospital`을 빼면 대피소에서 시작합니다.
+이후에는 CRT 저장 하나로 재개하거나 **R**로 처음 가져온 상태로 돌아갈 수 있습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn player.sav --character-info
+cargo run --quiet --locked -- --import-bn player.sav --site hospital --replay '' --save survivor-v035.json
+cargo run --quiet --locked -- --load survivor-v035.json --replay '.r'
+cargo run --quiet --locked -- --list-mods
+cargo run --quiet --locked -- --mod-info aftershock
+cargo run --quiet --locked -- --mods aftershock --recipe-info afs_titanium_vest
+cargo run --quiet --locked -- --mods Only_Wildlife --campaign --replay '.' --save wildlife-v035.json
+cargo run --quiet --locked -- --load wildlife-v035.json --replay ''
+```
+
+`--mods` 뒤에 데이터 모드를 쉼표로 구분해 쓰면 의존하는 모드를 먼저 읽습니다. `--include-obsolete`로 이전 모드도 조회할 수 있습니다.
+`--mods-dir`로 폴더를 별도로 지정했다면 이어서 할 때도 같은 인자를 쓰세요. 저장 파일에 모드 목록과 데이터 지문이 들어갑니다.
+
+Lua 5.4는 선택 기능이며 컴파일에 C 컴파일러가 필요합니다. 신뢰하는 스크립트만 `--lua-mods`로 직접 허용하세요.
+재개할 때도 허용할 목록을 입력해야 합니다. 아래 SpeedyDex 예제에서는 민첩 14로 동쪽 한 걸음에 93 이동 포인트를 씁니다.
+
+```sh
+cargo run --quiet --locked --features lua -- --campaign --dexterity 14 --lua-mods speedydex --replay d --save speed-v035.json
+cargo run --quiet --locked --features lua -- --load speed-v035.json --lua-mods speedydex --replay ''
+```
+
+[캐릭터 변환](crt-core/src/world/bn_save.rs)은 체력 비율, 생존 수치, 기술, 유파, 장착한 총과 탄창을 옮깁니다. 착용품의 마모와 식품의 나이, 일부 중첩 관계는 초기화합니다.
+[모드 호환성 검사](crt-core/examples/mod_compat.rs)는 모드마다 캐릭터를 만들고 장비를 다시 읽습니다. 스크립트 실행은 지원하는 이벤트와 저장 형식으로 제한합니다. 지문은 변경을 감지하며 작성자를 인증하지 않습니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -966,7 +997,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.34.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.33.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.35.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.34.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

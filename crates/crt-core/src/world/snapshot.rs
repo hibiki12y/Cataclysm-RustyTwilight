@@ -58,6 +58,13 @@ pub struct WorldSnapshot {
     community: Option<super::community::State>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vehicles: Option<super::vehicles::State>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mods: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lua: Option<super::movement::LuaStats>,
+    #[cfg(feature = "lua")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lua_storage: Option<crate::mods::Storage>,
     zones: Vec<Area>,
     elapsed_moves: u64,
     inventory: Inventory,
@@ -146,6 +153,14 @@ impl<'a> World<'a> {
         ensure!(tiles <= MAX_TILES, "too many loaded tiles");
         let s = WorldSnapshot {
             active: self.active_zone().to_owned(),
+            mods: self.map.catalog().mod_hash(),
+            lua: self.lua_stats,
+            #[cfg(feature = "lua")]
+            lua_storage: self
+                .lua_session
+                .as_ref()
+                .map(crate::mods::Session::save)
+                .transpose()?,
             community: self.community.as_ref().map(|c| c.state.clone()),
             vehicles: self.fleet.as_ref().map(|f| f.state.clone()),
             zones: self
@@ -221,6 +236,14 @@ impl<'a> World<'a> {
             "restore requires a fresh initial world"
         );
         s.check_zones()?;
+        ensure!(
+            s.mods == self.map.catalog().mod_hash(),
+            "changed BN mod identities, order or content"
+        );
+        ensure!(
+            s.lua == self.lua_stats,
+            "changed or disabled Lua scripts or stat bonuses"
+        );
         let mut next = self.clone();
         next.restore_player(s)?;
         next.restore_magic(s.magic.as_ref())?;
@@ -288,6 +311,8 @@ impl<'a> World<'a> {
             next.item_rules()? == s.item_rules,
             "saved item rules changed"
         );
+        #[cfg(feature = "lua")]
+        next.restore_lua_session(s.lua_storage.as_ref())?;
         *self = next;
         Ok(())
     }

@@ -3,6 +3,16 @@
 use super::{Action, Injuries, Load, Outcome, Survivor, World, MOVES_PER_TURN};
 use crate::{Distance, Point, Route, StaminaRules};
 
+/// Only the resolved rule is stored on the world. Replaying a route or
+/// cloning a parked zone must not run a script or share mutable Lua globals.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LuaStats {
+    scripts: u64,
+    dexterity: u8,
+    speed_bonus: i16,
+}
+
 pub(super) fn elapsed_at_speed(moves: u32, speed: u32) -> u32 {
     if speed == MOVES_PER_TURN {
         return moves;
@@ -94,6 +104,32 @@ impl Survivor {
 }
 
 impl World<'_> {
+    /// Run the selected stat hooks once against the actual initial survivor.
+    /// Errors are atomic. The loaded catalog fixes dexterity for a campaign.
+    #[cfg(feature = "lua")]
+    pub fn enable_lua(&mut self, runtime: &crate::mods::LuaRuntime) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.elapsed_moves == 0 && self.lua_stats.is_none(),
+            "Lua requires an unmodified start"
+        );
+        anyhow::ensure!(
+            self.map.catalog().mod_hash() == Some(runtime.catalog_hash()),
+            "Lua belongs to a different mod plan"
+        );
+        let dexterity = self
+            .survivor
+            .ok_or_else(|| anyhow::anyhow!("Lua stats require a survivor"))?
+            .dexterity;
+        let speed_bonus = runtime.speed_bonus(dexterity)?;
+        self.start_lua_session(runtime)?;
+        self.lua_stats = Some(LuaStats {
+            scripts: runtime.hash(),
+            dexterity,
+            speed_bonus,
+        });
+        Ok(())
+    }
+
     pub fn is_running(&self) -> bool {
         self.running
     }
@@ -153,6 +189,7 @@ impl World<'_> {
         let needs = self.needs().map_or(0, super::Needs::speed_penalty);
         let speed = load
             .speed()
+            .saturating_add_signed(self.lua_stats.map_or(0, |s| i32::from(s.speed_bonus)))
             .saturating_sub(pain + needs + self.exposure().map_or(0, |e| e.speed_penalty()));
         let bonus = self
             .installed_bionics()

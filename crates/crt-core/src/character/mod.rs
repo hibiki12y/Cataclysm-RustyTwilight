@@ -94,9 +94,9 @@ pub struct Trait {
     pub flags: BTreeSet<String>,
     #[serde(default)]
     pub types: BTreeSet<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::catalog::string_set")]
     pub cancels: BTreeSet<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::catalog::string_set")]
     pub prereqs: BTreeSet<String>,
     #[serde(default)]
     pub changes_to: BTreeSet<String>,
@@ -283,6 +283,10 @@ impl CharacterCatalog {
             .collect()
     }
 
+    pub(crate) fn load_layers(root: &Path, extra: &[std::path::PathBuf]) -> Result<Self> {
+        let (rows, base_len) = optional::rows_and_base_len(root, extra, KINDS)?;
+        Self::build_layers(rows, base_len)
+    }
     pub fn load(root: &Path) -> Result<Self> {
         Self::build(optional::load(root, KINDS)?)
     }
@@ -292,9 +296,13 @@ impl CharacterCatalog {
     }
 
     fn build(rows: Vec<Value>) -> Result<Self> {
+        let n = rows.len();
+        Self::build_layers(rows, n)
+    }
+    fn build_layers(rows: Vec<Value>, base_len: usize) -> Result<Self> {
         let mut data = Self::default();
         let mut tables = BTreeMap::<String, BTreeMap<String, Value>>::new();
-        for mut row in rows {
+        for (index, mut row) in rows.into_iter().enumerate() {
             let kind = row["type"]
                 .as_str()
                 .context("missing character data type")?
@@ -314,9 +322,10 @@ impl CharacterCatalog {
                     }
                     let table = tables.entry(kind.clone()).or_default();
                     ensure!(
-                        table.insert(id.clone(), row).is_none(),
+                        index >= base_len || !table.contains_key(&id),
                         "duplicate {kind} {id}"
                     );
+                    optional::insert_revision(table, id, row)?;
                 }
             }
         }

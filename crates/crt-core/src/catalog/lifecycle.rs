@@ -139,6 +139,9 @@ impl Catalog {
         } else {
             &growth.target
         };
+        if !self.spawn_enabled(crate::SpawnKind::Monster, target) {
+            return None;
+        }
         let def = self.monster_definition(target)?;
         (target != id && def.hp > 0 && def.attack_cost > 0).then_some((days, def))
     }

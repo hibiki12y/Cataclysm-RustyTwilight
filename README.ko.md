@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.34.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
+**v0.35.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
 [대피소와 BN 구역을 오가고](#대피소에서-다른-구역으로-가기) [총과 활을 쏘거나 물건을 던질 수 있습니다](#사격과-투척).
 [다친 부위를 골라 치료할 수 있습니다](#부상-치료하기).
 [BN 구역을 탐험하고 몬스터와 싸워 전리품을 챙길 수 있습니다](#bn-구역-탐험하기).
@@ -318,6 +318,34 @@ cargo run --quiet --locked -- --campaign --freeform --profession bionic_worker -
 
 첫 예제는 충전량 입력 도중 저장합니다. 재개해 손전등을 켜면 3,992J가 남습니다.
 마법 예제는 마법 화살을 배워 적을 조준한 순간에 저장합니다. 마지막 예제의 생체공학 노동자는 250kJ 저장 장치 두 개를 지닙니다.
+
+## BN 생존자를 데려오고 모드 사용하기
+
+BN 버전 29·30 형식의 `.sav`를 읽습니다. 아래 `player.sav`는 원하는 캐릭터 파일로 바꾸세요.
+`--character-info`로 먼저 이름, 시각, 능력치, 장비와 경고를 확인하세요. `--site hospital`을 빼면 대피소에서 시작합니다.
+이후에는 CRT 저장 하나로 재개하거나 **R**로 처음 가져온 상태로 돌아갈 수 있습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn player.sav --character-info
+cargo run --quiet --locked -- --import-bn player.sav --site hospital --replay '' --save survivor-v035.json
+cargo run --quiet --locked -- --load survivor-v035.json --replay '.r'
+cargo run --quiet --locked -- --list-mods
+cargo run --quiet --locked -- --mod-info aftershock
+cargo run --quiet --locked -- --mods aftershock --recipe-info afs_titanium_vest
+cargo run --quiet --locked -- --mods Only_Wildlife --campaign --replay '.' --save wildlife-v035.json
+cargo run --quiet --locked -- --load wildlife-v035.json --replay ''
+```
+
+`--mods` 뒤에 데이터 모드를 쉼표로 구분해 쓰면 의존하는 모드를 먼저 읽습니다. `--include-obsolete`로 이전 모드도 조회할 수 있습니다.
+`--mods-dir`로 폴더를 별도로 지정했다면 이어서 할 때도 같은 인자를 쓰세요. 저장 파일에 모드 목록과 데이터 지문이 들어갑니다.
+
+Lua 5.4는 선택 기능이며 컴파일에 C 컴파일러가 필요합니다. 신뢰하는 스크립트만 `--lua-mods`로 직접 허용하세요.
+재개할 때도 허용할 목록을 입력해야 합니다. 아래 SpeedyDex 예제에서는 민첩 14로 동쪽 한 걸음에 93 이동 포인트를 씁니다.
+
+```sh
+cargo run --quiet --locked --features lua -- --campaign --dexterity 14 --lua-mods speedydex --replay d --save speed-v035.json
+cargo run --quiet --locked --features lua -- --load speed-v035.json --lua-mods speedydex --replay ''
+```
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -795,7 +823,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.34.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.35.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

@@ -1,6 +1,7 @@
 //! Cataclysm: Rusty Twilight terminal client and replay tool.
 
 mod checkpoint;
+mod compat;
 mod controls;
 mod creation;
 mod garage;
@@ -31,6 +32,7 @@ const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select d
 
 const HELP: &str =
     "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--campaign] [--encounter MAP_ID]
+    [--import-bn SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
     [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--magical-nights]
@@ -45,6 +47,16 @@ const HELP: &str =
      --overmap | --route | --demo | --replay KEYS | --replay-file PATH]
 
   --data-dir PATH  BN JSON and JSONC directory (data/json by default)
+  --import-bn SAVE Start a new campaign from a living BN v29 or v30 survivor.
+                   Preview with --character-info. World, NPCs and quests start fresh.
+                   Save to a separate CRT file. The original is not needed to resume.
+  --list-mods      List installed BN mods. --mod-info ID shows dependencies and audit.
+  --mods ID,...    Load BN data in dependency order. Scripts remain disabled.
+  --mods-dir PATH  Use a mods directory beside the selected BN JSON core.
+  --include-obsolete  Include hidden mods in a query or new selection.
+  --lua-mods ID,...  Explicitly run these active mods in a build with --features lua.
+                   Use --campaign or --survival. Repeat the same list on --load.
+                   Saved games restore their data mods and verify both fingerprints.
   --lang ko|en     Display language (Korean by default)
   --seed N|random  Choose a valley, map preview or encounter seed (u64)
   --survival       Start the valley with gear and three zombie types (default seed 42).
@@ -237,6 +249,8 @@ Wait with . or 5, restart with r, quit with q. Replay spaces are ignored outside
 enum Command {
     Play,
     CheckData,
+    ListMods,
+    ModInfo(String),
     Character(creation::Query),
     ListItems,
     ListConstructions,
@@ -363,6 +377,7 @@ fn main() -> Result<()> {
     let mut kit = ShelterKit::Standard;
     let mut weapon_wear = None;
     let mut data_dir = None;
+    let mut compatibility = compat::Options::default();
     let mut load_path = None;
     let mut save_path = None;
     let mut autosave_path = None;
@@ -394,8 +409,34 @@ fn main() -> Result<()> {
                 ));
                 continue;
             }
-            Some(flag @ ("--load" | "--save" | "--autosave")) => {
+            Some("--list-mods") => Command::ListMods,
+            Some("--mod-info") => {
+                let mut ids = compat::ids("--mod-info", args.next())?;
+                ensure!(ids.len() == 1, "--mod-info requires one mod id");
+                Command::ModInfo(ids.remove(0))
+            }
+            Some(flag @ ("--mods" | "--lua-mods")) => {
+                let target = if flag == "--mods" {
+                    &mut compatibility.mods
+                } else {
+                    &mut compatibility.lua
+                };
+                ensure!(target.is_none(), "{flag} can only be used once");
+                *target = Some(compat::ids(flag, args.next())?);
+                continue;
+            }
+            Some("--include-obsolete") => {
+                ensure!(
+                    !compatibility.obsolete,
+                    "--include-obsolete can only be used once"
+                );
+                compatibility.obsolete = true;
+                continue;
+            }
+            Some(flag @ ("--load" | "--save" | "--autosave" | "--mods-dir" | "--import-bn")) => {
                 let target = match flag {
+                    "--mods-dir" => &mut compatibility.root,
+                    "--import-bn" => &mut compatibility.import,
                     "--load" => &mut load_path,
                     "--autosave" => &mut autosave_path,
                     _ => &mut save_path,
@@ -722,6 +763,26 @@ fn main() -> Result<()> {
         command = selected;
     }
 
+    if compatibility.import.is_some() {
+        let preview = matches!(command, Command::Character(creation::Query::Profile));
+        ensure!(
+            preview || matches!(command, Command::Play | Command::Replay(_)),
+            "--import-bn requires play, --replay or --character-info"
+        );
+        ensure!(load_path.is_none() && creation.is_empty() && stats == SurvivorOptions::default()
+            && clock == mission::ClockStart::default() && ranged_kit.is_none()
+            && shelter_item.is_none() && kit == ShelterKit::Standard && wound.is_none(),
+            "--import-bn cannot be combined with --load, creation, survivor, clock, kit or wound options");
+        if !preview {
+            campaign = true;
+        }
+    }
+    ensure!(
+        compatibility.lua.is_none()
+            || (matches!(command, Command::Play | Command::Replay(_))
+                && (campaign || survival || encounter.is_some() || load_path.is_some())),
+        "--lua-mods requires a survivor in play or --replay"
+    );
     ensure!(
         !graphics || matches!(command, Command::Play),
         "--graphics requires interactive play"
@@ -877,6 +938,19 @@ fn main() -> Result<()> {
         "--save and --load are only available for play or --replay, as is --autosave"
     );
     let data_dir = data_dir.unwrap_or_else(default_data_dir);
+    if matches!(command, Command::ListMods | Command::ModInfo(_)) {
+        ensure!(
+            seed.is_none() && !survival && !manual,
+            "mod queries do not start a mission"
+        );
+        return compatibility.describe(
+            &data_dir,
+            match &command {
+                Command::ModInfo(id) => Some(id),
+                _ => None,
+            },
+        );
+    }
     if survival {
         ensure!(
             !matches!(
@@ -901,14 +975,42 @@ fn main() -> Result<()> {
     } else if matches!(command, Command::Overmap) {
         seed.get_or_insert(0);
     }
-    let load = || Catalog::load_for_mission(&data_dir).context(DATA_HINT);
-    let load_maps = || Catalog::load_with_maps(&data_dir).context(DATA_HINT);
+    let saved = load_path
+        .as_deref()
+        .map(|path| checkpoint::load(path).with_context(|| format!("loading {}", path.display())))
+        .transpose()?;
+    let plan = compatibility.plan(&data_dir, saved.as_ref())?;
+    let load_maps = || match &plan {
+        Some(plan) => {
+            let pair = plan.load_with_maps()?;
+            compat::check_core(&pair.0, &data_dir)?;
+            Ok(pair)
+        }
+        None => Catalog::load_with_maps(&data_dir).context(DATA_HINT),
+    };
+    let load_start_maps = || match &plan {
+        Some(plan) => {
+            let pair = plan.load_with_start_maps()?;
+            compat::check_core(&pair.0, &data_dir)?;
+            Ok(pair)
+        }
+        None => Catalog::load_with_start_maps(&data_dir).context(DATA_HINT),
+    };
+    let load = || match &plan {
+        Some(plan) => {
+            let catalog = plan.load_for_mission()?;
+            compat::check_core(&catalog, &data_dir)?;
+            Ok(catalog)
+        }
+        None => Catalog::load_for_mission(&data_dir).context(DATA_HINT),
+    };
     let start = |data: &Catalog| Start {
         campaign,
         campaign_rules: mission::CampaignRules::default(),
         powers,
         hazard,
         site: site.as_deref(),
+        bn_import: None,
         character: character.as_ref(),
         clock,
         seed,
@@ -925,7 +1027,6 @@ fn main() -> Result<()> {
         ranged_kit: ranged_kit.as_deref(),
     };
     match command {
-        Command::Character(query) => query.run(&data_dir, character.as_ref(), seed)?,
         Command::Garage(query) => {
             ensure!(seed.is_none(), "vehicle queries do not take a seed");
             query.run(load()?.vehicle_catalog()?)?;
@@ -949,18 +1050,41 @@ fn main() -> Result<()> {
                 serde_json::to_value(data.recipe_catalog()?.resolve(&plan.requirements)?)?;
             println!("{value}");
         }
-        Command::ListRecipes => {
-            ensure!(seed.is_none(), "--list-recipes does not take a seed");
-            let recipes = crt_core::crafting::RecipeCatalog::load(&data_dir)?;
-            print_ids(recipes.recipes.keys().map(String::as_str))?;
+        Command::ListMods | Command::ModInfo(_) => unreachable!("handled above"),
+        Command::Character(query) => {
+            if compatibility.import.is_some() {
+                ensure!(seed.is_none(), "BN profile previews do not use a seed");
+                let save = compatibility.read_import(&load()?)?;
+                println!("{}", serde_json::to_string(&save)?);
+            } else {
+                let selected = plan.as_ref().map(|_| load()).transpose()?;
+                query.run(&data_dir, selected.as_ref(), character.as_ref(), seed)?;
+            }
         }
-        Command::RecipeInfo(id) => {
-            ensure!(seed.is_none(), "--recipe-info does not take a seed");
-            let recipes = crt_core::crafting::RecipeCatalog::load(&data_dir)?;
-            let record = recipes
-                .get(&id)
-                .with_context(|| format!("unknown recipe {id}"))?;
-            println!("{}", serde_json::to_string(record)?);
+        Command::ListRecipes | Command::RecipeInfo(_) => {
+            let flag = if matches!(command, Command::ListRecipes) {
+                "--list-recipes"
+            } else {
+                "--recipe-info"
+            };
+            ensure!(seed.is_none(), "{flag} does not take a seed");
+            let selected;
+            let vanilla;
+            let recipes = if plan.is_some() {
+                selected = load()?;
+                selected.recipe_catalog()?
+            } else {
+                vanilla = crt_core::crafting::RecipeCatalog::load(&data_dir)?;
+                &vanilla
+            };
+            if let Command::RecipeInfo(id) = command {
+                let record = recipes
+                    .get(&id)
+                    .with_context(|| format!("unknown recipe {id}"))?;
+                println!("{}", serde_json::to_string(record)?);
+            } else {
+                print_ids(recipes.recipes.keys().map(String::as_str))?;
+            }
         }
         Command::ListMonsters => {
             ensure!(seed.is_none(), "--list-monsters does not take a seed");
@@ -1040,9 +1164,9 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&fields)?);
         }
         Command::ListSites => {
-            use crt_core::overmap::{Building, SiteCatalog};
-            let (data, maps) = Catalog::load_with_start_maps(&data_dir).context(DATA_HINT)?;
-            let sites = SiteCatalog::load(&data_dir)?;
+            use crt_core::overmap::Building;
+            let (data, maps) = load_start_maps()?;
+            let sites = data.site_catalog()?;
             print_ids(
                 sites.ids().filter(|id| {
                     Building::new(&sites, &data, &maps, id, seed.unwrap_or(42)).is_ok()
@@ -1224,12 +1348,30 @@ fn main() -> Result<()> {
             println!("{}", winning_route(&session)?);
         }
         Command::Replay(_) | Command::Play | Command::Demo | Command::Overmap => {
-            let saved = load_path
+            let manual_path = save_path
                 .as_deref()
-                .map(|path| {
-                    checkpoint::load(path).with_context(|| format!("loading {}", path.display()))
-                })
+                .or(load_path.as_deref())
+                .unwrap_or_else(|| Path::new("crt-save.json"));
+            let mods_dir = plan
+                .as_ref()
+                .map(|_| compatibility.directory(&data_dir))
                 .transpose()?;
+            for path in std::iter::once(manual_path).chain(autosave_path.as_deref()) {
+                checkpoint::protect_inputs(
+                    path,
+                    compatibility.import.as_deref(),
+                    mods_dir.as_deref(),
+                )?;
+            }
+            #[cfg(feature = "graphics")]
+            if graphics {
+                graphics::protect_slots(
+                    manual_path,
+                    compatibility.import.as_deref(),
+                    mods_dir.as_deref(),
+                )?;
+            }
+            let approved = compatibility.lua.as_deref().unwrap_or_default();
             let (mut data, maps) = if campaign
                 || sector.is_some()
                 || encounter.is_some()
@@ -1243,7 +1385,7 @@ fn main() -> Result<()> {
                         .as_ref()
                         .is_some_and(|s| s.character.is_some() || s.site.is_some())
                 {
-                    Catalog::load_with_start_maps(&data_dir).context(DATA_HINT)?
+                    load_start_maps()?
                 } else {
                     load_maps()?
                 };
@@ -1251,30 +1393,45 @@ fn main() -> Result<()> {
             } else {
                 (load()?, None)
             };
-            saved
-                .as_ref()
-                .map_or(powers, |s| s.powers)
-                .load(&mut data, &data_dir)?;
+            saved.as_ref().map_or(powers, |s| s.powers).load(
+                &mut data,
+                &data_dir,
+                plan.as_ref().and_then(|p| p.root("MagicalNights")),
+            )?;
             let mut session = match saved {
                 Some(saved) => {
-                    checkpoint::restore(saved, &data, maps.as_ref()).with_context(|| {
-                        format!(
-                            "loading {}",
-                            load_path.as_ref().expect("save path").display()
-                        )
-                    })?
+                    checkpoint::restore_authorized(saved, &data, maps.as_ref(), approved)
+                        .with_context(|| {
+                            format!(
+                                "loading {}",
+                                load_path.as_ref().expect("save path").display()
+                            )
+                        })?
                 }
-                None => Session::new(start(&data).build(&data, maps.as_ref())?),
+                None => {
+                    let imported = compatibility.read_import(&data)?;
+                    let mut game = Start {
+                        bn_import: imported.as_ref(),
+                        ..start(&data)
+                    }
+                    .prepare(&data, maps.as_ref())?;
+                    if let Some(save) = &imported {
+                        for warning in save.warnings() {
+                            eprintln!("BN import: {warning}");
+                        }
+                    }
+                    let setup = compatibility.setup(&data, plan.as_ref(), imported)?;
+                    compat::activate(&mut game, &data, setup, approved)?;
+                    game.activate_start()?;
+                    Session::new(game)
+                }
             };
             let interactive = graphics
                 || (matches!(command, Command::Play)
                     && io::stdin().is_terminal()
                     && io::stdout().is_terminal());
             let slot = checkpoint::Slot {
-                path: save_path
-                    .as_deref()
-                    .or(load_path.as_deref())
-                    .unwrap_or_else(|| Path::new("crt-save.json")),
+                path: manual_path,
                 data_dir: &data_dir,
                 data: &data,
             };
@@ -1466,6 +1623,9 @@ fn report(game: &Mission) -> serde_json::Value {
         "phase": game.phase, "player": [point.x, point.y],
         "elapsed_moves": game.world.elapsed_moves()
     });
+    if let Some(setup) = &game.compatibility {
+        setup.report(game, &mut result);
+    }
     if game.encounter.is_none() && game.campaign.is_none() {
         result["remaining_moves"] = game.remaining().into();
     }

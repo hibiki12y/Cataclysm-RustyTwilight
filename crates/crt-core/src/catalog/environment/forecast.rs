@@ -155,7 +155,19 @@ pub(super) struct Condition {
     requirements: Requirements,
 }
 impl Condition {
-    pub(super) fn read(row: Value) -> Result<Self> {
+    pub(super) fn read(mut row: Value) -> Result<Self> {
+        // weather_type::load treats the list form as presence tests with
+        // a minimum value of zero, alongside the explicit threshold map.
+        if row["requirements"]["required_weather_patterns"].is_array() {
+            let patterns = &mut row["requirements"]["required_weather_patterns"];
+            let names = serde_json::from_value::<Vec<String>>(patterns.take())?;
+            *patterns = Value::Object(
+                names
+                    .into_iter()
+                    .map(|name| (name, Value::from(0.0)))
+                    .collect(),
+            );
+        }
         let precipitation = match row["precip"].as_str().unwrap_or("none") {
             "none" => 0,
             "very_light" => 1,

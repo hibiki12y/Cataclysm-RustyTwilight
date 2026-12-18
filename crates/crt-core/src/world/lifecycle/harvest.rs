@@ -73,6 +73,9 @@ impl World<'_> {
         let efficiency = (50 + 5 * i32::from(survival) + i32::from(quality)).clamp(10, 100) as u128;
         let mut outputs = Vec::new();
         for entry in harvest {
+            if !data.spawn_enabled(crate::SpawnKind::Item, &entry.drop) {
+                continue;
+            }
             let Some(item) = data.item_definition(&entry.drop) else {
                 continue;
             };

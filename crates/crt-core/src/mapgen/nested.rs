@@ -348,6 +348,9 @@ impl Library {
             .collect::<Result<_>>()?;
         let mut map = Map::from_cells(catalog, width, height, cells);
         map.initial_fields = run.fields.placements;
+        run.rolls
+            .spawns
+            .retain(|s| catalog.spawn_enabled(s.kind, &s.id));
         map.resolve_region(&mut run.rng);
         let turns = root
             .ops

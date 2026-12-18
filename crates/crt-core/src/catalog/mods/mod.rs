@@ -1,0 +1,185 @@
+//! Explicit BN mod discovery and dependency resolution. Parsing metadata
+//! never executes the Lua entry points in a mod directory.
+mod load;
+#[cfg(feature = "lua")]
+mod lua;
+pub use load::ModAudit;
+#[cfg(feature = "lua")]
+pub(crate) use lua::events::{Event, Session, Storage};
+#[cfg(feature = "lua")]
+pub use lua::LuaRuntime;
+
+use super::{collect_files, read_data_file};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ModInfo {
+    #[serde(alias = "ident")]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub core: bool,
+    #[serde(default)]
+    pub obsolete: bool,
+    #[serde(default)]
+    pub dependencies: Vec<String>,
+    #[serde(default)]
+    pub conflicts: Vec<String>,
+    pub lua_api_version: Option<u16>,
+    #[serde(skip)]
+    root: PathBuf,
+}
+
+#[derive(Clone, Debug)]
+pub struct ModIndex {
+    entries: BTreeMap<String, ModInfo>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ModPlan {
+    ordered: Vec<ModInfo>,
+}
+
+impl ModIndex {
+    /// Pass the directory containing each mod folder, normally data/mods.
+    pub fn discover(mods: &Path) -> Result<Self> {
+        let mods = mods.canonicalize()?;
+        let mut files = vec![];
+        collect_files(&mods, &mut files)?;
+        files.sort();
+        let mut entries = BTreeMap::new();
+        for path in files
+            .into_iter()
+            .filter(|p| p.file_stem().is_some_and(|s| s == "modinfo"))
+        {
+            let dir = path.parent().context("missing mod directory")?;
+            let text = read_data_file(&path)?;
+            let rows: Value =
+                serde_json::from_str(&text).with_context(|| path.display().to_string())?;
+            for row in rows
+                .as_array()
+                .map_or(std::slice::from_ref(&rows), Vec::as_slice)
+            {
+                if row["type"] != "MOD_INFO" {
+                    continue;
+                }
+                let mut info: ModInfo = serde_json::from_value(row.clone())
+                    .with_context(|| path.display().to_string())?;
+                let id = info.id.clone();
+                ensure!(
+                    !id.trim().is_empty()
+                        && !id.chars().any(char::is_control)
+                        && !info.dependencies.contains(&id)
+                        && !info.conflicts.contains(&id)
+                        && info
+                            .dependencies
+                            .iter()
+                            .all(|d| !info.conflicts.contains(d)),
+                    "invalid mod metadata for {id}"
+                );
+                let relative = match row.get("path") {
+                    Some(p) => p.as_str().context("expected a mod data path")?,
+                    None => "",
+                };
+                let root = dir
+                    .join(relative)
+                    .canonicalize()
+                    .with_context(|| format!("missing data directory for {id}"))?;
+                let core = info.core
+                    && id == "bn"
+                    && mods.parent().is_some_and(|p| p.join("json") == root);
+                ensure!(
+                    root.is_dir() && (root.starts_with(dir) || core),
+                    "data path leaves mod directory for {id}"
+                );
+                info.root = root;
+                ensure!(
+                    entries.insert(id.clone(), info).is_none(),
+                    "duplicate mod id {id}"
+                );
+            }
+        }
+        Ok(Self { entries })
+    }
+    pub fn entries(&self) -> &BTreeMap<String, ModInfo> {
+        &self.entries
+    }
+    pub fn resolve(&self, ids: &[&str]) -> Result<ModPlan> {
+        self.plan(ids, false)
+    }
+    /// Existing worlds can explicitly name mods hidden from new-game lists.
+    pub fn resolve_existing(&self, ids: &[&str]) -> Result<ModPlan> {
+        self.plan(ids, true)
+    }
+    fn plan(&self, ids: &[&str], allow_obsolete: bool) -> Result<ModPlan> {
+        let mut ordered = vec![];
+        let mut stack: Vec<_> = ids
+            .iter()
+            .rev()
+            .map(|id| ((*id).to_owned(), false))
+            .collect();
+        let mut active = BTreeSet::new();
+        let mut done = BTreeSet::new();
+        while let Some((id, finish)) = stack.pop() {
+            if done.contains(&id) {
+                continue;
+            }
+            let info = self
+                .entries
+                .get(&id)
+                .with_context(|| format!("unknown mod dependency {id}"))?;
+            ensure!(allow_obsolete || !info.obsolete, "obsolete mod {id}");
+            if finish {
+                active.remove(&id);
+                done.insert(id);
+                ordered.push(info.clone());
+            } else {
+                ensure!(
+                    active.insert(id.clone()),
+                    "mod dependency cycle involving {id}"
+                );
+                stack.push((id, true));
+                stack.extend(
+                    info.dependencies
+                        .iter()
+                        .rev()
+                        .cloned()
+                        .map(|name| (name, false)),
+                );
+            }
+        }
+        ensure!(
+            ordered.iter().filter(|m| m.core).count() == 1
+                && ordered.first().is_some_and(|m| m.core),
+            "expected one core mod first"
+        );
+        for info in &ordered {
+            for id in &info.conflicts {
+                ensure!(!done.contains(id), "mod {} conflicts with {id}", info.id);
+            }
+        }
+        Ok(ModPlan { ordered })
+    }
+}
+
+impl ModPlan {
+    pub fn mods(&self) -> &[ModInfo] {
+        &self.ordered
+    }
+    /// Location of a selected pack, including dependency-resolved packs.
+    pub fn root(&self, id: &str) -> Option<&Path> {
+        self.ordered
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.root.as_path())
+    }
+    pub fn ids(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.ordered.iter().map(|m| m.id.as_str())
+    }
+}

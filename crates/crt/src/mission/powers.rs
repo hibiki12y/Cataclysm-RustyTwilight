@@ -22,8 +22,15 @@ impl PowerOptions {
 
     /// The optional pack is a sibling of data/json. Resolve it only when
     /// a new campaign requests it or the saved setup names it.
-    pub(crate) fn load(self, catalog: &mut Catalog, data_dir: &Path) -> Result<()> {
-        if self.magical_nights {
+    pub(crate) fn load(
+        self,
+        catalog: &mut Catalog,
+        data_dir: &Path,
+        selected_magic: Option<&Path>,
+    ) -> Result<()> {
+        // An explicitly selected pack is already part of the ordered overlay.
+        // Loading its spells twice would undo overrides from later packs.
+        if self.magical_nights && selected_magic.is_none() {
             let root = data_dir
                 .parent()
                 .context("missing BN data directory")?

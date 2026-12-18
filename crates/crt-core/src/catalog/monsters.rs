@@ -41,6 +41,8 @@ pub struct MonsterDefinition {
     pub player_relation: FactionRelation,
     pub flags: BTreeSet<String>,
     pub species: BTreeSet<String>,
+    #[serde(skip)]
+    pub categories: BTreeSet<String>,
     pub death_drops: Option<String>,
     /// Hashed separately only when the mission enables typed combat.
     #[serde(skip)]
@@ -84,6 +86,7 @@ impl MonsterDefinition {
             player_relation: FactionRelation::default(),
             flags: BTreeSet::new(),
             species: BTreeSet::new(),
+            categories: BTreeSet::new(),
             death_drops: None,
             combat: MonsterCombat::default(),
             extra_death_drops: Vec::new(),
@@ -142,9 +145,12 @@ impl MonsterDefinition {
         );
         tags(record, "flags", &mut self.flags)?;
         tags(record, "species", &mut self.species)?;
+        tags(record, "categories", &mut self.categories)?;
         if let Some(drops) = record.get("death_drops") {
             self.extra_death_drops.clear();
-            self.death_drops = if drops.is_string() {
+            self.death_drops = if drops.as_str() == Some("") {
+                None
+            } else if drops.is_string() {
                 Some(identifier(drops).context("invalid death_drops")?.to_owned())
             } else {
                 ensure!(drops.is_object() || drops.is_array(), "invalid death_drops");
@@ -272,6 +278,9 @@ impl Factory {
 }
 
 impl Sources {
+    pub(super) fn begin_layer(&mut self) {
+        self.fixed.clear();
+    }
     pub(super) fn add(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
         let record: Value = serde_json::from_str(text)?;
         let (id, template) = match (record.get("id"), record.get("abstract")) {

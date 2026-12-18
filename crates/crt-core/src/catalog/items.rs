@@ -270,6 +270,7 @@ struct Loaded {
 
 #[derive(Default)]
 pub(super) struct Sources {
+    pub(super) overlay: bool,
     pub(super) ranged: ranged::Rules,
     pub(super) materials: weapon::Materials,
     concrete: BTreeMap<String, Loaded>,
@@ -358,7 +359,7 @@ impl Sources {
         let kind = record["type"].as_str().context("missing item type")?;
         // The seven fixed mission items have a stricter input contract than
         // BN's general-purpose registry, in which later loads can replace an id.
-        if !template && builtin(&id).is_some() && self.concrete.contains_key(&id) {
+        if !self.overlay && !template && builtin(&id).is_some() && self.concrete.contains_key(&id) {
             bail!("{location}: duplicate {kind} {id}");
         }
         loaded

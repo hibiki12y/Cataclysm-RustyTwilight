@@ -63,6 +63,12 @@ impl Default for Calendar {
 }
 
 impl Calendar {
+    pub(crate) fn from_bn_turn(turn: u32) -> Self {
+        Self {
+            start_seconds: u64::from(turn),
+            season_days: 30,
+        }
+    }
     /// Use the zero-based start day after applying the scenario and spawn delay.
     pub fn new(start_day: u16, start_hour: u8, season_days: u8) -> Result<Self> {
         ensure!(start_hour < 24, "invalid starting hour");

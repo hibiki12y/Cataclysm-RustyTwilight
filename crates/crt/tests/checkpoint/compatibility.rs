@@ -1,0 +1,404 @@
+//! Exercise real data and separate clients. All save slots and modified
+//! inputs live in the test's private directory.
+use super::*;
+
+/// Listing and inspecting manifests may read scripts, never execute them.
+/// Check a transitive dependency and both views of the hidden test packages.
+#[test]
+fn queries_resolve_dependencies_and_hide_obsolete_mods() {
+    let crt = Sandbox::new("");
+    let visible = crt.success(&["--list-mods"]);
+    assert!(visible.lines().any(|id| id == "speedydex"));
+    assert!(!visible.lines().any(|id| id == "saveload_lua_test"));
+    let all = crt.success(&["--include-obsolete", "--list-mods"]);
+    assert_eq!(all.lines().count(), 76);
+    assert!(all.lines().any(|id| id == "saveload_lua_test"));
+    let info = crt.replay(&["--mod-info", "aftershock"]);
+    assert_eq!(info["order"], json!(["bn", "exotic_ammo", "aftershock"]));
+    assert!(info["audit"]["files"].as_u64().unwrap() > 100);
+    assert!(info["audit"]["hash"].is_u64());
+    for invalid in [
+        "",
+        "bn,",
+        "bn,bn",
+        "../../bn",
+        "bn, speedydex",
+        "No_Fungi,dangerous_fungi",
+        "saveload_lua_test",
+    ] {
+        crt.reject(&["--mods", invalid, "--list-items"]);
+    }
+    crt.reject(&["--mod-info", "bn,aftershock"]);
+    crt.reject(&["--mods", "bn", "--list-mods"]);
+}
+
+/// Character, recipe and monster queries must all see the selected layers.
+/// Compare the alchemist's preview with the campaign and its saved equipment.
+#[test]
+fn selected_catalogs_reach_preview_and_campaign() {
+    let crt = Sandbox::new("");
+    let args = [
+        "--mods",
+        "Arcana",
+        "--scenario",
+        "surrounded",
+        "--profession",
+        "arcanist_alchemist",
+        "--freeform",
+    ];
+    let profile = crt.replay(&[&args[..], &["--character-info"]].concat());
+    assert_eq!(profile["skills"]["magic"], 2);
+    let game = crt.replay(&[&args[..], &["--campaign", "--replay", "", "--save", SAVE]].concat());
+    assert_eq!(game["character"], profile);
+    assert_eq!(game["inventory"]["retort_copper"], 1);
+    assert_eq!(game, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let recipe = crt.replay(&["--mods", "aftershock", "--recipe-info", "afs_titanium_vest"]);
+    assert_eq!(recipe["result"], "afs_titanium_vest");
+    let dinosaur = crt.replay(&["--mods", "DinoMod", "--monster-info", "mon_tyrannosaurus"]);
+    assert_eq!(dinosaur["id"], "mon_tyrannosaurus");
+}
+
+fn write_survivor(crt: &Sandbox, name: &str) -> String {
+    let source = json!({"turn":90062,"player":{
+        "name":"BN Survivor","abs_pos":[-20,60,1],"str_max":8,"dex_max":14,"int_max":8,"per_max":8,
+        "base_age":25,"thirst":30,"fatigue":90,"stamina":7654,"stored_calories":17500,
+        "skills":{"melee":{"level":3},"survival":{"level":2}},
+        "worn":[{"typeid":"jacket_leather"}],
+        "inv":[{"typeid":"bandages","charges":3},{"typeid":"light_battery_cell",
+            "contents":{"items":[{"typeid":"battery","charges":63}]}}]
+    }});
+    let bytes = format!("# version 30\n{source}");
+    fs::write(crt.dir.join(name), &bytes).unwrap();
+    bytes
+}
+
+/// The input may disappear once imported. Preserve seconds, inventory
+/// and the original restart state across both manual and automatic slots.
+#[test]
+fn importing_a_survivor_does_not_create_a_source_file_dependency() {
+    let crt = Sandbox::new("");
+    let source = "source character.sav";
+    let original = write_survivor(&crt, source);
+    let preview = crt.replay(&["--import-bn", source, "--character-info"]);
+    let start = crt.replay(&[
+        "--import-bn",
+        source,
+        "--mods",
+        "speedydex",
+        "--replay",
+        "",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(start["character"], preview["profile"]);
+    assert_eq!(start["bn_import"]["position"], json!([-20, 60, 1]));
+    assert_eq!(start["survivor"]["stamina"], 7654);
+    assert_eq!(start["training"]["skills"]["melee"], 3);
+    assert_eq!(start["clock"]["minute"], 1);
+    assert_eq!(start["clock"]["second"], 2);
+    assert_eq!(start["inventory"]["bandages"], 3);
+    assert_eq!(start["mods"]["ids"], json!(["bn", "speedydex"]));
+    assert!(start["mods"]["lua_hash"].is_null());
+    assert_eq!(start["load"]["speed"], 100);
+    assert_eq!(original, fs::read_to_string(crt.dir.join(source)).unwrap());
+    fs::remove_file(crt.dir.join(source)).unwrap();
+    let bytes = fs::read_to_string(crt.dir.join(SAVE)).unwrap();
+    assert!(!bytes.contains(source));
+    assert!(!bytes.contains(crt.data.to_str().unwrap()));
+    let resumed = crt.replay(&["--load", SAVE, "--replay", ".", "--autosave", "auto.json"]);
+    assert_eq!(resumed["clock"]["second"], 3);
+    assert_eq!(
+        resumed,
+        crt.replay(&["--load", "auto.json", "--replay", ""])
+    );
+    assert_eq!(start, crt.replay(&["--load", "auto.json", "--replay", "r"]));
+    crt.reject(&["--load", SAVE, "--mods", "DinoMod", "--replay", ""]);
+    crt.reject(&["--load", SAVE, "--lua-mods", "speedydex", "--replay", ""]);
+}
+
+/// An original save must never serve as either output, even through
+/// a parent alias or backup suffix. Reject competing character settings.
+#[test]
+fn import_rejects_overlapping_paths_and_start_options() {
+    let crt = Sandbox::new("");
+    let original = write_survivor(&crt, "source.bak");
+    for pair in [
+        ["--save", "./source.bak"],
+        ["--autosave", "source"],
+        ["--save", "source"],
+        ["--load", "source.bak"],
+        ["--profession", "soldier"],
+        ["--start-hour", "1"],
+        ["--dexterity", "8"],
+        ["--ranged-kit", "glock_19"],
+        ["--wound", "head:bash:1"],
+    ] {
+        crt.reject(&[
+            "--import-bn",
+            "source.bak",
+            pair[0],
+            pair[1],
+            "--replay",
+            "",
+        ]);
+        assert_eq!(
+            original,
+            fs::read_to_string(crt.dir.join("source.bak")).unwrap()
+        );
+    }
+    assert!(!crt.dir.join("source").exists());
+}
+
+/// Use a private core and mod to check that changing data prevents resume,
+/// moving the same files is harmless, and saves cannot pollute that mod.
+#[test]
+fn explicit_directories_are_checked_by_content() {
+    let mut crt = Sandbox::with_local_tiles();
+    let root = crt.dir.join("packs");
+    fs::create_dir(&root).unwrap();
+    fs::rename(&crt.data, root.join("core")).unwrap();
+    crt.data = root.join("core");
+    fs::write(
+        crt.data.join("modinfo.json"),
+        r#"[{"type":"MOD_INFO","id":"core","name":"test","core":true}]"#,
+    )
+    .unwrap();
+    let addon = root.join("addon");
+    fs::create_dir(&addon).unwrap();
+    fs::write(
+        addon.join("modinfo.json"),
+        r#"[{"type":"MOD_INFO","id":"addon","name":"extra","dependencies":["core"]}]"#,
+    )
+    .unwrap();
+    let start = crt.replay(&[
+        "--mods-dir",
+        "packs",
+        "--mods",
+        "addon",
+        "--save",
+        SAVE,
+        "--replay",
+        "d",
+    ]);
+    crt.reject(&[
+        "--mods-dir",
+        "packs",
+        "--load",
+        SAVE,
+        "--save",
+        "packs/addon/save.json",
+        "--replay",
+        "",
+    ]);
+    assert!(!addon.join("save.json").exists());
+    fs::rename(&root, crt.dir.join("moved")).unwrap();
+    crt.data = crt.dir.join("moved/core");
+    let resume = ["--mods-dir", "moved", "--load", SAVE, "--replay", ""];
+    assert_eq!(start, crt.replay(&resume));
+    fs::write(crt.dir.join("moved/addon/changed.json"), "[]").unwrap();
+    let error = crt.run(&resume);
+    assert!(!error.status.success());
+    assert!(String::from_utf8_lossy(&error.stderr).contains("mod data fingerprint mismatch"));
+}
+
+/// The default build reads mod JSON but cannot process Lua authorization.
+#[cfg(not(feature = "lua"))]
+#[test]
+fn script_execution_requires_a_lua_build() {
+    let crt = Sandbox::new("");
+    let error = crt.run(&["--campaign", "--lua-mods", "speedydex", "--replay", ""]);
+    assert!(!error.status.success());
+    assert!(String::from_utf8_lossy(&error.stderr).contains("--features lua"));
+}
+
+/// SpeedyDex must affect the actual action cost. Loading a checkpoint can
+/// only rerun the script after an explicit authorization in that process.
+#[cfg(feature = "lua")]
+#[test]
+fn lua_stats_require_explicit_consent_on_each_load() {
+    let crt = Sandbox::new("");
+    let moved = crt.replay(&[
+        "--campaign",
+        "--dexterity",
+        "14",
+        "--lua-mods",
+        "speedydex",
+        "--replay",
+        "d",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(moved["load"]["speed"], 108);
+    assert_eq!(moved["elapsed_moves"], 93);
+    assert!(moved["mods"]["lua_hash"].is_u64());
+    crt.reject(&["--load", SAVE, "--replay", ""]);
+    crt.reject(&["--load", SAVE, "--lua-mods", "gunchair", "--replay", ""]);
+    assert_eq!(
+        moved,
+        crt.replay(&["--load", SAVE, "--lua-mods", "speedydex", "--replay", ""])
+    );
+}
+
+/// The real hidden Lua test package writes a Tripoint and a number at save.
+/// Check the typed disk state and visible hook results after another launch.
+#[cfg(feature = "lua")]
+#[test]
+fn lua_save_and_load_hooks_round_trip() {
+    let crt = Sandbox::new("");
+    let id = "saveload_lua_test";
+    crt.replay(&[
+        "--campaign",
+        "--include-obsolete",
+        "--lua-mods",
+        id,
+        "--replay",
+        ".",
+        "--save",
+        SAVE,
+    ]);
+    let saved: Value = serde_json::from_slice(&fs::read(crt.dir.join(SAVE)).unwrap()).unwrap();
+    let state = &saved["game"]["state"]["world"]["lua_storage"][id];
+    assert_eq!(state["num"]["number"], 12.3);
+    assert_eq!(state["tri"]["tripoint"], json!([3, 4, 5]));
+    let restored = crt.replay(&["--load", SAVE, "--lua-mods", id, "--replay", ""]);
+    let messages = restored["lua_messages"].as_array().unwrap();
+    assert!(messages
+        .iter()
+        .any(|s| s.as_str().unwrap().ends_with("num = 12.3")));
+    assert!(messages
+        .iter()
+        .any(|s| s.as_str().unwrap().ends_with("tri = (3,4,5)")));
+}
+
+/// Import at a real building and resume in a separate process. The starting
+/// floor, learned martial art and exact installed magazine must survive both
+/// a load and a restart, even when the original BN file has gone away.
+#[test]
+fn imported_loadout_and_style_follow_the_selected_start() {
+    let crt = Sandbox::new("");
+    let file = "boxer.sav";
+    let source = write_survivor(&crt, file);
+    let mut data: Value = serde_json::from_str(source.split_once('\n').unwrap().1).unwrap();
+    data["player"]["martial_arts_data"] = json!({
+        "ma_styles":["style_none","style_kicks","style_boxing"],"style_selected":"style_boxing"
+    });
+    data["player"]["weapon"] = json!({
+        "typeid":"glock_19","contents":{"items":[{"typeid":"glockmag",
+            "contents":{"items":[{"typeid":"9mm","charges":7}]}}]}
+    });
+    fs::write(crt.dir.join(file), format!("# version 30\n{data}")).unwrap();
+    let start = crt.replay(&[
+        "--import-bn",
+        file,
+        "--mods",
+        "speedydex",
+        "--site",
+        "hospital",
+        "--save",
+        SAVE,
+        "--replay",
+        "",
+    ]);
+    assert_eq!(start["tactics"]["style"], "style_boxing");
+    assert_eq!(
+        start["tactics"]["styles"],
+        json!(["style_boxing", "style_brawling", "style_kicks"])
+    );
+    let gun = &start["equipment"]["ranged"];
+    assert_eq!(gun["magazine"], "glockmag");
+    assert_eq!(gun["rounds"], 7);
+    assert_eq!(gun["ammo"], "9mm");
+    assert!(gun["magazine_instance"].is_u64());
+    assert_eq!(start["mods"]["ids"], json!(["bn", "speedydex"]));
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ".r"]));
+}
+
+/// A guarded Lua activation must apply to the initial surface and the
+/// selected building when starting away from the valley and restoring there.
+#[cfg(feature = "lua")]
+#[test]
+fn lua_speed_reaches_non_valley_starts_and_their_saves() {
+    let crt = Sandbox::new("");
+    let args = ["--lua-mods", "speedydex"];
+    let start = crt.replay(
+        &[
+            &args[..],
+            &[
+                "--campaign",
+                "--site",
+                "hospital",
+                "--dexterity",
+                "14",
+                "--replay",
+                ".",
+                "--save",
+                SAVE,
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(start["load"]["speed"], 108);
+    assert_eq!(
+        start,
+        crt.replay(&[&args[..], &["--load", SAVE, "--replay", ""]].concat())
+    );
+    crt.reject(&["--load", SAVE, "--replay", ""]);
+}
+
+/// The real wildlife-only mod forbids fixed valley zombies as well as
+/// generated monsters. Keep the empty start reproducible across a reload.
+#[test]
+fn wildlife_only_removes_zombies_without_preventing_campaign_creation() {
+    let crt = Sandbox::new("");
+    let state = crt.replay(&[
+        "--mods",
+        "Only_Wildlife",
+        "--campaign",
+        "--save",
+        SAVE,
+        "--replay",
+        ".",
+    ]);
+    assert_eq!(state["monsters"], json!([]));
+    assert_eq!(state, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// The scenario flag and an explicit pack can point to the same book.
+/// A single copy and its learned spell must survive a fresh process.
+#[test]
+fn magical_nights_overlay_keeps_one_starter_book() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&[
+        "--campaign",
+        "--mods",
+        "MagicalNights",
+        "--magical-nights",
+        "--replay",
+        "0m.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(start["inventory"]["wizard_beginner"], 1);
+    assert_eq!(start["powers"]["magic"]["known"]["magic_missile"], 0);
+    assert_eq!(start["mods"]["ids"], json!(["bn", "MagicalNights"]));
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Import files can have any suffix. Both the slot and its backup must
+/// be rejected before an SDL window opens or either path is touched.
+#[test]
+#[cfg(feature = "graphics")]
+fn alternate_graphics_slots_cannot_overwrite_the_import() {
+    let crt = Sandbox::new("");
+    for path in ["player.json.slot2", "player.json.slot4.bak"] {
+        let original = write_survivor(&crt, path);
+        let result = crt.run(&["--graphics", "--import-bn", path, "--save", "player.json"]);
+        assert!(!result.status.success());
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains("conflicts with the BN import"), "{error}");
+        assert_eq!(fs::read_to_string(crt.dir.join(path)).unwrap(), original);
+        assert!(!crt.dir.join("player.json").exists());
+    }
+}

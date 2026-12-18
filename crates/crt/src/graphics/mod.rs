@@ -7,6 +7,18 @@ mod draw;
 mod settings;
 mod slots;
 mod terrain;
+
+/// The three alternate slots have their own primary and backup paths.
+pub(crate) fn protect_slots(
+    manual: &Path,
+    import: Option<&Path>,
+    mods: Option<&Path>,
+) -> Result<()> {
+    for path in Slots::new(manual).paths.iter().skip(1) {
+        crate::checkpoint::protect_inputs(path, import, mods)?;
+    }
+    Ok(())
+}
 use slots::{Action, Slots, Storage};
 
 use std::{

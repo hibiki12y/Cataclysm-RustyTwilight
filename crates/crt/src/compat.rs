@@ -1,0 +1,295 @@
+//! Select BN inputs explicitly. A checkpoint can name data dependencies,
+//! but never a filesystem path or permission to execute a Lua entry point.
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{ensure, Context, Result};
+use crt_core::{
+    mods::{ModIndex, ModPlan},
+    BnSave, Catalog,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{checkpoint::Checkpoint, mission::Mission, print_ids};
+
+#[derive(Default)]
+pub(crate) struct Options {
+    pub mods: Option<Vec<String>>,
+    pub lua: Option<Vec<String>>,
+    pub root: Option<PathBuf>,
+    pub obsolete: bool,
+    pub import: Option<PathBuf>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Compatibility {
+    pub imported: Option<BnSave>,
+    mods: Option<Selection>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    ids: Vec<String>,
+    hash: u64,
+    lua_ids: Vec<String>,
+    lua_hash: Option<u64>,
+}
+
+#[cfg(feature = "graphics")]
+impl Compatibility {
+    /// These scripts already passed explicit approval for the live session.
+    /// Never use ids from the candidate slot to authorize its own scripts.
+    pub fn approved_scripts(&self) -> &[String] {
+        self.mods.as_ref().map_or(&[], |m| m.lua_ids.as_slice())
+    }
+}
+
+fn validate_ids(ids: &[String]) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for id in ids {
+        ensure!(
+            !id.is_empty()
+                && id.len() <= 256
+                && !id.starts_with('-')
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')),
+            "invalid mod id {id:?}"
+        );
+        ensure!(seen.insert(id), "duplicate mod id {id}");
+    }
+    Ok(())
+}
+
+pub fn ids(flag: &str, arg: Option<OsString>) -> Result<Vec<String>> {
+    let value = arg
+        .and_then(|v| v.into_string().ok())
+        .filter(|v| !v.starts_with("--"))
+        .with_context(|| format!("{flag} requires a mod id"))?;
+    let ids = value.split(',').map(str::to_owned).collect::<Vec<_>>();
+    validate_ids(&ids)?;
+    Ok(ids)
+}
+
+impl Options {
+    pub fn directory(&self, data_dir: &Path) -> Result<PathBuf> {
+        if let Some(root) = &self.root {
+            return root
+                .canonicalize()
+                .with_context(|| root.display().to_string());
+        }
+        Ok(data_dir
+            .canonicalize()?
+            .parent()
+            .context("missing parent of BN data")?
+            .join("mods"))
+    }
+
+    pub fn describe(&self, data_dir: &Path, id: Option<&str>) -> Result<()> {
+        ensure!(self.mods.is_none(), "choose a mod query or --mods");
+        let index = ModIndex::discover(&self.directory(data_dir)?)?;
+        if let Some(id) = id {
+            let plan = if self.obsolete {
+                index.resolve_existing(&[id])?
+            } else {
+                index.resolve(&[id])?
+            };
+            let info = index.entries().get(id).context("missing mod metadata")?;
+            let report = json!({
+                "mod": info, "order": plan.ids().collect::<Vec<_>>(), "audit": info.audit()?
+            });
+            println!("{report}");
+        } else {
+            print_ids(
+                index
+                    .entries()
+                    .values()
+                    .filter(|m| self.obsolete || !m.obsolete)
+                    .map(|m| m.id.as_str()),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn plan(&self, data_dir: &Path, saved: Option<&Checkpoint>) -> Result<Option<ModPlan>> {
+        let selection = saved
+            .and_then(|s| s.compatibility.as_ref())
+            .and_then(|c| c.mods.as_ref());
+        let approved = self.lua.as_deref().unwrap_or_default();
+        ensure!(
+            cfg!(feature = "lua")
+                || (approved.is_empty() && !selection.is_some_and(|m| !m.lua_ids.is_empty())),
+            "--lua-mods requires a build with --features lua"
+        );
+        if saved.is_some() {
+            ensure!(
+                selection.map_or(&[][..], |m| m.lua_ids.as_slice()) == approved,
+                "restore requires the same explicit --lua-mods selection"
+            );
+            ensure!(
+                selection.is_some() || self.mods.is_none(),
+                "cannot change saved mods"
+            );
+        }
+        let requested = self
+            .mods
+            .as_ref()
+            .or_else(|| selection.map(|m| &m.ids))
+            .or(self.lua.as_ref());
+        let Some(requested) = requested else {
+            ensure!(
+                self.root.is_none() && !self.obsolete,
+                "--mods-dir and --include-obsolete require a mod selection or query"
+            );
+            return Ok(None);
+        };
+        let index = ModIndex::discover(&self.directory(data_dir)?)?;
+        let ids = requested.iter().map(String::as_str).collect::<Vec<_>>();
+        let plan = if self.obsolete || selection.is_some() {
+            index.resolve_existing(&ids)?
+        } else {
+            index.resolve(&ids)?
+        };
+        if let Some(selection) = selection {
+            ensure!(
+                plan.ids().eq(selection.ids.iter().map(String::as_str)),
+                "changed saved mod order or dependencies"
+            );
+        }
+        ensure!(
+            approved
+                .iter()
+                .all(|id| plan.ids().any(|active| active == id)),
+            "--lua-mods must be part of the active mod plan"
+        );
+        Ok(Some(plan))
+    }
+
+    pub fn read_import(&self, data: &Catalog) -> Result<Option<BnSave>> {
+        self.import
+            .as_deref()
+            .map(|path| {
+                ensure!(
+                    path.symlink_metadata()?.is_file(),
+                    "expected a regular BN save file"
+                );
+                BnSave::load(path, data)
+            })
+            .transpose()
+    }
+
+    pub fn setup(
+        &self,
+        data: &Catalog,
+        plan: Option<&ModPlan>,
+        imported: Option<BnSave>,
+    ) -> Result<Option<Compatibility>> {
+        let mods = if let Some(plan) = plan {
+            let ids = plan.ids().map(str::to_owned).collect::<Vec<_>>();
+            validate_ids(&ids)?;
+            Some(Selection {
+                ids,
+                hash: data.mod_hash().context("missing mod fingerprint")?,
+                lua_ids: self.lua.clone().unwrap_or_default(),
+                lua_hash: None,
+            })
+        } else {
+            None
+        };
+        Ok((imported.is_some() || mods.is_some()).then_some(Compatibility { imported, mods }))
+    }
+}
+
+pub fn check_core(data: &Catalog, data_dir: &Path) -> Result<()> {
+    ensure!(
+        data.source() == Some(data_dir.canonicalize()?.as_path()),
+        "the mod core does not match --data-dir"
+    );
+    Ok(())
+}
+
+impl Compatibility {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.imported.is_some() || self.mods.is_some(),
+            "empty compatibility settings"
+        );
+        if let Some(save) = &self.imported {
+            save.validate()?;
+        }
+        if let Some(m) = &self.mods {
+            validate_ids(&m.ids)?;
+            validate_ids(&m.lua_ids)?;
+            ensure!(
+                !m.ids.is_empty()
+                    && m.lua_ids.is_empty() == m.lua_hash.is_none()
+                    && m.lua_ids.iter().all(|id| m.ids.contains(id)),
+                "invalid saved mod selection"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn report(&self, game: &Mission, state: &mut serde_json::Value) {
+        if let Some(save) = &self.imported {
+            state["bn_import"] = json!({
+                "version":save.version(), "name":save.name(),
+                "position":save.position(), "warnings":save.warnings()
+            });
+        }
+        if let Some(mods) = &self.mods {
+            state["mods"] = json!(mods);
+            if mods.lua_hash.is_some() {
+                state["speed"] = json!(game.world.speed());
+                #[cfg(feature = "lua")]
+                {
+                    state["lua_messages"] = json!(game.world.lua_messages().collect::<Vec<_>>());
+                }
+            }
+        }
+    }
+}
+
+/// Call this before Session::new so a restart uses the same initial state.
+pub fn activate(
+    game: &mut Mission,
+    data: &Catalog,
+    mut setup: Option<Compatibility>,
+    approved: &[String],
+) -> Result<()> {
+    let mods = setup.as_mut().and_then(|c| c.mods.as_mut());
+    ensure!(
+        mods.as_ref().map(|m| m.hash) == data.mod_hash(),
+        "mod data fingerprint mismatch"
+    );
+    ensure!(
+        mods.as_ref().map_or(&[][..], |m| m.lua_ids.as_slice()) == approved,
+        "restore requires the same explicit --lua-mods selection"
+    );
+    if !approved.is_empty() {
+        #[cfg(not(feature = "lua"))]
+        anyhow::bail!("--lua-mods requires a build with --features lua");
+        #[cfg(feature = "lua")]
+        {
+            let selection = mods.context("Lua requires a mod selection")?;
+            let ids = approved.iter().map(String::as_str).collect::<Vec<_>>();
+            let runtime = data.start_lua_checked(&ids, selection.lua_hash)?;
+            if runtime.requires_vehicles() && !game.world.vehicles_enabled() {
+                game.world.enable_vehicles(
+                    data.vehicle_catalog()?,
+                    game.calendar().unwrap_or_default(),
+                )?;
+            }
+            game.world.enable_lua(&runtime)?;
+            selection.lua_hash = Some(runtime.hash());
+        }
+    }
+    game.compatibility = setup.map(Into::into);
+    Ok(())
+}

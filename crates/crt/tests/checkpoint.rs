@@ -10,6 +10,8 @@ mod character;
 mod clock;
 #[path = "checkpoint/community.rs"]
 mod community;
+#[path = "checkpoint/compatibility.rs"]
+mod compatibility;
 #[path = "checkpoint/crafting.rs"]
 mod crafting;
 #[path = "checkpoint/direct.rs"]

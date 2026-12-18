@@ -234,6 +234,10 @@ fn prototype(row: &Value, rules: &Rules) -> Result<VehiclePrototype> {
 }
 
 impl VehicleCatalog {
+    pub(crate) fn load_layers(root: &Path, extra: &[std::path::PathBuf]) -> Result<Self> {
+        let (rows, base_len) = optional::rows_and_base_len(root, extra, KINDS)?;
+        Self::build_with_overlays(rows, base_len)
+    }
     pub fn load(root: &Path) -> Result<Self> {
         Self::build(optional::load(root, KINDS)?)
     }
@@ -250,10 +254,15 @@ impl VehicleCatalog {
         &self.0.groups
     }
     fn build(rows: Vec<Value>) -> Result<Self> {
+        let n = rows.len();
+        Self::build_with_overlays(rows, n)
+    }
+    fn build_with_overlays(rows: Vec<Value>, base_len: usize) -> Result<Self> {
         let mut rules = Rules::default();
         let mut raw = BTreeMap::new();
         let mut prototypes = vec![];
-        for mut row in rows {
+        for (index, mut row) in rows.into_iter().enumerate() {
+            let overlay = index >= base_len;
             if row["type"] == "mapgen" {
                 super::place::read(&mut rules, &row)?;
                 continue;
@@ -264,9 +273,10 @@ impl VehicleCatalog {
                     if row.get("copy-from").is_none() {
                         apply_edits(&mut row)?;
                     }
-                    ensure!(raw.insert(id, row).is_none(), "duplicate vehicle part");
+                    ensure!(overlay || !raw.contains_key(&id), "duplicate vehicle part");
+                    optional::insert_revision(&mut raw, id, row)?;
                 }
-                Some("vehicle") => prototypes.push((id, row)),
+                Some("vehicle") => prototypes.push((id, row, overlay)),
                 Some("vehicle_group") => {
                     rules
                         .groups
@@ -309,10 +319,10 @@ impl VehicleCatalog {
                 );
             }
         }
-        for (id, row) in prototypes {
+        for (id, row, overlay) in prototypes {
             let p = prototype(&row, &rules).with_context(|| format!("vehicle {id}"))?;
             ensure!(
-                rules.prototypes.insert(id, p).is_none(),
+                rules.prototypes.insert(id, p).is_none() || overlay,
                 "duplicate vehicle"
             );
         }

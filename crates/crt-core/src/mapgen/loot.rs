@@ -30,7 +30,7 @@ pub(super) struct ItemPlacement {
     x: Option<Range>,
     #[serde(default, deserialize_with = "present")]
     y: Option<Range>,
-    #[serde(default, deserialize_with = "defaulted::<_, 1>")]
+    #[serde(default, alias = "prob", deserialize_with = "defaulted::<_, 1>")]
     chance: Option<Range>,
     #[serde(default, deserialize_with = "defaulted::<_, 1>")]
     repeat: Option<Range>,

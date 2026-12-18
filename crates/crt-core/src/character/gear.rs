@@ -17,6 +17,9 @@ pub struct StartingItem {
     pub count: u32,
     pub charges: Option<u32>,
     pub ammo: Option<String>,
+    /// An existing detachable magazine. Do not substitute another compatible size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub magazine: Option<String>,
     pub container: Option<String>,
     pub contents: Vec<StartingItem>,
     pub flags: BTreeSet<String>,
@@ -37,11 +40,63 @@ pub(super) fn normalize(row: &mut Value) -> Result<()> {
     Ok(())
 }
 
+fn ordered_strings(value: &Value) -> Result<Vec<String>> {
+    if let Some(name) = value.as_str() {
+        return Ok(vec![name.into()]);
+    }
+    Ok(serde_json::from_value(value.clone())?)
+}
+
 pub(super) fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
     if let (Some(p), Some(c)) = (parent.get("items"), child.get_mut("items")) {
         optional::fill_missing(p, c)?;
     }
-    optional::fill_missing(parent, child)
+    // Extend and delete apply to this revision alone. Resolve field edits
+    // before descendants inherit the resulting lists, preserving list order.
+    let mut clean = parent.clone();
+    let object = clean
+        .as_object_mut()
+        .context("invalid character template")?;
+    object.remove("extend");
+    object.remove("delete");
+    optional::fill_missing(&clean, child)?;
+    for field in [
+        "professions",
+        "traits",
+        "allowed_locs",
+        "flags",
+        "forbidden_traits",
+        "forced_traits",
+        "allowed_traits",
+        "types",
+        "cancels",
+        "changes_to",
+        "prereqs",
+    ] {
+        let add = child["extend"].get(field);
+        let remove = child["delete"].get(field);
+        if add.is_none() && remove.is_none() {
+            continue;
+        }
+        let mut values: Vec<String> = child
+            .get(field)
+            .map(ordered_strings)
+            .transpose()?
+            .unwrap_or_default();
+        if let Some(extra) = add {
+            for name in ordered_strings(extra)? {
+                if !values.contains(&name) {
+                    values.push(name);
+                }
+            }
+        }
+        if let Some(deleted) = remove {
+            let exclude = crate::catalog::string_set(deleted)?;
+            values.retain(|v| !exclude.contains(v));
+        }
+        child[field] = serde_json::to_value(values)?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Default, Deserialize)]
