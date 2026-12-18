@@ -1,3 +1,5 @@
+#include "anatomy.h"
+#include "avatar.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_utility.h"
@@ -26,15 +28,29 @@
 #include "utils/path_info.h"
 
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
-/// Read the finalized item types, the heal action and the cost of swinging one fresh weapon.
+/// With an equal-sized attacker and a neutral hit roll, only positive middle weights
+/// participate in anatomy::select_body_part. Export hundredths to match CRT's integer draws.
+auto hit_parts() -> std::vector<bodypart_id> {
+    namespace ranges = std::ranges;
+    using namespace std::views;
+    return human_anatomy->get_bodyparts()
+         | filter([](const auto& part) { return part->hit_size_relative[1] > 0.0f; })
+         | ranges::to<std::vector>();
+}
+
+/// Read finalized items, including coverage on each possible target and an unmodified
+/// weapon's reach for the fresh avatar created by clear_all_state.
 auto write_items(JsonOut& json) -> void {
     const auto battery = itype_id("medium_battery_cell");
     const auto bandages = itype_id("bandages");
@@ -51,7 +67,7 @@ auto write_items(JsonOut& json) -> void {
     json.member("bandages.charges", bandages->charges_default());
     json.member("bandages.use_action.bandages_power", heal->bandages_power);
     json.member("bandages.use_action.move_cost", heal->move_cost);
-    for (const auto* name : {"bat", "cudgel"}) {
+    for (const auto* name : {"bat", "cudgel", "2h_flail_wood"}) {
         CAPTURE(name);
         const auto id = itype_id(name);
         REQUIRE(id.is_valid());
@@ -59,6 +75,7 @@ auto write_items(JsonOut& json) -> void {
         REQUIRE(weapon->count() == 1);
         json.member(id.str() + ".bashing", id->melee[DT_BASH]);
         json.member(id.str() + ".attack_cost", weapon->attack_cost());
+        json.member(id.str() + ".reach", weapon->reach_range(get_avatar()));
     }
     for (const auto* name : {"jacket_leather", "kevlar"}) {
         CAPTURE(name);
@@ -66,6 +83,10 @@ auto write_items(JsonOut& json) -> void {
         REQUIRE(id.is_valid());
         REQUIRE(id->armor.get() != nullptr);
         json.member(id.str() + ".material_thickness", id->armor->thickness);
+        const auto armor = item::spawn(id);
+        for (const auto& part : hit_parts()) {
+            json.member(id.str() + ".coverage." + part.id().str(), armor->get_coverage(part));
+        }
     }
     json.end_object();
 }
@@ -341,6 +362,12 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_zombies(json);
     json.member("items");
     write_items(json);
+    json.member("hit_weights");
+    json.start_object();
+    for (const auto& part : hit_parts()) {
+        json.member(part.id().str(), std::lround(part->hit_size_relative[1] * 100.0f));
+    }
+    json.end_object();
     json.member("lines");
     write_lines(json);
     json.member("steps");

@@ -7,7 +7,8 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    Catalog, Definition, Distance, Item, MapLibrary, MapSpec, Point, SpawnKind, ZombieKind,
+    BodyPart, Catalog, Definition, Distance, Item, MapLibrary, MapSpec, Point, SpawnKind,
+    ZombieKind,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -19,6 +20,7 @@ struct Reference {
     zombies: BTreeMap<String, BTreeMap<String, u16>>,
     // BN stores the heal actor's bandages_power as a float. Do not round it to a CRT integer.
     items: BTreeMap<String, f64>,
+    hit_weights: BTreeMap<String, u16>,
     lines: Vec<Line>,
     steps: Vec<Step>,
     maps: BTreeMap<String, Vec<[String; 2]>>,
@@ -83,18 +85,21 @@ fn compare_layer<'a>(
 }
 
 /// Check the BN reference values independently of CRT's combat and treatment rules.
-fn compare_fields<T: PartialEq + std::fmt::Display, const N: usize>(
+fn compare_fields<T: PartialEq + std::fmt::Display, K: AsRef<str>>(
     group: &str,
     expected: &BTreeMap<String, T>,
-    fields: [(&str, T); N],
+    fields: impl IntoIterator<Item = (K, T)>,
 ) -> Result<()> {
+    let mut count = 0;
     for (name, rust) in fields {
+        let name = name.as_ref();
+        count += 1;
         let bn = expected
             .get(name)
             .with_context(|| format!("BN missing {group} {name}"))?;
         ensure!(*bn == rust, "{group} {name}: BN {bn}, Rust {rust}");
     }
-    ensure!(expected.len() == N, "unexpected {group} fields");
+    ensure!(expected.len() == count, "unexpected {group} fields");
     Ok(())
 }
 
@@ -129,32 +134,59 @@ fn compare_stats(data: &Catalog, reference: &Reference) -> Result<()> {
         .battery_capacity()
         .context("Rust missing medium_battery_cell")?;
     let pack = data.bandage().context("Rust missing bandages")?;
-    let bat = data.weapon_stats(Item::Bat).context("Rust missing bat")?;
-    let cudgel = data
-        .weapon_stats(Item::Cudgel)
-        .context("Rust missing cudgel")?;
-    let kevlar = data
-        .armor_protection(Item::Kevlar)
-        .context("Rust missing kevlar")?;
-    let jacket = data
-        .armor_protection(Item::Jacket)
-        .context("Rust missing jacket_leather")?;
     compare_fields(
-        "items",
-        &reference.items,
-        [
-            ("medium_battery_cell.capacity", f64::from(capacity)),
-            ("bandages.charges", f64::from(pack.charges)),
-            ("bandages.use_action.bandages_power", f64::from(pack.power)),
-            ("bandages.use_action.move_cost", f64::from(pack.move_cost)),
-            ("bat.bashing", f64::from(bat.bashing)),
-            ("bat.attack_cost", f64::from(bat.attack_cost)),
-            ("cudgel.bashing", f64::from(cudgel.bashing)),
-            ("cudgel.attack_cost", f64::from(cudgel.attack_cost)),
-            ("jacket_leather.material_thickness", f64::from(jacket)),
-            ("kevlar.material_thickness", f64::from(kevlar)),
-        ],
-    )
+        "hit_weights",
+        &reference.hit_weights,
+        BodyPart::ALL
+            .into_iter()
+            .map(BodyPart::id)
+            .zip(data.hit_weights()),
+    )?;
+    let mut fields = vec![
+        (
+            "medium_battery_cell.capacity".to_owned(),
+            f64::from(capacity),
+        ),
+        ("bandages.charges".to_owned(), f64::from(pack.charges)),
+        (
+            "bandages.use_action.bandages_power".to_owned(),
+            f64::from(pack.power),
+        ),
+        (
+            "bandages.use_action.move_cost".to_owned(),
+            f64::from(pack.move_cost),
+        ),
+    ];
+    for item in Item::WEAPONS {
+        let id = item.id();
+        let stats = data
+            .weapon_stats(item)
+            .with_context(|| format!("Rust missing {id}"))?;
+        fields.extend([
+            (format!("{id}.bashing"), f64::from(stats.bashing)),
+            (format!("{id}.attack_cost"), f64::from(stats.attack_cost)),
+            (format!("{id}.reach"), f64::from(stats.reach)),
+        ]);
+    }
+    for item in Item::ARMORS {
+        let id = item.id();
+        let stats = data
+            .armor_stats(item)
+            .with_context(|| format!("Rust missing {id}"))?;
+        fields.push((
+            format!("{id}.material_thickness"),
+            f64::from(stats.protection),
+        ));
+        for part in BodyPart::ALL {
+            let coverage = if stats.covers(part) {
+                stats.coverage
+            } else {
+                0
+            };
+            fields.push((format!("{id}.coverage.{}", part.id()), f64::from(coverage)));
+        }
+    }
+    compare_fields("items", &reference.items, fields)
 }
 
 fn compare_step(data: &Catalog, step: &Step) -> Result<()> {
@@ -292,11 +324,12 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
         reference.items.len(),
+        reference.hit_weights.len(),
         reference.lines.len(),
         reference.steps.len()
     );
