@@ -81,6 +81,65 @@ fn mapgen_prints_a_plain_seeded_preview() {
     assert_ne!(first.lines().next(), second.lines().next());
 }
 
+/// The same stadium has one monster or several on a single square depending on the seed.
+/// Check the visible marker and every listed placement in both display languages.
+#[test]
+fn mapgen_localizes_the_spawn_overlay_and_lists_overlaps() {
+    let ko = success(&["--mapgen", "stadium_1_2", "--spawns", "map", "--seed", "42"]);
+    let en = success(&["--spawns", "map", "--mapgen", "stadium_1_2", "--lang", "en"]);
+    for (output, monster, legend, count) in [
+        (ko, '&', "! 아이템  M 몬스터  & 겹침", 6),
+        (en, 'M', "! Item  M Monster  & Overlap", 1),
+    ] {
+        let rows: Vec<_> = output.lines().collect();
+        assert_eq!(rows[13].chars().nth(11), Some(monster));
+        assert_eq!(rows[18].chars().nth(16), Some('!'));
+        assert!(rows[25].starts_with(legend));
+        let placements = &rows[26..];
+        assert_eq!(placements.len(), count + 1);
+        assert!(placements[..count]
+            .iter()
+            .all(|line| line.starts_with("(11, 12)  M  mon_zombie_") && line.ends_with(" × 1")));
+        assert_eq!(placements[count], "(16, 17)  !  cleats × 1");
+    }
+}
+
+/// A script should receive stable JSON with zero-based coordinates, even for an empty map.
+#[test]
+fn spawn_json_is_reproducible_and_language_independent() {
+    let first = success(&["--mapgen", "stadium_1_2", "--spawns", "json"]);
+    assert_eq!(
+        first,
+        success(&[
+            "--lang",
+            "en",
+            "--seed",
+            "0",
+            "--spawns",
+            "json",
+            "--mapgen",
+            "stadium_1_2"
+        ])
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&first).unwrap(),
+        json!({
+            "id":"stadium_1_2", "seed":0, "size":[24,24],
+            "spawns":[
+                {"kind":"item","id":"cleats","position":[16,17],"count":1},
+                {"kind":"monster","id":"mon_zombie_tough","position":[11,12],"count":1}
+            ]
+        })
+    );
+    let empty = success(&["--seed", "42", "--mapgen", "cabin_3", "--spawns", "json"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&empty).unwrap(),
+        json!({
+            "id":"cabin_3", "seed":42, "size":[24,24], "spawns":[]
+        })
+    );
+}
+
 /// The public demo and a replay of the same keys should transmit with five turns left.
 #[test]
 fn winning_replay_is_deterministic() {
@@ -135,6 +194,28 @@ fn invalid_arguments_return_failure() {
         (&["--mapgen", "cabin_3", "--survival"], "only available"),
         (&["--mapgen"], "requires a map id"),
         (&["--mapgen", "--seed", "42"], "requires a map id"),
+        (&["--spawns"], "requires map or json"),
+        (
+            &["--mapgen", "cabin_3", "--spawns", "csv"],
+            "requires map or json",
+        ),
+        (
+            &["--spawns", "map", "--spawns", "json"],
+            "only be used once",
+        ),
+        (&["--spawns", "map"], "requires --mapgen"),
+        (&["--replay", ".", "--spawns", "json"], "requires --mapgen"),
+        (&["--list-maps", "--spawns", "map"], "requires --mapgen"),
+        (
+            &["--mapgen", "cabin_3", "--spawns", "map", "--survival"],
+            "only available",
+        ),
+        (
+            &[
+                "--mapgen", "cabin_3", "--spawns", "json", "--save", "unused",
+            ],
+            "only available",
+        ),
         (&["--list-maps", "--seed", "42"], "--list-maps"),
         (&["--mapgen", "cabin_3", "--demo"], "choose one"),
         (&["--list-maps", "--mapgen", "cabin_3"], "choose one"),
@@ -174,7 +255,9 @@ fn invalid_arguments_return_failure() {
             "{args:?}: {err}"
         );
     }
-    assert!(success(&["--data-dir", "missing-dir", "--help"]).contains("Cataclysm: Rusty Twilight"));
+    let help = success(&["--data-dir", "missing-dir", "--help"]);
+    assert!(help.contains("Cataclysm: Rusty Twilight"));
+    assert!(help.contains("--mapgen ID [--spawns map|json]"));
 }
 
 /// Redirecting the default command should yield one Korean frame without control sequences.

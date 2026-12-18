@@ -1,15 +1,17 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
 mod inventory;
+mod preview;
 #[cfg(test)]
 mod tests;
 mod valley;
 
 use std::fmt::Display;
 
+pub use preview::{preview, SpawnFormat};
 use valley::Guide;
 
-use crt_core::{Cell, Direction, Item, Map, Outcome, Point, ZombieKind, MOVES_PER_TURN};
+use crt_core::{Cell, Direction, Item, Outcome, Point, ZombieKind, MOVES_PER_TURN};
 
 use crate::controls::{Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
@@ -465,29 +467,4 @@ impl View {
         }
         lines.join("\n")
     }
-}
-
-/// Show the catalog symbols directly, with furniture drawn on top of connected terrain.
-pub fn preview(map: &Map, id: &str, seed: u64, language: Language) -> String {
-    let mut lines = vec![format!(
-        "{id}  |  {}×{}  |  {} {seed}",
-        map.width(),
-        map.height(),
-        language.text("시드", "Seed")
-    )];
-    for y in 0..map.height() {
-        let mut row = String::new();
-        for x in 0..map.width() {
-            let pos = Point { x, y };
-            let symbol = map
-                .at(pos)
-                .and_then(|c| c.furniture)
-                .map(|f| f.symbol)
-                .or_else(|| map.terrain_symbol(pos))
-                .expect("preview coordinates within map");
-            row.push(symbol);
-        }
-        lines.push(row);
-    }
-    lines.join("\n")
 }

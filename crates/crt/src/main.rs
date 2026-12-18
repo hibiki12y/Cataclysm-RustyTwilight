@@ -19,16 +19,17 @@ use crt_core::{Catalog, Item};
 
 use controls::{Mode, Session};
 use mission::{Mission, Phase};
-use view::{Language, View};
+use view::{Language, SpawnFormat, View};
 
 const NAME: &str = "Cataclysm: Rusty Twilight";
 const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select data/json";
 
 const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival]
     [--load PATH] [--save PATH]
-    [--check-data | --list-maps | --mapgen ID | --overmap | --route | --demo | --replay KEYS]
+    [--check-data | --list-maps | --mapgen ID [--spawns map|json] |
+     --overmap | --route | --demo | --replay KEYS]
 
-  --data-dir PATH  BN JSON directory (data/json by default)
+  --data-dir PATH  BN JSON and JSONC directory (data/json by default)
   --lang ko|en     Display language (Korean by default)
   --seed N|random  Choose a valley or map preview seed (u64)
   --survival       Start the valley with gear and three zombie types (default seed 42).
@@ -36,9 +37,12 @@ const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--su
   --save PATH      Save on exit or after replay. Also sets the manual save path.
   --overmap        Print the regional map (default seed 0, or 42 with --survival)
   --route          Print a winning sequence for --replay
-  --check-data     Validate tiles, palettes, supported maps and the mission
+  --check-data     Validate tiles, palettes, supported maps, spawns and the mission
   --list-maps      List available BN mapgen ids, one per line
   --mapgen ID      Preview one 24x24 terrain and furniture map (default seed 0)
+  --spawns map|json  With --mapgen, overlay placements or print JSON.
+                     Reads item, monster, place_item and place_monster only.
+                     Coordinates start at [0,0] in the top left.
   --demo           Play a winning route and print the final map
   --replay KEYS    Simulate keys and print the final state as JSON
   -h, --help       Show help
@@ -82,6 +86,7 @@ fn main() -> Result<()> {
     let mut command = Command::Play;
     let mut language = Language::default();
     let mut seed = None;
+    let mut spawns = None;
     let mut survival = false;
     let mut data_dir = None;
     let mut load_path = None;
@@ -146,6 +151,15 @@ fn main() -> Result<()> {
                 continue;
             }
             Some("--list-maps") => Command::ListMaps,
+            Some("--spawns") => {
+                ensure!(spawns.is_none(), "--spawns can only be used once");
+                spawns = Some(match args.next().as_deref().and_then(|v| v.to_str()) {
+                    Some("map") => SpawnFormat::Map,
+                    Some("json") => SpawnFormat::Json,
+                    _ => bail!("--spawns requires map or json"),
+                });
+                continue;
+            }
             Some("--mapgen") => Command::Mapgen(
                 args.next()
                     .and_then(|v| v.into_string().ok())
@@ -170,6 +184,10 @@ fn main() -> Result<()> {
         command = selected;
     }
 
+    ensure!(
+        spawns.is_none() || matches!(command, Command::Mapgen(_)),
+        "--spawns requires --mapgen ID"
+    );
     ensure!(
         load_path.is_none() || (seed.is_none() && !survival),
         "--load restores its own seed and mode. Omit --seed and --survival"
@@ -208,10 +226,10 @@ fn main() -> Result<()> {
         Command::Mapgen(id) => {
             let seed = seed.unwrap_or(0);
             let (catalog, maps) = load_maps()?;
-            let map = maps
-                .build(&catalog, &id, seed)
+            let generated = maps
+                .build_populated(&catalog, &id, seed)
                 .context("could not generate map. Use --list-maps for supported ids")?;
-            println!("{}", view::preview(&map, &id, seed, language));
+            println!("{}", view::preview(&generated, &id, seed, language, spawns));
         }
         Command::CheckData => {
             let (data, checked) = Catalog::check(&data_dir).context(DATA_HINT)?;
