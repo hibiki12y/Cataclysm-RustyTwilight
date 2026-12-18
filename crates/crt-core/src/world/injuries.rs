@@ -523,6 +523,16 @@ impl World<'_> {
         }
     }
 
+    /// Starvation, dehydration and overdoses target the torso directly.
+    pub(super) fn die_from_needs(&mut self) {
+        if let Some(health) = &mut self.injuries {
+            health.parts[BodyPart::Torso.main_index()].hp = 0;
+        }
+        self.hp = 0;
+        self.running = false;
+        self.reset_aim();
+    }
+
     /// Advance an explicit amount of world time, in hundredths of a second.
     /// Unlike an action cost, this duration is already adjusted for speed.
     pub fn advance_time(&mut self, mut moves: u32) -> Result<()> {
@@ -543,9 +553,13 @@ impl World<'_> {
                 let partial = self.elapsed_moves % u64::from(MOVES_PER_TURN);
                 moves.min(MOVES_PER_TURN - partial as u32)
             };
+            let slice = self.until_needs_tick(slice);
             let slice = self.until_detonation(self.elapsed_moves, slice);
             self.advance_clock(Outcome::Waited, 0, slice, load);
             moves -= slice;
+            if self.woke_up() {
+                break;
+            }
         }
         Ok(())
     }

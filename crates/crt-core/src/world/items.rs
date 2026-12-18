@@ -4,6 +4,7 @@ mod ammunition;
 mod armor;
 mod batteries;
 mod durability;
+mod food;
 mod liquids;
 pub(super) mod snapshot;
 mod zones;
@@ -12,6 +13,7 @@ pub use ammunition::RangedWeaponState;
 pub(super) use armor::Worn;
 pub use batteries::BatteryState;
 pub use durability::WeaponCondition;
+pub use food::{FoodState, Freshness};
 pub use liquids::LiquidStack;
 pub(super) use zones::Ground;
 
@@ -89,6 +91,8 @@ pub(super) struct Batch {
     pub(super) contents: Option<LiquidStack>,
     /// All untouched copies share the initial charge until one is isolated.
     battery_charges: Option<u32>,
+    /// World clock when perishable food, including a vessel's contents, was created.
+    born_at: u64,
     /// Number of whole BN damage increments. Worn weapons are isolated.
     damage: u32,
 }
@@ -139,6 +143,8 @@ pub(super) struct Items {
     quantities: BTreeMap<Item, Quantities>,
     weapon: Option<u64>,
     ammo: ammunition::Ammunition,
+    /// Remaining servings or loose rounds in an opened pack.
+    portions: BTreeMap<u64, u16>,
     pub(super) worn: Worn,
 }
 
@@ -213,16 +219,22 @@ impl Items {
         self.weapon == Some(id) || self.worn.ids().any(|worn| worn == id)
     }
 
-    /// Remove one carried unit from a batch. Isolate a specific physical
+    /// Remove one unit from a batch. Isolate a specific physical
     /// object first if the caller needs to preserve the other ids.
     fn consume_one(&mut self, first: u64) {
-        let batch = self.batches.get_mut(&first).expect("carried batch");
-        let quantities = self.quantities.get_mut(&batch.kind).expect("carried item");
-        quantities.carried -= 1;
+        let batch = self.batches.get_mut(&first).expect("live batch");
+        let quantities = self.quantities.get_mut(&batch.kind).expect("live item");
         quantities.total -= 1;
         batch.count -= 1;
-        if batch.count == 0 {
+        let (kind, position, empty) = (batch.kind, batch.position, batch.count == 0);
+        if let Some(p) = position {
+            self.remove_ground(p, kind, 1);
+        } else {
+            quantities.carried -= 1;
+        }
+        if empty {
             self.batches.remove(&first);
+            self.portions.remove(&first);
             self.ammo.discard(first, &mut self.quantities);
         }
     }
@@ -308,6 +320,11 @@ impl World<'_> {
         let batch = Batch {
             kind: item,
             position,
+            born_at: if self.needs.is_some() && self.map.catalog().food_stats(item).is_some() {
+                self.elapsed_moves
+            } else {
+                0
+            },
             count,
             contents: None,
             battery_charges: self
@@ -544,6 +561,7 @@ impl World<'_> {
                     count,
                     contents: None,
                     battery_charges: None,
+                    born_at: 0,
                     damage: 0,
                 },
             );

@@ -111,3 +111,11 @@
   onto the same tile leaves the weapon there for deliberate pickup.
 - Use the actual campaign commands in help examples. On seed 42 the first
   attempt to reach the eastern exit stops in combat near the shelter.
+- Check both access and placement when adding shelter supplies. On seed 42
+  the northeast wall is in reach but does not accept a pile. Verify the
+  actual items on the north floor after starting in all four rotations.
+- Compare finalized food slots with BN even if an item changed type.
+  The AMMO record fungal_seeds still inherits the four servings and
+  UNSAFE_CONSUME flag from its COMESTIBLE parent.
+- Test sleep against a thrown grenade beyond fragment range. The fuse
+  must wake the player on time even if the attack deals no damage.

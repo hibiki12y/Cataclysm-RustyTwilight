@@ -1,0 +1,287 @@
+//! Optional metabolism for a baseline human. Five-minute ticks are aligned to
+//! the world clock, so one long rest and a sequence of waits use the same rolls.
+
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+
+use super::{Injuries, World, MOVES_PER_TURN};
+use crate::{random::Random, FoodStats, NeedsRates};
+
+const DAY_KCAL: i32 = 2500;
+const CAPACITY: i32 = DAY_KCAL * 7;
+const TICK: u32 = MOVES_PER_TURN * 300;
+const NEEDS_SEED: u64 = 0x6e65_6564_735f_726e;
+const MAX_DEBT: i32 = 6 * 24 * 60;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NeedDeath {
+    Starvation,
+    Dehydration,
+    Overdose,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Needs {
+    pub stored_kcal: i32,
+    pub healthy_kcal: i32,
+    pub stomach_kcal: i32,
+    /// Energy missing from the seven-day reserve, after food in the stomach.
+    pub hunger: i32,
+    pub thirst: i32,
+    pub fatigue: i32,
+    /// Minutes of sleep debt.
+    pub sleep_deprivation: i32,
+    pub health: i32,
+    pub stimulant: i32,
+    pub sickness_seconds: u32,
+    pub bloated_seconds: u32,
+    pub parasites: bool,
+    pub death: Option<NeedDeath>,
+    rolls: Random,
+    #[serde(skip)]
+    sleeping: bool,
+}
+
+fn rounded(rolls: &mut Random, value: f32) -> i32 {
+    let floor = value as i32;
+    floor.saturating_add(i32::from(
+        value.fract() > 0.0 && rolls.uniform() < f64::from(value.fract()),
+    ))
+}
+
+impl Needs {
+    fn new(seed: u64) -> Self {
+        Self {
+            stored_kcal: CAPACITY - 100,
+            healthy_kcal: CAPACITY,
+            stomach_kcal: 0,
+            hunger: 100,
+            thirst: 0,
+            fatigue: 0,
+            sleep_deprivation: 0,
+            health: 0,
+            stimulant: 0,
+            sickness_seconds: 0,
+            bloated_seconds: 0,
+            parasites: false,
+            death: None,
+            rolls: Random(seed ^ NEEDS_SEED),
+            sleeping: false,
+        }
+    }
+
+    pub(super) fn reseed(&mut self, seed: u64) {
+        self.rolls = Random(seed ^ NEEDS_SEED);
+    }
+
+    pub(super) fn validate(&self, hp: u16) -> Result<()> {
+        ensure!(
+            self.healthy_kcal == CAPACITY
+                && (0..=CAPACITY).contains(&self.stored_kcal)
+                && (self.stored_kcal > 0 || self.death.is_some())
+                && self.stomach_kcal >= 0
+                && self.hunger == self.deficit()
+                && self.thirst >= -100
+                && self.fatigue >= 0
+                && (0..=MAX_DEBT).contains(&self.sleep_deprivation)
+                && (-200..=200).contains(&self.health)
+                && self.bloated_seconds <= 300
+                && self.sickness_seconds <= 86400,
+            "invalid survival needs"
+        );
+        if let Some(death) = self.death {
+            ensure!(
+                hp == 0 && self.fatal() == Some(death),
+                "invalid cause of death"
+            );
+        }
+        Ok(())
+    }
+
+    fn deficit(&self) -> i32 {
+        (CAPACITY - self.stored_kcal - self.stomach_kcal).max(0)
+    }
+
+    fn fatal(&self) -> Option<NeedDeath> {
+        if self.stimulant > 250 || self.stimulant < -200 {
+            Some(NeedDeath::Overdose)
+        } else if self.stored_kcal == 0 {
+            Some(NeedDeath::Starvation)
+        } else if self.thirst >= 1200 {
+            Some(NeedDeath::Dehydration)
+        } else {
+            None
+        }
+    }
+
+    /// Linear interpolation at the BN thirst and energy thresholds.
+    pub fn speed_penalty(&self) -> u32 {
+        let thirst = match self.thirst {
+            ..=240 => 0,
+            241..=480 => (self.thirst - 240) * 25 / 240,
+            481..=600 => 25 + (self.thirst - 480) * 25 / 120,
+            n => 50 + (n.min(1200) - 600) * 25 / 600,
+        };
+        let k = self.stored_kcal as f32 / CAPACITY as f32;
+        let hunger = if k < 0.1 {
+            90.0 - 400.0 * k
+        } else {
+            ((0.5 - k) * 125.0).max(0.0)
+        };
+        thirst as u32 + hunger.round() as u32 + if self.sickness_seconds > 0 { 20 } else { 0 }
+    }
+
+    pub(super) fn absorb(&mut self, stats: FoodStats, no_bloat: bool) {
+        let mut kcal = stats.effective_kcal();
+        if self.parasites {
+            kcal /= 2;
+        }
+        self.stomach_kcal = self.stomach_kcal.saturating_add(kcal).max(0);
+        self.thirst = self.thirst.saturating_sub(stats.quench).max(-100);
+        if !no_bloat && (self.stomach_kcal > CAPACITY - self.stored_kcal || self.thirst < 0) {
+            self.bloated_seconds = 300;
+        }
+        self.hunger = self.deficit();
+        self.health = self.health.saturating_add(stats.healthy).clamp(-200, 200);
+        self.fatigue = self.fatigue.saturating_sub(stats.fatigue_mod).max(0);
+        let stim = stats.stimulant;
+        let cap = stim.saturating_mul(3);
+        if (stim > 0 && self.stimulant < cap) || (stim < 0 && self.stimulant > cap) {
+            let next = self.stimulant.saturating_add(stim);
+            self.stimulant = if stim > 0 {
+                next.min(cap)
+            } else {
+                next.max(cap)
+            };
+        }
+    }
+
+    pub(super) fn ingest(&mut self, stats: FoodStats, no_bloat: bool, rates: NeedsRates) {
+        self.absorb(stats, no_bloat);
+        if stats.parasites > 0 && self.rolls.below(u64::from(stats.parasites)) == 0 {
+            self.parasites = true;
+        }
+        if stats.contamination > 0
+            && self.rolls.below(100) < u64::from(stats.contamination)
+            && self.health <= rates.health_threshold
+        {
+            let span = u64::from(rates.sickness_max - rates.sickness_min) + 1;
+            let duration = rates.sickness_min + self.rolls.below(span) as u32;
+            self.sickness_seconds = self.sickness_seconds.saturating_add(duration).min(86400);
+        }
+    }
+
+    fn tick(&mut self, rates: NeedsRates, pain: u16, slow_thirst: bool) {
+        // stomach_contents::get_digest_rates uses 100 kcal or half the meal,
+        // whichever is larger, capped by what remains in the stomach.
+        let digest = (self.stomach_kcal / 2 + self.stomach_kcal % 2)
+            .max(100)
+            .min(self.stomach_kcal);
+        self.stomach_kcal -= digest;
+        let burn = rounded(&mut self.rolls, rates.hunger * DAY_KCAL as f32 / 288.0);
+        self.stored_kcal = ((self.stored_kcal + digest).min(CAPACITY) - burn).max(0);
+        self.hunger = self.deficit();
+        let thirst = rates.thirst * if slow_thirst { 0.7 } else { 1.0 };
+        self.thirst = self.thirst.saturating_add(rounded(&mut self.rolls, thirst));
+        self.death = self.fatal();
+        if self.death.is_some() {
+            return;
+        }
+        if self.sleeping {
+            let recovery = rounded(&mut self.rolls, (2.0 - f32::from(pain) / 60.0).max(0.0));
+            self.fatigue = (self.fatigue - recovery).max(0);
+            self.sleep_deprivation = (self.sleep_deprivation - recovery * 15 / 2).max(0);
+        } else if self.fatigue < 1050 {
+            let added = rounded(&mut self.rolls, rates.fatigue);
+            self.fatigue = self.fatigue.saturating_add(added).min(1050);
+            self.sleep_deprivation = self
+                .sleep_deprivation
+                .saturating_add(added.saturating_mul(5))
+                .min(MAX_DEBT);
+        }
+        self.stimulant -= self.stimulant.signum();
+    }
+}
+
+impl World<'_> {
+    pub fn enable_needs(&mut self) -> Result<()> {
+        ensure!(
+            self.survivor.is_some()
+                && self.elapsed_moves == 0
+                && self.hp > 0
+                && self.needs.is_none(),
+            "survival needs require a new, live survivor"
+        );
+        self.needs = Some(Needs::new(self.combat.0));
+        Ok(())
+    }
+
+    pub fn needs(&self) -> Option<&Needs> {
+        self.needs.as_ref()
+    }
+
+    /// Sleep for up to the supplied world moves. A hit, full rest or a
+    /// life-threatening need wakes the survivor before the requested time.
+    pub fn sleep(&mut self, moves: u32) -> Result<()> {
+        ensure!(
+            moves > 0 && self.hp > 0 && self.needs.is_some(),
+            "cannot sleep"
+        );
+        self.running = false;
+        self.reset_aim();
+        self.needs.as_mut().expect("needs enabled").sleeping = true;
+        let result = self.advance_time(moves);
+        self.needs.as_mut().expect("needs enabled").sleeping = false;
+        result
+    }
+
+    pub(super) fn until_needs_tick(&self, moves: u32) -> u32 {
+        if self.needs.is_none() {
+            return moves;
+        }
+        moves.min(TICK - (self.elapsed_moves % u64::from(TICK)) as u32)
+    }
+
+    pub(super) fn woke_up(&self) -> bool {
+        self.needs.as_ref().is_some_and(|n| {
+            n.sleeping
+                && (self.damage_taken > 0
+                    || self.blocked_damage > 0
+                    || self.combat_report().is_some()
+                    || self.ranged_report().is_some()
+                    || n.thirst >= 600
+                    || n.stored_kcal <= DAY_KCAL
+                    || (n.fatigue == 0 && self.elapsed_moves % u64::from(TICK) == 0))
+        })
+    }
+
+    pub(super) fn advance_needs(&mut self, start: u64) {
+        if self.hp == 0 || self.needs.is_none() {
+            return;
+        }
+        let period = u64::from(TICK);
+        let ticks = self.elapsed_moves / period - start / period;
+        let seconds = (self.elapsed_moves / u64::from(MOVES_PER_TURN)
+            - start / u64::from(MOVES_PER_TURN)) as u32;
+        let slow_thirst = ticks > 0
+            && self.worn_armor_ids().any(|id| {
+                self.instance(id)
+                    .and_then(|it| self.item_definition(it.kind))
+                    .is_some_and(|d| d.flags.contains("SLOWS_THIRST"))
+            });
+        let pain = self.injuries.as_ref().map_or(0, Injuries::pain);
+        let rates = self.map.catalog().needs_rates();
+        let state = self.needs.as_mut().expect("needs enabled");
+        state.sickness_seconds = state.sickness_seconds.saturating_sub(seconds);
+        state.bloated_seconds = state.bloated_seconds.saturating_sub(seconds);
+        for _ in 0..ticks {
+            state.tick(rates, pain, slow_thirst);
+            if state.death.is_some() {
+                self.die_from_needs();
+                break;
+            }
+        }
+    }
+}

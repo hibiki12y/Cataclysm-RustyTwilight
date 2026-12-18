@@ -294,6 +294,29 @@ fn a_timed_grenade_blast_respects_cover_and_fractional_time() {
     assert_eq!(w.ranged_report(), None);
 }
 
+/// A distant detonation wakes a sleeping player at the fuse deadline
+/// even when neither the pressure wave nor the fragments reach them.
+#[test]
+fn a_missed_blast_interrupts_sleep_without_damage() {
+    let data = fixture(vec![]);
+    let mut w = world(&data, "..............");
+    w.enable_needs().unwrap();
+    let bomb = take(&mut w, "bomb");
+    w.apply(Throw {
+        id: bomb,
+        target: p(7),
+    });
+    let deadline = w.active_explosives()[0].detonate_at;
+    assert!(w.active_explosives()[0].position.x > 4);
+    w.sleep(60 * 100).unwrap();
+    assert_eq!(w.elapsed_moves(), deadline);
+    assert_eq!(w.hp(), 100);
+    assert_eq!(w.damage_taken(), 0);
+    assert!(w.active_explosives().is_empty());
+    w.sleep(60 * 100).unwrap();
+    assert_eq!(w.elapsed_moves(), deadline + 6000);
+}
+
 /// A grenade must still tick in an empty world. A thrown explosive cartridge
 /// is just an item, unlike a cartridge launched from the gun.
 #[test]

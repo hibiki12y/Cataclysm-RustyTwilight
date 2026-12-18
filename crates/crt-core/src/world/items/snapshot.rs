@@ -14,6 +14,10 @@ use crate::{fingerprint::Fingerprint, Catalog, Map, Point, Side};
 
 const MAX_OBJECTS: u64 = 1 << 20;
 
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct Inventory {
@@ -36,6 +40,8 @@ struct Object {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     charges: Option<u32>,
     damage: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    born_at: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -127,6 +133,9 @@ impl World<'_> {
             add(resolve(data, &bomb.item_id)?);
         }
         let mut hash = Fingerprint::new();
+        if self.needs.is_some() {
+            hash.record(&data.needs_rates())?;
+        }
         for (id, kind) in kinds {
             let definition = self.item_definition(kind);
             hash.record(&(
@@ -135,6 +144,9 @@ impl World<'_> {
                 self.weapon_stats(kind),
                 self.armor_stats(kind),
             ))?;
+            if self.needs.is_some() {
+                hash.record(&data.food_stats(kind))?;
+            }
             if self.combat_enabled() {
                 hash.record(&(
                     self.weapon_durability(kind),
@@ -163,6 +175,7 @@ impl World<'_> {
             position: batch.position,
             charges: batch.battery_charges,
             damage: batch.damage,
+            born_at: batch.born_at,
             liquid: batch
                 .contents
                 .map(|l| (l.id, self.item_id(l.kind).to_owned(), l.charges)),
@@ -183,7 +196,7 @@ impl World<'_> {
                 .loads
                 .get(&holder)
                 .map(|load| (self.item_id(load.ammo).to_owned(), load.rounds)),
-            loose: ammo.loose.get(&id).copied(),
+            loose: self.items.portions.get(&id).copied(),
         }
     }
 
@@ -220,7 +233,15 @@ impl World<'_> {
             "missing item definition {}",
             obj.kind
         );
+        ensure!(
+            obj.born_at == 0
+                || (self.needs.is_some()
+                    && obj.born_at <= self.elapsed_moves
+                    && (obj.liquid.is_some() || data.food_stats(kind).is_some())),
+            "invalid food age"
+        );
         let mut batch = Batch {
+            born_at: obj.born_at,
             kind,
             position: obj.position,
             count: obj.count,
@@ -286,7 +307,7 @@ impl World<'_> {
         let batch = self.restore_object(&rec.object, ids, false)?;
         let id = rec.object.id;
         let data = self.map.catalog();
-        if rec.magazine.is_some() || rec.load.is_some() || rec.loose.is_some() {
+        if rec.magazine.is_some() || rec.load.is_some() {
             ensure!(
                 self.ranged_enabled() && batch.units() == 1,
                 "unexpected ammunition state"
@@ -295,12 +316,17 @@ impl World<'_> {
         if let Some(rounds) = rec.loose {
             ensure!(
                 rounds > 0
-                    && data.ammo_stats(batch.kind).is_some()
+                    && batch.units() == 1
+                    && ((self.ranged_enabled() && data.ammo_stats(batch.kind).is_some())
+                        || (self.needs.is_some()
+                            && data
+                                .food_stats(batch.kind)
+                                .is_some_and(|stats| rounds <= stats.portions)))
                     && rec.magazine.is_none()
                     && rec.load.is_none(),
-                "invalid loose ammunition"
+                "invalid remaining charges"
             );
-            self.items.ammo.loose.insert(id, rounds);
+            self.items.portions.insert(id, rounds);
         }
         let gun = data.gun_stats(batch.kind);
         let mut holder = id;

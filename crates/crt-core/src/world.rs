@@ -8,6 +8,7 @@ mod encounter;
 mod injuries;
 mod items;
 mod movement;
+mod needs;
 mod ranged;
 mod snapshot;
 mod survivor;
@@ -21,8 +22,10 @@ pub use combat::{
 };
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
-    BatteryState, Item, ItemInstance, LiquidStack, RangedWeaponState, WeaponCondition,
+    BatteryState, FoodState, Freshness, Item, ItemInstance, LiquidStack, RangedWeaponState,
+    WeaponCondition,
 };
+pub use needs::{NeedDeath, Needs};
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
 pub use snapshot::WorldSnapshot;
 pub use survivor::Survivor;
@@ -65,6 +68,9 @@ pub enum Action {
     ToggleInstance(u64),
     SetShieldSide(u64, Side),
     Pickup(u64),
+    Consume(u64),
+    /// Requested sleep in world moves, with 100 moves per second.
+    Sleep(u32),
     /// Request up to this many units from a nearby charger.
     Charge {
         id: u64,
@@ -125,6 +131,11 @@ pub enum Outcome<I = Item> {
     HandsBusy,
     MissingGear(I),
     PickedUp(I),
+    Consumed(I),
+    TooFull,
+    Spoiled,
+    NotFood,
+    Slept,
     Dropped(I),
     TooHeavy,
     NeedsContainer,
@@ -184,6 +195,11 @@ impl<I> Outcome<I> {
             Self::HandsBusy => Outcome::HandsBusy,
             Self::MissingGear(value) => Outcome::MissingGear(map(value)?),
             Self::PickedUp(value) => Outcome::PickedUp(map(value)?),
+            Self::Consumed(value) => Outcome::Consumed(map(value)?),
+            Self::TooFull => Outcome::TooFull,
+            Self::Spoiled => Outcome::Spoiled,
+            Self::NotFood => Outcome::NotFood,
+            Self::Slept => Outcome::Slept,
             Self::Dropped(value) => Outcome::Dropped(map(value)?),
             Self::TooHeavy => Outcome::TooHeavy,
             Self::NeedsContainer => Outcome::NeedsContainer,
@@ -233,6 +249,7 @@ pub struct World<'a> {
     player: Point,
     elapsed_moves: u64,
     survivor: Option<Survivor>,
+    needs: Option<Needs>,
     running: bool,
     stopped_running: bool,
     pub distance: Distance,
@@ -277,6 +294,7 @@ impl<'a> World<'a> {
             player,
             elapsed_moves: 0,
             survivor: None,
+            needs: None,
             running: false,
             stopped_running: false,
             distance: Distance::default(),
@@ -379,6 +397,9 @@ impl<'a> World<'a> {
         }
         if let Some(ranged) = &mut self.ranged {
             ranged.reseed(seed);
+        }
+        if let Some(needs) = &mut self.needs {
+            needs.reseed(seed);
         }
         self.drop_rolls = Random(seed);
         self.hit_rolls = Random(seed ^ HIT_SEED);
@@ -519,6 +540,20 @@ impl<'a> World<'a> {
                 self.set_shield_side(id, side)
             }
             Action::Pickup(id) => self.pickup(id),
+            Action::Consume(id) => {
+                cost = 250;
+                match self.consume_food(id) {
+                    Ok(item) => Outcome::Consumed(item),
+                    Err(reason) => return reason,
+                }
+            }
+            Action::Sleep(moves) => {
+                return if self.sleep(moves).is_ok() {
+                    Outcome::Slept
+                } else {
+                    Outcome::Blocked
+                }
+            }
             Action::Charge { id, amount } | Action::Discharge { id, amount } => {
                 let charge = matches!(action, Action::Charge { .. });
                 match self.change_battery(id, amount, charge) {
@@ -638,7 +673,8 @@ impl<'a> World<'a> {
     }
 
     fn advance_clock(&mut self, result: Outcome, cost: u32, elapsed: u32, load: Load) {
-        let previous_turn = self.elapsed_moves / u64::from(MOVES_PER_TURN);
+        let start = self.elapsed_moves;
+        let previous_turn = start / u64::from(MOVES_PER_TURN);
         self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(elapsed));
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
         self.advance_stamina(result, cost, turns, load);
@@ -653,6 +689,7 @@ impl<'a> World<'a> {
         if self.hp > 0 && (!self.zombies.is_empty() || self.injuries.is_some()) {
             self.advance_zombies(elapsed);
         }
+        self.advance_needs(start);
     }
 
     /// A reach attack stops at the first enemy and never opens doors or crosses obstacles.

@@ -193,6 +193,7 @@ impl Session<'_> {
 
     pub fn cancel(&mut self) {
         self.mode = Mode::Move;
+        self.sleeping = false;
         self.combat_page = 0;
         self.aim = None;
         self.menu = ItemMenu::default();
@@ -308,6 +309,9 @@ impl Session<'_> {
                 );
             }
             (_, Some(_)) => bail!("select a destination container"),
+            ('!', None) if world.needs().is_some() && !self.mission.phase.finished() => {
+                self.act(key, Action::Consume(selected()?.id));
+            }
             ('@', None) if carried && world.ranged_enabled() => {
                 return self.begin_aim(Some(selected()?.id));
             }

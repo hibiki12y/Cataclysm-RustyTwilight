@@ -30,10 +30,18 @@ impl Session<'_> {
             self.cancel();
             return Ok(());
         }
+        if key == 'z' && self.mission.world.needs().is_some() {
+            self.sleeping = !self.sleeping;
+            return Ok(());
+        }
         let moves = self
             .wait_moves(key)
             .context("choose a wait interval with 1-8 or cancel with ~")?;
         ensure!(!self.mission.phase.finished(), "cannot rest after death");
+        if self.sleeping {
+            self.act(key, crt_core::Action::Sleep(moves));
+            return Ok(());
+        }
         self.cancel();
         let game = &mut self.mission;
         let world = &mut game.world;

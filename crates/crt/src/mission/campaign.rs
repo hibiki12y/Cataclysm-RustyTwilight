@@ -16,8 +16,51 @@ pub(crate) const SIDES: [Direction; 4] = [
     Direction::West,
 ];
 
+/// Campaign rules outlive the release that created the save. Upgrading
+/// an earlier game must not silently age its supplies or add new ones.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    PartialEq,
+    Ord,
+    PartialOrd,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum CampaignRules {
+    Original,
+    #[default]
+    Provisions,
+}
+
+pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
+    let square = world
+        .player()
+        .neighbor(Direction::North)
+        .context("missing shelter food shelf")?;
+    ensure!(
+        world.can_access_items(square),
+        "shelter provisions are unreachable"
+    );
+    let water = world
+        .map()
+        .catalog()
+        .item_kind("water_clean")
+        .context("missing drinking water")?;
+    let canteen = world.place_single_by_id(square, "canteen")?;
+    world.place_liquid(canteen, water, 6)?;
+    world.place_single_by_id(square, "apple")?;
+    world.place_single_by_id(square, "crackers")?;
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct Campaign<'a> {
+    pub(crate) rules: CampaignRules,
     pub(crate) calendar: crt_core::Calendar,
     pub(crate) clock_start: super::ClockStart,
     maps: &'a MapLibrary,
@@ -32,6 +75,7 @@ impl<'a> Campaign<'a> {
         maps: &'a MapLibrary,
         valley: &Map,
         clock_start: super::ClockStart,
+        rules: CampaignRules,
     ) -> Result<Self> {
         let plan = Frontier::new(seed);
         let mut gates = [Point { x: 0, y: 0 }; 4];
@@ -41,6 +85,7 @@ impl<'a> Campaign<'a> {
                 .with_context(|| format!("no valley exit toward {dir:?}"))?;
         }
         Ok(Self {
+            rules,
             calendar: clock_start.resolve()?,
             clock_start,
             maps,

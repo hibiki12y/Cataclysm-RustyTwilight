@@ -119,6 +119,7 @@ pub struct Session<'a> {
     pub menu: ItemMenu,
     pub guide: bool,
     pub guide_exit: Option<Direction>,
+    pub sleeping: bool,
     pub notice: Option<Notice>,
     // Retain state changes (including free drops) and one failed attempt for the status line.
     commands: String,
@@ -138,6 +139,7 @@ impl<'a> Session<'a> {
             menu: ItemMenu::default(),
             guide: false,
             guide_exit: None,
+            sleeping: false,
             notice: None,
             commands: String::new(),
             committed: 0,
@@ -222,6 +224,11 @@ impl<'a> Session<'a> {
             }
             .write_selection(&self.mission.world, &mut self.commands),
             Action::Pickup(id) => self.commands.push_str(&format!(",{id}")),
+            Action::Consume(id) => {
+                let list = if mode == Mode::Carried { ';' } else { ',' };
+                self.commands.push_str(&format!("{list}{id}"));
+            }
+            Action::Sleep(_) => self.commands.push_str("~z"),
             Action::Charge { id, amount } | Action::Discharge { id, amount } => {
                 let binding = if matches!(action, Action::Charge { .. }) {
                     'c'
@@ -326,7 +333,9 @@ impl<'a> Session<'a> {
                     keys.push_str(&format!(";{id}*{count}"));
                     '.'
                 }
-                Action::Shoot(_)
+                Action::Sleep(_)
+                | Action::Consume(_)
+                | Action::Shoot(_)
                 | Action::Aim(_)
                 | Action::Throw { .. }
                 | Action::Pour { .. }

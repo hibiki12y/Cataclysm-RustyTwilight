@@ -33,15 +33,12 @@ pub(super) struct Installed {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Ammunition {
-    /// Unopened packs in a consecutive placement need no extra allocation.
-    pub(super) loose: BTreeMap<u64, u16>,
     pub(super) loads: BTreeMap<u64, Load>,
     pub(super) installed: BTreeMap<u64, Installed>,
 }
 
 impl Ammunition {
     pub(super) fn discard(&mut self, id: u64, quantities: &mut BTreeMap<Item, Quantities>) {
-        self.loose.remove(&id);
         self.loads.remove(&id);
         if let Some(mag) = self.installed.remove(&id) {
             self.loads.remove(&mag.id);
@@ -105,8 +102,7 @@ impl World<'_> {
         self.map.catalog().ammo_stats(kind)?;
         Some(
             self.items
-                .ammo
-                .loose
+                .portions
                 .get(&id)
                 .copied()
                 .unwrap_or(self.item_definition(kind)?.default_charges.max(1)),
@@ -129,7 +125,7 @@ impl World<'_> {
         base: (u64, u64),
     ) -> (u64, u64) {
         let storage = &self.items.ammo;
-        if let Some(&rounds) = storage.loose.get(&id) {
+        if let Some(&rounds) = self.items.portions.get(&id) {
             let def = self.item_definition(kind).expect("loose ammunition");
             return (def.weight_for(rounds), def.volume_for(rounds));
         }
@@ -418,7 +414,7 @@ impl World<'_> {
         if left == 0 {
             self.items.consume_one(id);
         } else {
-            self.items.ammo.loose.insert(id, left);
+            self.items.portions.insert(id, left);
         }
     }
 
@@ -550,7 +546,7 @@ impl World<'_> {
                 .is_none()
             {
                 self.items.isolate(id);
-                self.items.ammo.loose.insert(id, new);
+                self.items.portions.insert(id, new);
                 self.items.ammo.loads.remove(&holder);
                 return Ok((cost / 2).clamp(1, 200));
             }
@@ -559,7 +555,7 @@ impl World<'_> {
         let id = self
             .insert_items(load.ammo, 1, position)
             .map_err(|_| Outcome::Blocked)?;
-        self.items.ammo.loose.insert(id, load.rounds);
+        self.items.portions.insert(id, load.rounds);
         self.items.ammo.loads.remove(&holder);
         Ok((cost / 2).clamp(1, 200))
     }
@@ -618,7 +614,7 @@ impl World<'_> {
         let Ok(id) = self.insert_items(ammo, 1, Some(position)) else {
             return false;
         };
-        self.items.ammo.loose.insert(id, 1);
+        self.items.portions.insert(id, 1);
         true
     }
 

@@ -54,6 +54,30 @@ fn four_live_exits_keep_the_selected_direction_on_restore() {
 
 fn verify_crossing(seed: u64, n: usize) {
     let mut run = start(seed);
+    // Rotation changes the shelter walls. Check both access and the real
+    // pack identities before a meal, then start over for the crossing.
+    let w = &run.mission.world;
+    let shelf = w.player().neighbor(Direction::North).unwrap();
+    for (id, name, portions) in [
+        (14, "water_clean", 6),
+        (16, "apple", 1),
+        (17, "crackers", 8),
+    ] {
+        assert_eq!(w.instance(id).unwrap().position, Some(shelf));
+        let food = w.food(id).unwrap();
+        assert_eq!(Some(food.kind), w.map().catalog().item_kind(name));
+        assert_eq!(food.portions, portions);
+        assert_eq!(w.consume_cost(id), Some(250));
+    }
+    assert_eq!(w.food(14).unwrap().id, 15);
+    run.replay(",14!~2,17!").unwrap();
+    assert_eq!(run.mission.world.food(14).unwrap().portions, 5);
+    assert_eq!(run.mission.world.food(17).unwrap().portions, 7);
+    run = resume(&run);
+    run.key('r').unwrap();
+    assert_eq!(run.mission.world.elapsed_moves(), 0);
+    assert_eq!(run.mission.world.food(14).unwrap().portions, 6);
+    assert_eq!(run.mission.world.food(17).unwrap().portions, 8);
     let (direction, out, back) = [
         (Direction::East, 'd', 'a'),
         (Direction::South, 's', 'w'),

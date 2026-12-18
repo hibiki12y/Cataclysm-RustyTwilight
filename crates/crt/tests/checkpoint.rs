@@ -8,6 +8,8 @@ mod campaign;
 mod clock;
 #[path = "checkpoint/direct.rs"]
 mod direct;
+#[path = "checkpoint/needs.rs"]
+mod needs;
 
 use std::fs;
 use std::path::{Path, PathBuf};

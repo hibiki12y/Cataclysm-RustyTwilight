@@ -6,6 +6,7 @@ mod encounter;
 mod hands;
 mod inventory;
 mod items;
+mod needs;
 mod preview;
 mod ranged;
 mod rest;
@@ -164,6 +165,9 @@ impl View {
                     "steel_plate" => self.language.text("강철 장갑판", &def.name),
                     "bottle_plastic" => self.language.text("플라스틱 병", &def.name),
                     "bag_iv" => self.language.text("수액 주머니", &def.name),
+                    "canteen" => self.language.text("수통", &def.name),
+                    "apple" => self.language.text("사과", &def.name),
+                    "crackers" => self.language.text("크래커", &def.name),
                     "water_clean" => self.language.text("깨끗한 물", &def.name),
                     "light_battery_cell" => self.language.text("소형 배터리", &def.name),
                     "light_disposable_cell" => self.language.text("소형 일회용 배터리", &def.name),
@@ -360,10 +364,14 @@ impl View {
             ),
             Phase::Dead => (
                 DANGER,
-                tr(
-                    "사망했습니다. R을 눌러 다시 도전하세요.",
-                    "You died. Press R to try again.",
-                ),
+                game.world
+                    .needs()
+                    .and_then(|n| n.death)
+                    .map(|death| self.language.cause(death))
+                    .unwrap_or(tr(
+                        "사망했습니다. R을 눌러 다시 도전하세요.",
+                        "You died. Press R to try again.",
+                    )),
             ),
         };
         if game.world.survivor().is_none() {
@@ -866,6 +874,26 @@ impl View {
             Outcome::NoTarget if game.world.reach() < 2 => longer_weapon,
             Outcome::NoTarget => tr("사거리 안에 적이 없습니다.", "No enemy within reach."),
             Outcome::Waited => tr("잠시 기다렸습니다.", "Waited."),
+            Outcome::Slept => tr("잠에서 깼습니다.", "Woke up."),
+            Outcome::Consumed(item) => {
+                let name = self.item(game, item).1;
+                let drink = game
+                    .world
+                    .map()
+                    .catalog()
+                    .food_stats(item)
+                    .is_some_and(|s| s.drink);
+                let verb = if drink {
+                    tr("마심", "Drank")
+                } else {
+                    tr("먹음", "Ate")
+                };
+                description = format!("{verb}  {name}");
+                &description
+            }
+            Outcome::NotFood => tr("먹을 수 없는 물건입니다.", "You cannot consume that."),
+            Outcome::TooFull => tr("배가 너무 부릅니다.", "Too full to eat or drink."),
+            Outcome::Spoiled => tr("상해서 먹을 수 없습니다.", "Too spoiled to consume."),
             Outcome::Hit | Outcome::Killed | Outcome::Missed if game.world.combat_enabled() => {
                 description = self.strike_message(game, outcome);
                 &description

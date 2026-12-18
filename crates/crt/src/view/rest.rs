@@ -149,13 +149,29 @@ impl View {
                     now.solar_light
                 )),
             ),
-            rule.clone(),
+            game.world.needs().map_or_else(
+                || rule.clone(),
+                |n| {
+                    let mut summary = self.needs_summary(n);
+                    if n.sickness_seconds > 0 || n.parasites {
+                        summary.push_str(tr("   질병", "   Sick"));
+                    }
+                    self.paint(MINT, line(&summary))
+                },
+            ),
             self.paint(
                 PALE,
-                line(tr(
-                    "    대기 선택      소요 시간      종료 시각",
-                    "    Wait for       Duration       Until",
-                )),
+                line(if session.sleeping {
+                    tr(
+                        "    수면 선택      최대 시간      기상 시각",
+                        "    Sleep for      Up to          Wake by",
+                    )
+                } else {
+                    tr(
+                        "    대기 선택      소요 시간      종료 시각",
+                        "    Wait for       Duration       Until",
+                    )
+                }),
             ),
         ];
         for (key, label) in [
@@ -187,12 +203,35 @@ impl View {
                 self.paint(AMBER, extra)
             ));
         }
+        rows.push(rule);
+        if game.world.needs().is_some() {
+            rows.push(self.paint(
+                AMBER,
+                line(if session.sleeping {
+                    tr(
+                        "Z 대기로 전환   1~8 수면 시작",
+                        "Z switch to wait   1–8 sleep",
+                    )
+                } else {
+                    tr(
+                        "Z 수면으로 전환   1~8 대기 시작",
+                        "Z switch to sleep   1–8 wait",
+                    )
+                }),
+            ));
+        }
         rows.extend([
-            rule,
-            line(tr(
-                "전투, 피격, 폭발 시 대기가 중단됩니다.",
-                "Combat, a hit or a blast interrupts waiting.",
-            )),
+            line(if session.sleeping {
+                tr(
+                    "피로가 풀리거나 다치면 일찍 깹니다.",
+                    "You wake early when rested or hurt.",
+                )
+            } else {
+                tr(
+                    "전투, 피격, 폭발 시 대기가 중단됩니다.",
+                    "Combat, a hit or a blast interrupts waiting.",
+                )
+            }),
             line(tr(
                 "~ / Esc 취소   P 저장   R 재시작   Q 종료",
                 "~ / Esc back   P save   R restart   Q quit",

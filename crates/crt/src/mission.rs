@@ -7,7 +7,7 @@ mod ranged;
 mod sector;
 
 use campaign::Campaign;
-pub(crate) use campaign::SIDES;
+pub(crate) use campaign::{CampaignRules, SIDES};
 
 use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{Landscape, Overmap, Site, REGION_SIZE, SECTOR_SIZE};
@@ -139,6 +139,7 @@ pub struct InjuryStart {
 #[derive(Clone, Copy, Default)]
 pub struct Start<'s> {
     pub campaign: bool,
+    pub campaign_rules: CampaignRules,
     pub clock: ClockStart,
     pub seed: Option<u64>,
     pub encounter: Option<&'s str>,
@@ -175,7 +176,12 @@ impl Start<'_> {
                 maps.context("missing campaign maps")?,
                 game.world.map(),
                 self.clock,
+                self.campaign_rules,
             )?);
+            if self.campaign_rules >= CampaignRules::Provisions {
+                game.world.enable_needs()?;
+                campaign::stock_provisions(&mut game.world)?;
+            }
             return Ok(game);
         }
         ensure!(

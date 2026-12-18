@@ -3,6 +3,7 @@
 
 mod body;
 mod combat;
+mod food;
 mod injury;
 mod items;
 mod monsters;
@@ -23,6 +24,7 @@ use serde_json::value::RawValue;
 
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
+pub use food::{FoodStats, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub use monsters::MonsterDefinition;
@@ -157,6 +159,7 @@ pub struct Catalog {
     hit_weights: [u16; BodyPart::ALL.len()],
     injuries: InjuryRules,
     stamina: StaminaRules,
+    needs: NeedsRates,
     pub(crate) groups: MonsterGroups,
     pub(crate) item_groups: ItemGroups,
     pub(crate) palettes: BTreeMap<String, Palette>,
@@ -476,6 +479,7 @@ struct Sources {
     hit_weights: body::HitWeights,
     injuries: injury::Sources,
     stamina: stamina::Options,
+    needs: food::Options,
     groups: MonsterGroups,
     item_groups: ItemGroups,
     palettes: BTreeMap<String, Palette>,
@@ -510,9 +514,11 @@ impl Sources {
             | "FUEL" | "GUNMOD" | "BATTERY" | "BIONIC_ITEM" => {
                 return self.items.add(text, file, index)
             }
+            "disease_type" => return self.needs.add(&serde_json::from_str(text)?),
             "EXTERNAL_OPTION" => {
                 let record = serde_json::from_str(text)?;
                 self.stamina.add(&record)?;
+                self.needs.add(&record)?;
                 return self.items.ranged.add(&record);
             }
             "skill" | "ammo_effect" | "ammunition_type" => {
@@ -600,6 +606,7 @@ impl Sources {
             items,
             hit_weights: self.hit_weights.resolve()?,
             stamina: self.stamina.resolve(),
+            needs: self.needs.rates,
             palettes: self.palettes,
             region: Region::default(),
         };

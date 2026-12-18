@@ -1597,6 +1597,47 @@ auto write_placements(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Read finalized human food and drink slots. Keep the template energy
+/// separate from the raw food adjustment and from nutrition calculated from
+/// recipe components. Read the bad_food probability by disease id.
+auto write_food(JsonOut& json) -> void {
+    namespace ranges = std::ranges;
+    using namespace std::views;
+    const auto edible = [](const auto* type) {
+        const auto& slot = type->comestible;
+        return slot && (slot->comesttype == "FOOD" || slot->comesttype == "DRINK")
+            && !type->has_flag(flag_INEDIBLE) && !type->has_flag(flag_NO_INGEST)
+            && (type->src.empty() || type->src.back().second != mod_id("test_data"));
+    };
+    const auto ids =
+        item_controller->all() | filter(edible)
+        | transform([](const auto* type) { return type->get_id().str(); })
+        | ranges::to<std::set<std::string>>();
+    json.start_object();
+    for (const auto& name : ids) {
+        const auto id = itype_id(name);
+        const auto& food = *id->comestible;
+        const auto disease = diseasetype_id("bad_food");
+        json.member(name);
+        json.start_object();
+        json.member("kcal", food.default_nutrition.kcal);
+        json.member("quench", food.quench);
+        json.member("portions", food.def_charges);
+        json.member("spoils_seconds", to_seconds<int>(food.spoils));
+        json.member("healthy", food.healthy);
+        json.member("stimulant", food.stim);
+        json.member("fatigue_mod", food.fatigue_mod);
+        json.member("drink", food.comesttype == "DRINK" && !id->has_flag(flag_USE_EAT_VERB));
+        json.member("raw", id->has_flag(flag_RAW) && !id->has_flag(flag_COOKED));
+        json.member("unsafe_to_eat", id->has_flag(flag_UNSAFE_CONSUME));
+        json.member("parasites", id->has_flag(flag_NO_PARASITES) ? 0 : food.parasites);
+        json.member("contamination",
+                    food.contamination.contains(disease) ? food.contamination.at(disease) : 0);
+        json.end_object();
+    }
+    json.end_object();
+}
+
 /// Export a full year of BN solar transitions. Day, dawn, dusk and night
 /// overlap at their endpoints. Preserve both single-precision light values
 /// exactly, including moonlight for vision and zero solar power at night.
@@ -1725,6 +1766,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_ranged(json);
     json.member("calendar");
     write_calendar(json);
+    json.member("food");
+    write_food(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

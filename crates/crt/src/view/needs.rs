@@ -1,0 +1,244 @@
+//! Food and metabolism appear only in worlds with survival needs enabled.
+//! Keep effects and quantities tied to the selected physical item.
+
+use crt_core::{FoodState, Freshness, NeedDeath, Needs, Outcome, World};
+use unicode_width::UnicodeWidthStr;
+
+use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, SIDEBAR_COLS, WATER};
+
+impl Language {
+    pub(super) fn cause(self, death: NeedDeath) -> &'static str {
+        match death {
+            NeedDeath::Starvation => self.text(
+                "굶주림으로 사망했습니다. R 재시작",
+                "Died of starvation. R to restart.",
+            ),
+            NeedDeath::Dehydration => self.text(
+                "탈수로 사망했습니다. R 재시작",
+                "Died of dehydration. R to restart.",
+            ),
+            NeedDeath::Overdose => self.text(
+                "약물 과다 복용으로 사망했습니다. R 재시작",
+                "Died of an overdose. R to restart.",
+            ),
+        }
+    }
+
+    fn illness(self, needs: &Needs) -> &'static str {
+        match (needs.sickness_seconds > 0, needs.parasites) {
+            (true, true) => self.text("식중독·기생충", "Sick + parasites"),
+            (true, false) => self.text("식중독", "Food poisoning"),
+            (false, true) => self.text("기생충", "Parasites"),
+            (false, false) => self.text("질병 없음", "No illness"),
+        }
+    }
+
+    fn freshness(self, food: FoodState) -> String {
+        let state = match food.freshness {
+            Freshness::Stable => return self.text("장기 보관", "Shelf stable").into(),
+            Freshness::Fresh => self.text("신선", "Fresh"),
+            Freshness::Ordinary => self.text("보통", "Good"),
+            Freshness::GoingBad => self.text("곧 상함", "Going bad"),
+            Freshness::Rotten => return self.text("부패", "Rotten").into(),
+        };
+        let left = food.remaining_seconds().expect("perishable food");
+        let time = if left >= 3_600 {
+            format!("{}h {:02}m", left / 3_600, left / 60 % 60)
+        } else {
+            format!("{}m {:02}s", left / 60, left % 60)
+        };
+        format!("{state}  {time} {}", self.text("남음", "left"))
+    }
+}
+
+impl View {
+    pub(super) fn needs_hud(&self, n: &Needs) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let ill = n.sickness_seconds > 0 || n.parasites;
+        let mut text = format!(
+            "{} {}  {} {}",
+            tr("갈증", "Thirst"),
+            n.thirst,
+            tr("피로", "Fatigue"),
+            n.fatigue
+        );
+        if ill {
+            text = format!(
+                "{}{}  {}{} {}",
+                tr("갈증", "T"),
+                n.thirst,
+                tr("피로", "F"),
+                n.fatigue,
+                tr("질병", "Sick")
+            );
+        } else if text.width() > usize::from(SIDEBAR_COLS) {
+            // Four-digit thirst and fatigue fit when the fields share one space.
+            text = text.replace("  ", " ");
+        }
+        self.paint(
+            if ill || n.speed_penalty() > 0 {
+                DANGER
+            } else {
+                WATER
+            },
+            text,
+        )
+    }
+
+    pub(super) fn needs_summary(&self, n: &Needs) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        format!(
+            "{} kcal   {} {}   {} {}",
+            n.stored_kcal,
+            tr("갈증", "Thirst"),
+            n.thirst,
+            tr("피로", "Fatigue"),
+            n.fatigue
+        )
+    }
+
+    pub(super) fn needs_inventory(&self, n: &Needs, width: usize) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let line = |s: &str| format!("  {}", fit_name(s, width));
+        let mut condition = self.language.illness(n).to_owned();
+        if n.sickness_seconds > 0 {
+            condition.push_str(&format!(" {}s", n.sickness_seconds));
+        }
+        if n.bloated_seconds > 0 {
+            condition.push_str(&format!("   {} {}s", tr("포만", "Full"), n.bloated_seconds));
+        }
+        let color = if n.sickness_seconds > 0 || n.parasites {
+            DANGER
+        } else {
+            MINT
+        };
+        vec![
+            self.paint(WATER, line(&self.needs_summary(n))),
+            line(&format!(
+                "{} {} kcal   {} {}m",
+                tr("소화 중", "Digesting"),
+                n.stomach_kcal,
+                tr("수면 부족", "Sleep debt"),
+                n.sleep_deprivation
+            )),
+            line(&format!(
+                "{} {:+}   {} {:+}   {} {}",
+                tr("건강", "Health"),
+                n.health,
+                tr("각성", "Stim"),
+                n.stimulant,
+                tr("속도 감소", "Speed penalty"),
+                n.speed_penalty()
+            )),
+            self.paint(color, line(&condition)),
+        ]
+    }
+
+    /// The deterministic preview already accounts for raw food, parasites,
+    /// stomach contents and stat caps. Random hazards are shown separately.
+    pub(super) fn food_details(
+        &self,
+        world: &World,
+        id: u64,
+        food: FoodState,
+        width: usize,
+    ) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let line = |s: &str| format!("  {}", fit_name(s, width));
+        let n = world.needs().expect("food requires survival needs");
+        let stats = food.stats;
+        let cost = world.consume_cost(id);
+        let action = if let Some(moves) = cost {
+            let verb = if stats.drink {
+                tr("마시기", "Drink")
+            } else {
+                tr("먹기", "Eat")
+            };
+            format!("! {verb} {}s", seconds(u64::from(moves)))
+        } else {
+            match world.consume_preview(id) {
+                Outcome::Spoiled => tr("섭취 불가", "Spoiled").into(),
+                Outcome::TooFull => format!("{} {}s", tr("포만", "Too full"), n.bloated_seconds),
+                _ => tr("섭취 불가", "Cannot consume").into(),
+            }
+        };
+        let fresh = self.language.freshness(food);
+        let color = if cost.is_none() {
+            DANGER
+        } else if food.freshness == Freshness::GoingBad {
+            AMBER
+        } else {
+            MINT
+        };
+        let mut rows = vec![self.paint(
+            color,
+            line(&format!("{action}   ×{}   {fresh}", food.portions)),
+        )];
+        let mut effects = Vec::new();
+        if let Some(next) = world.after_consuming(id) {
+            effects.push(format!("{:+} kcal", next.stomach_kcal - n.stomach_kcal));
+            for (label, before, after) in [
+                (tr("갈증", "Thirst"), n.thirst, next.thirst),
+                (tr("피로", "Fatigue"), n.fatigue, next.fatigue),
+                (tr("건강", "Health"), n.health, next.health),
+                (tr("각성", "Stim"), n.stimulant, next.stimulant),
+            ] {
+                if after != before {
+                    effects.push(format!(
+                        "{label} {:+}",
+                        i64::from(after) - i64::from(before)
+                    ));
+                }
+            }
+            if next.bloated_seconds > n.bloated_seconds {
+                effects.push(format!("{} {}s", tr("포만", "Full"), next.bloated_seconds));
+            }
+        } else {
+            effects.push(format!(
+                "{} {} kcal  {} {:+}",
+                tr("1회", "Per serving"),
+                stats.effective_kcal(),
+                tr("수분", "Quench"),
+                stats.quench
+            ));
+        }
+        let mut warnings = Vec::new();
+        if stats.unsafe_to_eat {
+            warnings.push(tr("위험", "Unsafe").into());
+        }
+        if stats.raw {
+            warnings.push(tr("날것", "Raw").into());
+        }
+        if stats.parasites > 0 {
+            warnings.push(format!(
+                "{} 1/{}",
+                tr("기생충", "Parasites"),
+                stats.parasites
+            ));
+        }
+        if stats.contamination > 0 {
+            warnings.push(format!(
+                "{} {}%",
+                tr("오염", "Contamination"),
+                stats.contamination
+            ));
+        }
+        let mut text = effects.join("  ");
+        if text.width() > width && warnings.is_empty() {
+            let mut extra = Vec::new();
+            while text.width() > width && effects.len() > 1 {
+                extra.push(effects.pop().expect("remaining effect"));
+                text = effects.join("  ");
+            }
+            extra.reverse();
+            rows.push(self.paint(WATER, line(&text)));
+            rows.push(self.paint(DIM, line(&extra.join("  "))));
+        } else {
+            rows.push(self.paint(WATER, line(&text)));
+            if !warnings.is_empty() {
+                rows.push(self.paint(DANGER, line(&warnings.join("  "))));
+            }
+        }
+        rows
+    }
+}

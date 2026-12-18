@@ -98,14 +98,21 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         let here = game.world.player();
-        let elapsed = seconds(game.world.elapsed_moves());
+        let status = if let Some(needs) = game.world.needs() {
+            format!("{} kcal", needs.stored_kcal)
+        } else {
+            format!("{} s", seconds(game.world.elapsed_moves()))
+        };
         let mut lines = vec![self.paint(
             PALE,
             fit_name(
-                &format!("@ {},{}   {elapsed} s", here.x, here.y),
+                &format!("@ {},{}   {status}", here.x, here.y),
                 usize::from(SIDEBAR_COLS),
             ),
         )];
+        if let Some(needs) = game.world.needs() {
+            lines.push(self.needs_hud(needs));
+        }
         if game.phase.finished() {
             return lines;
         }

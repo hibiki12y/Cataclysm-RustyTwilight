@@ -198,7 +198,13 @@ impl View {
                     .is_some_and(|def| def.container.is_some())
                     || (power_controls && world.battery(it.id).is_some())
             });
-        let detail_rows = u16::from(show_details) + u16::from(world.combat_enabled());
+        // Keep the page stable when moving between a meal, a drink and
+        // equipment. A serving can expose two effect lines or a safety warning.
+        let show_food = world.needs().is_some()
+            && menu.pour_from.is_none()
+            && items.iter().any(|it| world.food(it.id).is_some());
+        let detail_rows =
+            u16::from(show_details) + u16::from(world.combat_enabled()) + 3 * u16::from(show_food);
         let page = usize::from(rows.saturating_sub(13 + detail_rows)).max(1);
         let start = index.unwrap_or(0) / page * page;
         for i in start..start + page {
@@ -307,6 +313,11 @@ impl View {
             String::new()
         };
         lines.push(self.paint(WATER, line(&detail)));
+        if show_food && !menu.aiming && !menu.editing {
+            if let Some((id, food)) = selected.and_then(|it| Some((it.id, world.food(it.id)?))) {
+                lines.extend(self.food_details(world, id, food, width));
+            }
+        }
         // The last spare row keeps the weapon state visible alongside the
         // contents of a wieldable container without moving the selection.
         if let Some(status) = selected.and_then(|it| {

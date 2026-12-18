@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    injury, positive, protection::chip_resistance, ranged, string_set, weapon, ArmorProfile,
+    food, injury, positive, protection::chip_resistance, ranged, string_set, weapon, ArmorProfile,
     ArmorStats, BandageStats, Catalog, DurabilityStats, WeaponStats,
 };
 use crate::Item;
@@ -115,6 +115,7 @@ impl ItemDefinition {
 
 #[derive(Debug, Default)]
 pub(super) struct ItemCatalog {
+    pub(super) food: BTreeMap<Item, super::FoodStats>,
     pub(super) ranged: ranged::Items,
     pub(super) kinds: BTreeMap<String, Item>,
     definitions: BTreeMap<Item, ItemDefinition>,
@@ -173,6 +174,7 @@ struct Source {
 
 #[derive(Clone, Default)]
 struct Loaded {
+    food: food::Slot,
     ranged: ranged::Slot,
     definition: ItemDefinition,
     has_weight: bool,
@@ -404,6 +406,9 @@ impl Sources {
                 def.default_charges = 0;
                 def.stack_size = 1;
             }
+            if let Some(stats) = loaded.food.resolve(def) {
+                catalog.food.insert(item, stats);
+            }
             catalog.kinds.insert(id, item);
             catalog.definitions.insert(item, loaded.definition);
         }
@@ -598,6 +603,9 @@ impl Loaded {
         }
         tags(record, "flags", &mut def.flags)?;
         tags(record, "techniques", &mut def.techniques)?;
+        if kind == "COMESTIBLE" {
+            self.food.apply(record)?;
+        }
         self.ranged.apply(record, kind, &mut self.slot)?;
         let slot_fields: &[&str] = if kind == "MAGAZINE" {
             if let Some(ammo) = record.get("ammo_type") {

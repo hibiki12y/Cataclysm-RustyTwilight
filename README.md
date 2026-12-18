@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.21.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.22.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -61,6 +61,26 @@ The last command starts in the final hour of a year with 14-day seasons. A diago
 Waiting until midnight brings the total to exactly 3,600 seconds and starts spring of year two.
 On a new campaign, `--start-day` is the number of days since the first spring began (0–65,535), `--start-hour` sets the hour (0–23),
 and `--season-days` sets the length of each season (14–127 days). Defaults are 15, 8 and 30 respectively.
+
+## Eat, drink and sleep
+
+In a new campaign, look one square north of the shelter start. Press `,` for nearby items or `;` for your inventory,
+type an item number, then press **!** to take one serving. With the default gear, the canteen (14) holds six drinks,
+the apple (16) is a single serving and the crackers (17) have eight portions. With another kit, press **/** in the list to search for `canteen` or `crackers`.
+You refuse rotten food. If you are too full, try again in five minutes.
+
+Press **~** and then **Z** to switch between waiting and sleeping. Choose a duration with **1** through **8**.
+You wake early when rested or attacked. Severe thirst slows you down and dehydration can kill you.
+
+```sh
+cargo run --quiet --locked -- --campaign --replay '~8,14!,17!~z' --save meal-v022.json
+cargo run --quiet --locked -- --load meal-v022.json --replay '8'
+cargo run --quiet --locked -- --item-info crackers
+```
+
+On seed 42 the first command waits eight hours, takes a drink, eats some crackers and saves at the sleep prompt.
+The second allows up to eight hours of sleep. You wake rested at 20:00 with five drinks and seven portions of crackers left.
+Campaigns started in v0.20.0 or v0.21.0 keep their original rules.
 
 ## Take a side trip
 
@@ -553,7 +573,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.21.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.22.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
@@ -702,8 +722,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **63,291 checks** include
-2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 38,082 checks of melee and armor rules, 1,186 ranged checks,
+run `just crt-compare` to compare Rust results with the C++ engine. The **64,283 checks** include
+992 food and drink definitions, 2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 38,082 checks of melee and armor rules, 1,186 ranged checks,
 220 checks of body health, injured movement, bleeding and bandages,
 10,096 checks of monster stats, species, flags, factions and initial reactions across 631 types,
 seven checks of death drop groups and guaranteed prisoner clothing,

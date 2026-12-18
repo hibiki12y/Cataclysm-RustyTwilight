@@ -30,6 +30,7 @@ struct Reference {
     combat: BTreeMap<String, Value>,
     ranged: BTreeMap<String, Value>,
     calendar: Vec<Value>,
+    food: BTreeMap<String, Value>,
     item_access: BTreeMap<String, bool>,
     carry: BTreeMap<String, Value>,
     containers: BTreeMap<String, Value>,
@@ -1788,6 +1789,29 @@ fn compare_spawns(
 /// Recreate the sampling schedule independently so a missing day or a
 /// duplicate boundary cannot silently reduce coverage. Compare both BN
 /// light floats by their bits, avoiding JSON decimal rounding.
+/// A child can change its item type and retain the parent's food slot.
+fn compare_food(data: &Catalog, reference: &BTreeMap<String, Value>) -> Result<()> {
+    ensure!(!reference.is_empty(), "missing BN food definitions");
+    let mut count = 0;
+    for id in data.item_ids() {
+        let Some(stats) = data.item_kind(id).and_then(|kind| data.food_stats(kind)) else {
+            continue;
+        };
+        let bn = reference
+            .get(id)
+            .with_context(|| format!("food {id} missing from BN"))?;
+        let rust = json!(stats);
+        ensure!(bn == &rust, "food {id}: BN {bn}, Rust {rust}");
+        count += 1;
+    }
+    ensure!(
+        count == reference.len(),
+        "expected {} food definitions, got {count}",
+        reference.len()
+    );
+    Ok(())
+}
+
 fn compare_calendar(samples: &[Value]) -> Result<()> {
     let calendar = Calendar::default();
     let turn = u64::from(crt_core::MOVES_PER_TURN);
@@ -1851,6 +1875,7 @@ fn main() -> Result<()> {
     compare_layer(&reference.terrain, data.terrains(), "t_null")?;
     compare_layer(&reference.furniture, data.furnishings(), "f_null")?;
     compare_stats(&data, &reference)?;
+    compare_food(&data, &reference.food)?;
     compare_monsters(&data, &reference)?;
     compare_item_definitions(&data, &reference.item_definitions)?;
     compare_survivor(&data, &reference.survivor)?;
@@ -1883,7 +1908,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} calendar readings, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} calendar readings, {} food and drink definitions, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
@@ -1897,6 +1922,7 @@ fn main() -> Result<()> {
         reference.combat.len(),
         reference.ranged.len(),
         reference.calendar.len(),
+        reference.food.len(),
         reference.item_access.len(),
         reference.carry.len(),
         reference.containers.len(),

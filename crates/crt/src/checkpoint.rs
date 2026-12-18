@@ -40,6 +40,7 @@ enum Revision {
     Snapshot,
     Campaign,
     Calendar,
+    Provisions,
 }
 
 impl Revision {
@@ -58,6 +59,7 @@ impl Revision {
             "0.19.0" => Self::Snapshot,
             "0.20.0" => Self::Campaign,
             "0.21.0" => Self::Calendar,
+            "0.22.0" => Self::Provisions,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -76,6 +78,10 @@ pub(crate) struct Checkpoint {
     seed: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) campaign: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    campaign_rules: Option<crate::mission::CampaignRules>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    sleeping: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     clock: Option<crate::mission::ClockStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -349,6 +355,18 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         game.mode != Mode::Rest || game.clock.is_some(),
         "invalid wait panel"
     );
+    ensure!(
+        game.campaign_rules.is_some() == (game.campaign && revision >= Revision::Provisions),
+        "invalid campaign rules version"
+    );
+    ensure!(
+        !game.sleeping
+            || game.mode == Mode::Rest
+                && game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Provisions),
+        "invalid sleep panel"
+    );
     if game.campaign {
         ensure!(
             revision >= Revision::Campaign
@@ -577,6 +595,9 @@ pub fn restore<'a>(
     let mission = Start {
         seed: saved.seed,
         campaign: saved.campaign,
+        campaign_rules: saved
+            .campaign_rules
+            .unwrap_or(crate::mission::CampaignRules::Original),
         clock: saved.clock.unwrap_or_default(),
         encounter: saved.encounter.as_deref(),
         sector: saved.sector.as_deref(),
@@ -641,6 +662,7 @@ pub fn restore<'a>(
     session.menu = saved.menu;
     session.guide = saved.guide;
     session.guide_exit = saved.guide_exit;
+    session.sleeping = saved.sleeping;
     Ok(session)
 }
 
@@ -651,6 +673,8 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         version: VERSION.to_owned(),
         seed: session.initial.seed(),
         campaign: session.initial.campaign.is_some(),
+        campaign_rules: session.initial.campaign.as_ref().map(|c| c.rules),
+        sleeping: session.sleeping,
         clock: session.initial.campaign.as_ref().map(|c| c.clock_start),
         guide_exit: session.guide_exit,
         encounter: session.initial.encounter.as_ref().map(|e| e.id.clone()),

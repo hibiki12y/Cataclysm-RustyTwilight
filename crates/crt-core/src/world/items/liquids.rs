@@ -73,7 +73,11 @@ impl World<'_> {
             .last_id
             .checked_add(1)
             .context("item instance ids exhausted")?;
-        self.items.isolate(container).contents = Some(LiquidStack {
+        let host = self.items.isolate(container);
+        if self.needs.is_some() {
+            host.born_at = self.elapsed_moves;
+        }
+        host.contents = Some(LiquidStack {
             id,
             kind: liquid,
             charges,
@@ -176,8 +180,21 @@ impl World<'_> {
 
     pub(in crate::world) fn pour(&mut self, from: u64, to: u64) -> Result<Item, Outcome> {
         let pour = self.plan_pour(from, to)?;
-        self.items.isolate(from).contents = pour.source;
-        self.items.isolate(to).contents = Some(pour.destination);
+        let source = self.items.isolate(from);
+        let born = source.born_at;
+        source.contents = pour.source;
+        if source.contents.is_none() {
+            source.born_at = 0;
+        }
+        let target = self.items.isolate(to);
+        // Combining a fresh drink with old contents must not reset its age.
+        target.born_at = if let Some(old) = target.contents {
+            ((u128::from(target.born_at) * u128::from(old.charges) + u128::from(born))
+                / u128::from(pour.destination.charges)) as u64
+        } else {
+            born
+        };
+        target.contents = Some(pour.destination);
         self.items.last_id = self.items.last_id.max(pour.destination.id);
         Ok(pour.destination.kind)
     }

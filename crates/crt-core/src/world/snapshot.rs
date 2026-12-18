@@ -60,6 +60,8 @@ pub struct WorldSnapshot {
     inventory: Inventory,
     item_rules: u64,
     survivor: Option<Survivor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    needs: Option<super::Needs>,
     hp: u16,
     injuries: Option<Injuries>,
     running: bool,
@@ -125,6 +127,7 @@ impl<'a> World<'a> {
             inventory: self.save_inventory(),
             item_rules: self.item_rules()?,
             survivor: self.survivor,
+            needs: self.needs.clone(),
             hp: self.hp,
             injuries: self.injuries.clone(),
             running: self.running,
@@ -231,6 +234,7 @@ impl<'a> World<'a> {
         let data = self.map.catalog();
         ensure!(
             s.survivor.is_some() == self.survivor.is_some()
+                && s.needs.is_some() == self.needs.is_some()
                 && s.injuries.is_some() == self.injuries.is_some()
                 && s.combat.is_some() == self.combat_enabled()
                 && s.ranged.is_some() == self.ranged_enabled()
@@ -249,6 +253,10 @@ impl<'a> World<'a> {
                 "changed survivor abilities"
             );
         }
+        if let Some(needs) = &s.needs {
+            needs.validate(s.hp)?;
+        }
+        self.needs = s.needs.clone();
         self.survivor = s.survivor;
         self.injuries = s.injuries.clone();
         if let Some(health) = &mut self.injuries {

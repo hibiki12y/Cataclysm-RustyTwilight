@@ -1,0 +1,219 @@
+//! Use the shelter supplies from the loaded BN catalog. The same keys must
+//! report the same servings, effects and remaining time in either language.
+
+use super::*;
+use crate::mission::CampaignRules;
+
+fn shows(game: &Session, labels: &[(&str, &str)]) {
+    screens(game, |lang, screen| {
+        for (ko, en) in labels {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        }
+    });
+}
+
+/// Inspect the apple on the floor, eat it, then check the inventory and
+/// a second food. The preview must match the meal and subsequent fullness.
+#[test]
+fn nearby_food_shows_effects_and_why_the_next_meal_is_blocked() {
+    let mut game = campaign(None);
+    game.replay(",/apple.").unwrap();
+    shows(
+        &game,
+        &[
+            ("! 먹기 2.50s", "! Eat 2.50s"),
+            ("신선  160h 00m 남음", "Fresh  160h 00m left"),
+            ("+95 kcal", "+95 kcal"),
+            ("갈증 -3", "Thirst -3"),
+            ("건강 +1", "Health +1"),
+            ("포만 300s", "Full 300s"),
+        ],
+    );
+    game.key('!').unwrap();
+    shows(
+        &game,
+        &[("먹음  사과", "Ate  apple"), ("갈증 -3", "Thirst -3")],
+    );
+    game.key('i').unwrap();
+    shows(
+        &game,
+        &[
+            ("소화 중 95 kcal", "Digesting 95 kcal"),
+            ("포만 298s", "Full 298s"),
+            ("질병 없음", "No illness"),
+            ("속도 감소 0", "Speed penalty 0"),
+        ],
+    );
+    game.replay("i,/crackers.").unwrap();
+    shows(&game, &[("포만 298s", "Too full 298s"), ("×8", "×8")]);
+    screens(&game, |lang, screen| {
+        assert!(!screen.contains(lang.text("! 먹기", "! Eat")), "{screen}");
+    });
+    game.replay(",~2,/crackers.").unwrap();
+    shows(&game, &[("! 먹기", "! Eat"), ("+280 kcal", "+280 kcal")]);
+}
+
+/// A carried vessel supports both drinking and pouring. After one drink
+/// both rows must reflect the five portions left in that very same vessel.
+#[test]
+fn drinking_from_a_carried_canteen_refreshes_both_quantities() {
+    let mut game = campaign(None);
+    game.replay("aeddva,/canteen..;/canteen.").unwrap();
+    shows(
+        &game,
+        &[
+            ("소지품", "CARRIED"),
+            ("! 마시기 2.50s   ×6", "! Drink 2.50s   ×6"),
+            ("갈증 -50", "Thirst -50"),
+            ("장기 보관", "Shelf stable"),
+            ("F 따르기 250ml", "F pour 250ml"),
+        ],
+    );
+    let canteen = game
+        .mission
+        .world
+        .instances()
+        .find(|it| it.position.is_none() && game.mission.world.contents(it.id).is_some())
+        .unwrap()
+        .id;
+    game.key('!').unwrap();
+    shows(&game, &[("마심  깨끗한 물", "Drank  clean water")]);
+    game.replay(&format!(";{canteen}")).unwrap();
+    shows(
+        &game,
+        &[
+            ("포만 298s   ×5", "Too full 298s   ×5"),
+            ("깨끗한 물 ×5   1250/1500ml", "clean water ×5   1250/1500ml"),
+        ],
+    );
+}
+
+/// Add a perishable BN fish to the shelter. Waiting past its shelf life
+/// replaces the meal shortcut with a warning, preserving the raw-food risks.
+#[test]
+fn raw_fish_warns_about_parasites_and_loses_its_shortcut_after_spoiling() {
+    let mut mission = campaign(None).mission;
+    let tile = mission.world.player().neighbor(Direction::North).unwrap();
+    let id = mission.world.place_single_by_id(tile, "fish").unwrap();
+    let mut game = Session::new(mission);
+    game.replay(&format!(",{id}")).unwrap();
+    shows(
+        &game,
+        &[
+            ("신선  24h 00m 남음", "Fresh  24h 00m left"),
+            ("+195 kcal", "+195 kcal"),
+            ("날것", "Raw"),
+            ("기생충 1/32", "Parasites 1/32"),
+        ],
+    );
+    game.replay(&format!(",~75,{id}")).unwrap();
+    shows(&game, &[("부패", "Rotten"), ("섭취 불가", "Spoiled")]);
+    screens(&game, |lang, screen| {
+        assert!(!screen.contains(lang.text("! 먹기", "! Eat")), "{screen}");
+    });
+}
+
+/// Use a seed that rolls parasites on the first serving of raw fish. The
+/// HUD and rest panel show illness, and the inventory identifies the cause.
+#[test]
+fn parasites_are_visible_after_a_risky_meal() {
+    let mut mission = campaign(None).mission;
+    mission.world.seed_combat(15);
+    let tile = mission.world.player().neighbor(Direction::North).unwrap();
+    let id = mission.world.place_single_by_id(tile, "fish").unwrap();
+    let mut game = Session::new(mission);
+    game.replay(&format!(",{id}!")).unwrap();
+    shows(&game, &[("질병", "Sick")]);
+    game.key('~').unwrap();
+    shows(&game, &[("질병", "Sick")]);
+    game.replay("~i").unwrap();
+    shows(&game, &[("기생충", "Parasites")]);
+}
+
+/// A one-hour wait builds fatigue. Switch to sleep, then request eight
+/// hours and check that the clock and HUD show the actual early wake time.
+#[test]
+fn sleeping_shows_the_latest_wake_time_and_reports_early_recovery() {
+    let mut game = campaign(None);
+    shows(
+        &game,
+        &[("17400 kcal", "17400 kcal"), ("갈증 0", "Thirst 0")],
+    );
+    game.replay("~3~").unwrap();
+    shows(
+        &game,
+        &[
+            ("갈증 12", "Thirst 12"),
+            ("피로 12", "Fatigue 12"),
+            ("Z 수면으로 전환", "Z switch to sleep"),
+        ],
+    );
+    game.key('z').unwrap();
+    shows(
+        &game,
+        &[
+            ("Z 대기로 전환", "Z switch to wait"),
+            ("수면 선택", "Sleep for"),
+            ("기상 시각", "Wake by"),
+            ("17:00:00", "17:00:00"),
+        ],
+    );
+    game.key('8').unwrap();
+    shows(
+        &game,
+        &[
+            ("잠에서 깼습니다.", "Woke up."),
+            ("09:30:00", "09:30:00"),
+            ("피로 0", "Fatigue 0"),
+        ],
+    );
+}
+
+/// Five uninterrupted day waits exhaust the shelter survivor's water.
+/// The final frame explains why the clock stopped before the last day ended.
+#[test]
+fn fatal_thirst_names_the_cause_and_keeps_restart_visible() {
+    let mut game = campaign(None);
+    game.replay("~7~7~7~7~7").unwrap();
+    shows(
+        &game,
+        &[
+            (
+                "탈수로 사망했습니다. R 재시작",
+                "Died of dehydration. R to restart.",
+            ),
+            ("12:00:00", "12:00:00"),
+        ],
+    );
+}
+
+/// A campaign restored with the original rules keeps its elapsed timer
+/// and ordinary waits. It must never offer actions the save cannot replay.
+#[test]
+fn legacy_campaign_keeps_the_clock_without_metabolism_or_sleep() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::Original,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    for key in ["", "i", "i~"] {
+        game.replay(key).unwrap();
+        screens(&game, |lang, screen| {
+            assert!(screen.contains("08:00:00"), "{screen}");
+            for label in [
+                "kcal",
+                lang.text("갈증", "Thirst"),
+                lang.text("수면", "sleep"),
+            ] {
+                assert!(!screen.contains(label), "{screen}");
+            }
+        });
+    }
+    assert!(game.key('z').is_err());
+    game.key('1').unwrap();
+    shows(&game, &[("60.00 s", "60.00 s"), ("08:01:00", "08:01:00")]);
+}

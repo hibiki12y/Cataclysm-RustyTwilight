@@ -45,6 +45,9 @@ const HELP: &str =
                    Open m for the region map. Use g to select east, south, west,
                    north or off. Use > to walk to the selected exit. Step outward
                    to cross. Try --campaign --replay 'aeddva g>>>>>>>da'
+                   Food and drinking water are north of the shelter start.
+                   Select an item with , or ; and press ! to eat or drink.
+                   In the ~ menu press z to switch between waiting and sleeping.
                    Use ~ for the calendar and longer waits. Choose 1 for a minute,
                    2 for five minutes, 3 for an hour, 4 sunrise, 5 sunset, 6 midnight,
                    7 for a day or 8 for eight hours. Press ~ again to cancel.
@@ -645,6 +648,7 @@ fn main() -> Result<()> {
     let load_maps = || Catalog::load_with_maps(&data_dir).context(DATA_HINT);
     let start = |data: &Catalog| Start {
         campaign,
+        campaign_rules: mission::CampaignRules::default(),
         clock,
         seed,
         encounter: encounter.as_deref(),
@@ -695,6 +699,10 @@ fn main() -> Result<()> {
                 .item_kind(&id)
                 .with_context(|| format!("unknown concrete item {id:?}. Use --list-items"))?;
             let mut fields = serde_json::to_value(data.definition_for_item(item))?;
+            if let Some(stats) = data.food_stats(item) {
+                fields["food"] = serde_json::to_value(stats)?;
+                fields["food"]["effective_kcal"] = stats.effective_kcal().into();
+            }
             let weapon = if combat {
                 data.combat_weapon_stats(item)
             } else {
@@ -983,6 +991,9 @@ fn main() -> Result<()> {
                     state["guide_exit"] = serde_json::to_value(session.guide_exit)?;
                     if session.mode == Mode::Rest {
                         state["waiting"] = true.into();
+                        if session.sleeping {
+                            state["sleeping"] = true.into();
+                        }
                     }
                 }
                 if let Some(aim) = session.aim {
@@ -1110,6 +1121,15 @@ fn report(game: &Mission) -> serde_json::Value {
     if game.campaign.is_some() {
         result["campaign"] = true.into();
         result["clock"] = json!(game.clock());
+        if let Some(needs) = game.world.needs() {
+            let mut visible = json!(needs);
+            visible
+                .as_object_mut()
+                .expect("needs object")
+                .remove("rolls");
+            visible["speed_penalty"] = needs.speed_penalty().into();
+            result["needs"] = visible;
+        }
         if let Some(calendar) = game.calendar() {
             let now = game.world.elapsed_moves();
             result["clock"]["partial_moves"] = (now % u64::from(crt_core::MOVES_PER_TURN)).into();
@@ -1322,6 +1342,14 @@ fn report(game: &Mission) -> serde_json::Value {
                             );
                         }
                     }
+                }
+                if let Some(food) = game.world.food(it.id) {
+                    let mut value = json!(food);
+                    value["item"] = game.world.item_id(food.kind).into();
+                    value["effective_kcal"] = food.stats.effective_kcal().into();
+                    value["remaining_seconds"] = json!(food.remaining_seconds());
+                    value["consume_moves"] = json!(game.world.consume_cost(it.id));
+                    instance["food"] = value;
                 }
                 if game.world.ranged_enabled() {
                     let world = &game.world;

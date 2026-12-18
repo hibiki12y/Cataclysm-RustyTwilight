@@ -128,7 +128,10 @@ impl World<'_> {
 
     pub(super) fn speed_with_load(&self, load: Load) -> u32 {
         let pain = self.injuries.as_ref().map_or(0, Injuries::speed_penalty);
-        load.speed().saturating_sub(pain).max(MOVES_PER_TURN / 4)
+        let needs = self.needs().map_or(0, super::Needs::speed_penalty);
+        load.speed()
+            .saturating_sub(pain + needs)
+            .max(MOVES_PER_TURN / 4)
     }
 
     /// Preview the time for an action with the current load and pain.

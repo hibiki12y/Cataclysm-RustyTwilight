@@ -270,6 +270,9 @@ impl View {
                 lines.push(line(tr("F  부위별 치료", "F  Treat wounds")));
             }
         }
+        if let Some(needs) = world.needs() {
+            lines.extend(self.needs_inventory(needs, width));
+        }
         let mut carried = world
             .instances()
             .filter(|it| it.position.is_none())
