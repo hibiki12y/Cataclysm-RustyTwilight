@@ -3,7 +3,8 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.13.2** you can [charge and discharge individual batteries](#charge-and-discharge-batteries) in survival mode.
+In **v0.13.3**, melee weapons can wear out and break in survival mode. [Check the condition of each weapon](#check-weapon-wear) before your next fight.
+You can also [charge and discharge individual batteries](#charge-and-discharge-batteries).
 Start with `--survival --water-kit` to [pour clean water between containers](#pour-water-between-containers).
 Use `--manual-pickup` to [pick up individual items, split bandages and manage your load](#pick-up-and-drop-items).
 With the default shelter gear, type `,13.` to take just the second bolted bat one square north.
@@ -139,7 +140,7 @@ The bag expands from 50 to 300 ml and would reach 550 ml on the second pour. Tog
 
 Start a survival mission with the default settings and press **W** to pick up both bolted bats (`bat_metal_bolted`) one square north.
 Press `=` to wield one. Open the inventory with **I** and you will still see two bats. Press `=` again to stow it.
-At the default stats without armor, each swing deals **73 damage** and costs **0.87 seconds** and **103 stamina**.
+At the default stats without armor, an undamaged bolted bat deals **73 damage** and costs **0.87 seconds** and **103 stamina** per swing.
 
 `--list-items` prints the sorted list of concrete BN item IDs, one per line. `--item-info ID` shows an item after
 `copy-from` inheritance and adjustments. The bolted bat inherits its 1,750 ml volume from `bat` through `bat_metal`.
@@ -160,6 +161,34 @@ Use `--shelter-item ID` only when starting a survival mission. Abstract template
 are unavailable as shelter items. Press `=` for a wieldable `GENERIC` weapon from this square. The original gear and
 bandages keep their usual keys. With manual pickup, items marked `NO_DROP`, such as digital files, need a container.
 CRT does not yet simulate most item-specific actions, crafting, cutting damage or hit rolls.
+
+### Check weapon wear
+
+Press **I** to inspect the weapon in your hands. To compare two copies, press `;` and select each by number.
+Try wielding the second baseball bat and landing one hit on the zombie outside the shelter.
+
+```sh
+cargo run --quiet --locked -- --item-info bat
+cargo run --quiet --locked -- --survival --weapon-wear always --shelter-item bat --replay 'w;13esssssss'
+```
+
+On seed 42, `w` picks up both bats and `;13e` equips number 13. Press **S** seven times to land the first hit.
+The replay ends at **8.90 seconds** (890 moves) with **91 HP**. Bat 13 shows **1/4** wear.
+Its bashing damage has dropped from 26 to 23, so your next attack deals **63** damage including the 40
+from bare hands. Bat 12 is still at **0/4**.
+
+Choose a wear setting when starting a new survival mission.
+
+- `--weapon-wear normal` is the default. BN's wear chance depends on the material, weapon flags,
+  strength, dexterity and melee skill. At the default stats a baseball bat has a **1 in 480** chance of
+  taking damage per hit. The mission seed gives wear and enemy attacks independent sequences of random numbers.
+- `--weapon-wear always` damages a breakable weapon after every hit, including a killing blow or a reach attack.
+  Weapons with `UNBREAKABLE_MELEE` stay intact.
+- `--weapon-wear off` disables wear.
+
+Each damage level costs 10% of the weapon's original bashing damage. The bat's damage falls from **26 to 23, 20, 18 and 15**.
+You can still swing it at **4/4**. The next hit that causes wear uses the bat's current damage and then breaks it.
+Your hands are empty until you equip another weapon. CRT does not yet support repairs or recovering parts from broken weapons.
 
 ### Walk or run
 
@@ -235,8 +264,8 @@ cargo run --quiet --locked -- --survival --strength 12 --dexterity 14 --melee 6 
 You finish at **13.13 seconds** with **1,174 stamina**. The next swing costs 136 stamina and takes 1.11 seconds.
 
 Press **I** to compare weapons with your current stats and armor.
-The table shows **seconds / stamina spent** per hit before recovery, assuming default stats,
-normal speed and at least 25% stamina. The leather jacket protects your arms but makes swinging more tiring.
+The table shows **seconds / stamina spent** per hit before recovery. It assumes weapons in perfect condition,
+default stats, normal speed and at least 25% stamina. The leather jacket protects your arms but makes swinging more tiring.
 
 | Weapon       | Damage | No armor   | Leather jacket | Kevlar vest |
 | ------------ | ------ | ---------- | -------------- | ----------- |
@@ -325,7 +354,8 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-CRT v0.13.2 can load v0.13.0 and v0.13.1 saves with the original BN data. It upgrades them the next time you save.
+CRT v0.13.3 can load saves from v0.13.0 through v0.13.2 with the original BN data. Saving again upgrades the file.
+Those missions keep weapon wear set to `off` even after the upgrade.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
 start a new one with a separate save path.
 
@@ -346,10 +376,10 @@ returns from 73 to 40. Omitting `--save` on the second command leaves `demo-v013
 
 `--load` and `--save` work only with regular play or `--replay`. Loading restores the seed, mode,
 survivor stats, stamina, movement and pickup modes, and each item's number, location, count and equipped state.
-Loading also restores container contents and each battery's charge. You can resume while choosing where to pour
-or entering an amount to charge or discharge.
+Loading also restores the weapon wear setting, each weapon's condition, container contents and each battery's charge.
+You can resume while choosing where to pour or entering an amount to charge or discharge.
 **R** restarts at a walk with your original stamina.
-Omit `--seed`, `--survival`, `--shelter-item`, `--water-kit`, both pickup options and the four survivor options when loading.
+Omit `--seed`, `--survival`, `--shelter-item`, `--water-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
 Use `--save` to save a replay.
 Resume with the same BN data you used to save. CRT checks the file for corruption
 before replaying your actions. It only replaces existing files that pass its save file checks.
@@ -394,7 +424,7 @@ in **202.85 seconds** with **59 HP**, two kills and three bandages left at the d
 Add `--manual-pickup` to `--route` or `--demo` to include the required pickups in the solution.
 On seed 42 the manual route takes **199.85 seconds** and ends with **49 HP** and two kills.
 Pass the keys to `--replay` with the same mode, pickup options, seed and starting stats to get the final state as JSON.
-Repeat `--shelter-item ID` or `--water-kit` if you used it.
+Repeat any `--weapon-wear`, `--shelter-item ID` or `--water-kit` settings you used.
 In survival mode, `survivor` shows strength, dexterity, melee skill, `stamina` and `stamina_max`.
 `load` reports carried weight and capacity in milligrams, stored volume and storage capacity in milliliters, and speed.
 `movement.mode` is `walk` or `run`. `movement.can_run` reports whether you have enough stamina to start running.
@@ -413,6 +443,13 @@ lists counts by BN ID, including equipped gear.
 In survival mode or with manual pickup, `item_instances` reports each item's unique number (`instance`), BN type (`id`),
 `position`, `count` and `equipped` status. Carried items have a `null` position. For a pack of bandages,
 `count` gives the remaining uses.
+
+For a weapon, `--item-info ID` shows the wear limit (`durability.max_damage`) and material resistance
+(`durability.chip_resistance`). A survival replay reports the setting in `weapon_wear`.
+Each weapon's `item_instances[].weapon_condition` gives its accumulated wear (`damage`), limit (`max_damage`),
+damage level (`level`, 0–4) and current `bashing` damage. A `wear_one_in` of 480 means a 1 in 480 chance of
+wear per hit. A value of `null` means the weapon cannot wear out. If the last action damaged a weapon,
+`last_weapon_wear` identifies its type (`id`), number (`instance`) and whether it broke (`destroyed`).
 
 For a battery, `--item-info ID` reports `capacity`, `initial` and `rechargeable` in the `battery` object.
 In a replay, `item_instances[].battery` shows `capacity`, current `charges` and `rechargeable` for each cell.
@@ -453,7 +490,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **9,185 checks** include
+run `just crt-compare` to compare Rust results with the C++ engine. The **9,394 checks** include
+209 checks of material resistance, damage levels, bashing damage, breakage and spare weapons across six BN weapons and three test weapons,
 109 checks covering 24 battery definitions and the effects of charging and discharging,
 42 checks of container capacity, weight, volume, liquid compatibility and storage space,
 93 checks of item access, pickup and drop times, carrying capacity and overburden,

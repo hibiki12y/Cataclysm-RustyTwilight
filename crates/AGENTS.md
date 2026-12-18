@@ -17,6 +17,8 @@
   Keep the baseline and any deliberate differences in `crates/README.md` up to date.
 - Read the cost of a strike before applying it. Stamina may change during the strike, so
   the post-action preview prices the next one. Test a low-stamina route and reload mid-turn.
+  A breaking blow still spends the weapon's time and stamina. Verify the next attack
+  is unarmed and a stowed spare keeps its own damage, even on the death screen.
 - `Map::step_cost` gives the raw terrain cost. Use `World::walking_route` for player paths.
   A floor diagonal costs 142 on the map, 141 walking and 70 running in survival mode.
   Check for an automatic return to walking after charging a step and before turn recovery.
@@ -41,6 +43,8 @@
   A failed pour from an empty source says nothing about the receiving bottle.
 - Check v0.13.0 saves against their original rule fields. After saving again, verify
   that changes to the mission's container or liquid definitions prevent a reload.
+- Replay a pre-v0.13.3 save with a custom `REDUCED_BASHING` weapon before and after
+  upgrading it. Legacy missions keep raw bashing. New missions halve it even with wear off.
 - Try seed 54 in survival with `--shelter-item large_storage_battery`. The automatic
   route and guide should avoid the two 150 kg batteries. Walking north directly must
   still collect them, and the guide can then cross the empty square.
@@ -64,3 +68,5 @@
   clock on scope exit and set it to eight hours after the cataclysm for the sample.
 - For an isolated BN data check, run `just run tiles --userdir PATH --check-mods`. The game
   treats arguments after `--check-mods` as mod IDs. Catch2 spells its option `--user-dir=PATH`.
+- Give each concrete `GENERIC` item in BN comparison data its own `name`, including
+  children that use `copy-from` with a named abstract parent.
