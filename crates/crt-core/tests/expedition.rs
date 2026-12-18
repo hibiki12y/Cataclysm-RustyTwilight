@@ -262,3 +262,104 @@ fn forage_after_leaving_the_basement() {
         serde_json::to_vec(&restored.snapshot().unwrap()).unwrap()
     );
 }
+
+/// Check actual BN floor variants across seeds. Descents have to be reachable
+/// through the generated layout and the bottom must supply a real science card.
+#[test]
+fn layered_laboratory_layouts() {
+    let (data, maps, _, _) = checkout();
+    let mut lamps = 0;
+    for loc in ["sloc_lab_random", "sloc_ice_lab_stairs"] {
+        // Seed 104 scatters a pack onto a free-looking spawn anchor.
+        for seed in [42, 0, 10, 104, 12345, u64::MAX] {
+            let (mut w, start, _) = fresh(seed, loc);
+            let stairs = start.stairs.as_ref().unwrap();
+            w.enable_senses(Calendar::default()).unwrap();
+            w.enable_layered_floors(Some(stairs)).unwrap();
+            start.activate(&mut w, maps).unwrap();
+            for (i, id) in ["scenario/lower", "scenario/lab/2", "scenario/lab/3"]
+                .into_iter()
+                .enumerate()
+            {
+                let floor = stairs.generate_lab_floor(data, maps, id).unwrap();
+                let map = floor.map();
+                assert_eq!(map.elevation(), -1 - i as i8);
+                assert_eq!(map.width(), 24);
+                lamps += (0..map.width())
+                    .map(|x| {
+                        (0..map.height())
+                            .filter(|&y| {
+                                map.at(point(x, y)).unwrap().terrain.id.ends_with("_olight")
+                            })
+                            .count()
+                    })
+                    .sum::<usize>();
+                let (up, down) = map.lab_landings().unwrap();
+                let up = up.unwrap();
+                let route = down.and_then(|d| map.route(up, d, Distance::Circular));
+                if i < 2 {
+                    assert!(route.is_some());
+                    let landing = down.unwrap();
+                    assert!(floor.items_at(landing).is_empty());
+                    assert!(floor.monsters().iter().all(|m| m.position != landing));
+                } else {
+                    assert!(down.is_none());
+                    assert!(floor
+                        .instances()
+                        .any(|it| floor.item_id(it.kind) == "id_science"));
+                }
+            }
+        }
+    }
+    assert!(lamps > 0);
+}
+
+/// Walk the ice lab's registered stairs, wait through a cold tick and regenerate
+/// every visited floor on load. Returning must use the original down landing.
+#[test]
+fn layered_laboratory_cold_and_return_landings() {
+    let (data, maps, _, _) = checkout();
+    let (mut w, start, _) = fresh(0, "sloc_ice_lab_stairs");
+    let stairs = start.stairs.as_ref().unwrap();
+    w.enable_environment(Calendar::default(), 0).unwrap();
+    w.enable_senses(Calendar::default()).unwrap();
+    w.enable_layered_floors(Some(stairs)).unwrap();
+    let mut base = w.clone();
+    start.activate(&mut w, maps).unwrap();
+    assert_eq!(w.local_temperature_c(), Some(-19.));
+    assert!(stairs
+        .generate_lab_floor(data, maps, "scenario/lab/02")
+        .is_err());
+    assert!(!stairs.matches_lab(&w, Vertical::Down));
+    w.advance_time(6000).unwrap();
+    assert!(w.exposure().unwrap().body_temp_centi_c < 3700);
+    let mut landings = Vec::new();
+    for (depth, cold) in [(-2, -27.), (-3, -32.)] {
+        let landing = w.map().lab_landings().unwrap().1.unwrap();
+        landings.push(landing);
+        walk(&mut w, landing);
+        stairs.travel_lab(&mut w, maps, Vertical::Down).unwrap();
+        assert_eq!(w.elevation(), depth);
+        assert_eq!(w.local_temperature_c(), Some(cold));
+        assert_eq!(w.map().lab_landings().unwrap().0, Some(w.player()));
+    }
+    let snap = w.snapshot().unwrap();
+    base.restore_snapshot(&snap, |id| stairs.generate_lab_floor(data, maps, id))
+        .unwrap();
+    base.validate_site_zones(Some(stairs)).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&snap).unwrap(),
+        serde_json::to_vec(&base.snapshot().unwrap()).unwrap()
+    );
+    assert!(!stairs.matches_lab(&base, Vertical::Down));
+    for landing in landings.into_iter().rev() {
+        let up = base.map().lab_landings().unwrap().0.unwrap();
+        walk(&mut base, up);
+        stairs.travel_lab(&mut base, maps, Vertical::Up).unwrap();
+        assert_eq!(base.player(), landing);
+    }
+    walk(&mut base, stairs.up);
+    stairs.travel(&mut base).unwrap();
+    assert_eq!(base.player(), stairs.down);
+    assert!(base.local_temperature_c().unwrap() < base.weather().unwrap().temperature_c - 9.);
+}

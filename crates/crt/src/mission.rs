@@ -472,6 +472,10 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::Senses {
                 game.world.enable_senses(calendar)?;
+                if self.campaign_rules >= CampaignRules::LayeredLabs {
+                    game.world
+                        .enable_layered_floors(game.campaign.as_ref().and_then(Campaign::stairs))?;
+                }
             }
             if self.campaign_rules >= CampaignRules::Vehicles {
                 game.world

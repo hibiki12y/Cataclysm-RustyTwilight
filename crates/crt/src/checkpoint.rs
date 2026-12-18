@@ -66,6 +66,7 @@ enum Revision {
     AdvancedTactics,
     Neighborhood,
     Heritage,
+    LayeredLabs,
 }
 
 impl Revision {
@@ -110,6 +111,7 @@ impl Revision {
             "0.45.0" => Self::AdvancedTactics,
             "0.46.0" => Self::Neighborhood,
             "0.47.0" => Self::Heritage,
+            "0.48.0" => Self::LayeredLabs,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -499,6 +501,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::AdvancedTactics => Revision::AdvancedTactics,
             CampaignRules::Neighborhood => Revision::Neighborhood,
             CampaignRules::Heritage => Revision::Heritage,
+            CampaignRules::LayeredLabs => Revision::LayeredLabs,
         };
         ensure!(
             introduced <= revision,

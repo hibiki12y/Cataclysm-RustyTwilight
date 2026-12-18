@@ -1,6 +1,7 @@
-//! One underground floor from data/json/lua/mapgen/lab.lua. A stairs start
-//! gets a one-sided room beside the finale. A finale start begins in the
-//! final room itself. Both use an intact, initially locked entry on the surface.
+//! Laboratories projected from data/json/lua/mapgen/lab.lua. Legacy starts
+//! keep the one-sided room next to the finale. New campaigns have a separate
+//! central floor and finale below the entry, with a locked exit at ground level.
+mod floors;
 use super::{nested, paint, SiteStairs};
 use crate::{
     mapgen::spawn::SpawnRolls,
@@ -55,6 +56,23 @@ pub(in crate::mapgen) fn underground<'a>(
     id: &str,
     seed: u64,
 ) -> Result<GeneratedMap<'a>> {
+    layout(data, maps, id, seed, Layout::Original)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    Original,
+    Entrance,
+    Central,
+}
+
+fn layout<'a>(
+    data: &'a Catalog,
+    maps: &MapLibrary,
+    id: &str,
+    seed: u64,
+    layout: Layout,
+) -> Result<GeneratedMap<'a>> {
     let ice = id.starts_with("ice_");
     let mut rng = Random(seed ^ 0x6c61_625f_7374_6169);
     let finale = if ice {
@@ -63,7 +81,7 @@ pub(in crate::mapgen) fn underground<'a>(
         "lab_finale_1level"
     };
     let mut rooms = Vec::new();
-    if id.ends_with("_stairs") {
+    if id.ends_with("_stairs") && layout != Layout::Central {
         let room = if ice && rng.below(4) == 0 {
             "lab_1side_ice"
         } else {
@@ -73,7 +91,11 @@ pub(in crate::mapgen) fn underground<'a>(
         nested::rotate_section(&mut local, 1)?;
         rooms.push(local);
     }
-    rooms.push(maps.build_expedition(data, finale, seed)?);
+    match layout {
+        Layout::Original => rooms.push(maps.build_expedition(data, finale, seed)?),
+        Layout::Central => rooms.push(maps.build_expedition(data, "lab_4side", seed)?),
+        Layout::Entrance => {}
+    }
     let width = SECTOR_SIZE * rooms.len() as u16;
     let wall = data
         .terrain("t_concrete_wall")

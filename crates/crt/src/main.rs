@@ -1814,6 +1814,9 @@ fn report(game: &Mission) -> serde_json::Value {
         result["campaign"] = true.into();
         if let Some(weather) = game.world.weather() {
             result["weather"] = json!(weather);
+            if game.world.layered_floors_enabled() {
+                result["local_temperature_c"] = json!(game.world.local_temperature_c());
+            }
             result["exposure"] = json!(game.world.exposure());
             result["sheltered"] = json!(game.world.sheltered(point));
             result["fields"] = json!(game
@@ -1915,6 +1918,9 @@ fn report(game: &Mission) -> serde_json::Value {
             use crt_core::overmap::Vertical;
             let z = game.world.elevation();
             result["region"]["z"] = json!(z);
+            if let Some((up, down)) = game.world.map().lab_landings() {
+                result["lab"] = json!({"up":up, "down":down});
+            }
             if let Some(building) = game.campaign.as_ref().and_then(|c| c.building.as_deref()) {
                 result["site"] = json!({"id":building.id,"x":crt_core::overmap::Building::REGION.x,
                     "y":crt_core::overmap::Building::REGION.y, "floors":building.elevations().collect::<Vec<_>>()});

@@ -21,18 +21,23 @@ fn catalog() -> &'static Catalog {
         {"type":"terrain","id":"down","name":"down","move_cost":2,"symbol":">","flags":["TRANSPARENT","GOES_DOWN"]},
         {"type":"terrain","id":"up","name":"up","move_cost":2,"symbol":"<","flags":["TRANSPARENT","GOES_UP"]},
         {"type":"terrain","id":"wall","name":"wall","move_cost":0,"symbol":"#"},
+        {"type":"terrain","id":"hall","copy-from":"ground","roof":"roof"},
+        {"type":"terrain","id":"lamp","copy-from":"hall","light_emitted":160},
+        {"type":"terrain","id":"upper","copy-from":"down","roof":"roof"},
+        {"type":"terrain","id":"lower","copy-from":"up","roof":"roof"},
         {"type":"GENERIC","id":"coin","weight":"1 g","volume":"1 ml"},
         {"type":"GENERIC","id":"club","weight":"100 g","volume":"50 ml","bashing":10},
         {"type":"item_group","id":"gear","subtype":"collection","entries":[{"item":"club"}]},
         {"type":"item_group","id":"pocket","subtype":"collection","entries":[{"item":"coin"}]},
         {"type":"MONSTER","id":"hunter","hp":1,"speed":100,"vision_night":20,"vision_day":20,"aggression":100,"morale":100,"melee_skill":1,"melee_dice":1,"melee_dice_sides":1,"flags":["SEES","GROUP_BASH","REVIVES"],"death_drops":"pocket","monster_weapon":"gear"},
         {"type":"MONSTER","id":"sentry","copy-from":"hunter","flags":["SEES","IMMOBILE"]},
+        {"type":"MONSTER","id":"listener","copy-from":"hunter","flags":["HEARS"]},
         {"type":"MONSTER","id":"juvenile","copy-from":"hunter","upgrades":{"age_grow":1,"into":"hunter"}}
     ]).to_string()).unwrap())
 }
 fn fresh(row: &str, x: u16) -> World<'static> {
     let spec: MapSpec = serde_json::from_value(
-        json!({"rows":vec![row;3],"fill_ter":"ground","terrain":{"#":"wall",">":"down","<":"up"}}),
+        json!({"rows":vec![row;3],"fill_ter":"ground","terrain":{"#":"wall",">":"down","<":"up","i":"hall","!":"lamp","d":"upper","u":"lower"}}),
     )
     .unwrap();
     World::new(spec.build(catalog()).unwrap(), p(x)).unwrap()
@@ -314,4 +319,134 @@ fn a_traveling_monster_keeps_its_birth_time_and_upgrade_seed() {
     assert_eq!(w.monsters()[1].kind.id(), "hunter");
     assert_eq!(w.monster_origin(&w.monsters()[1]), ("valley", 0));
     reload(&w, initial());
+}
+
+fn layered(row: &str, actors: &[(u16, &str)]) -> World<'static> {
+    let mut w = start(row, 3, actors, true);
+    w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
+    w.enable_layered_floors(None).unwrap();
+    w
+}
+
+fn stairwell() -> World<'static> {
+    fresh("iiui#ii", 2)
+}
+
+fn resume_stairs(w: &World<'_>, mut initial: World<'static>) -> World<'static> {
+    initial
+        .restore_snapshot(&w.snapshot().unwrap(), |id| {
+            assert_eq!(id, LOWER);
+            Ok(stairwell())
+        })
+        .unwrap();
+    assert_eq!(saved(&initial), saved(w));
+    initial
+}
+
+/// An overhead light shines down the matched pair after a reload. The wall
+/// beyond the stairs and another wall above each stop light independently.
+#[test]
+fn light_passes_only_through_the_open_stairwell() {
+    for (row, power) in [("i!idiii", 40), ("i!#diii", 0), ("i!iiiii", 0)] {
+        let mut w = layered(row, &[]);
+        w.enter_zone_at(LOWER, Some(stairwell()), p(2)).unwrap();
+        assert_eq!(w.light_at(p(2)), power);
+        assert_eq!(w.light_at(p(5)), 0);
+        let mut copy = resume_stairs(&w, layered(row, &[]));
+        assert_eq!(copy.light_at(p(2)), power);
+        copy.enter_zone_at("valley", None, p(3)).unwrap();
+        copy.enter_zone_at(LOWER, None, p(2)).unwrap();
+        assert_eq!(copy.light_at(p(2)), power);
+        if row.contains('d') {
+            assert_eq!(
+                saved(&copy)["senses"]["passages"].as_array().unwrap().len(),
+                1
+            );
+        }
+    }
+}
+
+/// The sun is still moving above a roofed floor. A late revisit and a
+/// direct continuation must agree on the cached light at the stair.
+#[test]
+fn stair_daylight_tracks_the_clock() {
+    let mut w = layered("...>...", &[]);
+    w.enter_zone_at(LOWER, Some(stairwell()), p(2)).unwrap();
+    assert_eq!(w.light_at(p(2)), 50);
+    w.advance_time(12 * 360_000).unwrap();
+    let mut copy = resume_stairs(&w, layered("...>...", &[]));
+    assert_eq!(w.light_at(p(2)), copy.light_at(p(2)));
+    assert!(copy.light_at(p(2)) < 5);
+    copy.advance_time(12 * 360_000).unwrap();
+    assert_eq!(copy.light_at(p(2)), 50);
+}
+
+/// The listener upstairs cannot see the survivor. A late shot, after a
+/// quiet minute away, starts a new paid pursuit and crosses after a save.
+#[test]
+fn loud_stair_sound_restarts_a_parked_pursuit() {
+    let fresh = || layered("iiidiii", &[(0, "listener")]);
+    let mut w = fresh();
+    w.enter_zone_at(LOWER, Some(stairwell()), p(2)).unwrap();
+    w.advance_time(6545).unwrap();
+    w.emit_sound(p(2), 55).unwrap();
+    assert_eq!(w.approaching_monsters(), 0);
+    w.emit_sound(p(2), 100).unwrap();
+    assert_eq!(w.approaching_monsters(), 1);
+    let mut copy = resume_stairs(&w, fresh());
+    copy.enter_zone_at("valley", None, p(3)).unwrap();
+    assert_eq!(copy.sound_at(p(3)), 82);
+    assert_eq!(copy.sound_at(p(0)), 73);
+    copy.advance_time(300).unwrap();
+    assert_eq!(copy.sound_at(p(3)), 0);
+    let mut copy = resume_stairs(&w, fresh());
+    for current in [&mut w, &mut copy] {
+        current.apply(Action::Step(East));
+        current
+            .advance_time(6545 + 399 - current.elapsed_moves() as u32)
+            .unwrap();
+        assert!(current.monsters().is_empty());
+        current.advance_time(1).unwrap();
+        assert_eq!(
+            current.monster_origin(&current.monsters()[0]),
+            ("valley", 0)
+        );
+        assert_eq!(current.monsters()[0].position, p(2));
+    }
+    assert_eq!(saved(&w), saved(&copy));
+    resume_stairs(&w, fresh());
+}
+
+/// A save cannot invent a stair, duplicate a signal path, move a remote
+/// sound away from its landing or put the hearing clock before departure.
+#[test]
+fn invalid_stair_links_and_remote_clocks_are_rejected() {
+    let fresh = || layered("iiidiii", &[(0, "listener")]);
+    let mut w = fresh();
+    w.advance_time(50).unwrap();
+    w.enter_zone_at(LOWER, Some(stairwell()), p(2)).unwrap();
+    w.advance_time(200).unwrap();
+    w.emit_sound(p(2), 100).unwrap();
+    let mut wrong = saved(&w);
+    wrong["senses"]["passages"][0]["down"]["x"] = json!(2);
+    let mut repeated = saved(&w);
+    let first = repeated["senses"]["passages"][0].clone();
+    repeated["senses"]["passages"]
+        .as_array_mut()
+        .unwrap()
+        .push(first);
+    let mut clock = saved(&w);
+    clock["lifecycle"]["pursuits"]["valley"]["heard_at"] = json!(0);
+    let mut sound = saved(&w);
+    sound["senses"]["zones"]["valley"]["sounds"][0]["position"]["x"] = json!(1);
+    for invalid in [wrong, repeated, clock, sound] {
+        let mut base = fresh();
+        let before = saved(&base);
+        assert!(base
+            .restore_snapshot(&serde_json::from_value(invalid).unwrap(), |_| Ok(
+                stairwell()
+            ))
+            .is_err());
+        assert_eq!(saved(&base), before);
+    }
 }

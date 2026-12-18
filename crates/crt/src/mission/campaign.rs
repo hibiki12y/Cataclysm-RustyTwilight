@@ -61,8 +61,9 @@ pub enum CampaignRules {
     Objectives,
     AdvancedTactics,
     Neighborhood,
-    #[default]
     Heritage,
+    #[default]
+    LayeredLabs,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -241,6 +242,13 @@ impl<'a> Campaign<'a> {
     pub(crate) fn restore_region(&mut self, data: &'a Catalog, id: &str) -> Result<World<'a>> {
         ensure!(!self.imported, "BN neighborhood has no generated regions");
         if self.rules >= CampaignRules::Levels {
+            if let Some(stairs) = self.stairs().filter(|s| {
+                self.rules >= CampaignRules::LayeredLabs
+                    && s.is_lab()
+                    && SiteStairs::lab_depth(id).is_some()
+            }) {
+                return stairs.generate_lab_floor(data, self.maps, id);
+            }
             if id == SiteStairs::ZONE {
                 return self
                     .stairs()
@@ -370,9 +378,9 @@ impl Mission<'_> {
         {
             return false;
         }
-        if c.stairs()
-            .is_some_and(|s| s.matches_vertical(&self.world, dir))
-        {
+        if c.stairs().is_some_and(|s| {
+            s.matches_vertical(&self.world, dir) || s.matches_lab(&self.world, dir)
+        }) {
             return self
                 .world
                 .map()
@@ -436,6 +444,8 @@ impl Mission<'_> {
         let before = self.world.elapsed_moves();
         if let Some(stairs) = c.stairs().filter(|s| s.matches_vertical(&self.world, dir)) {
             stairs.travel(&mut self.world)?;
+        } else if let Some(stairs) = c.stairs().filter(|s| s.matches_lab(&self.world, dir)) {
+            stairs.travel_lab(&mut self.world, c.maps, dir)?;
         } else if let Some(building) = c.building_at(self.region_coord()) {
             building.travel(&mut self.world, dir)?;
         } else {
@@ -479,12 +489,12 @@ impl Mission<'_> {
     }
 
     pub fn region_name(&self) -> &str {
-        if self.world.active_zone() == SiteStairs::ZONE {
+        if SiteStairs::lab_depth(self.world.active_zone()).is_some() {
             return self
                 .campaign
                 .as_ref()
                 .and_then(Campaign::stairs)
-                .map_or("valley", |s| s.lower.as_str());
+                .map_or("valley", |s| s.floor_name(self.world.active_zone()));
         }
         self.world
             .level_coord()

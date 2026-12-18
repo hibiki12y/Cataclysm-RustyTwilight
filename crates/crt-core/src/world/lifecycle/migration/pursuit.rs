@@ -2,7 +2,7 @@
 //! for actual steps to the exit and wait when the other end is occupied.
 use super::{ensure, Context, Deserialize, Lifecycle, Monster, Result, Serialize, World};
 use crate::{
-    overmap::{LevelCoord, RegionCoord, SiteStairs, Vertical},
+    overmap::{LevelCoord, Vertical},
     world::zones::Zone,
     Direction, Map, MonsterAttitude, Point, MOVES_PER_TURN,
 };
@@ -24,23 +24,17 @@ pub(in crate::world::lifecycle) struct Pursuit {
     exit: Point,
     entry: Point,
     ticked: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heard_at: Option<u64>,
     slots: Vec<usize>,
 }
 
-fn level(id: &str) -> Option<LevelCoord> {
-    if id == SiteStairs::ZONE {
-        Some(LevelCoord {
-            region: RegionCoord::VALLEY,
-            z: -1,
-        })
-    } else {
-        LevelCoord::from_zone_id(id)
-    }
-}
-
 impl Pursuit {
-    fn connects(&self, from: &str, src: &Map<'_>, dst: &Map<'_>) -> bool {
-        let (Some(a), Some(b)) = (level(from), level(&self.to)) else {
+    fn connects(&self, world: &World<'_>, from: &str, src: &Map<'_>, dst: &Map<'_>) -> bool {
+        let (Some(a), Some(b)) = (
+            LevelCoord::travel_zone(from),
+            LevelCoord::travel_zone(&self.to),
+        ) else {
             return false;
         };
         let (Some(exit), Some(entry)) = (src.at(self.exit), dst.at(self.entry)) else {
@@ -50,6 +44,9 @@ impl Pursuit {
             return false;
         }
         if a.region == b.region {
+            if world.layered_floors_enabled() {
+                return world.has_stairway(from, self.exit, &self.to, self.entry);
+            }
             return [
                 (Vertical::Down, Vertical::Up),
                 (Vertical::Up, Vertical::Down),
@@ -149,9 +146,10 @@ impl<'a> World<'a> {
             exit,
             entry,
             ticked: now,
+            heard_at: None,
             slots: vec![],
         };
-        if !chase.connects(from, &self.map, dest) {
+        if !chase.connects(self, from, &self.map, dest) {
             return;
         }
         for (i, actor) in self.zombies.iter().enumerate() {
@@ -199,14 +197,18 @@ impl<'a> World<'a> {
                 .get(from)
                 .context("unknown inactive pursuit source")?;
             let dst = self.zone_map(&chase.to).context("unknown pursuit target")?;
+            let started = chase.heard_at.unwrap_or(src.paused_at);
             ensure!(
-                self.advanced_tactics_enabled()
-                    && chase.connects(from, &src.map, dst)
-                    && chase.ticked >= src.paused_at
+                started >= src.paused_at
+                    && (chase.heard_at.is_none()
+                        || self.has_stairway(from, chase.exit, &chase.to, chase.entry))
+                    && self.advanced_tactics_enabled()
+                    && chase.connects(self, from, &src.map, dst)
+                    && chase.ticked >= started
                     && chase.ticked <= self.elapsed_moves
-                    && (chase.ticked - src.paused_at) % SECOND == 0
+                    && (chase.ticked - started) % SECOND == 0
                     && self.elapsed_moves - chase.ticked < SECOND
-                    && chase.ticked - src.paused_at < MAX_TICKS * SECOND
+                    && chase.ticked - started < MAX_TICKS * SECOND
                     && (1..=MAX_PACK).contains(&chase.slots.len())
                     && chase.slots.windows(2).all(|w| w[0] < w[1]),
                 "invalid pursuit clock or passage"
@@ -220,7 +222,11 @@ impl<'a> World<'a> {
                 ensure!(
                     !field_target(&src.map, *slot)
                         && mobile(m, chase.exit)
-                        && gap(m.position, chase.exit) <= RANGE,
+                        && gap(m.position, chase.exit) <= RANGE
+                        && (chase.heard_at.is_none()
+                            || m.definition
+                                .or_else(|| self.monster_definition(m.kind))
+                                .is_some_and(|d| d.flags.contains("HEARS"))),
                     "invalid pursuing monster"
                 );
             }
@@ -240,7 +246,7 @@ impl<'a> World<'a> {
                 .parked
                 .get(from)
                 .zip(self.zone_map(&chase.to))
-                .is_some_and(|(src, dst)| chase.connects(from, &src.map, dst))
+                .is_some_and(|(src, dst)| chase.connects(self, from, &src.map, dst))
             {
                 return false;
             }
@@ -251,7 +257,10 @@ impl<'a> World<'a> {
                 return false;
             };
             let source = Arc::make_mut(&mut parked);
-            let deadline = source.paused_at.saturating_add(MAX_TICKS * SECOND);
+            let deadline = chase
+                .heard_at
+                .unwrap_or(source.paused_at)
+                .saturating_add(MAX_TICKS * SECOND);
             while chase.ticked < deadline
                 && now.saturating_sub(chase.ticked) >= SECOND
                 && !chase.slots.is_empty()
@@ -398,5 +407,78 @@ impl<'a> World<'a> {
             }
         }
         None
+    }
+}
+
+impl World<'_> {
+    /// A loud signal can reach a previously quiet floor long after departure.
+    /// Repeated noise must not reset movement credits or extend a live chase.
+    pub(in crate::world) fn pursue_stair_sound(
+        &mut self,
+        from: &str,
+        exit: Point,
+        entry: Point,
+        at: u64,
+        heard: impl Fn(Point) -> u8,
+    ) {
+        let Some(source) = self.zones.parked.get(from) else {
+            return;
+        };
+        let mut slots = Vec::new();
+        for actor in &source.monsters {
+            let Some(d) = actor
+                .definition
+                .or_else(|| self.monster_definition(actor.kind))
+            else {
+                continue;
+            };
+            if d.flags.contains("HEARS")
+                && !field_target(&source.map, actor.spawn_index)
+                && mobile(actor, exit)
+                && gap(actor.position, exit) <= RANGE
+                && heard(actor.position)
+                    >= if d.flags.contains("GOODHEARING") {
+                        20
+                    } else {
+                        40
+                    }
+            {
+                slots.push(actor.spawn_index);
+                if slots.len() == MAX_PACK {
+                    break;
+                }
+            }
+        }
+        if slots.is_empty() {
+            return;
+        }
+        let to = self.active_zone().to_owned();
+        let Some(state) = self.lifecycle.as_mut() else {
+            return;
+        };
+        if let Some(existing) = state.pursuits.get_mut(from) {
+            if existing.to == to && existing.exit == exit && existing.entry == entry {
+                for slot in slots {
+                    if existing.slots.len() == MAX_PACK {
+                        break;
+                    }
+                    if let Err(i) = existing.slots.binary_search(&slot) {
+                        existing.slots.insert(i, slot);
+                    }
+                }
+            }
+            return;
+        }
+        state.pursuits.insert(
+            from.to_owned(),
+            Pursuit {
+                to,
+                exit,
+                entry,
+                ticked: at,
+                heard_at: Some(at),
+                slots,
+            },
+        );
     }
 }

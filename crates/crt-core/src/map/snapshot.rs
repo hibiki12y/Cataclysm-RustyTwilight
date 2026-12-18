@@ -47,6 +47,10 @@ impl<'a> Map<'a> {
             hash.record(&self.initial_fields)
                 .expect("plain field placements");
         }
+        if let Some(lab) = self.lab {
+            hash.record(&(self.elevation(), lab))
+                .expect("laboratory floor");
+        }
         hash.finish()
     }
 

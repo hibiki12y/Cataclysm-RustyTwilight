@@ -186,9 +186,33 @@ impl Fields {
 
 impl Environment {
     pub(in crate::world) fn unobscured(&self, map: &Map<'_>, from: Point, to: Point) -> bool {
-        self.here.cells.is_empty()
+        self.here.unobscured(map, from, to)
+    }
+    pub(in crate::world) fn fire_light(&self, map: &Map<'_>, to: Point) -> u8 {
+        self.here.fire_light(map, to)
+    }
+
+    /// Light from a parked floor uses its current fire and smoke density.
+    pub(in crate::world) fn parked_light(
+        &self,
+        id: &str,
+        map: &Map<'_>,
+        at: Point,
+        incident: impl FnOnce(&dyn Fn(Point) -> bool) -> u8,
+    ) -> u8 {
+        let Some(fields) = self.parked.get(id) else {
+            return incident(&|_| true);
+        };
+        let clear = |from| fields.unobscured(map, from, at);
+        incident(&clear).max(fields.fire_light(map, at))
+    }
+}
+
+impl Fields {
+    fn unobscured(&self, map: &Map<'_>, from: Point, to: Point) -> bool {
+        self.cells.is_empty()
             || from.line_to(to).take_while(|&p| p != to).all(|p| {
-                self.here.cells.get(&index(map, p)).map_or(true, |row| {
+                self.cells.get(&index(map, p)).map_or(true, |row| {
                     row.iter().all(|(k, c)| {
                         !map.catalog().climate.fields[k].opaque[usize::from(c.intensity - 1)]
                     })
@@ -196,9 +220,8 @@ impl Environment {
             })
     }
 
-    pub(in crate::world) fn fire_light(&self, map: &Map<'_>, to: Point) -> u8 {
-        self.here
-            .cells
+    fn fire_light(&self, map: &Map<'_>, to: Point) -> u8 {
+        self.cells
             .iter()
             .filter_map(|(&i, row)| {
                 let fire = row.get(&Fire)?;

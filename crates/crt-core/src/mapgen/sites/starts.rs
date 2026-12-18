@@ -122,7 +122,11 @@ impl SiteStart {
                     && !world.monsters().iter().any(|m| m.position == stairs.down),
                 "changed surface landing"
             );
-            let zone = stairs.generate(world.map().catalog(), maps)?;
+            let zone = if world.layered_floors_enabled() && stairs.is_lab() {
+                stairs.generate_lab_floor(world.map().catalog(), maps, SiteStairs::ZONE)?
+            } else {
+                stairs.generate(world.map().catalog(), maps)?
+            };
             world.enter_zone_at(SiteStairs::ZONE, Some(zone), stairs.up)?;
         }
         Ok(())

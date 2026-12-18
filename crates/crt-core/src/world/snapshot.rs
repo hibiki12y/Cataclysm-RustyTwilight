@@ -330,11 +330,11 @@ impl<'a> World<'a> {
         next.kills = s.kills;
         next.restore_community(s.community.as_ref())?;
         next.restore_vehicles(s.vehicles.as_ref())?;
-        next.validate_pursuits()?;
         next.restore_feedback(s)?;
         next.restore_mobility(s.mobility.as_ref())?;
         next.restore_environment(s.environment.as_ref())?;
         next.restore_senses(s.senses.as_ref())?;
+        next.validate_pursuits()?;
         ensure!(
             next.item_rules()? == s.item_rules,
             "saved item rules changed"

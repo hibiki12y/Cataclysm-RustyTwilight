@@ -73,6 +73,15 @@ impl Distance {
     }
 }
 
+/// The original stair pair and local temperature offset are regenerated,
+/// including on a floor whose furnishings or doors have since changed.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub(crate) struct LabFloor {
+    pub(crate) up: Option<Point>,
+    pub(crate) down: Option<Point>,
+    pub(crate) offset_f: i8,
+}
+
 #[derive(Clone, Debug)]
 pub struct Map<'a> {
     catalog: &'a Catalog,
@@ -89,6 +98,7 @@ pub struct Map<'a> {
     pub(crate) floor_sections: std::sync::Arc<[crate::overmap::SiteSection]>,
     cells: Vec<Cell<'a>>,
     elevation: i8,
+    pub(crate) lab: Option<LabFloor>,
     // Only changed cells need their initial value for the map fingerprint.
     originals: std::collections::BTreeMap<usize, Cell<'a>>,
 }
@@ -112,6 +122,7 @@ impl<'a> Map<'a> {
             height,
             cells,
             elevation: 0,
+            lab: None,
             originals: Default::default(),
         }
     }

@@ -27,6 +27,18 @@ impl LevelCoord {
         }
         format!("level/{}/{}/{}", self.region.x, self.region.y, self.z)
     }
+    /// Scenario staircases occupy the valley column while retaining their
+    /// own identifiers, independently of the shelter's basement.
+    pub(crate) fn travel_zone(id: &str) -> Option<Self> {
+        if let Some(depth) = SiteStairs::lab_depth(id) {
+            Some(Self {
+                region: RegionCoord::VALLEY,
+                z: -depth,
+            })
+        } else {
+            Self::from_zone_id(id)
+        }
+    }
     pub fn from_zone_id(id: &str) -> Option<Self> {
         if let Some(region) = RegionCoord::from_zone_id(id) {
             return Some(Self::surface(region));
@@ -181,8 +193,13 @@ impl World<'_> {
                 );
             }
         }
+        let deep_lab = stairs.filter(|s| s.multi_level_lab() && self.layered_floors_enabled());
+        if let Some(stairs) = deep_lab {
+            stairs.validate_lab(self)?;
+        }
         let coords = self
             .visited_zones()
+            .filter(|id| deep_lab.is_none() || SiteStairs::lab_depth(id).is_none())
             .filter(|id| stairs.is_none() || *id != SiteStairs::ZONE)
             .map(|id| LevelCoord::from_zone_id(id).context("invalid campaign floor id"))
             .collect::<Result<BTreeSet<_>>>()?;

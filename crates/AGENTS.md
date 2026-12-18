@@ -213,6 +213,9 @@
 - Position a test drink on a free neighboring square. Item placement
   rejects the survivor's own square, even before the first turn. A QUICK
   survivor can also take the first action before an implant upkeep tick.
+- Check stair landings and start squares after the final positions of
+  every scattered monster and relocated item are known. Seed 104 in the
+  ordinary laboratory catches a group that scatters onto the descent.
 - Import both native trait lists. Ignore debug entries in either list.
   Upgrade NIGHTVISION with FEL_EYE still present, then reload. The
   prerequisite remains in the history after promotion. Removing it

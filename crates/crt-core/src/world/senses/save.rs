@@ -20,6 +20,8 @@ pub(in crate::world) struct SenseSave {
     light_on: bool,
     battery_moves: u32,
     zones: BTreeMap<String, Trace>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    passages: Vec<super::passages::Passage>,
 }
 
 impl World<'_> {
@@ -27,6 +29,12 @@ impl World<'_> {
     fn sense_rules(&self, s: &Senses) -> Result<u64> {
         let mut hash = Fingerprint::new();
         hash.record(&s.calendar)?;
+        if s.layered {
+            hash.update(b"layered-floors");
+            if !s.passages.is_empty() {
+                hash.record(&s.passages)?;
+            }
+        }
         let mut definitions = BTreeMap::new();
         let mut actors = BTreeSet::new();
         for id in self.visited_zones() {
@@ -69,18 +77,33 @@ impl World<'_> {
             .iter()
             .map(|(id, trace)| (id.clone(), trace.as_ref().clone()))
             .collect();
+        if s.layered {
+            // Suspended maps never gain new scent. Their old trails and
+            // transitory echoes need not make a long trip into the next save.
+            for trace in zones.values_mut() {
+                trace
+                    .sounds
+                    .retain(|n| self.elapsed_moves.saturating_sub(n.at) < super::ACOUSTIC_WINDOW);
+                trace
+                    .trail
+                    .retain(|_, at| super::age(self.elapsed_moves, *at) < super::SCENT);
+            }
+        }
         zones.insert(self.active_zone().to_owned(), s.here.clone());
         Ok(Some(SenseSave {
             rules: self.sense_rules(s)?,
             light_on: s.light_on,
             battery_moves: s.battery_moves,
             zones,
+            passages: s.passages.clone(),
         }))
     }
 
     pub(in crate::world) fn restore_senses(&mut self, saved: Option<&SenseSave>) -> Result<()> {
         let Some(saved) = saved else { return Ok(()) };
         let mut s = self.senses.take().context("perception disabled")?;
+        self.validate_passages(&saved.passages, s.layered)?;
+        s.passages.clone_from(&saved.passages);
         ensure!(
             saved.rules == self.sense_rules(&s)?,
             "saved perception rules changed"
@@ -114,10 +137,15 @@ impl World<'_> {
             );
             ensure!(
                 trace.sounds.len() <= MAX_NOISES
-                    && trace
-                        .sounds
-                        .iter()
-                        .all(|n| n.at <= now && n.volume > 0 && map.at(n.position).is_some()),
+                    && trace.sounds.iter().all(|n| {
+                        let after_departure = n.at <= self.elapsed_moves
+                            && s.passages
+                                .iter()
+                                .any(|l| l.from(id).is_some_and(|(at, _, _)| at == n.position));
+                        (n.at <= now || after_departure)
+                            && n.volume > 0
+                            && map.at(n.position).is_some()
+                    }),
                 "invalid sound"
             );
             if id == self.active_zone() {

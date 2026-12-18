@@ -124,6 +124,7 @@ impl World<'_> {
                 at = next;
             }
         }
+        let layered = self.layered_floors_enabled();
         let mut previous = start / SECOND;
         let end = self.elapsed_moves / SECOND;
         while previous < end && self.hp > 0 {
@@ -150,6 +151,16 @@ impl World<'_> {
                     .weather_at(e.calendar, e.seed, tick * SECOND);
                 let changed = e.current.as_ref().is_some_and(|w| w.id != next.id);
                 let field_changed = e.here.tick(&self.map, &next, &mut e.rolls);
+                if layered {
+                    // Age sparse, inactive plumes on the same minute as the
+                    // active weather. Outdoor fire also responds to rainfall.
+                    let rain = if next.rain { next.precipitation } else { 0 };
+                    for (id, fields) in &mut e.parked {
+                        if !fields.cells.is_empty() {
+                            fields.age(&self.zones.parked[id].map, 1, rain);
+                        }
+                    }
+                }
                 e.current = Some(next);
                 if changed || field_changed {
                     self.invalidate_visibility();
@@ -163,6 +174,7 @@ impl World<'_> {
     }
 
     pub(super) fn enter_environment(&mut self, old: &str, new: &str, paused_at: u64) {
+        let layered = self.layered_floors_enabled();
         let Some(e) = &mut self.environment else {
             return;
         };
@@ -170,13 +182,14 @@ impl World<'_> {
             .parked
             .remove(new)
             .unwrap_or_else(|| Fields::new(&self.map));
-        // Parked zones age in constant time per field. They never emit gas
-        // into another map or spend the active zone's random rolls.
-        next.age(
-            &self.map,
-            self.elapsed_moves / MINUTE - paused_at / MINUTE,
-            0,
-        );
+        // Older campaigns compute the entire absence only on return.
+        if !layered {
+            next.age(
+                &self.map,
+                self.elapsed_moves / MINUTE - paused_at / MINUTE,
+                0,
+            );
+        }
         e.parked
             .insert(old.into(), std::mem::replace(&mut e.here, next));
     }
@@ -212,5 +225,34 @@ impl World<'_> {
             ..saved.clone()
         });
         Ok(())
+    }
+}
+
+impl World<'_> {
+    /// BN's default underground base is the annual mean, 6 °C. The offsets
+    /// supplied by lab.ice_draw are integer Fahrenheit differences.
+    fn terrain_temperature_c(&self) -> Option<f32> {
+        if !self.layered_floors_enabled() {
+            return None;
+        }
+        let offset = self.map.lab.map_or(0, |m| m.offset_f);
+        let base_f = if self.elevation() < 0 {
+            42
+        } else {
+            let down = self.map.lab?.down?;
+            if offset == 0
+                || crate::overmap::Overmap::sector_of(self.player)
+                    != crate::overmap::Overmap::sector_of(down)
+            {
+                return None;
+            }
+            (self.weather()?.temperature_c * 1.8 + 32.) as i32
+        };
+        Some(((base_f + i32::from(offset) - 32) as f32 / 1.8).round())
+    }
+
+    pub fn local_temperature_c(&self) -> Option<f32> {
+        self.terrain_temperature_c()
+            .or_else(|| self.weather().map(|w| w.temperature_c))
     }
 }

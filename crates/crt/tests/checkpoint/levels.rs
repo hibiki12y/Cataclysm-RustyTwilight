@@ -362,3 +362,42 @@ fn old_fires_and_invalid_starts_do_not_acquire_a_floor() {
     assert_eq!(basements.lines().count(), 7);
     assert!(!basements.lines().any(|id| id == "water_tower"));
 }
+
+/// A seeded walk through the ice lab must preserve its cold, lower landing
+/// and generated card when the middle and bottom floors are resumed.
+#[test]
+fn layered_ice_lab_keeps_all_three_floors() {
+    let crt = Sandbox::new("");
+    let start = [
+        "--campaign",
+        "--scenario",
+        "lab_chal",
+        "--seed",
+        "0",
+        "--start-location",
+        "sloc_ice_lab_stairs",
+        "--replay",
+    ];
+    let first = "wuwwwwwwwwwwwwwwwwww[";
+    let second = "nnnsnnnssnnnndd[";
+    let mid = crt.replay(&[&start[..], &[first, "--save", SAVE]].concat());
+    assert_eq!(mid["active_zone"], "scenario/lab/2");
+    assert_eq!(mid["local_temperature_c"], -27.);
+    let lower = crt.replay(&["--load", SAVE, "--replay", second, "--save", SAVE]);
+    assert_eq!(lower["region"]["z"], -3);
+    assert_eq!(lower["local_temperature_c"], -32.);
+    assert_eq!(lower["stairs"], json!({"up":true,"down":false}));
+    assert!(lower["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["id"] == "id_science"));
+    assert_eq!(
+        lower,
+        crt.replay(&[&start[..], &[&format!("{first}{second}")]].concat())
+    );
+    let back = crt.replay(&["--load", SAVE, "--replay", "]"]);
+    assert_eq!(back["active_zone"], mid["active_zone"]);
+    assert_eq!(back["lab"], mid["lab"]);
+    assert_eq!(back["stairs"]["down"], true);
+}

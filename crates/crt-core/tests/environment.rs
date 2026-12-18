@@ -24,6 +24,8 @@ fn fixture(temp: i16, rain: bool) -> Catalog {
         {"type":"terrain","id":"t_floor","copy-from":"t_dirt","roof":"r1","symbol":"i"},
         {"type":"terrain","id":"wall","copy-from":"t_dirt","move_cost":0,"flags":["BLOCK_WIND"],"symbol":"#"},
         {"type":"terrain","id":"t_lava","copy-from":"t_dirt"},
+        {"type":"terrain","id":"up","copy-from":"t_floor","flags":["TRANSPARENT","GOES_UP"]},
+        {"type":"terrain","id":"down","copy-from":"t_floor","flags":["TRANSPARENT","GOES_DOWN"]},
         {"type":"furniture","id":"solar","name":"panel","move_cost_mod":0,"symbol":"S","active":["solar",{"power":100}]},
         {"type":"furniture","id":"battery","name":"storage","move_cost_mod":0,"symbol":"B","active":["battery",{"max_stored":1000}]},
         {"type":"furniture","id":"wind","name":"turbine","move_cost_mod":0,"symbol":"W","active":["wind",{"power":20}]},
@@ -42,6 +44,10 @@ fn bare<'a>(data: &'a Catalog, row: &str) -> World<'a> {
         json!({"rows":[row],"fill_ter":"t_dirt","terrain":{"i":"t_floor","L":"t_lava"}});
     if data.terrain("wall").is_some() {
         tiles["terrain"]["#"] = json!("wall");
+        if data.terrain("up").is_some() {
+            tiles["terrain"]["<"] = json!("up");
+            tiles["terrain"][">"] = json!("down");
+        }
         tiles["furniture"] = json!({"S":"solar","B":"battery","W":"wind"});
     }
     let spec: MapSpec = serde_json::from_value(tiles).unwrap();
@@ -361,4 +367,41 @@ fn fire_work_validates_fuel_water_and_lava_before_spending_turns() {
     let before = save(&lava);
     assert!(lava.extinguish_at(p(2)).is_err());
     assert_eq!(before, save(&lava));
+}
+
+/// Rain extinguishes an outdoor fire while the survivor is away. An inside
+/// fire ages only once after reload, also dimming the opposite stair.
+#[test]
+fn layered_floors_age_parked_fields_on_the_weather_clock() {
+    let data = fixture(15, true);
+    let initial = || {
+        let mut w = game(&data, ">ii#.", 1);
+        w.enable_layered_floors(None).unwrap();
+        w
+    };
+    let lower = || bare(&data, "<iiii");
+    let mut w = initial();
+    w.add_field(p(0), Fire, 2).unwrap();
+    w.add_field(p(4), Fire, 1).unwrap();
+    w.enter_zone_at("level/0/0/-1", Some(lower()), p(0))
+        .unwrap();
+    assert_eq!(w.light_at(p(0)), 30);
+    w.advance_time(29 * MINUTE + 1).unwrap();
+    let state = save(&w);
+    let above = &state["environment"]["parked"]["valley"];
+    assert_eq!(above["0"]["fd_fire"]["age"], 1740);
+    assert!(above.get("4").is_none());
+    let mut other = initial();
+    other
+        .restore_snapshot(&w.snapshot().unwrap(), |_| Ok(lower()))
+        .unwrap();
+    for zone in [&mut w, &mut other] {
+        zone.advance_time(MINUTE - 1).unwrap();
+        assert_eq!(zone.light_at(p(0)), 10);
+        zone.enter_zone_at("valley", None, p(0)).unwrap();
+        assert_eq!(zone.field_at(p(0), Fire), 1);
+        assert_eq!(zone.field_age_at(p(0), Fire), Some(0));
+        assert_eq!(zone.field_at(p(4), Fire), 0);
+    }
+    assert_eq!(save(&w), save(&other));
 }

@@ -75,7 +75,7 @@ impl View {
             format!(
                 "{} {:.0}°C",
                 self.language.weather_name(&weather.id),
-                weather.temperature_c
+                world.local_temperature_c().unwrap_or(weather.temperature_c)
             )
         };
         let full = format!("   # {info}");
@@ -121,7 +121,7 @@ impl View {
                 line(&format!(
                     "{}   {:.1}°C   {} {}%   {} hPa",
                     self.language.weather_name(&now.id),
-                    now.temperature_c,
+                    world.local_temperature_c().unwrap_or(now.temperature_c),
                     tr("습도", "RH"),
                     now.humidity,
                     now.pressure_hpa

@@ -3,6 +3,7 @@
 //! stimuli are persistent, so a parked zone never uses another zone's trail.
 
 mod field;
+mod passages;
 mod save;
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -57,6 +58,10 @@ struct Trace {
 #[derive(Clone, Debug)]
 pub(super) struct Senses {
     pub(super) calendar: Calendar,
+    pub(super) layered: bool,
+    passages: Vec<passages::Passage>,
+    spill: Vec<(Point, u8)>,
+    spill_at: Option<(u64, u8)>,
     light_on: bool,
     battery_moves: u32,
     here: Trace,
@@ -95,10 +100,25 @@ fn age(now: u64, then: u64) -> u8 {
     ((now / SECOND).saturating_sub(then / SECOND)).min(255) as u8
 }
 
+impl Trace {
+    fn record(&mut self, noise: Noise) {
+        self.sounds
+            .retain(|n| noise.at.saturating_sub(n.at) < ACOUSTIC_WINDOW);
+        if self.sounds.len() == MAX_NOISES {
+            self.sounds.remove(0);
+        }
+        self.sounds.push(noise);
+    }
+}
+
 impl Senses {
     fn new(calendar: Calendar) -> Self {
         Self {
             calendar,
+            layered: false,
+            passages: Vec::new(),
+            spill: Vec::new(),
+            spill_at: None,
             light_on: false,
             battery_moves: LAMP_CAPACITY,
             here: Trace::default(),
@@ -131,6 +151,7 @@ impl Senses {
 
     fn rebuild(&mut self, map: &Map<'_>, player: Point, now: u64) {
         self.observed = None;
+        self.spill_at = None;
         self.lights = Arc::new(field::lighting(map));
         self.recorded = vec![false; self.lights.len()];
         self.update_trail(map, player, now);
@@ -199,6 +220,16 @@ impl Senses {
             && vehicles.map_or(true, |v| v.clear(player, p))
         {
             light = light.max(field::falloff(lamp, d));
+        }
+        for &(at, power) in &self.spill {
+            let range = distance(at, p);
+            if range <= 12
+                && self.unobstructed(map, at, p)
+                && vehicles.map_or(true, |v| v.clear(at, p))
+                && env.map_or(true, |e| e.unobscured(map, at, p))
+            {
+                light = light.max(field::falloff(u16::from(power), range));
+            }
         }
         env.map_or(light, |e| light.max(e.fire_light(map, p)))
     }
@@ -356,6 +387,10 @@ impl World<'_> {
         if self.senses_enabled() && self.elevation() < 0 {
             return 0;
         }
+        self.daylight()
+    }
+
+    fn daylight(&self) -> u8 {
         self.senses.as_ref().map_or(100, |s| {
             let sky = s.calendar.at(self.elapsed_moves).light;
             (sky + self.weather().map_or(0., |w| f32::from(w.light_modifier))).max(1.) as u8
@@ -457,18 +492,16 @@ impl World<'_> {
         if volume == 0 {
             return;
         }
-        let sounds = &mut s.here.sounds;
-        sounds.retain(|n| at.saturating_sub(n.at) < ACOUSTIC_WINDOW);
-        if sounds.len() == MAX_NOISES {
-            sounds.remove(0);
-        }
         let field = Arc::new(Signal::Sound.spread(&self.map, [(position, volume)]));
-        sounds.push(Noise {
+        s.here.record(Noise {
             position,
             volume,
             at,
             field: Arc::clone(&field),
         });
+        if s.layered && volume > passages::STAIR_LOSS {
+            self.pass_sound(&field, at);
+        }
         if volume >= 95 && self.advanced_tactics_enabled() {
             self.rally_packs(position, at, |p| field.get(&p).copied().unwrap_or(0));
         }
@@ -596,6 +629,7 @@ impl World<'_> {
     }
 
     pub(super) fn observe(&mut self) {
+        self.update_passage_light();
         let sky = self.ambient_light();
         let sight = self.sight();
         let Some(s) = &mut self.senses else { return };

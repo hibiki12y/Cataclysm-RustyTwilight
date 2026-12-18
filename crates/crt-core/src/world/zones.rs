@@ -174,14 +174,20 @@ impl<'a> World<'a> {
         let gates = crossing
             .map(|(_, a, b)| (a, b))
             .or_else(|| arrival.map(|p| (self.player, p)));
+        self.remember_stairs(id, &next.map, gates);
         self.departing_pursuit(id, &next.map, gates);
 
-        // Pursuit deadlines are absolute. Time spent in another zone does
-        // not consume the remaining memory of a suspended monster.
+        // Old sessions suspended a monster's last sighting while away.
+        // Layered campaigns age it on the same clock as its stun and rally.
         let away = self.elapsed_moves.saturating_sub(next.paused_at);
+        let layered = self.layered_floors_enabled();
         for actor in &mut next.monsters {
             if let Some((_, deadline)) = &mut actor.last_seen {
-                *deadline = deadline.saturating_add(away);
+                if !layered {
+                    *deadline = deadline.saturating_add(away);
+                } else if *deadline < self.elapsed_moves {
+                    actor.last_seen = None;
+                }
             }
         }
         let previous = Zone {
@@ -203,9 +209,10 @@ impl<'a> World<'a> {
         self.advance_lifecycle(next.paused_at, true);
         self.enter_water();
         self.refresh_vehicle_sight();
+        let departure = previous.player;
+        self.zones.parked.insert(old.clone(), Arc::new(previous));
         self.change_senses_zone(&old, id);
-        self.follow_across(&old, previous.player);
-        self.zones.parked.insert(old, Arc::new(previous));
+        self.follow_across(&old, departure);
         self.clear_action_feedback();
         self.reset_aim();
         Ok(())

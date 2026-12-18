@@ -159,6 +159,7 @@ impl World<'_> {
     pub(super) fn thermal_tick(&mut self, second: u64) {
         let gear = self.climate_gear();
         let indoors = self.sheltered(self.player);
+        let local = self.terrain_temperature_c();
         let wet = self
             .map
             .at(self.player)
@@ -181,7 +182,9 @@ impl World<'_> {
             exp.wetness = exp.wetness.saturating_sub(1 + fire * 2);
         }
         let temp = w.temperature_c.round() as i32;
-        let ambient = if indoors {
+        let ambient = if let Some(local) = local {
+            local.round() as i32
+        } else if indoors {
             temp.clamp(-100, 100) / 2 + 10
         } else {
             temp.clamp(-100, 100) - i32::from(w.wind_kmh.min(80)) / 8

@@ -308,3 +308,53 @@ impl<'a> World<'a> {
         Ok(down)
     }
 }
+
+impl World<'_> {
+    /// Apply the new perception rules once, before a scenario is activated or
+    /// a snapshot is restored. Surface cold belongs only to the lab's OMT.
+    pub fn enable_layered_floors(
+        &mut self,
+        stairs: Option<&crate::overmap::SiteStairs>,
+    ) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0 && self.zones.parked.is_empty(),
+            "expected a fresh world"
+        );
+        let s = self.senses.as_mut().context("perception disabled")?;
+        ensure!(!s.layered, "floors already enabled");
+        s.layered = true;
+        if let Some(lab) = stairs.filter(|s| s.is_lab()) {
+            self.map.lab = Some(crate::map::LabFloor {
+                up: None,
+                down: Some(lab.down),
+                offset_f: if lab.surface == "ice_lab_stairs" {
+                    -20
+                } else {
+                    0
+                },
+            });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn install_lab_descent(&mut self, p: Point) -> Result<()> {
+        let lab = self.map.lab.as_mut().context("missing laboratory")?;
+        ensure!(
+            lab.down.is_none() && self.elapsed_moves == 0,
+            "changed laboratory"
+        );
+        lab.down = Some(p);
+        let mut cell = self.map.at(p).context("missing landing")?;
+        cell.terrain = self
+            .map
+            .catalog()
+            .terrain("t_stairs_down")
+            .context("missing stairs")?;
+        self.map.rebuild_tile(p, cell);
+        Ok(())
+    }
+
+    pub fn layered_floors_enabled(&self) -> bool {
+        self.senses.as_ref().is_some_and(|s| s.layered)
+    }
+}
