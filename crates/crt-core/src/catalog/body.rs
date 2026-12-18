@@ -95,6 +95,7 @@ impl HitWeights {
 pub struct ArmorStats {
     pub protection: u16,
     pub coverage: u8,
+    pub encumbrance: u16,
     parts: [bool; BodyPart::ALL.len()],
 }
 
@@ -103,14 +104,31 @@ impl ArmorStats {
         self.parts[part as usize]
     }
 
+    /// A single armor layer hinders movement on every part it covers, regardless of hit rolls.
+    pub fn encumbrance_on(self, part: BodyPart) -> u32 {
+        if self.covers(part) {
+            u32::from(self.encumbrance)
+        } else {
+            0
+        }
+    }
+
     pub(super) fn read(record: &Value) -> Result<Self> {
         let protection = positive(record, "material_thickness")?;
+        let encumbrance = match record.get("encumbrance") {
+            None => 0,
+            Some(value) => value
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .context("encumbrance must be an integer from 0 to 65535")?,
+        };
         let (covers, coverage) = match (record.get("covers"), record.get("coverage")) {
             // Preserve legacy fixtures which supply a flat damage reduction only.
             (None, None) => {
                 return Ok(Self {
                     protection,
                     coverage: 100,
+                    encumbrance,
                     parts: [true; BodyPart::ALL.len()],
                 })
             }
@@ -144,6 +162,7 @@ impl ArmorStats {
         Ok(Self {
             protection,
             coverage,
+            encumbrance,
             parts,
         })
     }

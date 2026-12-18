@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use crt_core::{Catalog, Item, ZombieKind};
+use crt_core::{Catalog, Item, Survivor, ZombieKind};
 use unicode_width::UnicodeWidthStr;
 
 use crate::checkpoint;
@@ -20,11 +20,11 @@ fn catalog() -> &'static Catalog {
 }
 
 fn valley(seed: u64) -> Session<'static> {
-    Session::new(Mission::generate(catalog(), seed).unwrap())
+    Session::new(Mission::valley(catalog(), seed, None).unwrap())
 }
 
 fn survival(seed: u64) -> Session<'static> {
-    Session::new(Mission::survival(catalog(), seed).unwrap())
+    Session::new(Mission::valley(catalog(), seed, Some(Survivor::new(catalog()))).unwrap())
 }
 
 fn assert_fits(session: &Session, cols: u16, rows: u16) {
@@ -363,14 +363,14 @@ fn reload_preserves_pending_and_failed_reach_attacks() {
     assert_eq!(run.mission.last, Some((Outcome::Opened, 100)));
     run.replay("/2").unwrap();
     assert_eq!(run.commands(), "aaazdddssss/2");
-    assert_eq!(run.mission.last, Some((Outcome::Hit, 120)));
+    assert_eq!(run.mission.last, Some((Outcome::Hit, 99)));
     let mut restored = reload(&run);
     assert_eq!(
         restored.mission.world.zombies(),
         run.mission.world.zombies()
     );
     restored.replay("/s").unwrap();
-    assert_eq!(restored.mission.last, Some((Outcome::Killed, 120)));
+    assert_eq!(restored.mission.last, Some((Outcome::Killed, 99)));
     assert_eq!(restored.mission.world.player(), run.mission.world.player());
     restored.replay("r").unwrap();
     assert_eq!(restored.mission.world.reach(), 1);
@@ -462,7 +462,7 @@ fn cabin_loot_is_restored_on_reload_and_restart() {
         assert_eq!((world.count(Item::Bandage), world.count(Item::Bat)), (6, 2));
         assert!(world.bat_equipped() && world.jacket_equipped());
         assert_eq!((world.attack_damage(), world.protection()), (66, 3));
-        assert_eq!((world.hp(), world.elapsed_moves()), (90, 6590));
+        assert_eq!((world.hp(), world.elapsed_moves()), (90, 6574));
     }
     resumed = reload(&resumed);
     for (cols, rows) in [(56, 21), (80, 24)] {
@@ -490,8 +490,8 @@ fn survival_route_through_sustained_attacks() {
     let mut run = survival(2_608_802_322_797_945_366);
     run.replay(&run.solution()).unwrap();
     assert_eq!(run.mission.phase, Phase::Transmitted);
-    assert_eq!(run.mission.world.hp(), 36);
-    assert_eq!(run.mission.world.elapsed_moves(), 22_556);
+    assert_eq!(run.mission.world.hp(), 42);
+    assert_eq!(run.mission.world.elapsed_moves(), 22_540);
 }
 
 /// A reach key after death must leave the inventory and overmap accessible.

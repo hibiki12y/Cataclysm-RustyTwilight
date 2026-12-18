@@ -225,16 +225,31 @@ impl View {
     fn clock(&self, game: &Mission, title: &str) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let remaining = game.remaining();
-        let bars = (remaining * 16).div_ceil(game.limit) as usize;
-        let time_color = if bars <= 4 { RUST } else { MINT };
-        vec![
-            self.paint(RUST, title),
-            format!("{}  {} s", tr("남은 시간", "Time left"), seconds(remaining)),
-            self.paint(
-                time_color,
-                format!("[{}{}]", "=".repeat(bars), " ".repeat(16 - bars)),
-            ),
-        ]
+        let compact = game.world.survivor().is_some();
+        let time = seconds(remaining);
+        let (time, size) = if compact {
+            let time = format!("{time}{}", tr("초 남음", "s left"));
+            let available = usize::from(SIDEBAR_COLS).saturating_sub(time.width() + 3);
+            (time, available.min(8))
+        } else {
+            (format!("{}  {time} s", tr("남은 시간", "Time left")), 16)
+        };
+        let bars = (remaining * size as u64).div_ceil(game.limit) as usize;
+        let time_color = if remaining <= game.limit / 4 {
+            RUST
+        } else {
+            MINT
+        };
+        let bar = self.paint(
+            time_color,
+            format!("[{}{}]", "=".repeat(bars), " ".repeat(size - bars)),
+        );
+        let title = self.paint(RUST, title);
+        if compact {
+            vec![title, format!("{time} {bar}")]
+        } else {
+            vec![title, time, bar]
+        }
     }
 
     fn sidebar(&self, game: &Mission) -> Vec<String> {
@@ -352,12 +367,14 @@ impl View {
         let Some((outcome, cost)) = game.last else {
             if game.survival {
                 let damage = game.world.attack_damage();
+                let duration = seconds(u64::from(game.world.attack_cost()));
+                let duration = duration.strip_suffix(".00").unwrap_or(&duration);
                 return match self.language {
                     Language::Ko => {
-                        format!("적 쪽으로 이동해 공격하세요.  피해 {damage}  /  1초")
+                        format!("적 쪽으로 이동해 공격하세요.  피해 {damage}  /  {duration}초")
                     }
                     Language::En => {
-                        format!("Move into an enemy to attack.  {damage} damage  /  1 s")
+                        format!("Move into an enemy to attack.  {damage} damage  /  {duration} s")
                     }
                 };
             }

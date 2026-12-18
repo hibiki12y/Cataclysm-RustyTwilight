@@ -54,22 +54,40 @@ impl View {
             .battery_capacity()
             .map(|value| format!("{} {value}", tr("용량", "Capacity")))
             .unwrap_or_default();
-        let mut lines = vec![self.paint(
-            RUST,
-            row(tr("소지품", "INVENTORY"), tr("일시 정지", "PAUSED")),
-        )];
-        if !game.survival {
-            lines.push(rule.clone());
+        let title = tr("소지품", "INVENTORY");
+        let paused = tr("일시 정지", "PAUSED");
+        let time = seconds(game.remaining());
+        let mut lines = Vec::new();
+        if let Some(profile) = world.survivor() {
+            // Share one line for position and time so all five pieces of gear fit at 21 rows.
+            lines.push(self.paint(
+                RUST,
+                row(
+                    &format!("{title}  @ ({},{})", pos.x, pos.y),
+                    &format!("{} {time}s  {paused}", tr("남은 시간", "Time left")),
+                ),
+            ));
+            lines.push(format!(
+                "  {}   {} {}  {} {}  {} {}",
+                self.stamina(game, profile),
+                tr("힘", "STR"),
+                profile.strength,
+                tr("민첩", "DEX"),
+                profile.dexterity,
+                tr("근접", "Melee"),
+                profile.melee
+            ));
+        } else {
+            lines.push(self.paint(RUST, row(title, paused)));
+            if !game.survival {
+                lines.push(rule.clone());
+            }
+            lines.push(row(
+                &format!("@  ({}, {})", pos.x, pos.y),
+                &format!("{}  {time} s", tr("남은 시간", "Time left")),
+            ));
         }
         lines.extend([
-            row(
-                &format!("@  ({}, {})", pos.x, pos.y),
-                &format!(
-                    "{}  {} s",
-                    tr("남은 시간", "Time left"),
-                    seconds(game.remaining())
-                ),
-            ),
             if game.survival {
                 format!("  {}    {}", self.health(game), self.combat_stats(game))
             } else {
@@ -154,34 +172,53 @@ impl View {
                     Item::Kevlar => tr("케블라 조끼", "Kevlar vest"),
                     _ => short_name,
                 };
-                let (slot, stats, detail, put_on, take_off) =
-                    if let Some(weapon) = world.weapon_stats(item) {
-                        let damage = PLAYER_DAMAGE.saturating_add(weapon.bashing);
-                        let duration = seconds(u64::from(weapon.attack_cost));
-                        (
-                            world.weapon(),
-                            format!("{} {damage} / {duration} s", tr("공격", "ATK")),
-                            format!("{} {}", tr("사거리", "Reach"), weapon.reach),
-                            tr("들기", "Wield"),
-                            tr("넣기", "Stow"),
-                        )
-                    } else if let Some(armor) = world.armor_stats(item) {
-                        (
-                            world.armor(),
-                            format!(
-                                "{} {}  {} {}%",
-                                tr("방어", "Armor"),
-                                armor.protection,
-                                tr("피복률", "Cover"),
-                                armor.coverage
-                            ),
-                            self.covered_parts(armor),
-                            tr("입기", "Wear"),
-                            tr("벗기", "Take off"),
-                        )
-                    } else {
-                        continue;
-                    };
+                let (slot, stats, compact, detail, put_on, take_off) = if let Some(weapon) =
+                    world.weapon_stats(item)
+                {
+                    let damage = PLAYER_DAMAGE.saturating_add(weapon.bashing);
+                    let duration = seconds(u64::from(world.attack_cost_for(Some(item))));
+                    let mut stats = format!("{} {damage} / {duration} s", tr("공격", "ATK"));
+                    let cost = world.stamina_cost_for(Some(item));
+                    if world.survivor().is_some() {
+                        stats.push_str(&format!("  {} -{cost}", tr("지구력", "STA")));
+                    }
+                    (
+                        world.weapon(),
+                        stats,
+                        format!("{}{damage}/{duration}s SP-{cost}", tr("공", "AT")),
+                        format!("{} {}", tr("사거리", "Reach"), weapon.reach),
+                        tr("들기", "Wield"),
+                        tr("넣기", "Stow"),
+                    )
+                } else if let Some(armor) = world.armor_stats(item) {
+                    let mut stats = format!(
+                        "{} {}  {} {}%",
+                        tr("방어", "Armor"),
+                        armor.protection,
+                        tr("피복률", "Cover"),
+                        armor.coverage
+                    );
+                    if world.survivor().is_some() {
+                        stats.push_str(&format!("  {} {}", tr("부담", "Enc"), armor.encumbrance));
+                    }
+                    (
+                        world.armor(),
+                        stats,
+                        format!(
+                            "{}{} {}% {}{}",
+                            tr("방", "AR"),
+                            armor.protection,
+                            armor.coverage,
+                            tr("부담", "Enc"),
+                            armor.encumbrance
+                        ),
+                        self.covered_parts(armor),
+                        tr("입기", "Wear"),
+                        tr("벗기", "Take off"),
+                    )
+                } else {
+                    continue;
+                };
                 let count = world.count(item);
                 let equipped = slot == Some(item);
                 let status = if equipped && count > 1 {
@@ -231,7 +268,13 @@ impl View {
                         row(&action, &format!("{detail}   {status}")),
                     )
                 };
-                lines.push(self.paint(color, row(&label, &stats)));
+                let summary =
+                    if world.survivor().is_some() && label.width() + stats.width() + 1 > width {
+                        compact
+                    } else {
+                        stats
+                    };
+                lines.push(self.paint(color, row(&label, &summary)));
                 lines.push(self.paint(if count == 0 { DIM } else { PALE }, hint));
             }
         } else {

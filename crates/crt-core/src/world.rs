@@ -2,9 +2,11 @@
 
 mod chase;
 mod items;
+mod survivor;
 
 use anyhow::{ensure, Context, Result};
 pub use items::Item;
+pub use survivor::Survivor;
 
 use crate::{
     random::Random, BodyPart, Cell, Direction, Distance, Map, Point, ZombieKind, ZombieStats,
@@ -65,6 +67,7 @@ pub struct World<'a> {
     map: Map<'a>,
     player: Point,
     elapsed_moves: u64,
+    survivor: Option<Survivor>,
     pub distance: Distance,
     zombies: Vec<Zombie>,
     hp: u16,
@@ -91,6 +94,7 @@ impl<'a> World<'a> {
             map,
             player,
             elapsed_moves: 0,
+            survivor: None,
             distance: Distance::default(),
             zombies: Vec::new(),
             hp: PLAYER_MAX_HP,
@@ -308,7 +312,10 @@ impl<'a> World<'a> {
                 }
             }
         };
+        let previous_turn = self.elapsed_moves / u64::from(MOVES_PER_TURN);
         self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(cost));
+        let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
+        self.advance_stamina(result, cost, turns);
         if !self.zombies.is_empty() {
             self.advance_zombies(cost);
         }

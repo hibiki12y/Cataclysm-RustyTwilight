@@ -13,14 +13,16 @@ pub struct WeaponStats {
     pub bashing: u16,
     pub attack_cost: u32,
     pub reach: u8,
+    pub weight_mg: u32,
+    pub always_two_handed: bool,
 }
 
 impl WeaponStats {
     pub(super) fn read(record: &Value) -> Result<Self> {
         let bashing = positive(record, "bashing")?;
-        let attack_cost = match (record.get("weight"), record.get("volume")) {
+        let (attack_cost, weight_mg) = match (record.get("weight"), record.get("volume")) {
             // Small terrain and combat fixtures can omit both measurements.
-            (None, None) => MOVES_PER_TURN,
+            (None, None) => (MOVES_PER_TURN, 0),
             (weight, volume) => {
                 let mg = weight
                     .and_then(mass_mg)
@@ -35,7 +37,12 @@ impl WeaponStats {
                 let cost = 65 + i128::from(mg) / 60_000 + i128::from(ml) * 2 / 125;
                 // Enemies act for the full duration of each swing. Limit the work one
                 // malformed weapon can trigger, while keeping the world's u32 move type.
-                u32::from(u16::try_from(cost).context("weapon attack cost exceeds 65535 moves")?)
+                let moves =
+                    u16::try_from(cost).context("weapon attack cost exceeds 65535 moves")?;
+                (
+                    u32::from(moves),
+                    u32::try_from(mg).context("weight exceeds u32 milligrams")?,
+                )
             }
         };
         // item::reach_range applies REACH3 only to weapons with REACH_ATTACK.
@@ -58,6 +65,8 @@ impl WeaponStats {
             bashing,
             attack_cost,
             reach,
+            weight_mg,
+            always_two_handed: flags.contains("ALWAYS_TWOHAND"),
         })
     }
 }

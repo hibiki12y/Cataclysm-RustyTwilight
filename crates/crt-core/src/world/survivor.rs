@@ -1,0 +1,167 @@
+//! Melee and walking costs for a medium human with two arms and no special traits.
+
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+
+use super::{Item, Outcome, World, MOVES_PER_TURN};
+use crate::{ArmorStats, BodyPart, Catalog, StaminaRules, WeaponStats};
+
+/// Validate deserialized profiles against the active catalog before calculating costs.
+/// World::set_survivor performs this check for simulation clients.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Survivor {
+    pub strength: u8,
+    pub dexterity: u8,
+    pub melee: u8,
+    pub stamina: u32,
+}
+
+impl Survivor {
+    pub fn new(catalog: &Catalog) -> Self {
+        Self {
+            strength: 8,
+            dexterity: 8,
+            melee: 0,
+            stamina: catalog.stamina_rules().maximum,
+        }
+    }
+
+    pub fn validate(&self, catalog: &Catalog) -> Result<()> {
+        ensure!(
+            (1..=20).contains(&self.strength),
+            "strength must be in 1..=20"
+        );
+        ensure!(
+            (1..=20).contains(&self.dexterity),
+            "dexterity must be in 1..=20"
+        );
+        ensure!(self.melee <= 10, "melee must be in 0..=10");
+        let maximum = catalog.stamina_rules().maximum;
+        ensure!(self.stamina <= maximum, "stamina must be in 0..={maximum}");
+        Ok(())
+    }
+
+    pub fn is_winded(self, maximum: u32) -> bool {
+        u64::from(self.stamina) * 4 < u64::from(maximum)
+    }
+
+    fn stamina_ratio(self, maximum: u32) -> f32 {
+        self.stamina.min(maximum) as f32 / maximum.max(1) as f32
+    }
+
+    /// Character::attack_cost in src/melee.cpp. Only the first half of the base cost
+    /// and encumbrance scale with fatigue. Neither supported armor covers the hands.
+    pub fn attack_cost(
+        self,
+        weapon: Option<WeaponStats>,
+        armor: Option<ArmorStats>,
+        maximum: u32,
+    ) -> u32 {
+        let base = weapon.map_or(65, |w| w.attack_cost);
+        let half = base / 2;
+        let torso = armor.map_or(0, |a| a.encumbrance_on(BodyPart::Torso));
+        let fatigue = 1.0 + ((0.25 - self.stamina_ratio(maximum)) * 4.0).max(0.0);
+        // Public callers can construct stats outside the catalog's u16 base cost limit.
+        let skill_cost = u64::from(half) * u64::from(15_u8.saturating_sub(self.melee)) / 15;
+        let mut cost = (((half + torso) as f32 * fatigue) as u64 + skill_cost)
+            .saturating_sub(u64::from(self.dexterity));
+        // BN grants a two-arm speed bonus only when one hand would suffice.
+        if weapon.is_some_and(|w| {
+            base > 100
+                && !w.always_two_handed
+                && w.weight_mg / 113_000 <= u32::from(self.strength) * 4
+        }) {
+            // std::pow(int, float) promotes both arguments to double.
+            cost = (cost as f64).powf(f64::from(0.975_f32)) as u64;
+        }
+        cost.clamp(25, u64::from(u32::MAX)) as u32
+    }
+
+    /// Character::get_melee_stamina_cost plus the 50-point floor in melee_attack.
+    pub fn stamina_cost(self, weapon: Option<WeaponStats>, armor: Option<ArmorStats>) -> u32 {
+        let weight = weapon.map_or(0, |w| w.weight_mg / 16_000);
+        let arms = armor.map_or(0, |a| {
+            a.encumbrance_on(BodyPart::ArmL) + a.encumbrance_on(BodyPart::ArmR)
+        });
+        let skill = ((30.0 - f32::from(self.melee)) / 30.0).max(0.667);
+        let strength = 0.75 + 1.0 / (2.0 + f32::from(self.strength) * 0.25);
+        (((weight + arms * 2 + 50) as f32 * skill * strength) as u32).max(50)
+    }
+
+    /// Character::burn_move_stamina for unburdened walking, including the current
+    /// stamina modifier. BN truncates only after multiplying by the modifier.
+    pub fn walk_cost(self, moves: u32, rules: StaminaRules) -> u32 {
+        let modifier = (self.stamina_ratio(rules.maximum) + 1.0) / 2.0;
+        (f64::from(moves) * f64::from(rules.walk_burn) / 100.0 * f64::from(modifier)) as u32
+    }
+}
+
+impl World<'_> {
+    /// Opt in before the first paid action. Legacy worlds keep base item timings.
+    pub fn set_survivor(&mut self, survivor: Survivor) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0,
+            "cannot set survivor after play begins"
+        );
+        survivor.validate(self.map.catalog())?;
+        self.survivor = Some(survivor);
+        Ok(())
+    }
+
+    pub fn survivor(&self) -> Option<Survivor> {
+        self.survivor
+    }
+
+    pub fn stamina_max(&self) -> u32 {
+        self.map.catalog().stamina_rules().maximum
+    }
+
+    pub fn attack_cost(&self) -> u32 {
+        self.attack_cost_for(self.weapon())
+    }
+
+    pub fn stamina_cost(&self) -> u32 {
+        self.stamina_cost_for(self.weapon())
+    }
+
+    /// Preview a weapon or bare hands with the currently worn armor.
+    pub fn attack_cost_for(&self, weapon: Option<Item>) -> u32 {
+        let weapon = weapon.and_then(|i| self.weapon_stats(i));
+        match self.survivor {
+            Some(s) => s.attack_cost(
+                weapon,
+                self.armor().and_then(|i| self.armor_stats(i)),
+                self.stamina_max(),
+            ),
+            None => weapon.map_or(MOVES_PER_TURN, |w| w.attack_cost),
+        }
+    }
+
+    /// Stamina charged per successful attack, before any turn recovery.
+    pub fn stamina_cost_for(&self, weapon: Option<Item>) -> u32 {
+        self.survivor.map_or(0, |s| {
+            s.stamina_cost(
+                weapon.and_then(|i| self.weapon_stats(i)),
+                self.armor().and_then(|i| self.armor_stats(i)),
+            )
+        })
+    }
+
+    pub(super) fn advance_stamina(&mut self, result: Outcome, moves: u32, turns: u64) {
+        let Some(mut s) = self.survivor else {
+            return;
+        };
+        let rules = self.map.catalog().stamina_rules();
+        let burn = match result {
+            Outcome::Hit | Outcome::Killed => self.stamina_cost(),
+            Outcome::Moved => s.walk_cost(moves, rules),
+            _ => 0,
+        };
+        // A depleted survivor can still swing. Clamp the charge before recovering.
+        let remaining = u64::from(s.stamina.saturating_sub(burn));
+        s.stamina =
+            (remaining + turns * u64::from(rules.regen)).min(u64::from(rules.maximum)) as u32;
+        self.survivor = Some(s);
+    }
+}

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use anyhow::{ensure, Result};
 
-use super::{World, MOVES_PER_TURN, PLAYER_DAMAGE};
+use super::{World, PLAYER_DAMAGE};
 use crate::{ArmorStats, BandageStats, Cell, Point, WeaponStats};
 
 /// The objective has priority, followed by medicine and then gear.
@@ -205,12 +205,6 @@ impl World<'_> {
             .equipped_weapon_stats()
             .map_or(0, |stats| stats.bashing);
         PLAYER_DAMAGE.saturating_add(bonus)
-    }
-
-    /// One unarmed turn or the equipped weapon's BN base cost in movement points.
-    pub fn attack_cost(&self) -> u32 {
-        self.equipped_weapon_stats()
-            .map_or(MOVES_PER_TURN, |stats| stats.attack_cost)
     }
 
     /// Maximum number of squares along a straight melee attack.

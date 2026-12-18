@@ -3,7 +3,7 @@
 use std::sync::OnceLock;
 
 use crt_core::overmap::Overmap;
-use crt_core::{Catalog, MapSpec, World, ZombieStats};
+use crt_core::{Catalog, MapSpec, Survivor, World, ZombieStats};
 use unicode_width::UnicodeWidthStr;
 
 use super::*;
@@ -25,7 +25,7 @@ fn arena(enemy_x: u16, door: bool, supplies: Option<Point>) -> Session<'static> 
                 {"type":"GENERIC","id":"bat","bashing":19},
                 {"type":"GENERIC","id":"cudgel","bashing":11,"weight":"600 g","volume":"500 ml"},
                 {"type":"GENERIC","id":"2h_flail_wood","bashing":29,"flags":["REACH_ATTACK"]},
-                {"type":"ARMOR","id":"jacket_leather","material_thickness":2},
+                {"type":"ARMOR","id":"jacket_leather","material_thickness":2,"encumbrance":7},
                 {"type":"ARMOR","id":"kevlar","material_thickness":4},
                 {"type":"MONSTER","id":"mon_zombie_rot","hp":55,"speed":70,
                  "vision_night":3,"melee_dice":3,"melee_dice_sides":2},
@@ -105,6 +105,149 @@ fn sized_frame(session: &Session, language: Language, cols: u16, rows: u16) -> S
         assert!(line.width() <= cols.into(), "{line:?}");
     }
     result
+}
+
+/// A punch crosses the quarter-stamina threshold before a full second elapses.
+/// All three views must show the same warning and waiting must clear it again.
+#[test]
+fn stamina_warning_follows_the_current_survivor_in_every_view() {
+    let mut session = encounter(1, false);
+    session
+        .mission
+        .world
+        .set_survivor(Survivor {
+            strength: 8,
+            dexterity: 8,
+            melee: 0,
+            stamina: 2500,
+        })
+        .unwrap();
+    for language in [Language::Ko, Language::En] {
+        let start = frame(&session, language);
+        assert!(start.contains(language.text("지구력 2500/10000", "Stamina 2500/10000")));
+        assert!(!start.contains(language.text("부족", "LOW")));
+        assert!(start.contains(language.text("피해 40  /  0.56초", "40 damage  /  0.56 s")));
+        assert!(start.contains(language.text("공격당 -50", "Per hit -50")));
+    }
+    session.key('d').unwrap();
+    for keys in ["", "i", "im"] {
+        session.replay(keys).unwrap();
+        for language in [Language::Ko, Language::En] {
+            for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                let screen = sized_frame(&session, language, cols, rows);
+                assert!(
+                    screen.contains(
+                        language.text("지구력 2450/10000 부족", "Stamina 2450/10000 LOW")
+                    ),
+                    "{screen}"
+                );
+                assert!(screen.contains(language.text("Q 종료", "Q quit")));
+            }
+        }
+    }
+    session.replay("m...").unwrap();
+    let recovered = frame(&session, Language::En);
+    assert!(recovered.contains("Stamina 2510/10000") && !recovered.contains("LOW"));
+}
+
+/// The jacket adds seven encumbrance on the torso and each arm. Compare the
+/// cudgel preview before and after wearing it, then switch weapons from the bag.
+#[test]
+fn inventory_uses_actual_skills_and_armor_for_each_weapon() {
+    let mut session = encounter(2, false);
+    let world = &mut session.mission.world;
+    world
+        .set_survivor(Survivor {
+            strength: 8,
+            dexterity: 10,
+            melee: 3,
+            stamina: 10_000,
+        })
+        .unwrap();
+    for item in [Item::Flail, Item::Cudgel, Item::Jacket] {
+        world.place_item(Point { x: 1, y: 0 }, item, 1).unwrap();
+    }
+    session.replay("dzi").unwrap();
+    assert!(frame(&session, Language::En).contains("ATK 51 / 0.63 s  STA -78"));
+    session.key('v').unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let map = sized_frame(&session, language, cols, rows);
+            for label in [
+                language.text("공격당 -70 / 사거리 2", "Per hit -70 / Reach 2"),
+                language.text("공격 69/0.87s  방어 2", "ATK 69/0.87s  Armor 2"),
+                language.text("막음 2", "Block 2"),
+                language.text("& 묶음", "& Pile"),
+                language.text("Z  동 1  HP 80", "Z  E 1  HP 80"),
+                language.text("I 소지품", "I bag"),
+            ] {
+                assert!(map.contains(label), "{label}\n{map}");
+            }
+        }
+    }
+    session.key('i').unwrap();
+    session.notice = Some(Notice::Saved);
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let bag = sized_frame(&session, language, cols, rows);
+            for label in [
+                language.text("힘 8  민첩 10  근접 3", "STR 8  DEX 10  Melee 3"),
+                language.text("공격 51 / 0.70 s  지구력 -103", "ATK 51 / 0.70 s  STA -103"),
+                language.text("공격 69 / 0.87 s  지구력 -70", "ATK 69 / 0.87 s  STA -70"),
+                language.text("부담 7", "Enc 7"),
+                language.text("저장했습니다.", "Game saved."),
+                language.text("I / Esc 닫기", "I / Esc back"),
+            ] {
+                assert!(bag.contains(label), "{label}\n{bag}");
+            }
+        }
+    }
+    session.key('t').unwrap();
+    let map = frame(&session, Language::En);
+    assert!(map.contains("ATK 51/0.70s") && map.contains("Per hit -103"));
+}
+
+/// Maximal custom gear and ten-digit stamina must retain every digit at 56 columns.
+#[test]
+fn compact_stamina_and_encumbrance_fit_extreme_custom_data() {
+    let data = Catalog::from_json(r#"[
+        {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+        {"type":"terrain","id":"closed","copy-from":"floor"},
+        {"type":"EXTERNAL_OPTION","name":"PLAYER_MAX_STAMINA","stype":"int","value":4294967295},
+        {"type":"GENERIC","id":"2h_flail_wood","bashing":65535,"weight":"3928200 g","volume":"1 ml","flags":["REACH_ATTACK"]},
+        {"type":"ARMOR","id":"kevlar","material_thickness":65535,"encumbrance":65535,
+         "covers":["torso","head","eyes","arms","leg_r"],"coverage":100}
+    ]"#).unwrap();
+    let mut session = arena_with_data(&data, 34, false, None);
+    let world = &mut session.mission.world;
+    world.set_survivor(Survivor::new(&data)).unwrap();
+    for item in [Item::Flail, Item::Kevlar] {
+        world
+            .place_item(Point { x: 1, y: 0 }, item, u16::MAX)
+            .unwrap();
+    }
+    session.replay("dzx").unwrap();
+    for keys in ["", "i", "im"] {
+        session.replay(keys).unwrap();
+        for language in [Language::Ko, Language::En] {
+            let screen = frame(&session, language);
+            assert!(screen.contains("4294967295/4294967295"), "{screen}");
+            if session.mode != Mode::Overmap {
+                assert!(
+                    screen.contains("1310.61s") && screen.contains("-507702"),
+                    "{screen}"
+                );
+                assert!(screen.contains(language.text("사거리 2", "Reach 2")));
+            }
+            if session.mode == Mode::Inventory {
+                assert!(
+                    screen.contains(language.text("부담65535", "Enc65535")),
+                    "{screen}"
+                );
+                assert!(screen.contains(language.text("1개 장착 중", "1 equipped")));
+            }
+        }
+    }
 }
 
 /// An enemy on a known objective replaces its marker only after the door opens.

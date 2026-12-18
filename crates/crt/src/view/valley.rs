@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use crt_core::overmap::{Landscape, Overmap, Sector, Site, REGION_SIZE};
-use crt_core::{Action, Direction, Item, Point, Zombie, PLAYER_MAX_HP};
+use crt_core::{Action, Direction, Item, Point, Survivor, Zombie, PLAYER_MAX_HP};
 use unicode_width::UnicodeWidthStr;
 
 use super::{seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
@@ -95,13 +95,33 @@ impl View {
         if stats.width() <= usize::from(SIDEBAR_COLS) {
             stats
         } else {
-            // Five-digit damage and armor plus a 655.35 s swing fit without rounding.
+            // Heavy custom weapons and encumbrance can push a swing past 1,000 s.
+            let gap = if duration.len() > 6 { " " } else { "  " };
             format!(
-                "{}{damage}/{duration}s  {}{armor}",
+                "{}{damage}/{duration}s{gap}{}{armor}",
                 tr("공", "AT"),
                 tr("방", "DF")
             )
         }
+    }
+
+    /// Keep the low-stamina warning visible without color, including in paused views.
+    pub(super) fn stamina(&self, game: &Mission, survivor: Survivor) -> String {
+        let maximum = game.world.stamina_max();
+        let low = survivor.is_winded(maximum);
+        let warning = if low {
+            self.language.text(" 부족", " LOW")
+        } else {
+            ""
+        };
+        let points = format!("{}/{maximum}", survivor.stamina);
+        let label = self.language.text("지구력", "Stamina");
+        let mut text = format!("{label} {points}{warning}");
+        if text.width() > usize::from(SIDEBAR_COLS) {
+            // Modded maxima can require ten digits on both sides of the slash.
+            text = format!("SP{}{points}", if low { '!' } else { ' ' });
+        }
+        self.paint(if low { DANGER } else { MINT }, text)
     }
 
     pub(super) fn health(&self, game: &Mission) -> String {
@@ -156,29 +176,46 @@ impl View {
             tr("황혼 계곡", "DUSK VALLEY")
         };
         let mut labels = self.clock(game, title);
-        let position = if game.survival && game.world.reach() > 1 {
-            let reach = self.paint(
-                AMBER,
-                format!("/ {} {}", tr("사거리", "Reach"), game.world.reach()),
-            );
-            format!("@ ({},{})  {reach}", here.x, here.y)
+        labels.push(self.health(game));
+        let location = self.location(region, here);
+        let count = game.world.count(Item::Bandage);
+        let bandages = tr("붕대", "Bandages");
+        let supplies = if count == 0 { DIM } else { MINT };
+        let reach = game.world.reach();
+        let range = tr("사거리", "Reach");
+        let survivor = game.world.survivor();
+        if let Some(profile) = survivor {
+            // At 56 × 21 even the last hit, a two-line enemy and the pile key must fit.
+            labels.push(self.stamina(game, profile));
+            let cost = game.world.stamina_cost();
+            let mut strike = format!("{} -{cost}", tr("공격당", "Per hit"));
+            if reach > 1 {
+                strike.push_str(&format!(" / {range} {reach}"));
+                if strike.width() > usize::from(SIDEBAR_COLS) {
+                    strike = format!("-{cost}/{} / {range} {reach}", tr("타", "hit"));
+                }
+            }
+            labels.push(self.paint(AMBER, strike));
+            labels.push(self.paint(WATER, self.combat_stats(game)));
+            labels.push(self.paint(PALE, format!("{location} @{},{}", here.x, here.y)));
+            let pile = self.paint(MINT, tr("& 묶음", "& Pile"));
+            let gap = if count < 10_000 { " " } else { "" };
+            let packs = self.paint(supplies, format!("! {bandages} ×{gap}{count}"));
+            labels.push(format!("{pile} {packs}"));
         } else {
-            format!("@  ({}, {})", here.x, here.y)
-        };
-        labels.extend([
-            self.health(game),
-            self.paint(PALE, self.location(region, here)),
-            position,
-            if game.survival {
-                let count = game.world.count(Item::Bandage);
-                self.paint(
-                    if count == 0 { DIM } else { MINT },
-                    format!("!  {} × {count}", tr("붕대", "Bandages")),
-                )
+            labels.push(self.paint(PALE, location));
+            labels.push(if game.survival && reach > 1 {
+                let reach = self.paint(AMBER, format!("/ {range} {reach}"));
+                format!("@ ({},{})  {reach}", here.x, here.y)
+            } else {
+                format!("@  ({}, {})", here.x, here.y)
+            });
+            labels.push(if game.survival {
+                self.paint(supplies, format!("!  {bandages} × {count}"))
             } else {
                 String::new()
-            },
-        ]);
+            });
+        }
         // Keep the last contact separate from the totals in the log. Multiple enemies
         // can hit during a single action and the last one may be fully blocked.
         if let Some(part) = game.world.last_hit_part() {
@@ -199,7 +236,7 @@ impl View {
                 ('>', tr("중계탑", "Tower"), MINT)
             };
             let site = format!("{marker}  {}  {label}", address(target));
-            if game.world.last_hit_part().is_some() {
+            if survivor.is_some() || game.world.last_hit_part().is_some() {
                 // One row for the target leaves both enemy rows visible at 56 × 21.
                 labels.push(self.paint(color, format!("{site}  ({},{})", target.x, target.y)));
             } else {
@@ -232,7 +269,9 @@ impl View {
             ]);
         }
         if game.survival {
-            labels.push(self.paint(WATER, self.combat_stats(game)));
+            if survivor.is_none() {
+                labels.push(self.paint(WATER, self.combat_stats(game)));
+            }
             if !game.phase.finished() {
                 let distance = |p: Point| here.x.abs_diff(p.x).max(here.y.abs_diff(p.y));
                 if let Some(zombie) = visible.iter().min_by_key(|z| distance(z.position)) {
@@ -250,7 +289,9 @@ impl View {
                     labels.push(self.paint(DIM, tr("보이는 좀비 없음", "No zombies in view")));
                 }
             }
-            labels.push(self.paint(MINT, tr("& 묶음  ! 붕대", "& Pile  ! Bandages")));
+            if survivor.is_none() {
+                labels.push(self.paint(MINT, tr("& 묶음  ! 붕대", "& Pile  ! Bandages")));
+            }
             if visible.is_empty() && !game.phase.finished() {
                 labels.push(tr("Z 일반  z 부패  B 강인", "Z Basic  z Rot  B Tough").into());
             }
@@ -387,7 +428,10 @@ impl View {
             tr("♣ 숲      · 초지", "♣ Woods    · Meadow").into(),
             tr("≈ 강      ─ 도로", "≈ River    ─ Road").into(),
             tr("╪ ╫ 다리", "╪ ╫ Bridge").into(),
-            String::new(),
+            game.world
+                .survivor()
+                .map(|profile| self.stamina(game, profile))
+                .unwrap_or_default(),
             format!(
                 "{}  {} s",
                 tr("남은 시간", "Time left"),

@@ -50,8 +50,12 @@ fn checks_game_data() {
     );
     let survival = success(&["--check-data", "--survival"]);
     for stat in [
+        "stamina_max=10000",
+        "stamina_regen=20",
+        "walk_burn=15",
         "bat_damage=26",
         "bat_attack_cost=111",
+        "bat_weight_mg=1133000",
         "cudgel_damage=8",
         "cudgel_attack_cost=80",
         "bat_reach=1",
@@ -63,6 +67,8 @@ fn checks_game_data() {
         "kevlar_coverage=85",
         "jacket_protection=3",
         "kevlar_protection=6",
+        "jacket_encumbrance=15",
+        "kevlar_encumbrance=10",
     ] {
         assert!(survival.split_whitespace().any(|s| s == stat), "{survival}");
     }
@@ -251,6 +257,19 @@ fn invalid_arguments_return_failure() {
         (&["--seed", "42", "--seed", "43"], "only be used once"),
         (&["--overmap", "--route"], "choose one"),
         (&["--survival", "--survival"], "only be used once"),
+        (&["--strength", "8"], "require --survival"),
+        (&["--seed", "42", "--stamina", "5"], "require --survival"),
+        (&["--survival", "--strength", "0"], "strength must"),
+        (&["--survival", "--dexterity", "21"], "dexterity must"),
+        (&["--survival", "--melee", "11"], "melee must"),
+        (&["--survival", "--stamina", "10001"], "stamina must"),
+        (&["--survival", "--stamina", "-1"], "unsigned"),
+        (&["--survival", "--melee", "1.5"], "unsigned"),
+        (&["--survival", "--dexterity"], "requires"),
+        (
+            &["--melee", "2", "--survival", "--melee", "2"],
+            "only be used once",
+        ),
         (&["--survival", "--list-maps"], "only available"),
         (&["--mapgen", "cabin_3", "--survival"], "only available"),
         (&["--mapgen"], "requires a map id"),
@@ -314,6 +333,9 @@ fn invalid_arguments_return_failure() {
     assert!(help.contains("place_loot") && help.contains("& mixed supplies"));
     assert!(help.contains("wooden flail (z)") && help.contains("press / then a direction"));
     assert!(help.contains("leather jacket (v)") && help.contains("Kevlar vest (x)"));
+    for flag in ["--strength", "--dexterity", "--melee", "--stamina"] {
+        assert!(help.contains(flag));
+    }
 }
 
 /// Redirecting the default command should yield one Korean frame without control sequences.
@@ -384,8 +406,12 @@ fn survival_opening_and_death() {
     assert_eq!(wounded["seed"], 42);
     assert_eq!(wounded["survival"], true);
     assert_eq!(wounded["player"], json!([101, 81]));
-    assert_eq!(wounded["hp"], 91);
-    assert_eq!(wounded["elapsed_moves"], 600);
+    assert_eq!(wounded["hp"], 95);
+    assert_eq!(wounded["elapsed_moves"], 556);
+    assert_eq!(
+        wounded["survivor"],
+        json!({"strength":8, "dexterity":8, "melee":0, "stamina":9950, "stamina_max":10000})
+    );
     let enemies = wounded["zombies"].as_array().unwrap();
     assert_eq!(enemies.len(), 8);
     assert!(enemies.contains(&json!({"id":"mon_zombie", "position":[101,82], "hp":40})));
@@ -395,11 +421,14 @@ fn survival_opening_and_death() {
     assert_eq!(
         wounded["equipment"],
         json!({
-            "weapon":null, "armor":null, "attack_damage":40, "attack_cost":100,
+            "weapon":null, "armor":null, "attack_damage":40, "attack_cost":56, "stamina_cost":50,
             "reach":1, "protection":0, "coverage":0, "covers":[]
         })
     );
     let kill = survival_replay("sssssss");
+    // Together the two 56-move swings cross just one regeneration boundary.
+    assert_eq!(kill["elapsed_moves"], 612);
+    assert_eq!(kill["survivor"]["stamina"], 9920);
     assert_eq!(kill["kills"], 1);
     assert_eq!(kill["player"], wounded["player"]);
     assert_eq!(kill["zombies"].as_array().unwrap().len(), 7);
@@ -410,10 +439,60 @@ fn survival_opening_and_death() {
     assert_eq!(dead["kills"], 0);
 }
 
+/// Empty swings and UI input are free. Both wait keys recover stamina up to the threshold.
+#[test]
+fn tired_survivors_recover_only_as_time_passes() {
+    let replay = |stamina: &str, keys: &str| -> Value {
+        serde_json::from_str(&success(&[
+            "--stamina",
+            stamina,
+            "--survival",
+            "--replay",
+            keys,
+        ]))
+        .unwrap()
+    };
+    let tired = replay("1250", "");
+    assert_eq!(tired["equipment"]["attack_cost"], 72);
+    assert_eq!(replay("1250", "ii mm gg /s e f"), tired);
+    let rested = replay("2460", ".5");
+    assert_eq!(rested["elapsed_moves"], 200);
+    assert_eq!(rested["survivor"]["stamina"], 2500);
+    assert_eq!(rested["equipment"], replay("10000", "")["equipment"]);
+    assert_eq!(replay("0", "")["equipment"]["attack_cost"], 88);
+}
+
+/// Generate and play a route with changing swing times, including the slowest opening profile.
+#[test]
+fn survival_route_uses_the_requested_stats_and_initial_stamina() {
+    let args = [
+        "--strength",
+        "1",
+        "--dexterity",
+        "1",
+        "--survival",
+        "--stamina",
+        "0",
+    ];
+    let output = run(&[&args[..], &["--route"]].concat());
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap().trim(),
+        "seed=42 survival=true strength=1 dexterity=1 melee=0 stamina=0"
+    );
+    let keys = String::from_utf8(output.stdout).unwrap();
+    let result: Value =
+        serde_json::from_str(&success(&[&args[..], &["--replay", &keys]].concat())).unwrap();
+    assert_eq!(result["phase"], "transmitted");
+    assert_eq!(result["elapsed_moves"], 20603);
+    assert_eq!(result["remaining_moves"], 8297);
+    assert_eq!(result["survivor"]["stamina"], 1801);
+}
+
 /// Collect the same gear before either fight so the clock differs only by the swing cost.
 #[test]
 fn weapons_set_the_cost_and_damage_of_the_first_strike() {
-    for (keys, cost, enemy_hp) in [("EV", 111, 14), ("TX", 80, 32)] {
+    for (keys, cost, enemy_hp) in [("EV", 103, 14), ("TX", 82, 32)] {
         let state = survival_replay(&format!("aa dddd aa {keys} ssssss"));
         assert_eq!(state["elapsed_moves"], 1500 + cost);
         assert_eq!(state["equipment"]["attack_cost"], cost);
@@ -468,7 +547,7 @@ fn survival_restart_restores_combat_and_replay() {
     assert_eq!(
         won["equipment"],
         json!({
-            "weapon":"bat", "armor":"jacket_leather", "attack_damage":66, "attack_cost":111,
+            "weapon":"bat", "armor":"jacket_leather", "attack_damage":66, "attack_cost":103, "stamina_cost":180,
             "reach":1, "protection":3, "coverage":90, "covers":["torso","arm_l","arm_r"]
         })
     );
@@ -478,9 +557,9 @@ fn survival_restart_restores_combat_and_replay() {
     );
     assert_eq!(won["phase"], "transmitted");
     assert_eq!(won["player"], json!([114, 29]));
-    assert_eq!(won["elapsed_moves"], 20350);
-    assert_eq!(won["remaining_moves"], 8150);
-    assert_eq!(won["hp"], 49);
+    assert_eq!(won["elapsed_moves"], 20318);
+    assert_eq!(won["remaining_moves"], 8182);
+    assert_eq!(won["hp"], 59);
     assert_eq!(won["kills"], 2);
     assert_eq!(won["zombies"].as_array().unwrap().len(), 6);
 }

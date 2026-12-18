@@ -3,8 +3,8 @@
 use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{Landscape, Overmap, Site, REGION_SIZE, SECTOR_SIZE};
 use crt_core::{
-    Action, Catalog, Cell, Direction, Item, ItemSource, MapSpec, Outcome, Point, World, ZombieKind,
-    MOVES_PER_TURN,
+    Action, Catalog, Cell, Direction, Item, ItemSource, MapSpec, Outcome, Point, Survivor, World,
+    ZombieKind, MOVES_PER_TURN,
 };
 use serde::Deserialize;
 
@@ -94,23 +94,17 @@ impl<'a> Mission<'a> {
         })
     }
 
-    pub fn generate(catalog: &'a Catalog, seed: u64) -> Result<Self> {
-        Self::valley(catalog, seed, false)
-    }
-
-    pub fn survival(catalog: &'a Catalog, seed: u64) -> Result<Self> {
-        Self::valley(catalog, seed, true)
-    }
-
     /// Test both legs on one copy. Door, monster and RNG state carry over to the second leg.
-    fn valley(catalog: &'a Catalog, seed: u64, survival: bool) -> Result<Self> {
+    pub fn valley(catalog: &'a Catalog, seed: u64, survivor: Option<Survivor>) -> Result<Self> {
         let region = Overmap::new(seed);
         let start = region.landmark(Site::Shelter).context("no shelter")?;
         let battery = region.landmark(Site::Depot).context("no depot")?;
         let relay = region.landmark(Site::Tower).context("no tower")?;
         let mut world = World::new(region.generate(catalog)?, start)?;
         world.place_item(battery, Item::Battery, 1)?;
-        let cache = if survival {
+        let survival = survivor.is_some();
+        let cache = if let Some(player) = survivor {
+            world.set_survivor(player)?;
             Some(populate(&region, &mut world, catalog)?)
         } else {
             None
@@ -145,6 +139,8 @@ impl<'a> Mission<'a> {
             for step in route.steps {
                 // A strike replaces this step. Retry the original direction once the way clears.
                 loop {
+                    // A hit can change stamina and therefore the cost of the next swing.
+                    let swing = trial.attack_cost();
                     let outcome = trial.apply(Action::Step(step));
                     ensure!(trial.hp() > 0, "lethal route on seed {seed}");
                     ensure!(outcome != Outcome::Blocked, "blocked route on seed {seed}");
@@ -152,7 +148,7 @@ impl<'a> Mission<'a> {
                     if !matches!(outcome, Outcome::Hit | Outcome::Killed) {
                         break;
                     }
-                    expected += u64::from(trial.attack_cost());
+                    expected += u64::from(swing);
                 }
             }
             ensure!(

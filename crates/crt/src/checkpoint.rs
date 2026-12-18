@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
-use crt_core::{BodyPart, Catalog, Item, Point, ZombieKind};
+use crt_core::{BodyPart, Catalog, Item, Point, Survivor, ZombieKind};
 use serde::{Deserialize, Serialize};
 
 use crate::controls::{gear_for_key, Mode, Session};
@@ -23,6 +23,7 @@ struct Checkpoint {
     version: String,
     seed: Option<u64>,
     survival: bool,
+    survivor: Option<Survivor>,
     actions: String,
     mode: Mode,
     guide: bool,
@@ -52,6 +53,7 @@ fn rules(data: &Catalog, initial: &Mission) -> Result<u64> {
         data.furnishings().collect::<Vec<_>>(),
         data.battery_capacity(),
         data.bandage(),
+        data.stamina_rules(),
         Item::WEAPONS.map(|item| (item.id(), data.weapon_stats(item))),
         Item::ARMORS.map(|item| (item.id(), data.armor_stats(item))),
         BodyPart::ALL.map(BodyPart::id),
@@ -113,6 +115,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         );
     }
     ensure!(
+        game.survival == game.survivor.is_some(),
+        "invalid saved survivor"
+    );
+    ensure!(
         game.survival || game.mode != Mode::Reach,
         "invalid reach mode"
     );
@@ -133,7 +139,7 @@ pub fn load<'a>(path: &Path, data: &'a Catalog) -> Result<Session<'a>> {
 
 pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
     let saved = parse(bytes)?;
-    let mission = crate::load_mission(data, saved.seed, saved.survival)?;
+    let mission = crate::load_mission(data, saved.seed, saved.survivor)?;
     ensure!(
         rules(data, &mission)? == saved.rules,
         "save data mismatch. Use the original BN data directory"
@@ -159,6 +165,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         version: VERSION.to_owned(),
         seed: session.initial.valley.as_ref().map(|v| v.region.seed()),
         survival: session.initial.survival,
+        survivor: session.initial.world.survivor(),
         actions: session.commands().to_owned(),
         mode: session.mode,
         guide: session.guide,

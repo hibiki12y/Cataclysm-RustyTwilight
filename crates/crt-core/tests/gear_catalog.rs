@@ -47,6 +47,8 @@ fn equipment_uses_catalog_values() {
         Some(WeaponStats {
             bashing: 31,
             attack_cost: MOVES_PER_TURN,
+            weight_mg: 0,
+            always_two_handed: false,
             reach: 1,
         })
     );
@@ -55,6 +57,8 @@ fn equipment_uses_catalog_values() {
         Some(WeaponStats {
             bashing: 19,
             attack_cost: 114,
+            weight_mg: 2_000_000,
+            always_two_handed: false,
             reach: 1,
         })
     );
@@ -106,10 +110,10 @@ fn invalid_equipment_reports_the_failing_record() {
 fn equipment_matches_the_bn_checkout() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
     let data = Catalog::load_for_mission(&path).unwrap();
-    for (item, bashing, attack_cost, reach) in [
-        (Item::Bat, 26, 111, 1),
-        (Item::Cudgel, 8, 80, 1),
-        (Item::Flail, 30, 120, 2),
+    for (item, bashing, attack_cost, reach, weight_mg) in [
+        (Item::Bat, 26, 111, 1, 1_133_000),
+        (Item::Cudgel, 8, 80, 1, 400_000),
+        (Item::Flail, 30, 120, 2, 1_600_000),
     ] {
         assert_eq!(
             data.weapon_stats(item),
@@ -117,12 +121,15 @@ fn equipment_matches_the_bn_checkout() {
                 bashing,
                 attack_cost,
                 reach,
+                weight_mg,
+                always_two_handed: false,
             })
         );
     }
     let jacket = data.armor_stats(Item::Jacket).unwrap();
     let kevlar = data.armor_stats(Item::Kevlar).unwrap();
     assert_eq!((jacket.protection, jacket.coverage), (3, 90));
+    assert_eq!((jacket.encumbrance, kevlar.encumbrance), (15, 10));
     assert_eq!((kevlar.protection, kevlar.coverage), (6, 85));
     for part in BodyPart::ALL {
         assert_eq!(
@@ -280,6 +287,10 @@ fn malformed_armor_does_not_fall_back_to_full_coverage() {
         ("coverage", Some(json!(101))),
         ("coverage", Some(json!(1.5))),
         ("coverage", Some(json!("90"))),
+        ("encumbrance", Some(json!(null))),
+        ("encumbrance", Some(json!(-1))),
+        ("encumbrance", Some(json!(1.5))),
+        ("encumbrance", Some(json!(65536))),
     ] {
         let mut record = json!({"type":"ARMOR","id":"kevlar","material_thickness":6,
                                "covers":["torso"],"coverage":85});

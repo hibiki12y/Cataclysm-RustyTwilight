@@ -15,7 +15,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{BodyPart, Catalog, Item};
+use crt_core::{BodyPart, Catalog, Item, Survivor};
 
 use controls::{Mode, Session};
 use mission::{Mission, Phase};
@@ -25,6 +25,7 @@ const NAME: &str = "Cataclysm: Rusty Twilight";
 const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select data/json";
 
 const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival]
+    [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--load PATH] [--save PATH]
     [--check-data | --list-maps | --mapgen ID [--spawns map|json] |
      --overmap | --route | --demo | --replay KEYS]
@@ -33,6 +34,10 @@ const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--su
   --lang ko|en     Display language (Korean by default)
   --seed N|random  Choose a valley or map preview seed (u64)
   --survival       Start the valley with gear and three zombie types (default seed 42).
+  --strength N     Survival strength, 1-20 (default 8)
+  --dexterity N    Survival dexterity, 1-20 (default 8)
+  --melee N        Survival melee skill, 0-10 (default 0)
+  --stamina N      Starting stamina, 0 to the data maximum (default full, normally 10000)
   --load PATH      Resume a CRT checkpoint, including its seed and mode
   --save PATH      Save on exit or after replay. Also sets the manual save path.
   --overmap        Print the regional map (default seed 0, or 42 with --survival)
@@ -61,8 +66,9 @@ With the flail, press / then a direction to strike up to two squares away.
 The first enemy in that direction is hit. A wall or closed door stops the attack.
 Select gear to equip or switch it. Select it again to put it away. Press f to bandage.
 These keys also work from the inventory. Each gear change costs 1 s.
+Below 25% stamina, attacks take longer. Wait to recover. Check costs with i.
 Press p in live play to save to --save, --load or crt-save.json, in that order.
-Use --load and --save only with play or --replay. Omit --seed and --survival on load.
+Use --load and --save only with play or --replay. Loading restores seed, mode and stats.
 Wait with . or 5, restart with r, quit with q. Spaces in a replay are ignored.";
 
 enum Command {
@@ -74,6 +80,40 @@ enum Command {
     Route,
     Demo,
     Replay(String),
+}
+
+#[derive(Default, PartialEq)]
+struct SurvivorOptions {
+    strength: Option<u8>,
+    dexterity: Option<u8>,
+    melee: Option<u8>,
+    stamina: Option<u32>,
+}
+
+impl SurvivorOptions {
+    fn resolve(&self, data: &Catalog) -> Survivor {
+        let defaults = Survivor::new(data);
+        Survivor {
+            strength: self.strength.unwrap_or(defaults.strength),
+            dexterity: self.dexterity.unwrap_or(defaults.dexterity),
+            melee: self.melee.unwrap_or(defaults.melee),
+            stamina: self.stamina.unwrap_or(defaults.stamina),
+        }
+    }
+}
+
+fn number<T: std::str::FromStr>(
+    field: &mut Option<T>,
+    flag: &str,
+    value: Option<std::ffi::OsString>,
+) -> Result<()> {
+    ensure!(field.is_none(), "{flag} can only be used once");
+    *field = Some(
+        value
+            .and_then(|v| v.to_str()?.parse().ok())
+            .with_context(|| format!("{flag} requires an unsigned integer"))?,
+    );
+    Ok(())
 }
 
 fn default_data_dir() -> PathBuf {
@@ -94,6 +134,7 @@ fn main() -> Result<()> {
     let mut seed = None;
     let mut spawns = None;
     let mut survival = false;
+    let mut stats = SurvivorOptions::default();
     let mut data_dir = None;
     let mut load_path = None;
     let mut save_path = None;
@@ -139,6 +180,15 @@ fn main() -> Result<()> {
             Some("--survival") => {
                 ensure!(!survival, "--survival can only be used once");
                 survival = true;
+                continue;
+            }
+            Some(flag @ ("--strength" | "--dexterity" | "--melee" | "--stamina")) => {
+                match flag {
+                    "--strength" => number(&mut stats.strength, flag, args.next())?,
+                    "--dexterity" => number(&mut stats.dexterity, flag, args.next())?,
+                    "--melee" => number(&mut stats.melee, flag, args.next())?,
+                    _ => number(&mut stats.stamina, flag, args.next())?,
+                }
                 continue;
             }
             Some("--seed") => {
@@ -194,9 +244,14 @@ fn main() -> Result<()> {
         spawns.is_none() || matches!(command, Command::Mapgen(_)),
         "--spawns requires --mapgen ID"
     );
+    let custom_stats = stats != SurvivorOptions::default();
     ensure!(
-        load_path.is_none() || (seed.is_none() && !survival),
-        "--load restores its own seed and mode. Omit --seed and --survival"
+        load_path.is_none() || (seed.is_none() && !survival && !custom_stats),
+        "--load restores its own seed, mode and survivor. Omit --seed, --survival and survivor options"
+    );
+    ensure!(
+        survival || !custom_stats,
+        "--strength, --dexterity, --melee and --stamina require --survival"
     );
     ensure!(
         (save_path.is_none() && load_path.is_none())
@@ -215,6 +270,7 @@ fn main() -> Result<()> {
     }
     let load = || Catalog::load_for_mission(&data_dir).context(DATA_HINT);
     let load_maps = || Catalog::load_with_maps(&data_dir).context(DATA_HINT);
+    let survivor = |data: &Catalog| survival.then(|| stats.resolve(data));
     match command {
         Command::ListMaps => {
             ensure!(seed.is_none(), "--list-maps does not take a seed");
@@ -239,7 +295,7 @@ fn main() -> Result<()> {
         }
         Command::CheckData => {
             let (data, checked) = Catalog::check(&data_dir).context(DATA_HINT)?;
-            let mission = load_mission(&data, seed, survival)?;
+            let mission = load_mission(&data, seed, survivor(&data))?;
             let map = mission.world.map();
             let label = if seed.is_some() { "valley" } else { "relay" };
             let mut suffix = seed.map(|n| format!(" seed={n}")).unwrap_or_default();
@@ -247,6 +303,11 @@ fn main() -> Result<()> {
                 suffix.push_str(&format!(
                     " survival=true zombies={}",
                     mission.world.zombies().len()
+                ));
+                let rules = data.stamina_rules();
+                suffix.push_str(&format!(
+                    " stamina_max={} stamina_regen={} walk_burn={}",
+                    rules.maximum, rules.regen, rules.walk_burn
                 ));
                 for (item, name) in [
                     (Item::Bat, "bat"),
@@ -257,8 +318,8 @@ fn main() -> Result<()> {
                         .weapon_stats(item)
                         .with_context(|| format!("missing {}", item.id()))?;
                     suffix.push_str(&format!(
-                        " {name}_damage={} {name}_attack_cost={} {name}_reach={}",
-                        weapon.bashing, weapon.attack_cost, weapon.reach
+                        " {name}_damage={} {name}_attack_cost={} {name}_reach={} {name}_weight_mg={}",
+                        weapon.bashing, weapon.attack_cost, weapon.reach, weapon.weight_mg
                     ));
                 }
                 for (item, name) in [(Item::Jacket, "jacket"), (Item::Kevlar, "kevlar")] {
@@ -266,8 +327,8 @@ fn main() -> Result<()> {
                         .armor_stats(item)
                         .with_context(|| format!("missing {}", item.id()))?;
                     suffix.push_str(&format!(
-                        " {name}_protection={} {name}_coverage={}",
-                        armor.protection, armor.coverage
+                        " {name}_protection={} {name}_coverage={} {name}_encumbrance={}",
+                        armor.protection, armor.coverage, armor.encumbrance
                     ));
                 }
             }
@@ -284,10 +345,17 @@ fn main() -> Result<()> {
         }
         Command::Route => {
             let data = load()?;
-            let session = Session::new(load_mission(&data, seed, survival)?);
+            let profile = survivor(&data);
+            let session = Session::new(load_mission(&data, seed, profile)?);
             if let Some(seed) = seed {
-                let mode = if survival { " survival=true" } else { "" };
-                eprintln!("seed={seed}{mode}");
+                match profile {
+                    Some(p) if custom_stats => eprintln!(
+                        "seed={seed} survival=true strength={} dexterity={} melee={} stamina={}",
+                        p.strength, p.dexterity, p.melee, p.stamina
+                    ),
+                    Some(_) => eprintln!("seed={seed} survival=true"),
+                    None => eprintln!("seed={seed}"),
+                }
             }
             println!("{}", session.solution());
         }
@@ -296,7 +364,7 @@ fn main() -> Result<()> {
             let mut session = match &load_path {
                 Some(path) => checkpoint::load(path, &data)
                     .with_context(|| format!("loading {}", path.display()))?,
-                None => Session::new(load_mission(&data, seed, survival)?),
+                None => Session::new(load_mission(&data, seed, survivor(&data))?),
             };
             let interactive = matches!(command, Command::Play)
                 && io::stdin().is_terminal()
@@ -361,8 +429,10 @@ fn report(game: &Mission) -> serde_json::Value {
         result["relay"] = json!([game.relay.x, game.relay.y]);
         result["world_size"] = json!([game.world.map().width(), game.world.map().height()]);
     }
-    if game.survival {
+    if let Some(survivor) = game.world.survivor() {
         result["survival"] = true.into();
+        result["survivor"] = json!(survivor);
+        result["survivor"]["stamina_max"] = game.world.stamina_max().into();
         result["hp"] = game.world.hp().into();
         result["kills"] = game.world.kills().into();
         let armor = game
@@ -379,6 +449,7 @@ fn report(game: &Mission) -> serde_json::Value {
             "armor": game.world.armor().map(Item::id),
             "attack_damage": game.world.attack_damage(),
             "attack_cost": game.world.attack_cost(),
+            "stamina_cost": game.world.stamina_cost(),
             "reach": game.world.reach(),
             "protection": game.world.protection(),
             "coverage": armor.map_or(0, |stats| stats.coverage),
@@ -406,16 +477,14 @@ fn report(game: &Mission) -> serde_json::Value {
     result
 }
 
-fn load_mission(data: &Catalog, seed: Option<u64>, survival: bool) -> Result<Mission<'_>> {
+fn load_mission(
+    data: &Catalog,
+    seed: Option<u64>,
+    survivor: Option<Survivor>,
+) -> Result<Mission<'_>> {
     match seed {
-        Some(n) => {
-            let generate = if survival {
-                Mission::survival
-            } else {
-                Mission::generate
-            };
-            generate(data, n).with_context(|| format!("generating valley seed {n}"))
-        }
+        Some(n) => Mission::valley(data, n, survivor)
+            .with_context(|| format!("generating valley seed {n}")),
         None => Mission::new(data),
     }
 }

@@ -2,6 +2,7 @@
 //! See src/map/mapdata.cpp and src/utils/assign.h in the BN checkout.
 
 mod body;
+mod stamina;
 mod weapon;
 
 use std::borrow::Cow;
@@ -15,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 pub use body::{ArmorStats, BodyPart};
+pub use stamina::StaminaRules;
 pub use weapon::WeaponStats;
 
 use crate::mapgen::{
@@ -146,6 +148,7 @@ pub struct Catalog {
     weapons: BTreeMap<Item, WeaponStats>,
     armor: BTreeMap<Item, ArmorStats>,
     hit_weights: [u16; BodyPart::ALL.len()],
+    stamina: StaminaRules,
     bandage: Option<BandageStats>,
     battery_capacity: Option<u16>,
     pub(crate) groups: MonsterGroups,
@@ -269,6 +272,10 @@ impl Catalog {
     /// Relative weights in hundredths, indexed in BodyPart::ALL order.
     pub fn hit_weights(&self) -> [u16; BodyPart::ALL.len()] {
         self.hit_weights
+    }
+
+    pub fn stamina_rules(&self) -> StaminaRules {
+        self.stamina
     }
 
     pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
@@ -424,6 +431,7 @@ struct Sources {
     weapons: BTreeMap<Item, WeaponStats>,
     armor: BTreeMap<Item, ArmorStats>,
     hit_weights: body::HitWeights,
+    stamina: stamina::Options,
     bandage: Option<BandageStats>,
     battery_capacity: Option<u16>,
     groups: MonsterGroups,
@@ -458,6 +466,7 @@ impl Sources {
             | "BIONIC_ITEM") => {
                 return self.add_stats(kind, text);
             }
+            "EXTERNAL_OPTION" => return self.stamina.add(&serde_json::from_str(text)?),
             "body_part" => return self.hit_weights.add(&serde_json::from_str(text)?),
             "item_group" | "monstergroup" if self.mission_only => return Ok(()),
             "item_group" => return self.item_groups.add(text),
@@ -592,6 +601,7 @@ impl Sources {
             weapons: self.weapons,
             armor: self.armor,
             hit_weights: self.hit_weights.resolve()?,
+            stamina: self.stamina.resolve(),
             bandage: self.bandage,
             battery_capacity: self.battery_capacity,
             palettes: self.palettes,
