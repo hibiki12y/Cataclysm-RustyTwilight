@@ -1,0 +1,345 @@
+//! Projection of the base game's JSON onto the fields used by the map simulation.
+//! See src/map/mapdata.cpp and src/utils/assign.h in the BN checkout.
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::value::RawValue;
+
+/// A concrete terrain or furniture definition after inheritance and reference checks.
+#[derive(Debug)]
+pub struct Definition {
+    pub id: String,
+    pub name: String,
+    pub symbol: char,
+    pub connect_group: Option<String>,
+    /// Base cost for terrain, additive modifier for furniture. Negative furniture blocks travel.
+    pub cost: i16,
+    pub flags: BTreeSet<String>,
+    pub open: Option<String>,
+    pub close: Option<String>,
+}
+
+/// Base-game definitions indexed separately, as in BN's two generic factories.
+#[derive(Debug)]
+pub struct Catalog {
+    terrain: BTreeMap<String, Definition>,
+    furniture: BTreeMap<String, Definition>,
+}
+
+impl Catalog {
+    /// Read regular .json files recursively. Symlinks and non-JSON files are skipped.
+    pub fn load(root: &Path) -> Result<Self> {
+        let mut files = Vec::new();
+        collect_files(root, &mut files)?;
+        files.sort();
+        let mut sources = Sources::default();
+        for file in files {
+            let text = fs::read_to_string(&file).with_context(|| file.display().to_string())?;
+            sources
+                .add(&text, &file)
+                .with_context(|| file.display().to_string())?;
+        }
+        sources
+            .resolve()
+            .with_context(|| format!("loading {}", root.display()))
+    }
+
+    /// Load a single JSON object or array, useful for tools and small test worlds.
+    pub fn from_json(text: &str) -> Result<Self> {
+        let mut sources = Sources::default();
+        sources.add(text, Path::new("<memory>"))?;
+        sources.resolve()
+    }
+
+    pub fn terrain(&self, id: &str) -> Option<&Definition> {
+        self.terrain.get(id)
+    }
+
+    pub fn furniture(&self, id: &str) -> Option<&Definition> {
+        self.furniture.get(id)
+    }
+
+    pub fn terrains(&self) -> impl ExactSizeIterator<Item = &Definition> {
+        self.terrain.values()
+    }
+
+    pub fn furnishings(&self) -> impl ExactSizeIterator<Item = &Definition> {
+        self.furniture.values()
+    }
+}
+
+fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        if ty.is_dir() {
+            collect_files(&entry.path(), files)?;
+        } else if ty.is_file() && entry.path().extension().is_some_and(|ext| ext == "json") {
+            files.push(entry.path());
+        }
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Header<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+}
+
+/// BN's assign_set accepts a single flag as well as an array, including in extend/delete.
+fn read_flags<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<BTreeSet<String>>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Flags {
+        Single(String),
+        Multiple(BTreeSet<String>),
+    }
+    Ok(Some(match Flags::deserialize(input)? {
+        Flags::Single(tag) => BTreeSet::from([tag]),
+        Flags::Multiple(tags) => tags,
+    }))
+}
+
+#[derive(Default, Deserialize)]
+struct Changes {
+    #[serde(default, deserialize_with = "read_flags")]
+    flags: Option<BTreeSet<String>>,
+}
+
+#[derive(Deserialize)]
+struct Source {
+    id: Option<String>,
+    #[serde(rename = "abstract")]
+    template: Option<String>,
+    #[serde(rename = "copy-from")]
+    parent: Option<String>,
+    name: Option<String>,
+    symbol: Option<String>,
+    move_cost: Option<i16>,
+    move_cost_mod: Option<i16>,
+    connects_to: Option<String>,
+    open: Option<String>,
+    close: Option<String>,
+    #[serde(default, deserialize_with = "read_flags")]
+    flags: Option<BTreeSet<String>>,
+    #[serde(default)]
+    extend: Changes,
+    #[serde(default)]
+    delete: Changes,
+    #[serde(skip)]
+    file: PathBuf,
+}
+
+type Table = BTreeMap<String, Source>;
+
+#[derive(Default)]
+struct Sources {
+    terrain: Table,
+    furniture: Table,
+}
+
+impl Sources {
+    fn add(&mut self, text: &str, file: &Path) -> Result<()> {
+        // Borrow unrelated objects (items, recipes, etc.) instead of building a JSON tree.
+        let records: Vec<&RawValue> = if text.trim_start().starts_with('[') {
+            serde_json::from_str(text)?
+        } else {
+            vec![serde_json::from_str(text)?]
+        };
+        for (index, record) in records.into_iter().enumerate() {
+            self.add_record(record.get(), file)
+                .with_context(|| format!("entry {}", index + 1))?;
+        }
+        Ok(())
+    }
+
+    fn add_record(&mut self, text: &str, file: &Path) -> Result<()> {
+        let header: Header = serde_json::from_str(text)?;
+        let table = match header.kind.as_ref() {
+            "terrain" => &mut self.terrain,
+            "furniture" => &mut self.furniture,
+            _ => return Ok(()),
+        };
+        let mut source: Source = serde_json::from_str(text)?;
+        let id = match (&source.id, &source.template) {
+            (Some(id), None) | (None, Some(id)) if !id.is_empty() => id,
+            _ => bail!("expected exactly one non-empty id or abstract"),
+        };
+        if let Some(previous) = table.get(id) {
+            bail!(
+                "duplicate {} {id} (first in {})",
+                header.kind,
+                previous.file.display()
+            );
+        }
+        ensure!(
+            source.flags.is_none()
+                || (source.extend.flags.is_none() && source.delete.flags.is_none()),
+            "{id} both replaces and edits flags"
+        );
+        source.file = file.to_owned();
+        table.insert(id.clone(), source);
+        Ok(())
+    }
+
+    fn resolve(self) -> Result<Catalog> {
+        ensure!(
+            !self.terrain.is_empty() || !self.furniture.is_empty(),
+            "no terrain or furniture definitions"
+        );
+        Ok(Catalog {
+            terrain: resolve_table(&self.terrain, Layer::Terrain)?,
+            furniture: resolve_table(&self.furniture, Layer::Furniture)?,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Layer {
+    Terrain,
+    Furniture,
+}
+
+/// Templates may omit fields that are required on a placeable tile.
+#[derive(Default, Clone)]
+struct Fields {
+    name: Option<String>,
+    symbol: Option<String>,
+    cost: Option<i16>,
+    flags: BTreeSet<String>,
+    open: Option<String>,
+    close: Option<String>,
+}
+
+impl Fields {
+    fn apply(&mut self, source: &Source, layer: Layer) {
+        if let Some(name) = &source.name {
+            self.name = Some(name.clone());
+        }
+        if let Some(symbol) = &source.symbol {
+            self.symbol = Some(symbol.clone());
+        }
+        let (cost, null) = match layer {
+            Layer::Terrain => (source.move_cost, "t_null"),
+            Layer::Furniture => (source.move_cost_mod, "f_null"),
+        };
+        self.cost = cost.or(self.cost);
+        if let Some(flags) = &source.flags {
+            self.flags.clone_from(flags);
+        }
+        if let Some(extra) = &source.extend.flags {
+            self.flags.extend(extra.iter().cloned());
+        }
+        if let Some(remove) = &source.delete.flags {
+            self.flags.retain(|flag| !remove.contains(flag));
+        }
+        if let Some(id) = &source.open {
+            self.open = (id != null).then(|| id.clone());
+        }
+        if let Some(id) = &source.close {
+            self.close = (id != null).then(|| id.clone());
+        }
+    }
+
+    fn finish(self, id: &str, layer: Layer, source: &Source) -> Result<Definition> {
+        let cost = match layer {
+            Layer::Terrain => self
+                .cost
+                .filter(|v| *v >= 0)
+                .context("missing or negative move_cost")?,
+            Layer::Furniture => self.cost.context("missing move_cost_mod")?,
+        };
+        let symbol = match self.symbol.as_deref() {
+            Some("LINE_OXOX") => '─',
+            Some("LINE_XOXO") => '│',
+            Some(s) if s.len() == 1 && !s.as_bytes()[0].is_ascii_control() => {
+                s.as_bytes()[0] as char
+            }
+            _ => bail!("missing or unsupported symbol"),
+        };
+        // BN resets the group on load, reapplies flags, then honors the local override.
+        let connect_group = source.connects_to.clone().or_else(|| {
+            (matches!(layer, Layer::Terrain)
+                && (self.flags.contains("WALL") || self.flags.contains("CONNECT_TO_WALL")))
+            .then(|| "WALL".to_owned())
+        });
+        Ok(Definition {
+            id: id.to_owned(),
+            name: self.name.context("missing name")?,
+            symbol,
+            connect_group,
+            cost,
+            flags: self.flags,
+            open: self.open,
+            close: self.close,
+        })
+    }
+}
+
+fn resolve_table(sources: &Table, layer: Layer) -> Result<BTreeMap<String, Definition>> {
+    // Follow forward references without recursive calls, then apply parents before children.
+    let mut cache: BTreeMap<&str, Fields> = BTreeMap::new();
+    for start in sources.keys() {
+        if cache.contains_key(start.as_str()) {
+            continue;
+        }
+        let mut id = start.as_str();
+        let mut chain = Vec::new();
+        let mut visiting = BTreeSet::new();
+        let mut fields = loop {
+            if let Some(parent) = cache.get(id) {
+                break parent.clone();
+            }
+            ensure!(
+                visiting.insert(id),
+                "{}: copy-from cycle at {id} while loading {start}",
+                sources[start].file.display()
+            );
+            let source = sources.get(id).with_context(|| {
+                format!(
+                    "{}: missing copy-from target {id} for {start}",
+                    sources[start].file.display()
+                )
+            })?;
+            chain.push((id, source));
+            match source.parent.as_deref() {
+                Some(parent) => id = parent,
+                None => break Fields::default(),
+            }
+        };
+        for (id, source) in chain.into_iter().rev() {
+            fields.apply(source, layer);
+            cache.insert(id, fields.clone());
+        }
+    }
+
+    let mut definitions = BTreeMap::new();
+    for (id, fields) in cache {
+        let source = &sources[id];
+        if source.template.is_some() {
+            continue;
+        }
+        let definition = fields
+            .finish(id, layer, source)
+            .with_context(|| format!("{}: {id}", source.file.display()))?;
+        for (action, target) in [("open", &definition.open), ("close", &definition.close)] {
+            if let Some(target) = target {
+                ensure!(
+                    sources.get(target).is_some_and(|s| s.id.is_some()),
+                    "{}: {id} has invalid {action} target {target}",
+                    source.file.display()
+                );
+            }
+        }
+        definitions.insert(id.to_owned(), definition);
+    }
+    Ok(definitions)
+}

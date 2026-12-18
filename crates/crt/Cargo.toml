@@ -1,0 +1,22 @@
+[package]
+name = "cataclysm-rusty-twilight"
+description = "Cataclysm: Rusty Twilight terminal client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "crt"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+crt-core = { path = "../crt-core" }
+crossterm = { version = "0.28", default-features = false, features = ["events", "windows"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

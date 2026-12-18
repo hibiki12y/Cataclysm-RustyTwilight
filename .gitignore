@@ -248,3 +248,6 @@ clang-tidy-trace
 CMakeFiles/
 CMakeCache.txt
 __cmake_systeminformation/
+
+# Cataclysm: Rusty Twilight (Cargo workspace)
+/target/
