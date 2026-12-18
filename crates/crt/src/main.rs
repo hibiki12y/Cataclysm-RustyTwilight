@@ -148,12 +148,13 @@ fn main() -> Result<()> {
             let label = if seed.is_some() { "valley" } else { "relay" };
             let suffix = seed.map(|n| format!(" seed={n}")).unwrap_or_default();
             println!(
-                "{NAME} | terrain={} furniture={} {label}={}x{} palettes={} row_maps={checked}{suffix}",
+                "{NAME} | terrain={} furniture={} {label}={}x{} palettes={} row_maps={checked} regional_templates={}{suffix}",
                 data.terrains().len(),
                 data.furnishings().len(),
                 map.width(),
                 map.height(),
-                data.palette_names().len()
+                data.palette_names().len(),
+                data.regional_template_count()
             );
         }
         Command::Route => {

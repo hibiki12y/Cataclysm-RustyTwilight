@@ -149,3 +149,92 @@ fn combining_marks_preserve_map_width() {
     assert_eq!(map.at(Point { x: 1, y: 0 }).unwrap().terrain.id, "b");
     assert_eq!(map.at(Point { x: 1, y: 1 }).unwrap().terrain.id, "a");
 }
+
+fn region(terrain: Value, furniture: Value) -> Value {
+    json!({
+        "type":"region_settings","id":"default",
+        "region_terrain_and_furniture":{"terrain":terrain, "furniture":furniture}
+    })
+}
+
+/// Resolve the final cell, including fill terrain, inherited furniture and alias chains.
+/// An overwritten template must consume no random numbers during the placement pass.
+#[test]
+fn regional_templates_follow_placements_and_aliases() {
+    let data = catalog(vec![
+        region(
+            json!({"old":{"stage":1}, "stage":{"a":2,"b":1}}),
+            json!({"plant":{"bench":1}, "bench":{"f_null":1}}),
+        ),
+        json!({"type":"region_settings", "id":"unrelated"}),
+        json!({"type":"terrain","id":"grassland","alias":"old","copy-from":"a"}),
+        json!({"type":"terrain","id":"stage","copy-from":"a"}),
+        json!({"type":"furniture","id":"plant","copy-from":"bench"}),
+        json!({"type":"palette","id":"base","furniture":{"x":"plant"},"terrain":{"!":"old"}}),
+    ])
+    .unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":["!xxxxxx"], "fill_ter":"grassland", "palettes":["base"], "terrain":{"!":"b"}
+    }))
+    .unwrap();
+    assert_eq!(data.regional_template_count(), 4);
+    let sample = |seed| {
+        let map = spec.build_seeded(&data, seed).unwrap();
+        (0..map.width())
+            .map(|x| {
+                let cell = map.at(Point { x, y: 0 }).unwrap();
+                assert!(cell.furniture.is_none());
+                assert!(matches!(cell.terrain.id.as_str(), "a" | "b"));
+                cell.terrain.symbol
+            })
+            .collect::<String>()
+    };
+    assert_eq!(sample(42), ",..,...");
+    assert_eq!(sample(0), ",..,.,.");
+}
+
+/// Keep the RNG for ordinary placements independent of the number of template replacements.
+#[test]
+fn regional_rolls_happen_after_all_ordinary_rolls() {
+    let data = catalog(vec![
+        region(json!({"cover":{"a":1,"b":1}}), json!({})),
+        json!({"type":"terrain","id":"cover","copy-from":"a"}),
+    ])
+    .unwrap();
+    let row = |first: &str| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows":["..xxxxxxxx"], "fill_ter":first, "terrain":{"x":["a","b"]}
+        }))
+        .unwrap();
+        let generated = spec.build_seeded(&data, 123).unwrap();
+        (2..10)
+            .map(|x| generated.at(Point { x, y: 0 }).unwrap().terrain.symbol)
+            .collect::<String>()
+    };
+    assert_eq!(row("cover"), row("a"));
+}
+
+/// Reject bad targets and cycles, including paths hidden by aliases or low weights.
+#[test]
+fn invalid_regions_fail_during_loading() {
+    let cases = [
+        (json!({"a":{"unknown":1}}), json!({}), "unknown"),
+        (json!({"d":{"b":1},"b":{"c":1}}), json!({}), "cycle"),
+        (json!({"a":{"a":1,"b":100000}}), json!({}), "cycle"),
+        (json!({"a":{"b":0}}), json!({}), "positive"),
+        (json!({"a":{}}), json!({}), "alternative"),
+        (json!({"missing":{"a":1}}), json!({}), "missing"),
+        (json!({}), json!({"bench":{"bench":1}}), "cycle"),
+        (json!({}), json!({"bench":{"a":1}}), "furniture"),
+    ];
+    for (terrain, furniture, message) in cases {
+        let err = catalog(vec![
+            json!({"type":"terrain", "id":"d", "alias":"c", "copy-from":"b"}),
+            region(terrain, furniture),
+        ])
+        .unwrap_err();
+        assert!(format!("{err:#}").contains(message), "{err:#}");
+    }
+    let settings = region(json!({}), json!({}));
+    assert!(catalog(vec![settings.clone(), settings]).is_err());
+}

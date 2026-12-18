@@ -365,3 +365,27 @@ fn generated_routes_can_be_walked() {
         }
     }
 }
+
+/// Check both regional layers against the actual default ground and aquatic plant tables.
+#[test]
+fn default_region_replaces_templates_on_every_square() {
+    let data = catalog();
+    assert_eq!(data.regional_template_count(), 19);
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows":["........................"], "fill_ter":"t_region_groundcover",
+        "furniture":{".":"f_region_water_plant"}
+    }))
+    .unwrap();
+    let mut terrain = std::collections::BTreeSet::new();
+    let mut furniture = std::collections::BTreeSet::new();
+    for seed in 0..8 {
+        let map = spec.build_seeded(data, seed).unwrap();
+        for x in 0..map.width() {
+            let cell = map.at(p(x, 0)).unwrap();
+            terrain.insert(cell.terrain.id.as_str());
+            furniture.insert(cell.furniture.unwrap().id.as_str());
+        }
+    }
+    assert_eq!(terrain, ["t_dirt", "t_grass", "t_grass_dead"].into());
+    assert_eq!(furniture, ["f_cattails", "f_lilypad", "f_lotus"].into());
+}

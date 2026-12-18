@@ -1,7 +1,7 @@
 //! The terrain and furniture projection of a BN palette.
 //! Palettes are layered in declaration order. A null placement is a no-op.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
@@ -254,35 +254,14 @@ impl Palette {
 
 /// Check every edge, including branches that a given seed would never select.
 pub(crate) fn validate_palettes(catalog: &Catalog) -> Result<()> {
-    let mut complete = BTreeSet::new();
-    let mut visiting = BTreeSet::new();
     for (name, palette) in &catalog.palettes {
         palette
             .validate(catalog)
             .with_context(|| format!("palette {name}"))?;
-        let mut pending = vec![(name, false)];
-        while let Some((id, exit)) = pending.pop() {
-            if exit {
-                visiting.remove(id);
-                complete.insert(id);
-            } else if !complete.contains(id) {
-                ensure!(visiting.insert(id), "palette cycle involving {id}");
-                let entry = catalog
-                    .palettes
-                    .get(id)
-                    .with_context(|| format!("unknown palette {id} included by {name}"))?;
-                pending.push((id, true));
-                pending.extend(
-                    entry
-                        .palettes
-                        .iter()
-                        .flat_map(Selection::values)
-                        .map(|id| (id, false)),
-                );
-            }
-        }
     }
-    Ok(())
+    super::check_cycles("palette", &catalog.palettes, |entry| {
+        entry.palettes.iter().flat_map(Selection::values)
+    })
 }
 
 #[derive(Default)]

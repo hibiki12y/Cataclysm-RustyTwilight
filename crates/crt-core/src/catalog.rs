@@ -10,7 +10,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::mapgen::{validate_palettes, MapSpec, NamedPalette, Palette};
+use crate::mapgen::{validate_palettes, MapSpec, NamedPalette, Palette, Region, RegionSettings};
 
 /// A concrete terrain or furniture definition after inheritance and reference checks.
 #[derive(Debug)]
@@ -32,6 +32,7 @@ pub struct Catalog {
     terrain: Definitions,
     furniture: Definitions,
     pub(crate) palettes: BTreeMap<String, Palette>,
+    pub(crate) region: Region,
 }
 
 /// Legacy mapgen ids point to the same object and never count as separate tiles.
@@ -102,6 +103,11 @@ impl Catalog {
 
     pub fn palette_names(&self) -> impl ExactSizeIterator<Item = &str> {
         self.palettes.keys().map(String::as_str)
+    }
+
+    /// Number of terrain and furniture templates in the default region.
+    pub fn regional_template_count(&self) -> usize {
+        self.region.len()
     }
 
     pub fn terrains(&self) -> impl ExactSizeIterator<Item = &Definition> {
@@ -187,6 +193,7 @@ struct Sources {
     terrain: Table,
     furniture: Table,
     palettes: BTreeMap<String, Palette>,
+    region: Option<RegionSettings>,
     maps: Option<Vec<(PathBuf, usize, MapSpec)>>,
 }
 
@@ -208,6 +215,13 @@ impl Sources {
     fn add_record(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
         let header: Header = serde_json::from_str(text)?;
         let table = match header.kind.as_ref() {
+            "region_settings" => {
+                if let Some(settings) = RegionSettings::read(text)? {
+                    ensure!(self.region.is_none(), "duplicate default region");
+                    self.region = Some(settings);
+                }
+                return Ok(());
+            }
             "mapgen" => {
                 if let Some(maps) = &mut self.maps {
                     if let Some(spec) = MapSpec::standalone(text)? {
@@ -254,11 +268,15 @@ impl Sources {
             !self.terrain.is_empty() || !self.furniture.is_empty(),
             "no terrain or furniture definitions"
         );
-        let catalog = Catalog {
+        let mut catalog = Catalog {
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             palettes: self.palettes,
+            region: Region::default(),
         };
+        if let Some(settings) = self.region {
+            catalog.region = settings.compile(&catalog).context("default region")?;
+        }
         validate_palettes(&catalog)?;
         Ok(catalog)
     }

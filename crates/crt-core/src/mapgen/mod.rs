@@ -1,7 +1,10 @@
 //! Seeded terrain and furniture from a single-level JSON mapgen object.
 
 mod palette;
+mod region;
 mod weights;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
@@ -9,6 +12,37 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{random::Random, Catalog, Map};
 pub(crate) use palette::{validate_palettes, NamedPalette, Palette};
+pub(crate) use region::{Region, RegionSettings};
+
+/// Check every alternative before sampling, even one with a very small weight.
+/// The caller verifies terminal ids. They need no outgoing edges here.
+fn check_cycles<'a, T, I>(
+    name: &str,
+    entries: &'a BTreeMap<String, T>,
+    edges: impl Fn(&'a T) -> I,
+) -> Result<()>
+where
+    I: Iterator<Item = &'a String>,
+{
+    let mut complete = BTreeSet::new();
+    let mut visiting = BTreeSet::new();
+    for root in entries.keys() {
+        let mut pending = vec![(root, false)];
+        while let Some((id, exit)) = pending.pop() {
+            if exit {
+                visiting.remove(id);
+                complete.insert(id);
+            } else if !complete.contains(id) {
+                if let Some(entry) = entries.get(id) {
+                    ensure!(visiting.insert(id), "{name} cycle involving {id}");
+                    pending.push((id, true));
+                    pending.extend(edges(entry).map(|id| (id, false)));
+                }
+            }
+        }
+    }
+    Ok(())
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,6 +119,7 @@ impl MapSpec {
                 "uneven map row at y={y}"
             );
         }
+        catalog.region.apply(catalog, &mut cells, &mut rng);
         Ok(Map::from_cells(catalog, width, height, cells))
     }
 }

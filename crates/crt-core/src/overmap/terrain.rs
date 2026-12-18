@@ -119,6 +119,7 @@ impl Overmap {
                 cells.push(cell);
             }
         }
+        catalog.region.apply(catalog, &mut cells, &mut rng);
         Ok(Map::from_cells(catalog, SECTOR_SIZE, SECTOR_SIZE, cells))
     }
 

@@ -21,29 +21,33 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Weighted<T> {
         }
 
         let entries = Vec::<Entry<T>>::deserialize(de)?;
-        if entries.is_empty() {
-            return Err(D::Error::custom("expected at least one alternative"));
-        }
-        let mut total = 0_u64;
-        let mut ends = Vec::with_capacity(entries.len());
-        for entry in entries {
-            let (value, count) = match entry {
-                Entry::Counted(value, count) => (value, count),
-                Entry::Single(value) => (value, 1),
-            };
-            if count == 0 {
-                return Err(D::Error::custom("weight must be positive"));
-            }
-            total = total
-                .checked_add(u64::from(count))
-                .ok_or_else(|| D::Error::custom("weight overflow"))?;
-            ends.push((total, value));
-        }
-        Ok(Self { ends, total })
+        Self::from_counts(entries.into_iter().map(|entry| match entry {
+            Entry::Counted(value, count) => (value, count),
+            Entry::Single(value) => (value, 1),
+        }))
+        .map_err(D::Error::custom)
     }
 }
 
 impl<T> Weighted<T> {
+    pub fn from_counts(entries: impl IntoIterator<Item = (T, u32)>) -> Result<Self, &'static str> {
+        let mut total = 0_u64;
+        let mut ends = Vec::new();
+        for (value, count) in entries {
+            if count == 0 {
+                return Err("weight must be positive");
+            }
+            total = total
+                .checked_add(u64::from(count))
+                .ok_or("weight overflow")?;
+            ends.push((total, value));
+        }
+        if ends.is_empty() {
+            return Err("expected at least one alternative");
+        }
+        Ok(Self { ends, total })
+    }
+
     pub fn pick(&self, rng: &mut Random) -> &T {
         self.ticket(rng.below(self.total))
     }
