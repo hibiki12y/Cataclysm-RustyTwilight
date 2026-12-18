@@ -1,6 +1,7 @@
 #include "all_enum_values.h"
 #include "anatomy.h"
 #include "avatar.h"
+#include "avatar_functions.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_utility.h"
@@ -12,6 +13,7 @@
 #include "game/damage.h"
 #include "game/monfaction.h"
 #include "item.h"
+#include "item/ammo_effect.h"
 #include "item/drop_token.h"
 #include "item_factory.h"
 #include "itype.h"
@@ -40,6 +42,9 @@
 #include "pickup_token.h"
 #include "player_activity.h"
 #include "player_helpers.h"
+#include "projectile.h"
+#include "ranged.h"
+#include "reload/reload.h"
 #include "skill.h"
 #include "sounds.h"
 #include "state_helpers.h"
@@ -1118,6 +1123,288 @@ auto write_combat(JsonOut& json) -> void {
     json.end_object();
 }
 
+struct ranged_sample {
+    const char* gun;
+    const char* ammo;
+};
+
+/// Load actual rounds, including black powder, FMJ, multi-pellet shot,
+/// arrows and bolts. Query the weapon after the magazine has been attached.
+auto write_shots(JsonOut& json, avatar& you) -> void {
+    const auto samples = std::array{
+        ranged_sample{.gun = "glock_19", .ammo = "9mm"},
+        ranged_sample{.gun = "glock_19", .ammo = "9mmfmj"},
+        ranged_sample{.gun = "glock_19", .ammo = "9mmP"},
+        ranged_sample{.gun = "glock_17", .ammo = "9mm"},
+        ranged_sample{.gun = "ar15", .ammo = "223"},
+        ranged_sample{.gun = "ar15", .ammo = "556"},
+        ranged_sample{.gun = "sw_619", .ammo = "38_special"},
+        ranged_sample{.gun = "remington_870", .ammo = "shot_00"},
+        ranged_sample{.gun = "remington_870", .ammo = "bp_shot_00"},
+        ranged_sample{.gun = "remington_870", .ammo = "shot_slug"},
+        ranged_sample{.gun = "shortbow", .ammo = "arrow_wood"},
+        ranged_sample{.gun = "longbow", .ammo = "arrow_wood"},
+        ranged_sample{.gun = "shortbow", .ammo = "arrow_field_point_fletched"},
+        ranged_sample{.gun = "longbow", .ammo = "arrow_fire_hardened_fletched"},
+        ranged_sample{.gun = "crossbow", .ammo = "bolt_wood"}};
+    for (const auto& sample : samples) {
+        CAPTURE(sample.gun, sample.ammo);
+        const auto id = itype_id(sample.gun);
+        const auto round = itype_id(sample.ammo);
+        REQUIRE(id.is_valid());
+        REQUIRE(round.is_valid());
+        auto gun = item::spawn(id);
+        gun->ammo_set(round, 1);
+        REQUIRE(gun->ammo_current() == round);
+        const auto prefix = id.str() + "." + round.str() + ".";
+        const auto& ammo = *round->ammo;
+        json.member(prefix + "skill", gun->gun_skill().str());
+        json.member(prefix + "ammo_type", ammo.type.str());
+        json.member(prefix + "integral", gun->magazine_integral());
+        json.member(prefix + "clip", id->gun->clip);
+        json.member(prefix + "well", units::to_milliliter(id->magazine_well));
+        json.member(prefix + "reload", id->gun->reload_time);
+        json.member(prefix + "one", gun->has_flag(flag_RELOAD_ONE));
+        json.member(prefix + "draw", gun->has_flag(flag_STR_DRAW));
+        json.member(prefix + "ras", gun->has_flag(flag_RELOAD_AND_SHOOT));
+        json.member(prefix + "min_strength", gun->get_min_str());
+        json.member(prefix + "cost", ranged::time_to_attack(you, *gun, nullptr));
+        json.member(prefix + "consumed", gun->ammo_required());
+        json.member(prefix + "dispersion", gun->gun_dispersion());
+        json.member(prefix + "sights", gun->sight_dispersion());
+        json.member(prefix + "speed", gun->gun_speed());
+        json.member(prefix + "recoil", gun->gun_recoil());
+        json.member(prefix + "pellets", ammo.shot ? ammo.shot->count : 1);
+        json.member(prefix + "angle", ammo.shot ? static_cast<int>(ammo.shot->half_angle) : 0);
+        json.member(prefix + "recovery", ammo.dont_recover_one_in);
+        for (const auto strength : {5, 6, 8, 10}) {
+            you.set_str_bonus(strength - you.str_max);
+            const auto key = prefix + std::to_string(strength) + ".";
+            auto damage = gun->gun_damage();
+            damage.mult_damage(ranged::str_draw_damage_modifier(*gun, you));
+            json.member(key + "range", gun->gun_range(&you));
+            for (const auto kind : {DT_BULLET, DT_STAB}) {
+                const auto label = key + (kind == DT_STAB ? "stab." : "bullet.");
+                json.member(label + "damage", static_cast<int>(damage.type_damage(kind)));
+                json.member(label + "pen", static_cast<int>(damage.get_armor_pen(kind)));
+                auto armor = resistances{};
+                armor.set_resist(kind, 14.0f);
+                auto after = 0;
+                for (const auto& hit : damage) {
+                    if (hit.type == kind) {
+                        const auto reduced =
+                            std::max(0.0f, hit.amount - armor.get_effective_resist(hit));
+                        after += static_cast<int>(reduced * hit.damage_multiplier);
+                    }
+                }
+                json.member(label + "armor14", after);
+            }
+        }
+    }
+}
+
+/// An untrained avatar throws one physical object or one charge. Test both
+/// ends of the mass curve, overrides on blades and a load too heavy to throw.
+auto write_throws(JsonOut& json, avatar& you) -> void {
+    for (const auto* name :
+         {"grenade", "rock", "anvil", "bat", "knife_combat", "spear_wood", "spear_steel",
+          "throwing_knife", "throwing_axe", "9mm", "arrow_wood"}) {
+        CAPTURE(name);
+        const auto id = itype_id(name);
+        REQUIRE(id.is_valid());
+        auto thrown = item::spawn(id, calendar::turn, 1);
+        for (const auto strength : {1, 5, 8, 12, 20}) {
+            you.set_str_bonus(strength - you.str_max);
+            const auto key = string_format("throw.%s.%d.", name, strength);
+            json.member(key + "range", you.throw_range(*thrown));
+            const auto damage = ranged::throw_damage_projectile(*thrown, 0, strength).impact;
+            json.member(key + "bash", static_cast<int>(damage.type_damage(DT_BASH)));
+            json.member(key + "cut", static_cast<int>(damage.type_damage(DT_CUT)));
+            json.member(key + "stab", static_cast<int>(damage.type_damage(DT_STAB)));
+        }
+    }
+}
+
+/// Follow the inert grenade's transform to the active item's explosion actor
+/// so that a change in either the delay or the blast is visible to CRT.
+auto write_explosives(JsonOut& json) -> void {
+    for (const auto* name :
+         {"grenade", "improvised_grenade", "improvised_pipebomb", "dynamite_bomb"}) {
+        CAPTURE(name);
+        const auto id = itype_id(name);
+        REQUIRE(id.is_valid());
+        const auto* pin = id->get_use("transform");
+        REQUIRE(pin != nullptr);
+        const auto* armed = dynamic_cast<const iuse_transform*>(pin->get_actor_ptr());
+        REQUIRE(armed != nullptr);
+        const auto* action = armed->target->get_use("explosion");
+        REQUIRE(action != nullptr);
+        const auto* actor = dynamic_cast<const explosion_iuse*>(action->get_actor_ptr());
+        REQUIRE(actor != nullptr);
+        const auto& blast = actor->explosion;
+        REQUIRE(blast.fragment.has_value());
+        const auto& fragment = *blast.fragment;
+        const auto prefix = id.str() + ".";
+        json.member(prefix + "fuse", armed->ammo_qty);
+        json.member(prefix + "damage", blast.damage);
+        json.member(prefix + "radius", static_cast<int>(blast.radius));
+        json.member(prefix + "fragment", static_cast<int>(fragment.impact.type_damage(DT_BULLET)));
+        json.member(prefix + "range", fragment.range);
+        json.member(prefix + "armor",
+                    std::lround(fragment.impact.get_armor_mult(DT_BULLET) * 100.0f));
+    }
+}
+
+struct magazine_sample {
+    const char* gun;
+    const char* magazine;
+    const char* ammo;
+};
+
+/// Use actual inventory locations and insert and eject the same magazine.
+/// Measure each step separately so obtaining the rounds cannot mask a wrong
+/// reload cost or a magazine that protrudes from the well.
+auto write_magazine_cycle(JsonOut& json, avatar& you, const magazine_sample& sample) -> void {
+    CAPTURE(sample.gun, sample.magazine, sample.ammo);
+    const auto mag_id = itype_id(sample.magazine);
+    const auto ammo_id = itype_id(sample.ammo);
+    const auto capacity = mag_id->magazine->capacity;
+    for (const auto count : {0, 1, capacity}) {
+        clear_character(you);
+        you.set_str_bonus(8 - you.str_max);
+        auto& gun = you.i_add(item::spawn(itype_id(sample.gun)));
+        auto& mag = you.i_add(item::spawn(mag_id, calendar::turn, 0));
+        auto& ammo = you.i_add(item::spawn(ammo_id, calendar::turn, capacity + 1));
+        const auto key = string_format("reload.%s.%d.", sample.magazine, count);
+        const auto measure = [&](const std::string& label, const item& obj) {
+            json.member(key + label + ".mg", units::to_milligram(obj.weight()));
+            json.member(key + label + ".ml", units::to_milliliter(obj.volume()));
+        };
+        REQUIRE(gun.magazine_current() == nullptr);
+        REQUIRE(mag.ammo_remaining() == 0);
+        measure("bare", gun);
+        if (count > 0) {
+            auto fill = item_reload_option(&you, &mag, &mag, ammo);
+            fill.qty(count);
+            REQUIRE(fill.qty() == count);
+            json.member(key + "obtain_rounds", ammo.obtain_cost(you, count));
+            json.member(key + "fill", you.item_reload_cost(mag, ammo, count));
+            json.member(key + "fill_total", fill.moves());
+            REQUIRE(mag.reload(you, ammo, count));
+        }
+        REQUIRE(mag.ammo_remaining() == count);
+        measure("mag", mag);
+        const auto insert = item_reload_option(&you, &gun, &gun, mag);
+        json.member(key + "obtain_mag", mag.obtain_cost(you, 1));
+        json.member(key + "insert", you.item_reload_cost(gun, mag, 1));
+        json.member(key + "insert_total", insert.moves());
+        REQUIRE(gun.reload(you, mag, 1));
+        REQUIRE(gun.magazine_current() == &mag);
+        REQUIRE(gun.ammo_remaining() == count);
+        measure("loaded", gun);
+        if (count == 0) {
+            const auto top_off = item_reload_option(&you, &mag, &gun, ammo);
+            REQUIRE(top_off.qty() == capacity);
+            json.member(key + "top_off", top_off.moves());
+        }
+        you.set_moves(1000);
+        REQUIRE(avatar_funcs::unload_item(you, gun));
+        json.member(key + "eject", 1000 - you.get_moves());
+        REQUIRE(gun.magazine_current() == nullptr);
+        if (count > 0) {
+            you.set_moves(1000);
+            REQUIRE(avatar_funcs::unload_item(you, mag));
+            json.member(key + "empty", 1000 - you.get_moves());
+            REQUIRE(mag.ammo_remaining() == 0);
+        }
+    }
+}
+
+/// Compare the extra time spent drawing a bow against an ordinary single
+/// shell reload and a strength-assisted crossbow. No aiming moves are paid.
+auto write_reload_costs(JsonOut& json, avatar& you) -> void {
+    for (const auto& sample :
+         {magazine_sample{.gun = "glock_19", .magazine = "glockmag", .ammo = "9mm"},
+          magazine_sample{.gun = "glock_19", .magazine = "glockbigmag", .ammo = "9mm"},
+          magazine_sample{.gun = "ar15", .magazine = "stanag30", .ammo = "223"}}) {
+        write_magazine_cycle(json, you, sample);
+    }
+    for (const auto& sample :
+         {ranged_sample{.gun = "shortbow", .ammo = "arrow_wood"},
+          ranged_sample{.gun = "longbow", .ammo = "arrow_wood"},
+          ranged_sample{.gun = "crossbow", .ammo = "bolt_wood"},
+          ranged_sample{.gun = "remington_870", .ammo = "shot_00"},
+          ranged_sample{.gun = "sw_619", .ammo = "38_special"}}) {
+        clear_character(you);
+        auto& gun = you.i_add(item::spawn(itype_id(sample.gun)));
+        auto& ammo = you.i_add(item::spawn(itype_id(sample.ammo), calendar::turn, 10));
+        for (const auto strength : {5, 8, 12, 20}) {
+            you.set_str_bonus(strength - you.str_max);
+            const auto key = string_format("reload.%s.%d.", sample.gun, strength);
+            const auto reload = item_reload_option(&you, &gun, &gun, ammo);
+            REQUIRE(reload.qty() == 1);
+            json.member(key + "obtain", ammo.obtain_cost(you, 1));
+            json.member(key + "insert", you.item_reload_cost(gun, ammo, 1));
+            json.member(key + "total", reload.moves());
+        }
+    }
+}
+
+/// A sling borrows the avatar's throwing range, while explosive rounds look
+/// up the radius on a separate ammo_effect record.
+auto write_ranged_effects(JsonOut& json, avatar& you) -> void {
+    clear_character(you, false);
+    for (const auto* name : {"pebble", "rock"}) {
+        auto sling = item::spawn("sling");
+        sling->ammo_set(itype_id(name), 1);
+        REQUIRE(sling->ammo_remaining() == 1);
+        for (const auto strength : {1, 5, 8, 12, 20}) {
+            you.set_str_bonus(strength - you.str_max);
+            json.member(string_format("sling.%s.%d.range", name, strength), sling->gun_range(&you));
+        }
+    }
+    for (const auto* name : {"arrow_exploding", "bolt_explosive", "shot_he", "40x46mm_m433"}) {
+        const auto id = itype_id(name);
+        REQUIRE(id.is_valid());
+        const auto& effects = id->ammo->ammo_effects;
+        const auto blast = std::ranges::find_if(effects, [](const auto& effect) {
+            return effect->aoe_explosion_data.damage > 0;
+        });
+        REQUIRE(blast != effects.end());
+        const auto& data = (*blast)->aoe_explosion_data;
+        json.member(id.str() + ".damage", data.damage);
+        json.member(id.str() + ".radius", static_cast<int>(data.radius));
+    }
+}
+
+/// Verify magazine fit with the actual loaded item and keep battery cells
+/// separate from magazines used as a source of rounds.
+auto write_ranged(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    auto& you = get_avatar();
+    clear_character(you, false);
+    json.start_object();
+    for (const auto* name :
+         {"glockmag", "glock17_17", "glockbigmag", "stanag30", "stanag5", "m9mag"}) {
+        const auto id = itype_id(name);
+        REQUIRE(id.is_valid());
+        auto mag = item::spawn(id);
+        const auto prefix = id.str() + ".";
+        json.member(prefix + "capacity", mag->ammo_capacity());
+        json.member(prefix + "reload", id->magazine->reload_time);
+        for (const auto* gun_name : {"glock_19", "glock_17", "ar15", "remington_870", "shortbow"}) {
+            auto gun = item::spawn(itype_id(gun_name));
+            json.member(prefix + gun_name, gun->magazine_compatible().contains(id));
+        }
+    }
+    write_shots(json, you);
+    write_throws(json, you);
+    write_explosives(json);
+    write_ranged_effects(json, you);
+    write_reload_costs(json, you);
+    json.end_object();
+}
+
 /// Compare legal steps, including the passability check before combined_movecost.
 auto write_steps(JsonOut& json) -> void {
     const auto samples = std::array{
@@ -1367,6 +1654,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_injuries(json);
     json.member("combat");
     write_combat(json);
+    json.member("ranged");
+    write_ranged(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

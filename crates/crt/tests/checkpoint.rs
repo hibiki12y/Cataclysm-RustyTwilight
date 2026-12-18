@@ -2095,3 +2095,111 @@ fn combat_rules_check_inherited_armor_material_and_monster_dodge() {
     fs::write(&path, records.to_string()).unwrap();
     assert_eq!(live, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// The previous binary wrote this checkpoint while reading a combat log.
+/// Loading retains page two and must leave the new ranged rules disabled.
+#[test]
+fn v016_log_and_melee_rules_survive_a_checkpoint_upgrade() {
+    let crt = Sandbox::new("");
+    let game = json!({
+        "format":"crt-save-v1","version":"0.16.0","seed":42,"survival":true,
+        "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+        "shelter_item":"bat_metal_bolted","pickup":"automatic","weapon_wear":"normal",
+        "injury_start":{"wound":null},"combat":true,"combat_page":1,"actions":"aeddvassssss",
+        "menu":{"sort":"id","filter":"","editing":false,"id":null,"typing_id":false,"count":null,"aiming":false},
+        "mode":"combat","guide":false,"rules":11437503892922695520_u64
+    });
+    fs::write(
+        crt.dir.join(SAVE),
+        json!({"game":game,"checksum":12966868201854622481_u64}).to_string(),
+    )
+    .unwrap();
+    let log = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(log["combat_page"], 2);
+    assert_eq!(log["elapsed_moves"], 1203);
+    assert!(log.get("ranged").is_none());
+    assert_eq!(log, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Reload at the shelter and move the cursor independently of the paid aim.
+/// The next shot and a later magazine ejection must agree across processes.
+#[test]
+fn resume_aim_fire_and_return_the_same_detached_magazine() {
+    let crt = Sandbox::new("");
+    let first = crt.replay(&[
+        "--survival",
+        "--ranged-kit",
+        "glock_19",
+        "--replay",
+        ":*ddd+d",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(first["aim"]["target"]["x"], 105);
+    assert_eq!(first["aim_target"]["x"], 104);
+    assert!(first["recoil"].as_u64().unwrap() < 3000);
+    assert_eq!(first["equipment"]["ranged"]["magazine_instance"], 15);
+    assert_eq!(first["equipment"]["ranged"]["rounds"], 15);
+    assert_eq!(instance(&first, 16)["rounds"], 35);
+    assert_eq!(first, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let shot = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(shot["ranged_report"]["projectile"], "9mm");
+    assert_eq!(shot["equipment"]["ranged"]["rounds"], 14);
+    assert_eq!(
+        shot,
+        crt.replay(&[
+            "--survival",
+            "--ranged-kit",
+            "glock_19",
+            "--replay",
+            ":*ddd+d."
+        ])
+    );
+    let unloaded = crt.replay(&["--load", SAVE, "--replay", "-", "--save", SAVE]);
+    assert_eq!(instance(&unloaded, 15)["rounds"], 14);
+    assert_eq!(instance(&unloaded, 15)["ammo"], "9mm");
+    assert_eq!(instance(&unloaded, 15)["weight_mg"], 203000);
+    let inserted = crt.replay(&["--load", SAVE, "--replay", ":"]);
+    assert_eq!(inserted["equipment"]["ranged"], shot["equipment"]["ranged"]);
+    assert_eq!(instance(&inserted, 16)["rounds"], 35);
+}
+
+/// Save a selected grenade before the throw, then save the live fuse.
+/// Reloading must never reset its timer or create another throwable copy.
+#[test]
+fn resume_throw_cursor_and_partial_fuse_before_detonation() {
+    let crt = Sandbox::new("");
+    let selected = crt.replay(&[
+        "--survival",
+        "--ranged-kit",
+        "glock_19",
+        "--replay",
+        ";17@ddd",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(selected["aim"]["thrown"], 17);
+    assert_eq!(selected["elapsed_moves"], 0);
+    let armed = crt.replay(&["--load", SAVE, "--replay", ".55", "--save", SAVE]);
+    assert_eq!(armed["elapsed_moves"], 266);
+    assert_eq!(armed["active_explosives"][0]["detonate_at"], 500);
+    assert!(!armed["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|it| it["instance"] == 17));
+    assert_eq!(armed, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let burst = crt.replay(&["--load", SAVE, "--replay", "555", "--save", SAVE]);
+    assert_eq!(burst["active_explosives"], json!([]));
+    assert_eq!(
+        burst,
+        crt.replay(&[
+            "--survival",
+            "--ranged-kit",
+            "glock_19",
+            "--replay",
+            ";17@ddd.55555"
+        ])
+    );
+    assert_eq!(burst, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

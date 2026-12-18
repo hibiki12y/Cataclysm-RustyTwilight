@@ -1,10 +1,12 @@
 //! Stable item identities and their aggregate views on the ground and in inventory.
 
+mod ammunition;
 mod armor;
 mod batteries;
 mod durability;
 mod liquids;
 
+pub use ammunition::RangedWeaponState;
 pub(super) use armor::Worn;
 pub use batteries::BatteryState;
 pub use durability::WeaponCondition;
@@ -133,6 +135,7 @@ pub(super) struct Items {
     /// Repeated mapgen placements can add thousands of batches of one kind.
     quantities: BTreeMap<Item, Quantities>,
     weapon: Option<u64>,
+    ammo: ammunition::Ammunition,
     pub(super) worn: Worn,
 }
 
@@ -217,6 +220,7 @@ impl Items {
         batch.count -= 1;
         if batch.count == 0 {
             self.batches.remove(&first);
+            self.ammo.discard(first, &mut self.quantities);
         }
     }
 }
@@ -293,9 +297,14 @@ impl World<'_> {
                 "unknown item {item:?}"
             ),
         }
+        self.insert_items(item, count, Some(pos))?;
+        Ok(())
+    }
+
+    fn insert_items(&mut self, item: Item, count: u16, position: Option<Point>) -> Result<u64> {
         let batch = Batch {
             kind: item,
-            position: Some(pos),
+            position,
             count,
             contents: None,
             battery_charges: self
@@ -314,10 +323,15 @@ impl World<'_> {
             .total
             .checked_add(count)
             .with_context(|| format!("too many {item:?} items"))?;
-        self.items.batches.insert(self.items.last_id + 1, batch);
+        let first = self.items.last_id + 1;
+        self.items.batches.insert(first, batch);
         self.items.last_id = last;
-        self.items.add_ground(pos, item, count);
-        Ok(())
+        if let Some(pos) = position {
+            self.items.add_ground(pos, item, count);
+        } else {
+            quantities.carried += count;
+        }
+        Ok(first)
     }
 
     /// At most one stack per kind, in objective-first order regardless of placement order.
@@ -506,7 +520,12 @@ impl World<'_> {
         if !self.can_drop_at(position) {
             return Outcome::Blocked;
         }
-        let item = self.instance(id).expect("drop_cost validated the item");
+        self.place_carried(id, count, position)
+    }
+
+    /// Callers validate reach for a drop or the flight path for a throw.
+    fn place_carried(&mut self, id: u64, count: u16, position: Point) -> Outcome {
+        let item = self.instance(id).expect("validated carried item");
         let kind = item.kind;
         if count < item.count {
             let Some(new_id) = self.items.last_id.checked_add(1) else {
@@ -685,6 +704,10 @@ impl World<'_> {
     }
 
     pub fn weapon_stats(&self, item: Item) -> Option<WeaponStats> {
+        if self.ranged_enabled() && self.map.catalog().gun_stats(item).is_some() {
+            let def = self.item_definition(item)?;
+            return WeaponStats::melee(def, def.weight_mg == 0 && def.volume_ml == 0).ok();
+        }
         if self.combat_enabled() {
             self.map.catalog().combat_weapon_stats(item)
         } else {

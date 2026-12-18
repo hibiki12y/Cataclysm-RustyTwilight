@@ -108,6 +108,18 @@ impl View {
     pub(super) fn combat_stats(&self, game: &Mission) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &game.world;
+        if world.ranged_enabled() && world.wielded_ranged().is_some() {
+            return super::fit_name(
+                &format!(
+                    "{} {}  {} {}",
+                    tr("반동", "Recoil"),
+                    world.recoil(),
+                    tr("착용", "Worn"),
+                    world.worn_armor_ids().count()
+                ),
+                usize::from(SIDEBAR_COLS),
+            );
+        }
         let damage = world.attack_damage();
         let duration = seconds(u64::from(world.elapsed_cost(world.attack_cost())));
         if world.combat_enabled() {
@@ -234,7 +246,10 @@ impl View {
                     strike = format!("-{cost}/{} / {range} {reach}", tr("타", "hit"));
                 }
             }
-            labels.push(self.paint(AMBER, strike));
+            labels.push(
+                self.held_gun(game)
+                    .unwrap_or_else(|| self.paint(AMBER, strike)),
+            );
             labels.push(self.paint(WATER, self.combat_stats(game)));
             labels.push(self.paint(PALE, format!("{location} @{},{}", here.x, here.y)));
             let pile = self.paint(MINT, tr("& 묶음", "& Pile"));

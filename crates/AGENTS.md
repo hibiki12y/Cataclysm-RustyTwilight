@@ -91,3 +91,9 @@
   a treatable cut (leg_l:cut:18). A fatal automatic route must not block manual
   play or a reload. Confirm the picker survives a save and that an untreated
   v0.14.0 session still uses the shared HP bar.
+- Check that a thrown weapon lands at least two squares away. A normal drop
+  must still reject that square. Verify the inventory and identity at impact,
+  since a successful combat report alone does not prove the item moved.
+- For an overloaded shooter, compare reload and shot previews with
+  `elapsed_cost` before the action. At strength 20 even the ATGM launcher
+  and its ammunition can exceed the normal carrying limit.

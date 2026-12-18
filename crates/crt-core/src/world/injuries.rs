@@ -506,6 +506,9 @@ impl World<'_> {
             &mut self.injury_rolls,
         );
         self.damage_taken = self.damage_taken.saturating_add(lost);
+        if lost != 0 {
+            self.reset_aim();
+        }
         self.sync_injuries();
     }
 
@@ -530,6 +533,7 @@ impl World<'_> {
         while moves > 0 && self.hp > 0 {
             // Advancing time can be interrupted by a fatal wound or enemy attack.
             let slice = if self.zombies.is_empty()
+                && self.active_explosives().is_empty()
                 && !self.injuries.as_ref().is_some_and(Injuries::has_effects)
             {
                 moves
@@ -537,6 +541,7 @@ impl World<'_> {
                 let partial = self.elapsed_moves % u64::from(MOVES_PER_TURN);
                 moves.min(MOVES_PER_TURN - partial as u32)
             };
+            let slice = self.until_detonation(self.elapsed_moves, slice);
             self.advance_clock(Outcome::Waited, 0, slice, load);
             moves -= slice;
         }
@@ -550,6 +555,7 @@ impl World<'_> {
         let turn = u64::from(MOVES_PER_TURN);
         let before = (now - u64::from(moves)) / turn;
         let rules = self.map.catalog().injury_rules();
+        let mut injured = false;
         for second in before + 1..=now / turn {
             if !injuries.has_effects() {
                 break;
@@ -560,10 +566,14 @@ impl World<'_> {
                 &mut self.injury_rolls,
                 self.last_treated.is_some(),
             );
+            injured |= lost != 0;
             self.damage_taken = self.damage_taken.saturating_add(lost);
             if injuries.vital_health() == 0 {
                 break;
             }
+        }
+        if injured {
+            self.reset_aim();
         }
         self.sync_injuries();
     }

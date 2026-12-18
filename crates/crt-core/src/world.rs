@@ -8,14 +8,20 @@ mod encounter;
 mod injuries;
 mod items;
 mod movement;
+mod ranged;
 mod survivor;
 mod wear;
 
 use anyhow::{ensure, Context, Result};
 pub use carry::Load;
-pub use combat::{ArmorDamage, AttackReport, CombatReport, Combatant, DamageReport, HitResult};
+pub use combat::{
+    ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, HitResult,
+};
 pub use injuries::{Injuries, InjuryKind, PartHealth};
-pub use items::{BatteryState, Item, ItemInstance, LiquidStack, WeaponCondition};
+pub use items::{
+    BatteryState, Item, ItemInstance, LiquidStack, RangedWeaponState, WeaponCondition,
+};
+pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
 pub use survivor::Survivor;
 pub use wear::{WeaponWear, WeaponWearEvent};
 
@@ -38,6 +44,14 @@ const WEAR_SEED: u64 = 0x7765_6172_5f72_6e67;
 pub enum Action {
     Step(Direction),
     Reach(Direction),
+    Aim(Point),
+    Shoot(Point),
+    Throw {
+        id: u64,
+        target: Point,
+    },
+    Reload,
+    Unload,
     Open(Direction),
     Close(Direction),
     Wait,
@@ -83,6 +97,18 @@ pub enum Outcome {
     NoTarget,
     Hit,
     Missed,
+    Aimed,
+    Fired,
+    Thrown,
+    NoAmmo,
+    OutOfRange,
+    NoGun,
+    CannotThrow,
+    Reloaded,
+    Unloaded,
+    NoMagazine,
+    MagazineFull,
+    TooWeak,
     Killed,
     Bandaged,
     FullHealth,
@@ -162,6 +188,7 @@ pub struct World<'a> {
     healed: u16,
     combat: Random,
     combat_rules: Option<combat::CombatState>,
+    ranged: Option<ranged::RangedState>,
     hit_rolls: Random,
     wear_rolls: Random,
     shield_rolls: Random,
@@ -204,6 +231,7 @@ impl<'a> World<'a> {
             healed: 0,
             combat: Random(0),
             combat_rules: None,
+            ranged: None,
             hit_rolls: Random(HIT_SEED),
             wear_rolls: Random(WEAR_SEED),
             shield_rolls: Random(SHIELD_SEED),
@@ -279,6 +307,9 @@ impl<'a> World<'a> {
         self.combat = Random(seed);
         if self.combat_enabled() {
             self.combat_rules = Some(combat::CombatState::new(seed));
+        }
+        if let Some(ranged) = &mut self.ranged {
+            ranged.reseed(seed);
         }
         self.drop_rolls = Random(seed);
         self.hit_rolls = Random(seed ^ HIT_SEED);
@@ -371,6 +402,9 @@ impl<'a> World<'a> {
         if let Some(state) = &mut self.combat_rules {
             state.report = None;
         }
+        if let Some(state) = &mut self.ranged {
+            state.report = None;
+        }
         self.last_weapon_wear = None;
         self.damage_dealt = 0;
         self.last_target = None;
@@ -390,9 +424,23 @@ impl<'a> World<'a> {
         }
         self.clear_action_feedback();
         let load = self.load();
+        // A point-blank blast can change pain during this action. Apply the
+        // speed shown in its preview and use new injuries on the next action.
+        let speed = self.speed_with_load(load);
         let mut cost = MOVES_PER_TURN;
         let result = match action {
             Action::Wait => Outcome::Waited,
+            Action::Aim(_)
+            | Action::Shoot(_)
+            | Action::Throw { .. }
+            | Action::Reload
+            | Action::Unload => match self.ranged_action(action) {
+                Ok((outcome, moves)) => {
+                    cost = moves;
+                    outcome
+                }
+                Err(reason) => return reason,
+            },
             Action::ToggleRun => return self.toggle_run(),
             Action::ToggleGear(item) => self.toggle_gear(item),
             Action::ToggleInstance(id) => self.toggle_instance(id),
@@ -508,10 +556,13 @@ impl<'a> World<'a> {
         ) {
             return result;
         }
+        if !matches!(result, Outcome::Aimed | Outcome::Fired | Outcome::Waited) {
+            self.reset_aim();
+        }
         if result == Outcome::Missed {
             cost = cost.saturating_add(self.stumble_cost());
         }
-        let elapsed = self.elapsed_with_load(cost, load);
+        let elapsed = movement::elapsed_at_speed(cost, speed);
         self.advance_clock(result, cost, elapsed, load);
         result
     }
@@ -529,7 +580,7 @@ impl<'a> World<'a> {
             }
             self.wear_after_strike();
         }
-        if !self.zombies.is_empty() || self.injuries.is_some() {
+        if self.hp > 0 && (!self.zombies.is_empty() || self.injuries.is_some()) {
             self.advance_zombies(elapsed);
         }
     }
@@ -576,7 +627,7 @@ impl<'a> World<'a> {
             Outcome::Hit
         };
         self.last_target = Some(target);
-        self.damage_dealt = damage;
+        self.damage_dealt = self.damage_dealt.saturating_add(damage);
         outcome
     }
 

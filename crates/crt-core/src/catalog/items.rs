@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    injury, positive, protection::chip_resistance, string_set, weapon, ArmorProfile, ArmorStats,
-    BandageStats, Catalog, DurabilityStats, WeaponStats,
+    injury, positive, protection::chip_resistance, ranged, string_set, weapon, ArmorProfile,
+    ArmorStats, BandageStats, Catalog, DurabilityStats, WeaponStats,
 };
 use crate::Item;
 
@@ -115,6 +115,7 @@ impl ItemDefinition {
 
 #[derive(Debug, Default)]
 pub(super) struct ItemCatalog {
+    pub(super) ranged: ranged::Items,
     pub(super) kinds: BTreeMap<String, Item>,
     definitions: BTreeMap<Item, ItemDefinition>,
     pub(super) weapons: BTreeMap<Item, WeaponStats>,
@@ -172,6 +173,7 @@ struct Source {
 
 #[derive(Clone, Default)]
 struct Loaded {
+    ranged: ranged::Slot,
     definition: ItemDefinition,
     has_weight: bool,
     has_volume: bool,
@@ -188,6 +190,7 @@ struct Loaded {
 
 #[derive(Default)]
 pub(super) struct Sources {
+    pub(super) ranged: ranged::Rules,
     pub(super) materials: weapon::Materials,
     concrete: BTreeMap<String, Loaded>,
     templates: BTreeMap<String, Loaded>,
@@ -325,6 +328,16 @@ impl Sources {
                 "{}: {id} digital item volume must be at least 1 ml",
                 loaded.location
             );
+            catalog
+                .ranged
+                .insert(
+                    item,
+                    &loaded.definition,
+                    &loaded.slot,
+                    loaded.ranged,
+                    &self.ranged,
+                )
+                .with_context(|| format!("{}: {id}", loaded.location))?;
             let def = &mut loaded.definition;
             def.conductive = def.flags.contains("CONDUCTIVE")
                 || (!def.flags.contains("NONCONDUCTIVE")
@@ -394,6 +407,7 @@ impl Sources {
             catalog.kinds.insert(id, item);
             catalog.definitions.insert(item, loaded.definition);
         }
+        catalog.ranged.finish(&catalog.kinds);
         Ok(catalog)
     }
 }
@@ -584,6 +598,7 @@ impl Loaded {
         }
         tags(record, "flags", &mut def.flags)?;
         tags(record, "techniques", &mut def.techniques)?;
+        self.ranged.apply(record, kind, &mut self.slot)?;
         let slot_fields: &[&str] = if kind == "MAGAZINE" {
             if let Some(ammo) = record.get("ammo_type") {
                 self.battery_ammo = Some(

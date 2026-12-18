@@ -1,0 +1,415 @@
+//! Single-shot fire, deliberate aim and throwing for an untrained human.
+//! All costs here are raw moves. World::apply converts them to elapsed time once.
+
+mod explosion;
+mod flight;
+
+use anyhow::{ensure, Result};
+use serde::Serialize;
+
+use super::{Action, Item, ItemInstance, Outcome, World};
+use crate::{
+    random::Random, BodyPart, Distance, ExplosionStats, ItemDefinition, Point, ShotStats, Side,
+};
+
+const MAX_RECOIL: f64 = 3000.0;
+const RANGED_SEED: u64 = 0x7261_6e67_6564_726e;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct RangedPreview {
+    pub range: u16,
+    pub distance: u16,
+    /// Maximum combined error in minutes of arc.
+    pub dispersion: u32,
+    pub move_cost: u32,
+    pub aim_cost: u32,
+    pub blocked_at: Option<Point>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct RangedReport {
+    pub target: Point,
+    pub impact: Point,
+    pub projectile: String,
+    /// The first projectile's actual path, including its final square.
+    pub path: Vec<Point>,
+    pub pellets: u16,
+    pub explosion_radius: u16,
+    pub thrown: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ActiveExplosive {
+    pub item_id: String,
+    pub position: Point,
+    /// Absolute time in World::elapsed_moves units, independent of player speed.
+    pub detonate_at: u64,
+    pub stats: ExplosionStats,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct RangedState {
+    rolls: Random,
+    aim: Option<Point>,
+    recoil: f64,
+    explosives: Vec<ActiveExplosive>,
+    pub(super) report: Option<RangedReport>,
+}
+
+impl RangedState {
+    pub(super) fn reseed(&mut self, seed: u64) {
+        self.rolls = Random(seed ^ RANGED_SEED);
+    }
+}
+
+struct Shot {
+    ammo: Item,
+    stats: ShotStats,
+    preview: RangedPreview,
+    start_recoil: f64,
+    aimed_recoil: f64,
+    reload_and_shoot: bool,
+    draw_stamina: u32,
+    dispersion: Dispersion,
+}
+
+#[derive(Clone, Copy)]
+struct Dispersion {
+    weapon: f64,
+    linear: [f64; 4],
+    multiplier: f64,
+}
+
+impl Dispersion {
+    fn maximum(self) -> u32 {
+        ((self.weapon + self.linear.iter().sum::<f64>()) * self.multiplier) as u32
+    }
+}
+
+fn angle(from: Point, to: Point) -> f64 {
+    (f64::from(to.y) - f64::from(from.y)).atan2(f64::from(to.x) - f64::from(from.x))
+}
+
+impl World<'_> {
+    pub fn enable_ranged(&mut self) -> Result<()> {
+        ensure!(self.combat_enabled(), "ranged weapons require combat");
+        ensure!(
+            self.elapsed_moves == 0 && !self.ranged_enabled(),
+            "ranged weapons must be enabled once before play begins"
+        );
+        self.ranged = Some(RangedState {
+            rolls: Random(self.combat.0 ^ RANGED_SEED),
+            aim: None,
+            recoil: MAX_RECOIL,
+            explosives: Vec::new(),
+            report: None,
+        });
+        Ok(())
+    }
+
+    pub fn ranged_enabled(&self) -> bool {
+        self.ranged.is_some()
+    }
+
+    /// Only throw-activated tools use a fuse. Explosive cartridges detonate on firing.
+    pub fn explosion_stats(&self, item: Item) -> Option<ExplosionStats> {
+        (self.item_definition(item)?.kind == "TOOL")
+            .then(|| self.map.catalog().explosion_stats(item))
+            .flatten()
+    }
+
+    pub fn active_explosives(&self) -> &[ActiveExplosive] {
+        self.ranged
+            .as_ref()
+            .map_or(&[], |state| state.explosives.as_slice())
+    }
+
+    pub fn aim_target(&self) -> Option<Point> {
+        self.ranged.as_ref()?.aim
+    }
+
+    pub fn recoil(&self) -> u32 {
+        self.ranged.as_ref().map_or(0, |state| state.recoil as u32)
+    }
+
+    /// Turning to another square increases effective recoil. Previewing that
+    /// turn does not disturb the survivor's aim at the original target.
+    pub fn target_recoil(&self, target: Point) -> u32 {
+        if !self.ranged_enabled() || target == self.player || self.map.at(target).is_none() {
+            return self.recoil();
+        }
+        self.recoil_at(target) as u32
+    }
+
+    pub fn ranged_report(&self) -> Option<&RangedReport> {
+        self.ranged.as_ref()?.report.as_ref()
+    }
+
+    pub(super) fn reset_aim(&mut self) {
+        if let Some(state) = &mut self.ranged {
+            state.aim = None;
+            state.recoil = MAX_RECOIL;
+        }
+    }
+
+    fn ranged_state(&mut self) -> &mut RangedState {
+        self.ranged.as_mut().expect("ranged enabled")
+    }
+
+    fn distance_to(&self, from: Point, to: Point) -> u16 {
+        let dx = from.x.abs_diff(to.x);
+        let dy = from.y.abs_diff(to.y);
+        match self.distance {
+            Distance::Square => dx.max(dy),
+            Distance::Circular => f64::from(dx).hypot(f64::from(dy)).round() as u16,
+        }
+    }
+
+    fn check_target(&self, target: Point, range: u16) -> Result<u16, Outcome> {
+        let distance = self.distance_to(self.player, target);
+        if self.map.at(target).is_none() || distance == 0 || distance > range {
+            return Err(Outcome::OutOfRange);
+        }
+        Ok(distance)
+    }
+
+    /// At zero marksmanship skill BN adds four full recoil ranges per half turn.
+    fn recoil_at(&self, target: Point) -> f64 {
+        let state = self.ranged.as_ref().expect("ranged enabled");
+        let Some(previous) = state.aim else {
+            return MAX_RECOIL;
+        };
+        let difference = (angle(self.player, target) - angle(self.player, previous)).abs();
+        let turn = difference.min(std::f64::consts::TAU - difference);
+        (state.recoil + turn.to_degrees() * 4.0 * MAX_RECOIL / 180.0).min(MAX_RECOIL)
+    }
+
+    /// One aim key in target_ui::action_aim advances at most ten moves. Keep
+    /// sub-minute precision between moves, including at the sight limit.
+    fn aim_steps(&self, target: Point, mut recoil: f64, sight: u16, weapon: Item) -> (u32, f64) {
+        let profile = self.survivor.expect("ranged survivor");
+        let def = self.item_definition(weapon).expect("gun definition");
+        let sight_speed = if def.flags.contains("DISABLE_SIGHTS") {
+            0.0
+        } else {
+            6.0
+        };
+        let hands = self.hand_encumbrance(Side::Left) + self.hand_encumbrance(Side::Right);
+        let volume = self
+            .weapon_instance()
+            .and_then(|id| self.instance(id))
+            .map_or(0, |it| self.dimensions(it).1);
+        let speed = (2.0 + f64::from(profile.dexterity) + sight_speed - f64::from(hands) / 10.0)
+            * (1.0 - volume as f64 / 10_000.0).max(0.1)
+            * 6.5;
+        let mut limit =
+            f64::from(sight) + 14.0 + f64::from(self.clothing_encumbrance(BodyPart::Eyes) / 2);
+        if !self.map.sees(self.player, target) || !self.zombies.iter().any(|z| z.position == target)
+        {
+            let distance = f64::from(self.distance_to(self.player, target));
+            limit = limit.max(1.0_f64.atan2(distance).to_degrees() * 60.0);
+        }
+        let logistic = |n: f64| 1.0 / (1.0 + (-n).exp());
+        let low = logistic(-4.0);
+        let span = logistic(4.0) - low;
+        let mut moves = 0;
+        while moves < 10 && recoil > limit {
+            let rate = (logistic(8.0 * recoil.floor() / MAX_RECOIL - 4.0) - low) / span;
+            recoil = (recoil - (speed * rate).max(5.0)).max(limit);
+            moves += 1;
+        }
+        (moves, recoil)
+    }
+
+    fn shot(&self, target: Point) -> Result<Shot, Outcome> {
+        if !self.ranged_enabled() || self.hp == 0 {
+            return Err(Outcome::Blocked);
+        }
+        let current = self.wielded_ranged().ok_or(Outcome::NoGun)?;
+        let catalog = self.map.catalog();
+        let gun = catalog.gun_stats(current.weapon).ok_or(Outcome::NoGun)?;
+        let profile = self.survivor.expect("ranged survivor");
+        let required = if gun.str_draw {
+            gun.min_strength.div_ceil(2)
+        } else {
+            gun.min_strength
+        };
+        if profile.strength < required {
+            return Err(Outcome::TooWeak);
+        }
+        if self.hands_restricted()
+            && self
+                .item_definition(current.weapon)
+                .is_some_and(|d| d.flags.contains("FIRE_TWOHAND"))
+        {
+            return Err(Outcome::HandsBusy);
+        }
+        if !gun.integral() && !gun.reload_and_shoot && current.magazine.is_none() {
+            return Err(Outcome::NoMagazine);
+        }
+        let ammo = current.ammo.ok_or(Outcome::NoAmmo)?;
+        let (reload_cost, draw_stamina) = if current.rounds < gun.ammo_to_fire {
+            if !gun.reload_and_shoot {
+                return Err(Outcome::NoAmmo);
+            }
+            // aim_activity_actor::load_RAS_weapon charges the draw on firing.
+            // ranged::time_to_attack also slows it below 25% stamina.
+            let reload = self.reload_cost().ok_or(Outcome::NoAmmo)?;
+            let maximum = self.stamina_max();
+            let stamina = (0.002 * maximum as f32) as u32 * u32::from(gun.min_strength);
+            if profile.stamina < stamina {
+                return Err(Outcome::TooTired);
+            }
+            let percent = (u64::from(profile.stamina) * 100 / u64::from(maximum)) as u32;
+            (
+                reload.saturating_add(25_u32.saturating_sub(percent) * 2),
+                stamina,
+            )
+        } else {
+            (0, 0)
+        };
+        let stats = catalog
+            .shot_stats(current.weapon, ammo, profile.strength)
+            .ok_or(Outcome::NoAmmo)?;
+        let distance = self.check_target(target, stats.range)?;
+        let start_recoil = self.recoil_at(target);
+        let (aim_cost, aimed_recoil) =
+            self.aim_steps(target, start_recoil, stats.sight_dispersion, current.weapon);
+        let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
+        let weapon = f64::from(stats.dispersion);
+        // Zero marksmanship and weapon skills, neutral stance and perception 8.
+        let dispersion = Dispersion {
+            weapon,
+            linear: [
+                f64::from((20 - profile.dexterity) / 2),
+                f64::from(arms) / 5.0,
+                30.0 + 5.0 * weapon,
+                start_recoil,
+            ],
+            multiplier: if gun.str_draw
+                && u16::from(profile.strength) * 4 < u16::from(gun.min_strength) * 3
+            {
+                4.0
+            } else {
+                2.0
+            },
+        };
+        let preview = RangedPreview {
+            range: stats.range,
+            distance,
+            aim_cost,
+            move_cost: stats.fire_time.saturating_add(reload_cost),
+            blocked_at: self.blocked_at(target),
+            dispersion: dispersion.maximum(),
+        };
+        Ok(Shot {
+            ammo,
+            stats,
+            preview,
+            start_recoil,
+            aimed_recoil,
+            reload_and_shoot: gun.reload_and_shoot,
+            draw_stamina,
+            dispersion,
+        })
+    }
+
+    pub fn shot_preview(&self, target: Point) -> Result<RangedPreview, Outcome> {
+        Ok(self.shot(target)?.preview)
+    }
+
+    fn thrown_dimensions(&self, item: ItemInstance) -> (u64, u64) {
+        if self.map.catalog().ammo_stats(item.kind).is_some() {
+            let def = self
+                .item_definition(item.kind)
+                .expect("ammunition definition");
+            (def.weight_for(1), def.volume_for(1))
+        } else {
+            self.dimensions(item)
+        }
+    }
+
+    /// The cursor can be outside throwing range. Use the same mass and
+    /// volume as a real throw, including a gun's installed magazine.
+    pub fn throw_range(&self, id: u64) -> Option<u16> {
+        if !self.can_throw(id) {
+            return None;
+        }
+        let (weight, volume) = self.thrown_dimensions(self.instance(id)?);
+        Some(ItemDefinition::throw_range_for(
+            self.survivor?.strength,
+            weight,
+            volume,
+        ))
+    }
+
+    pub fn throw_preview(&self, id: u64, target: Point) -> Result<RangedPreview, Outcome> {
+        if !self.ranged_enabled() || self.hp == 0 {
+            return Err(Outcome::Blocked);
+        }
+        if !self.can_throw(id) {
+            return Err(Outcome::CannotThrow);
+        }
+        let item = self.instance(id).ok_or(Outcome::CannotThrow)?;
+        let profile = self.survivor.expect("ranged survivor");
+        let (weight, volume) = self.thrown_dimensions(item);
+        let range = ItemDefinition::throw_range_for(profile.strength, weight, volume);
+        if range == 0 {
+            return Err(Outcome::TooHeavy);
+        }
+        let distance = self.check_target(target, range)?;
+        let hands = self.hand_encumbrance(Side::Left) + self.hand_encumbrance(Side::Right);
+        let encumbrance = self.clothing_encumbrance(BodyPart::Torso) + hands / 2;
+        let half = (65 + weight / 60_000 + volume.saturating_mul(2) / 125) / 2;
+        let fatigue = 1.0 + ((0.25 - profile.stamina_ratio(self.stamina_max())) * 4.0).max(0.0);
+        let effort = ((half + u64::from(encumbrance)) as f32 * fatigue) as u64;
+        let cost = effort
+            .saturating_add(half)
+            .saturating_sub(u64::from(profile.dexterity))
+            .max(25);
+        let difficulty = 1000
+            + volume.saturating_sub(1000)
+            + (weight / 1000).saturating_sub(u64::from(profile.strength) * 100);
+        let dodge = self
+            .zombies
+            .iter()
+            .find(|z| z.position == target && self.map.sees(self.player, target))
+            .and_then(|z| self.monster_definition(z.kind))
+            .map_or(0, |d| u64::from(d.combat.dodge));
+        let dex = (2.0 + f32::from(profile.dexterity) / 4.0 - hands as f32 / 40.0).max(1.0);
+        let penalty = (100.0 / dex) as u64 * dodge * if distance == 1 { 5 } else { 1 };
+        let eyes = self.clothing_encumbrance(BodyPart::Eyes).saturating_sub(8) * 10;
+        let dispersion = difficulty / 2 + penalty + u64::from(eyes);
+        Ok(RangedPreview {
+            range,
+            distance,
+            move_cost: u32::try_from(cost).unwrap_or(u32::MAX),
+            aim_cost: 0,
+            dispersion: u32::try_from(dispersion).unwrap_or(u32::MAX),
+            blocked_at: self.blocked_at(target),
+        })
+    }
+
+    pub(super) fn ranged_action(&mut self, action: Action) -> Result<(Outcome, u32), Outcome> {
+        if !self.ranged_enabled() {
+            return Err(Outcome::Blocked);
+        }
+        match action {
+            Action::Reload => Ok((Outcome::Reloaded, self.reload()?)),
+            Action::Unload => Ok((Outcome::Unloaded, self.unload()?)),
+            Action::Aim(target) => {
+                let shot = self.shot(target)?;
+                if shot.preview.aim_cost == 0 {
+                    return Err(Outcome::Blocked);
+                }
+                let state = self.ranged_state();
+                state.aim = Some(target);
+                state.recoil = shot.aimed_recoil;
+                Ok((Outcome::Aimed, shot.preview.aim_cost))
+            }
+            Action::Shoot(target) => Ok((Outcome::Fired, self.fire(target)?)),
+            Action::Throw { id, target } => Ok((Outcome::Thrown, self.throw_item(id, target)?)),
+            _ => Err(Outcome::Blocked),
+        }
+    }
+}

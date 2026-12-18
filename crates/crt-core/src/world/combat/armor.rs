@@ -32,7 +32,13 @@ fn wear(rolls: &mut Random, armor: ArmorProfile, unit: DamageUnit) -> u32 {
 impl World<'_> {
     /// Acid on a bare hand uses the corresponding arm HP pool, but coverage
     /// comes from gloves and shields. Ordinary attacks hit the selected part.
-    fn protect(&mut self, part: BodyPart, unit: &mut DamageUnit, hand: Option<Side>) {
+    fn protect(
+        &mut self,
+        part: BodyPart,
+        unit: &mut DamageUnit,
+        hand: Option<Side>,
+        armor_percent: u16,
+    ) {
         let mut layers: Vec<_> = self
             .worn_armor_ids()
             .filter_map(|id| {
@@ -58,7 +64,8 @@ impl World<'_> {
             }
             let damage = self.armor_damage(id).expect("worn armor");
             let incoming = *unit;
-            unit.mitigate(u32::from(profile.resistance(unit.kind, damage)));
+            let resistance = u32::from(profile.resistance(unit.kind, damage));
+            unit.mitigate((resistance * u32::from(armor_percent)).div_ceil(100));
             let increment = wear(&mut self.combat_state().armor, profile, incoming);
             if increment == 0 {
                 continue;
@@ -85,12 +92,13 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn resolve_incoming(
+    pub(in crate::world) fn resolve_incoming(
         &mut self,
         mut report: AttackReport,
         part: BodyPart,
         units: Vec<DamageUnit>,
         bleed_flag: bool,
+        armor_percent: u16,
     ) {
         report.part = Some(part);
         let mut blocked = 0_u16;
@@ -105,7 +113,7 @@ impl World<'_> {
             } else {
                 None
             };
-            self.protect(part, &mut unit, hand);
+            self.protect(part, &mut unit, hand, armor_percent);
             let prevented = raw - unit.amount;
             blocked = blocked.saturating_add(prevented);
             report.damage.push(DamageReport {
@@ -192,6 +200,7 @@ impl World<'_> {
                     penetration: 0,
                 }],
                 false,
+                100,
             );
         }
     }

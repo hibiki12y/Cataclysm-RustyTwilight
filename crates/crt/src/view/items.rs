@@ -11,6 +11,21 @@ use crate::controls::{Mode, PowerMode, Session, Sort};
 use crate::mission::Mission;
 
 impl View {
+    /// A loose pack and a detached magazine are each one physical object.
+    /// Show their actual remaining rounds in both inventory lists.
+    pub(super) fn item_quantity(&self, game: &Mission, it: ItemInstance) -> String {
+        let world = &game.world;
+        if world.ranged_enabled() {
+            if let Some((ammo, rounds)) = world.magazine_load(it.id) {
+                return format!("{} ×{rounds}", fit_name(world.item_id(ammo), 10));
+            }
+            if let Some(rounds) = world.loose_rounds(it.id) {
+                return format!("{rounds}{}", self.language.text("발", " rd"));
+            }
+        }
+        battery_level(game, it.id).unwrap_or_else(|| format!("×{}", it.count))
+    }
+
     fn battery_hint(&self, session: &Session, rechargeable: bool) -> &'static str {
         let tr = |ko, en| self.language.text(ko, en);
         if session.mission.encounter.is_some() && rechargeable {
@@ -214,8 +229,7 @@ impl View {
             let (weight, volume) = world.dimensions(*it);
             let (_, name) = self.item(&session.mission, it.kind);
             let prefix = format!("{marker} #{:<3} ", it.id);
-            let quantity =
-                battery_level(&session.mission, it.id).unwrap_or_else(|| format!("×{}", it.count));
+            let quantity = self.item_quantity(&session.mission, *it);
             let detail = format!(" {quantity}   {location}  {}g  {volume}ml", grams(weight));
             let room = width.saturating_sub(prefix.width() + detail.width());
             let label = fit_name(name, room);
@@ -303,6 +317,44 @@ impl View {
         }
         if world.combat_enabled() {
             let stats = selected.and_then(|it| {
+                if let Some((ammo, rounds)) = world.magazine_load(it.id) {
+                    let prompt = format!(
+                        "{} {rounds}   {}   {}",
+                        tr("잔탄", "Rounds left"),
+                        world.item_id(ammo),
+                        self.item(&session.mission, ammo).1
+                    );
+                    return Some(self.paint(WATER, line(&prompt)));
+                }
+                if let Some(blast) = world
+                    .explosion_stats(it.kind)
+                    .filter(|_| world.ranged_enabled())
+                {
+                    let prompt = format!(
+                        "{} {}s   {} {}   {} {}",
+                        tr("신관", "Fuse"),
+                        blast.fuse,
+                        tr("폭발 반경", "Blast radius"),
+                        blast.radius,
+                        tr("파편 사거리", "Fragments"),
+                        blast.fragment_range
+                    );
+                    return Some(self.paint(AMBER, line(&prompt)));
+                }
+                if world.ranged_enabled() && world.ranged_weapon(it.id).is_some() {
+                    let prompt = if it.equipped {
+                        tr(
+                            "이동 화면에서 : 장전   - 탄약 빼기   * 조준",
+                            "On map   : reload   - unload   * aim",
+                        )
+                    } else {
+                        tr(
+                            "손에 든 뒤 : 장전   * 조준",
+                            "Wield first, then : reload   * aim",
+                        )
+                    };
+                    return Some(self.paint(WATER, line(prompt)));
+                }
                 self.layer_status(&session.mission, it.id, cols)
                     .or_else(|| {
                         let def = world.item_definition(it.kind)?;
@@ -442,6 +494,14 @@ impl View {
             tr(
                 "W/S 선택   같은 겹에서 부위가 겹치면 교체",
                 "W/S select   Overlap on the same layer swaps gear",
+            )
+        } else if show_gear_hint
+            && world.ranged_enabled()
+            && selected.is_some_and(|it| world.can_throw(it.id))
+        {
+            tr(
+                "W/S 선택   숫자 번호 입력   * 수량   @ 투척",
+                "W/S select   Type item ID   * count   @ throw",
             )
         } else if !nearby {
             tr(

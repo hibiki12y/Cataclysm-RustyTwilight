@@ -3,8 +3,8 @@ use crt_core::{Item, Monster, MonsterAttitude, ZombieKind};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{
-    battery_level, fit_name, grams, seconds, valley::offset, View, AMBER, DANGER, DIM, MINT, PALE,
-    RUST, SIDEBAR_COLS, WATER,
+    fit_name, grams, seconds, valley::offset, View, AMBER, DANGER, DIM, MINT, PALE, RUST,
+    SIDEBAR_COLS, WATER,
 };
 use crate::mission::Mission;
 
@@ -95,13 +95,15 @@ impl View {
             self.health(game),
             self.stamina(game, world.survivor().expect("encounter survivor")),
             self.paint(WATER, self.combat_stats(game)),
-            format!(
-                "{} -{}  / {} {}",
-                tr("공격당", "Per hit"),
-                world.stamina_cost(),
-                tr("거리", "Reach"),
-                world.reach()
-            ),
+            self.held_gun(game).unwrap_or_else(|| {
+                format!(
+                    "{} -{}  / {} {}",
+                    tr("공격당", "Per hit"),
+                    world.stamina_cost(),
+                    tr("거리", "Reach"),
+                    world.reach()
+                )
+            }),
             format!(
                 "{} × {}   {}",
                 tr("! 붕대", "! Bandages"),
@@ -218,7 +220,7 @@ impl View {
         for it in carried.by_ref().take(room) {
             let (glyph, name) = self.item(game, it.kind);
             let prefix = format!("#{:<3}  {glyph} ", it.id);
-            let quantity = battery_level(game, it.id).unwrap_or_else(|| format!("×{}", it.count));
+            let quantity = self.item_quantity(game, it);
             let worn = if it.equipped {
                 tr("  장착 중", "  Equipped")
             } else {

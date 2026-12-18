@@ -90,7 +90,7 @@ impl<'a> Map<'a> {
         self.height
     }
 
-    pub(crate) fn catalog(&self) -> &'a Catalog {
+    pub fn catalog(&self) -> &'a Catalog {
         self.catalog
     }
 

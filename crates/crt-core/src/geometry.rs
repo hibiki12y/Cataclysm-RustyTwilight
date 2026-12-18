@@ -1,8 +1,8 @@
 //! Local map squares. East increases x and south increases y.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct Point {
     pub x: u16,
     pub y: u16,

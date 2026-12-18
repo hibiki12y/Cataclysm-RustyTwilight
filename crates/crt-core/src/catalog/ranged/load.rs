@@ -1,0 +1,402 @@
+//! Read BN item slots while the common item loader resolves copy-from.
+//! Partial catalogs keep id-only items available as ordinary map loot.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::super::{
+    items::{assigned, tags},
+    positive, string_set, weapon,
+};
+use super::{
+    damage, AmmoStats, DamageType, DamageUnit, ExplosionStats, GunStats, Item, ItemDefinition,
+    MagazineStats, Projectile,
+};
+
+#[derive(Default)]
+pub(in crate::catalog) struct Rules {
+    default_ammo: BTreeMap<String, String>,
+    divider: Option<f64>,
+    times: BTreeMap<String, u32>,
+    effects: BTreeMap<String, ExplosionStats>,
+}
+
+impl Rules {
+    pub(in crate::catalog) fn add(&mut self, record: &Value) -> Result<()> {
+        if record["type"] == "ammunition_type" {
+            let id = record["id"]
+                .as_str()
+                .context("missing ammunition_type id")?;
+            if let Some(value) = record.get("default") {
+                let round = value.as_str().context("invalid ammunition_type default")?;
+                self.default_ammo.insert(id.to_owned(), round.to_owned());
+            }
+        } else if record["type"] == "ammo_effect" {
+            if let Some(blast) = ExplosionStats::read(&record["explosion"])? {
+                let id = record["id"].as_str().context("missing ammo_effect id")?;
+                self.effects.insert(id.to_owned(), blast);
+            }
+        } else if record["type"] == "skill" {
+            if let Some(info) = record.get("time_to_attack") {
+                let id = record["id"].as_str().context("missing skill id")?;
+                let cost = positive::<u32>(info, "base_time")?;
+                let minimum = number(info, "min_time", 0)?;
+                self.times.insert(id.to_owned(), cost.max(minimum));
+            }
+        } else if record["name"] == "GUN_DISPERSION_DIVIDER" {
+            ensure!(self.divider.is_none(), "duplicate GUN_DISPERSION_DIVIDER");
+            ensure!(
+                record["stype"] == "float",
+                "GUN_DISPERSION_DIVIDER expected stype float"
+            );
+            self.divider = Some(
+                record["value"]
+                    .as_f64()
+                    .filter(|n| *n > 0.0)
+                    .context("GUN_DISPERSION_DIVIDER expected positive value")?,
+            );
+        }
+        Ok(())
+    }
+
+    fn fire_time(&self, skill: &str) -> u32 {
+        self.times.get(skill).copied().unwrap_or(match skill {
+            "rifle" | "shotgun" => 75,
+            "pistol" | "archery" | "smg" => 80,
+            "launcher" => 100,
+            _ => 220,
+        })
+    }
+}
+
+#[derive(Debug, Default)]
+pub(in crate::catalog) struct Items {
+    pub(super) guns: BTreeMap<Item, GunStats>,
+    pub(super) ammo: BTreeMap<Item, AmmoStats>,
+    pub(super) magazines: BTreeMap<Item, MagazineStats>,
+    pub(super) explosions: BTreeMap<Item, ExplosionStats>,
+    pub(super) thrown: BTreeMap<Item, Vec<DamageUnit>>,
+    transforms: Vec<(Item, String, u16)>,
+    aliases: BTreeMap<String, BTreeSet<String>>,
+}
+
+#[derive(Clone, Default)]
+pub(in crate::catalog) struct Slot {
+    projectile: Option<Box<Projectile>>,
+    effects: BTreeSet<String>,
+    thrown: Option<Vec<DamageUnit>>,
+}
+
+fn number<T: TryFrom<i64>>(data: &Value, key: &str, fallback: T) -> Result<T> {
+    let Some(value) = data.get(key) else {
+        return Ok(fallback);
+    };
+    value
+        .as_i64()
+        .and_then(|v| T::try_from(v).ok())
+        .with_context(|| format!("invalid {key}"))
+}
+
+impl Slot {
+    pub(in crate::catalog) fn apply(
+        &mut self,
+        record: &Value,
+        kind: &str,
+        slot: &mut Value,
+    ) -> Result<()> {
+        // Item_factory::load_basic_info recalculates default thrown damage for
+        // every copy, including a child whose parent had an explicit override.
+        self.thrown = record
+            .get("thrown_damage")
+            .map(Vec::deserialize)
+            .transpose()
+            .context("invalid thrown_damage")?;
+        if matches!(kind, "GUN" | "AMMO") {
+            let ammo = kind == "AMMO";
+            let shot = self.projectile.get_or_insert_with(|| {
+                Box::new(Projectile {
+                    speed: if ammo { 1000 } else { 0 },
+                    ..Projectile::default()
+                })
+            });
+            for (key, field) in [
+                ("range", &mut shot.range),
+                ("speed", &mut shot.speed),
+                ("dispersion", &mut shot.dispersion),
+                ("recoil", &mut shot.recoil),
+            ] {
+                if let Some(n) = assigned(record, key, i64::from(*field), Value::as_i64)? {
+                    *field = i32::try_from(n).with_context(|| format!("invalid {key}"))?;
+                }
+            }
+            damage::assign(
+                record,
+                if ammo { "damage" } else { "ranged_damage" },
+                &mut shot.damage,
+            )?;
+            if ammo {
+                tags(record, "effects", &mut self.effects)?;
+            }
+        }
+
+        let fields: &[(&str, i64)] = match kind {
+            "GUN" => &[
+                ("clip_size", 0),
+                ("ammo_to_fire", 1),
+                ("reload", 100),
+                ("ups_charges", 0),
+                ("min_strength", 0),
+                ("sight_dispersion", 30),
+                ("handling", -1),
+            ],
+            "AMMO" => &[("dont_recover_one_in", 1)],
+            "MAGAZINE" => &[("reload_time", 100)],
+            _ => return Ok(()),
+        };
+        for &(key, default) in fields {
+            let base = number(slot, key, default)?;
+            if let Some(n) = assigned(record, key, base, Value::as_i64)? {
+                slot[key] = n.into();
+            }
+        }
+        if kind == "GUN" {
+            if let Some(ml) = assigned(
+                record,
+                "magazine_well",
+                number(slot, "magazine_well", 0)?,
+                weapon::volume_ml,
+            )? {
+                slot["magazine_well"] = ml.into();
+            }
+        }
+        for key in [
+            "ammo",
+            "ammo_type",
+            "skill",
+            "magazines",
+            "reloads_like",
+            "modes",
+            "shot",
+            "explosion",
+        ] {
+            if let Some(value) = record.get(key) {
+                slot[key] = value.clone();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Items {
+    pub(in crate::catalog) fn insert(
+        &mut self,
+        item: Item,
+        def: &ItemDefinition,
+        data: &Value,
+        slot: Slot,
+        rules: &Rules,
+    ) -> Result<()> {
+        if let Some(damage) = slot.thrown {
+            self.thrown.insert(item, damage);
+        }
+        match def.kind.as_str() {
+            "GUN" if data.get("ammo").is_some() && number(data, "ups_charges", 0_u32)? == 0 => {
+                let ammo_types = string_set(&data["ammo"]).context("invalid ammo")?;
+                let magazines: BTreeMap<_, _> = data
+                    .get("magazines")
+                    .map(Vec::<(String, BTreeSet<String>)>::deserialize)
+                    .transpose()
+                    .context("invalid magazines")?
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+                let clip_size = number(data, "clip_size", 0)?;
+                let ammo_to_fire = number(data, "ammo_to_fire", 1)?;
+                ensure!(ammo_to_fire > 0, "expected positive ammo_to_fire");
+                if ammo_types.is_empty() || (clip_size == 0 && magazines.is_empty()) {
+                    return Ok(());
+                }
+                let skill = data
+                    .get("skill")
+                    .map_or(Some("gun"), Value::as_str)
+                    .context("invalid skill")?;
+                let mut handling = number(data, "handling", -1)?;
+                if handling < 0 {
+                    let burst = data["modes"].as_array().is_some_and(|modes| {
+                        modes
+                            .iter()
+                            .any(|m| m[0] == "DEFAULT" && m[2].as_i64().is_some_and(|n| n > 1))
+                    });
+                    handling = match (skill, burst) {
+                        ("shotgun", _) => 30,
+                        ("rifle" | "smg", true) => 40,
+                        ("rifle" | "smg", false) => 20,
+                        (_, true) => 25,
+                        (_, false) => 15,
+                    };
+                }
+                self.guns.insert(
+                    item,
+                    GunStats {
+                        skill: skill.to_owned(),
+                        ammo_types,
+                        magazines,
+                        clip_size,
+                        ammo_to_fire,
+                        reload_time: number(data, "reload", 100)?,
+                        reload_one: def.flags.contains("RELOAD_ONE"),
+                        reload_and_shoot: def.flags.contains("RELOAD_AND_SHOOT"),
+                        magazine_well_ml: number(data, "magazine_well", 0)?,
+                        min_strength: number(data, "min_strength", 0)?,
+                        str_draw: def.flags.contains("STR_DRAW"),
+                        str_reload: def.flags.contains("STR_RELOAD"),
+                        sight_dispersion: if def.flags.contains("DISABLE_SIGHTS") {
+                            90
+                        } else {
+                            number(data, "sight_dispersion", 30)?
+                        },
+                        fire_time: rules.fire_time(skill),
+                        handling,
+                        divider: rules.divider.unwrap_or(18.0),
+                        projectile: *slot.projectile.context("missing gun data")?,
+                    },
+                );
+            }
+            "AMMO" if data.get("ammo_type").is_some() => {
+                let ammo_type = data["ammo_type"].as_str().context("invalid ammo_type")?;
+                if matches!(ammo_type, "NULL" | "battery" | "components") {
+                    return Ok(());
+                }
+                let pellets = number(&data["shot"], "count", 1)?;
+                let dont_recover_one_in = number(data, "dont_recover_one_in", 1)?;
+                ensure!(pellets > 0, "invalid shot count");
+                ensure!(dont_recover_one_in > 0, "invalid dont_recover_one_in");
+                self.ammo.insert(
+                    item,
+                    AmmoStats {
+                        ammo_type: ammo_type.to_owned(),
+                        default_for_type: rules.default_ammo.get(ammo_type) == Some(&def.id),
+                        dont_recover_one_in,
+                        pellets,
+                        half_angle: number(&data["shot"], "half_angle", 0)?,
+                        projectile: *slot.projectile.context("missing ammo data")?,
+                    },
+                );
+                // CUSTOM_EXPLOSION uses the cartridge's own slot. Other
+                // explosive rounds reference a standalone ammo_effect.
+                let blast = if slot.effects.contains("CUSTOM_EXPLOSION") {
+                    ExplosionStats::read(&data["explosion"])?
+                } else {
+                    slot.effects
+                        .iter()
+                        .filter_map(|id| rules.effects.get(id))
+                        .copied()
+                        .max_by_key(|effect| effect.damage)
+                };
+                if let Some(blast) = blast {
+                    self.explosions.insert(item, blast);
+                }
+            }
+            "MAGAZINE" if def.battery.is_none() && data.get("ammo_type").is_some() => {
+                let ammo_types = string_set(&data["ammo_type"]).context("invalid ammo_type")?;
+                if !ammo_types.is_empty() {
+                    self.magazines.insert(
+                        item,
+                        MagazineStats {
+                            ammo_types,
+                            capacity: positive(data, "capacity")?,
+                            reload_time: number(data, "reload_time", 100)?,
+                        },
+                    );
+                    if let Some(parent) = data["reloads_like"].as_str() {
+                        self.aliases
+                            .entry(parent.to_owned())
+                            .or_default()
+                            .insert(def.id.clone());
+                    }
+                }
+            }
+            "TOOL" => {
+                let action = &data["use_action"];
+                if action["type"] == "explosion" {
+                    if let Some(blast) = ExplosionStats::read(&action["explosion"])? {
+                        self.explosions.insert(item, blast);
+                    }
+                } else if action["type"] == "transform" && action["active"] == true {
+                    if let (Some(target), Some(fuse)) =
+                        (action["target"].as_str(), action["target_charges"].as_u64())
+                    {
+                        self.transforms.push((
+                            item,
+                            target.to_owned(),
+                            u16::try_from(fuse).context("invalid target_charges")?,
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(in crate::catalog) fn finish(&mut self, kinds: &BTreeMap<String, Item>) {
+        for (item, id, fuse) in self.transforms.drain(..) {
+            if let Some(&blast) = kinds
+                .get(&id)
+                .and_then(|target| self.explosions.get(target))
+            {
+                self.explosions
+                    .insert(item, ExplosionStats { fuse, ..blast });
+            }
+        }
+        if !self.aliases.is_empty() {
+            for mags in self
+                .guns
+                .values_mut()
+                .flat_map(|gun| gun.magazines.values_mut())
+            {
+                let extra: Vec<_> = mags
+                    .iter()
+                    .filter_map(|id| self.aliases.get(id))
+                    .flatten()
+                    .cloned()
+                    .collect();
+                mags.extend(extra);
+            }
+            self.aliases.clear();
+        }
+    }
+}
+
+impl ExplosionStats {
+    fn read(data: &Value) -> Result<Option<Self>> {
+        // Legacy power/shrapnel records and actions such as EMP need other
+        // effects. Only the explicit damage/radius and fragment schema is used.
+        if data.get("damage").is_none() && data.get("fragment").is_none() {
+            return Ok(None);
+        }
+        let fragment = &data["fragment"];
+        let impact = &fragment["impact"];
+        let multiplier = impact["armor_multiplier"].as_f64().unwrap_or(1.0);
+        ensure!(
+            multiplier.is_finite() && (0.0..=655.35).contains(&multiplier),
+            "invalid fragment armor_multiplier"
+        );
+        Ok(Some(Self {
+            damage: number(data, "damage", 0)?,
+            radius: number(data, "radius", 0)?,
+            fuse: 0,
+            fragment_damage: number(impact, "amount", 0)?,
+            fragment_range: number(fragment, "range", 0)?,
+            fragment_type: impact
+                .get("damage_type")
+                .map(DamageType::deserialize)
+                .transpose()?
+                .unwrap_or(DamageType::Bullet),
+            fragment_armor_percent: (multiplier * 100.0).round() as u16,
+        }))
+    }
+}

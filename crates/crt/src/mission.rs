@@ -1,5 +1,7 @@
 //! Relay missions have a time budget. Mapgen encounters allow free exploration.
 
+mod ranged;
+
 use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{Landscape, Overmap, Site, REGION_SIZE, SECTOR_SIZE};
 use crt_core::{
@@ -138,6 +140,8 @@ pub struct Start<'s> {
     pub weapon_wear: WeaponWear,
     pub injury_start: Option<InjuryStart>,
     pub combat: bool,
+    pub ranged: bool,
+    pub ranged_kit: Option<&'s str>,
 }
 
 impl Start<'_> {
@@ -152,7 +156,7 @@ impl Start<'_> {
                 self.pickup,
                 self.weapon_wear,
             )?
-            .with_rules(self.injury_start, self.combat);
+            .with_rules(self);
         }
         if let Some(seed) = self.seed {
             return Mission::prepare_valley(data, seed, self)
@@ -305,7 +309,6 @@ impl<'a> Mission<'a> {
             pickup,
             kit,
             weapon_wear,
-            injury_start,
             ..
         } = options;
         ensure!(
@@ -353,7 +356,7 @@ impl<'a> Mission<'a> {
             phase: Phase::FindBattery,
             last: None,
         };
-        game.with_rules(injury_start, options.combat)
+        game.with_rules(options)
     }
 
     /// Replay the starting equipment and both route legs using the actual
@@ -369,6 +372,22 @@ impl<'a> Mission<'a> {
         let mut solution = Vec::new();
         if self.survival {
             if world.manual_pickup() {
+                // The solver uses the same melee route even if the player
+                // brought a kit. Leave those supplies on the shelter floor
+                // to make room for the bat, coat and objective.
+                if world.wielded_ranged().is_some() {
+                    for item in world.instances().filter(|it| it.position.is_none()) {
+                        let action = Action::Drop {
+                            id: item.id,
+                            count: item.count,
+                            position: start,
+                        };
+                        if !matches!(trial.apply(action), Outcome::Dropped(_)) || trial.hp() == 0 {
+                            return Ok(false);
+                        }
+                        solution.push(action);
+                    }
+                }
                 // Both squares are reachable from the start. With no bag the first
                 // usable weapon and jacket go directly into their equipment slots.
                 for item in [Item::Bat, Item::Jacket] {
@@ -485,12 +504,19 @@ impl<'a> Mission<'a> {
 
     #[cfg(test)]
     pub fn with_injuries(self, start: Option<InjuryStart>) -> Result<Self> {
-        self.with_rules(start, false)
+        self.with_rules(Start {
+            injury_start: start,
+            ..Start::default()
+        })
     }
 
     /// Enable all selected rules before the trial used to price the route.
-    fn with_rules(mut self, start: Option<InjuryStart>, combat: bool) -> Result<Self> {
-        let start = start.or_else(|| combat.then(InjuryStart::default));
+    fn with_rules(mut self, options: Start<'_>) -> Result<Self> {
+        let ranged = options.ranged || options.ranged_kit.is_some();
+        let combat = options.combat || ranged;
+        let start = options
+            .injury_start
+            .or_else(|| combat.then(InjuryStart::default));
         let baseline = (start.is_some() && self.valley.is_some()).then(|| self.clone());
         if start.is_some() {
             self.world.enable_injuries()?;
@@ -503,6 +529,13 @@ impl<'a> Mission<'a> {
         }
         if combat {
             self.world.enable_combat()?;
+        }
+        if ranged {
+            self.world.enable_ranged()?;
+            if let Some(id) = options.ranged_kit {
+                let catalog = self.world.map().catalog();
+                ranged::equip_kit(&mut self.world, catalog, id)?;
+            }
         }
         self.injury_start = start;
         if self.valley.is_some() && !self.plan_valley()? {
@@ -598,8 +631,16 @@ impl<'a> Mission<'a> {
             }
             return;
         }
-        if let (Action::Drop { position, .. }, Outcome::Dropped(Item::Battery)) = (action, outcome)
-        {
+        let moved_battery = match (action, outcome) {
+            (Action::Drop { position, .. }, Outcome::Dropped(Item::Battery)) => Some(position),
+            (Action::Throw { id, .. }, Outcome::Thrown) => self
+                .world
+                .instance(id)
+                .filter(|it| it.kind == Item::Battery)
+                .and_then(|it| it.position),
+            _ => None,
+        };
+        if let Some(position) = moved_battery {
             self.battery = position;
             self.phase = Phase::FindBattery;
         }

@@ -28,6 +28,7 @@ struct Reference {
     movement: BTreeMap<String, u32>,
     injuries: BTreeMap<String, Value>,
     combat: BTreeMap<String, Value>,
+    ranged: BTreeMap<String, Value>,
     item_access: BTreeMap<String, bool>,
     carry: BTreeMap<String, Value>,
     containers: BTreeMap<String, Value>,
@@ -782,6 +783,273 @@ fn compare_combat(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<
     compare_fields("combat", expected, fields)
 }
 
+/// Unencumbered inventory handling. The optional cost of taking the rounds
+/// from inventory must not be included when the magazine is ejected again.
+fn reload_fields(data: &Catalog, fields: &mut Vec<(String, Value)>) -> Result<()> {
+    let item = |id: &str| data.item_kind(id).with_context(|| format!("missing {id}"));
+    let def = |id: &str| {
+        data.item_definition(id)
+            .with_context(|| format!("missing {id}"))
+    };
+    let handling = |volume: u64| (volume / 20).min(200) as u32;
+    for (gun_id, mag_id, ammo_id) in [
+        ("glock_19", "glockmag", "9mm"),
+        ("glock_19", "glockbigmag", "9mm"),
+        ("ar15", "stanag30", "223"),
+    ] {
+        let gun = data
+            .gun_stats(item(gun_id)?)
+            .with_context(|| format!("missing gun {gun_id}"))?;
+        let mag = data
+            .magazine_stats(item(mag_id)?)
+            .with_context(|| format!("missing magazine {mag_id}"))?;
+        let weapon = def(gun_id)?;
+        let magazine = def(mag_id)?;
+        let ammo = def(ammo_id)?;
+        for count in [0, 1, mag.capacity] {
+            let key = format!("reload.{mag_id}.{count}");
+            let mag_mass = magazine.weight_for(1) + ammo.weight_for(count);
+            let mag_volume = magazine.volume_for(1);
+            let loaded_volume =
+                weapon.volume_for(1) + mag_volume.saturating_sub(gun.magazine_well_ml);
+            let mag_handling = handling(mag_volume);
+            let insert = gun.reload_cost(8, mag_handling);
+            let rounds = if count == 0 { mag.capacity } else { count };
+            let round_handling = handling(ammo.volume_for(rounds));
+            let fill = mag.reload_cost(rounds, round_handling);
+            let fill_total = 100 + round_handling + fill;
+            fields.extend([
+                (format!("{key}.bare.mg"), json!(weapon.weight_for(1))),
+                (format!("{key}.bare.ml"), json!(weapon.volume_for(1))),
+                (format!("{key}.mag.mg"), json!(mag_mass)),
+                (format!("{key}.mag.ml"), json!(mag_volume)),
+                (
+                    format!("{key}.loaded.mg"),
+                    json!(weapon.weight_for(1) + mag_mass),
+                ),
+                (format!("{key}.loaded.ml"), json!(loaded_volume)),
+                (format!("{key}.obtain_mag"), json!(100 + mag_handling)),
+                (format!("{key}.insert"), json!(insert)),
+                (
+                    format!("{key}.insert_total"),
+                    json!(100 + mag_handling + insert),
+                ),
+                (format!("{key}.eject"), json!(insert / 2)),
+            ]);
+            if count == 0 {
+                fields.push((
+                    format!("{key}.top_off"),
+                    json!(fill_total + gun.reload_time),
+                ));
+            } else {
+                fields.extend([
+                    (format!("{key}.obtain_rounds"), json!(100 + round_handling)),
+                    (format!("{key}.fill"), json!(fill)),
+                    (format!("{key}.fill_total"), json!(fill_total)),
+                    (format!("{key}.empty"), json!((fill / 2).min(200))),
+                ]);
+            }
+        }
+    }
+    for (gun_id, ammo_id) in [
+        ("shortbow", "arrow_wood"),
+        ("longbow", "arrow_wood"),
+        ("crossbow", "bolt_wood"),
+        ("remington_870", "shot_00"),
+        ("sw_619", "38_special"),
+    ] {
+        let gun = data
+            .gun_stats(item(gun_id)?)
+            .with_context(|| format!("missing gun {gun_id}"))?;
+        let cost = handling(def(ammo_id)?.volume_for(1));
+        for strength in [5, 8, 12, 20] {
+            let key = format!("reload.{gun_id}.{strength}");
+            let insert = gun.reload_cost(strength, cost);
+            fields.extend([
+                (format!("{key}.obtain"), json!(100 + cost)),
+                (format!("{key}.insert"), json!(insert)),
+                (format!("{key}.total"), json!(100 + cost + insert)),
+            ]);
+        }
+    }
+    Ok(())
+}
+
+/// Sample identical weapon, cartridge, armor and strength combinations in
+/// both engines. Check magazine compatibility independently of a loaded gun.
+fn compare_ranged(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
+    let mut fields = Vec::new();
+    let item = |id: &str| data.item_kind(id).with_context(|| format!("missing {id}"));
+    for id in [
+        "glockmag",
+        "glock17_17",
+        "glockbigmag",
+        "stanag30",
+        "stanag5",
+        "m9mag",
+    ] {
+        let mag = data
+            .magazine_stats(item(id)?)
+            .with_context(|| format!("missing magazine {id}"))?;
+        fields.extend([
+            (format!("{id}.capacity"), json!(mag.capacity)),
+            (format!("{id}.reload"), json!(mag.reload_time)),
+        ]);
+        for gun_id in ["glock_19", "glock_17", "ar15", "remington_870", "shortbow"] {
+            let gun = data
+                .gun_stats(item(gun_id)?)
+                .with_context(|| format!("missing gun {gun_id}"))?;
+            fields.push((format!("{id}.{gun_id}"), json!(gun.accepts_magazine(id))));
+        }
+    }
+    for (gun_id, ammo_id) in [
+        ("glock_19", "9mm"),
+        ("glock_19", "9mmfmj"),
+        ("glock_19", "9mmP"),
+        ("glock_17", "9mm"),
+        ("ar15", "223"),
+        ("ar15", "556"),
+        ("sw_619", "38_special"),
+        ("remington_870", "shot_00"),
+        ("remington_870", "bp_shot_00"),
+        ("remington_870", "shot_slug"),
+        ("shortbow", "arrow_wood"),
+        ("longbow", "arrow_wood"),
+        ("shortbow", "arrow_field_point_fletched"),
+        ("longbow", "arrow_fire_hardened_fletched"),
+        ("crossbow", "bolt_wood"),
+    ] {
+        let key = format!("{gun_id}.{ammo_id}");
+        let weapon = item(gun_id)?;
+        let round = item(ammo_id)?;
+        let gun = data
+            .gun_stats(weapon)
+            .with_context(|| format!("missing gun {gun_id}"))?;
+        let ammo = data
+            .ammo_stats(round)
+            .with_context(|| format!("missing ammo {ammo_id}"))?;
+        let loaded = |strength| {
+            data.shot_stats(weapon, round, strength)
+                .with_context(|| format!("incompatible {key}"))
+        };
+        let shot = loaded(8)?;
+        fields.extend([
+            (format!("{key}.skill"), json!(gun.skill)),
+            (format!("{key}.ammo_type"), json!(ammo.ammo_type)),
+            (format!("{key}.integral"), json!(gun.integral())),
+            (format!("{key}.clip"), json!(gun.clip_size)),
+            (format!("{key}.well"), json!(gun.magazine_well_ml)),
+            (format!("{key}.reload"), json!(gun.reload_time)),
+            (format!("{key}.one"), json!(gun.reload_one)),
+            (format!("{key}.draw"), json!(gun.str_draw)),
+            (format!("{key}.ras"), json!(gun.reload_and_shoot)),
+            (format!("{key}.min_strength"), json!(gun.min_strength)),
+            (format!("{key}.cost"), json!(shot.fire_time)),
+            (format!("{key}.consumed"), json!(gun.ammo_to_fire)),
+            (format!("{key}.dispersion"), json!(shot.dispersion)),
+            (format!("{key}.sights"), json!(shot.sight_dispersion)),
+            (format!("{key}.speed"), json!(shot.speed)),
+            (format!("{key}.recoil"), json!(shot.recoil)),
+            (format!("{key}.pellets"), json!(shot.pellets)),
+            (format!("{key}.angle"), json!(shot.half_angle)),
+            (format!("{key}.recovery"), json!(ammo.dont_recover_one_in)),
+        ]);
+        for strength in [5, 6, 8, 10] {
+            let shot = loaded(strength)?;
+            fields.push((format!("{key}.{strength}.range"), json!(shot.range)));
+            for kind in [DamageType::Bullet, DamageType::Stab] {
+                let prefix = format!("{key}.{strength}.{}", kind.id());
+                let hit = shot.damage.iter().find(|v| v.kind == kind);
+                fields.extend([
+                    (
+                        format!("{prefix}.damage"),
+                        json!(hit.map_or(0, |v| v.amount)),
+                    ),
+                    (
+                        format!("{prefix}.pen"),
+                        json!(hit.map_or(0, |v| v.penetration)),
+                    ),
+                    (
+                        format!("{prefix}.armor14"),
+                        json!(shot.damage_after_armor(kind, 14)),
+                    ),
+                ]);
+            }
+        }
+    }
+    for id in [
+        "grenade",
+        "rock",
+        "anvil",
+        "bat",
+        "knife_combat",
+        "spear_wood",
+        "spear_steel",
+        "throwing_knife",
+        "throwing_axe",
+        "9mm",
+        "arrow_wood",
+    ] {
+        let def = data
+            .item_definition(id)
+            .with_context(|| format!("missing thrown item {id}"))?;
+        for strength in [1, 5, 8, 12, 20] {
+            let key = format!("throw.{id}.{strength}");
+            fields.push((format!("{key}.range"), json!(def.throw_range(strength))));
+            let damage = data.throw_damage(item(id)?, strength);
+            for kind in [DamageType::Bash, DamageType::Cut, DamageType::Stab] {
+                let hit = damage.iter().find(|v| v.kind == kind);
+                fields.push((
+                    format!("{key}.{}", kind.id()),
+                    json!(hit.map_or(0, |v| v.amount)),
+                ));
+            }
+        }
+    }
+    for id in [
+        "grenade",
+        "improvised_grenade",
+        "improvised_pipebomb",
+        "dynamite_bomb",
+    ] {
+        let blast = data
+            .explosion_stats(item(id)?)
+            .with_context(|| format!("missing explosive {id}"))?;
+        fields.extend([
+            (format!("{id}.fuse"), json!(blast.fuse)),
+            (format!("{id}.damage"), json!(blast.damage)),
+            (format!("{id}.radius"), json!(blast.radius)),
+            (format!("{id}.fragment"), json!(blast.fragment_damage)),
+            (format!("{id}.range"), json!(blast.fragment_range)),
+            (format!("{id}.armor"), json!(blast.fragment_armor_percent)),
+        ]);
+    }
+    for id in ["pebble", "rock"] {
+        for strength in [1, 5, 8, 12, 20] {
+            let shot = data
+                .shot_stats(item("sling")?, item(id)?, strength)
+                .context("missing sling load")?;
+            fields.push((format!("sling.{id}.{strength}.range"), json!(shot.range)));
+        }
+    }
+    for id in [
+        "arrow_exploding",
+        "bolt_explosive",
+        "shot_he",
+        "40x46mm_m433",
+    ] {
+        let blast = data
+            .explosion_stats(item(id)?)
+            .with_context(|| format!("missing ammo effect for {id}"))?;
+        fields.extend([
+            (format!("{id}.damage"), json!(blast.damage)),
+            (format!("{id}.radius"), json!(blast.radius)),
+        ]);
+    }
+    reload_fields(data, &mut fields)?;
+    compare_fields("ranged", expected, fields)
+}
+
 /// Check the three independent permissions BN exposes on the same adjacent square.
 fn compare_item_access(data: &Catalog, expected: &BTreeMap<String, bool>) -> Result<()> {
     let mut fields = Vec::new();
@@ -1521,6 +1789,7 @@ fn main() -> Result<()> {
     compare_movement(&data, &reference.movement)?;
     compare_injuries(&data, &reference.injuries)?;
     compare_combat(&data, &reference.combat)?;
+    compare_ranged(&data, &reference.ranged)?;
     compare_item_access(&data, &reference.item_access)?;
     compare_carry(&data, &reference.carry)?;
     compare_containers(&data, &reference.containers)?;
@@ -1546,7 +1815,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
@@ -1558,6 +1827,7 @@ fn main() -> Result<()> {
         reference.movement.len(),
         reference.injuries.len(),
         reference.combat.len(),
+        reference.ranged.len(),
         reference.item_access.len(),
         reference.carry.len(),
         reference.containers.len(),

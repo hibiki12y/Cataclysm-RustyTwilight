@@ -1411,3 +1411,57 @@ fn reject_incompatible_combat_options_and_modes() {
         assert!(!out.status.success() && out.stdout.is_empty(), "{args:?}");
     }
 }
+
+/// Ranged rules are opt-in. Query real BN records and check the flag
+/// combinations that would otherwise invent a survivor or silently ignore a kit.
+#[test]
+fn ranged_cli_describes_real_equipment_and_rejects_invalid_modes() {
+    let info = |id: &str| {
+        serde_json::from_str::<Value>(&success(&["--item-info", id, "--ranged"])).unwrap()
+    };
+    let gun = info("glock_19");
+    assert_eq!(gun["gun"]["skill"], "pistol");
+    assert_eq!(info("9mm")["ammo"]["ammo_type"], "9mm");
+    assert_eq!(info("glockmag")["magazine"]["capacity"], 15);
+    assert_eq!(info("grenade")["explosion"]["fuse"], 5);
+    let audit = success(&["--survival", "--ranged", "--check-data"]);
+    assert!(audit.contains("ranged=true guns=331 ammunition=350 magazines=204 explosives=69"));
+    for args in [
+        &["--ranged"][..],
+        &["--ranged-kit", "glock_19"],
+        &["--survival", "--ranged-kit", "rock"],
+        &["--survival", "--ranged-kit", "__missing__"],
+        &["--survival", "--ranged", "--ranged"],
+        &[
+            "--survival",
+            "--ranged-kit",
+            "ar15",
+            "--ranged-kit",
+            "shortbow",
+        ],
+        &["--survival", "--ranged-kit"],
+    ] {
+        assert!(!run(args).status.success(), "{args:?}");
+    }
+}
+
+/// A bow can draw in the same action as a shot. An encounter uses the
+/// selected map and must not add a relay deadline when the kit is issued.
+#[test]
+fn an_encounter_can_draw_and_fire_a_carried_arrow() {
+    let shot = encounter_replay(PRISON, &["--ranged-kit", "shortbow"], "*.");
+    assert_eq!(shot["ranged"], true);
+    assert_eq!(shot["combat"], true);
+    assert_eq!(shot["ranged_report"]["projectile"], "arrow_wood");
+    assert_eq!(shot["equipment"]["ranged"]["rounds"], 0);
+    assert_eq!(shot["elapsed_moves"], 282);
+    assert_eq!(
+        shot["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["id"] == "arrow_wood" && i["position"].is_null())
+            .unwrap()["rounds"],
+        9
+    );
+}

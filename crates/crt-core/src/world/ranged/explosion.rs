@@ -1,0 +1,213 @@
+//! Detonate throw-activated tools on the world clock. Blast pressure and
+//! fragments use separate ranges, damage channels and armor multipliers.
+
+use super::{ActiveExplosive, RangedReport};
+use crate::{
+    AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
+    ExplosionStats, HitResult, Outcome, Point, World, MOVES_PER_TURN,
+};
+
+fn wave(stats: ExplosionStats, distance: u16, size_penalty: i16) -> u16 {
+    if stats.radius == 0 || distance > stats.radius {
+        return 0;
+    }
+    let size = match size_penalty {
+        30 => 0.5,
+        15 => 0.8,
+        -10 => 1.5,
+        -20 => 2.0,
+        _ => 1.0,
+    };
+    let scale = if distance > stats.radius / 2 {
+        0.5
+    } else {
+        1.0
+    };
+    (f32::from(stats.damage) * size * scale) as u16
+}
+
+fn blast_report(defender: Combatant) -> AttackReport {
+    AttackReport {
+        attacker: Combatant::Player,
+        defender,
+        source: AttackSource::Blast,
+        result: HitResult::Hit,
+        attack_roll: 0,
+        dodge_roll: 0,
+        retaliation: false,
+        part: None,
+        damage: Vec::new(),
+    }
+}
+
+impl World<'_> {
+    pub(super) fn arm_explosive(
+        &mut self,
+        item_id: String,
+        position: Point,
+        stats: ExplosionStats,
+    ) {
+        if stats.fuse == 0 {
+            self.blast(position, stats);
+            return;
+        }
+        let detonate_at = self
+            .elapsed_moves
+            .saturating_add(u64::from(stats.fuse) * u64::from(MOVES_PER_TURN));
+        let pending = &mut self.ranged_state().explosives;
+        let index = pending.partition_point(|bomb| bomb.detonate_at <= detonate_at);
+        pending.insert(
+            index,
+            ActiveExplosive {
+                item_id,
+                position,
+                detonate_at,
+                stats,
+            },
+        );
+    }
+
+    /// Stop the simulation at a fuse deadline even if it falls between
+    /// whole seconds or in the middle of a long action.
+    pub(in crate::world) fn until_detonation(&self, now: u64, slice: u32) -> u32 {
+        let Some(next) = self.active_explosives().first() else {
+            return slice;
+        };
+        next.detonate_at
+            .saturating_sub(now)
+            .clamp(1, u64::from(slice)) as u32
+    }
+
+    pub(in crate::world) fn advance_explosives(&mut self, now: u64) {
+        while self
+            .active_explosives()
+            .first()
+            .is_some_and(|bomb| bomb.detonate_at <= now)
+        {
+            let bomb = self.ranged_state().explosives.remove(0);
+            self.ranged_state().report = Some(RangedReport {
+                projectile: bomb.item_id,
+                target: bomb.position,
+                impact: bomb.position,
+                path: Vec::new(),
+                explosion_radius: bomb.stats.radius,
+                pellets: 0,
+                thrown: None,
+            });
+            self.blast(bomb.position, bomb.stats);
+        }
+    }
+
+    /// ExplosionProcess::is_occluded uses impassability, independent of sight.
+    fn exposed(&self, center: Point, target: Point, radius: u16) -> Option<u16> {
+        let distance = self.distance_to(center, target);
+        if distance > radius
+            || center
+                .line_to(target)
+                .any(|p| p != target && self.obstacle(p))
+        {
+            return None;
+        }
+        Some(distance)
+    }
+
+    pub(super) fn blast(&mut self, center: Point, stats: ExplosionStats) {
+        let extent = stats.radius.max(stats.fragment_range);
+        let mut index = 0;
+        while index < self.zombies.len() {
+            let actor = &self.zombies[index];
+            let Some(distance) = self.exposed(center, actor.position, extent) else {
+                index += 1;
+                continue;
+            };
+            let profile = self.monster_definition(actor.kind).map(|def| &def.combat);
+            let mut report = blast_report(Combatant::Monster(actor.kind.id().to_owned()));
+            let mut hit = |kind, raw: u16, fragment: bool| {
+                if raw == 0 {
+                    return;
+                }
+                let armor = profile.map_or(0, |m| m.resistance(kind));
+                let dealt = if profile.is_some_and(|m| m.immune(kind)) {
+                    0
+                } else if fragment {
+                    stats.fragment_after_armor(armor)
+                } else {
+                    u64::from(raw).saturating_sub((u64::from(armor) * 4).div_ceil(10)) as u16
+                };
+                report.damage.push(DamageReport {
+                    kind,
+                    raw,
+                    dealt,
+                    blocked: raw - dealt,
+                });
+            };
+            if distance <= stats.fragment_range {
+                hit(stats.fragment_type, stats.fragment_damage, true);
+            }
+            hit(
+                DamageType::Bash,
+                wave(stats, distance, profile.map_or(0, |m| m.size_penalty)),
+                false,
+            );
+            if !report.damage.is_empty() {
+                let outcome = self.damage_monster(index, &mut report);
+                if outcome != Outcome::Blocked {
+                    self.combat_state().record(report);
+                }
+                if outcome == Outcome::Killed {
+                    continue;
+                }
+            }
+            index += 1;
+        }
+        if let Some(distance) = self.exposed(center, self.player, extent) {
+            // BN applies fragments before pressure and rolls the latter separately
+            // for vital parts (50–100%) and limbs (75–125%).
+            if distance <= stats.fragment_range && stats.fragment_damage > 0 {
+                for part in BodyPart::MAIN {
+                    self.blast_part(
+                        part,
+                        stats.fragment_type,
+                        stats.fragment_damage,
+                        stats.fragment_armor_percent,
+                    );
+                }
+            }
+            let base = u32::from(wave(stats, distance, 0));
+            if base > 0 {
+                for part in BodyPart::MAIN {
+                    let (low, high, armor) = if part.is_vital() {
+                        (base / 2, base, 50)
+                    } else {
+                        (base * 3 / 4, base * 5 / 4, 40)
+                    };
+                    let damage =
+                        low + self.ranged_state().rolls.below(u64::from(high - low) + 1) as u32;
+                    self.blast_part(
+                        part,
+                        DamageType::Bash,
+                        damage.min(u32::from(u16::MAX)) as u16,
+                        armor,
+                    );
+                }
+            }
+        }
+    }
+
+    fn blast_part(&mut self, part: BodyPart, kind: DamageType, amount: u16, armor: u16) {
+        if amount == 0 {
+            return;
+        }
+        self.resolve_incoming(
+            blast_report(Combatant::Player),
+            part,
+            vec![DamageUnit {
+                kind,
+                amount,
+                penetration: 0,
+            }],
+            false,
+            armor,
+        );
+    }
+}

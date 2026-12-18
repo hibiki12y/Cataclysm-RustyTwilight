@@ -1,0 +1,324 @@
+//! Unmodified firearms, projectiles and thrown items. Keep the signed gun
+//! modifiers separate from ammunition until the player chooses a load.
+
+mod damage;
+mod load;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Serialize;
+
+use super::{Catalog, DamageType, DamageUnit, ItemDefinition};
+use crate::Item;
+use damage::Impact;
+pub(super) use load::{Items, Rules, Slot};
+
+/// Properties of the unloaded weapon. A revolver can list speedloaders and
+/// still have an integral magazine. Magazine ids always use BN's string keys.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GunStats {
+    pub skill: String,
+    pub ammo_types: BTreeSet<String>,
+    pub magazines: BTreeMap<String, BTreeSet<String>>,
+    pub clip_size: u16,
+    pub ammo_to_fire: u16,
+    pub reload_time: u32,
+    pub reload_one: bool,
+    pub reload_and_shoot: bool,
+    pub magazine_well_ml: u64,
+    pub min_strength: u8,
+    pub str_draw: bool,
+    pub str_reload: bool,
+    pub sight_dispersion: u16,
+    /// Untrained attack cost, before drawing an arrow or paying to aim.
+    pub fire_time: u32,
+    handling: i32,
+    divider: f64,
+    projectile: Projectile,
+}
+
+impl GunStats {
+    /// Character::item_reload_cost for one insertion or loading an integral
+    /// gun. Handling excludes the separate cost of obtaining the source.
+    pub fn reload_cost(&self, strength: u8, handling: u32) -> u32 {
+        let cost = self.reload_time.saturating_add(handling);
+        let factor = if self.str_reload {
+            10.0 / f32::from(strength.max(10))
+        } else if self.str_draw && self.min_strength > 1 {
+            f32::from(self.min_strength) / f32::from(strength.max(1))
+        } else {
+            1.0
+        };
+        ((cost as f32 * factor.max(0.25)) as u32).max(25)
+    }
+
+    pub fn integral(&self) -> bool {
+        self.clip_size > 0
+    }
+
+    pub fn accepts_ammo(&self, ammo: &AmmoStats) -> bool {
+        self.ammo_types.contains(&ammo.ammo_type)
+    }
+
+    pub fn accepts_magazine(&self, id: &str) -> bool {
+        !self.integral() && self.magazines.values().any(|mags| mags.contains(id))
+    }
+
+    /// At skill zero the two STR_DRAW thresholds are 75% and 100%.
+    fn draw_modifier(&self, strength: u8) -> f32 {
+        if !self.str_draw || self.min_strength <= 1 || strength >= self.min_strength {
+            1.0
+        } else if u16::from(strength) * 4 < u16::from(self.min_strength) * 3 {
+            0.5
+        } else {
+            0.75
+        }
+    }
+}
+
+/// Fields common to islot_gun and islot_ammo. Some guns reduce ammunition
+/// range and damage, and powerful vehicle ammunition can exceed 65,535 recoil.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+struct Projectile {
+    damage: Vec<Impact>,
+    range: i32,
+    dispersion: i32,
+    recoil: i32,
+    speed: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AmmoStats {
+    pub ammo_type: String,
+    /// Whether this item is named by its caliber's ammunition_type.default.
+    /// A partial catalog may omit either that record or the matching round.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub default_for_type: bool,
+    pub dont_recover_one_in: u16,
+    pub pellets: u16,
+    pub half_angle: u16,
+    projectile: Projectile,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct MagazineStats {
+    pub ammo_types: BTreeSet<String>,
+    pub capacity: u16,
+    pub reload_time: u32,
+}
+
+impl MagazineStats {
+    /// Load a single batch. BN handles the rounds together but charges
+    /// reload_time for every round in the magazine.
+    pub fn reload_cost(&self, qty: u16, handling: u32) -> u32 {
+        self.reload_time
+            .saturating_mul(u32::from(qty))
+            .saturating_add(handling)
+            .max(25)
+    }
+
+    pub fn accepts_ammo(&self, ammo: &AmmoStats) -> bool {
+        self.ammo_types.contains(&ammo.ammo_type)
+    }
+}
+
+/// A blast and its optional second, longer-ranged fragment projectile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct ExplosionStats {
+    pub damage: u16,
+    pub radius: u16,
+    pub fuse: u16,
+    pub fragment_damage: u16,
+    pub fragment_range: u16,
+    pub fragment_type: DamageType,
+    pub fragment_armor_percent: u16,
+}
+
+impl ExplosionStats {
+    pub fn fragment_after_armor(&self, armor: u32) -> u16 {
+        let blocked = (u64::from(armor) * u64::from(self.fragment_armor_percent)).div_ceil(100);
+        u64::from(self.fragment_damage).saturating_sub(blocked) as u16
+    }
+}
+
+/// Per-projectile values. A shotshell spends one round to emit several pellets.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ShotStats {
+    pub damage: Vec<DamageUnit>,
+    pub range: u16,
+    pub dispersion: u16,
+    pub recoil: u32,
+    pub speed: u16,
+    pub fire_time: u32,
+    pub sight_dispersion: u16,
+    pub pellets: u16,
+    pub half_angle: u16,
+    pub explosion: Option<ExplosionStats>,
+    impacts: Vec<Impact>,
+}
+
+impl ShotStats {
+    /// BN first subtracts penetration from armor, scales that remainder,
+    /// then applies the damage multiplier to the damage that got through.
+    pub fn damage_after_armor(&self, kind: DamageType, armor: u32) -> u16 {
+        self.impacts
+            .iter()
+            .find(|impact| impact.kind == kind)
+            .map_or(0, |impact| impact.after_armor(armor))
+    }
+}
+
+impl Catalog {
+    pub fn gun_stats(&self, item: Item) -> Option<&GunStats> {
+        self.items.ranged.guns.get(&item)
+    }
+
+    pub fn ammo_stats(&self, item: Item) -> Option<&AmmoStats> {
+        self.items.ranged.ammo.get(&item)
+    }
+
+    pub fn magazine_stats(&self, item: Item) -> Option<&MagazineStats> {
+        self.items.ranged.magazines.get(&item)
+    }
+
+    pub fn explosion_stats(&self, item: Item) -> Option<ExplosionStats> {
+        self.items.ranged.explosions.get(&item).copied()
+    }
+
+    /// item::gun_damage, gun_range, gun_dispersion, gun_speed and gun_recoil
+    /// for a pristine weapon, at BN's default 60-square view distance.
+    pub fn shot_stats(&self, gun: Item, ammo: Item, strength: u8) -> Option<ShotStats> {
+        let weapon = self.gun_stats(gun)?;
+        let round = self.ammo_stats(ammo)?;
+        if !weapon.accepts_ammo(round) {
+            return None;
+        }
+        let base = &weapon.projectile;
+        let load = &round.projectile;
+        let draw = weapon.draw_modifier(strength);
+        // Slings use the better of the stone's ammunition stats and an
+        // ordinary throw, independently for distance and damage.
+        let mut ammo_range = load.range;
+        let mut ammo_damage = load.damage.as_slice();
+        let stone;
+        if weapon.skill == "throw" {
+            ammo_range = ammo_range.max(i32::from(
+                self.definition_for_item(ammo)?.throw_range(strength),
+            ));
+            let thrown = self
+                .throw_damage(ammo, strength)
+                .iter()
+                .fold(0_u16, |n, hit| n.saturating_add(hit.amount));
+            if thrown > load.damage.first().map_or(0, |unit| unit.after_armor(0)) {
+                stone = [Impact::thrown_bash(thrown)];
+                ammo_damage = &stone;
+            }
+        }
+        let impacts = damage::combine(&base.damage, ammo_damage, draw);
+        let damage = impacts
+            .iter()
+            .map(Impact::unit)
+            .filter(|unit| unit.amount > 0)
+            .collect();
+        let range = base.range.saturating_add(ammo_range).clamp(0, 60);
+        let dispersion = base.dispersion.max(0).saturating_add(load.dispersion);
+        let handling = f64::from(weapon.handling) / 10.0;
+        let factor = if handling > 1.0 {
+            1.0 / handling
+        } else {
+            2.0 - handling
+        };
+        let recoil = f64::from(base.recoil.saturating_add(load.recoil)) * factor;
+        Some(ShotStats {
+            damage,
+            impacts,
+            range: ((range as f32 * draw) as u16).max(1),
+            dispersion: ((f64::from(dispersion) / weapon.divider).round() as u16).max(1),
+            recoil: recoil as u32,
+            speed: base
+                .speed
+                .saturating_add(load.speed)
+                .clamp(0, i32::from(u16::MAX)) as u16,
+            fire_time: weapon.fire_time,
+            sight_dispersion: weapon.sight_dispersion,
+            pellets: round.pellets,
+            half_angle: round.half_angle,
+            explosion: self.explosion_stats(ammo),
+        })
+    }
+
+    /// Only explicit thrown_damage overrides need their own checkpoint field.
+    pub fn thrown_damage(&self, item: Item) -> Option<&[DamageUnit]> {
+        self.items.ranged.thrown.get(&item).map(Vec::as_slice)
+    }
+
+    /// The default thrown attack uses bashing and mass, even for edged weapons.
+    /// throw_damage_projectile adds kinetic damage using the integer speed.
+    pub fn throw_damage(&self, item: Item, strength: u8) -> Vec<DamageUnit> {
+        let weight = self
+            .definition_for_item(item)
+            .map_or(0, |d| d.weight_for(1));
+        self.throw_damage_with_weight(item, strength, weight)
+    }
+
+    /// The base attack belongs to the template. Kinetic energy includes the
+    /// payload of this particular weapon, magazine or filled container.
+    pub(crate) fn throw_damage_with_weight(
+        &self,
+        item: Item,
+        strength: u8,
+        weight_mg: u64,
+    ) -> Vec<DamageUnit> {
+        let Some(def) = self.definition_for_item(item) else {
+            return Vec::new();
+        };
+        let mut damage = self.thrown_damage(item).map_or_else(
+            || {
+                let bash = i64::from(def.bashing).saturating_add(def.weight_mg / 1_000_000);
+                vec![DamageUnit {
+                    kind: DamageType::Bash,
+                    amount: bash.clamp(0, i64::from(u16::MAX)) as u16,
+                    penetration: 0,
+                }]
+            },
+            <[_]>::to_vec,
+        );
+        let speed = u64::from(strength.max(1).ilog2());
+        let kinetic = (weight_mg / 1000).saturating_mul(speed * speed) / 2000;
+        let kinetic = u16::try_from(kinetic).unwrap_or(u16::MAX);
+        if let Some(bash) = damage.iter_mut().find(|d| d.kind == DamageType::Bash) {
+            bash.amount = bash.amount.saturating_add(kinetic);
+        } else if kinetic != 0 {
+            damage.push(DamageUnit {
+                kind: DamageType::Bash,
+                amount: kinetic,
+                penetration: 0,
+            });
+        }
+        damage.retain(|unit| unit.amount > 0);
+        damage
+    }
+}
+
+impl ItemDefinition {
+    /// Character::throw_range at skill zero, without mounts or bionics.
+    /// A charged item contributes the mass and rounded volume of one charge.
+    pub fn throw_range(&self, strength: u8) -> u16 {
+        Self::throw_range_for(strength, self.weight_for(1), self.volume_for(1))
+    }
+
+    pub(crate) fn throw_range_for(strength: u8, weight: u64, volume: u64) -> u16 {
+        let strength = u64::from(strength);
+        let limit = strength * 15 + strength.saturating_sub(8) * 5;
+        if weight / 100_000 > limit {
+            return 0;
+        }
+        let divisor = if weight >= 150_000 {
+            weight / 100_000
+        } else {
+            10 - weight / 15_000
+        };
+        let distance = (strength * 10 / divisor).saturating_sub(volume / 1000);
+        distance.min(strength * 3).max(1) as u16
+    }
+}

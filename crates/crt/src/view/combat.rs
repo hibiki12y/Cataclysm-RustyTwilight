@@ -1,7 +1,9 @@
 //! Review the rolls that have already been resolved. Rendering this panel must
 //! not roll another attack, even when the target or weapon has disappeared.
 
-use crt_core::{ArmorLayer, Combatant, DamageType, HitResult, Item, Outcome, ZombieKind};
+use crt_core::{
+    ArmorLayer, AttackSource, Combatant, DamageType, HitResult, Item, Outcome, ZombieKind,
+};
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
@@ -222,7 +224,11 @@ impl View {
                 let result = self.language.hit_result(&attack.result);
                 let target = attack.part.map_or("", |part| self.language.body_part(part));
                 let suffix = format!("   {result}  {target}");
-                let attacker = self.actor(game, &attack.attacker);
+                let attacker = if attack.source == AttackSource::Blast {
+                    tr("폭발", "Blast")
+                } else {
+                    self.actor(game, &attack.attacker)
+                };
                 let defender = self.actor(game, &attack.defender);
                 // Keep the arrow and both roles even when the attacker has
                 // a long translated name and the result includes a body part.
@@ -235,17 +241,29 @@ impl View {
                     HitResult::Hit => PALE,
                 };
                 lines.push(self.paint(tint, format!("  {left} → {right}{}", suffix.trim_end())));
-                if attack.retaliation {
-                    lines.push(line(tr("접촉 반격", "Contact retaliation")));
-                } else {
-                    lines.push(line(&format!(
+                let rolls = match attack.source {
+                    // Both projectile values are recorded in thousandths
+                    // of a square. They are not opposed melee rolls.
+                    AttackSource::Projectile => format!(
+                        "{} {:.3}    {} {:.3}",
+                        tr("표적 크기", "Target size"),
+                        f64::from(attack.attack_roll) / 1000.0,
+                        tr("탄도 오차", "Shot error"),
+                        f64::from(attack.dodge_roll) / 1000.0,
+                    ),
+                    AttackSource::Blast => tr("폭발 피해", "Blast damage").into(),
+                    AttackSource::Melee if attack.retaliation => {
+                        tr("접촉 반격", "Contact retaliation").into()
+                    }
+                    AttackSource::Melee => format!(
                         "{} {}    {} {}",
                         tr("명중 판정", "Attack roll"),
                         attack.attack_roll,
                         tr("회피 판정", "Dodge roll"),
                         attack.dodge_roll,
-                    )));
-                }
+                    ),
+                };
+                lines.push(line(&rolls));
                 if damage.is_empty() {
                     lines.push(self.paint(DIM, line(tr("피해 없음", "No damage."))));
                 } else {
@@ -258,10 +276,10 @@ impl View {
                             tr("적용", "Dealt"),
                         ),
                     ));
-                    let tint = if matches!(attack.attacker, Combatant::Player) {
-                        MINT
-                    } else {
+                    let tint = if matches!(attack.defender, Combatant::Player) {
                         DANGER
+                    } else {
+                        MINT
                     };
                     for row in damage {
                         lines.push(self.paint(
@@ -310,6 +328,9 @@ impl View {
                     ));
                 }
             }
+            None if world.ranged_report().is_some() => {
+                lines.push(line(tr("아무도 맞지 않았습니다.", "No one was hit.")));
+            }
             None => {
                 lines.push(line(tr(
                     "직전 행동에서 주고받은 공격이 없습니다.",
@@ -324,7 +345,16 @@ impl View {
                     "사거리 무기는 / 다음에 방향을 고르세요.",
                     "For a reach weapon, press / then a direction.",
                 )));
+                if world.ranged_enabled() {
+                    lines.push(line(tr(
+                        "* 조준   + 집중   . 발사   ; 물건 선택 후 @ 투척",
+                        "* aim   + steady   . fire   ; select, then @ throw",
+                    )));
+                }
             }
+        }
+        if let Some(impact) = self.impact_line(game, cols).filter(|_| lines.len() < 16) {
+            lines.push(impact);
         }
         lines.push(line(if pages > 1 {
             tr(

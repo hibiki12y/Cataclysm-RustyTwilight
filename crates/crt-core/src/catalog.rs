@@ -7,6 +7,7 @@ mod injury;
 mod items;
 mod monsters;
 mod protection;
+mod ranged;
 mod stamina;
 mod weapon;
 
@@ -26,6 +27,7 @@ pub use injury::{BandageTreatment, InjuryRules};
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub use monsters::MonsterDefinition;
 pub use protection::{ArmorLayer, ArmorProfile};
+pub use ranged::{AmmoStats, ExplosionStats, GunStats, MagazineStats, ShotStats};
 pub use stamina::StaminaRules;
 pub use weapon::{DurabilityStats, WeaponStats};
 
@@ -507,7 +509,14 @@ impl Sources {
             | "FUEL" | "GUNMOD" | "BATTERY" | "BIONIC_ITEM" => {
                 return self.items.add(text, file, index)
             }
-            "EXTERNAL_OPTION" => return self.stamina.add(&serde_json::from_str(text)?),
+            "EXTERNAL_OPTION" => {
+                let record = serde_json::from_str(text)?;
+                self.stamina.add(&record)?;
+                return self.items.ranged.add(&record);
+            }
+            "skill" | "ammo_effect" | "ammunition_type" => {
+                return self.items.ranged.add(&serde_json::from_str(text)?)
+            }
             "body_part" => {
                 let record = serde_json::from_str(text)?;
                 self.hit_weights.add(&record)?;

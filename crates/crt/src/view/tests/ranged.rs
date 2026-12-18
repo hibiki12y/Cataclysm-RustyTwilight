@@ -1,0 +1,513 @@
+//! Drive the normal item menu, aiming cursor and map with real BN equipment.
+//! Two slow targets are visible. A third sits behind a wall on the firing lane.
+
+use super::*;
+
+const EAST: Point = Point { x: 10, y: 5 };
+const SOUTH: Point = Point { x: 5, y: 12 };
+const HIDDEN: Point = Point { x: 16, y: 6 };
+
+fn range() -> Session<'static> {
+    range_with_survivor(Survivor::new(crate::tests::catalog()))
+}
+
+fn range_with_survivor(survivor: Survivor) -> Session<'static> {
+    let data = crate::tests::catalog();
+    let mut rows = vec![".".repeat(46); 18];
+    rows[6].replace_range(12..13, "#");
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": rows, "fill_ter":"t_floor", "terrain":{"#":"t_wall"}
+    }))
+    .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 4, y: 6 }).unwrap();
+    world.set_survivor(survivor).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
+    let rack = Point { x: 5, y: 6 };
+    for id in ["glock_19", "glockmag", "grenade", "9mm"] {
+        world.place_single_by_id(rack, id).unwrap();
+    }
+    for position in [EAST, SOUTH, HIDDEN] {
+        world
+            .spawn_zombie(
+                position,
+                ZombieStats {
+                    hp: if position == HIDDEN { 1234 } else { 1000 },
+                    speed: 1,
+                    vision_night: 1,
+                    melee_dice: 1,
+                    melee_dice_sides: 1,
+                    attack_cost: 100,
+                },
+            )
+            .unwrap();
+    }
+    let mut mission = encounter(34, false).mission;
+    mission.world = world;
+    Session::new(mission)
+}
+
+fn loaded() -> Session<'static> {
+    let mut session = range();
+    session.replay("d;1e:").unwrap();
+    assert_eq!(session.mission.last.unwrap().0, Outcome::Reloaded);
+    session
+}
+
+fn check_views(game: &Session, labels: &[(&str, &str)]) {
+    for lang in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (76, 21), (80, 24)] {
+            let screen = sized_frame(game, lang, cols, rows);
+            for &(ko, en) in labels {
+                let label = lang.text(ko, en);
+                assert!(screen.contains(label), "{label}: {screen}");
+            }
+            assert!(!screen.contains("HP 1234"), "{screen}");
+        }
+    }
+}
+
+/// The cursor is free and viewport-independent. Cycle targets both ways, move
+/// onto a hidden enemy, pan to the map edge and cancel without spending a turn.
+#[test]
+fn cursor_cycles_only_visible_monsters_and_scrolls_to_the_edge() {
+    let mut game = loaded();
+    let before = frame(&game, Language::En);
+    let actions = game.commands().to_owned();
+    let elapsed = game.mission.world.elapsed_moves();
+    game.key('*').unwrap();
+    assert_eq!(game.mode, Mode::Aim);
+    assert_eq!(game.aim.unwrap().target, EAST);
+    check_views(
+        &game,
+        &[
+            ("조준 · 일시 정지", "AIM · PAUSED"),
+            ("X  (10,5)", "X  (10,5)"),
+            ("장전 15/15", "Ammo 15/15"),
+            ("사선 확보", "Clear line"),
+            ("좀비", "Zombie"),
+            ("HP 1000", "HP 1000"),
+            ("반동", "Recoil"),
+            ("분산", "Dispersion"),
+            ("Q 종료", "Q quit"),
+        ],
+    );
+    for (key, point) in [(']', SOUTH), (']', EAST), ('[', SOUTH), ('[', EAST)] {
+        game.key(key).unwrap();
+        assert_eq!(game.aim.unwrap().target, point);
+    }
+    game.key('d').unwrap();
+    check_views(&game, &[("! 사선에 생물 10,5", "! In the way 10,5")]);
+    game.replay("asdddddd").unwrap();
+    assert_eq!(game.aim.unwrap().target, HIDDEN);
+    check_views(
+        &game,
+        &[
+            ("× 장애물 12,6", "× Blocked 12,6"),
+            ("보이지 않음", "Out of sight"),
+        ],
+    );
+    game.replay(&"d".repeat(29)).unwrap();
+    assert!(game.key('d').is_err());
+    check_views(
+        &game,
+        &[("X  (45,6)", "X  (45,6)"), ("사거리 안", "in range")],
+    );
+    for key in ['i', 'f', '?', ';', ',', '!', '5'] {
+        assert!(game.key(key).is_err());
+    }
+    game.key('*').unwrap();
+    assert_eq!(game.aim, None);
+    assert_eq!(game.commands(), actions);
+    assert_eq!(game.mission.world.elapsed_moves(), elapsed);
+    assert_eq!(frame(&game, Language::En), before);
+}
+
+/// The time shown by the sight is the time paid by '+' and '.'. Check that
+/// replaying only committed cursor destinations reproduces the same projectile.
+#[test]
+fn paid_aim_and_shot_replay_without_cursor_detours() {
+    let mut mission = range().mission;
+    mission.world.injure(BodyPart::LegL, 40).unwrap();
+    let mut game = Session::new(mission);
+    game.replay("d;1e:*]ad").unwrap();
+    let world = &game.mission.world;
+    let initial = world.shot_preview(SOUTH).unwrap();
+    let aim = u64::from(world.elapsed_cost(initial.aim_cost));
+    let recoil = world.recoil();
+    assert!(aim > u64::from(initial.aim_cost));
+    check_views(
+        &game,
+        &[(
+            &format!("+ 조준 {}s", seconds(aim)),
+            &format!("+ Aim {}s", seconds(aim)),
+        )],
+    );
+    game.key('+').unwrap();
+    assert_eq!(game.mission.last, Some((Outcome::Aimed, aim)));
+    assert_eq!(game.mode, Mode::Aim);
+    assert_eq!(game.aim.unwrap().target, SOUTH);
+    let world = &game.mission.world;
+    assert!(world.recoil() < recoil);
+    assert_eq!(world.aim_target(), Some(SOUTH));
+    let next = world.shot_preview(SOUTH).unwrap();
+    assert!(next.dispersion < initial.dispersion);
+    let shot = u64::from(world.elapsed_cost(next.move_cost));
+    let settled = world.recoil();
+    game.key(']').unwrap();
+    check_views(&game, &[("반동 3000", "Recoil 3000")]);
+    assert_eq!(game.mission.world.recoil(), settled);
+    game.key('[').unwrap();
+    check_views(
+        &game,
+        &[(&format!("반동 {settled}"), &format!("Recoil {settled}"))],
+    );
+    check_views(
+        &game,
+        &[(
+            &format!(". 발사 {}s", seconds(shot)),
+            &format!(". Fire {}s", seconds(shot)),
+        )],
+    );
+    game.key('.').unwrap();
+    assert_eq!(game.mission.last, Some((Outcome::Fired, shot)));
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.aim, None);
+    assert_eq!(game.mission.world.wielded_ranged().unwrap().rounds, 14);
+    let report = game.mission.world.ranged_report().unwrap();
+    assert_eq!(report.target, SOUTH);
+    check_views(
+        &game,
+        &[("목표 (5,12)", "Target (5,12)"), ("착탄", "Impact")],
+    );
+    let mut other = Session::new(game.initial.clone());
+    other.replay(game.commands()).unwrap();
+    assert_eq!(other.mode, Mode::Move);
+    assert_eq!(other.commands(), game.commands());
+    assert_eq!(other.mission.world.ranged_report(), Some(report));
+    assert_eq!(frame(&other, Language::En), frame(&game, Language::En));
+}
+
+/// Reloading inside the sight closes it. The attached magazine then vanishes
+/// from the carried list until unload restores the original physical id.
+#[test]
+fn reload_unload_and_failed_shots_preserve_the_correct_magazine() {
+    let mut game = range();
+    check_views(&game, &[("* 조준", "* aim"), (": 장전", ": load")]);
+    game.replay("d;1e*").unwrap();
+    let time = game.mission.world.elapsed_moves();
+    check_views(&game, &[("탄창", "magazine"), (": 장전", ": Reload")]);
+    game.key('.').unwrap();
+    assert_eq!(game.mission.last, Some((Outcome::NoMagazine, 0)));
+    assert_eq!(game.mission.world.elapsed_moves(), time);
+    game.replay("*:").unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.aim, None);
+    assert_eq!(game.mission.world.instance(2), None);
+    game.key('i').unwrap();
+    check_views(
+        &game,
+        &[("장전 15/15", "Ammo 15/15"), ("탄창 #2", "Mag #2")],
+    );
+    game.replay(";1").unwrap();
+    check_views(
+        &game,
+        &[("장전 15/15", "Ammo 15/15"), ("- 탄약 빼기", "- unload")],
+    );
+    game.cancel();
+    game.replay("*-").unwrap();
+    assert_eq!(game.mission.last.unwrap().0, Outcome::Unloaded);
+    assert_eq!(game.mission.world.instance(2).unwrap().position, None);
+    let mut other = range();
+    other.replay(game.commands()).unwrap();
+    assert_eq!(frame(&other, Language::Ko), frame(&game, Language::Ko));
+}
+
+/// Select the real grenade from the bag. Cancellation keeps it, confirmation
+/// arms it and the displayed fuse follows world time through the next wait.
+#[test]
+fn thrown_grenade_warns_until_the_blast_and_replays() {
+    let mut game = loaded();
+    game.replay(";3").unwrap();
+    check_views(&game, &[("@ 투척", "@ throw"), ("신관 5s", "Fuse 5s")]);
+    game.key('@').unwrap();
+    assert_eq!(game.aim.unwrap().thrown, Some(3));
+    assert!(game.key('+').is_err());
+    check_views(
+        &game,
+        &[
+            ("투척 · 일시 정지", "THROW · PAUSED"),
+            ("신관 5s", "Fuse 5s"),
+            ("반경 2", "Radius 2"),
+            ("파편 사거리 7", "Fragment range 7"),
+        ],
+    );
+    game.cancel();
+    assert!(game.mission.world.can_throw(3));
+    assert!(game.mission.world.active_explosives().is_empty());
+    game.replay(";3@].").unwrap();
+    assert_eq!(game.mission.last.unwrap().0, Outcome::Thrown);
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.ranged_report().unwrap().target, SOUTH);
+    assert!(!game.mission.world.can_throw(3));
+    let blast = game.mission.world.active_explosives()[0].clone();
+    for _ in 0..2 {
+        let left = seconds(blast.detonate_at - game.mission.world.elapsed_moves());
+        check_views(
+            &game,
+            &[
+                (
+                    &format!("^ 폭발까지 {left}s"),
+                    &format!("^ Blast in {left}s"),
+                ),
+                ("반경 2", "Radius 2"),
+                ("파편 7", "Fragments 7"),
+            ],
+        );
+        game.key('5').unwrap();
+    }
+    for _ in 0..5 {
+        if game.mission.world.active_explosives().is_empty() {
+            break;
+        }
+        game.key('5').unwrap();
+    }
+    assert!(game.mission.world.active_explosives().is_empty());
+    assert!(!frame(&game, Language::En).contains("Blast in"));
+    check_views(&game, &[("폭발 (", "Detonation (")]);
+    game.key('?').unwrap();
+    check_views(&game, &[("폭발 피해", "Blast damage")]);
+    game.key('?').unwrap();
+    let mut other = range();
+    other.replay(game.commands()).unwrap();
+    assert_eq!(frame(&other, Language::En), frame(&game, Language::En));
+}
+
+/// A deadline reached during paid aim must close the cursor. Both replay and
+/// restart then begin in movement mode, and older runs reject all new keys.
+#[test]
+fn final_aim_and_restart_clear_transient_target_state() {
+    let mut old = prison();
+    for key in ['*', ':', '-', '+', '@'] {
+        assert!(old.key(key).is_err());
+    }
+    let mut game = loaded();
+    game.mission.limit = game.mission.world.elapsed_moves() + 1;
+    game.initial.limit = game.mission.limit;
+    game.replay("*+").unwrap();
+    assert_eq!(game.mission.phase, Phase::TimedOut);
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.aim, None);
+    let mut replay = Session::new(game.initial.clone());
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(replay.mode, Mode::Move);
+    assert_eq!(replay.aim, None);
+    assert_eq!(frame(&replay, Language::Ko), frame(&game, Language::Ko));
+    game.replay("r*dR").unwrap();
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.aim, None);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
+/// A player may inspect a square without a weapon. Failed aiming is free and
+/// cancels to a reproducible status, including after a subsequent movement.
+#[test]
+fn unarmed_sight_rejects_a_shot_without_changing_the_game_clock() {
+    let mut game = range();
+    game.replay("*+").unwrap();
+    assert_eq!(game.mode, Mode::Aim);
+    assert_eq!(game.mission.last, Some((Outcome::NoGun, 0)));
+    check_views(
+        &game,
+        &[("원거리 무기를 먼저", "Wield a ranged weapon first.")],
+    );
+    game.replay("].").unwrap();
+    assert_eq!(game.aim, None);
+    assert_eq!(game.mission.last, Some((Outcome::NoGun, 0)));
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    let mut replay = range();
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(frame(&replay, Language::En), frame(&game, Language::En));
+    game.key('d').unwrap();
+    let mut direct = range();
+    direct.key('d').unwrap();
+    assert_eq!(game.commands(), direct.commands());
+    assert_eq!(frame(&direct, Language::Ko), frame(&game, Language::Ko));
+}
+
+/// Throw an ordinary, unequipped magazine through the filtered bag. The
+/// replay must refer to the physical id and leave that same copy on the map.
+#[test]
+fn throwing_a_filtered_item_keeps_its_id_and_does_not_arm_it() {
+    let mut game = range();
+    game.replay("d;/glockmag.@").unwrap();
+    assert_eq!(game.aim.unwrap().thrown, Some(2));
+    assert_eq!(game.menu, Default::default());
+    game.replay("[]ad.").unwrap();
+    assert_eq!(game.mission.last.unwrap().0, Outcome::Thrown);
+    let world = &game.mission.world;
+    let shot = world.ranged_report().unwrap();
+    assert_eq!(shot.thrown, Some(2));
+    assert_eq!(world.instance(2).unwrap().position, Some(shot.impact));
+    assert!(world.active_explosives().is_empty());
+    assert!(game.commands().ends_with(";2@."));
+    let mut other = range();
+    other.replay(game.commands()).unwrap();
+    assert_eq!(other.mission.world.ranged_report(), Some(shot));
+    check_views(&game, &[("목표 (10,5)", "Target (10,5)"), ("#2", "#2")]);
+    game.key('?').unwrap();
+    check_views(
+        &game,
+        &[
+            ("표적 크기", "Target size"),
+            ("탄도 오차", "Shot error"),
+            ("착탄", "Impact"),
+        ],
+    );
+    assert!(!frame(&game, Language::En).contains("Dodge roll"));
+}
+
+/// The mass of a loaded pistol shortens its throw. Move beyond reach and
+/// compare the maximum shown on screen with the engine's in-range preview.
+#[test]
+fn throwing_a_loaded_pistol_uses_the_magazine_and_cartridge_weight() {
+    let mut game = range();
+    game.replay("d;1e").unwrap();
+    let empty = game.mission.world.throw_preview(1, EAST).unwrap().range;
+    game.replay(":;1@").unwrap();
+    let full = game.mission.world.throw_preview(1, EAST).unwrap().range;
+    assert!(full < empty);
+    game.replay(&"d".repeat(20)).unwrap();
+    check_views(
+        &game,
+        &[(&format!("최대 거리 {full}"), &format!("Max range {full}"))],
+    );
+    game.key('*').unwrap();
+    assert_eq!(game.mission.world.wielded_ranged().unwrap().rounds, 15);
+}
+
+/// Move the cursor back onto the player to check self-targeting. Invalid
+/// confirmation cannot spend a round, and an aimed empty tile still replays.
+#[test]
+fn empty_firing_lane_allows_aiming_but_never_fires_at_the_player() {
+    let mut game = loaded();
+    game.replay("*aaaaas").unwrap();
+    assert_eq!(game.aim.unwrap().target, game.mission.world.player());
+    let before = game.mission.world.elapsed_moves();
+    game.key('.').unwrap();
+    assert_eq!(game.mission.last, Some((Outcome::OutOfRange, 0)));
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert_eq!(game.mission.world.wielded_ranged().unwrap().rounds, 15);
+    game.replay("*wwww").unwrap();
+    let target = game.aim.unwrap().target;
+    for _ in 0..70 {
+        if game.mission.world.shot_preview(target).unwrap().aim_cost == 0 {
+            break;
+        }
+        game.key('+').unwrap();
+    }
+    check_views(&game, &[("조준 완료", "Fully aimed")]);
+    let steady = game.mission.world.elapsed_moves();
+    game.key('+').unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), steady);
+    check_views(&game, &[("더 정밀하게 조준", "Already at maximum aim.")]);
+    game.key('.').unwrap();
+    assert_eq!(game.mission.world.ranged_report().unwrap().target, target);
+    let mut other = range();
+    other.replay(game.commands()).unwrap();
+    assert_eq!(frame(&other, Language::Ko), frame(&game, Language::Ko));
+}
+
+/// Drawing and running can both fail from exhaustion. On a fresh, winded
+/// survivor, check that each key explains its own requirement without acting.
+#[test]
+fn exhausted_archer_gets_distinct_draw_and_running_messages() {
+    let data = crate::tests::catalog();
+    let mut mission = range_with_survivor(Survivor {
+        stamina: 0,
+        ..Survivor::new(data)
+    })
+    .mission;
+    let world = &mut mission.world;
+    let bow = world
+        .give_starting_item(data.item_kind("shortbow").unwrap())
+        .unwrap();
+    world
+        .give_starting_item(data.item_kind("arrow_wood").unwrap())
+        .unwrap();
+    world.wield_starting_item(bow).unwrap();
+    let mut game = Session::new(mission);
+    game.key('*').unwrap();
+    let draw = [("활시위를 당길", "Too tired to draw")];
+    check_views(&game, &draw);
+    game.key('.').unwrap();
+    assert_eq!(game.mission.last, Some((Outcome::TooTired, 0)));
+    check_views(&game, &draw);
+    game.key('!').unwrap();
+    assert_eq!(game.mission.last, Some((Outcome::TooTired, 0)));
+    check_views(&game, &[("10%를 넘어야", "Need over 10% stamina")]);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
+/// Detaching a partly fired magazine preserves its contents. Emptying it
+/// returns the rounds to the same loose pack and clears the loaded label.
+#[test]
+fn detached_magazine_and_loose_ammo_have_separate_remaining_counts() {
+    let mut game = loaded();
+    game.replay("*.-;2").unwrap();
+    check_views(
+        &game,
+        &[
+            ("잔탄 14", "Rounds left 14"),
+            ("9mm ×14", "9mm ×14"),
+            ("35발", "35 rd"),
+        ],
+    );
+    game.cancel();
+    game.replay("-;4").unwrap();
+    check_views(&game, &[("49발", "49 rd")]);
+    assert!(!frame(&game, Language::En).contains("9mm ×14"));
+    assert!(game.mission.world.magazine_load(2).is_none());
+    assert_eq!(game.mission.world.loose_rounds(4), Some(49));
+}
+
+/// A bow draws from carried packs. Fire once without reloading in the real
+/// valley and check that neither spare packs nor recovered arrows confuse the HUD.
+#[test]
+fn bow_kit_counts_only_carried_arrows_when_drawing_automatically() {
+    let data = crate::tests::catalog();
+    let mut mission = crate::mission::Start {
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ranged_kit: Some("shortbow"),
+        ..Default::default()
+    }
+    .build(data, None)
+    .unwrap();
+    let arrows = data.item_kind("arrow_wood").unwrap();
+    let spare = mission.world.give_starting_item(arrows).unwrap();
+    let mut game = Session::new(mission);
+    check_views(&game, &[("자동 20", "Auto 20"), ("* 조준", "* aim")]);
+    game.replay("*dd").unwrap();
+    check_views(
+        &game,
+        &[("자동 20", "Auto 20"), ("Enter 발사", "Enter fire")],
+    );
+    game.key('.').unwrap();
+    assert_eq!(game.mission.last.unwrap().0, Outcome::Fired);
+    check_views(&game, &[("자동 19", "Auto 19")]);
+    game.replay(&format!(";{spare}.")).unwrap();
+    check_views(&game, &[("자동 9", "Auto 9")]);
+    game.key('i').unwrap();
+    check_views(
+        &game,
+        &[
+            ("자동 9", "Auto 9"),
+            ("나무 화살", "wooden broadhead arrow"),
+        ],
+    );
+    game.key('r').unwrap();
+    check_views(&game, &[("자동 20", "Auto 20")]);
+}

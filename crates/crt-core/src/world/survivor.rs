@@ -174,16 +174,15 @@ impl World<'_> {
         PLAYER_DAMAGE.saturating_add(bonus)
     }
 
-    /// The catalog describes the empty shell, independent of its current liquid.
+    /// Swing the actual mass of a filled container or a loaded gun.
     fn swing_stats(&self, item: Item) -> Option<WeaponStats> {
         let base = self.weapon_stats(item)?;
-        if self.item_definition(item)?.container.is_none() {
+        if self.item_definition(item)?.container.is_none()
+            && !(self.ranged_enabled() && self.map.catalog().gun_stats(item).is_some())
+        {
             return Some(base);
         }
-        let Some(id) = self
-            .preferred_gear_id(item)
-            .filter(|&id| self.contents(id).is_some())
-        else {
+        let Some(id) = self.preferred_gear_id(item) else {
             return Some(base);
         };
         let (weight, volume) = self.dimensions(self.instance(id)?);

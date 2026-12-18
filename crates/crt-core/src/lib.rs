@@ -11,19 +11,20 @@ mod world;
 
 pub use attitude::{FactionRelation, MonsterAttitude};
 pub use catalog::{
-    ArmorLayer, ArmorProfile, ArmorStats, BandageStats, BandageTreatment, BatteryStats, BodyPart,
-    Catalog, ContainerStats, DamageType, DamageUnit, Definition, DurabilityStats, InjuryRules,
-    ItemDefinition, MonsterCombat, MonsterDefinition, Side, StaminaRules, WeaponStats, ZombieKind,
-    ZombieStats,
+    AmmoStats, ArmorLayer, ArmorProfile, ArmorStats, BandageStats, BandageTreatment, BatteryStats,
+    BodyPart, Catalog, ContainerStats, DamageType, DamageUnit, Definition, DurabilityStats,
+    ExplosionStats, GunStats, InjuryRules, ItemDefinition, MagazineStats, MonsterCombat,
+    MonsterDefinition, ShotStats, Side, StaminaRules, WeaponStats, ZombieKind, ZombieStats,
 };
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, Map, Route};
 pub use mapgen::{GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
 pub use world::{
-    Action, ArmorDamage, AttackReport, BatteryState, CombatReport, Combatant, DamageReport,
-    HitResult, Injuries, InjuryKind, Item, ItemInstance, LiquidStack, Load, Monster, Outcome,
-    PartHealth, Survivor, WeaponCondition, WeaponWear, WeaponWearEvent, World, Zombie,
-    MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
+    Action, ActiveExplosive, ArmorDamage, AttackReport, AttackSource, BatteryState, CombatReport,
+    Combatant, DamageReport, HitResult, Injuries, InjuryKind, Item, ItemInstance, LiquidStack,
+    Load, Monster, Outcome, PartHealth, RangedPreview, RangedReport, RangedWeaponState, Survivor,
+    WeaponCondition, WeaponWear, WeaponWearEvent, World, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE,
+    PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

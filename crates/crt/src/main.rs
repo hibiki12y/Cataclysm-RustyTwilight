@@ -27,7 +27,7 @@ const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select d
 const HELP: &str =
     "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--encounter MAP_ID]
     [--strength N] [--dexterity N] [--melee N] [--stamina N]
-    [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
+    [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
     [--weapon-wear normal|always|off] [--load PATH] [--save PATH]
     [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
@@ -42,6 +42,13 @@ const HELP: &str =
   --encounter MAP_ID  Explore a populated BN sector without a relay or time limit.
                       Uses survival rules and seed 42 by default. Try
                       --encounter prison_1_b_9_hidden --replay ssss
+  --ranged         Enable firearms, bows, throwing, combat and injuries. Use with
+                   --survival, --encounter or --item-info. Use : to reload, - to unload,
+                   * to target, [ or ] to cycle, + to aim and . to fire. * cancels.
+                   To throw an item, use ; then its number and @, aim and press .
+  --ranged-kit ID  Start with an unloaded weapon, compatible ammunition, any required
+                   magazine and a grenade if available. Enables --ranged. Try
+                   --survival --ranged-kit glock_19 --replay ':*d+.'
   --combat         Enable hit, dodge and critical rolls, typed damage, layered clothing,
                    armor wear and injuries. Use ? for the last exchange, [ and ] to page.
                    Also works with --item-info ID and --monster-info ID.
@@ -206,6 +213,8 @@ fn main() -> Result<()> {
     let mut survival = false;
     let mut injuries = false;
     let mut combat = false;
+    let mut ranged = false;
+    let mut ranged_kit = None;
     let mut wound = None;
     let mut encounter = None;
     let mut manual = false;
@@ -264,6 +273,23 @@ fn main() -> Result<()> {
                 };
                 ensure!(!*enabled, "{flag} can only be used once");
                 *enabled = true;
+                continue;
+            }
+            Some("--ranged") => {
+                ensure!(!ranged, "--ranged can only be used once");
+                ranged = true;
+                continue;
+            }
+            Some("--ranged-kit") => {
+                ensure!(ranged_kit.is_none(), "--ranged-kit can only be used once");
+                let id = args
+                    .next()
+                    .and_then(|v| v.into_string().ok())
+                    .filter(|id| {
+                        !id.is_empty() && !id.starts_with("--") && !id.chars().any(char::is_control)
+                    })
+                    .context("--ranged-kit requires a weapon id")?;
+                ranged_kit = Some(id);
                 continue;
             }
             Some("--combat") => {
@@ -426,6 +452,16 @@ fn main() -> Result<()> {
         );
         survival = true;
     }
+    ensure!(
+        ranged_kit.is_none() || survival,
+        "--ranged-kit requires --survival or --encounter"
+    );
+    ensure!(
+        !ranged || survival || matches!(command, Command::ItemInfo(_)),
+        "--ranged requires --survival, --encounter or --item-info"
+    );
+    let ranged = ranged || ranged_kit.is_some();
+    let combat = combat || ranged;
     let inspect = matches!(command, Command::ItemInfo(_) | Command::MonsterInfo(_));
     ensure!(
         !combat || survival || inspect,
@@ -436,7 +472,7 @@ fn main() -> Result<()> {
     let custom_stats = stats != SurvivorOptions::default();
     ensure!(
         load_path.is_none() || (seed.is_none() && !survival && !combat && injury_start.is_none() && !custom_stats && shelter_item.is_none() && kit == ShelterKit::Standard && weapon_wear.is_none() && !manual && !dangerous),
-        "--load restores its own seed, mode and survivor. Omit --seed, --survival, --combat, --injuries, --wound, --shelter-item, --water-kit, --armor-kit, --weapon-wear, pickup and survivor options"
+        "--load restores its own seed, mode and survivor. Omit --seed, --survival, --ranged, --ranged-kit, --combat, --injuries, --wound, --shelter-item, --water-kit, --armor-kit, --weapon-wear, pickup and survivor options"
     );
     ensure!(
         injury_start.is_none() || survival,
@@ -527,6 +563,8 @@ fn main() -> Result<()> {
         weapon_wear,
         injury_start,
         combat,
+        ranged,
+        ranged_kit: ranged_kit.as_deref(),
     };
     match command {
         Command::ListMonsters => {
@@ -581,6 +619,15 @@ fn main() -> Result<()> {
                     armor_details(&mut fields["armor"], profile, 0);
                 }
             }
+            if ranged {
+                fields["gun"] = serde_json::to_value(data.gun_stats(item))?;
+                fields["ammo"] = serde_json::to_value(data.ammo_stats(item))?;
+                fields["magazine"] = serde_json::to_value(data.magazine_stats(item))?;
+                fields["explosion"] = serde_json::to_value(data.explosion_stats(item))?;
+                fields["throw_damage"] = serde_json::to_value(data.throw_damage(item, 8))?;
+                fields["throw_range"] =
+                    serde_json::to_value(data.definition_for_item(item).map(|d| d.throw_range(8)))?;
+            }
             if combat {
                 if let Some(def) = data.definition_for_item(item) {
                     fields["conductive"] = def.conductive.into();
@@ -628,6 +675,18 @@ fn main() -> Result<()> {
                     suffix.push_str(&format!(
                         " combat=true combat_weapons={weapons} combat_armor={armor}"
                     ));
+                }
+                if ranged {
+                    let kinds = || data.item_ids().filter_map(|id| data.item_kind(id));
+                    let guns = kinds().filter(|&k| data.gun_stats(k).is_some()).count();
+                    let ammunition = kinds().filter(|&k| data.ammo_stats(k).is_some()).count();
+                    let magazines = kinds()
+                        .filter(|&k| data.magazine_stats(k).is_some())
+                        .count();
+                    let explosives = kinds()
+                        .filter(|&k| data.explosion_stats(k).is_some())
+                        .count();
+                    suffix.push_str(&format!(" ranged=true guns={guns} ammunition={ammunition} magazines={magazines} explosives={explosives}"));
                 }
                 if let Some(injuries) = mission.world.injuries() {
                     suffix.push_str(" injuries=true");
@@ -689,6 +748,12 @@ fn main() -> Result<()> {
                     ),
                     Some(_) => eprintln!("seed={seed} survival=true"),
                     None => eprintln!("seed={seed}"),
+                }
+            }
+            if ranged {
+                eprintln!("ranged=true");
+                if let Some(id) = &ranged_kit {
+                    eprintln!("ranged_kit={id}");
                 }
             }
             if combat {
@@ -783,6 +848,9 @@ fn main() -> Result<()> {
             }
             if matches!(command, Command::Replay(_)) {
                 let mut state = report(&session.mission);
+                if let Some(aim) = session.aim {
+                    state["aim"] = serde_json::to_value(aim)?;
+                }
                 if session.mode == Mode::Treat {
                     state["treatment_pending"] = true.into();
                 }
@@ -866,6 +934,14 @@ fn armor_report(stats: ArmorStats, side: Option<Side>) -> serde_json::Value {
     serde_json::json!({
         "slot":slot, "covers":covers, "protection":stats.protection,
         "coverage":stats.coverage, "encumbrance":stats.encumbrance,
+    })
+}
+
+fn gun_report(world: &crt_core::World, gun: crt_core::RangedWeaponState) -> serde_json::Value {
+    serde_json::json!({
+        "weapon":world.item_id(gun.weapon), "magazine":gun.magazine.map(|i|world.item_id(i)),
+        "magazine_instance":gun.magazine_id, "ammo":gun.ammo.map(|i|world.item_id(i)),
+        "rounds":gun.rounds, "capacity":gun.capacity,"range":gun.range,
     })
 }
 
@@ -969,6 +1045,18 @@ fn report(game: &Mission) -> serde_json::Value {
             "covers": covers,
         });
         let world = &game.world;
+        if world.ranged_enabled() {
+            result["ranged"] = true.into();
+            result["ranged_report"] = json!(world.ranged_report());
+            result["recoil"] = world.recoil().into();
+            result["aim_target"] = json!(world.aim_target());
+            result["active_explosives"] = json!(world.active_explosives());
+            result["reload_cost"] = json!(world.reload_cost().map(|cost| world.elapsed_cost(cost)));
+            result["equipment"]["ranged"] = world
+                .wielded_ranged()
+                .map(|gun| gun_report(world, gun))
+                .unwrap_or_default();
+        }
         if world.combat_enabled() {
             result["combat"] = true.into();
             result["combat_report"] = json!(world.combat_report());
@@ -1062,6 +1150,22 @@ fn report(game: &Mission) -> serde_json::Value {
                             );
                         }
                     }
+                }
+                if game.world.ranged_enabled() {
+                    let world = &game.world;
+                    if let Some(gun) = world.ranged_weapon(it.id) {
+                        instance["gun"] = gun_report(world, gun);
+                    }
+                    if let Some(count) = world.loose_rounds(it.id) {
+                        instance["rounds"] = count.into();
+                    }
+                    if let Some((ammo, rounds)) = world.magazine_load(it.id) {
+                        instance["ammo"] = world.item_id(ammo).into();
+                        instance["rounds"] = rounds.into();
+                    }
+                    let (weight, volume) = world.dimensions(it);
+                    instance["weight_mg"] = weight.into();
+                    instance["volume_ml"] = volume.into();
                 }
                 if let Some(condition) = game.world.weapon_condition(it.id) {
                     instance["weapon_condition"] = json!(condition);

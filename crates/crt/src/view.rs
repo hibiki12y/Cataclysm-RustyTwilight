@@ -6,6 +6,7 @@ mod hands;
 mod inventory;
 mod items;
 mod preview;
+mod ranged;
 #[cfg(test)]
 mod tests;
 mod treatment;
@@ -21,6 +22,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::controls::{gear_key, Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
+use ranged::Sight;
 
 const RUST: u8 = 209;
 const AMBER: u8 = 221;
@@ -150,6 +152,13 @@ impl View {
                     "water_clean" => self.language.text("깨끗한 물", &def.name),
                     "light_battery_cell" => self.language.text("소형 배터리", &def.name),
                     "light_disposable_cell" => self.language.text("소형 일회용 배터리", &def.name),
+                    "glock_19" => self.language.text("글록 19", &def.name),
+                    "glockmag" => self.language.text("글록 탄창", &def.name),
+                    "9mm" => self.language.text("9mm 탄약", &def.name),
+                    "shortbow" => self.language.text("단궁", &def.name),
+                    "longbow" => self.language.text("장궁", &def.name),
+                    "arrow_wood" => self.language.text("나무 화살", &def.name),
+                    "grenade" => self.language.text("수류탄", &def.name),
                     _ => &def.name,
                 };
                 (symbol, name)
@@ -405,6 +414,9 @@ impl View {
     /// Show the physical copy in hand or under the cursor, even when its
     /// type also has an undamaged copy elsewhere in the inventory.
     fn weapon_status(&self, game: &Mission, id: u64, cols: u16) -> Option<String> {
+        if let Some(status) = self.ranged_status(game, id, cols) {
+            return Some(status);
+        }
         let world = &game.world;
         let condition = world.weapon_condition(id)?;
         let kind = world.instance(id)?.kind;
@@ -471,6 +483,9 @@ impl View {
         }
         let stacks = game.world.last_pickups();
         if stacks.is_empty() {
+            if let Some(impact) = self.impact_line(game, cols) {
+                return impact;
+            }
             if let Some(summary) = self.combat_summary(game, cols) {
                 return summary;
             }
@@ -491,6 +506,9 @@ impl View {
                         .is_some_and(|pos| game.world.can_access_items(pos))
                 })
                 .count();
+            if game.world.ranged_enabled() {
+                return self.ranged_supplies(game, nearby, cols);
+            }
             let mode = if game.world.manual_pickup() {
                 self.language.text("수동", "Manual")
             } else {
@@ -648,9 +666,24 @@ impl View {
             | Mode::Nearby
             | Mode::Carried
             | Mode::Treat
-            | Mode::Combat => {}
+            | Mode::Combat
+            | Mode::Aim => {}
         }
         let Some((outcome, cost)) = game.last else {
+            if session.mode == Mode::Aim {
+                return tr(
+                    "조준점을 옮길 때는 시간이 흐르지 않습니다.",
+                    "Moving the cursor takes no time.",
+                )
+                .into();
+            }
+            if game.world.ranged_enabled() {
+                return tr(
+                    "; 무기 선택 후 E 장착 또는 @ 투척",
+                    "; select an item, then E to equip or @ to throw.",
+                )
+                .into();
+            }
             if game.survival {
                 let damage = game.world.attack_damage();
                 let duration =
@@ -685,6 +718,19 @@ impl View {
             .is_some_and(|health| !health.can_run());
         let description;
         let text = match outcome {
+            Outcome::Aimed => tr("조준했습니다.", "Aimed."),
+            Outcome::Fired | Outcome::Thrown => {
+                self.projectile_message(game, outcome == Outcome::Thrown)
+            }
+            Outcome::Reloaded => tr("장전했습니다.", "Reloaded."),
+            Outcome::Unloaded => tr("장전을 해제했습니다.", "Unloaded."),
+            Outcome::NoAmmo
+            | Outcome::NoMagazine
+            | Outcome::MagazineFull
+            | Outcome::NoGun
+            | Outcome::TooWeak
+            | Outcome::OutOfRange
+            | Outcome::CannotThrow => self.ranged_error(outcome),
             Outcome::Charged(amount) | Outcome::Discharged(amount) => {
                 let action = if matches!(outcome, Outcome::Charged(_)) {
                     tr("배터리 충전 +", "Battery charged +")
@@ -730,6 +776,11 @@ impl View {
             Outcome::Dropped(_) => tr("물건을 내려놓았습니다.", "Dropped the item."),
             Outcome::Running => tr("달리기를 시작합니다.", "Started running."),
             Outcome::Walking => tr("걷기로 전환했습니다.", "Switched to walking."),
+            Outcome::TooTired
+                if game.world.ranged_enabled() && !session.commands().ends_with('!') =>
+            {
+                self.ranged_error(outcome)
+            }
             Outcome::TooTired if leg_injury => tr(
                 "다리 부상으로 달릴 수 없습니다.",
                 "Your leg injury prevents running.",
@@ -760,6 +811,9 @@ impl View {
             },
             Outcome::Opened => tr("문을 열었습니다.", "Opened the door."),
             Outcome::Closed => tr("문을 닫았습니다.", "Closed the door."),
+            Outcome::Blocked if session.commands().ends_with("+*") => {
+                tr("더 정밀하게 조준할 수 없습니다.", "Already at maximum aim.")
+            }
             Outcome::Blocked if session.commands().ends_with(['[', ']']) => tr(
                 "이미 그쪽에 방패를 찼습니다.",
                 "Shield already on that side.",
@@ -915,10 +969,18 @@ impl View {
         format!("{text}{effect}{}{time}", wounds(&wound))
     }
 
-    fn local_map(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
+    fn local_map(
+        &self,
+        session: &Session,
+        cols: u16,
+        rows: u16,
+        sight: Option<&Sight>,
+    ) -> Vec<String> {
         let game = &session.mission;
         let map = game.world.map();
-        let guide = session.guide.then(|| Guide::plan(game)).flatten();
+        let guide = (session.guide && sight.is_none())
+            .then(|| Guide::plan(game))
+            .flatten();
         // Preserve the original relay view. Follow the player on larger maps and clamp at edges.
         let wide = cols >= 76;
         // Four columns separate the map from the left edge and the sidebar.
@@ -926,8 +988,9 @@ impl View {
             (cols.saturating_sub(SIDEBAR_COLS + 4) / if wide { 2 } else { 1 }).min(map.width());
         let height = rows.saturating_sub(7).min(map.height());
         let player = game.world.player();
-        let left = player.x.saturating_sub(width / 2).min(map.width() - width);
-        let top = player
+        let focus = sight.map_or(player, |s| s.target);
+        let left = focus.x.saturating_sub(width / 2).min(map.width() - width);
+        let top = focus
             .y
             .saturating_sub(height / 2)
             .min(map.height() - height);
@@ -942,10 +1005,13 @@ impl View {
                     && map.sees(player, z.position)
             })
             .collect();
-        let panel = match &game.valley {
-            Some(valley) => self.valley_sidebar(game, &valley.region, guide.as_ref(), &visible),
-            None if game.encounter.is_some() => self.encounter_sidebar(game, &visible),
-            None => self.sidebar(game),
+        let panel = match (sight, &game.valley) {
+            (Some(sight), _) => self.aim_sidebar(game, sight),
+            (_, Some(valley)) => {
+                self.valley_sidebar(game, &valley.region, guide.as_ref(), &visible)
+            }
+            (_, None) if game.encounter.is_some() => self.encounter_sidebar(game, &visible),
+            (_, None) => self.sidebar(game),
         };
         let mut lines = Vec::new();
         for y in top..top + height {
@@ -954,9 +1020,23 @@ impl View {
                 let pos = Point { x, y };
                 let cell = map.at(pos).expect("coordinates within map bounds");
                 let guided = guide.as_ref().is_some_and(|g| g.path.contains(&pos));
-                if let Some(monster) = visible.iter().find(|m| m.position == pos) {
+                let monster = visible.iter().find(|m| m.position == pos);
+                let marker = sight
+                    .filter(|_| pos != player)
+                    .and_then(|s| s.marker(pos, monster.is_some()));
+                if let Some((color, symbol)) = marker {
+                    row.push_str(&self.paint(color, symbol));
+                } else if let Some(monster) = monster {
                     let (symbol, color, _) = self.live_monster(game, monster);
                     row.push_str(&self.paint(color, symbol));
+                } else if pos != player
+                    && game
+                        .world
+                        .active_explosives()
+                        .iter()
+                        .any(|it| it.position == pos)
+                {
+                    row.push_str(&self.paint(DANGER, '^'));
                 } else {
                     row.push_str(&self.tile(game, pos, cell, guided));
                 }
@@ -1006,10 +1086,15 @@ impl View {
                 ),
                 None if session.mode == Mode::Combat => self.combat_totals(game, cols),
                 None if session.mode == Mode::Treat => self.paused_clock(game),
+                None if matches!(session.mode, Mode::Move | Mode::Aim)
+                    && !game.world.active_explosives().is_empty() =>
+                {
+                    self.explosive_warning(game, cols)
+                }
                 None if game.world.injuries().is_some()
                     && matches!(
                         session.mode,
-                        Mode::Move | Mode::Open | Mode::Close | Mode::Reach
+                        Mode::Move | Mode::Open | Mode::Close | Mode::Reach | Mode::Aim
                     ) =>
                 {
                     self.injury_summary(game, cols)
@@ -1086,8 +1171,11 @@ impl View {
                 .into(),
             );
         } else {
-            lines.extend(self.local_map(session, cols, rows));
-            lines.push(if session.mode == Mode::Move {
+            let sight = session.aim.map(|cursor| Sight::new(&game.world, cursor));
+            lines.extend(self.local_map(session, cols, rows, sight.as_ref()));
+            lines.push(if let Some(sight) = &sight {
+                self.aim_hint(sight)
+            } else if session.mode == Mode::Move {
                 self.pickup_line(game, cols)
             } else {
                 String::new()
@@ -1096,7 +1184,9 @@ impl View {
                 " {}",
                 self.paint(PALE, self.message(session, cols))
             ));
-            if game.phase.finished() && game.world.injuries().is_some() {
+            if let Some(cursor) = session.aim {
+                lines.extend(self.aim_keys(cursor));
+            } else if game.phase.finished() && game.world.injuries().is_some() {
                 lines.push(format!(
                     " {}  {} s   {}",
                     tr("소요 시간", "Elapsed"),
@@ -1117,6 +1207,8 @@ impl View {
                     }
                     .into(),
                 );
+            } else if game.world.ranged_enabled() {
+                lines.extend(self.ranged_keys(game));
             } else if game.encounter.is_some() {
                 lines.push(
                     tr(

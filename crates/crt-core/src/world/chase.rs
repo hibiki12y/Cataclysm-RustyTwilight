@@ -16,17 +16,24 @@ fn range(a: Point, b: Point) -> u16 {
 impl World<'_> {
     /// A slow step can let several actors act more than once. Resolve each second in spawn order.
     pub(super) fn advance_zombies(&mut self, mut remaining: u32) {
-        if self.zombies.is_empty() {
+        if self.zombies.is_empty() && self.active_explosives().is_empty() {
             self.advance_injuries(remaining, self.elapsed_moves);
             return;
         }
         while remaining != 0 {
-            let slice = remaining.min(MOVES_PER_TURN);
+            let start = self.elapsed_moves - u64::from(remaining);
+            let slice = self.until_detonation(start, remaining.min(MOVES_PER_TURN));
             remaining -= slice;
             let now = self.elapsed_moves - u64::from(remaining);
             self.advance_injuries(slice, now);
             if self.hp == 0 {
                 return;
+            }
+            if !self.active_explosives().is_empty() {
+                self.advance_explosives(now);
+                if self.hp == 0 {
+                    return;
+                }
             }
             if self.combat_enabled() && now / SCALE != (now - u64::from(slice)) / SCALE {
                 self.advance_monster_bleeding(now / SCALE);

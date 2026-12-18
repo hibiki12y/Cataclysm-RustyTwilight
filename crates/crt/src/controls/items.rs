@@ -194,6 +194,7 @@ impl Session<'_> {
     pub fn cancel(&mut self) {
         self.mode = Mode::Move;
         self.combat_page = 0;
+        self.aim = None;
         self.menu = ItemMenu::default();
         self.notice = None;
     }
@@ -307,6 +308,9 @@ impl Session<'_> {
                 );
             }
             (_, Some(_)) => bail!("select a destination container"),
+            ('@', None) if carried && world.ranged_enabled() => {
+                return self.begin_aim(Some(selected()?.id));
+            }
             ('c' | 'u', None) if carried && self.battery_controls_enabled() => {
                 let id = selected()?.id;
                 ensure!(world.battery(id).is_some(), "select a carried battery");

@@ -12,6 +12,23 @@ impl Random {
         z ^ (z >> 31)
     }
 
+    pub fn uniform(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1_u64 << 53) as f64
+    }
+
+    /// One normal sample by the polar method. Like BN's normal_roll, discard
+    /// the second sample so separate actions never share hidden cached state.
+    pub fn normal_offset(&mut self, stddev: f64) -> f64 {
+        loop {
+            let x = self.uniform() * 2.0 - 1.0;
+            let y = self.uniform() * 2.0 - 1.0;
+            let r = x * x + y * y;
+            if r > 0.0 && r < 1.0 {
+                return stddev * x * (-2.0 * r.ln() / r).sqrt();
+            }
+        }
+    }
+
     /// Rejection sampling avoids modulo bias. The caller supplies a nonempty range.
     pub fn below(&mut self, bound: u64) -> u64 {
         assert!(bound != 0);

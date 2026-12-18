@@ -82,7 +82,23 @@ impl World<'_> {
     /// Actual milligrams and milliliters for one instance, including the
     /// remaining uses of a partially consumed or split bandage pack.
     pub fn dimensions(&self, instance: ItemInstance) -> (u64, u64) {
-        self.batch_dimensions(instance.kind, instance.count, self.contents(instance.id))
+        self.physical_dimensions(
+            instance.id,
+            instance.kind,
+            instance.count,
+            self.contents(instance.id),
+        )
+    }
+
+    fn physical_dimensions(
+        &self,
+        id: u64,
+        kind: Item,
+        count: u16,
+        contents: Option<LiquidStack>,
+    ) -> (u64, u64) {
+        let base = self.batch_dimensions(kind, count, contents);
+        self.ammunition_dimensions(id, kind, base)
     }
 
     fn batch_dimensions(
@@ -95,8 +111,7 @@ impl World<'_> {
             // Terrain-only fixtures may omit the mission battery definition.
             return (0, 0);
         };
-        // Only bandages track their remaining charges in play. Each physical
-        // unit of other consumables starts with its own full pack.
+        // Physical ammunition packs can override these initial dimensions.
         let (charges, units) = if item == Item::Bandage {
             (count, 1)
         } else {
@@ -127,9 +142,9 @@ impl World<'_> {
             return false;
         }
         let mut full = load;
-        for (_, batch) in self.items.batches().filter(|(_, b)| b.position.is_some()) {
+        for (first, batch) in self.items.batches().filter(|(_, b)| b.position.is_some()) {
             full.weight_mg = full.weight_mg.saturating_add(
-                self.batch_dimensions(batch.kind, batch.count, batch.contents)
+                self.physical_dimensions(first, batch.kind, batch.count, batch.contents)
                     .0,
             );
         }
@@ -151,7 +166,7 @@ impl World<'_> {
                 continue;
             }
             let (weight, mut volume) =
-                self.batch_dimensions(batch.kind, batch.count, batch.contents);
+                self.physical_dimensions(first, batch.kind, batch.count, batch.contents);
             load.weight_mg = load.weight_mg.saturating_add(weight);
             // A proposed swap can pick a unit in the middle of a batch.
             // Filled containers and already equipped units have their own batch.

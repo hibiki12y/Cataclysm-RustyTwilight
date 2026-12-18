@@ -42,13 +42,30 @@ pub struct DamageReport {
     pub dealt: u16,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttackSource {
+    Melee,
+    Projectile,
+    Blast,
+}
+
+impl AttackSource {
+    fn is_melee(&self) -> bool {
+        *self == Self::Melee
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct AttackReport {
+    #[serde(skip_serializing_if = "AttackSource::is_melee")]
+    pub source: AttackSource,
     pub attacker: Combatant,
     pub defender: Combatant,
     pub result: HitResult,
     pub part: Option<BodyPart>,
-    /// The hit roll accounts for target size and immobility.
+    /// Melee includes target size and immobility. A projectile compares target
+    /// size with the actual shot error in thousandths of a map square.
     pub attack_roll: i32,
     pub dodge_roll: i32,
     pub retaliation: bool,
@@ -77,6 +94,7 @@ impl AttackReport {
             HitResult::Dodge
         };
         Self {
+            source: AttackSource::Melee,
             attacker,
             defender,
             result,
@@ -127,7 +145,7 @@ impl CombatState {
         }
     }
 
-    fn record(&mut self, attack: AttackReport) {
+    pub(super) fn record(&mut self, attack: AttackReport) {
         self.report
             .get_or_insert_with(CombatReport::default)
             .attacks
@@ -155,7 +173,7 @@ impl World<'_> {
         self.combat_rules.as_ref()?.report.as_ref()
     }
 
-    fn combat_state(&mut self) -> &mut CombatState {
+    pub(super) fn combat_state(&mut self) -> &mut CombatState {
         self.combat_rules.as_mut().expect("combat enabled")
     }
 }

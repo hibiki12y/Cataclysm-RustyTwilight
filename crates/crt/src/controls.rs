@@ -1,8 +1,10 @@
 mod combat;
 mod items;
+mod ranged;
 
 pub(crate) use combat::CombatPage;
 pub use items::{ItemMenu, PowerMode, Sort};
+pub use ranged::AimCursor;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Action, BodyPart, Direction, Item, Outcome};
@@ -23,6 +25,7 @@ pub enum Mode {
     Reach,
     Treat,
     Combat,
+    Aim,
     Overmap,
     Inventory,
     Nearby,
@@ -106,6 +109,7 @@ pub struct Session<'a> {
     pub mission: Mission<'a>,
     pub mode: Mode,
     pub combat_page: usize,
+    pub aim: Option<AimCursor>,
     pub menu: ItemMenu,
     pub guide: bool,
     pub notice: Option<Notice>,
@@ -123,6 +127,7 @@ impl<'a> Session<'a> {
             mission,
             mode: Mode::Move,
             combat_page: 0,
+            aim: None,
             menu: ItemMenu::default(),
             guide: false,
             notice: None,
@@ -149,6 +154,16 @@ impl<'a> Session<'a> {
             Action::Close(_) => self.commands.push('c'),
             Action::Reach(_) => self.commands.push('/'),
             Action::Treat(_) => self.commands.push('f'),
+            Action::Aim(target) | Action::Shoot(target) => AimCursor {
+                target,
+                thrown: None,
+            }
+            .write_selection(&self.mission.world, &mut self.commands),
+            Action::Throw { id, target } => AimCursor {
+                target,
+                thrown: Some(id),
+            }
+            .write_selection(&self.mission.world, &mut self.commands),
             Action::Pickup(id) => self.commands.push_str(&format!(",{id}")),
             Action::Charge { id, amount } | Action::Discharge { id, amount } => {
                 let binding = if matches!(action, Action::Charge { .. }) {
@@ -178,6 +193,11 @@ impl<'a> Session<'a> {
             _ => {}
         }
         self.commands.push(key);
+        // Paid aiming leaves the live sight open. Close it in the action
+        // history so every following action starts in ordinary movement mode.
+        if matches!(action, Action::Aim(_)) {
+            self.commands.push('*');
+        }
         self.mission.apply(action);
         if let Some((outcome, cost)) = self.mission.last {
             if matches!(outcome, Outcome::Running | Outcome::Walking) {
@@ -222,6 +242,8 @@ impl<'a> Session<'a> {
                 Action::Wait => '5',
                 Action::ToggleRun => '!',
                 Action::Bandage => 'f',
+                Action::Reload => ':',
+                Action::Unload => '-',
                 Action::Treat(part) => {
                     keys.push('f');
                     treatment_choices()
@@ -238,7 +260,18 @@ impl<'a> Session<'a> {
                     keys.push_str(&format!(";{id}"));
                     'e'
                 }
-                Action::Drop { .. }
+                Action::Drop {
+                    id,
+                    count,
+                    position,
+                } => {
+                    debug_assert_eq!(position, self.initial.world.player());
+                    keys.push_str(&format!(";{id}*{count}"));
+                    '.'
+                }
+                Action::Shoot(_)
+                | Action::Aim(_)
+                | Action::Throw { .. }
                 | Action::Pour { .. }
                 | Action::SetShieldSide(..)
                 | Action::Charge { .. }
@@ -256,6 +289,26 @@ impl<'a> Session<'a> {
         self.notice = None;
         if self.mode.item_list() && (key != 'r' || self.menu.editing) {
             return self.item_key(key);
+        }
+        if self.mode == Mode::Aim && key != 'r' {
+            return self.aim_key(key);
+        }
+        if self.mode == Mode::Move && self.mission.world.ranged_enabled() {
+            match key {
+                '*' => return self.begin_aim(None),
+                ':' | '-' => {
+                    self.act(
+                        key,
+                        if key == ':' {
+                            Action::Reload
+                        } else {
+                            Action::Unload
+                        },
+                    );
+                    return Ok(());
+                }
+                _ => {}
+            }
         }
         if self.mode == Mode::Combat && key != 'r' {
             return self.combat_key(key);
@@ -388,6 +441,7 @@ impl<'a> Session<'a> {
             | Mode::Reach
             | Mode::Treat
             | Mode::Combat
+            | Mode::Aim
             | Mode::Nearby
             | Mode::Carried => {
                 unreachable!("modal input handled above")

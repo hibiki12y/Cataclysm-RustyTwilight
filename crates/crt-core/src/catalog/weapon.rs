@@ -136,7 +136,7 @@ impl WeaponStats {
         Self::melee(item, dimensionless)
     }
 
-    pub(super) fn melee(item: &ItemDefinition, dimensionless: bool) -> Result<Self> {
+    pub(crate) fn melee(item: &ItemDefinition, dimensionless: bool) -> Result<Self> {
         let bashing = u16::try_from(item.bashing).context("bashing exceeds 65535")?;
         let (attack_cost, weight_mg) = if dimensionless {
             // Small terrain and combat fixtures can omit both measurements.

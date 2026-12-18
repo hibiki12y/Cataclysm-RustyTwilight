@@ -11,7 +11,7 @@ use crt_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::controls::{gear_for_key, ItemMenu, Mode, Session};
+use crate::controls::{gear_for_key, AimCursor, ItemMenu, Mode, Session};
 use crate::mission::{InjuryStart, Mission, PickupMode, ShelterKit, Start};
 
 const FORMAT: &str = "crt-save-v1";
@@ -29,6 +29,7 @@ enum Revision {
     Encounters,
     Injuries,
     Combat,
+    Ranged,
 }
 
 impl Revision {
@@ -42,6 +43,7 @@ impl Revision {
             "0.14.0" => Self::Encounters,
             "0.15.0" => Self::Injuries,
             "0.16.0" => Self::Combat,
+            "0.17.0" => Self::Ranged,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -75,6 +77,12 @@ pub(crate) struct Checkpoint {
     combat: bool,
     #[serde(default, skip_serializing_if = "is_zero")]
     combat_page: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    ranged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ranged_kit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aim: Option<AimCursor>,
     actions: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     legacy_pickup: Option<u64>,
@@ -235,6 +243,23 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
                     .map(|&(kind, _)| (data.item_id(kind), kind)),
             );
         }
+        if initial.world.ranged_enabled() {
+            serde_json::to_writer(&mut bytes, &("ranged", initial.world.weapon_instance()))?;
+            for (&id, &kind) in &items {
+                serde_json::to_writer(
+                    &mut bytes,
+                    &(
+                        id,
+                        data.gun_stats(kind),
+                        data.ammo_stats(kind),
+                        data.magazine_stats(kind),
+                        data.explosion_stats(kind),
+                        data.thrown_damage(kind),
+                        initial.world.weapon_stats(kind),
+                    ),
+                )?;
+            }
+        }
         for (id, kind) in items {
             serde_json::to_writer(
                 &mut bytes,
@@ -345,6 +370,20 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "invalid saved combat rules"
     );
     ensure!(
+        !game.ranged || (revision >= Revision::Ranged && game.combat),
+        "invalid saved ranged rules"
+    );
+    ensure!(
+        game.ranged_kit.as_ref().map_or(true, |id| game.ranged
+            && !id.is_empty()
+            && !id.chars().any(char::is_control)),
+        "invalid saved ranged kit"
+    );
+    ensure!(
+        (game.mode == Mode::Aim) == game.aim.is_some() && (game.aim.is_none() || game.ranged),
+        "invalid saved aiming mode"
+    );
+    ensure!(
         if game.mode == Mode::Combat {
             game.combat
         } else {
@@ -366,6 +405,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         game.actions
             .chars()
             .all(|key| "0123456789wasdhjklyubnoc.,;*".contains(key)
+                || (game.ranged && matches!(key, '@' | ':' | '+' | '-'))
                 || (game.survival
                     && (matches!(key, 'f' | '/' | '!' | '=')
                         || gear_for_key(key).is_some()
@@ -461,6 +501,8 @@ pub fn restore<'a>(
         weapon_wear: saved.weapon_wear.unwrap_or(WeaponWear::Legacy),
         injury_start: saved.injury_start,
         combat: saved.combat,
+        ranged: saved.ranged,
+        ranged_kit: saved.ranged_kit.as_deref(),
     }
     .build(data, maps)?;
     ensure!(
@@ -489,6 +531,14 @@ pub fn restore<'a>(
         saved.combat_page < session.combat_pages(),
         "invalid combat log page"
     );
+    ensure!(
+        saved
+            .aim
+            .map_or(true, |cursor| !session.mission.phase.finished()
+                && cursor.valid(&session.mission.world)),
+        "invalid saved aim"
+    );
+    session.aim = saved.aim;
     session.combat_page = saved.combat_page;
     session.mode = saved.mode;
     session.menu = saved.menu;
@@ -525,6 +575,13 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         injury_start: session.initial.injury_start,
         combat: session.initial.world.combat_enabled(),
         combat_page: session.combat_page,
+        ranged: session.initial.world.ranged_enabled(),
+        ranged_kit: session
+            .initial
+            .world
+            .wielded_ranged()
+            .map(|gun| data.item_id(gun.weapon).to_owned()),
+        aim: session.aim,
         actions: session.commands().to_owned(),
         legacy_pickup: session.legacy_pickup,
         menu: session.menu.clone(),

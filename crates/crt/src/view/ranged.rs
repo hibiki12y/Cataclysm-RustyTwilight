@@ -1,0 +1,501 @@
+//! Aiming reuses the normal local map. The preview shows the engine's
+//! trajectory up to the first obstacle and never advances the simulation.
+
+use std::collections::HashSet;
+
+use crt_core::{AttackSource, HitResult, Outcome, Point, RangedPreview, RangedWeaponState, World};
+use unicode_width::UnicodeWidthStr;
+
+use super::{fit_name, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, SIDEBAR_COLS, WATER};
+use crate::controls::AimCursor;
+use crate::mission::Mission;
+
+pub(super) struct Sight {
+    pub target: Point,
+    path: HashSet<Point>,
+    preview: Result<RangedPreview, Outcome>,
+    intercept: Option<Point>,
+    thrown: Option<u64>,
+}
+
+impl Sight {
+    pub fn new(world: &World, cursor: AimCursor) -> Self {
+        let AimCursor { target, thrown } = cursor;
+        let preview = match thrown {
+            Some(id) => world.throw_preview(id, target),
+            None => world.shot_preview(target),
+        };
+        let path = world.projectile_path(target);
+        // A bystander may intercept the shot. Only warn about creatures
+        // the survivor can actually see.
+        let intercept = path.iter().copied().find(|&position| {
+            position != target
+                && world
+                    .monsters()
+                    .iter()
+                    .any(|monster| monster.position == position)
+                && world.map().sees(world.player(), position)
+        });
+        Self {
+            target,
+            path: path.into_iter().collect(),
+            preview,
+            intercept,
+            thrown,
+        }
+    }
+
+    /// Keep the player and intervening monsters visible. The selected
+    /// monster is identified by name and HP in the side panel.
+    pub fn marker(&self, point: Point, occupied: bool) -> Option<(u8, char)> {
+        if point == self.target {
+            Some((AMBER, 'X'))
+        } else if occupied {
+            None
+        } else if self
+            .preview
+            .as_ref()
+            .is_ok_and(|p| p.blocked_at == Some(point))
+        {
+            Some((DANGER, '×'))
+        } else if self.path.contains(&point) {
+            Some((WATER, '•'))
+        } else {
+            None
+        }
+    }
+}
+
+impl View {
+    /// A delayed blast is still ticking while another weapon is in use.
+    /// Use absolute world time so walking speed cannot distort the warning.
+    pub(super) fn explosive_warning(&self, game: &Mission, cols: u16) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &game.world;
+        let explosives = world.active_explosives();
+        let next = explosives
+            .iter()
+            .min_by_key(|it| it.detonate_at)
+            .expect("active explosive");
+        let left = seconds(next.detonate_at.saturating_sub(world.elapsed_moves()));
+        let mut warning = format!(
+            " ^ {} {left}s   ({},{})   {} {}",
+            tr("폭발까지", "Blast in"),
+            next.position.x,
+            next.position.y,
+            tr("반경", "Radius"),
+            next.stats.radius
+        );
+        if next.stats.fragment_range > 0 {
+            warning.push_str(&format!(
+                "  {} {}",
+                tr("파편", "Fragments"),
+                next.stats.fragment_range
+            ));
+        }
+        if explosives.len() > 1 {
+            warning.push_str(&format!("   ^ ×{}", explosives.len()));
+        }
+        self.paint(DANGER, fit_name(&warning, usize::from(cols)))
+    }
+
+    pub(super) fn ranged_keys(&self, game: &Mission) -> [String; 2] {
+        let tr = |ko, en| self.language.text(ko, en);
+        let first = if game.encounter.is_some() {
+            tr(
+                " WASD 이동·공격 O/C 문 / 공격 . 대기 I 소지품 F 치료",
+                " WASD move/hit O/C door / reach . wait I bag F treat",
+            )
+        } else {
+            tr(
+                " WASD O/C 문 / 공격 . 대기 M 지도 G 길 I 가방 F 치료",
+                " WASD O/C door / reach . wait M map G path I bag F treat",
+            )
+        };
+        [
+            first.into(),
+            tr(
+                " * 조준 : 장전 - 빼기 ? 전투 P 저장 R 재시작 Q 종료",
+                " * aim : load - unload ? log P save R reset Q quit",
+            )
+            .into(),
+        ]
+    }
+
+    pub(super) fn impact_line(&self, game: &Mission, cols: u16) -> Option<String> {
+        let shot = game.world.ranged_report()?;
+        let tr = |ko, en| self.language.text(ko, en);
+        if shot.pellets == 0 && shot.explosion_radius > 0 {
+            let detonation = format!(
+                "  {} ({},{})   {} {}   {}",
+                tr("폭발", "Detonation"),
+                shot.impact.x,
+                shot.impact.y,
+                tr("반경", "Radius"),
+                shot.explosion_radius,
+                shot.projectile
+            );
+            return Some(self.paint(DANGER, fit_name(&detonation, usize::from(cols))));
+        }
+        let mut result = format!(
+            "  {} ({},{}) → {} ({},{})",
+            tr("목표", "Target"),
+            shot.target.x,
+            shot.target.y,
+            tr("착탄", "Impact"),
+            shot.impact.x,
+            shot.impact.y,
+        );
+        if shot.explosion_radius > 0 {
+            result.push_str(&format!(
+                "   {} {}",
+                tr("폭발 반경", "Blast radius"),
+                shot.explosion_radius
+            ));
+        } else if let Some(id) = shot.thrown {
+            result.push_str(&format!("   #{id}"));
+        } else {
+            if shot.pellets > 1 {
+                result.push_str(&format!("   ×{}", shot.pellets));
+            }
+            result.push_str(&format!("   {}", shot.projectile));
+        }
+        Some(self.paint(AMBER, fit_name(&result, usize::from(cols))))
+    }
+
+    /// A missing detachable magazine has no capacity. A bow with a ready
+    /// pack instead draws its next arrow directly from inventory.
+    fn ammo_text(&self, world: &World, gun: &RangedWeaponState, compact: bool) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        if gun.capacity == 0 {
+            return tr("탄창 없음", "No mag").into();
+        }
+        if let Some(ammo) = gun.ammo.filter(|_| gun.rounds == 0) {
+            let available: u64 = world
+                .instances()
+                .filter(|it| it.position.is_none() && it.kind == ammo)
+                .filter_map(|it| world.loose_rounds(it.id))
+                .map(u64::from)
+                .sum();
+            return format!("{} {available}", tr("자동", "Auto"));
+        }
+        let count = format!("{}/{}", gun.rounds, gun.capacity);
+        if compact {
+            count
+        } else {
+            format!("{} {count}", tr("장전", "Ammo"))
+        }
+    }
+
+    /// Keep the ammo count visible even when the lower line is showing
+    /// an impact, a pickup or a counterattack.
+    pub(super) fn held_gun(&self, game: &Mission) -> Option<String> {
+        if !game.world.ranged_enabled() {
+            return None;
+        }
+        let gun = game.world.wielded_ranged()?;
+        let ammo = self.ammo_text(&game.world, &gun, true);
+        let name = fit_name(
+            self.item(game, gun.weapon).1,
+            usize::from(SIDEBAR_COLS).saturating_sub(1 + ammo.width()),
+        );
+        Some(self.paint(
+            if gun.ammo.is_none() { AMBER } else { WATER },
+            format!("{name} {ammo}"),
+        ))
+    }
+
+    pub(super) fn projectile_message(&self, game: &Mission, thrown: bool) -> &'static str {
+        let tr = |ko, en| self.language.text(ko, en);
+        let mut missed = false;
+        let mut dodged = false;
+        let attacks = game
+            .world
+            .combat_report()
+            .into_iter()
+            .flat_map(|log| &log.attacks);
+        for attack in attacks.filter(|a| a.source == AttackSource::Projectile) {
+            if matches!(attack.result, HitResult::Hit | HitResult::Critical) {
+                return if thrown {
+                    tr("투척 명중", "Throw hit.")
+                } else {
+                    tr("사격 명중", "Shot hit.")
+                };
+            }
+            missed = true;
+            dodged |= matches!(attack.result, HitResult::Dodge);
+        }
+        if dodged {
+            return tr("적이 피했습니다.", "Target dodged.");
+        }
+        match (thrown, missed) {
+            (true, true) => tr("투척 빗나감", "Throw missed."),
+            (false, true) => tr("사격 빗나감", "Shot missed."),
+            (true, false) => tr("던졌습니다.", "Threw the item."),
+            (false, false) => tr("발사했습니다.", "Fired."),
+        }
+    }
+
+    pub(super) fn ranged_supplies(&self, game: &Mission, nearby: usize, cols: u16) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &game.world;
+        let mut line = format!(
+            "  [,] {} {nearby}   [;] @ {}",
+            tr("주변", "Nearby"),
+            tr("투척", "throw")
+        );
+        if let Some(cost) = world.reload_cost() {
+            let time = seconds(u64::from(world.elapsed_cost(cost)));
+            line.push_str(&format!("   : {} {time}s", tr("장전", "Reload")));
+        }
+        self.paint(WATER, fit_name(&line, usize::from(cols)))
+    }
+
+    pub(super) fn ranged_error(&self, outcome: Outcome) -> &'static str {
+        let tr = |ko, en| self.language.text(ko, en);
+        match outcome {
+            Outcome::NoGun => tr("원거리 무기를 먼저 드세요.", "Wield a ranged weapon first."),
+            Outcome::NoAmmo => tr("사용 가능한 탄약이 없습니다.", "No usable ammunition."),
+            Outcome::NoMagazine => tr(
+                "호환되는 탄창이 필요합니다.",
+                "A compatible magazine is required.",
+            ),
+            Outcome::MagazineFull => tr("이미 가득 장전했습니다.", "Already fully loaded."),
+            Outcome::TooTired => tr(
+                "활시위를 당길 지구력이 부족합니다.",
+                "Too tired to draw this weapon.",
+            ),
+            Outcome::TooWeak => tr(
+                "이 무기를 쓸 힘이 부족합니다.",
+                "Not enough strength for this weapon.",
+            ),
+            Outcome::OutOfRange => tr(
+                "사거리 안의 다른 칸을 고르세요.",
+                "Choose another square in range.",
+            ),
+            Outcome::CannotThrow => tr("이 물건은 던질 수 없습니다.", "Cannot throw this item."),
+            Outcome::TooHeavy => tr("너무 무거워 던질 수 없습니다.", "Too heavy to throw."),
+            Outcome::HandsBusy => tr(
+                "이 무기는 양손으로 쏴야 합니다.",
+                "Firing requires both hands.",
+            ),
+            _ => tr("이 행동을 할 수 없습니다.", "Cannot perform this action."),
+        }
+    }
+
+    /// Place the ammunition count before variable-length names. A long
+    /// translated magazine label must never obscure how many shots remain.
+    pub(super) fn ranged_status(&self, game: &Mission, id: u64, cols: u16) -> Option<String> {
+        let world = &game.world;
+        if !world.ranged_enabled() {
+            return None;
+        }
+        let gun = world.ranged_weapon(id)?;
+        let tr = |ko, en| self.language.text(ko, en);
+        let mut text = format!("  #{id}  {}", self.ammo_text(world, &gun, false));
+        if gun.range > 0 {
+            text.push_str(&format!("  {} {}", tr("사거리", "Range"), gun.range));
+        }
+        if let Some(mag) = gun.magazine_id {
+            text.push_str(&format!("  {} #{mag}", tr("탄창", "Mag")));
+        }
+        if let Some(ammo) = gun.ammo {
+            text.push_str(&format!("   {}", self.item(game, ammo).1));
+        }
+        Some(self.paint(
+            if gun.ammo.is_none() { AMBER } else { WATER },
+            fit_name(&text, usize::from(cols)),
+        ))
+    }
+
+    pub(super) fn aim_sidebar(&self, game: &Mission, sight: &Sight) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &game.world;
+        let width = usize::from(SIDEBAR_COLS);
+        let label = |text: &str| fit_name(text, width);
+        let time = |raw| seconds(u64::from(world.elapsed_cost(raw)));
+        let target = sight.target;
+        let throw = sight.thrown.is_some();
+        let mut rows = vec![
+            self.paint(
+                RUST,
+                if throw {
+                    tr("투척 · 일시 정지", "THROW · PAUSED")
+                } else {
+                    tr("조준 · 일시 정지", "AIM · PAUSED")
+                },
+            ),
+            format!("X  ({},{})", target.x, target.y),
+        ];
+        if let Some(id) = sight.thrown {
+            if let Some(it) = world.instance(id) {
+                let (_, name) = self.item(game, it.kind);
+                rows.push(self.paint(PALE, label(&format!("#{id} {name}"))));
+                if let Some(blast) = world.explosion_stats(it.kind) {
+                    rows.push(self.paint(
+                        DANGER,
+                        label(&format!(
+                            "{} {}s  {} {}",
+                            tr("신관", "Fuse"),
+                            blast.fuse,
+                            tr("반경", "Radius"),
+                            blast.radius
+                        )),
+                    ));
+                    if blast.fragment_range > 0 {
+                        rows.push(self.paint(
+                            DANGER,
+                            label(&format!(
+                                "{} {}",
+                                tr("파편 사거리", "Fragment range"),
+                                blast.fragment_range
+                            )),
+                        ));
+                    }
+                }
+            }
+        } else if let Some(gun) = world.wielded_ranged() {
+            rows.push(self.paint(PALE, label(self.item(game, gun.weapon).1)));
+            rows.push(label(&self.ammo_text(world, &gun, false)));
+            rows.push(label(&format!(
+                "{} {}",
+                tr("반동", "Recoil"),
+                world.target_recoil(target)
+            )));
+        }
+        match &sight.preview {
+            Ok(preview) => {
+                rows.push(label(&format!(
+                    "{} {}/{}",
+                    tr("거리", "Range"),
+                    preview.distance,
+                    preview.range
+                )));
+                rows.push(label(&format!(
+                    "{} {}",
+                    tr("분산", "Dispersion"),
+                    preview.dispersion
+                )));
+                if !throw {
+                    rows.push(if preview.aim_cost == 0 {
+                        self.paint(MINT, tr("조준 완료", "Fully aimed"))
+                    } else {
+                        label(&format!(
+                            "+ {} {}s",
+                            tr("조준", "Aim"),
+                            time(preview.aim_cost)
+                        ))
+                    });
+                }
+                let action = if throw {
+                    tr("투척", "Throw")
+                } else {
+                    tr("발사", "Fire")
+                };
+                rows.push(label(&format!(". {action} {}s", time(preview.move_cost))));
+                rows.push(if let Some(point) = sight.intercept {
+                    self.paint(
+                        AMBER,
+                        label(&format!(
+                            "! {} {},{}",
+                            tr("사선에 생물", "In the way"),
+                            point.x,
+                            point.y
+                        )),
+                    )
+                } else if let Some(point) = preview.blocked_at {
+                    self.paint(
+                        DANGER,
+                        label(&format!(
+                            "× {} {},{}",
+                            tr("장애물", "Blocked"),
+                            point.x,
+                            point.y
+                        )),
+                    )
+                } else {
+                    self.paint(MINT, tr("사선 확보", "Clear line"))
+                });
+            }
+            Err(reason) => {
+                if *reason == Outcome::OutOfRange {
+                    let range = match sight.thrown {
+                        Some(id) => world.throw_range(id),
+                        None => world.wielded_ranged().map(|gun| gun.range),
+                    };
+                    if let Some(range) = range {
+                        rows.push(label(&format!("{} {range}", tr("최대 거리", "Max range"))));
+                    }
+                }
+                if !throw {
+                    if let Some(raw) = world.reload_cost() {
+                        rows.push(label(&format!(": {} {}s", tr("장전", "Reload"), time(raw))));
+                    }
+                }
+            }
+        }
+        // Never reveal a creature behind an opaque tile through the sight.
+        if let Some(monster) = world
+            .monsters()
+            .iter()
+            .find(|monster| monster.position == target && world.map().sees(world.player(), target))
+        {
+            let (symbol, tint, name) = self.live_monster(game, monster);
+            rows.push(self.paint(tint, label(&format!("{symbol} {name}"))));
+            rows.push(format!("HP {}", monster.hp));
+        } else if target == world.player() {
+            rows.push(self.paint(AMBER, tr("@ 생존자", "@ You")));
+        } else if !world.map().sees(world.player(), target) {
+            rows.push(self.paint(DIM, tr("보이지 않음", "Out of sight")));
+        }
+        rows.push(self.health(game));
+        let (clock, moves) = if game.encounter.is_some() {
+            (tr("경과", "Elapsed"), world.elapsed_moves())
+        } else {
+            (tr("남은 시간", "Time left"), game.remaining())
+        };
+        rows.push(label(&format!("{clock} {}s", seconds(moves))));
+        rows
+    }
+
+    pub(super) fn aim_hint(&self, sight: &Sight) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        match &sight.preview {
+            Err(outcome) => self.paint(DANGER, format!("  {}", self.ranged_error(*outcome))),
+            Ok(_) => self.paint(
+                WATER,
+                tr(
+                    "  X 조준점   • 예상 경로   × 장애물",
+                    "  X target   • flight path   × obstacle",
+                ),
+            ),
+        }
+    }
+
+    pub(super) fn aim_keys(&self, cursor: AimCursor) -> [String; 2] {
+        let tr = |ko, en| self.language.text(ko, en);
+        let controls = if cursor.thrown.is_some() {
+            tr(
+                " WASD/방향키 이동   [ ] 적 선택   . / Enter 투척",
+                " WASD/arrows cursor   [ ] target   . / Enter throw",
+            )
+        } else {
+            tr(
+                " WASD/방향키 이동  [ ] 적 선택  + 조준  . / Enter 발사",
+                " WASD/arrows cursor  [ ] target  + aim  . / Enter fire",
+            )
+        };
+        let shortcuts = if cursor.thrown.is_some() {
+            tr(
+                " * / Esc 취소   P 저장   R 재시작   Q 종료",
+                " * / Esc cancel   P save   R restart   Q quit",
+            )
+        } else {
+            tr(
+                " * / Esc 취소  : 장전  - 해제  P 저장 R 재시작 Q 종료",
+                " * / Esc cancel  : load  - unload  P save R reset Q quit",
+            )
+        };
+        [controls.into(), shortcuts.into()]
+    }
+}

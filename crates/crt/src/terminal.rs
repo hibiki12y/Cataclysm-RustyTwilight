@@ -74,7 +74,7 @@ pub fn play(session: &mut Session, view: View, slot: &Slot) -> io::Result<()> {
                 session.cancel();
                 continue;
             }
-            KeyCode::Enter if session.mode.item_list() => '.',
+            KeyCode::Enter if session.mode.item_list() || session.mode == Mode::Aim => '.',
             KeyCode::Backspace if session.mode.item_list() => '\u{8}',
             _ if session.menu.editing => continue,
             KeyCode::Up => 'w',

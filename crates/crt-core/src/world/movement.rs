@@ -3,7 +3,7 @@
 use super::{Action, Injuries, Load, Outcome, Survivor, World, MOVES_PER_TURN};
 use crate::{Distance, Point, Route, StaminaRules};
 
-fn elapsed_at_speed(moves: u32, speed: u32) -> u32 {
+pub(super) fn elapsed_at_speed(moves: u32, speed: u32) -> u32 {
     if speed == MOVES_PER_TURN {
         return moves;
     }
@@ -126,21 +126,14 @@ impl World<'_> {
         self.speed_with_load(self.load())
     }
 
-    fn speed_with_load(&self, load: Load) -> u32 {
+    pub(super) fn speed_with_load(&self, load: Load) -> u32 {
         let pain = self.injuries.as_ref().map_or(0, Injuries::speed_penalty);
         load.speed().saturating_sub(pain).max(MOVES_PER_TURN / 4)
     }
 
     /// Preview the time for an action with the current load and pain.
     pub fn elapsed_cost(&self, moves: u32) -> u32 {
-        self.elapsed_with_load(moves, self.load())
-    }
-
-    pub(super) fn elapsed_with_load(&self, moves: u32, load: Load) -> u32 {
-        if self.injuries.is_none() {
-            return load.elapsed(moves);
-        }
-        elapsed_at_speed(moves, self.speed_with_load(load))
+        elapsed_at_speed(moves, self.speed())
     }
 
     /// Plan a walk at the current speed, then price the selected path with

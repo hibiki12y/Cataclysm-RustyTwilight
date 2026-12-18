@@ -6,21 +6,8 @@ use crate::{
     MOVES_PER_TURN,
 };
 
-/// Reproduce normal_roll(mean, stddev) with the polar method on CRT's seeded stream.
-/// BN draws a fresh pair on each call and discards the second sample.
 fn hit_roll(rolls: &mut Random, accuracy: f32) -> f32 {
-    loop {
-        let x = uniform(rolls) * 2.0 - 1.0;
-        let y = uniform(rolls) * 2.0 - 1.0;
-        let r = x * x + y * y;
-        if r > 0.0 && r < 1.0 {
-            return accuracy * 5.0 + (25.0 * x * (-2.0 * r.ln() / r).sqrt()) as f32;
-        }
-    }
-}
-
-fn uniform(rolls: &mut Random) -> f64 {
-    (rolls.next() >> 11) as f64 / (1_u64 << 53) as f64
+    accuracy * 5.0 + rolls.normal_offset(25.0) as f32
 }
 
 /// Character::crit_chance for the current survivor profile. Perception is
@@ -41,7 +28,7 @@ fn critical(
     } else {
         0.0
     };
-    uniform(rolls) < triple + extra
+    rolls.uniform() < triple + extra
 }
 
 #[derive(Clone, Copy)]
@@ -83,7 +70,7 @@ impl Weapon {
                 });
             };
         let strength = f32::from(survivor.strength);
-        let mut fraction = move || rolls.as_deref_mut().map_or(0.5, |rng| uniform(rng) as f32);
+        let mut fraction = move || rolls.as_deref_mut().map_or(0.5, |rng| rng.uniform() as f32);
         let weapon = f32::from(self.bash) + (strength / 2.0) * (1.0 + fraction());
         let mut scale = if self.unarmed { 0.8 } else { 0.7 };
         if !self.empty && weapon > 2.0 * strength {
@@ -206,31 +193,7 @@ impl World<'_> {
                 bash.dealt /= 2 + rolls.below(3) as u16;
                 bash.blocked = bash.raw - bash.dealt;
             }
-            let damage = report.cap_damage(target.hp);
-            let result = self.finish_strike(index, damage);
-            if result == Outcome::Hit && stats.is_some_and(|s| s.can_bleed) {
-                let rules = self.map.catalog().injury_rules();
-                let target = &mut self.zombies[index];
-                for row in &report.damage {
-                    if row.dealt > 15
-                        && matches!(
-                            row.kind,
-                            DamageType::Cut | DamageType::Stab | DamageType::Bullet
-                        )
-                    {
-                        for _ in 0..(row.dealt / 25).clamp(1, 3) {
-                            let seconds =
-                                4 * (1 + self.injury_rolls.below(u64::from(row.dealt)) as u32);
-                            rules.add_bleed(
-                                &mut target.bleeding,
-                                &mut target.bleed_seconds,
-                                seconds,
-                            );
-                        }
-                    }
-                }
-            }
-            result
+            self.damage_monster(index, &mut report)
         } else {
             self.last_target = Some(kind);
             Outcome::Missed
@@ -242,6 +205,39 @@ impl World<'_> {
             state.record(report);
         }
         outcome
+    }
+
+    /// Melee, projectiles and explosions use the same HP, loot and wound rules.
+    pub(in crate::world) fn damage_monster(
+        &mut self,
+        index: usize,
+        report: &mut AttackReport,
+    ) -> Outcome {
+        let damage = report.cap_damage(self.zombies[index].hp);
+        let result = self.finish_strike(index, damage);
+        if result == Outcome::Hit
+            && self
+                .monster_definition(self.zombies[index].kind)
+                .is_some_and(|def| def.combat.can_bleed)
+        {
+            let rules = self.map.catalog().injury_rules();
+            let target = &mut self.zombies[index];
+            for row in &report.damage {
+                if row.dealt > 15
+                    && matches!(
+                        row.kind,
+                        DamageType::Cut | DamageType::Stab | DamageType::Bullet
+                    )
+                {
+                    for _ in 0..(row.dealt / 25).clamp(1, 3) {
+                        let seconds =
+                            4 * (1 + self.injury_rolls.below(u64::from(row.dealt)) as u32);
+                        rules.add_bleed(&mut target.bleeding, &mut target.bleed_seconds, seconds);
+                    }
+                }
+            }
+        }
+        result
     }
 
     /// Monsters lose three HP per successful bleed check. Process the current
@@ -303,6 +299,7 @@ impl World<'_> {
             part,
             units,
             def.is_some_and(|d| d.flags.contains("BLEED")),
+            100,
         );
     }
 }

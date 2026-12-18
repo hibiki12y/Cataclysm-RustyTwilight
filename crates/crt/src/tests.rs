@@ -788,6 +788,7 @@ mod hand_armor;
 mod injury_routes;
 mod pickup;
 mod pouring;
+mod ranged_routes;
 mod weapon_wear;
 
 /// Replace the route's starting bat with the second of two numbered spares.
