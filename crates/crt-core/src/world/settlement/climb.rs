@@ -80,6 +80,12 @@ impl World<'_> {
     /// Resolve the climb and the step off the fence together, so a checkpoint
     /// never places a standing survivor on an impassable chain-link tile.
     pub fn climb_fence(&mut self, fence: Point) -> Result<bool> {
+        // The tower's escape route includes a fall. An injured survivor can
+        // still climb a chain-link fence slowly even when unable to run.
+        ensure!(
+            self.posture() != crate::Posture::Prone && !self.swimming(),
+            "cannot climb in this state"
+        );
         let cell = self.work_square(fence)?;
         ensure!(
             cell.terrain.id == "t_chainfence"
@@ -113,11 +119,17 @@ impl World<'_> {
         let moves = if slip {
             400
         } else {
-            trial.player = landing;
-            trial.refresh_senses();
             400 - 10 * u32::from(dex) + (2 + u32::from(cost)) * 25
         };
-        trial.work(trial.elapsed_cost(moves))?;
+        if !slip && self.mobility_enabled() {
+            trial.move_with_effort(landing, moves);
+        } else {
+            if !slip {
+                trial.player = landing;
+                trial.refresh_senses();
+            }
+            trial.work(trial.elapsed_cost(moves))?;
+        }
         *self = trial;
         Ok(!slip)
     }

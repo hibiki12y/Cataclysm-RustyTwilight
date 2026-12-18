@@ -15,9 +15,34 @@ fn restore_a_search_then_build_move_and_break_a_chair() {
     assert_eq!(search["homestead"]["editing"], true);
     assert_eq!(search["elapsed_moves"], 600);
     assert_eq!(search, crt.replay(&["--load", SAVE, "--replay", ""]));
-    let built = crt.replay(&["--load", SAVE, "--replay", "air..|1", "--save", SAVE]);
+    let first = crt.replay(&["--load", SAVE, "--replay", "air..", "--save", SAVE]);
+    assert_eq!(first["current_build"]["blueprint"], "constr_chair");
+    assert_eq!(first["current_build"]["worked"], 60_000);
+    assert_eq!(first["current_build"]["total"], 180_000);
+    assert_eq!(first["homestead_report"]["completed"], false);
+    let boards = |v: &Value| {
+        v["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|it| it["id"] == "2x4")
+            .map(|it| it["instance"].as_u64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(boards(&first).len(), 4);
+    assert_eq!(boards(&first), boards(&search));
+    let pending = fs::read(crt.dir.join(SAVE)).unwrap();
+    crt.reject(&["--load", SAVE, "--replay", "d|>", "--save", SAVE]);
+    assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), pending);
+    let second = crt.replay(&["--load", SAVE, "--replay", "|>", "--save", SAVE]);
+    assert_eq!(second["current_build"]["worked"], 120_000);
+    assert_eq!(boards(&second), boards(&first));
+    let built = crt.replay(&["--load", SAVE, "--replay", "|>|1", "--save", SAVE]);
+    assert!(built["current_build"].is_null());
+    assert_eq!(built["homestead_report"]["completed"], true);
+    assert_eq!(built["elapsed_moves"], 180_600);
     assert_eq!(built["homestead"]["furniture"], "f_chair");
-    assert_eq!(built["homestead_report"]["moves"], 180_000);
+    assert_eq!(built["homestead_report"]["moves"], 60_000);
     assert_eq!(built["grid"]["stored_kj"], 127);
     assert!(built["item_instances"]
         .as_array()
@@ -37,7 +62,7 @@ fn restore_a_search_then_build_move_and_break_a_chair() {
     assert_eq!(debris["homestead_report"]["completed"], true);
     assert_eq!(debris, crt.replay(&["--load", SAVE, "--replay", ""]));
     let mut args = CARPENTER.to_vec();
-    args.extend(["--replay", "aeddva|1b/constr_chair..|1m4.|4x.|4"]);
+    args.extend(["--replay", "aeddva|1b/constr_chair..|>|>|1m4.|4x.|4"]);
     assert_eq!(debris, crt.replay(&args));
 }
 

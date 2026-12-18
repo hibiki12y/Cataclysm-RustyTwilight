@@ -298,13 +298,20 @@ impl Mission<'_> {
                     .plans(self)
                     .get(menu.index)
                     .context("no matching construction")?;
-                next.construct(
-                    target,
-                    &plan.id,
-                    &training.skills,
-                    self.recipes().context("missing recipes")?,
-                )?
-                .completed
+                let recipes = self.recipes().context("missing recipes")?;
+                if next.mobility_enabled() {
+                    next.construct_for(
+                        target,
+                        &plan.id,
+                        &training.skills,
+                        recipes,
+                        600 * crt_core::MOVES_PER_TURN,
+                    )?
+                    .completed
+                } else {
+                    next.construct(target, &plan.id, &training.skills, recipes)?
+                        .completed
+                }
             }
             Till => {
                 next.till(target)?;
@@ -486,6 +493,41 @@ impl Session<'_> {
             return Ok(());
         }
         match key {
+            '>' | '-' if self.mission.world.current_build().is_some() => {
+                let job = self.mission.world.current_build().expect("active job");
+                if key == '-' {
+                    self.mission.world.cancel_build();
+                    self.mission.clear_work_reports();
+                    self.mission.last = None;
+                } else {
+                    let world = &self.mission.world;
+                    ensure!(
+                        job.origin == world.player() && job.zone == world.active_zone(),
+                        "return to the building site"
+                    );
+                    let target = Direction::ALL
+                        .into_iter()
+                        .find(|&d| world.player().neighbor(d) == Some(job.target))
+                        .context("invalid work site")?;
+                    let index = world
+                        .map()
+                        .catalog()
+                        .constructions()
+                        .position(|p| p.id == job.blueprint)
+                        .context("unknown blueprint")?;
+                    self.mission.homestead(&HomesteadMenu {
+                        input: Build,
+                        target,
+                        index,
+                        ..Default::default()
+                    })?;
+                }
+                self.cancel();
+                self.legacy_pickup = None;
+                self.commands.truncate(self.committed);
+                self.commands.extend(['|', key]);
+                self.commit_commands();
+            }
             '|' => self.cancel(),
             '/' => {
                 menu.select(Build);

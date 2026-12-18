@@ -48,6 +48,7 @@ enum Revision {
     Environment,
     Levels,
     Community,
+    Mobility,
 }
 
 impl Revision {
@@ -74,6 +75,7 @@ impl Revision {
             "0.27.0" => Self::Environment,
             "0.28.0" => Self::Levels,
             "0.29.0" => Self::Community,
+            "0.30.0" => Self::Mobility,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -82,7 +84,7 @@ impl Revision {
 // World snapshots include parked maps, inventories and actors. Legacy
 // action-only saves retain the original 1 MiB limit before replay.
 const LEGACY_MAX_BYTES: u64 = 1024 * 1024;
-const MAX_BYTES: u64 = 32 * LEGACY_MAX_BYTES;
+pub(crate) const MAX_BYTES: u64 = 32 * LEGACY_MAX_BYTES;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,6 +114,8 @@ pub(crate) struct Checkpoint {
     homestead: Option<crate::controls::HomesteadMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     community: Option<crate::controls::CommunityMenu>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mobility: Option<crate::controls::MobilityMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     clock: Option<crate::mission::ClockStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -404,6 +408,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Environment => Revision::Environment,
             CampaignRules::Levels => Revision::Levels,
             CampaignRules::Community => Revision::Community,
+            CampaignRules::Mobility => Revision::Mobility,
         };
         ensure!(
             introduced <= revision,
@@ -579,6 +584,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "invalid homestead menu"
     );
     ensure!(
+        game.mobility.is_some() == (game.mode == Mode::Mobility)
+            && (game.mobility.is_none()
+                || game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Mobility)),
+        "invalid mobility menu"
+    );
+    ensure!(
         (game.mode != Mode::Weather && game.hazard.is_none())
             || (game
                 .campaign_rules
@@ -624,6 +637,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Levels)
                     && key == 'g')
+                || (game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Mobility)
+                    && key == '_')
                 || (game.clock.is_some() && key == '~')
                 || (game
                     .campaign_rules
@@ -823,6 +840,13 @@ pub fn restore<'a>(
         );
         session.homestead = menu;
     }
+    if let Some(menu) = saved.mobility {
+        ensure!(
+            menu.valid(&session.mission, saved.mode),
+            "invalid movement direction"
+        );
+        session.mobility = menu;
+    }
     session.mode = saved.mode;
     session.menu = saved.menu;
     session.guide = saved.guide;
@@ -856,6 +880,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         crafting: (session.mode == Mode::Crafting).then(|| session.crafting.clone()),
         homestead: (session.mode == Mode::Homestead).then(|| session.homestead.clone()),
         community: (session.mode == Mode::Community).then(|| session.community.clone()),
+        mobility: (session.mode == Mode::Mobility).then_some(session.mobility),
         hazard: session.initial.campaign.as_ref().and_then(|c| c.hazard),
         site: session
             .initial

@@ -443,7 +443,7 @@ impl World<'_> {
                 if self.running {
                     70
                 } else {
-                    60
+                    self.posture().footsteps()
                 }
             }
             Outcome::Opened | Outcome::Closed => {
@@ -569,7 +569,8 @@ impl World<'_> {
             return Some(self.player);
         }
         let Some(s) = &self.senses else {
-            return (d <= actor.stats.vision_night
+            return (u32::from(d) * 100
+                <= u32::from(actor.stats.vision_night) * self.posture().visibility()
                 && actor
                     .definition
                     .map_or(true, |def| def.flags.contains("SEES"))
@@ -594,6 +595,7 @@ impl World<'_> {
             let range = (u32::from(light) * u32::from(day)
                 + u32::from(100 - light) * u32::from(actor.stats.vision_night))
                 / 100;
+            let range = range * self.posture().visibility() / 100;
             let penalty = self.weather().map_or(1., |w| w.sight_penalty);
             if f32::from(d) * penalty <= range as f32
                 && self.map.sees(pos, self.player)

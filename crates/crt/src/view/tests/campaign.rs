@@ -5,6 +5,7 @@ mod community;
 mod crafting;
 mod homestead;
 mod levels;
+mod mobility;
 mod needs;
 mod senses;
 mod weather;

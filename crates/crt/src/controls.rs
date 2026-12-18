@@ -8,6 +8,8 @@ mod homestead;
 pub use homestead::{HomesteadInput, HomesteadMenu, HomesteadReport};
 mod items;
 mod levels;
+mod mobility;
+pub use mobility::MobilityMenu;
 mod ranged;
 mod rest;
 
@@ -34,6 +36,7 @@ pub enum Mode {
     Crafting,
     Homestead,
     Community,
+    Mobility,
     Weather,
     Open,
     Close,
@@ -130,6 +133,7 @@ pub struct Session<'a> {
     pub crafting: CraftMenu,
     pub homestead: HomesteadMenu,
     pub community: CommunityMenu,
+    pub mobility: MobilityMenu,
     pub character_page: usize,
     pub character_offset: usize,
     pub aim: Option<AimCursor>,
@@ -155,6 +159,7 @@ impl<'a> Session<'a> {
             crafting: CraftMenu::default(),
             homestead: HomesteadMenu::default(),
             community: CommunityMenu::default(),
+            mobility: MobilityMenu::default(),
             character_page: 0,
             character_offset: 0,
             aim: None,
@@ -422,6 +427,12 @@ impl<'a> Session<'a> {
             self.mode = Mode::Weather;
             return Ok(());
         }
+        if self.mode == Mode::Mobility && key != 'r' {
+            return self.mobility_key(key);
+        }
+        if self.mode == Mode::Move && key == '_' {
+            return self.begin_mobility();
+        }
         if self.mode == Mode::Homestead && (key != 'r' || self.homestead.editing) {
             return self.homestead_key(key);
         }
@@ -637,6 +648,7 @@ impl<'a> Session<'a> {
             | Mode::Character
             | Mode::Weather
             | Mode::Community
+            | Mode::Mobility
             | Mode::Homestead
             | Mode::Crafting
             | Mode::Inventory

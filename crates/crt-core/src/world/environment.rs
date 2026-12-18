@@ -78,6 +78,12 @@ impl World<'_> {
         self.environment.as_ref()?.current.as_ref()
     }
 
+    pub(super) fn soak(&mut self) {
+        if let Some(e) = &mut self.environment {
+            e.exposure.wetness = 100;
+        }
+    }
+
     pub fn exposure(&self) -> Option<&Exposure> {
         Some(&self.environment.as_ref()?.exposure)
     }

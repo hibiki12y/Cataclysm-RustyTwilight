@@ -535,7 +535,15 @@ impl World<'_> {
 
     /// Advance an explicit amount of world time, in hundredths of a second.
     /// Unlike an action cost, this duration is already adjusted for speed.
-    pub fn advance_time(&mut self, mut moves: u32) -> Result<()> {
+    pub fn advance_time(&mut self, moves: u32) -> Result<()> {
+        self.advance_interval(moves, false)
+    }
+
+    pub(super) fn advance_activity(&mut self, moves: u32) -> Result<()> {
+        self.advance_interval(moves, true)
+    }
+
+    fn advance_interval(&mut self, mut moves: u32, working: bool) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         if moves == 0 {
             return Ok(());
@@ -544,7 +552,8 @@ impl World<'_> {
         let load = self.load();
         while moves > 0 && self.hp > 0 {
             // Advancing time can be interrupted by a fatal wound or enemy attack.
-            let slice = if self.zombies.is_empty()
+            let slice = if self.oxygen().is_none()
+                && self.zombies.is_empty()
                 && !self.has_active_npcs()
                 && self.active_explosives().is_empty()
                 && !self.injuries.as_ref().is_some_and(Injuries::has_effects)
@@ -560,7 +569,20 @@ impl World<'_> {
             let slice = self.until_detonation(self.elapsed_moves, slice);
             self.advance_clock(Outcome::Waited, 0, slice, load);
             moves -= slice;
-            if self.woke_up() {
+            let nearby = |p: crate::Point| {
+                p.x.abs_diff(self.player.x).max(p.y.abs_diff(self.player.y)) <= 5 && self.can_see(p)
+            };
+            let interrupted = working
+                && (self.damage_taken > 0
+                    || self.blocked_damage > 0
+                    || self.npcs().any(|n| {
+                        n.alive() && n.hostile && n.zone == self.active_zone() && nearby(n.position)
+                    })
+                    || self.zombies.iter().any(|m| {
+                        m.attitude(self.player) == crate::MonsterAttitude::Attack
+                            && nearby(m.position)
+                    }));
+            if self.woke_up() || interrupted {
                 break;
             }
         }

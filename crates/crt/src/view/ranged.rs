@@ -279,6 +279,9 @@ impl View {
         if world.settlement_enabled() {
             line.push_str(tr("  | 거점", "  | site"));
         }
+        if world.mobility_enabled() {
+            line.push_str(tr("  _ 이동", "  _ move"));
+        }
         if let Some(cost) = world.reload_cost() {
             let time = seconds(u64::from(world.elapsed_cost(cost)));
             line.push_str(&format!("   : {} {time}s", tr("장전", "Reload")));

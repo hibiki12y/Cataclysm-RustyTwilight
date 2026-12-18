@@ -166,6 +166,7 @@ impl<'a> World<'a> {
             .unwrap_or_else(|| "valley".to_owned());
         self.enter_environment(&old, id, next.paused_at);
         self.enter_settlement(next.paused_at);
+        self.enter_water();
         self.change_senses_zone(&old, id);
         self.follow_across(&old, previous.player);
         self.zones.parked.insert(old, Arc::new(previous));

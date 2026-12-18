@@ -1,0 +1,329 @@
+//! Survivor movement modes and crossings. Running stays in the existing
+//! stamina system. Low stances, swimming and jobs opt in together.
+
+use super::{
+    items::has_flag, movement::elapsed_at_speed, BuildActivity, InjuryKind, Outcome, World,
+};
+use crate::{BodyPart, Direction, Distance, Point, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Posture {
+    #[default]
+    Standing,
+    Crouching,
+    Prone,
+}
+impl Posture {
+    pub(super) fn cost(self) -> u32 {
+        match self {
+            Self::Standing => 1,
+            Self::Crouching => 2,
+            Self::Prone => 5,
+        }
+    }
+
+    pub(super) fn visibility(self) -> u32 {
+        match self {
+            Self::Standing => 100,
+            Self::Crouching => 70,
+            Self::Prone => 50,
+        }
+    }
+
+    pub(super) fn footsteps(self) -> u8 {
+        match self {
+            Self::Standing => 60,
+            Self::Crouching => 50,
+            Self::Prone => 40,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Mobility {
+    pub(super) posture: Posture,
+    swimming: u8,
+    oxygen: Option<u8>,
+    pub(super) job: Option<BuildActivity>,
+}
+
+impl World<'_> {
+    pub fn enable_mobility(&mut self, swimming: u8) -> Result<()> {
+        ensure!(
+            self.survivor.is_some()
+                && self.elapsed_moves == 0
+                && self.zones.parked.is_empty()
+                && self.mobility.is_none()
+                && self.hp > 0,
+            "mobility requires a new survivor"
+        );
+        ensure!(swimming <= 10, "invalid swimming skill");
+        self.mobility = Some(Mobility {
+            posture: Posture::Standing,
+            swimming,
+            oxygen: None,
+            job: None,
+        });
+        self.enter_water();
+        Ok(())
+    }
+
+    pub fn mobility_enabled(&self) -> bool {
+        self.mobility.is_some()
+    }
+
+    pub fn posture(&self) -> Posture {
+        self.mobility
+            .as_ref()
+            .map_or(Posture::Standing, |m| m.posture)
+    }
+
+    /// Mode changes are free, as with ToggleRun. The next action decides
+    /// how many movement points to spend at the selected pace.
+    pub fn set_posture(&mut self, posture: Posture) -> Result<()> {
+        ensure!(self.hp > 0, "the survivor is dead");
+        let state = self.mobility.as_mut().context("mobility disabled")?;
+        if state.posture != posture || self.running {
+            state.posture = posture;
+            self.running = false;
+            self.reset_aim();
+        }
+        self.clear_action_feedback();
+        Ok(())
+    }
+
+    pub(super) fn deep(&self, p: Point) -> bool {
+        self.map
+            .at(p)
+            .is_some_and(|c| has_flag(c, "DEEP_WATER") && has_flag(c, "SWIMMABLE"))
+    }
+
+    pub fn swimming(&self) -> bool {
+        self.mobility_enabled() && self.deep(self.player)
+    }
+
+    /// Seconds of breath remaining while submerged. None at the surface.
+    pub fn oxygen(&self) -> Option<u8> {
+        self.mobility.as_ref()?.oxygen
+    }
+
+    /// Character::swim_speed uses 60 g of load and 125 ml of worn volume per
+    /// increment. A cost of at least 500 means the swimmer cannot stay afloat.
+    pub fn swim_cost(&self) -> Option<u32> {
+        let state = self.mobility.as_ref()?;
+        let s = self.survivor?;
+        let skill = i64::from(state.swimming);
+        let mut cost = 440 + (self.load().weight_mg / 60_000) as i64 - 50 * skill;
+        let legs =
+            self.clothing_encumbrance(BodyPart::LegL) + self.clothing_encumbrance(BodyPart::LegR);
+        cost += (50 - 2 * skill) * i64::from(legs / 10)
+            + (80 - 3 * skill) * i64::from(self.clothing_encumbrance(BodyPart::Torso) / 10);
+        let mut flotation = false;
+        for id in self.worn_armor_ids() {
+            let kind = self.instance(id)?.kind;
+            let Some(def) = self.item_definition(kind) else {
+                continue;
+            };
+            cost = cost.saturating_add((def.volume_ml / 125).saturating_mul(10 - skill));
+            flotation |= def.flags.contains("FLOTATION");
+        }
+        cost = cost.saturating_sub(i64::from(s.strength) * 6 + i64::from(s.dexterity) * 4);
+        if flotation
+            && !self
+                .map
+                .at(self.player)
+                .is_some_and(|c| has_flag(c, "WATER_CUBE"))
+        {
+            cost = cost.clamp(200, 400);
+        }
+        if state.oxygen.is_some() && cost < 500 {
+            cost -= 50;
+        }
+        cost = cost.saturating_add(if self.running {
+            -80
+        } else {
+            match state.posture {
+                Posture::Standing => 0,
+                Posture::Crouching => 50,
+                Posture::Prone => 150,
+            }
+        });
+        Some(cost.clamp(30, i64::from(u32::MAX)) as u32)
+    }
+
+    pub(super) fn step_moves(&self, target: Point, base: u32, diagonal: bool) -> u32 {
+        if self.mobility_enabled() && self.deep(target) {
+            let cost = self.swim_cost().expect("swimmer");
+            if diagonal && self.distance == Distance::Circular {
+                (f64::from(cost) * std::f64::consts::SQRT_2) as u32
+            } else {
+                cost
+            }
+        } else {
+            self.movement_cost(base, diagonal, self.running)
+        }
+    }
+
+    fn water_cube(&self) -> bool {
+        self.map
+            .at(self.player)
+            .is_some_and(|c| has_flag(c, "WATER_CUBE"))
+    }
+
+    pub(super) fn enter_water(&mut self) {
+        if !self.mobility_enabled() {
+            return;
+        }
+        let deep = self.swimming();
+        let sinking = deep && (self.water_cube() || self.swim_cost().is_some_and(|n| n >= 500));
+        if deep {
+            self.soak();
+        }
+        let state = self.mobility.as_mut().expect("enabled");
+        if !deep {
+            state.oxygen = None;
+        } else if sinking && state.oxygen.is_none() {
+            state.oxygen = Some(30 + 2 * self.survivor.expect("swimmer").strength);
+        }
+    }
+
+    pub fn surface(&mut self) -> Result<()> {
+        ensure!(
+            self.hp > 0
+                && self.oxygen().is_some()
+                && !self.water_cube()
+                && self.swim_cost().is_some_and(|n| n < 500),
+            "cannot surface here"
+        );
+        self.mobility.as_mut().expect("enabled").oxygen = None;
+        self.advance_time(self.elapsed_cost(MOVES_PER_TURN))
+    }
+
+    pub(super) fn use_oxygen(&mut self, turns: u64) {
+        let Some(oxygen) = self.oxygen() else {
+            return;
+        };
+        let left = oxygen.saturating_sub(turns.min(255) as u8);
+        self.mobility.as_mut().expect("enabled").oxygen = Some(left);
+        let drowning = turns.saturating_sub(u64::from(oxygen));
+        if self.hp > 0 && drowning > 0 {
+            self.receive_damage(
+                BodyPart::Torso,
+                drowning.saturating_mul(5).min(u64::from(u16::MAX)) as u16,
+                InjuryKind::Bash,
+            );
+            self.reset_aim();
+            if self.hp == 0 {
+                self.running = false;
+            }
+        }
+    }
+
+    pub(super) fn arrive(&mut self, target: Point) {
+        if self.player != target {
+            self.leave_scent();
+        }
+        self.player = target;
+        if !self.manual_pickup && self.can_access_items(target) {
+            self.last_pickups = self.items.take_at(target);
+        }
+        self.enter_water();
+    }
+
+    /// Crossing a thin obstacle ends on the next free square so a survivor
+    /// never occupies an impassable fence in a snapshot.
+    pub fn climb(&mut self, direction: Direction) -> Result<()> {
+        self.cross_obstacle(direction, false)
+    }
+
+    pub fn vault(&mut self, direction: Direction) -> Result<()> {
+        self.cross_obstacle(direction, true)
+    }
+
+    fn cross_obstacle(&mut self, direction: Direction, vault: bool) -> Result<()> {
+        ensure!(
+            self.hp > 0
+                && self.mobility_enabled()
+                && self.posture() != Posture::Prone
+                && !self.swimming(),
+            "cannot cross in this state"
+        );
+        let middle = self.player.neighbor(direction).context("no obstacle")?;
+        let tile = self.map.at(middle).context("outside the map")?;
+        // The gate menu and the movement menu use the same slip roll, cost
+        // and landing rules for a chain-link fence.
+        if tile.terrain.id == "t_chainfence" && self.settlement_enabled() {
+            ensure!(!vault, "climb the fence");
+            return self.climb_fence(middle).map(|_| ());
+        }
+        let simple = has_flag(tile, "CLIMB_SIMPLE");
+        let thin = has_flag(tile, "THIN_OBSTACLE");
+        ensure!(
+            if vault {
+                simple || (thin && !has_flag(tile, "CLIMBABLE"))
+            } else {
+                has_flag(tile, "CLIMBABLE") && !has_flag(tile, "TREE")
+            },
+            "unsuitable obstacle"
+        );
+        let target = middle.neighbor(direction).context("no landing")?;
+        ensure!(
+            self.map.standing_cost(target).is_some()
+                && self.npc_at(target).is_none()
+                && self.npc_at(middle).is_none()
+                && !self
+                    .zombies
+                    .iter()
+                    .any(|m| m.position == target || m.position == middle),
+            "blocked crossing"
+        );
+        let s = self.survivor.expect("enabled");
+        ensure!(self.can_run(), "too tired or injured to climb");
+        let cost = if simple || vault {
+            300
+        } else {
+            400 - u32::from(s.dexterity) * 10
+        };
+        self.move_with_effort(target, cost);
+        Ok(())
+    }
+
+    pub(super) fn move_with_effort(&mut self, target: Point, cost: u32) {
+        self.clear_action_feedback();
+        self.reset_aim();
+        self.running = false;
+        let load = self.load();
+        let elapsed = elapsed_at_speed(cost, self.speed_with_load(load));
+        self.arrive(target);
+        self.advance_clock(Outcome::Moved, cost, elapsed, load);
+    }
+
+    pub(super) fn restore_mobility(&mut self, saved: Option<&Mobility>) -> Result<()> {
+        ensure!(
+            self.mobility.as_ref().map(|m| m.swimming) == saved.map(|m| m.swimming),
+            "incompatible mobility settings"
+        );
+        let Some(saved) = saved else { return Ok(()) };
+        let s = self.survivor.context("missing swimmer")?;
+        ensure!(
+            !self.running || saved.posture == Posture::Standing,
+            "cannot run in a low stance"
+        );
+        ensure!(
+            saved
+                .oxygen
+                .map_or(!self.water_cube(), |n| n <= 30 + 2 * s.strength
+                    && self.swimming()),
+            "invalid breath"
+        );
+        if let Some(job) = &saved.job {
+            job.validate(self)?;
+        }
+        self.mobility = Some(saved.clone());
+        Ok(())
+    }
+}

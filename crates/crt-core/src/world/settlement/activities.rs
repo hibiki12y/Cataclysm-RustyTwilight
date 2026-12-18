@@ -1,0 +1,232 @@
+//! Adjacent building jobs and furniture pushes share the ordinary site
+//! validation. Pausing does not reserve an item or create a product.
+
+use super::{
+    ensure, range, BTreeMap, BuildReport, Consumption, Context, Deserialize, Point, RecipeCatalog,
+    Result, Serialize, World,
+};
+use crate::{Cell, Direction};
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BuildActivity {
+    pub blueprint: String,
+    pub origin: Point,
+    pub target: Point,
+    pub zone: String,
+    pub worked: u32,
+    pub total: u32,
+    started: u64,
+}
+impl BuildActivity {
+    pub fn remaining(&self) -> u32 {
+        self.total.saturating_sub(self.worked)
+    }
+
+    pub(in crate::world) fn validate(&self, w: &World<'_>) -> Result<()> {
+        let map = w.zone_map(&self.zone).context("unknown work zone")?;
+        let plan = map
+            .catalog()
+            .construction(&self.blueprint)
+            .context("unknown building project")?;
+        ensure!(
+            w.settlement_enabled()
+                && range(self.origin, self.target) == 1
+                && map.at(self.origin).is_some()
+                && map.at(self.target).is_some()
+                && self.total == plan.duration_moves
+                && self.worked > 0
+                && self.worked < self.total
+                && self
+                    .started
+                    .checked_add(u64::from(self.worked))
+                    .is_some_and(|t| t <= w.elapsed_moves()),
+            "invalid building progress"
+        );
+        Ok(())
+    }
+}
+
+impl World<'_> {
+    pub fn current_build(&self) -> Option<&BuildActivity> {
+        self.mobility.as_ref()?.job.as_ref()
+    }
+
+    pub fn cancel_build(&mut self) -> Option<BuildActivity> {
+        self.mobility.as_mut()?.job.take()
+    }
+
+    pub(super) fn building_time(&self, p: Point, id: &str, total: u32) -> Result<u32> {
+        let Some(job) = self.current_build() else {
+            return Ok(total);
+        };
+        ensure!(
+            job.zone == self.active_zone()
+                && job.origin == self.player
+                && job.target == p
+                && job.blueprint == id
+                && job.total == total,
+            "return to the same building site or cancel"
+        );
+        Ok(job.remaining())
+    }
+
+    pub fn construct_for(
+        &mut self,
+        p: Point,
+        id: &str,
+        skills: &BTreeMap<String, u8>,
+        recipes: &RecipeCatalog,
+        budget: u32,
+    ) -> Result<BuildReport> {
+        ensure!(
+            budget > 0 && self.mobility_enabled(),
+            "expected an enabled, nonempty work interval"
+        );
+        let mut next = self.clone();
+        let report = next.continue_build(p, id, skills, recipes, budget)?;
+        *self = next;
+        Ok(report)
+    }
+
+    fn continue_build(
+        &mut self,
+        p: Point,
+        id: &str,
+        skills: &BTreeMap<String, u8>,
+        recipes: &RecipeCatalog,
+        budget: u32,
+    ) -> Result<BuildReport> {
+        let (plan, _) = self.blueprint(p, id, skills)?;
+        let needs = recipes.resolve(&plan.requirements)?;
+        self.check_requirements(recipes, &needs, 1)?;
+        let remaining = self.building_time(p, id, plan.duration_moves)?;
+        let mut job = self.cancel_build().unwrap_or_else(|| BuildActivity {
+            blueprint: id.into(),
+            origin: self.player,
+            target: p,
+            zone: self.active_zone().into(),
+            worked: 0,
+            total: plan.duration_moves,
+            started: self.elapsed_moves,
+        });
+        self.reset_aim();
+        self.running = false;
+        let start = self.elapsed_moves;
+        self.noise(p, 72, start);
+        self.advance_activity(remaining.min(budget))?;
+        let moves = (self.elapsed_moves - start) as u32;
+        job.worked += moves;
+        if self.hp == 0 || job.worked < job.total || !self.work_site_clear(p) {
+            if self.hp > 0 {
+                // A creature that reaches the plot on the last turn blocks the
+                // final placement. Keep the last movement point uncommitted.
+                job.worked = job.worked.min(job.total - 1);
+                self.mobility.as_mut().expect("enabled").job = (job.worked > 0).then_some(job);
+            }
+            return Ok(BuildReport {
+                moves,
+                consumed: Consumption::default(),
+                completed: false,
+            });
+        }
+        let (_, cell) = self.blueprint(p, id, skills)?;
+        let consumed = self.consume_requirements(recipes, &needs, 1)?;
+        self.edit_site(p, cell);
+        Ok(BuildReport {
+            moves,
+            consumed,
+            completed: true,
+        })
+    }
+
+    /// Direction points from the survivor to the furniture in both commands.
+    pub fn push_furniture(&mut self, d: Direction) -> Result<()> {
+        self.shift_furniture(d, false)
+    }
+    pub fn pull_furniture(&mut self, d: Direction) -> Result<()> {
+        self.shift_furniture(d, true)
+    }
+
+    fn shift_furniture(&mut self, d: Direction, pull: bool) -> Result<()> {
+        ensure!(
+            self.mobility_enabled()
+                && self.posture() == crate::Posture::Standing
+                && !self.swimming(),
+            "stand on firm ground"
+        );
+        let from = self.player.neighbor(d).context("no adjacent furniture")?;
+        let (to, landing) = if pull {
+            let away = Direction::ALL
+                .into_iter()
+                .find(|&x| {
+                    self.player
+                        .neighbor(x)
+                        .is_some_and(|p| p.neighbor(d) == Some(self.player))
+                })
+                .context("no room to pull")?;
+            (
+                self.player,
+                self.player.neighbor(away).expect("valid landing"),
+            )
+        } else {
+            (from.neighbor(d).context("no room to push")?, from)
+        };
+        let mut a = self.work_square(from)?;
+        let mut b = self.map.at(to).context("outside the map")?;
+        let f = a.furniture.context("no furniture")?;
+        ensure!(
+            self.movable(f, from, to, b)
+                && self.work_site_clear(to)
+                && self.work_site_clear(landing),
+            "blocked furniture"
+        );
+        b.furniture = a.furniture.take();
+        let dest = if pull {
+            self.map.at(landing).context("no room to step back")?
+        } else {
+            a
+        };
+        ensure!(
+            dest.move_cost().is_some()
+                && !dest.terrain.flags.contains("DEEP_WATER")
+                && !b.terrain.flags.contains("DEEP_WATER"),
+            "unsafe footing"
+        );
+        let diagonal = landing.x != self.player.x && landing.y != self.player.y;
+        let mut trial = self.clone();
+        trial.set_site_tile(from, a);
+        let step = trial
+            .map
+            .step_cost(self.player, landing, self.distance)
+            .context("cannot move there")?;
+        // Place a pulled obstacle after leaving the old square. The first
+        // observation of the new layout must come from the landing square.
+        trial.leave_scent();
+        trial.player = landing;
+        trial.edit_site(to, b);
+        trial.noise(to, 65, self.elapsed_moves);
+        trial.move_with_effort(landing, 200 + self.movement_cost(step, diagonal, false));
+        *self = trial;
+        Ok(())
+    }
+
+    pub(super) fn movable(
+        &self,
+        f: &crate::Definition,
+        from: Point,
+        to: Point,
+        b: Cell<'_>,
+    ) -> bool {
+        range(from, to) == 1
+            && b.furniture.is_none()
+            && self.map.standing_cost(to).is_some()
+            && self.items_at(from).is_empty()
+            && self.items_at(to).is_empty()
+            && f.site.device.is_none()
+            && !f.flags.contains("SEALED")
+            && f.site
+                .required_strength
+                .is_some_and(|n| n <= self.strength())
+    }
+}

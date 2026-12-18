@@ -65,7 +65,8 @@ impl Session<'_> {
                 };
                 step = step.min(tick - (now % u64::from(tick)) as u32);
             }
-            if !world.monsters().is_empty()
+            if world.oxygen().is_some()
+                || !world.monsters().is_empty()
                 || explosives != 0
                 || world
                     .injuries()

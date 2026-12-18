@@ -39,7 +39,7 @@ const HELP: &str =
      --list-recipes | --recipe-info ID | --list-constructions | --construction-info ID |
      --list-maps [--expanded] | --list-sites |
      --mapgen ID [--spawns map|json] |
-     --overmap | --route | --demo | --replay KEYS]
+     --overmap | --route | --demo | --replay KEYS | --replay-file PATH]
 
   --data-dir PATH  BN JSON and JSONC directory (data/json by default)
   --lang ko|en     Display language (Korean by default)
@@ -51,6 +51,9 @@ const HELP: &str =
                    north or off. Use > to walk to the selected exit. Step outward
                    to cross. Press [ to go down or ] to go up at stairs and ladders.
                    Try --campaign --replay 'aeddva g>>>>>>>da'
+                   Open _ for movement. Use U to stand, C to crouch, L to go prone
+                   and S to surface. Choose a numpad direction, then G to climb,
+                   V to vault, F to push furniture or B to pull it toward you.
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
                    Food and drinking water are north of the shelter start.
@@ -80,6 +83,7 @@ const HELP: &str =
   --list-constructions   List building plans. Use --construction-info ID for details.
                    In campaigns press | and a numpad direction, then B to build,
                    / to filter, J/K to select, A/D for requirements and . to work.
+                   Work up to 10 minutes at once. Use |> to resume or |- to abandon.
                    T tills, S sows a carried seed, H harvests, V switches power,
                    F fills a nearby vessel from a pump or river. Boil raw water with +.
                    M moves furniture to a second direction and X bashes the square.
@@ -163,6 +167,8 @@ const HELP: &str =
                      Coordinates start at [0,0] in the top left.
   --demo           Play a winning route and print the final map
   --replay KEYS    Simulate keys and print the final state as JSON
+  --replay-file PATH   Read the same keys from a UTF-8 file (up to 32 MiB).
+                   Line breaks separate stages. Spaces count inside searches.
   -h, --help       Show help
   -V, --version    Print the version
 
@@ -283,6 +289,25 @@ fn print_ids<'a>(ids: impl Iterator<Item = &'a str>) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn replay_file(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)
+        .with_context(|| format!("cannot open replay {}", path.display()))?;
+    ensure!(file.metadata()?.is_file(), "expected a regular replay file");
+    let mut text = String::new();
+    file.take(checkpoint::MAX_BYTES + 1)
+        .read_to_string(&mut text)
+        .with_context(|| format!("cannot read UTF-8 replay {}", path.display()))?;
+    ensure!(
+        text.len() as u64 <= checkpoint::MAX_BYTES,
+        "replay file too large"
+    );
+    if text.starts_with('\u{feff}') {
+        text.remove(0);
+    }
+    Ok(text)
 }
 
 fn main() -> Result<()> {
@@ -616,6 +641,10 @@ fn main() -> Result<()> {
             Some("--route") => Command::Route,
             Some("--demo") => Command::Demo,
             Some("--check-data") => Command::CheckData,
+            Some("--replay-file") => {
+                let path = args.next().context("--replay-file requires a path")?;
+                Command::Replay(replay_file(Path::new(&path))?)
+            }
             Some("--replay") => Command::Replay(
                 args.next()
                     .and_then(|v| v.into_string().ok())
@@ -625,7 +654,7 @@ fn main() -> Result<()> {
         };
         ensure!(
             matches!(command, Command::Play),
-            "choose one of --check-data, --list-items, --item-info, --list-recipes, --recipe-info, --list-constructions, --construction-info, --list-monsters, --monster-info, --list-maps, --list-sites, --mapgen, --overmap, --route, --demo or --replay"
+            "choose one of --check-data, --list-items, --item-info, --list-recipes, --recipe-info, --list-constructions, --construction-info, --list-monsters, --monster-info, --list-maps, --list-sites, --mapgen, --overmap, --route, --demo, --replay or --replay-file"
         );
         command = selected;
     }
@@ -1205,6 +1234,9 @@ fn main() -> Result<()> {
                     if session.mode == Mode::Community {
                         state["community"] = session.community_info();
                     }
+                    if session.mode == Mode::Mobility {
+                        state["mobility"] = serde_json::to_value(session.mobility)?;
+                    }
                     if session.mode == Mode::Homestead {
                         state["homestead"] = session.homestead_info();
                     }
@@ -1499,6 +1531,13 @@ fn report(game: &Mission) -> serde_json::Value {
             "can_run": game.world.can_run(),
             "auto_stopped": game.world.stopped_running(),
         });
+        if game.world.mobility_enabled() {
+            result["movement"]["posture"] = json!(game.world.posture());
+            result["movement"]["swimming"] = json!(game.world.swimming());
+            result["movement"]["swim_cost"] = json!(game.world.swim_cost());
+            result["movement"]["oxygen"] = json!(game.world.oxygen());
+            result["current_build"] = json!(game.world.current_build());
+        }
         if let Some(health) = game.world.injuries() {
             let parts: serde_json::Map<_, _> = health
                 .parts()

@@ -18,6 +18,8 @@ mod direct;
 mod homestead;
 #[path = "checkpoint/levels.rs"]
 mod levels;
+#[path = "checkpoint/mobility.rs"]
+mod mobility;
 #[path = "checkpoint/needs.rs"]
 mod needs;
 #[path = "checkpoint/senses.rs"]

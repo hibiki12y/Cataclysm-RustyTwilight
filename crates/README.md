@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.29.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.30.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -161,7 +161,7 @@ cargo run --quiet --locked -- --campaign --replay ',56b,56z+/liver_onion.'
 
 ```sh
 cargo run --quiet --locked -- --construction-info constr_chair
-cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..|1m4.|4'
+cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..|>|>|1m4.|4'
 cargo run --quiet --locked -- --campaign --replay '|7v.~2~2|7' --save grid-v026.json
 cargo run --quiet --locked -- --load grid-v026.json --replay 'v.~2|7'
 cargo run --quiet --locked -- --campaign --season-days 14 --start-day 18 --replay 'aeddvawssssssssssss|6t.|6s*2.|6'
@@ -258,6 +258,32 @@ cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.2222236
 전체 대화 트리와 위치·특수 이벤트에 의존하는 의뢰 일부는 아직 진행할 수 없습니다. 거래는 실물과 판매 재고를 갱신하며 호감도에 따라 가격이 달라집니다.
 [주민 행동](crt-core/src/world/community/turns.rs)은 근접전, 문 열기, 인근 채집과 식량 소비를 처리합니다. 다른 구역에 있을 때도 물과 음식이 줄어듭니다.
 전투 피해와 거래 가격 배율, 캠프 운영은 CRT 규칙을 사용합니다.
+
+## 자세를 바꾸고 작업 이어가기
+
+**_**로 이동 메뉴를 엽니다. **U**로 서고 **C**로 웅크리거나 **L**로 엎드립니다. 낮은 자세는 이동이 느리고 소리가 작습니다.
+숫자판 방향을 선택하고 **G**로 오르거나 **V**로 장애물을 뛰어넘으세요. **F**로 가구를 밀거나 **B**로 당깁니다.
+물에 빠지면 하중과 수영 실력에 따라 가라앉을 수 있습니다. 산소가 다 떨어지기 전에 짐을 줄이고 **_S**로 수면에 오르세요.
+
+한 번에 최대 10분씩 건설합니다. **|>**로 이어가고 **|-**로 포기합니다. 제작은 **+>**와 **+X**를 사용합니다.
+피격이나 근처의 위협으로 중단되면 같은 자리에서 필요한 재료와 공구를 다시 확인하세요. 재료는 완성할 때 사용합니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --replay '_c_6' --save movement-v030.json
+cargo run --quiet --locked -- --load movement-v030.json --replay 'ld_u'
+cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..' --save chair-v030.json
+cargo run --quiet --locked -- --load chair-v030.json --replay '|>|>|1'
+cargo run --quiet --locked -- --campaign --seed 42 --season-days 14 --start-day 18 --skill fabrication:2 --replay-file crates/crt/data/settlement-week.keys --save farm-v030.json
+cargo run --quiet --locked -- --load farm-v030.json --replay '|6'
+```
+
+마지막 두 명령은 시드 42에서 동료와 대피소 지하를 탐험한 뒤 의자를 만들고 텃밭을 지키며 일주일을 보냅니다.
+저장된 밭에 애호박 3개가 있습니다. `--replay-file`은 여러 줄의 UTF-8 키 입력을 읽습니다. 검색어 안의 공백은 유지합니다.
+
+[7일 리플레이](crt/data/settlement-week.keys)는 18개 구간입니다. 중간에 문을 열거나 대화 중이어도 다음 줄에서 이어집니다.
+한 시간 동안 축적한 전력과 기존 전력으로 휴대 전지를 100에서 320으로 충전합니다. 여섯 잔씩 13번 정수한 뒤 전지에 86이 남습니다.
+동료에게 음식과 물을 건네면 마지막 날 갈증은 29이며 캠프의 물이 13만큼 남습니다. 수영과 자세는 [이동 규칙](crt-core/src/world/mobility.rs)을 사용합니다.
+일반 등반은 한 칸 너비의 장애물을 넘어 착지할 공간이 필요합니다. 물탑 철망은 기존 미끄러짐과 부상 규칙을 사용합니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -837,7 +863,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.29.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.28.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.30.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.29.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

@@ -27,12 +27,12 @@ pub use map::{Cell, Distance, FieldPlacement, Map, Route};
 pub use mapgen::{GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
 pub use world::community;
 pub use world::{
-    Action, ActiveExplosive, ArmorDamage, AttackReport, AttackSource, BatteryState, BuildReport,
-    CombatReport, Combatant, Crop, CropStage, DamageReport, Exposure, FoodState, Freshness,
-    GridPower, HitResult, Injuries, InjuryKind, Item, ItemInstance, LiquidStack, Load, Monster,
-    NeedDeath, Needs, Outcome, PartHealth, RangedPreview, RangedReport, RangedWeaponState,
-    StartSite, Survivor, Visibility, WeaponCondition, WeaponWear, WeaponWearEvent, World,
-    WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
+    Action, ActiveExplosive, ArmorDamage, AttackReport, AttackSource, BatteryState, BuildActivity,
+    BuildReport, CombatReport, Combatant, Crop, CropStage, DamageReport, Exposure, FoodState,
+    Freshness, GridPower, HitResult, Injuries, InjuryKind, Item, ItemInstance, LiquidStack, Load,
+    Monster, NeedDeath, Needs, Outcome, PartHealth, Posture, RangedPreview, RangedReport,
+    RangedWeaponState, StartSite, Survivor, Visibility, WeaponCondition, WeaponWear,
+    WeaponWearEvent, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

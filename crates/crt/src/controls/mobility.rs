@@ -1,0 +1,149 @@
+//! Posture changes take no time but affect future moves. Record them at
+//! the same commit boundary as paid climbing, swimming and furniture work.
+
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::{Direction, Outcome, Posture};
+use serde::{Deserialize, Serialize};
+
+use super::{direction_for_key, step_key, HomesteadInput, HomesteadReport, Mode, Session};
+use crate::mission::{Mission, Phase};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MobilityMenu {
+    pub direction: Option<Direction>,
+    #[serde(skip)]
+    pub blocked: bool,
+}
+
+impl MobilityMenu {
+    pub fn valid(&self, game: &Mission, mode: Mode) -> bool {
+        if mode != Mode::Mobility {
+            return *self == Self::default();
+        }
+        !game.phase.finished()
+            && game.world.mobility_enabled()
+            && self.direction.map_or(true, |dir| {
+                game.world
+                    .player()
+                    .neighbor(dir)
+                    .and_then(|p| game.world.map().at(p))
+                    .is_some()
+            })
+    }
+}
+
+impl Mission<'_> {
+    /// Apply the same stair and entrance checks as a move from the site menu.
+    /// A rejected push must leave both the survivor and the furniture in place.
+    fn shift_furniture(&mut self, dir: Direction, pull: bool) -> Result<()> {
+        let here = self.world.player();
+        let from = here.neighbor(dir).context("no adjacent furniture")?;
+        let mut next = self.world.clone();
+        let to = if pull {
+            next.pull_furniture(dir)?;
+            here
+        } else {
+            next.push_furniture(dir)?;
+            from.neighbor(dir).context("no room to push")?
+        };
+        self.check_passages(&next, from)?;
+        self.check_passages(&next, to)?;
+        self.world = next;
+        Ok(())
+    }
+}
+
+impl Session<'_> {
+    pub(super) fn begin_mobility(&mut self) -> Result<()> {
+        ensure!(
+            self.mission.world.mobility_enabled() && !self.mission.phase.finished(),
+            "movement options unavailable"
+        );
+        self.cancel();
+        self.mode = Mode::Mobility;
+        Ok(())
+    }
+
+    pub(super) fn mobility_key(&mut self, key: char) -> Result<()> {
+        self.mobility.blocked = false;
+        if key == '_' {
+            self.cancel();
+            return Ok(());
+        }
+        let world = &mut self.mission.world;
+        if key.is_ascii_digit() {
+            let Some(dir) = direction_for_key(key) else {
+                bail!("select an adjacent direction");
+            };
+            ensure!(
+                world
+                    .player()
+                    .neighbor(dir)
+                    .and_then(|p| world.map().at(p))
+                    .is_some(),
+                "outside the map"
+            );
+            self.mobility.direction = Some(dir);
+            return Ok(());
+        }
+        let mut action = String::from("_");
+        let start = world.elapsed_moves();
+        let origin = world.player();
+        let result = match key {
+            'u' => world.set_posture(Posture::Standing),
+            'c' => world.set_posture(Posture::Crouching),
+            'l' => world.set_posture(Posture::Prone),
+            's' => world.surface(),
+            'g' | 'v' | 'f' | 'b' => {
+                let Some(dir) = self.mobility.direction else {
+                    self.mobility.blocked = true;
+                    bail!("select a direction first");
+                };
+                action.push(step_key(dir));
+                match key {
+                    'g' => world.climb(dir),
+                    'v' => world.vault(dir),
+                    _ => self.mission.shift_furniture(dir, key == 'b'),
+                }
+            }
+            _ => bail!("choose a movement or change posture"),
+        };
+        if let Err(err) = result {
+            self.mobility.blocked = true;
+            return Err(err);
+        }
+        self.mission.clear_work_reports();
+        let world = &self.mission.world;
+        let elapsed = world.elapsed_moves() - start;
+        let moved = world.player() != origin;
+        self.mission.last = moved.then_some((Outcome::Moved, elapsed));
+        if key == 'g' && !moved {
+            let target = origin
+                .neighbor(self.mobility.direction.expect("selected direction"))
+                .expect("checked fence");
+            self.mission
+                .campaign
+                .as_mut()
+                .expect("campaign")
+                .homestead_report = Some(HomesteadReport {
+                input: HomesteadInput::Fence,
+                target,
+                destination: None,
+                moves: elapsed,
+                completed: false,
+                harvested: 0,
+            });
+        }
+        if world.hp() == 0 {
+            self.mission.phase = Phase::Dead;
+        }
+        action.push(key);
+        self.cancel();
+        self.legacy_pickup = None;
+        self.commands.truncate(self.committed);
+        self.commands.push_str(&action);
+        self.commit_commands();
+        Ok(())
+    }
+}

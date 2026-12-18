@@ -10,6 +10,7 @@ mod hands;
 mod homestead;
 mod inventory;
 mod items;
+mod mobility;
 mod needs;
 mod preview;
 mod ranged;
@@ -400,6 +401,8 @@ impl View {
         } else {
             (tr("걷기", "Walking"), tr("  [!] 달리기", "  [!] Run"), MINT)
         };
+        let mobile = self.movement_status(&game.world);
+        let pace = mobile.as_deref().unwrap_or(pace);
         let mut room = usize::from(cols).saturating_sub(1 + pace.width());
         let mut status = self.paint(tint, pace);
         if show_toggle {
@@ -735,6 +738,7 @@ impl View {
             | Mode::Rest
             | Mode::Character
             | Mode::Crafting
+            | Mode::Mobility
             | Mode::Homestead
             | Mode::Community
             | Mode::Weather
@@ -1249,6 +1253,7 @@ impl View {
                         | Mode::Rest
                         | Mode::Character
                         | Mode::Crafting
+                        | Mode::Mobility
                         | Mode::Homestead
                         | Mode::Community
                         | Mode::Weather
@@ -1262,6 +1267,7 @@ impl View {
                         | Mode::Rest
                         | Mode::Character
                         | Mode::Crafting
+                        | Mode::Mobility
                         | Mode::Homestead
                         | Mode::Community
                         | Mode::Weather
@@ -1310,6 +1316,8 @@ impl View {
             lines.extend(self.weather_panel(game, cols));
         } else if session.mode == Mode::Community {
             lines.extend(self.community_panel(session, cols, rows));
+        } else if session.mode == Mode::Mobility {
+            lines.extend(self.mobility_panel(session, cols));
         } else if session.mode == Mode::Homestead {
             lines.extend(self.homestead_panel(session, cols, rows));
         } else if session.mode == Mode::Crafting {

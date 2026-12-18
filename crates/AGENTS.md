@@ -168,3 +168,7 @@
 - Put a closer meal behind a wall and a second one along a clear route.
   Foragers must bring only the accessible portions back to camp and
   finish the assignment even when an inaccessible stack remains.
+- Route west through a closed door to column zero. The bump opens the
+  door without advancing the player. Compare both dry land and a final
+  swim with the price of the actual steps. Check NPC occupancy at both
+  ends of a vault, push or pull before committing the action.

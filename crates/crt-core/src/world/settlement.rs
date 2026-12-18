@@ -3,6 +3,7 @@
 //! applied before replaying any subsequent door changes from a snapshot.
 
 mod access;
+mod activities;
 mod climb;
 mod crops;
 mod grid;
@@ -19,6 +20,7 @@ use crate::{
     random::Random,
     Calendar, Cell, Construction, Device, Map, Point, MOVES_PER_TURN,
 };
+pub use activities::BuildActivity;
 pub use crops::{Crop, CropStage};
 pub use grid::GridPower;
 
@@ -150,6 +152,11 @@ impl<'a> World<'a> {
     }
 
     fn edit_site(&mut self, p: Point, cell: Cell<'a>) {
+        self.set_site_tile(p, cell);
+        self.refresh_senses();
+    }
+
+    fn set_site_tile(&mut self, p: Point, cell: Cell<'a>) {
         let id = self.zones.active.as_deref().unwrap_or("valley");
         let site = self
             .settlement
@@ -160,7 +167,6 @@ impl<'a> World<'a> {
             .expect("visited zone");
         site.set_tile(&mut self.map, p, cell);
         site.stored_kj = site.stored_kj.min(site.capacity());
-        self.refresh_senses();
     }
 
     pub(super) fn enter_settlement(&mut self, start: u64) {
@@ -290,7 +296,7 @@ impl<'a> World<'a> {
         let (plan, _) = self.blueprint(p, id, skills)?;
         let needs = recipes.resolve(&plan.requirements)?;
         Ok(BuildReport {
-            moves: plan.duration_moves,
+            moves: self.building_time(p, id, plan.duration_moves)?,
             consumed: self.check_requirements(recipes, &needs, 1)?,
             completed: false,
         })
@@ -303,6 +309,9 @@ impl<'a> World<'a> {
         skills: &BTreeMap<String, u8>,
         recipes: &RecipeCatalog,
     ) -> Result<BuildReport> {
+        if self.mobility_enabled() {
+            return self.construct_for(p, id, skills, recipes, u32::MAX);
+        }
         let (plan, cell) = self.blueprint(p, id, skills)?;
         let needs = recipes.resolve(&plan.requirements)?;
         let consumed = self.consume_requirements(recipes, &needs, 1)?;
@@ -363,21 +372,9 @@ impl<'a> World<'a> {
         let mut a = self.work_square(from)?;
         let mut b = self.work_square(to)?;
         let f = a.furniture.context("no furniture")?;
-        ensure!(
-            range(from, to) == 1
-                && b.furniture.is_none()
-                && b.move_cost().is_some()
-                && self.items_at(from).is_empty()
-                && self.items_at(to).is_empty()
-                && f.site.device.is_none()
-                && !f.flags.contains("SEALED")
-                && f.site
-                    .required_strength
-                    .is_some_and(|n| n <= self.strength()),
-            "cannot move furniture"
-        );
+        ensure!(self.movable(f, from, to, b), "cannot move furniture");
         b.furniture = a.furniture.take();
-        self.edit_site(from, a);
+        self.set_site_tile(from, a);
         self.edit_site(to, b);
         self.noise(to, 65, self.elapsed_moves);
         self.work(self.elapsed_cost(200))

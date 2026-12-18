@@ -9,6 +9,7 @@ mod encounter;
 mod environment;
 mod injuries;
 mod items;
+mod mobility;
 mod movement;
 mod needs;
 mod ranged;
@@ -32,10 +33,11 @@ pub use items::{
     BatteryState, FoodState, Freshness, Item, ItemInstance, LiquidStack, RangedWeaponState,
     WeaponCondition,
 };
+pub use mobility::Posture;
 pub use needs::{NeedDeath, Needs};
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
 pub use senses::Visibility;
-pub use settlement::{BuildReport, Crop, CropStage, GridPower};
+pub use settlement::{BuildActivity, BuildReport, Crop, CropStage, GridPower};
 pub use snapshot::WorldSnapshot;
 pub use start_site::StartSite;
 pub use survivor::Survivor;
@@ -273,6 +275,7 @@ pub struct World<'a> {
     senses: Option<senses::Senses>,
     settlement: Option<settlement::Settlement>,
     environment: Option<environment::Environment>,
+    mobility: Option<mobility::Mobility>,
     running: bool,
     stopped_running: bool,
     pub distance: Distance,
@@ -323,6 +326,7 @@ impl<'a> World<'a> {
             senses: None,
             settlement: None,
             environment: None,
+            mobility: None,
             running: false,
             stopped_running: false,
             distance: Distance::default(),
@@ -496,6 +500,7 @@ impl<'a> World<'a> {
     pub fn navigation_copy(&self) -> Self {
         let mut copy = self.clone();
         copy.zombies.clear();
+        copy.community = None;
         // Terrain-only previews never draw or track a pursuer.
         copy.senses = None;
         copy
@@ -666,6 +671,9 @@ impl<'a> World<'a> {
                 if npc.is_some_and(|n| n.hostile) {
                     cost = self.attack_cost();
                     self.strike_npc(target)
+                } else if npc.is_some() && self.swimming() {
+                    // Exchanging places must not strand a companion in deep water.
+                    return Outcome::Blocked;
                 } else if let Some(index) = self.zombies.iter().position(|z| z.position == target) {
                     if !matches!(action, Action::Step(_)) {
                         return Outcome::Blocked;
@@ -677,13 +685,9 @@ impl<'a> World<'a> {
                     match (action, step) {
                         (Action::Step(_), Some(moves)) => {
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
-                            cost = self.movement_cost(moves, diagonal, self.running);
-                            self.leave_scent();
+                            cost = self.step_moves(target, moves, diagonal);
                             self.yield_square(target);
-                            self.player = target;
-                            if !self.manual_pickup && self.can_access_items(target) {
-                                self.last_pickups = self.items.take_at(target);
-                            }
+                            self.arrive(target);
                             Outcome::Moved
                         }
                         (Action::Close(_), _) if self.map.change_door(target, false) => {
@@ -743,6 +747,7 @@ impl<'a> World<'a> {
         {
             self.advance_zombies(elapsed);
         }
+        self.use_oxygen(turns);
         self.advance_environment(start);
         self.advance_settlement(start);
         self.spend_lamp_power(elapsed);

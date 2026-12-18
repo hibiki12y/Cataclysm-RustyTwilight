@@ -4,7 +4,7 @@ use super::*;
 use crate::controls::HomesteadInput;
 use crt_core::{Calendar, CropStage};
 
-fn plot() -> Session<'static> {
+pub(super) fn plot() -> Session<'static> {
     let mut game = campaign(None).mission;
     let (data, _) = populated_catalog();
     let map: MapSpec = serde_json::from_value(serde_json::json!({

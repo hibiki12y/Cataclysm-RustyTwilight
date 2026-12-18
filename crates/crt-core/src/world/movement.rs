@@ -102,6 +102,9 @@ impl World<'_> {
         } else if !self.can_run() {
             Outcome::TooTired
         } else {
+            if let Some(m) = &mut self.mobility {
+                m.posture = super::Posture::Standing;
+            }
             self.running = true;
             Outcome::Running
         }
@@ -113,12 +116,11 @@ impl World<'_> {
             return base;
         }
         let diagonal = diagonal && self.distance == Distance::Circular;
-        self.map.catalog().stamina_rules().adjusted_cost(
-            base,
-            diagonal,
-            running,
-            self.injuries.as_ref(),
-        )
+        self.map
+            .catalog()
+            .stamina_rules()
+            .adjusted_cost(base, diagonal, running, self.injuries.as_ref())
+            .saturating_mul(self.posture().cost())
     }
 
     /// BN subtracts load and pain penalties from the same speed bonus.
@@ -160,6 +162,15 @@ impl World<'_> {
         )?;
         if self.hp > 0
             && (self.pickups_can_slow(load)
+                || self.mobility_enabled() && {
+                    let mut p = self.player;
+                    route.steps.iter().any(|&d| {
+                        p = p.neighbor(d).expect("route step");
+                        // A door consumes the first step without moving.
+                        // Let the simulation open it before pricing the rest.
+                        self.map.standing_cost(p).is_none() || self.deep(p)
+                    })
+                }
                 || self.injuries.as_ref().is_some_and(Injuries::has_effects))
         {
             let mut trial = self.navigation_copy();

@@ -57,6 +57,10 @@ impl Language {
                 self.text("작업할 칸을 먼저 비우세요.", "Clear the work site first.")
             }
             "already built" => self.text("이미 설치되어 있습니다.", "Already built."),
+            "return to the same building site or cancel" => self.text(
+                "건설 현장으로 돌아가거나 작업을 포기하세요.",
+                "Return to the building site or abandon the job.",
+            ),
             "missing accessible materials, charged tools or required qualities" => self.text(
                 "주변에 필요한 재료·도구·전력이 부족합니다.",
                 "Missing materials, tool qualities or charges.",
@@ -86,6 +90,19 @@ impl View {
     pub(super) fn homestead_feedback(&self, game: &Mission, width: usize) -> Option<String> {
         let report = game.homestead_report()?;
         let lang = self.language;
+        if report.input == HomesteadInput::Build && !report.completed {
+            if let Some(job) = game.world.current_build() {
+                return Some(fit_name(
+                    &format!(
+                        "{}   {}s   {}",
+                        lang.text("|> 건설 계속", "|> resume build"),
+                        seconds(u64::from(job.remaining())),
+                        job.blueprint
+                    ),
+                    width,
+                ));
+            }
+        }
         let result = if report.completed {
             lang.text("완료", "Done")
         } else if report.input == HomesteadInput::Fence {
@@ -156,7 +173,24 @@ impl View {
                 "T 경작  S 파종  H 수확  F 물  V 전원  X 강타",
                 "T till  S sow  H harvest  F fill  V switch  X bash",
             )),
-            rule.clone(),
+            if let Some(job) = world.current_build() {
+                let prompt = if job.zone == world.active_zone() && job.origin == world.player() {
+                    tr("> 계속   - 포기", "> resume   - abandon")
+                } else {
+                    tr("복귀 후 계속   - 포기", "Return to site   - abandon")
+                };
+                self.paint(
+                    AMBER,
+                    line(&format!(
+                        "{prompt}   {},{}   {}s",
+                        job.origin.x,
+                        job.origin.y,
+                        seconds(u64::from(job.remaining()))
+                    )),
+                )
+            } else {
+                rule.clone()
+            },
         ];
         if menu.input == Build {
             let prefix = tr("/ 검색  ", "/ Filter  ");

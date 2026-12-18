@@ -360,6 +360,9 @@ impl Start<'_> {
                     }
                 }
             }
+            if self.campaign_rules >= CampaignRules::Mobility {
+                game.world.enable_mobility(game.world.skill("swimming"))?;
+            }
             if self.campaign_rules >= CampaignRules::Senses {
                 game.world.enable_senses(self.clock.resolve()?)?;
             }

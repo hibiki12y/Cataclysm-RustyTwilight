@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.29.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.30.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -146,7 +146,7 @@ Confirm with **.**. Press **M** and a second direction to move furniture, or **X
 
 ```sh
 cargo run --quiet --locked -- --construction-info constr_chair
-cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..|1m4.|4'
+cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..|>|>|1m4.|4'
 cargo run --quiet --locked -- --campaign --replay '|7v.~2~2|7' --save grid-v026.json
 cargo run --quiet --locked -- --load grid-v026.json --replay 'v.~2|7'
 cargo run --quiet --locked -- --campaign --season-days 14 --start-day 18 --replay 'aeddvawssssssssssss|6t.|6s*2.|6'
@@ -218,6 +218,27 @@ cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.2222236
 Use **F** to ask a survivor to follow you. A nearby follower can travel between floors and regions. Press **G** to stand guard or **T** to settle.
 Use **D** to donate a serving or **V** to send a resident to forage for camp supplies.
 The last example returns 20 cattail stalks from the river and the borrowed bag. The survivor teaches you the recipe and gives you seven portions of jelly.
+
+## Change stance and resume a job
+
+Press **_** for movement options. Use **U** to stand, **C** to crouch or **L** to go prone. Lower stances are slower and quieter.
+Choose a numpad direction, then **G** to climb or **V** to vault. Use **F** to push furniture or **B** to pull.
+Your load and swimming skill determine whether you sink. Lighten the load and use **_S** to surface before you run out of air.
+
+Build for up to ten minutes at a time. Press **|>** to resume or **|-** to abandon the job. Use **+>** and **+X** for crafting.
+If an attack or a nearby threat interrupts you, return to the same spot with the tools and materials. Components are spent on completion.
+
+```sh
+cargo run --quiet --locked -- --campaign --replay '_c_6' --save movement-v030.json
+cargo run --quiet --locked -- --load movement-v030.json --replay 'ld_u'
+cargo run --quiet --locked -- --campaign --skill fabrication:2 --replay 'aeddva|1b/constr_chair..' --save chair-v030.json
+cargo run --quiet --locked -- --load chair-v030.json --replay '|>|>|1'
+cargo run --quiet --locked -- --campaign --seed 42 --season-days 14 --start-day 18 --skill fabrication:2 --replay-file crates/crt/data/settlement-week.keys --save farm-v030.json
+cargo run --quiet --locked -- --load farm-v030.json --replay '|6'
+```
+
+The final two commands explore the shelter basement with a companion, build a chair, defend a garden and spend a week tending it on seed 42.
+The saved garden holds three zucchini. `--replay-file` reads multiple lines of UTF-8 keystrokes and preserves spaces inside searches.
 
 ## Take a side trip
 
@@ -710,7 +731,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.29.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.30.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

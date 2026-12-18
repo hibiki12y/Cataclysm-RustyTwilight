@@ -43,8 +43,9 @@ pub enum CampaignRules {
     Settlement,
     Environment,
     Levels,
-    #[default]
     Community,
+    #[default]
+    Mobility,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

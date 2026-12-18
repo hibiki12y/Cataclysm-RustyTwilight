@@ -71,6 +71,8 @@ pub struct WorldSnapshot {
     settlement: Option<super::settlement::Settlement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     environment: Option<super::environment::Environment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mobility: Option<super::mobility::Mobility>,
     hp: u16,
     injuries: Option<Injuries>,
     running: bool,
@@ -144,6 +146,7 @@ impl<'a> World<'a> {
             senses: self.save_senses()?,
             settlement: self.settlement.clone(),
             environment: self.environment.clone(),
+            mobility: self.mobility.clone(),
             hp: self.hp,
             injuries: self.injuries.clone(),
             running: self.running,
@@ -247,6 +250,7 @@ impl<'a> World<'a> {
         next.kills = s.kills;
         next.restore_community(s.community.as_ref())?;
         next.restore_feedback(s)?;
+        next.restore_mobility(s.mobility.as_ref())?;
         next.restore_environment(s.environment.as_ref())?;
         next.restore_senses(s.senses.as_ref())?;
         ensure!(

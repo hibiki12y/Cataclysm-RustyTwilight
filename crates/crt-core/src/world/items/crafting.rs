@@ -68,8 +68,8 @@ impl World<'_> {
         self.clone().fabricate(recipes, id, batch, None)
     }
 
-    /// Failed validation is free. If an attack or illness kills the player
-    /// while working, spent inputs stay spent and no product is awarded.
+    /// Failed validation is free. Interruptible jobs spend their inputs only
+    /// on completion. Older campaigns pay before the final work interval.
     pub fn craft(&mut self, recipes: &RecipeCatalog, id: &str, batch: u16) -> Result<CraftReport> {
         self.craft_for(recipes, id, batch, u32::MAX)
     }
@@ -160,13 +160,23 @@ impl World<'_> {
             }
         };
         let moves = job.remaining();
-        if let Some(step) = budget.filter(|&n| n < moves) {
+        let interruptible = self.mobility_enabled();
+        if let Some(step) = budget.filter(|&n| n < moves || interruptible) {
             self.craft_preview(recipes, id, batch)?;
             let before = self.elapsed_moves;
-            self.advance_time(step)?;
+            if interruptible {
+                self.advance_activity(step.min(moves))?;
+            } else {
+                self.advance_time(step)?;
+            }
             let elapsed = (self.elapsed_moves - before) as u32;
             job.worked += elapsed;
-            self.items.craft = (self.hp > 0).then_some(job);
+            if job.worked == job.total && self.hp > 0 {
+                let report = self.fabricate(recipes, id, batch, None)?;
+                self.items.craft = None;
+                return Ok(report);
+            }
+            self.items.craft = (self.hp > 0 && job.worked > 0).then_some(job);
             return Ok(CraftReport {
                 recipe: id.to_owned(),
                 moves: elapsed,
