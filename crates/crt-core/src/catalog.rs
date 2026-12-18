@@ -1,4 +1,4 @@
-//! Projection of the base game's JSON onto the fields used by the map simulation.
+//! Projection of the base game's JSON onto the fields used by the simulation.
 //! See src/map/mapdata.cpp and src/utils/assign.h in the BN checkout.
 
 use std::borrow::Cow;
@@ -11,6 +11,56 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::mapgen::{validate_palettes, MapLibrary, NamedPalette, Palette, Region, RegionSettings};
+
+/// Combat fields read from the base game's standalone `mon_zombie` definition.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ZombieStats {
+    pub hp: u16,
+    pub speed: u16,
+    pub vision_night: u16,
+    pub melee_dice: u8,
+    pub melee_dice_sides: u8,
+}
+
+impl ZombieStats {
+    fn read(text: &str) -> Result<Self> {
+        fn field<'a, T: Deserialize<'a>>(record: &'a serde_json::Value, name: &str) -> Result<T> {
+            let value = record
+                .get(name)
+                .with_context(|| format!("mon_zombie missing {name}"))?;
+            T::deserialize(value).with_context(|| format!("mon_zombie {name}"))
+        }
+        let record = serde_json::from_str(text)?;
+        let stats = Self {
+            hp: field(&record, "hp")?,
+            speed: field(&record, "speed")?,
+            vision_night: field(&record, "vision_night")?,
+            melee_dice: field(&record, "melee_dice")?,
+            melee_dice_sides: field(&record, "melee_dice_sides")?,
+        };
+        stats.validate()?;
+        Ok(stats)
+    }
+
+    /// Check data on both the catalog and direct spawn paths.
+    pub(crate) fn validate(self) -> Result<()> {
+        ensure!(self.hp > 0, "mon_zombie hp must be positive");
+        ensure!(self.speed > 0, "mon_zombie speed must be positive");
+        ensure!(
+            self.vision_night > 0,
+            "mon_zombie vision_night must be positive"
+        );
+        ensure!(
+            self.melee_dice > 0,
+            "mon_zombie melee_dice must be positive"
+        );
+        ensure!(
+            self.melee_dice_sides > 0,
+            "mon_zombie melee_dice_sides must be positive"
+        );
+        Ok(())
+    }
+}
 
 /// A concrete terrain or furniture definition after inheritance and reference checks.
 #[derive(Debug)]
@@ -31,6 +81,7 @@ pub struct Definition {
 pub struct Catalog {
     terrain: Definitions,
     furniture: Definitions,
+    zombie: Option<ZombieStats>,
     pub(crate) palettes: BTreeMap<String, Palette>,
     pub(crate) region: Region,
 }
@@ -101,6 +152,11 @@ impl Catalog {
 
     pub fn furniture(&self, id: &str) -> Option<&Definition> {
         self.furniture.get(id)
+    }
+
+    /// Terrain-only data sets can still be used for missions without enemies.
+    pub fn zombie(&self) -> Option<ZombieStats> {
+        self.zombie
     }
 
     pub fn palette_names(&self) -> impl ExactSizeIterator<Item = &str> {
@@ -194,6 +250,7 @@ type Table = BTreeMap<String, Source>;
 struct Sources {
     terrain: Table,
     furniture: Table,
+    zombie: Option<ZombieStats>,
     palettes: BTreeMap<String, Palette>,
     region: Option<RegionSettings>,
     maps: Option<MapLibrary>,
@@ -217,6 +274,19 @@ impl Sources {
     fn add_record(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
         let header: Header = serde_json::from_str(text)?;
         let table = match header.kind.as_ref() {
+            "MONSTER" => {
+                // Other monsters may be abstract or inherit stats outside this projection.
+                #[derive(Deserialize)]
+                struct MonsterId {
+                    #[serde(default)]
+                    id: serde_json::Value,
+                }
+                if serde_json::from_str::<MonsterId>(text)?.id == "mon_zombie" {
+                    ensure!(self.zombie.is_none(), "duplicate MONSTER mon_zombie");
+                    self.zombie = Some(ZombieStats::read(text)?);
+                }
+                return Ok(());
+            }
             "region_settings" => {
                 if let Some(settings) = RegionSettings::read(text)? {
                     ensure!(self.region.is_none(), "duplicate default region");
@@ -271,6 +341,7 @@ impl Sources {
         let mut catalog = Catalog {
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
+            zombie: self.zombie,
             palettes: self.palettes,
             region: Region::default(),
         };
