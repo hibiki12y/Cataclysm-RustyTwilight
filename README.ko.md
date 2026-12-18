@@ -1,3 +1,57 @@
+# Cataclysm: Rusty Twilight
+
+[English](README.md) · [Rust 이식 현황](crates/README.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
+
+카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
+첫 빌드에서는 이 저장소의 지형·가구 데이터를 읽어 터미널 임무 **황혼 중계소**를 플레이할 수 있습니다.
+기존 C++ 엔진은 동작을 비교할 수 있도록 그대로 두었습니다.
+
+## 시작하기
+
+Rust 1.75 이상과 Cargo를 설치한 뒤 저장소 최상위 폴더에서 실행합니다.
+UTF-8 터미널은 최소 56열 × 21행이 필요합니다. Rust 빌드는 SDL이나 별도 타일셋 없이 실행됩니다.
+
+```sh
+cargo run --locked
+```
+
+생존자 `@`를 배터리 `*`로 이동한 뒤 38초 안에 중계기 `>`에 도착하면 성공합니다.
+시간은 행동할 때만 흐릅니다. 평지에서 한 칸 걷는 데 1초가 걸리고, 얕은 물이나 벤치를 지나면 더 오래 걸립니다.
+닫힌 문 `+` 쪽으로 이동하면 제자리에서 문을 열고, 다시 이동하면 통과합니다.
+
+| 키                           | 동작                          |
+| ---------------------------- | ----------------------------- |
+| 방향키, WASD, hjkl, 숫자패드 | 이동                          |
+| 7/9/1/3 또는 y/u/b/n         | 대각선 이동                   |
+| o 또는 c를 누른 뒤 방향키    | 문 열기 또는 닫기. Esc로 취소 |
+| . 또는 5                     | 한 턴 대기                    |
+| r / q                        | 다시 시작 / 종료              |
+
+## 실행 확인
+
+```sh
+cargo run --locked -- --check-data
+cargo run --locked -- --demo
+cargo run --locked -- --replay "dd wwwww wwwww dddddd dddddd dddddd"
+cargo test --workspace --locked
+```
+
+`--check-data`는 원본 지형·가구와 임무 지도를 검사합니다. `--demo`는 성공 경로를 실행하고 마지막 화면을 보여 줍니다.
+`--replay`는 지정한 키 입력을 재생해 결과를 JSON으로 출력합니다.
+대화형 터미널이 없으면 기본 실행 명령은 첫 화면만 출력합니다.
+다른 경로의 데이터를 사용하려면 `--data-dir 경로`로 BN의 `data/json` 폴더를 지정하세요. 영어 화면은 `--lang en`으로 선택합니다.
+
+[C++ 빌드 환경](docs/en/dev/building/cmake.md)과 [just](https://just.systems/)가 있으면
+`just crt-compare`로 원본 엔진과 Rust 구현의 결과를 대조할 수 있습니다.
+
+현재는 고정 지도, 이동, 문 여닫기, 시야를 지원합니다. 전투, 전체 월드 생성, 모드, BN 저장 파일 호환은 이후 이식 범위입니다.
+Rust 코드와 새 임무에는 Cataclysm 및 Bright Nights 기여자들의 원본과 같은
+[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)을 적용합니다.
+구성 요소별 별도 라이선스는 [LICENSE.txt](LICENSE.txt)에 있습니다.
+
+<details>
+<summary>원본 Bright Nights 소개, 다운로드 및 C++ 빌드 안내</summary>
+
 # 카타클리즘: 밝은 밤
 
 <header align="center">
@@ -128,3 +182,5 @@
 
 [토론 페이지](https://github.com/cataclysmbn/cataclysm-BN/discussions/categories/ideas)에서
 아이디어를 제안할 수 있습니다. 새 기능, 포팅 요청, 모드 아이디어, 무엇이든지요!
+
+</details>

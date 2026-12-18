@@ -1,0 +1,9 @@
+# Rusty Twilight development
+
+- Run `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and
+  `cargo test --workspace --locked` from the repository root for Rust changes.
+- Keep BN map rules in `crt-core`. Keep terminal I/O, controls and the relay scenario in `crt`.
+- Check data-dependent assumptions against the checkout. In particular, passability and
+  transparency are independent. An open cardboard door is passable and still blocks sight.
+- When updating BN, investigate changed counts and replay results before adjusting tests.
+  Keep the baseline and any deliberate differences in `crates/README.md` up to date.

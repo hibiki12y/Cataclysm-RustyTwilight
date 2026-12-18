@@ -1,3 +1,53 @@
+# Cataclysm: Rusty Twilight
+
+[한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
+
+Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights. The first playable build
+loads terrain and furniture from this checkout and runs **The Last Signal**, a short terminal mission.
+The BN C++ engine remains available for comparison.
+
+## Play
+
+Run from the repository root with Rust 1.75+ and Cargo. Use a UTF-8 terminal at least 56 columns wide and
+21 rows high. The Rust build needs no SDL, C++ compiler or downloaded tileset.
+
+```sh
+cargo run --locked -- --lang en
+```
+
+Move `@` onto the battery `*`, then reach the relay `>` within 38 game seconds. Time passes only when
+you act. A cardinal step on a plain floor costs 1 second. Shallow water and benches slow you down.
+
+| Keys                       | Action                               |
+| -------------------------- | ------------------------------------ |
+| Arrows, WASD, hjkl, numpad | Move. Bump a closed door to open it. |
+| 7/9/1/3 or y/u/b/n         | Move diagonally                      |
+| o or c, then a direction   | Open or close. Press Esc to cancel.  |
+| . or 5                     | Wait one turn                        |
+| r / q                      | Restart / quit                       |
+
+## Check the port
+
+```sh
+cargo run --locked -- --check-data
+cargo run --locked -- --demo --lang en
+cargo run --locked -- --replay "dd wwwww wwwww dddddd dddddd dddddd"
+cargo test --workspace --locked
+```
+
+Korean is the default display language. Without an interactive terminal, the play command prints a
+single frame. Use `--data-dir PATH` to point to another BN `data/json` directory.
+With the [C++ build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/)
+installed, `just crt-compare` compares the Rust implementation with the compiled BN engine.
+
+The prototype covers static maps, walking, doors and line of sight. Combat, full world generation,
+mods and BN save files are outside this first milestone. The Rust code and scenario follow the
+[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) license of the Cataclysm and Bright
+Nights contributors. See [LICENSE.txt](LICENSE.txt) for component-specific terms.
+
+<details>
+<summary>Original Bright Nights README, downloads and C++ build instructions</summary>
+
 # Cataclysm: Bright Nights
 
 <header align="center">
@@ -179,3 +229,5 @@ It will open a bug report on browser with `Version and configuration` filled in.
 - Please submit an issue on
   [our GitHub page](https://github.com/cataclysmbn/Cataclysm-BN/issues/) using
   [feature request form](https://github.com/cataclysmbn/Cataclysm-BN/issues/new?template=feature_request.yml).
+
+</details>
