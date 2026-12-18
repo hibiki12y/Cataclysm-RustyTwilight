@@ -34,19 +34,14 @@
 
 namespace {
 
-/// Read the finalized item types and the actual heal action, before character skill modifiers.
+/// Read the finalized item types, the heal action and the cost of swinging one fresh weapon.
 auto write_items(JsonOut& json) -> void {
     const auto battery = itype_id("medium_battery_cell");
     const auto bandages = itype_id("bandages");
-    const auto bat = itype_id("bat");
-    const auto jacket = itype_id("jacket_leather");
     REQUIRE(battery.is_valid());
     REQUIRE(battery->magazine.get() != nullptr);
     REQUIRE(bandages.is_valid());
     REQUIRE(bandages->comestible.get() != nullptr);
-    REQUIRE(bat.is_valid());
-    REQUIRE(jacket.is_valid());
-    REQUIRE(jacket->armor.get() != nullptr);
     const auto* use = bandages->get_use("heal");
     REQUIRE(use != nullptr);
     const auto* heal = dynamic_cast<const heal_actor*>(use->get_actor_ptr());
@@ -56,8 +51,22 @@ auto write_items(JsonOut& json) -> void {
     json.member("bandages.charges", bandages->charges_default());
     json.member("bandages.use_action.bandages_power", heal->bandages_power);
     json.member("bandages.use_action.move_cost", heal->move_cost);
-    json.member("bat.bashing", bat->melee[DT_BASH]);
-    json.member("jacket_leather.material_thickness", jacket->armor->thickness);
+    for (const auto* name : {"bat", "cudgel"}) {
+        CAPTURE(name);
+        const auto id = itype_id(name);
+        REQUIRE(id.is_valid());
+        const auto weapon = item::spawn(id);
+        REQUIRE(weapon->count() == 1);
+        json.member(id.str() + ".bashing", id->melee[DT_BASH]);
+        json.member(id.str() + ".attack_cost", weapon->attack_cost());
+    }
+    for (const auto* name : {"jacket_leather", "kevlar"}) {
+        CAPTURE(name);
+        const auto id = itype_id(name);
+        REQUIRE(id.is_valid());
+        REQUIRE(id->armor.get() != nullptr);
+        json.member(id.str() + ".material_thickness", id->armor->thickness);
+    }
     json.end_object();
 }
 

@@ -6,7 +6,9 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
-use crt_core::{Catalog, Definition, Distance, MapLibrary, MapSpec, Point, SpawnKind, ZombieKind};
+use crt_core::{
+    Catalog, Definition, Distance, Item, MapLibrary, MapSpec, Point, SpawnKind, ZombieKind,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -80,7 +82,7 @@ fn compare_layer<'a>(
     Ok(())
 }
 
-/// Check the exact input fields independently of CRT's combat and treatment rules.
+/// Check the BN reference values independently of CRT's combat and treatment rules.
 fn compare_fields<T: PartialEq + std::fmt::Display, const N: usize>(
     group: &str,
     expected: &BTreeMap<String, T>,
@@ -127,9 +129,15 @@ fn compare_stats(data: &Catalog, reference: &Reference) -> Result<()> {
         .battery_capacity()
         .context("Rust missing medium_battery_cell")?;
     let pack = data.bandage().context("Rust missing bandages")?;
-    let bat = data.bat_damage().context("Rust missing bat")?;
+    let bat = data.weapon_stats(Item::Bat).context("Rust missing bat")?;
+    let cudgel = data
+        .weapon_stats(Item::Cudgel)
+        .context("Rust missing cudgel")?;
+    let kevlar = data
+        .armor_protection(Item::Kevlar)
+        .context("Rust missing kevlar")?;
     let jacket = data
-        .jacket_protection()
+        .armor_protection(Item::Jacket)
         .context("Rust missing jacket_leather")?;
     compare_fields(
         "items",
@@ -139,8 +147,12 @@ fn compare_stats(data: &Catalog, reference: &Reference) -> Result<()> {
             ("bandages.charges", f64::from(pack.charges)),
             ("bandages.use_action.bandages_power", f64::from(pack.power)),
             ("bandages.use_action.move_cost", f64::from(pack.move_cost)),
-            ("bat.bashing", f64::from(bat)),
+            ("bat.bashing", f64::from(bat.bashing)),
+            ("bat.attack_cost", f64::from(bat.attack_cost)),
+            ("cudgel.bashing", f64::from(cudgel.bashing)),
+            ("cudgel.attack_cost", f64::from(cudgel.attack_cost)),
             ("jacket_leather.material_thickness", f64::from(jacket)),
+            ("kevlar.material_thickness", f64::from(kevlar)),
         ],
     )
 }
