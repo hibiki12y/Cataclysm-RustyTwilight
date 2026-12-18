@@ -7,6 +7,7 @@ mod homestead;
 mod levels;
 mod mobility;
 mod needs;
+mod powers;
 mod senses;
 mod tactics;
 mod vehicles;

@@ -133,6 +133,13 @@ impl World<'_> {
             flotation |= def.flags.contains("FLOTATION");
         }
         cost = cost.saturating_sub(i64::from(s.strength) * 6 + i64::from(s.dexterity) * 4);
+        cost = (cost as f64 * f64::from(self.mutation_effects().movecost_swim_modifier)) as i64;
+        for (b, _) in self
+            .installed_bionics()
+            .filter(|(b, _)| b.swim_bonus != 0. && self.bionic_active(&b.id))
+        {
+            cost = (cost as f64 * (1. + f64::from(b.swim_bonus))) as i64;
+        }
         if flotation
             && !self
                 .map
@@ -205,6 +212,9 @@ impl World<'_> {
     }
 
     pub(super) fn use_oxygen(&mut self, turns: u64) {
+        if self.has_mutation("GILLS") || self.has_mutation("GILLS_CEPH") {
+            return;
+        }
         let Some(oxygen) = self.oxygen() else {
             return;
         };

@@ -519,6 +519,18 @@ impl World<'_> {
         self.sync_injuries();
     }
 
+    pub(super) fn heal_spell(&mut self, amount: u16) -> u16 {
+        let health = self.injuries.as_mut().expect("magic requires injuries");
+        let mut gained = 0u16;
+        for part in &mut health.parts {
+            if part.hp > 0 {
+                gained = gained.saturating_add(part.heal(amount));
+            }
+        }
+        self.healed = gained;
+        self.sync_injuries();
+        gained
+    }
     fn sync_injuries(&mut self) {
         let injuries = self.injuries.as_ref().expect("enabled");
         self.hp = injuries.vital_health();

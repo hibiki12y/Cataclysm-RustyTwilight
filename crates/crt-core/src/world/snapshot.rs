@@ -81,6 +81,12 @@ pub struct WorldSnapshot {
     lifecycle: Option<super::lifecycle::Lifecycle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     arts: Option<super::martial::Arts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    magic: Option<super::magic::Magic>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bionics: Option<super::bionics::Bionics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mutations: Option<super::mutations::Mutations>,
     hp: u16,
     injuries: Option<Injuries>,
     running: bool,
@@ -159,6 +165,9 @@ impl<'a> World<'a> {
             tactics: self.tactics.clone(),
             lifecycle: self.lifecycle.clone(),
             arts: self.arts.clone(),
+            magic: self.magic.clone(),
+            bionics: self.bionics.clone(),
+            mutations: self.mutations.clone(),
             hp: self.hp,
             injuries: self.injuries.clone(),
             running: self.running,
@@ -214,6 +223,9 @@ impl<'a> World<'a> {
         s.check_zones()?;
         let mut next = self.clone();
         next.restore_player(s)?;
+        next.restore_magic(s.magic.as_ref())?;
+        next.restore_bionics(s.bionics.as_ref())?;
+        next.restore_mutations(s.mutations.as_ref())?;
         next.restore_arts(s.arts.as_ref())?;
         next.restore_tactics(s.tactics.as_ref())?;
         let revivals = next.restore_lifecycle(s.lifecycle.as_ref(), s.visited_zones())?;

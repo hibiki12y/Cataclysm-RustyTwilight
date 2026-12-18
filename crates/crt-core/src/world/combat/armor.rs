@@ -123,6 +123,7 @@ impl World<'_> {
                 None
             };
             self.protect(part, &mut unit, hand, armor_percent);
+            self.implant_protect(part, &mut unit, armor_percent);
             let prevented = raw - unit.amount;
             blocked = blocked.saturating_add(prevented);
             report.damage.push(DamageReport {

@@ -419,7 +419,7 @@ impl World<'_> {
         self.items.quantities.get(&item).map_or(0, |q| q.carried)
     }
 
-    pub(super) fn spend_seed(&mut self, id: u64) {
+    pub(super) fn spend_portion(&mut self, id: u64) {
         let count = self.pack_charges(id).unwrap_or(1);
         self.items.isolate(id);
         if count > 1 {

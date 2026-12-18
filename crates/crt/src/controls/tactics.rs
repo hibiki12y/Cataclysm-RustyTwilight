@@ -213,6 +213,7 @@ impl TacticsMenu {
         if game.world.hp() == 0 {
             game.phase = Phase::Dead;
         }
+        game.campaign.as_mut().expect("campaign").powers_report = None;
         game.campaign.as_mut().expect("campaign").tactics_report = Some(TacticsReport {
             action,
             moves,

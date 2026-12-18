@@ -3,6 +3,7 @@
 #include "anatomy.h"
 #include "avatar.h"
 #include "avatar_functions.h"
+#include "bionics.h"
 #include "cached_options.h"
 #include "calendar.h"
 #include "cata_utility.h"
@@ -11,6 +12,7 @@
 #include "construction.h"
 #include "craft/recipe_dictionary.h"
 #include "effect.h"
+#include "enchantments/enchantment.h"
 #include "flag.h"
 #include "game.h"
 #include "game/bodypart.h"
@@ -25,6 +27,7 @@
 #include "itype.h"
 #include "iuse_actor.h"
 #include "json.h"
+#include "magic/magic.h"
 #include "map/field_type.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
@@ -72,6 +75,7 @@
 #include "state_helpers.h"
 #include "type_id.h"
 #include "units.h"
+#include "units_energy.h"
 #include "units_mass.h"
 #include "utils/enum_conversions.h"
 #include "utils/path_info.h"
@@ -2237,6 +2241,182 @@ auto write_martial(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// BN converts the legacy threshold list to a tier on load. Preserve the
+/// resolved tier and compare modifiers in millionths, including penalties.
+auto write_mutations(JsonOut& json) -> void {
+    json.member("mutations");
+    json.start_object();
+    for (const auto& m : mutation_branch::get_all()) {
+        json.member(m.id.str());
+        json.start_object();
+        json.member("category", sorted_reference_ids(m.category));
+        json.member("types", m.types);
+        json.member("prereqs", sorted_reference_ids(m.prereqs));
+        json.member("prereqs2", sorted_reference_ids(m.prereqs2));
+        json.member("threshold_tier", m.threshold_tier);
+        json.member("cancels", sorted_reference_ids(m.cancels));
+        json.member("changes_to", sorted_reference_ids(m.replacements));
+        json.member("initial_ma_styles", m.initial_ma_styles);
+        json.member("valid", m.valid);
+        json.member("purifiable", m.purifiable);
+        json.member("threshold", m.threshold);
+        json.member("profession", m.profession);
+        json.member("debug", m.debug);
+        const auto modifier = [&](const auto* key, const auto n) {
+            json.member(key, std::lround(n * 1'000'000));
+        };
+        modifier("movecost_modifier", m.movecost_modifier);
+        modifier("movecost_flatground_modifier", m.movecost_flatground_modifier);
+        modifier("movecost_obstacle_modifier", m.movecost_obstacle_modifier);
+        modifier("movecost_swim_modifier", m.movecost_swim_modifier);
+        modifier("weight_capacity_modifier", m.weight_capacity_modifier);
+        modifier("speed_modifier", m.speed_modifier);
+        modifier("attackcost_modifier", m.attackcost_modifier);
+        modifier("noise_modifier", m.noise_modifier);
+        modifier("metabolism_modifier", m.metabolism_modifier);
+        modifier("thirst_modifier", m.thirst_modifier);
+        modifier("fatigue_modifier", m.fatigue_modifier);
+        modifier("night_vision_range", m.night_vision_range);
+        modifier("dodge_modifier", m.dodge_modifier);
+        json.end_object();
+    }
+    json.end_object();
+}
+
+/// Compare the installation map in stable body-part order and the power
+/// requirements in joules. Evaluate active and passive enchantments separately.
+auto write_bionics(JsonOut& json) -> void {
+    json.member("bionic_slots");
+    json.start_object();
+    for (const auto part : all_body_parts) {
+        const auto& id = convert_bp(part);
+        json.member(id.str(), id->bionic_slots());
+    }
+    json.end_object();
+    json.member("bionics");
+    json.start_object();
+    const auto parts = [&](const auto* key, const auto& slots) {
+        json.member(key);
+        json.start_object();
+        for (const auto& [part, amount] : slots) { json.member(part.str(), amount); }
+        json.end_object();
+    };
+    const auto& you = get_avatar();
+    for (const auto& b : bionic_data::get_all()) {
+        json.member(b.id.str());
+        json.start_object();
+        json.member("flags", sorted_reference_ids(b.flags));
+        json.member("required_bionics", sorted_reference_ids(b.required_bionics));
+        parts("occupied_bodyparts", b.occupied_bodyparts);
+        parts("bash_protec", b.bash_protec);
+        parts("cut_protec", b.cut_protec);
+        parts("bullet_protec", b.bullet_protec);
+        json.member("capacity_j", units::to_joule(b.capacity));
+        json.member("activation_j", units::to_joule(b.power_activate));
+        json.member("upkeep_j", units::to_joule(b.power_over_time));
+        json.member("trigger_j", units::to_joule(b.power_trigger));
+        json.member("lift_mg", units::to_milligram(b.weight_capacity_bonus));
+        json.member("time", b.charge_time);
+        auto always = enchantment{};
+        auto active = enchantment{};
+        for (const auto& e : b.bio_enchantments) {
+            if (e.is_active(you, false)) {
+                always.force_add(e);
+            } else if (e.is_active(you, true)) {
+                active.force_add(e);
+            }
+        }
+        json.member("light", active.get_value_max(enchantment_value_id("LUMINATION")));
+        json.member("night_vision", active.get_value_max(enchantment_value_id("NIGHT_VISION")));
+        json.member(
+            "speed_bonus",
+            std::lround(always.get_value_multiply(enchantment_value_id("SPEED")) * 1'000'000));
+        json.member(
+            "swim_bonus",
+            std::lround(
+                active.get_value_multiply(enchantment_value_id("SWIM_MOVE_COST")) * 1'000'000));
+        json.member("storage_ml", always.get_value_add(enchantment_value_id("CARRY_STORAGE")));
+        json.end_object();
+    }
+    json.end_object();
+}
+
+/// The public spell accessors apply rounding and caps at each level. Keep
+/// random outcomes out of the sample, exporting their defining values instead.
+auto write_spells(JsonOut& json) -> void {
+    namespace ranges = std::ranges;
+    using namespace std::views;
+    auto& you = get_avatar();
+    clear_character(you, false);
+    const auto names = []<typename E>(const enum_bitset<E>& bits) {
+        return all_enum_values<E>() | filter([&](const auto val) { return bits[val]; })
+             | transform([](const auto val) { return io::enum_to_string(val); })
+             | ranges::to<std::set<std::string>>();
+    };
+    const auto source = [](const energy_type type) -> std::string {
+        switch (type) {
+            case hp_energy:
+                return "HP";
+            case mana_energy:
+                return "Mana";
+            case stamina_energy:
+                return "Stamina";
+            case bionic_energy:
+                return "Bionic";
+            case fatigue_energy:
+                return "Fatigue";
+            case none_energy:
+                return "None";
+        }
+        return {};
+    };
+    json.member("spells");
+    json.start_object();
+    for (const auto& s : spell_type::get_all()) {
+        json.member(s.id.str());
+        json.start_object();
+        json.member("level_cap", s.max_level);
+        json.member("source", source(s.energy_source));
+        json.member("targets", names(s.valid_targets));
+        json.member("flags", names(s.spell_tags));
+        json.member("projectile", s.effect_name == "projectile_attack");
+        json.member("scale_int", s.scale_int);
+        json.member("scale_str", s.scale_str);
+        json.member("scale_dex", s.scale_dex);
+        json.member("leg_threshold", s.leg_encumbrance_threshold);
+        json.member("arm_threshold", s.arm_encumbrance_threshold);
+        json.member(
+            "pierce",
+            std::array{s.min_pierce, s.max_pierce,
+                       static_cast<int>(std::lround(s.pierce_increment * 1'000'000))});
+        json.member("levels");
+        json.start_array();
+        auto cast = spell(s.id);
+        for (auto level = 0; level <= s.max_level; ++level) {
+            cast.set_level(level);
+            json.start_object();
+            json.member("range", cast.range());
+            json.member("cost", cast.energy_cost(you));
+            json.member("moves", cast.casting_time(you));
+            if (!cast.has_flag(spell_flag::RANDOM_AOE)) { json.member("radius", cast.aoe()); }
+            if (cast.has_flag(spell_flag::RANDOM_DAMAGE)) {
+                const auto rolled =
+                    s.min_damage + static_cast<int>(std::round(level * s.damage_increment));
+                json.member(
+                    "power",
+                    std::array{std::min(rolled, s.max_damage), std::max(rolled, s.max_damage)});
+            } else {
+                const auto power = cast.damage();
+                json.member("power", std::array{power, power});
+            }
+            json.end_object();
+        }
+        json.end_array();
+        json.end_object();
+    }
+    json.end_object();
+}
+
 } // namespace
 
 /// Run explicitly with just crt-compare to check the Rust port against a freshly loaded BN world.
@@ -2314,6 +2494,9 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_vehicle_rules(json);
     write_tactics(json);
     write_martial(json);
+    write_mutations(json);
+    write_bionics(json);
+    write_spells(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

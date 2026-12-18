@@ -87,6 +87,7 @@ pub fn play(
                             | Mode::Crafting
                             | Mode::Homestead
                             | Mode::Vehicle
+                            | Mode::Powers
                             | Mode::Community
                             | Mode::Tactics
                     ) =>
@@ -97,7 +98,7 @@ pub fn play(
                 if session.mode.item_list()
                     || matches!(
                         session.mode,
-                        Mode::Crafting | Mode::Homestead | Mode::Vehicle
+                        Mode::Crafting | Mode::Homestead | Mode::Vehicle | Mode::Powers
                     ) =>
             {
                 '\u{8}'
@@ -106,7 +107,7 @@ pub fn play(
             KeyCode::Up
                 if matches!(
                     session.mode,
-                    Mode::Community | Mode::Tactics | Mode::Vehicle
+                    Mode::Community | Mode::Tactics | Mode::Vehicle | Mode::Powers
                 ) =>
             {
                 'k'
@@ -114,7 +115,7 @@ pub fn play(
             KeyCode::Down
                 if matches!(
                     session.mode,
-                    Mode::Community | Mode::Tactics | Mode::Vehicle
+                    Mode::Community | Mode::Tactics | Mode::Vehicle | Mode::Powers
                 ) =>
             {
                 'j'
@@ -122,7 +123,7 @@ pub fn play(
             KeyCode::Left
                 if matches!(
                     session.mode,
-                    Mode::Community | Mode::Tactics | Mode::Vehicle
+                    Mode::Community | Mode::Tactics | Mode::Vehicle | Mode::Powers
                 ) =>
             {
                 '['
@@ -130,7 +131,7 @@ pub fn play(
             KeyCode::Right
                 if matches!(
                     session.mode,
-                    Mode::Community | Mode::Tactics | Mode::Vehicle
+                    Mode::Community | Mode::Tactics | Mode::Vehicle | Mode::Powers
                 ) =>
             {
                 ']'

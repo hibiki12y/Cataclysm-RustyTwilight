@@ -1,0 +1,217 @@
+//! An acquired mutation may replace its direct predecessor. Preserve the
+//! original traits and the ordered upgrades so purification can undo them.
+
+use super::World;
+use crate::{random::Random, Catalog, Item, Mutagen, Mutation, MutationEffects};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Mutations {
+    rules: u64,
+    base: BTreeSet<String>,
+    acquired: Vec<String>,
+    rolls: Random,
+    #[serde(skip)]
+    active: BTreeSet<String>,
+    #[serde(skip)]
+    effects: MutationEffects,
+}
+
+impl Mutations {
+    fn eligible(&self, data: &Catalog, m: &Mutation) -> bool {
+        let has =
+            |options: &BTreeSet<String>| options.is_empty() || !self.active.is_disjoint(options);
+        m.valid
+            && !m.threshold
+            && !m.profession
+            && !m.debug
+            && m.supported()
+            && !m.category.is_empty()
+            && !self.base.contains(&m.id)
+            && !self.acquired.contains(&m.id)
+            && has(&m.prereqs)
+            && has(&m.prereqs2)
+            && has(&m.threshreq)
+            && self.active.is_disjoint(&m.cancels)
+            && self.active.iter().all(|id| {
+                let other = data.mutation(id).expect("validated trait");
+                !other.cancels.contains(&m.id)
+                    && (other.types.is_disjoint(&m.types) || other.changes_to.contains(&m.id))
+            })
+    }
+
+    fn acquire(&mut self, data: &Catalog, m: &Mutation) {
+        self.active
+            .retain(|id| !data.mutation(id).expect("known").changes_to.contains(&m.id));
+        self.active.insert(m.id.clone());
+        self.acquired.push(m.id.clone());
+    }
+
+    fn rebuild(&mut self, data: &Catalog) -> Result<()> {
+        self.active.clone_from(&self.base);
+        for id in std::mem::take(&mut self.acquired) {
+            let m = data.mutation(&id).context("unknown acquired trait")?;
+            ensure!(self.eligible(data, m), "invalid mutation chain at {id}");
+            self.acquire(data, m);
+        }
+        self.update(data);
+        Ok(())
+    }
+
+    fn update(&mut self, data: &Catalog) {
+        let traits = self
+            .active
+            .iter()
+            .map(|id| data.mutation(id).expect("known").effects);
+        // BN combines extrema for metabolism and senses, sums dodge, and
+        // multiplies speed and cost factors.
+        let extremes = |get: fn(MutationEffects) -> f32| {
+            let (lo, hi) = traits
+                .clone()
+                .map(get)
+                .fold((0_f32, 0_f32), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            lo + hi
+        };
+        let factor = |get: fn(MutationEffects) -> f32| traits.clone().map(get).product::<f32>();
+        self.effects = MutationEffects {
+            movecost_modifier: factor(|e| e.movecost_modifier),
+            movecost_flatground_modifier: factor(|e| e.movecost_flatground_modifier),
+            movecost_obstacle_modifier: factor(|e| e.movecost_obstacle_modifier),
+            movecost_swim_modifier: factor(|e| e.movecost_swim_modifier),
+            weight_capacity_modifier: traits.clone().map(|e| e.weight_capacity_modifier).product(),
+            speed_modifier: factor(|e| e.speed_modifier),
+            attackcost_modifier: factor(|e| e.attackcost_modifier),
+            noise_modifier: factor(|e| e.noise_modifier),
+            metabolism_modifier: extremes(|e| e.metabolism_modifier),
+            thirst_modifier: extremes(|e| e.thirst_modifier),
+            fatigue_modifier: extremes(|e| e.fatigue_modifier),
+            night_vision_range: extremes(|e| e.night_vision_range),
+            dodge_modifier: traits.map(|e| e.dodge_modifier).sum(),
+        };
+    }
+
+    fn dose(&mut self, data: &Catalog, dose: &Mutagen) {
+        match dose {
+            Mutagen::Oral(category) => {
+                let candidates: Vec<_> = data
+                    .mutations()
+                    .filter(|m| {
+                        category.as_ref().map_or(true, |c| m.category.contains(c))
+                            && self.eligible(data, m)
+                    })
+                    .collect();
+                if candidates.is_empty() {
+                    return;
+                }
+                let m = candidates[self.rolls.below(candidates.len() as u64) as usize];
+                self.acquire(data, m);
+                self.update(data);
+            }
+            Mutagen::Purifier => {
+                // Remove a leaf. Never invalidate a dependent mutation, or
+                // remove an inborn or non-purifiable trait.
+                for i in (0..self.acquired.len()).rev() {
+                    if !data.mutation(&self.acquired[i]).expect("known").purifiable {
+                        continue;
+                    }
+                    let mut next = self.clone();
+                    next.acquired.remove(i);
+                    if next.rebuild(data).is_ok() {
+                        *self = next;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl<'a> World<'a> {
+    pub fn enable_mutations(&mut self, traits: &[&str]) -> Result<()> {
+        ensure!(
+            self.survivor.is_some()
+                && self.mutations.is_none()
+                && self.hp > 0
+                && self.elapsed_moves == 0,
+            "mutations require a new survivor"
+        );
+        let data = self.map.catalog();
+        let mut base = BTreeSet::new();
+        for &id in traits {
+            ensure!(
+                data.mutation(id).is_some() && base.insert(id.to_owned()),
+                "unknown or duplicate trait {id}"
+            );
+        }
+        let mut state = Mutations {
+            rules: data.mutation_hash()?,
+            base,
+            acquired: Vec::new(),
+            rolls: Random(self.combat.0 ^ 0x6d75_7461_6765_6e73),
+            active: BTreeSet::new(),
+            effects: MutationEffects::default(),
+        };
+        state.rebuild(data)?;
+        self.mutations = Some(state);
+        self.invalidate_visibility();
+        self.observe();
+        Ok(())
+    }
+    pub fn mutations_enabled(&self) -> bool {
+        self.mutations.is_some()
+    }
+    pub fn mutations(&self) -> impl Iterator<Item = &'a Mutation> + '_ {
+        let data = self.map.catalog();
+        self.mutations
+            .iter()
+            .flat_map(|s| &s.active)
+            .filter_map(|id| data.mutation(id))
+    }
+    pub fn has_mutation(&self, id: &str) -> bool {
+        self.mutations
+            .as_ref()
+            .is_some_and(|s| s.active.contains(id))
+    }
+    pub fn mutation_effects(&self) -> MutationEffects {
+        self.mutations
+            .as_ref()
+            .map_or_else(MutationEffects::default, |s| s.effects)
+    }
+    pub(super) fn consume_mutagen(&mut self, item: Item) {
+        let data = self.map.catalog();
+        let Some(dose) = data
+            .definition_for_item(item)
+            .and_then(|d| d.mutagen.as_ref())
+        else {
+            return;
+        };
+        if let Some(state) = &mut self.mutations {
+            state.dose(data, dose);
+            self.invalidate_visibility();
+        }
+    }
+    pub(super) fn restore_mutations(&mut self, saved: Option<&Mutations>) -> Result<()> {
+        let Some(saved) = saved else {
+            ensure!(self.mutations.is_none(), "missing mutation rules");
+            return Ok(());
+        };
+        let initial = self
+            .mutations
+            .as_ref()
+            .context("unexpected mutation state")?;
+        ensure!(
+            saved.base == initial.base
+                && saved.rules == initial.rules
+                && saved.acquired.len() <= self.map.catalog().mutations().len()
+                && (saved.acquired.len() as u64) <= self.elapsed_moves,
+            "changed mutation rules"
+        );
+        let mut next = saved.clone();
+        next.rebuild(self.map.catalog())?;
+        self.mutations = Some(next);
+        Ok(())
+    }
+}

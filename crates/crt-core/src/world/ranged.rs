@@ -160,7 +160,7 @@ impl World<'_> {
         self.ranged.as_mut().expect("ranged enabled")
     }
 
-    fn distance_to(&self, from: Point, to: Point) -> u16 {
+    pub(super) fn distance_to(&self, from: Point, to: Point) -> u16 {
         let dx = from.x.abs_diff(to.x);
         let dy = from.y.abs_diff(to.y);
         match self.distance {

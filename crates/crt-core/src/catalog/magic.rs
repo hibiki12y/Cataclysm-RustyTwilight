@@ -1,0 +1,291 @@
+//! BN spell definitions. Optional spell packs can be added before creating
+//! a world, independently of terrain, monster and profession data.
+
+use super::{Catalog, DamageType};
+use anyhow::{ensure, Result};
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum SpellEnergy {
+    None,
+    Mana,
+    Stamina,
+    Bionic,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub enum SpellEffect {
+    Attack(DamageType),
+    Heal,
+    Recover(SpellEnergy),
+    Noise,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+struct Scale {
+    base: i32,
+    limit: i32,
+    inc: f64,
+}
+impl Scale {
+    fn read(row: &Value, start: &str, finish: &str, inc: &str) -> Result<Self> {
+        let integer = |k: &str, default| {
+            row.get(k)
+                .map_or(Ok(default), |v| serde_json::from_value(v.clone()))
+        };
+        let base = integer(start, 0)?;
+        let limit = integer(finish, base)?;
+        let inc = row
+            .get(inc)
+            .map_or(Ok(0.), |v| serde_json::from_value(v.clone()))?;
+        Ok(Self { base, limit, inc })
+    }
+    fn at(self, level: u8) -> i32 {
+        let v = self
+            .base
+            .saturating_add((self.inc * f64::from(level)).round() as i32);
+        v.clamp(self.base.min(self.limit), self.base.max(self.limit))
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct Spell {
+    pub id: String,
+    pub level_cap: u8,
+    pub source: SpellEnergy,
+    pub effect: Option<SpellEffect>,
+    pub targets: BTreeSet<String>,
+    pub flags: BTreeSet<String>,
+    pub projectile: bool,
+    pub scale_int: bool,
+    pub scale_str: bool,
+    pub scale_dex: bool,
+    pub leg_threshold: u32,
+    pub arm_threshold: u32,
+    energy: Scale,
+    time: Scale,
+    power: Scale,
+    range: Scale,
+    radius: Scale,
+    pierce: Scale,
+}
+
+fn energy(name: &str) -> Option<SpellEnergy> {
+    match name {
+        "MANA" => Some(SpellEnergy::Mana),
+        "STAMINA" => Some(SpellEnergy::Stamina),
+        "BIONIC" => Some(SpellEnergy::Bionic),
+        "NONE" => Some(SpellEnergy::None),
+        _ => None,
+    }
+}
+fn damage(name: &str) -> Option<DamageType> {
+    let lower = name.to_ascii_lowercase();
+    match lower.as_str() {
+        "fire" => Some(DamageType::Heat),
+        "psi" => Some(DamageType::Psi),
+        "bio" => Some(DamageType::Biological),
+        _ => DamageType::ALL.into_iter().find(|k| k.id() == lower),
+    }
+}
+impl Spell {
+    pub fn supported(&self) -> bool {
+        self.effect.is_some()
+    }
+    pub fn range(&self, level: u8) -> u16 {
+        self.range.at(level).clamp(0, 65535) as u16
+    }
+    pub fn radius(&self, level: u8) -> u16 {
+        self.radius.at(level).clamp(0, 65535) as u16
+    }
+    pub fn penetration(&self, level: u8) -> u16 {
+        self.pierce.at(level).clamp(0, 65535) as u16
+    }
+    pub fn power(&self, level: u8) -> (i32, i32) {
+        let p = self.power.at(level);
+        if self.flags.contains("RANDOM_DAMAGE") {
+            (p.min(self.power.limit), p.max(self.power.limit))
+        } else {
+            (p, p)
+        }
+    }
+    pub fn energy_cost(&self, level: u8) -> u32 {
+        self.energy.at(level).max(0) as u32
+    }
+    pub fn casting_time(&self, level: u8) -> u32 {
+        self.time.at(level).max(0) as u32
+    }
+
+    pub(super) fn read(row: &Value) -> Result<Self> {
+        let id = super::optional::id(row)?.to_owned();
+        let values = |k: &str| {
+            row.get(k).map_or_else(
+                || Ok(BTreeSet::new()),
+                |v| serde_json::from_value::<BTreeSet<String>>(v.clone()),
+            )
+        };
+        let flags = values("flags")?;
+        let targets = values("valid_targets")?;
+        let cost = Scale::read(
+            row,
+            "base_energy_cost",
+            "final_energy_cost",
+            "energy_increment",
+        )?;
+        let time = Scale::read(
+            row,
+            "base_casting_time",
+            "final_casting_time",
+            "casting_time_increment",
+        )?;
+        let power = Scale::read(row, "min_damage", "max_damage", "damage_increment")?;
+        let source = energy(row["energy_source"].as_str().unwrap_or("NONE"));
+        let projectile = row["effect"] == "projectile_attack";
+        let mut effect = match row["effect"].as_str() {
+            Some("target_attack" | "projectile_attack")
+                if power.base > 0 && targets.contains("hostile") =>
+            {
+                damage(row["damage_type"].as_str().unwrap_or("true")).map(SpellEffect::Attack)
+            }
+            Some("target_attack") if power.base < 0 && targets.contains("self") => {
+                Some(SpellEffect::Heal)
+            }
+            Some("recover_energy") if targets.contains("self") => {
+                energy(row["effect_str"].as_str().unwrap_or(""))
+                    .filter(|x| *x != SpellEnergy::None)
+                    .map(SpellEffect::Recover)
+            }
+            Some("noise")
+                if power.base > 0 && (targets.contains("self") || targets.contains("ground")) =>
+            {
+                Some(SpellEffect::Noise)
+            }
+            _ => None,
+        };
+        if source.is_none()
+            || cost.base < 0
+            || time.base < 0
+            || row.get("extra_effects").is_some()
+            || row.get("spell_components").is_some()
+            || row.get("field_id").is_some()
+            || [
+                "RANDOM_AOE",
+                "RANDOM_TARGET",
+                "MOD_MELEE_STAM",
+                "MOD_MELEE_DAMAGE",
+                "MOD_MELEE_MOVES",
+            ]
+            .iter()
+            .any(|f| flags.contains(*f))
+            || matches!(effect, Some(SpellEffect::Attack(_))) && row.get("effect_str").is_some()
+        {
+            effect = None;
+        }
+        let number = |k: &str, n: u32| {
+            row.get(k)
+                .map_or(Ok(n), |v| serde_json::from_value(v.clone()))
+        };
+        Ok(Self {
+            id,
+            source: source.unwrap_or(SpellEnergy::None),
+            effect,
+            targets,
+            flags,
+            projectile,
+            scale_int: row["scale_int"] == true,
+            scale_str: row["scale_str"] == true,
+            scale_dex: row["scale_dex"] == true,
+            level_cap: u8::try_from(number("max_level", 0)?)?,
+            leg_threshold: number("leg_encumbrance_threshold", 20)?,
+            arm_threshold: number("arm_encumbrance_threshold", 20)?,
+            energy: cost,
+            time,
+            power,
+            range: Scale::read(row, "min_range", "max_range", "range_increment")?,
+            radius: Scale::read(row, "min_aoe", "max_aoe", "aoe_increment")?,
+            pierce: Scale::read(row, "min_pierce", "max_pierce", "pierce_increment")?,
+        })
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct MagicRules {
+    pub(super) spells: BTreeMap<String, Spell>,
+    flat: bool,
+    hours: u32,
+    rate: u32,
+    scaling: u32,
+}
+impl Default for MagicRules {
+    fn default() -> Self {
+        Self {
+            spells: BTreeMap::new(),
+            flat: false,
+            hours: 8,
+            rate: 100,
+            scaling: 10,
+        }
+    }
+}
+impl MagicRules {
+    pub(super) fn option(&mut self, r: &Value) -> Result<()> {
+        let value = || serde_json::from_value(r["value"].clone());
+        match r["name"].as_str() {
+            Some("MANA_REGEN_HOURS_RATE") => {
+                self.hours = value()?;
+                ensure!(self.hours > 0, "zero mana recharge time");
+            }
+            Some("MANA_REGEN_FLAT") => self.rate = value()?,
+            Some("MANA_REGEN_IS_FLAT") => self.flat = serde_json::from_value(r["value"].clone())?,
+            Some("MAGIC_STAT_SCALING_PERCENT") => self.scaling = value()?,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+impl Catalog {
+    pub fn spell(&self, id: &str) -> Option<&Spell> {
+        self.magic.spells.get(id)
+    }
+    pub fn spells(&self) -> impl ExactSizeIterator<Item = &Spell> {
+        self.magic.spells.values()
+    }
+    pub fn load_spells(&mut self, root: &Path) -> Result<usize> {
+        let mut entries = BTreeMap::new();
+        for row in super::optional::load(root, &["SPELL"])? {
+            let s = Spell::read(&row)?;
+            entries.insert(s.id.clone(), s);
+        }
+        let count = entries.len();
+        self.magic.spells.extend(entries);
+        Ok(count)
+    }
+    pub(crate) fn magic_hash(&self) -> Result<u64> {
+        let mut h = crate::fingerprint::Fingerprint::new();
+        h.record(&self.magic)?;
+        for book in self
+            .item_ids()
+            .filter_map(|id| self.item_definition(id))
+            .filter(|it| !it.teaches_spells.is_empty())
+        {
+            h.record(&(&book.id, &book.teaches_spells))?;
+        }
+        Ok(h.finish())
+    }
+    pub(crate) fn mana_rate(&self, maximum: u32) -> (u32, u64) {
+        if self.magic.flat {
+            (self.magic.rate, 3600)
+        } else {
+            (maximum, u64::from(self.magic.hours) * 3600)
+        }
+    }
+    pub(crate) fn spell_stat_scale(&self) -> f64 {
+        f64::from(self.magic.scaling) / 100.
+    }
+}

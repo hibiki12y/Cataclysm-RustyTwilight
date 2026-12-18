@@ -10,6 +10,8 @@ mod items;
 mod levels;
 mod mobility;
 pub use mobility::MobilityMenu;
+mod powers;
+pub use powers::{PowersMenu, PowersPage, PowersReport};
 mod tactics;
 pub use tactics::{TacticsAction, TacticsMenu, TacticsPage, TacticsReport};
 mod ranged;
@@ -43,6 +45,7 @@ pub enum Mode {
     Community,
     Mobility,
     Vehicle,
+    Powers,
     Tactics,
     Weather,
     Open,
@@ -156,6 +159,7 @@ pub struct Session<'a> {
     pub community: CommunityMenu,
     pub mobility: MobilityMenu,
     pub vehicle: VehicleMenu,
+    pub powers: PowersMenu,
     pub tactics: TacticsMenu,
     pub character_page: usize,
     pub character_offset: usize,
@@ -184,6 +188,7 @@ impl<'a> Session<'a> {
             community: CommunityMenu::default(),
             mobility: MobilityMenu::default(),
             vehicle: VehicleMenu::default(),
+            powers: PowersMenu::default(),
             tactics: TacticsMenu::default(),
             character_page: 0,
             character_offset: 0,
@@ -480,6 +485,12 @@ impl<'a> Session<'a> {
             self.mode = Mode::Weather;
             return Ok(());
         }
+        if self.mode == Mode::Powers && key != 'r' {
+            return self.powers_key(key);
+        }
+        if self.mode == Mode::Move && key == '0' {
+            return self.begin_powers();
+        }
         if self.mode == Mode::Tactics && key != 'r' {
             return self.tactics_key(key);
         }
@@ -709,6 +720,7 @@ impl<'a> Session<'a> {
             | Mode::Community
             | Mode::Mobility
             | Mode::Vehicle
+            | Mode::Powers
             | Mode::Tactics
             | Mode::Homestead
             | Mode::Crafting

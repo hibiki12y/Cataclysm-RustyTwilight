@@ -16,7 +16,13 @@ impl StaminaRules {
     /// a diagonal with the rounded float 0.7071f, then rescales it using double
     /// precision and stores it back into a float. For example, 142 becomes 141.
     pub fn move_cost(self, base: u32, diagonal: bool, running: bool) -> u32 {
-        self.adjusted_cost(base, diagonal, running, None)
+        self.adjusted_cost(
+            base,
+            diagonal,
+            running,
+            None,
+            crate::MutationEffects::default(),
+        )
     }
 
     fn adjusted_cost(
@@ -25,13 +31,22 @@ impl StaminaRules {
         diagonal: bool,
         running: bool,
         injuries: Option<&Injuries>,
+        traits: crate::MutationEffects,
     ) -> u32 {
         let mut cost = base as f32;
         if diagonal {
             cost *= 7071.0 / 10_000.0;
         }
+        let flat = cost < 105.;
+        if cost > 100. {
+            cost = (cost * traits.movecost_obstacle_modifier).max(100.);
+        }
         if let Some(wounds) = injuries {
             cost = wounds.adjust_legs(cost);
+        }
+        cost *= traits.movecost_modifier;
+        if flat {
+            cost *= traits.movecost_flatground_modifier;
         }
         if running {
             cost /= 2.0;
@@ -119,10 +134,12 @@ impl World<'_> {
             return base;
         }
         let diagonal = diagonal && self.distance == Distance::Circular;
+        let mut modifiers = self.mutation_effects();
+        modifiers.movecost_modifier *= self.servo_rate(running);
         self.map
             .catalog()
             .stamina_rules()
-            .adjusted_cost(base, diagonal, running, self.injuries.as_ref())
+            .adjusted_cost(base, diagonal, running, self.injuries.as_ref(), modifiers)
             .saturating_mul(self.posture().cost())
     }
 
@@ -134,8 +151,14 @@ impl World<'_> {
     pub(super) fn speed_with_load(&self, load: Load) -> u32 {
         let pain = self.injuries.as_ref().map_or(0, Injuries::speed_penalty);
         let needs = self.needs().map_or(0, super::Needs::speed_penalty);
-        load.speed()
-            .saturating_sub(pain + needs + self.exposure().map_or(0, |e| e.speed_penalty()))
+        let speed = load
+            .speed()
+            .saturating_sub(pain + needs + self.exposure().map_or(0, |e| e.speed_penalty()));
+        let bonus = self
+            .installed_bionics()
+            .map(|(b, _)| b.speed_bonus)
+            .sum::<f32>();
+        ((speed as f32 * self.mutation_effects().speed_modifier * (1. + bonus)) as u32)
             .max(MOVES_PER_TURN / 4)
     }
 

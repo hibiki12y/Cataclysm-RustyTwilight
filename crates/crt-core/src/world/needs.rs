@@ -289,7 +289,11 @@ impl World<'_> {
                     .is_some_and(|d| d.flags.contains("SLOWS_THIRST"))
             });
         let pain = self.injuries.as_ref().map_or(0, Injuries::pain);
-        let rates = self.map.catalog().needs_rates();
+        let mut rates = self.map.catalog().needs_rates();
+        let e = self.mutation_effects();
+        rates.hunger *= (1. + e.metabolism_modifier).max(0.);
+        rates.thirst *= (1. + e.thirst_modifier).max(0.);
+        rates.fatigue *= (1. + e.fatigue_modifier).max(0.);
         let state = self.needs.as_mut().expect("needs enabled");
         state.sickness_seconds = state.sickness_seconds.saturating_sub(seconds);
         state.bloated_seconds = state.bloated_seconds.saturating_sub(seconds);

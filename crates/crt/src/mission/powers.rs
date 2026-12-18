@@ -1,0 +1,102 @@
+//! Optional starting supplies are part of the original campaign. Ordinary
+//! professions keep their supported implants even without the extra kit.
+
+use anyhow::{ensure, Context, Result};
+use crt_core::{character::CharacterProfile, overmap::Site, Catalog, Direction, World};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+use super::Mission;
+
+#[derive(Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PowerOptions {
+    pub augmentation_kit: bool,
+    pub magical_nights: bool,
+}
+
+impl PowerOptions {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The optional pack is a sibling of data/json. Resolve it only when
+    /// a new campaign requests it or the saved setup names it.
+    pub(crate) fn load(self, catalog: &mut Catalog, data_dir: &Path) -> Result<()> {
+        if self.magical_nights {
+            let root = data_dir
+                .parent()
+                .context("missing BN data directory")?
+                .join("mods/MagicalNights");
+            ensure!(
+                catalog.load_spells(&root.join("Spells"))? > 0,
+                "missing Magical Nights spells"
+            );
+            ensure!(
+                catalog.load_spellbooks(&root.join("items/spellbooks.json"))? > 0,
+                "missing Magical Nights spellbooks"
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn enable(
+        self,
+        world: &mut World,
+        character: &CharacterProfile,
+        mut implants: Vec<String>,
+    ) -> Result<()> {
+        let traits: Vec<_> = character.traits.iter().map(String::as_str).collect();
+        world.enable_mutations(&traits)?;
+        if self.augmentation_kit {
+            for id in ["bio_power_storage", "bio_batteries"] {
+                if !implants.iter().any(|b| b == id) {
+                    implants.push(id.into());
+                }
+            }
+        }
+        let modules: Vec<_> = implants.iter().map(String::as_str).collect();
+        world.enable_bionics(&modules, 0)?;
+        let data = world.map().catalog();
+        let kind = |id: &str| {
+            data.item_kind(id)
+                .with_context(|| format!("missing starting item {id}"))
+        };
+        if self.augmentation_kit {
+            world.give_starting_item(kind("bio_flashlight")?)?;
+            let cell = world.give_starting_item(kind("light_battery_cell")?)?;
+            world.set_initial_charge(cell, 12)?;
+        }
+        if self.magical_nights {
+            world.enable_magic(character.stats.intelligence, &[])?;
+            world.give_starting_item(kind("wizard_beginner")?)?;
+        }
+        Ok(())
+    }
+}
+
+impl Mission<'_> {
+    /// Liquids need physical containers. Keep the two clearly labelled doses
+    /// on the same north shelf as other supplies, including for distant starts.
+    pub(super) fn stock_doses(&mut self) -> Result<()> {
+        let shelf = self
+            .valley
+            .as_ref()
+            .context("no valley")?
+            .region
+            .landmark(Site::Shelter)
+            .and_then(|p| p.neighbor(Direction::North))
+            .context("no shelter shelf")?;
+        for id in ["mutagen_beast", "purifier"] {
+            let liquid = self
+                .world
+                .map()
+                .catalog()
+                .item_kind(id)
+                .context("missing dose")?;
+            let flask = self.world.place_single_by_id(shelf, "flask_glass")?;
+            self.world.place_liquid(flask, liquid, 1)?;
+        }
+        Ok(())
+    }
+}

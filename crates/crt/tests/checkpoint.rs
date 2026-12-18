@@ -22,6 +22,8 @@ mod levels;
 mod mobility;
 #[path = "checkpoint/needs.rs"]
 mod needs;
+#[path = "checkpoint/powers.rs"]
+mod powers;
 #[path = "checkpoint/senses.rs"]
 mod senses;
 #[path = "checkpoint/tactics.rs"]

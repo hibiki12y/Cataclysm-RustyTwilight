@@ -96,6 +96,7 @@ impl<'a> Mission<'a> {
             c.community_report = None;
             c.vehicle_report = None;
             c.tactics_report = None;
+            c.powers_report = None;
         }
     }
 

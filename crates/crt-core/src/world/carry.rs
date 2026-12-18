@@ -153,7 +153,10 @@ impl World<'_> {
 
     fn load_with(&self, weapon: Option<u64>, worn: &Worn, dropped: Option<u64>) -> Load {
         let mut load = Load {
-            capacity_mg: self.survivor.map_or(u64::MAX, Survivor::weight_capacity_mg),
+            capacity_mg: self.survivor.map_or(u64::MAX, |s| {
+                (s.weight_capacity_mg() as f64 * self.mutation_effects().weight_capacity_modifier)
+                    .round() as u64
+            }),
             storage_ml: worn
                 .ids()
                 .filter_map(|id| self.instance(id))
@@ -161,6 +164,14 @@ impl World<'_> {
                 .fold(0_u64, |total, def| total.saturating_add(def.storage_ml)),
             ..Load::default()
         };
+        for (b, n) in self.installed_bionics() {
+            load.capacity_mg = load
+                .capacity_mg
+                .saturating_add(b.lift_mg.saturating_mul(u64::from(n)));
+            load.storage_ml = load
+                .storage_ml
+                .saturating_add(b.storage_ml.saturating_mul(u64::from(n)));
+        }
         for (first, batch) in self.items.batches().filter(|(_, b)| b.position.is_none()) {
             if dropped == Some(first) {
                 continue;

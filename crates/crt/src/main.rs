@@ -31,7 +31,7 @@ const HELP: &str =
     "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--campaign] [--encounter MAP_ID]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
-    [--start-day N] [--start-hour N] [--season-days N]
+    [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--magical-nights]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
@@ -63,6 +63,14 @@ const HELP: &str =
                    Use ~ for the calendar and longer waits. Choose 1 for a minute,
                    2 for five minutes, 3 for an hour, 4 sunrise, 5 sunset, 6 midnight,
                    7 for a day or 8 for eight hours. Press ~ again to cancel.
+                   Press 0 for traits (V), doses (D), implants (B), installation (I)
+                   and battery fuel (F). Switch pages with [ ] and confirm with .
+  --augmentation-kit   Add battery storage, a battery system, a cell and a light CBM.
+                   Doses of beast mutagen and purifier are on the shelter shelf.
+                   Try --campaign --augmentation-kit --replay '0i.0f*4.0b2.'
+  --magical-nights Enable Magical Nights spells and carry a beginner's spellbook.
+                   Use 0M. to study, 0S to select a spell, , or ; to aim and . to cast.
+                   Both optional flags require a new campaign. Saves retain the choice.
   --character-info Resolve a character and equipment as JSON (default seed 42).
   --list-scenarios List BN scenario IDs. --list-professions accepts --scenario ID.
   --list-start-locations  List BN starting locations. Filter with --scenario ID.
@@ -332,6 +340,7 @@ fn main() -> Result<()> {
     let mut spawns = None;
     let mut survival = false;
     let mut campaign = false;
+    let mut powers = mission::PowerOptions::default();
     let mut clock = mission::ClockStart::default();
     let mut injuries = false;
     let mut combat = false;
@@ -509,6 +518,22 @@ fn main() -> Result<()> {
             }
             Some(flag @ ("--female" | "--freeform")) => {
                 creation.parse(flag, None)?;
+                continue;
+            }
+            Some("--augmentation-kit") => {
+                ensure!(
+                    !powers.augmentation_kit,
+                    "--augmentation-kit can only be used once"
+                );
+                powers.augmentation_kit = true;
+                continue;
+            }
+            Some("--magical-nights") => {
+                ensure!(
+                    !powers.magical_nights,
+                    "--magical-nights can only be used once"
+                );
+                powers.magical_nights = true;
                 continue;
             }
             Some("--campaign") => {
@@ -696,6 +721,10 @@ fn main() -> Result<()> {
         "--start-day, --start-hour and --season-days require --campaign"
     );
     clock.resolve()?;
+    ensure!(
+        powers.is_empty() || campaign,
+        "--augmentation-kit and --magical-nights require --campaign"
+    );
     ensure!(site.is_none() || campaign, "--site requires --campaign");
     if campaign {
         ensure!(
@@ -859,6 +888,7 @@ fn main() -> Result<()> {
     let start = |data: &Catalog| Start {
         campaign,
         campaign_rules: mission::CampaignRules::default(),
+        powers,
         hazard,
         site: site.as_deref(),
         character: character.as_ref(),
@@ -1182,7 +1212,7 @@ fn main() -> Result<()> {
                     checkpoint::load(path).with_context(|| format!("loading {}", path.display()))
                 })
                 .transpose()?;
-            let (data, maps) = if campaign
+            let (mut data, maps) = if campaign
                 || sector.is_some()
                 || encounter.is_some()
                 || saved
@@ -1203,6 +1233,10 @@ fn main() -> Result<()> {
             } else {
                 (load()?, None)
             };
+            saved
+                .as_ref()
+                .map_or(powers, |s| s.powers)
+                .load(&mut data, &data_dir)?;
             let mut session = match saved {
                 Some(saved) => {
                     checkpoint::restore(saved, &data, maps.as_ref()).with_context(|| {
@@ -1266,6 +1300,9 @@ fn main() -> Result<()> {
                     }
                     if session.mode == Mode::Community {
                         state["community"] = session.community_info();
+                    }
+                    if session.mode == Mode::Powers {
+                        state["powers_menu"] = session.powers.info(&session.mission.world);
                     }
                     if session.mode == Mode::Tactics {
                         state["tactics_menu"] = serde_json::to_value(session.tactics)?;
@@ -1578,6 +1615,25 @@ fn report(game: &Mission) -> serde_json::Value {
             "can_run": game.world.can_run(),
             "auto_stopped": game.world.stopped_running(),
         });
+        if game.world.mutations_enabled() {
+            let w = &game.world;
+            result["powers"] = json!({
+                "mutations": w.mutations().map(|m| &m.id).collect::<Vec<_>>(),
+                "effects": w.mutation_effects(),
+                "power_j": w.bionic_power_j(),
+                "capacity_j": w.bionic_capacity_j(),
+                "installed": w.installed_bionics().map(|(b,n)|json!({
+                    "id":b.id,"count":n,"active":w.bionic_active(&b.id)
+                })).collect::<Vec<_>>(),
+                "report": game.campaign.as_ref().and_then(|c| c.powers_report)
+            });
+            if w.magic_enabled() {
+                result["powers"]["magic"] = json!({
+                    "mana":w.mana(),"max_mana":w.max_mana(),
+                    "known":w.known_spells().map(|(s,n)|(&s.id,n)).collect::<std::collections::BTreeMap<_,_>>()
+                });
+            }
+        }
         if game.world.monster_tactics_enabled() {
             let world = &game.world;
             result["tactics"] = json!({

@@ -1,5 +1,6 @@
 //! Player actions and deterministic, speed-based monster turns.
 
+mod bionics;
 mod carry;
 mod chase;
 mod combat;
@@ -10,9 +11,11 @@ mod environment;
 mod injuries;
 mod items;
 mod lifecycle;
+mod magic;
 mod martial;
 mod mobility;
 mod movement;
+mod mutations;
 mod needs;
 mod ranged;
 mod senses;
@@ -38,6 +41,7 @@ pub use items::{
     WeaponCondition,
 };
 pub use lifecycle::{ButcheryReport, Corpse};
+pub use magic::{SpellHit, SpellPreview, SpellReport};
 pub use mobility::Posture;
 pub use needs::{NeedDeath, Needs};
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
@@ -286,6 +290,9 @@ pub struct World<'a> {
     tactics: Option<tactics::TacticsState>,
     lifecycle: Option<lifecycle::Lifecycle>,
     arts: Option<martial::Arts>,
+    magic: Option<magic::Magic>,
+    bionics: Option<bionics::Bionics>,
+    mutations: Option<mutations::Mutations>,
     running: bool,
     stopped_running: bool,
     pub distance: Distance,
@@ -341,6 +348,9 @@ impl<'a> World<'a> {
             tactics: None,
             lifecycle: None,
             arts: None,
+            magic: None,
+            bionics: None,
+            mutations: None,
             running: false,
             stopped_running: false,
             distance: Distance::default(),
@@ -761,6 +771,8 @@ impl<'a> World<'a> {
         let previous_turn = start / u64::from(MOVES_PER_TURN);
         self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(elapsed));
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
+        self.regenerate_mana(turns);
+        self.advance_bionics(result, turns);
         self.advance_stamina(result, cost, turns, load);
         // The breaking blow still uses the weapon's original damage, time,
         // weight and stamina cost. Only later attacks are made bare-handed.

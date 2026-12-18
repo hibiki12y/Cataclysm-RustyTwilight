@@ -12,6 +12,7 @@ mod inventory;
 mod items;
 mod mobility;
 mod needs;
+mod powers;
 mod preview;
 mod ranged;
 mod rest;
@@ -520,6 +521,9 @@ impl View {
         if let Some(feedback) = self.community_feedback(game, usize::from(cols).saturating_sub(2)) {
             return self.paint(WATER, format!("  {feedback}"));
         }
+        if let Some(feedback) = self.powers_feedback(game, usize::from(cols).saturating_sub(2)) {
+            return self.paint(WATER, format!("  {feedback}"));
+        }
         if let Some(feedback) = self.tactics_feedback(game, usize::from(cols).saturating_sub(2)) {
             return self.paint(WATER, format!("  {feedback}"));
         }
@@ -749,6 +753,7 @@ impl View {
             | Mode::Character
             | Mode::Crafting
             | Mode::Mobility
+            | Mode::Powers
             | Mode::Tactics
             | Mode::Homestead
             | Mode::Community
@@ -790,6 +795,20 @@ impl View {
                 return tr(
                     "조준점을 옮길 때는 시간이 흐르지 않습니다.",
                     "Moving the cursor takes no time.",
+                )
+                .into();
+            }
+            if game.world.magic_enabled() {
+                return tr(
+                    "@ 전술  @C 시체  0 변이·생체공학·주문",
+                    "@ tactics   @C bodies   0 mutations / CBMs / spells",
+                )
+                .into();
+            }
+            if game.world.mutations_enabled() {
+                return tr(
+                    "@ 전술·무술  @C 시체  0 변이·생체공학",
+                    "@ tactics   @C corpses   0 mutations / CBMs",
                 )
                 .into();
             }
@@ -1307,6 +1326,7 @@ impl View {
                         | Mode::Character
                         | Mode::Crafting
                         | Mode::Mobility
+                        | Mode::Powers
                         | Mode::Tactics
                         | Mode::Homestead
                         | Mode::Community
@@ -1323,6 +1343,7 @@ impl View {
                         | Mode::Character
                         | Mode::Crafting
                         | Mode::Mobility
+                        | Mode::Powers
                         | Mode::Tactics
                         | Mode::Homestead
                         | Mode::Community
@@ -1375,6 +1396,8 @@ impl View {
             lines.extend(self.vehicle_panel(session, cols, rows));
         } else if session.mode == Mode::Community {
             lines.extend(self.community_panel(session, cols, rows));
+        } else if session.mode == Mode::Powers {
+            lines.extend(self.powers_panel(session, cols, rows));
         } else if session.mode == Mode::Tactics {
             lines.extend(self.tactics_panel(session, cols, rows));
         } else if session.mode == Mode::Mobility {

@@ -1,6 +1,7 @@
 //! Projection of the base game's JSON onto the fields used by the simulation.
 //! See src/map/mapdata.cpp and src/utils/assign.h in the BN checkout.
 
+mod bionics;
 mod body;
 mod combat;
 mod environment;
@@ -8,8 +9,10 @@ mod food;
 mod injury;
 mod items;
 mod lifecycle;
+mod magic;
 mod martial;
 mod monsters;
+mod mutations;
 pub(crate) mod optional;
 mod protection;
 mod ranged;
@@ -28,6 +31,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+pub use bionics::Bionic;
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
 pub use environment::{FieldKind, Weather};
@@ -36,8 +40,10 @@ pub use food::{FoodStats, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
+pub use magic::{Spell, SpellEffect, SpellEnergy};
 pub use martial::{MartialStyle, Technique};
 pub use monsters::MonsterDefinition;
+pub use mutations::{Mutagen, Mutation, MutationEffects};
 pub use protection::{ArmorLayer, ArmorProfile};
 pub use ranged::{AmmoStats, ExplosionStats, GunStats, MagazineStats, ShotStats};
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
@@ -186,6 +192,9 @@ pub struct Catalog {
     needs: NeedsRates,
     pub(crate) climate: environment::Climate,
     builds: BTreeMap<String, Construction>,
+    mutations: BTreeMap<String, Mutation>,
+    magic: magic::MagicRules,
+    implants: bionics::Implants,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
     arts: martial::MartialArts,
     pub(crate) gates: BTreeMap<String, settlement::Gate>,
@@ -566,11 +575,14 @@ struct Sources {
     monsters: monsters::Sources,
     factions: crate::attitude::Factions,
     hit_weights: body::HitWeights,
+    magic: magic::MagicRules,
+    implants: bionics::Implants,
     injuries: injury::Sources,
     stamina: stamina::Options,
     needs: food::Options,
     climate: environment::Climate,
     builds: BTreeMap<String, serde_json::Value>,
+    mutations: BTreeMap<String, serde_json::Value>,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
     arts: martial::MartialArts,
     gates: BTreeMap<String, settlement::Gate>,
@@ -612,6 +624,17 @@ impl Sources {
                 return self.climate.add(header.kind.as_ref(), text)
             }
             "martial_art" | "technique" => return self.arts.add(header.kind.as_ref(), text),
+            "mutation" => {
+                let row = serde_json::from_str(text)?;
+                self.mutations.insert(optional::id(&row)?.to_owned(), row);
+                return Ok(());
+            }
+            "bionic" => return self.implants.add(text),
+            "SPELL" => {
+                let s = Spell::read(&serde_json::from_str(text)?)?;
+                self.magic.spells.insert(s.id.clone(), s);
+                return Ok(());
+            }
             "harvest" => {
                 let row = serde_json::from_str(text)?;
                 self.harvests
@@ -637,6 +660,7 @@ impl Sources {
             "EXTERNAL_OPTION" => {
                 let record = serde_json::from_str(text)?;
                 self.stamina.add(&record)?;
+                self.magic.option(&record)?;
                 self.needs.add(&record)?;
                 return self.items.ranged.add(&record);
             }
@@ -646,6 +670,7 @@ impl Sources {
             "body_part" => {
                 let record = serde_json::from_str(text)?;
                 self.hit_weights.add(&record)?;
+                self.implants.add_slot(&record)?;
                 return self.injuries.add_part(&record);
             }
             "effect_type" => return self.injuries.add_effect(&serde_json::from_str(text)?),
@@ -750,6 +775,9 @@ impl Sources {
             gates: self.gates,
             harvests: self.harvests,
             arts: self.arts,
+            magic: self.magic,
+            implants: self.implants,
+            mutations: mutations::resolve(self.mutations)?,
             palettes: self.palettes,
             region: Region::default(),
         };

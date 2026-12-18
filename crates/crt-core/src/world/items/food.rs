@@ -140,6 +140,7 @@ impl World<'_> {
             no_bloat,
             self.map.catalog().needs_rates(),
         );
+        self.consume_mutagen(kind);
         Ok(kind)
     }
 

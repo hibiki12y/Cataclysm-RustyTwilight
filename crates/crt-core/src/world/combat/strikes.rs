@@ -237,6 +237,15 @@ impl World<'_> {
         report: &mut AttackReport,
     ) -> Outcome {
         let damage = report.cap_damage(self.zombies[index].hp);
+        self.damage_monster_rows(index, damage, &report.damage)
+    }
+
+    pub(in crate::world) fn damage_monster_rows(
+        &mut self,
+        index: usize,
+        damage: u16,
+        rows: &[DamageReport],
+    ) -> Outcome {
         let result = self.finish_strike(index, damage);
         if result == Outcome::Hit
             && self
@@ -245,7 +254,7 @@ impl World<'_> {
         {
             let rules = self.map.catalog().injury_rules();
             let target = &mut self.zombies[index];
-            for row in &report.damage {
+            for row in rows {
                 if row.dealt > 15
                     && matches!(
                         row.kind,
@@ -300,7 +309,10 @@ impl World<'_> {
         let def = self.monster_definition(kind);
         let accuracy = def.map_or(0.0, |d| f32::from(d.combat.melee_skill));
         let survivor = self.survivor.expect("combat survivor");
-        let agility = (f32::from(survivor.dexterity) / 4.0 + f32::from(self.skill("dodge")))
+        let agility = (f32::from(survivor.dexterity) / 4.0
+            + f32::from(self.skill("dodge"))
+            + self.mutation_effects().dodge_modifier)
+            .max(0.)
             * (survivor.stamina_ratio(self.stamina_max()) * 2.0).min(1.0);
         let state = self.combat_state();
         let turn = now / u64::from(MOVES_PER_TURN);

@@ -23,6 +23,8 @@ pub(super) struct MissionState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tactics_report: Option<crate::controls::TacticsReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    powers_report: Option<crate::controls::PowersReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     work_report: Option<crt_core::crafting::WorkReport>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
@@ -53,6 +55,7 @@ impl MissionState {
             community_report: game.community_report().cloned(),
             vehicle_report: game.vehicle_report().copied(),
             tactics_report: game.campaign.as_ref().and_then(|c| c.tactics_report),
+            powers_report: game.campaign.as_ref().and_then(|c| c.powers_report),
             work_report: game.work_report().cloned(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
@@ -112,6 +115,7 @@ impl MissionState {
                 self.community_report.is_some(),
                 self.vehicle_report.is_some(),
                 self.tactics_report.is_some(),
+                self.powers_report.is_some(),
                 self.last.is_some(),
             ]
             .into_iter()
@@ -176,6 +180,10 @@ impl MissionState {
                 .as_mut()
                 .context("no community campaign")?
                 .community_report = Some(report.clone());
+        }
+        if let Some(report) = self.powers_report {
+            ensure!(report.valid(&game.world), "invalid ability report");
+            game.campaign.as_mut().context("no campaign")?.powers_report = Some(report);
         }
         if let Some(report) = self.tactics_report {
             ensure!(report.valid(&game.world), "invalid tactics report");

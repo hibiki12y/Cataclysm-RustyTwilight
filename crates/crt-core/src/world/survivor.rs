@@ -206,6 +206,12 @@ impl World<'_> {
             }
             None => weapon.map_or(MOVES_PER_TURN, |w| w.attack_cost),
         };
+        let modifier = self.mutation_effects().attackcost_modifier;
+        let cost = if modifier == 1. {
+            cost
+        } else {
+            ((cost as f32 * modifier) as u32).max(1)
+        };
         if rate == 100 {
             return cost;
         }

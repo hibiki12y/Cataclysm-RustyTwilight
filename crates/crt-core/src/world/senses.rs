@@ -171,12 +171,15 @@ impl Senses {
     fn light(
         &self,
         map: &Map<'_>,
-        player: Point,
         p: Point,
         sky: u8,
         env: Option<&Environment>,
         vehicles: Option<&VehicleSight>,
+        sight: Sight,
     ) -> u8 {
+        let Sight {
+            player, implant, ..
+        } = sight;
         let cell = self.lights[index(map, p) as usize];
         let mut light = cell
             .emitted
@@ -185,12 +188,17 @@ impl Senses {
         if vehicles.is_some_and(|v| v.illuminates(map, p)) {
             light = 100;
         }
-        if self.light_on
+        let lamp = if self.light_on {
+            implant.max(LAMP)
+        } else {
+            implant
+        };
+        if lamp > 0
             && d <= 12
             && self.unobstructed(map, player, p)
             && vehicles.map_or(true, |v| v.clear(player, p))
         {
-            light = light.max(field::falloff(LAMP, d));
+            light = light.max(field::falloff(lamp, d));
         }
         env.map_or(light, |e| light.max(e.fire_light(map, p)))
     }
@@ -198,18 +206,21 @@ impl Senses {
     fn visible(
         &self,
         map: &Map<'_>,
-        player: Point,
         p: Point,
         sky: u8,
         env: Option<&Environment>,
         vehicles: Option<&VehicleSight>,
+        sight: Sight,
     ) -> bool {
+        let player = sight.player;
         let d = distance(player, p);
         if d > VIEW || map.at(p).is_none() {
             return false;
         }
-        let light = self.light(map, player, p, sky, env, vehicles);
-        let range = 2 + u16::from(light) * (VIEW - 2) / 100;
+        let light = self.light(map, p, sky, env, vehicles, sight);
+        let range = (2 + u16::from(light) * (VIEW - 2) / 100)
+            .saturating_add(sight.night.floor() as u16)
+            .min(VIEW);
         let penalty = env
             .and_then(|e| e.current.as_ref())
             .map_or(1., |w| w.sight_penalty);
@@ -222,7 +233,22 @@ impl Senses {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Sight {
+    player: Point,
+    implant: u16,
+    night: f32,
+}
+
 impl World<'_> {
+    fn sight(&self) -> Sight {
+        Sight {
+            player: self.player,
+            implant: self.implant_light(),
+            night: self.vision_bonus(),
+        }
+    }
+
     /// Enable perception before the first turn. The same calendar must be
     /// supplied on restoration. This leaves legacy sessions fully unchanged.
     pub fn enable_senses(&mut self, calendar: Calendar) -> Result<()> {
@@ -338,11 +364,11 @@ impl World<'_> {
         self.senses.as_ref().map_or(100, |s| {
             s.light(
                 &self.map,
-                self.player,
                 p,
                 self.ambient_light(),
                 self.environment.as_ref(),
                 self.fleet.as_ref().map(|f| &f.sight),
+                self.sight(),
             )
         })
     }
@@ -359,11 +385,11 @@ impl World<'_> {
             |s| {
                 s.visible(
                     &self.map,
-                    self.player,
                     p,
                     self.ambient_light(),
                     self.environment.as_ref(),
                     self.fleet.as_ref().map(|f| &f.sight),
+                    self.sight(),
                 )
             },
         )
@@ -497,6 +523,11 @@ impl World<'_> {
             }
             _ => return,
         };
+        let volume = if result == Outcome::Moved {
+            (f32::from(volume) * self.mutation_effects().noise_modifier) as u8
+        } else {
+            volume
+        };
         self.noise(source, volume, now);
     }
 
@@ -552,6 +583,7 @@ impl World<'_> {
 
     pub(super) fn observe(&mut self) {
         let sky = self.ambient_light();
+        let sight = self.sight();
         let Some(s) = &mut self.senses else { return };
         s.here
             .sounds
@@ -573,11 +605,11 @@ impl World<'_> {
             if s.recorded[i as usize]
                 || !s.visible(
                     &self.map,
-                    self.player,
                     p,
                     sky,
                     self.environment.as_ref(),
                     self.fleet.as_ref().map(|f| &f.sight),
+                    sight,
                 )
             {
                 continue;
@@ -619,10 +651,10 @@ impl World<'_> {
                 .light(
                     &self.map,
                     self.player,
-                    self.player,
                     self.ambient_light(),
                     self.environment.as_ref(),
                     self.fleet.as_ref().map(|f| &f.sight),
+                    self.sight(),
                 )
                 .min(100);
             let range = (u32::from(light) * u32::from(day)

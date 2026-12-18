@@ -46,6 +46,9 @@ pub struct Profession {
     pub allowed_traits: BTreeSet<String>,
     #[serde(default, deserialize_with = "crate::catalog::string_set")]
     pub no_bonus: BTreeSet<String>,
+    /// Keep duplicate storage modules. Each installed copy adds capacity.
+    #[serde(default, rename = "CBMs", skip_serializing_if = "Vec::is_empty")]
+    pub bionics: Vec<String>,
     #[serde(default)]
     pub skills: BTreeMap<String, u8>,
     #[serde(default, skip_serializing)]

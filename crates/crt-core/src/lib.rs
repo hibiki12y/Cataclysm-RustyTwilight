@@ -17,11 +17,12 @@ pub use attitude::{FactionRelation, MonsterAttitude};
 pub use calendar::{Calendar, ClockReading, Season};
 pub use catalog::{
     AmmoStats, ArmorLayer, ArmorProfile, ArmorStats, AttackTiming, BandageStats, BandageTreatment,
-    Bash, BatteryStats, BodyPart, Catalog, Construction, ContainerStats, DamageType, DamageUnit,
-    Debris, Definition, Device, DurabilityStats, ExplosionStats, FieldKind, FoodStats, GunStats,
-    HarvestEntry, InjuryRules, ItemDefinition, LifeCycle, MagazineStats, MartialStyle,
-    MonsterCombat, MonsterDefinition, NeedsRates, Seed, ShotStats, Side, SiteRules, SpecialAttack,
-    StaminaRules, Tactics, Technique, Upgrade, WeaponStats, Weather, ZombieKind, ZombieStats,
+    Bash, BatteryStats, Bionic, BodyPart, Catalog, Construction, ContainerStats, DamageType,
+    DamageUnit, Debris, Definition, Device, DurabilityStats, ExplosionStats, FieldKind, FoodStats,
+    GunStats, HarvestEntry, InjuryRules, ItemDefinition, LifeCycle, MagazineStats, MartialStyle,
+    MonsterCombat, MonsterDefinition, Mutagen, Mutation, MutationEffects, NeedsRates, Seed,
+    ShotStats, Side, SiteRules, SpecialAttack, Spell, SpellEffect, SpellEnergy, StaminaRules,
+    Tactics, Technique, Upgrade, WeaponStats, Weather, ZombieKind, ZombieStats,
 };
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route};
@@ -32,8 +33,9 @@ pub use world::{
     BuildReport, ButcheryReport, CombatReport, Combatant, Corpse, Crop, CropStage, DamageReport,
     Exposure, FoodState, Freshness, GridPower, HitResult, Injuries, InjuryKind, Item, ItemInstance,
     LiquidStack, Load, Monster, NeedDeath, Needs, Outcome, PartHealth, Posture, RangedPreview,
-    RangedReport, RangedWeaponState, StartSite, Survivor, Visibility, WeaponCondition, WeaponWear,
-    WeaponWearEvent, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
+    RangedReport, RangedWeaponState, SpellHit, SpellPreview, SpellReport, StartSite, Survivor,
+    Visibility, WeaponCondition, WeaponWear, WeaponWearEvent, World, WorldSnapshot, Zombie,
+    MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

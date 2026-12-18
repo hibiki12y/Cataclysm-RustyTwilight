@@ -33,6 +33,10 @@ struct Reference {
     harvest: BTreeMap<String, Value>,
     styles: BTreeMap<String, Value>,
     techniques: BTreeMap<String, Value>,
+    mutations: BTreeMap<String, Value>,
+    bionics: BTreeMap<String, Value>,
+    bionic_slots: BTreeMap<String, u16>,
+    spells: BTreeMap<String, Value>,
     terrain: BTreeMap<String, Value>,
     furniture: BTreeMap<String, Value>,
     zombies: BTreeMap<String, BTreeMap<String, u16>>,
@@ -2523,6 +2527,120 @@ fn compare_martial(data: &Catalog, r: &Reference) -> Result<()> {
     Ok(())
 }
 
+/// Convert the thirteen fractional modifiers to the same millionths as
+/// BN. Its loader turns nonempty legacy threshold lists into tier one.
+fn compare_mutations(data: &Catalog, r: &Reference) -> Result<()> {
+    let mut modifiers = 0;
+    for m in data.mutations() {
+        let mut fields = json!(m);
+        let object = fields.as_object_mut().context("invalid mutation")?;
+        object.remove("id");
+        object.remove("threshreq");
+        object.insert(
+            "threshold_tier".into(),
+            json!(u8::from(!m.threshreq.is_empty())),
+        );
+        for value in object.values_mut().filter(|v| v.is_f64()) {
+            *value =
+                json!((value.as_f64().context("invalid modifier")? * 1_000_000.).round() as i64);
+            modifiers += 1;
+        }
+        compare_record("mutation", &m.id, fields, r.mutations.get(&m.id))?;
+    }
+    ensure!(
+        modifiers > 0 && modifiers == 13 * data.mutations().len(),
+        "incomplete mutation modifiers"
+    );
+    println!(
+        "Matched BN on {} mutations with {modifiers} modifiers.",
+        data.mutations().len()
+    );
+    Ok(())
+}
+
+/// Body part maps in BN have no ordering constraint. Compare power and
+/// storage in their native integer units and fractional effects in millionths.
+fn compare_bionics(data: &Catalog, r: &Reference) -> Result<()> {
+    for (id, slots) in &r.bionic_slots {
+        ensure!(data.bionic_slots(id) == *slots, "bionic slots {id}");
+    }
+    let by_part = |rows: &[(String, u16)]| rows.iter().cloned().collect::<BTreeMap<_, _>>();
+    for b in data.bionics() {
+        let fields = json!({"flags":b.flags,"required_bionics":b.required_bionics,
+            "occupied_bodyparts":by_part(&b.occupied_bodyparts),"bash_protec":by_part(&b.bash_protec),
+            "cut_protec":by_part(&b.cut_protec),"bullet_protec":by_part(&b.bullet_protec),
+            "capacity_j":b.capacity_j,"activation_j":b.activation_j,"upkeep_j":b.upkeep_j,"trigger_j":b.trigger_j,
+            "lift_mg":b.lift_mg,"time":b.time,"light":b.light,"night_vision":b.night_vision,
+            "speed_bonus":(b.speed_bonus*1_000_000.).round() as i64,
+            "swim_bonus":(b.swim_bonus*1_000_000.).round() as i64,"storage_ml":b.storage_ml});
+        compare_record("bionic", &b.id, fields, r.bionics.get(&b.id))?;
+    }
+    ensure!(
+        data.bionics().len() > 0 && r.bionic_slots.len() == 12,
+        "incomplete bionics"
+    );
+    println!(
+        "Matched BN on {} bionics and {} body-part slot limits.",
+        data.bionics().len(),
+        r.bionic_slots.len()
+    );
+    Ok(())
+}
+
+/// Sample every attainable level with a fresh unencumbered caster. Random
+/// damage uses a pair of bounds instead of consuming either engine's RNG.
+fn compare_spells(data: &Catalog, r: &Reference) -> Result<()> {
+    let mut samples = 0;
+    for s in data.spells() {
+        let bn = r
+            .spells
+            .get(&s.id)
+            .with_context(|| format!("missing BN spell {}", s.id))?;
+        let source = match bn["source"].as_str() {
+            Some("HP" | "Fatigue") => {
+                ensure!(
+                    !s.supported() && s.source == crt_core::SpellEnergy::None,
+                    "unsupported energy source {}",
+                    s.id
+                );
+                bn["source"].clone()
+            }
+            _ => json!(s.source),
+        };
+        let mut levels = Vec::new();
+        for level in 0..=s.level_cap {
+            let mut sample = json!({"range":s.range(level),"cost":s.energy_cost(level),
+                "moves":s.casting_time(level),"power":s.power(level)});
+            if !s.flags.contains("RANDOM_AOE") {
+                sample["radius"] = json!(s.radius(level));
+            }
+            compare_record(
+                "spell level",
+                &format!("{}@{level}", s.id),
+                sample.clone(),
+                bn["levels"].get(usize::from(level)),
+            )?;
+            levels.push(sample);
+            samples += 1;
+        }
+        let raw = json!(s);
+        let pierce = &raw["pierce"];
+        let inc = (pierce["inc"].as_f64().context("invalid pierce increment")? * 1_000_000.).round()
+            as i64;
+        let fields = json!({"level_cap":s.level_cap,"source":source,"targets":s.targets,"flags":s.flags,
+            "projectile":s.projectile,"scale_int":s.scale_int,"scale_str":s.scale_str,"scale_dex":s.scale_dex,
+            "leg_threshold":s.leg_threshold,"arm_threshold":s.arm_threshold,
+            "pierce":[pierce["base"],pierce["limit"],inc],"levels":levels});
+        compare_record("spell", &s.id, fields, Some(bn))?;
+    }
+    ensure!(samples > 0, "missing spell definitions");
+    println!(
+        "Matched BN on {} spells across {samples} spell levels.",
+        data.spells().len()
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let path = env::args_os()
         .nth(1)
@@ -2540,6 +2658,9 @@ fn main() -> Result<()> {
     compare_vehicle_rules(&reference)?;
     compare_tactics(&data, &reference)?;
     compare_martial(&data, &reference)?;
+    compare_mutations(&data, &reference)?;
+    compare_bionics(&data, &reference)?;
+    compare_spells(&data, &reference)?;
     compare_stats(&data, &reference)?;
     compare_food(&data, &reference.food)?;
     compare_training(&data, &reference.training)?;

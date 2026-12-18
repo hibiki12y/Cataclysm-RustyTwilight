@@ -1,0 +1,293 @@
+//! Test the optional spell catalog and ordinary physical items together.
+//! Menus are always opened by replay keys and rendered at both supported sizes.
+
+use super::*;
+use crate::controls::{PowersMenu, PowersPage};
+use crt_core::Action;
+
+fn laboratory(items: &[&str], spells: &[(&str, u8)]) -> Mission<'static> {
+    let mut game = campaign(None).mission;
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+        let mut data = Catalog::load(&root.join("json")).unwrap();
+        data.load_spells(&root.join("mods/MagicalNights/Spells"))
+            .unwrap();
+        let count = data
+            .load_spellbooks(&root.join("mods/MagicalNights/items/spellbooks.json"))
+            .unwrap();
+        assert!(count > 0);
+        assert!(data.item_kind("DEBUG_spellbook").is_none());
+        data
+    });
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows":vec![".".repeat(24);24],"fill_ter":"t_floor"
+    }))
+    .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 10, y: 10 }).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.seed_combat(42);
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_needs().unwrap();
+    world.enable_monster_tactics().unwrap();
+    world.enable_lifecycle(42).unwrap();
+    world.enable_martial_arts(0, &[]).unwrap();
+    world.enable_mutations(&[]).unwrap();
+    world
+        .enable_bionics(&["bio_power_storage", "bio_batteries"], 1000)
+        .unwrap();
+    world.enable_magic(10, spells).unwrap();
+    for &name in items {
+        world
+            .give_starting_item(data.item_kind(name).unwrap())
+            .unwrap();
+    }
+    game.world = world;
+    game
+}
+
+fn state(w: &World) -> serde_json::Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+
+fn replayed(initial: Mission<'static>, s: &Session) {
+    let mut same = Session::new(initial);
+    same.replay(s.commands()).unwrap();
+    assert_eq!(state(&same.mission.world), state(&s.mission.world));
+}
+
+/// An empty inventory and passive implants must be inspectable without
+/// spending time. Malformed selections cannot pass the menu validator.
+#[test]
+fn every_page_fits_and_rejects_invalid_rows() {
+    let mut s = Session::new(laboratory(&[], &[]));
+    s.key('0').unwrap();
+    let before = state(&s.mission.world);
+    for _ in 0..7 {
+        screens(&s, |lang, screen| {
+            assert!(screen.contains(lang.text("능력 /", "POWERS /")), "{screen}")
+        });
+        assert!(s.powers.valid(&s.mission, s.mode));
+        assert!(s.key('.').is_err());
+        screens(&s, |lang, screen| {
+            assert!(
+                screen.contains(lang.text("사용할 수 없습니다.", "Action unavailable.")),
+                "{screen}"
+            )
+        });
+        s.key(']').unwrap();
+    }
+    assert_eq!(s.powers.page, PowersPage::Mutations);
+    let bad = serde_json::from_str::<PowersMenu>(r#"{"page":"books","target":4}"#).unwrap();
+    assert!(!bad.valid(&s.mission, s.mode));
+    s.key('0').unwrap();
+    assert_eq!(s.mode, Mode::Move);
+    assert_eq!(s.commands(), "");
+    assert_eq!(state(&s.mission.world), before);
+}
+
+/// A dose is drawn from a real glass flask. After purification both empty
+/// vessels remain carried and the acquired mutation disappears on replay.
+#[test]
+fn physical_doses_preserve_empty_flasks() {
+    let mut initial = laboratory(&[], &[]);
+    let w = &mut initial.world;
+    let mut vessels = Vec::new();
+    for dose in ["mutagen_beast", "purifier"] {
+        let id = w
+            .place_single_by_id(w.player().neighbor(Direction::East).unwrap(), "flask_glass")
+            .unwrap();
+        let kind = w.map().catalog().item_kind(dose).unwrap();
+        w.place_liquid(id, kind, 1).unwrap();
+        assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+        vessels.push(id);
+    }
+    let mut s = Session::new(initial.clone());
+    s.replay("0d").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("유발제", "Mutagen")) && screen.contains("mutagen_beast"),
+            "{screen}"
+        )
+    });
+    s.key('.').unwrap();
+    assert!(s
+        .mission
+        .world
+        .mutations()
+        .any(|m| m.category.contains("BEAST")));
+    s.replay("0d.").unwrap();
+    assert_eq!(s.mission.world.mutations().count(), 0);
+    for id in vessels {
+        assert!(s.mission.world.instance(id).is_some());
+        assert!(s.mission.world.contents(id).is_none());
+    }
+    replayed(initial, &s);
+}
+
+/// A physical install consumes only that CBM, a typed transfer drains
+/// exactly four cell charges, and the installed lamp becomes switchable.
+#[test]
+fn install_fuel_and_switch_a_real_cbm() {
+    let mut initial = laboratory(&["bio_flashlight", "light_battery_cell"], &[]);
+    let w = &mut initial.world;
+    let id = w
+        .instances()
+        .find(|it| w.battery(it.id).is_some())
+        .unwrap()
+        .id;
+    if w.battery(id).unwrap().charges < 4 {
+        w.set_charger(w.player()).unwrap();
+        assert!(matches!(
+            w.apply(Action::Charge { id, amount: 10 }),
+            Outcome::Charged(_)
+        ));
+    }
+    let before = w.battery(id).unwrap().charges;
+    let mut s = Session::new(initial.clone());
+    s.replay("0i").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains("bio_flashlight")
+                && screen.contains(lang.text("설치 시간", "Install time")),
+            "{screen}"
+        )
+    });
+    s.key('.').unwrap();
+    assert!(s.mission.world.has_bionic("bio_flashlight"));
+    assert!(!s
+        .mission
+        .world
+        .instances()
+        .any(|it| s.mission.world.item_id(it.kind) == "bio_flashlight"));
+    s.replay("0f*41\u{8}").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("* 수량 4", "* amount 4")),
+            "{screen}"
+        )
+    });
+    s.key('.').unwrap();
+    assert_eq!(s.mission.world.battery(id).unwrap().charges, before - 4);
+    assert_eq!(s.mission.world.bionic_power_j(), 5000);
+    let row = s
+        .mission
+        .world
+        .installed_bionics()
+        .position(|(b, _)| b.id == "bio_flashlight")
+        .unwrap()
+        + 1;
+    s.replay(&format!("0b{row}.")).unwrap();
+    assert!(s.mission.world.bionic_active("bio_flashlight"));
+    replayed(initial, &s);
+}
+
+/// The real introductory spellbook teaches only a supported, unknown
+/// spell. A saved acquisition is valid only for the matching book.
+#[test]
+fn study_from_a_real_book_and_restore() {
+    let initial = laboratory(&["wizard_beginner"], &[]);
+    let mut s = Session::new(initial.clone());
+    s.replay("0m").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains("magic_missile")
+                && screen.contains(lang.text("주문 교재", "Spellbooks")),
+            "{screen}"
+        );
+        assert!(!screen.contains("phase_door"));
+    });
+    s.key('.').unwrap();
+    let w = &s.mission.world;
+    assert_eq!(w.elapsed_moves(), 60_000);
+    assert!(w
+        .known_spells()
+        .any(|(spell, level)| spell.id == "magic_missile" && level == 0));
+    assert!(PowersMenu::lessons(w).is_empty());
+    let mut restored = initial.world.clone();
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(state(&restored), state(w));
+    let mut forged = state(w);
+    forged["magic"]["studied"]["magic_missile"] = "manual_boxing".into();
+    let mut fresh = initial.world.clone();
+    assert!(fresh
+        .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| unreachable!())
+        .is_err());
+    replayed(initial, &s);
+}
+
+/// Self targeting an attack is rejected for free. Choosing a visible
+/// zombie must use the same mana cost and target as the combat preview.
+#[test]
+fn cast_preview_and_target_survive_replay() {
+    let mut initial = laboratory(&[], &[("magic_missile", 2)]);
+    let p = Point { x: 14, y: 10 };
+    initial.world.spawn_monster(p, "mon_zombie").unwrap();
+    let expected = initial.world.preview_spell("magic_missile", p).unwrap();
+    let mut s = Session::new(initial.clone());
+    s.replay("0s").unwrap();
+    assert!(s.key('.').is_err());
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    s.key(';').unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("대상 2/2", "Target 2/2"))
+                && screen.contains("magic_missile"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(&format!("{} {}", lang.text("마나", "Mana"), expected.cost)),
+            "{screen}"
+        );
+    });
+    s.key('.').unwrap();
+    assert_eq!(s.mission.world.elapsed_moves(), u64::from(expected.moves));
+    assert_eq!(s.mission.world.mana(), initial.world.mana() - expected.cost);
+    assert_eq!(
+        s.mission
+            .campaign
+            .as_ref()
+            .unwrap()
+            .powers_report
+            .unwrap()
+            .hits,
+        1
+    );
+    replayed(initial, &s);
+}
+
+/// The ordinary BN campaign has five tabs. Cycle through the live menu in
+/// both languages and at both sizes, checking that no magic controls leak in.
+#[test]
+fn standard_campaign_omits_spellbooks_and_mana() {
+    let mut s = campaign(None);
+    s.key('0').unwrap();
+    for page in [
+        PowersPage::Mutations,
+        PowersPage::Doses,
+        PowersPage::Implants,
+        PowersPage::Install,
+        PowersPage::Fuel,
+    ] {
+        assert_eq!(s.powers.page, page);
+        screens(&s, |lang, screen| {
+            assert!(screen.contains(lang.text("능력 /", "POWERS /")), "{screen}");
+            for label in [
+                lang.text("마나", "Mana"),
+                lang.text("S 주문", "S cast"),
+                lang.text("M 교재", "M book"),
+            ] {
+                assert!(!screen.contains(label), "{screen}");
+            }
+        });
+        s.key(']').unwrap();
+    }
+    assert_eq!(s.powers.page, PowersPage::Mutations);
+    for key in ['m', 's'] {
+        assert!(s.key(key).is_err());
+    }
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+}

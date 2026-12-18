@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.32.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
+**v0.33.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
 [대피소와 BN 구역을 오가고](#대피소에서-다른-구역으로-가기) [총과 활을 쏘거나 물건을 던질 수 있습니다](#사격과-투척).
 [다친 부위를 골라 치료할 수 있습니다](#부상-치료하기).
 [BN 구역을 탐험하고 몬스터와 싸워 전리품을 챙길 수 있습니다](#bn-구역-탐험하기).
@@ -277,6 +277,27 @@ cargo run --quiet --locked -- --campaign --melee 5 --shelter-item manual_boxing 
 
 첫 예제는 붙잡힌 채 적을 살펴보다가 저장한 뒤 다시 열어 탈출합니다. 두 번째는 시체를 골라 부활을 막습니다.
 마지막 예제는 복싱 교재를 한 장 읽고 크로스를 선택합니다. 반격은 조건을 충족하면 자동으로 발동합니다.
+
+## 몸에 장치를 설치하고 주문 배우기
+
+캠페인에서 **0**을 눌러 **V**로 변이, **B**로 장착한 생체 모듈을 살펴보세요.
+**J/K** 또는 번호로 항목을 선택하고 Enter나 **.**으로 실행합니다. **[**와 **]**로 화면을 바꿉니다.
+
+- `--augmentation-kit`으로 시작하면 **I**로 손전등을 설치할 수 있습니다. **F**로 전지를 고르고 `*4`를 입력해 4회분을 충전한 뒤 **B**에서 손전등을 켜세요.
+- 대피소 북쪽 선반에서 유발제와 정화제를 주워 **D**로 차례로 마셔 보세요. 정화하면 후천 변이가 사라지고 빈 유리병 두 개가 남습니다.
+- `--magical-nights`로 시작하면 **M**에서 교재를 읽고 **S**에서 주문을 시전할 수 있습니다. **,**와 **;**로 보이는 표적을 바꾸고 마나 비용과 시간을 확인하세요.
+
+```sh
+cargo run --quiet --locked -- --campaign --augmentation-kit --replay '0i.0f*4' --save implant-v033.json
+cargo run --quiet --locked -- --load implant-v033.json --replay '.0b2.'
+cargo run --quiet --locked -- --campaign --augmentation-kit --replay 'w0d.0d.'
+cargo run --quiet --locked -- --campaign --magical-nights --replay '0m.aeddvag>0s;' --save magic-v033.json
+cargo run --quiet --locked -- --load magic-v033.json --replay '.'
+cargo run --quiet --locked -- --campaign --freeform --profession bionic_worker --trait QUICK --replay '0b2'
+```
+
+첫 예제는 충전량 입력 도중 저장합니다. 재개해 손전등을 켜면 3,992J가 남습니다.
+마법 예제는 마법 화살을 배워 적을 조준한 순간에 저장합니다. 마지막 예제의 생체공학 노동자는 250kJ 저장 장치 두 개를 지닙니다.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -754,7 +775,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.32.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.33.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

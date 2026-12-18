@@ -51,6 +51,7 @@ enum Revision {
     Mobility,
     Vehicles,
     Tactics,
+    Powers,
 }
 
 impl Revision {
@@ -80,6 +81,7 @@ impl Revision {
             "0.30.0" => Self::Mobility,
             "0.31.0" => Self::Vehicles,
             "0.32.0" => Self::Tactics,
+            "0.33.0" => Self::Powers,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -124,6 +126,13 @@ pub(crate) struct Checkpoint {
     vehicle: Option<crate::controls::VehicleMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tactics: Option<crate::controls::TacticsMenu>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::mission::PowerOptions::is_empty"
+    )]
+    pub(crate) powers: crate::mission::PowerOptions,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    powers_menu: Option<crate::controls::PowersMenu>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     clock: Option<crate::mission::ClockStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -438,6 +447,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Mobility => Revision::Mobility,
             CampaignRules::Vehicles => Revision::Vehicles,
             CampaignRules::Tactics => Revision::Tactics,
+            CampaignRules::Powers => Revision::Powers,
         };
         ensure!(
             introduced <= revision,
@@ -611,6 +621,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Settlement)),
         "invalid homestead menu"
+    );
+    ensure!(
+        game.powers_menu.is_some() == (game.mode == Mode::Powers)
+            && (game.powers_menu.is_none() && game.powers.is_empty()
+                || game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Powers)),
+        "invalid powers configuration or menu"
     );
     ensure!(
         game.tactics.is_some() == (game.mode == Mode::Tactics)
@@ -788,6 +806,7 @@ pub fn restore<'a>(
     let mut mission = Start {
         seed: saved.seed,
         campaign: saved.campaign,
+        powers: saved.powers,
         character: saved.character.as_ref(),
         campaign_rules: saved
             .campaign_rules
@@ -904,6 +923,13 @@ pub fn restore<'a>(
         );
         session.mobility = menu;
     }
+    if let Some(menu) = saved.powers_menu {
+        ensure!(
+            menu.valid(&session.mission, saved.mode),
+            "invalid powers selection"
+        );
+        session.powers = menu;
+    }
     if let Some(menu) = saved.tactics {
         ensure!(
             menu.valid(&session.mission, saved.mode),
@@ -947,6 +973,13 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         mobility: (session.mode == Mode::Mobility).then_some(session.mobility),
         vehicle: (session.mode == Mode::Vehicle).then(|| session.vehicle.clone()),
         tactics: (session.mode == Mode::Tactics).then_some(session.tactics),
+        powers_menu: (session.mode == Mode::Powers).then_some(session.powers),
+        powers: session
+            .initial
+            .campaign
+            .as_ref()
+            .map(|c| c.powers)
+            .unwrap_or_default(),
         hazard: session.initial.campaign.as_ref().and_then(|c| c.hazard),
         site: session
             .initial

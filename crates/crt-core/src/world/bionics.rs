@@ -1,0 +1,339 @@
+//! One implanted energy reserve in joules. A physical battery charge is
+//! one kilojoule. Ongoing drains use the same whole seconds as stamina.
+
+use super::{Outcome, World, MOVES_PER_TURN};
+use crate::{Bionic, BodyPart, Catalog, DamageType, DamageUnit};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Bionics {
+    rules: u64,
+    installed: BTreeMap<String, u16>,
+    active: BTreeSet<String>,
+    power: u64,
+    #[serde(skip)]
+    capacity: u64,
+    #[serde(skip)]
+    slots: BTreeMap<String, u16>,
+}
+
+impl Bionics {
+    fn validate(&mut self, data: &Catalog) -> Result<()> {
+        self.slots.clear();
+        self.capacity = 0;
+        for (id, &n) in &self.installed {
+            let b = data.bionic(id).context("unknown bionic")?;
+            ensure!(
+                b.supported() && n != 0 && (n == 1 || b.flags.contains("MULTIINSTALL")),
+                "unsupported bionic or duplicate installation: {id}"
+            );
+            ensure!(
+                b.required_bionics
+                    .iter()
+                    .all(|s| self.installed.contains_key(s)),
+                "missing prerequisite for {id}"
+            );
+            self.capacity = self
+                .capacity
+                .checked_add(u64::from(b.capacity_j) * u64::from(n))
+                .context("capacity overflow")?;
+            for (part, count) in &b.occupied_bodyparts {
+                let used = self.slots.entry(part.clone()).or_default();
+                *used = count
+                    .checked_mul(n)
+                    .and_then(|t| used.checked_add(t))
+                    .context("bionic slot overflow")?;
+                ensure!(
+                    *used <= data.bionic_slots(part),
+                    "not enough bionic slots in {part}"
+                );
+            }
+        }
+        ensure!(
+            self.power <= self.capacity,
+            "energy exceeds installed storage"
+        );
+        ensure!(
+            self.active.iter().all(|id| self.installed.contains_key(id)
+                && data.bionic(id).is_some_and(Bionic::switchable)),
+            "invalid active bionic"
+        );
+        Ok(())
+    }
+
+    fn drain(&self, data: &Catalog) -> u64 {
+        self.active
+            .iter()
+            .map(|id| u64::from(data.bionic(id).expect("known").upkeep_j))
+            .sum()
+    }
+    /// Pay large idle intervals in batches. On a shortfall resolve devices
+    /// in stable id order, then bulk-pay the ones that remain.
+    fn advance(&mut self, data: &Catalog, mut seconds: u64) {
+        while seconds > 0 {
+            let drain = self.drain(data);
+            if drain == 0 {
+                break;
+            }
+            let full = seconds.min(self.power / drain);
+            self.power -= full * drain;
+            seconds -= full;
+            if seconds == 0 {
+                break;
+            }
+            self.active.retain(|id| {
+                let cost = u64::from(data.bionic(id).expect("known").upkeep_j);
+                if cost > self.power {
+                    return false;
+                }
+                self.power -= cost;
+                true
+            });
+            seconds -= 1;
+        }
+    }
+}
+
+impl<'a> World<'a> {
+    pub fn enable_bionics(&mut self, installed: &[&str], power_j: u64) -> Result<()> {
+        ensure!(
+            self.bionics.is_none()
+                && self.survivor.is_some()
+                && self.hp > 0
+                && self.elapsed_moves == 0,
+            "bionics require a new survivor"
+        );
+        let mut state = Bionics {
+            rules: self.map.catalog().bionic_hash()?,
+            installed: BTreeMap::new(),
+            active: BTreeSet::new(),
+            power: power_j,
+            capacity: 0,
+            slots: BTreeMap::new(),
+        };
+        for &id in installed {
+            let count = state.installed.entry(id.into()).or_default();
+            *count = count.checked_add(1).context("too many implants")?;
+        }
+        state.validate(self.map.catalog())?;
+        self.bionics = Some(state);
+        Ok(())
+    }
+    pub fn bionics_enabled(&self) -> bool {
+        self.bionics.is_some()
+    }
+    pub fn bionic_power_j(&self) -> u64 {
+        self.bionics.as_ref().map_or(0, |s| s.power)
+    }
+    pub fn bionic_capacity_j(&self) -> u64 {
+        self.bionics.as_ref().map_or(0, |s| s.capacity)
+    }
+    pub fn bionic_slots_used(&self, part: &str) -> u16 {
+        self.bionics
+            .as_ref()
+            .and_then(|s| s.slots.get(part))
+            .copied()
+            .unwrap_or(0)
+    }
+    pub fn installed_bionics(&self) -> impl Iterator<Item = (&'a Bionic, u16)> + '_ {
+        let data = self.map.catalog();
+        self.bionics
+            .iter()
+            .flat_map(|s| s.installed.iter())
+            .map(|(id, &n)| (data.bionic(id).expect("known"), n))
+    }
+    pub fn has_bionic(&self, id: &str) -> bool {
+        self.bionics
+            .as_ref()
+            .is_some_and(|s| s.installed.contains_key(id))
+    }
+    pub fn bionic_active(&self, id: &str) -> bool {
+        self.bionics.as_ref().is_some_and(|s| s.active.contains(id))
+    }
+    pub fn set_bionic(&mut self, id: &str, on: bool) -> Result<()> {
+        let b = self.map.catalog().bionic(id).context("unknown bionic")?;
+        ensure!(
+            self.hp > 0 && b.switchable() && self.has_bionic(id),
+            "cannot switch this bionic"
+        );
+        let state = self.bionics.as_mut().expect("installed");
+        if on {
+            ensure!(
+                !state.active.contains(id)
+                    && state.power >= u64::from(b.activation_j.max(b.trigger_j)),
+                "already active or insufficient power"
+            );
+            state.power -= u64::from(b.activation_j);
+            state.active.insert(id.into());
+        } else {
+            ensure!(state.active.remove(id), "inactive bionic");
+        }
+        self.invalidate_visibility();
+        self.observe();
+        Ok(())
+    }
+
+    /// Consume a matching carried CBM only after an uninterrupted procedure.
+    /// Existing implants keep draining while work is in progress.
+    pub fn install_bionic(&mut self, id: u64) -> Result<bool> {
+        let it = self.instance(id).context("missing CBM")?;
+        let def = self
+            .item_definition(it.kind)
+            .context("missing CBM definition")?;
+        ensure!(
+            self.hp > 0 && it.position.is_none() && !it.equipped && def.kind == "BIONIC_ITEM",
+            "need a carried CBM"
+        );
+        let name = def.id.clone();
+        let mut proposed = self.bionics.clone().context("bionics disabled")?;
+        let n = proposed.installed.entry(name).or_default();
+        *n = n.checked_add(1).context("too many implants")?;
+        proposed.validate(self.map.catalog())?;
+        let start = self.elapsed_moves;
+        let moves = self.elapsed_cost(600 * MOVES_PER_TURN);
+        self.running = false;
+        self.reset_aim();
+        self.advance_activity(moves)?;
+        if self.hp == 0
+            || self.elapsed_moves - start != u64::from(moves)
+            || self.damage_taken > 0
+            || self.blocked_damage > 0
+        {
+            return Ok(false);
+        }
+        ensure!(
+            self.instance(id) == Some(it),
+            "CBM moved during installation"
+        );
+        let state = self.bionics.as_mut().expect("enabled");
+        state.installed = proposed.installed;
+        state.capacity = proposed.capacity;
+        state.slots = proposed.slots;
+        self.spend_portion(id);
+        Ok(true)
+    }
+    /// Draw only full charges that fit, retaining the same physical cell.
+    pub fn fuel_bionics(&mut self, cell: u64, requested: u32) -> Result<u32> {
+        ensure!(
+            self.hp > 0 && self.has_bionic("bio_batteries"),
+            "need a battery system"
+        );
+        let room = (self.bionic_capacity_j() - self.bionic_power_j()) / 1000;
+        let n = requested.min(room.min(u64::from(u32::MAX)) as u32);
+        let Ok(Outcome::Discharged(used)) = self.change_battery(cell, n, false) else {
+            anyhow::bail!("no usable energy or space")
+        };
+        self.bionics.as_mut().expect("enabled").power += u64::from(used) * 1000;
+        self.reset_aim();
+        self.advance_time(self.elapsed_cost(MOVES_PER_TURN))?;
+        Ok(used)
+    }
+    pub(super) fn servo_rate(&self, running: bool) -> f32 {
+        if !self.has_bionic("bio_jointservo") {
+            return 1.;
+        }
+        if self
+            .servo_cost(running)
+            .is_some_and(|n| n <= self.bionic_power_j())
+        {
+            if running {
+                0.75
+            } else {
+                0.9
+            }
+        } else {
+            0.95
+        }
+    }
+    fn servo_cost(&self, running: bool) -> Option<u64> {
+        if !self.bionic_active("bio_jointservo") {
+            return None;
+        }
+        let n = u64::from(self.map.catalog().bionic("bio_jointservo")?.trigger_j);
+        Some(if running { (n * 155).div_ceil(100) } else { n })
+    }
+    pub(super) fn advance_bionics(&mut self, result: Outcome, turns: u64) {
+        if self.bionics.is_none() {
+            return;
+        }
+        let data = self.map.catalog();
+        let servo = self.servo_cost(self.running);
+        let s = self.bionics.as_mut().expect("enabled");
+        let count = s.active.len();
+        if let Some(cost) = servo.filter(|_| result == Outcome::Moved) {
+            if cost <= s.power {
+                s.power -= cost;
+            } else {
+                s.active.remove("bio_jointservo");
+            }
+        }
+        s.advance(data, turns);
+        if count != s.active.len() {
+            self.invalidate_visibility();
+        }
+    }
+    pub(super) fn implant_light(&self) -> u16 {
+        self.installed_bionics()
+            .filter(|(b, _)| b.light > 0 && self.bionic_active(&b.id))
+            .map(|(b, _)| b.light)
+            .max()
+            .unwrap_or(0)
+    }
+    pub(super) fn vision_bonus(&self) -> f32 {
+        self.installed_bionics()
+            .filter(|(b, _)| b.night_vision > 0 && self.bionic_active(&b.id))
+            .map(|(b, _)| f32::from(b.night_vision))
+            .fold(self.mutation_effects().night_vision_range, f32::max)
+    }
+    pub(super) fn implant_protect(&self, part: BodyPart, unit: &mut DamageUnit, percent: u16) {
+        for (b, _) in self.installed_bionics() {
+            let table = match unit.kind {
+                DamageType::Bash => &b.bash_protec,
+                DamageType::Cut | DamageType::Stab => &b.cut_protec,
+                DamageType::Bullet => &b.bullet_protec,
+                _ => return,
+            };
+            if let Some((_, n)) = table.iter().find(|(id, _)| id == part.id()) {
+                let armor = u32::from(*n) * u32::from(percent) / 100;
+                unit.mitigate(if unit.kind == DamageType::Stab {
+                    armor * 4 / 5
+                } else {
+                    armor
+                });
+            }
+        }
+    }
+    pub(super) fn change_implant_power(&mut self, delta: i64) {
+        if let Some(s) = &mut self.bionics {
+            s.power = s.power.saturating_add_signed(delta).min(s.capacity);
+        }
+    }
+    pub(super) fn restore_bionics(&mut self, saved: Option<&Bionics>) -> Result<()> {
+        let Some(saved) = saved else {
+            ensure!(self.bionics.is_none(), "missing bionic rules");
+            return Ok(());
+        };
+        let initial = self.bionics.as_ref().context("unexpected bionics")?;
+        ensure!(
+            saved.rules == initial.rules
+                && initial
+                    .installed
+                    .iter()
+                    .all(|(id, n)| saved.installed.get(id) >= Some(n)),
+            "changed initial implants"
+        );
+        if self.elapsed_moves == 0 {
+            ensure!(
+                saved.installed == initial.installed && saved.power <= initial.power,
+                "unearned initial implant or energy"
+            );
+        }
+        let mut next = saved.clone();
+        next.validate(self.map.catalog())?;
+        self.bionics = Some(next);
+        Ok(())
+    }
+}

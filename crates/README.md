@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.32.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.33.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -338,6 +338,31 @@ cargo run --quiet --locked -- --campaign --melee 5 --shelter-item manual_boxing 
 같은 개체는 전리품을 다시 떨어뜨리지 않습니다. 성장 시기는 생성 시드와 구역, 개체별로 결정하며 `age_grow`와 `half_life`, 개별·그룹 진화 대상을 읽습니다.
 실제 전투는 붙잡기·물기·할퀴기·비명과 동료의 목표 공유, 직선으로 모인 무리의 장애물 파괴를 지원합니다.
 무술은 기술 선택, 무기 조건, 정적 배율, 밀치기, 방어와 반격을 처리합니다. BN의 복합 효과와 광역 공격은 일부만 반영합니다.
+
+## 몸에 장치를 설치하고 주문 배우기
+
+캠페인에서 **0**을 눌러 **V**로 변이, **B**로 장착한 생체 모듈을 살펴보세요.
+**J/K** 또는 번호로 항목을 선택하고 Enter나 **.**으로 실행합니다. **[**와 **]**로 화면을 바꿉니다.
+
+- `--augmentation-kit`으로 시작하면 **I**로 손전등을 설치할 수 있습니다. **F**로 전지를 고르고 `*4`를 입력해 4회분을 충전한 뒤 **B**에서 손전등을 켜세요.
+- 대피소 북쪽 선반에서 유발제와 정화제를 주워 **D**로 차례로 마셔 보세요. 정화하면 후천 변이가 사라지고 빈 유리병 두 개가 남습니다.
+- `--magical-nights`로 시작하면 **M**에서 교재를 읽고 **S**에서 주문을 시전할 수 있습니다. **,**와 **;**로 보이는 표적을 바꾸고 마나 비용과 시간을 확인하세요.
+
+```sh
+cargo run --quiet --locked -- --campaign --augmentation-kit --replay '0i.0f*4' --save implant-v033.json
+cargo run --quiet --locked -- --load implant-v033.json --replay '.0b2.'
+cargo run --quiet --locked -- --campaign --augmentation-kit --replay 'w0d.0d.'
+cargo run --quiet --locked -- --campaign --magical-nights --replay '0m.aeddvag>0s;' --save magic-v033.json
+cargo run --quiet --locked -- --load magic-v033.json --replay '.'
+cargo run --quiet --locked -- --campaign --freeform --profession bionic_worker --trait QUICK --replay '0b2'
+```
+
+첫 예제는 충전량 입력 도중 저장합니다. 재개해 손전등을 켜면 3,992J가 남습니다.
+마법 예제는 마법 화살을 배워 적을 조준한 순간에 저장합니다. 마지막 예제의 생체공학 노동자는 250kJ 저장 장치 두 개를 지닙니다.
+
+설치와 학습은 10분씩 걸립니다. 피격되어 중단되면 물품이 남습니다. 손전등은 정전 중에도 시야를 넓히고, 차량의 불투명한 부품은 적과의 시선을 차단합니다.
+직업별 장치와 후천 변이, 충전량과 켜진 상태, 배운 주문과 조준한 대상을 각각 저장합니다.
+두 선택 사항을 같이 사용할 수 있습니다. `--magical-nights`는 `data/mods/MagicalNights`의 주문과 교재를 읽습니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -917,7 +942,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.32.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.31.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.33.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.32.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

@@ -5,6 +5,8 @@ mod clock;
 mod community;
 mod crafting;
 pub use clock::ClockStart;
+mod powers;
+pub(crate) use powers::PowerOptions;
 mod ranged;
 mod sector;
 
@@ -142,6 +144,7 @@ pub struct InjuryStart {
 pub struct Start<'s> {
     pub campaign: bool,
     pub campaign_rules: CampaignRules,
+    pub powers: PowerOptions,
     pub site: Option<&'s str>,
     pub hazard: Option<(crt_core::FieldKind, u8)>,
     pub character: Option<&'s crt_core::character::CharacterOptions>,
@@ -188,6 +191,10 @@ impl Start<'_> {
             self.site.is_none() || self.campaign && self.campaign_rules >= CampaignRules::Levels,
             "a building site needs a new campaign"
         );
+        ensure!(
+            self.powers.is_empty() || self.campaign && self.campaign_rules >= CampaignRules::Powers,
+            "augmentation and magic options require a new campaign"
+        );
         if self.campaign {
             ensure!(
                 self.sector.is_none() && self.encounter.is_none() && self.survivor.is_some(),
@@ -195,12 +202,22 @@ impl Start<'_> {
             );
             let seed = self.seed.context("missing campaign seed")?;
             let mut start_maps = Vec::new();
+            let mut implants = Vec::new();
             let profile = if let Some(options) = self.character {
                 let characters = crt_core::character::CharacterCatalog::load(
                     data.source()
                         .context("character data directory is missing")?,
                 )?;
                 let profile = characters.create(data, options, seed)?;
+                if self.campaign_rules >= CampaignRules::Powers {
+                    implants.extend(
+                        characters.professions[&profile.profession]
+                            .bionics
+                            .iter()
+                            .filter(|id| data.bionic(id).is_some_and(crt_core::Bionic::supported))
+                            .cloned(),
+                    );
+                }
                 let library = maps.context("missing campaign maps")?;
                 start_maps = if self.campaign_rules >= CampaignRules::Levels {
                     characters.projected_start_maps(&profile.location, library)
@@ -369,12 +386,24 @@ impl Start<'_> {
                 game.world
                     .enable_martial_arts(game.world.skill("unarmed"), &[])?;
             }
+            let calendar = campaign.calendar;
+            if self.campaign_rules >= CampaignRules::Powers {
+                campaign.powers = self.powers;
+                self.powers.enable(
+                    &mut game.world,
+                    campaign.character.as_deref().context("missing character")?,
+                    implants,
+                )?;
+                if self.powers.augmentation_kit {
+                    game.stock_doses()?;
+                }
+            }
             if self.campaign_rules >= CampaignRules::Senses {
                 game.world.enable_senses(self.clock.resolve()?)?;
             }
             if self.campaign_rules >= CampaignRules::Vehicles {
                 game.world
-                    .enable_vehicles(data.vehicle_catalog()?, campaign.calendar)?;
+                    .enable_vehicles(data.vehicle_catalog()?, calendar)?;
             }
             if self.campaign_rules >= CampaignRules::Community {
                 game.start_community(data)?;

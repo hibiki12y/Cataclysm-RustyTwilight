@@ -146,7 +146,7 @@ impl World<'_> {
         cell.furniture = data.furniture(CropStage::Seed.furniture());
         self.work(30 * MOVES_PER_TURN)?;
         if self.hp > 0 && self.work_site_clear(p) {
-            self.spend_seed(id);
+            self.spend_portion(id);
             let i = index(&self.map, p);
             let crop = Crop {
                 seed: def.id.clone(),

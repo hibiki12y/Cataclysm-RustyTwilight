@@ -117,11 +117,15 @@ pub struct ItemDefinition {
     pub techniques: BTreeSet<String>,
     #[serde(skip)]
     pub weapon_categories: BTreeSet<String>,
+    #[serde(skip)]
+    pub mutagen: Option<super::Mutagen>,
     /// Martial manuals occur in both legacy BOOK and modern book_data records.
     #[serde(skip)]
     pub martial_art: Option<String>,
     #[serde(skip)]
     pub study_minutes: Option<u16>,
+    #[serde(skip)]
+    pub teaches_spells: Vec<String>,
 }
 
 impl ItemDefinition {
@@ -163,6 +167,46 @@ pub(super) struct ItemCatalog {
 }
 
 impl Catalog {
+    /// Load standalone physical spellbooks after the optional spell catalog.
+    /// Keep the base catalog keys stable. Never import unrelated mod items.
+    pub fn load_spellbooks(&mut self, path: &Path) -> Result<usize> {
+        let rows: Vec<Value> = serde_json::from_str(&super::read_data_file(path)?)?;
+        let mut sources = Sources::default();
+        for (index, row) in rows.iter().enumerate() {
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
+            let action = &row["use_action"];
+            if row["type"] != "GENERIC"
+                || row.get("copy-from").is_some()
+                || id.starts_with("DEBUG_")
+                || action["type"] != "learn_spell"
+                || !action["spells"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .any(|spell| self.spell(spell).is_some_and(crate::Spell::supported))
+            {
+                continue;
+            }
+            ensure!(self.item_kind(id).is_none(), "duplicate spellbook {id}");
+            sources.add(&row.to_string(), path, index)?;
+        }
+        let extra = sources.resolve(&mut injury::Sources::default())?;
+        let count = extra.definitions.len();
+        let start = u32::try_from(self.items.kinds.len()).context("too many items")?;
+        start
+            .checked_add(u32::try_from(count)?)
+            .context("spellbook key overflow")?;
+        for (i, def) in extra.definitions.into_values().enumerate() {
+            let key = Item::Dynamic(start + i as u32);
+            self.items.kinds.insert(def.id.clone(), key);
+            self.items.definitions.insert(key, def);
+        }
+        Ok(count)
+    }
+
     /// Abstract templates are not spawnable and are excluded from this count.
     pub fn item_count(&self) -> usize {
         self.items.kinds.len()
@@ -555,6 +599,16 @@ impl Loaded {
         let def = &mut self.definition;
         id.clone_into(&mut def.id);
         kind.clone_into(&mut def.kind);
+        let action = &record["use_action"];
+        if action["type"] == "learn_spell" {
+            def.teaches_spells = action["spells"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+        }
         let book = &record["book_data"];
         if let Some(style) = book
             .get("martial_art")
@@ -735,6 +789,9 @@ impl Loaded {
         tags(record, "weapon_category", &mut def.weapon_categories)?;
         if kind == "COMESTIBLE" {
             self.food.apply(record)?;
+            if let Some(action) = record.get("use_action") {
+                def.mutagen = super::Mutagen::read(action);
+            }
             if let Some(seed) = record.get("seed_data") {
                 def.seed = Some(super::Seed::read(seed)?);
             }

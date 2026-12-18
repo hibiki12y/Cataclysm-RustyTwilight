@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.32.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.33.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -283,6 +283,27 @@ cargo run --quiet --locked -- --campaign --melee 5 --shelter-item manual_boxing 
 
 The first example saves while inspecting the attacker, then resumes to break the grab. The second selects a body and prevents its revival.
 The final command reads a chapter of a boxing manual and selects the cross. Eligible counters trigger automatically.
+
+## Install an implant and learn a spell
+
+Press **0** in a campaign. **V** shows mutations and **B** lists installed bionics.
+Choose a row with **J/K** or a number, then press Enter or **.** to act. Switch pages with **[** and **]**.
+
+- Start with `--augmentation-kit`. Install the flashlight with **I**, choose a battery with **F**, enter `*4` to transfer four charges and switch on the lamp under **B**.
+- Pick up the mutagen and purifier from the shelf north of the shelter entrance. Drink each with **D**. Purifying removes the acquired mutation and leaves two empty flasks.
+- Start with `--magical-nights`. Read a book with **M** and cast with **S**. Cycle through visible targets with **,** and **;** to check mana and casting time.
+
+```sh
+cargo run --quiet --locked -- --campaign --augmentation-kit --replay '0i.0f*4' --save implant-v033.json
+cargo run --quiet --locked -- --load implant-v033.json --replay '.0b2.'
+cargo run --quiet --locked -- --campaign --augmentation-kit --replay 'w0d.0d.'
+cargo run --quiet --locked -- --campaign --magical-nights --replay '0m.aeddvag>0s;' --save magic-v033.json
+cargo run --quiet --locked -- --load magic-v033.json --replay '.'
+cargo run --quiet --locked -- --campaign --freeform --profession bionic_worker --trait QUICK --replay '0b2'
+```
+
+The first example saves while entering the charge count. After resuming and switching on the lamp you have 3,992 J left.
+The magic example saves while aiming a newly learned magic missile. The bionic worker in the final example starts with two 250 kJ storage implants.
 
 ## Take a side trip
 
@@ -775,7 +796,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.32.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.33.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
