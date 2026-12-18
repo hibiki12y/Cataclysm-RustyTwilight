@@ -75,7 +75,7 @@ impl View {
         self.paint(color, fit_name(&status, usize::from(cols)))
     }
 
-    pub(super) fn treatment_clock(&self, game: &Mission) -> String {
+    pub(super) fn paused_clock(&self, game: &Mission) -> String {
         let (label, moves) = if game.encounter.is_some() {
             (
                 self.language.text("경과", "Elapsed"),

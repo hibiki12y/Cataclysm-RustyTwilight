@@ -159,6 +159,9 @@ impl World<'_> {
     /// A shortcut selects a physical copy. Show its actual damage, or the
     /// catalog value for an item the survivor has not collected yet.
     pub fn attack_damage_for(&self, weapon: Option<Item>) -> u16 {
+        if self.combat_enabled() {
+            return self.combat_damage_for(weapon);
+        }
         let Some(item) = weapon else {
             return PLAYER_DAMAGE;
         };
@@ -166,7 +169,7 @@ impl World<'_> {
             .preferred_gear_id(item)
             .and_then(|id| self.weapon_condition(id))
             .map(|condition| condition.bashing)
-            .or_else(|| self.weapon_bashing(self.item_definition(item)?, 0))
+            .or_else(|| self.weapon_bashing(item, 0))
             .unwrap_or(0);
         PLAYER_DAMAGE.saturating_add(bonus)
     }
@@ -192,10 +195,7 @@ impl World<'_> {
         let weapon = weapon.and_then(|i| self.swing_stats(i));
         match self.survivor {
             Some(s) => {
-                let torso = self
-                    .armor()
-                    .and_then(|i| self.armor_stats(i))
-                    .map_or(0, |a| a.encumbrance_on(BodyPart::Torso));
+                let torso = self.clothing_encumbrance(BodyPart::Torso);
                 let hands = self.hand_encumbrance(Side::Left) + self.hand_encumbrance(Side::Right);
                 s.swing_cost(
                     weapon,
@@ -224,7 +224,7 @@ impl World<'_> {
         };
         let rules = self.map.catalog().stamina_rules();
         let burn = match result {
-            Outcome::Hit | Outcome::Killed => self.stamina_cost(),
+            Outcome::Hit | Outcome::Killed | Outcome::Missed => self.stamina_cost(),
             Outcome::Moved => s.loaded_move_burn(moves, rules, self.running, load),
             _ => 0,
         };

@@ -1,5 +1,6 @@
 //! Fixed 5d1 attacks keep HP predictable. Gear bonuses differ from BN to catch hardcoded labels.
 
+mod combat;
 mod wounds;
 
 use std::sync::OnceLock;

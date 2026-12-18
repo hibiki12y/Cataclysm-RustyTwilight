@@ -11,16 +11,18 @@ mod world;
 
 pub use attitude::{FactionRelation, MonsterAttitude};
 pub use catalog::{
-    ArmorStats, BandageStats, BandageTreatment, BatteryStats, BodyPart, Catalog, ContainerStats,
-    Definition, DurabilityStats, InjuryRules, ItemDefinition, MonsterDefinition, Side,
-    StaminaRules, WeaponStats, ZombieKind, ZombieStats,
+    ArmorLayer, ArmorProfile, ArmorStats, BandageStats, BandageTreatment, BatteryStats, BodyPart,
+    Catalog, ContainerStats, DamageType, DamageUnit, Definition, DurabilityStats, InjuryRules,
+    ItemDefinition, MonsterCombat, MonsterDefinition, Side, StaminaRules, WeaponStats, ZombieKind,
+    ZombieStats,
 };
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, Map, Route};
 pub use mapgen::{GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
 pub use world::{
-    Action, BatteryState, Injuries, InjuryKind, Item, ItemInstance, LiquidStack, Load, Monster,
-    Outcome, PartHealth, Survivor, WeaponCondition, WeaponWear, WeaponWearEvent, World, Zombie,
+    Action, ArmorDamage, AttackReport, BatteryState, CombatReport, Combatant, DamageReport,
+    HitResult, Injuries, InjuryKind, Item, ItemInstance, LiquidStack, Load, Monster, Outcome,
+    PartHealth, Survivor, WeaponCondition, WeaponWear, WeaponWearEvent, World, Zombie,
     MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 

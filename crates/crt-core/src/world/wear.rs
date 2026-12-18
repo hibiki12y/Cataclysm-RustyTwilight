@@ -44,7 +44,7 @@ impl World<'_> {
     pub fn wear_chance(&self, kind: Item) -> Option<u32> {
         let player = self.survivor()?;
         let def = self.item_definition(kind)?;
-        let chip = def.durability?.chip_resistance;
+        let chip = self.weapon_durability(kind)?.chip_resistance;
         if def.flags.contains("UNBREAKABLE_MELEE") {
             return None;
         }

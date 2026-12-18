@@ -9,8 +9,9 @@ use serde::Serialize;
 use serde_json::Value;
 use unicode_width::UnicodeWidthStr;
 
+use super::combat::MonsterSource;
 use super::items::{assigned, tags};
-use super::{ZombieKind, ZombieStats};
+use super::{MonsterCombat, ZombieKind, ZombieStats};
 use crate::{attitude::Factions, FactionRelation};
 
 /// Resolved spawn-time fields. Noncombatants can be immobile or lack a melee attack.
@@ -34,6 +35,9 @@ pub struct MonsterDefinition {
     pub flags: BTreeSet<String>,
     pub species: BTreeSet<String>,
     pub death_drops: Option<String>,
+    /// Hashed separately only when the mission enables typed combat.
+    #[serde(skip)]
+    pub combat: MonsterCombat,
     /// An anonymous distribution, or further groups appended by extend.death_drops.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) extra_death_drops: Vec<Value>,
@@ -71,6 +75,7 @@ impl MonsterDefinition {
             flags: BTreeSet::new(),
             species: BTreeSet::new(),
             death_drops: None,
+            combat: MonsterCombat::default(),
             extra_death_drops: Vec::new(),
         }
     }
@@ -311,6 +316,7 @@ impl Sources {
                 definition.name.clone_from(&id);
             }
             definition.id.clone_from(&id);
+            definition.combat = fields.combat.finish(&definition.flags);
             catalog.definitions.insert(id, definition);
         }
         Ok(catalog)
@@ -324,6 +330,7 @@ struct Loaded<'a> {
     definition: Option<MonsterDefinition>,
     partial: Vec<&'a Source>,
     has_vision: bool,
+    combat: MonsterSource,
 }
 
 impl<'a> Loaded<'a> {
@@ -336,9 +343,12 @@ impl<'a> Loaded<'a> {
         }
         let def = self.definition.get_or_insert_with(MonsterDefinition::blank);
         for parent in self.partial.drain(..) {
-            def.apply(&parent.record)
+            self.combat
+                .apply(&parent.record)
+                .and_then(|_| def.apply(&parent.record))
                 .with_context(|| format!("{}: {}", parent.location, parent.id))?;
         }
+        self.combat.apply(&src.record)?;
         def.apply(&src.record)?;
         if mission {
             ensure!(self.has_vision, "missing vision_night");

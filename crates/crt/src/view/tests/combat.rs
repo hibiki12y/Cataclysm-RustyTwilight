@@ -1,0 +1,378 @@
+//! Terminal controls must only inspect an existing roll. Exercise both
+//! the populated encounter and a layered outfit collected in the valley.
+
+use super::*;
+use crt_core::{Combatant, DamageType, HitResult};
+
+fn combat_session(mut mission: Mission<'_>) -> Session<'_> {
+    mission.world.enable_injuries().unwrap();
+    mission.world.enable_combat().unwrap();
+    Session::new(mission)
+}
+
+/// One monster with every damage type and a fragile jacket exercises page
+/// boundaries and the correct physical armor ID after the original hit.
+#[test]
+fn typed_damage_and_armor_wear_pages_keep_the_same_attack() {
+    let types: Vec<_> = DamageType::ALL
+        .into_iter()
+        .map(|kind| serde_json::json!({"damage_type":kind.id(),"amount":2}))
+        .collect();
+    let data = Catalog::from_json(&serde_json::json!([
+        {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+        {"type":"terrain","id":"closed","copy-from":"floor"},
+        {"type":"material","id":"fabric","chip_resist":0,"bash_resist":1,"cut_resist":1},
+        {"type":"ARMOR","id":"jacket_leather","material":"fabric","material_thickness":3,"flags":["FRAGILE","OUTER"],
+         "covers":["torso","head","eyes","arms","legs"],"coverage":100},
+        {"type":"MONSTER","id":"mon_zombie","hp":80,"speed":100,"vision_night":4,"melee_skill":100,
+         "melee_dice":5,"melee_dice_sides":1,"melee_damage":types}
+    ]).to_string()).unwrap();
+    let mut mission = arena_with_data(&data, 2, false, None).mission;
+    // The second swing lands on the left leg and damages jacket #2.
+    mission.world.seed_combat(3);
+    mission.world.set_survivor(Survivor::new(&data)).unwrap();
+    mission
+        .world
+        .place_item(Point { x: 1, y: 0 }, Item::Jacket, 1)
+        .unwrap();
+    let mut game = combat_session(mission);
+    game.replay("dv?").unwrap();
+    let log = game.mission.world.combat_report().unwrap();
+    assert_eq!(log.attacks[0].damage.len(), DamageType::ALL.len());
+    let event = log.armor_damage.first().expect("jacket took damage");
+    assert_eq!((event.id, event.damage), (2, 2));
+    let pages = game.combat_pages();
+    assert!(pages >= 3);
+    for lang in [Language::Ko, Language::En] {
+        let tr = |ko, en| lang.text(ko, en);
+        let first = frame(&game, lang);
+        assert!(first.contains(tr("타격", "Bash")), "{first}");
+        assert!(first.contains(tr("정신", "Psi")), "{first}");
+        assert!(first.contains(tr("Q 종료", "Q quit")), "{first}");
+        game.key(']').unwrap();
+        let second = frame(&game, lang);
+        assert!(second.contains(tr("고정", "True")), "{second}");
+        assert!(second.contains(tr("명중 판정", "Attack roll")), "{second}");
+        game.key(']').unwrap();
+        let armor = frame(&game, lang);
+        assert!(armor.contains(tr("방어구 손상", "ARMOR DAMAGE")), "{armor}");
+        assert!(armor.contains("#2"), "{armor}");
+        assert!(armor.contains(tr("재킷", "Jacket")), "{armor}");
+        game.replay("[[").unwrap();
+        assert_eq!(frame(&game, lang), first);
+    }
+}
+
+fn prisoner() -> Session<'static> {
+    combat_session(prison().mission)
+}
+
+/// Before the first attack, the log explains how to fight. All log navigation
+/// is free and cannot alter the next roll, movement, equipment or saved actions.
+#[test]
+fn combat_log_is_opt_in_and_does_not_consume_game_input() {
+    let mut legacy = prison();
+    assert!(legacy.key('?').is_err());
+    let mut game = prisoner();
+    let before = crate::report(&game.mission);
+    for lang in [Language::Ko, Language::En] {
+        let tr = |ko, en| lang.text(ko, en);
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = |session: &Session| sized_frame(session, lang, cols, rows);
+            let map = screen(&game);
+            assert!(map.contains(tr("? 전투", "? combat")), "{map}");
+            assert!(map.contains(tr("명중+0", "Hit+0")), "{map}");
+            game.replay("?[]").unwrap();
+            assert_eq!(game.mode, Mode::Combat);
+            assert_eq!(game.combat_pages(), 1);
+            assert_eq!(game.combat_page, 0);
+            let page = screen(&game);
+            for label in [
+                tr("직전 행동 전투 기록", "COMBAT · LAST ACTION"),
+                tr("일시 정지", "PAUSED"),
+                tr("공격이 없습니다.", "No attacks during the last action."),
+                tr("? / Esc 닫기", "? / Esc back"),
+                tr("P 저장", "P save"),
+                tr("R 재시작", "R restart"),
+                tr("Q 종료", "Q quit"),
+            ] {
+                assert!(page.contains(label), "{label}: {page}");
+            }
+            for key in ['s', '5', 'f', 'i', '!', '/', ';', ',', 'v', '.'] {
+                assert!(game.key(key).is_err());
+                assert_eq!(game.mode, Mode::Combat);
+            }
+            game.key('?').unwrap();
+            assert_eq!(screen(&game), map);
+        }
+    }
+    assert_eq!(before, crate::report(&game.mission));
+    assert!(game.commands().is_empty());
+    let mut other = prisoner();
+    game.key('s').unwrap();
+    other.key('s').unwrap();
+    assert_eq!(crate::report(&game.mission), crate::report(&other.mission));
+}
+
+/// Find a strike followed by a counter in the same action. The two pages
+/// must describe the actual rolls in order and survive a language/size change.
+#[test]
+fn attack_and_retaliation_share_one_log_without_losing_a_roll() {
+    let mut game = prisoner();
+    for _ in 0..12 {
+        game.key('s').unwrap();
+        if game.mission.world.combat_report().is_some_and(|log| {
+            log.attacks.len() >= 2 && matches!(log.attacks[0].attacker, Combatant::Player)
+        }) {
+            break;
+        }
+    }
+    let actions = game.commands().to_owned();
+    let report = crate::report(&game.mission);
+    let pages = game.combat_pages();
+    assert!(pages >= 2);
+    game.key('?').unwrap();
+    for index in 0..pages {
+        assert_eq!(game.combat_page, index);
+        let log = game.mission.world.combat_report().unwrap();
+        let attack = &log.attacks[index];
+        assert_eq!(matches!(attack.attacker, Combatant::Player), index == 0);
+        for lang in [Language::Ko, Language::En] {
+            let tr = |ko, en| lang.text(ko, en);
+            let result = match attack.result {
+                HitResult::Hit => tr("명중", "Hit"),
+                HitResult::Dodge => tr("회피", "Dodge"),
+                HitResult::Miss => tr("빗나감", "Miss"),
+                HitResult::Critical => tr("치명타", "Critical"),
+            };
+            for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                let screen = sized_frame(&game, lang, cols, rows);
+                for label in [
+                    tr("죄수 좀비", "prisoner zombie"),
+                    tr("생존자", "You"),
+                    tr("[ ] 이전·다음", "[ ] previous / next"),
+                    &format!("{}/{pages}", index + 1),
+                    &format!("{} {}", tr("명중 판정", "Attack roll"), attack.attack_roll),
+                    &format!("{} {}", tr("회피 판정", "Dodge roll"), attack.dodge_roll),
+                    result,
+                ] {
+                    assert!(screen.contains(label), "{label}: {screen}");
+                }
+                if let Some(part) = attack.part {
+                    assert!(screen.contains(lang.body_part(part)), "{screen}");
+                }
+                for row in &attack.damage {
+                    let rendered = screen
+                        .lines()
+                        .find(|line| line.contains(lang.damage_type(row.kind)))
+                        .unwrap();
+                    let values: Vec<u16> = rendered
+                        .split_whitespace()
+                        .filter_map(|s| s.parse().ok())
+                        .collect();
+                    assert_eq!(values, [row.raw, row.blocked, row.dealt], "{screen}");
+                }
+            }
+        }
+        game.key(']').unwrap();
+    }
+    assert_eq!(game.combat_page, 0);
+    game.key('[').unwrap();
+    assert_eq!(game.combat_page, pages - 1);
+    game.cancel();
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.combat_page, 0);
+    assert_eq!(game.commands(), actions);
+    assert_eq!(crate::report(&game.mission), report);
+}
+
+/// A lethal counter must be inspectable. A restart from the log must clear
+/// the fatal roll and return to the original playable encounter.
+#[test]
+fn terminal_combat_log_is_available_after_death() {
+    let mut game = prisoner();
+    game.replay(&".".repeat(512)).unwrap();
+    assert_eq!(game.mission.phase, Phase::Dead);
+    let actions = game.commands().to_owned();
+    game.key('?').unwrap();
+    for lang in [Language::Ko, Language::En] {
+        let page = frame(&game, lang);
+        assert!(
+            page.contains(lang.text("사망했습니다", "You died")),
+            "{page}"
+        );
+        assert!(
+            page.contains(lang.text("명중 판정", "Attack roll")),
+            "{page}"
+        );
+        assert!(!page.contains(lang.text("F 치료", "F treat")));
+    }
+    assert_eq!(game.commands(), actions);
+    game.key('r').unwrap();
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.combat_page, 0);
+    assert_eq!(game.mission.phase, Phase::Exploring);
+    assert!(game.commands().is_empty());
+}
+
+/// A regular shirt, outer jacket and skintight vest can all protect the
+/// torso. Check the actual IDs from the carried list and the three shortcuts.
+#[test]
+fn inventory_distinguishes_three_worn_layers_from_spares() {
+    let data = crate::tests::catalog();
+    let mission = Mission::valley(
+        data,
+        42,
+        Some(Survivor::new(data)),
+        Some("striped_shirt"),
+        Default::default(),
+    )
+    .unwrap();
+    let mut game = combat_session(mission);
+    game.replay("w=sdvdx").unwrap();
+    let worn: Vec<_> = game.mission.world.worn_armor_ids().collect();
+    assert_eq!(worn.len(), 3);
+    for lang in [Language::Ko, Language::En] {
+        let tr = |ko, en| lang.text(ko, en);
+        let map = frame(&game, lang);
+        assert!(map.contains(tr("착용 3", "Worn 3")), "{map}");
+        assert!(map.contains(tr("? 전투", "? log")), "{map}");
+        game.replay("i").unwrap();
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let bag = sized_frame(&game, lang, cols, rows);
+            for label in [
+                tr("일반", "Regular"),
+                tr("겉옷", "Outer"),
+                tr("속옷", "Underwear"),
+                tr("V  벗기", "V  Take off"),
+                tr("X  벗기", "X  Take off"),
+                tr("Q 종료", "Q quit"),
+            ] {
+                assert!(bag.contains(label), "{label}: {bag}");
+            }
+        }
+        game.key('i').unwrap();
+        for &id in &worn {
+            game.replay(&format!(";{id}")).unwrap();
+            let item = frame(&game, lang);
+            for label in [
+                tr("E 벗기", "E take off"),
+                tr("손상 0/", "Wear 0/"),
+                tr("타격", "Bash"),
+                tr("절단", "Cut"),
+                tr("관통", "Stab"),
+            ] {
+                assert!(item.contains(label), "{label}: {item}");
+            }
+            game.cancel();
+        }
+    }
+}
+
+/// A miss costs time but must not print a zero-damage hit. A critical strike
+/// keeps its own label on the map and in the paused combat log.
+#[test]
+fn miss_and_critical_feedback_follow_the_actual_roll() {
+    let base = prison().mission;
+    for (seed, result, ko, en) in [
+        (6, HitResult::Miss, "빗나감", "Miss"),
+        (11, HitResult::Critical, "치명타", "Critical"),
+    ] {
+        let mut start = base.clone();
+        start.world.seed_combat(seed);
+        let mut game = combat_session(start);
+        game.key('s').unwrap();
+        let log = game.mission.world.combat_report().unwrap();
+        assert_eq!(log.attacks[0].result, result);
+        assert!(game.mission.world.elapsed_moves() > 0);
+        assert_eq!(game.commands(), "s");
+        for lang in [Language::Ko, Language::En] {
+            let map = frame(&game, lang);
+            let label = lang.text(ko, en);
+            assert!(map.contains(label) && !map.contains("-0 HP"), "{map}");
+            game.key('?').unwrap();
+            let page = frame(&game, lang);
+            assert!(page.contains(label), "{page}");
+            assert_eq!(
+                page.contains(lang.text("피해 없음", "No damage.")),
+                result == HitResult::Miss
+            );
+            game.key('?').unwrap();
+            assert_eq!(frame(&game, lang), map);
+        }
+    }
+}
+
+/// Contact defenses have no hit roll. A shock from the bare-handed strike
+/// should use its own page for each affected arm, with no synthetic zero rolls.
+#[test]
+fn contact_retaliation_identifies_both_arms_and_electricity() {
+    let data = Catalog::from_json(r#"[
+        {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+        {"type":"terrain","id":"closed","copy-from":"floor"},
+        {"type":"MONSTER","id":"mon_zombie","hp":80,"speed":100,"vision_night":4,
+         "melee_dice":5,"melee_dice_sides":1,"special_when_hit":["ZAPBACK",100]}
+    ]"#).unwrap();
+    let mut mission = arena_with_data(&data, 1, false, None).mission;
+    mission.world.set_survivor(Survivor::new(&data)).unwrap();
+    let mut game = combat_session(mission);
+    game.replay("d?").unwrap();
+    assert_eq!(game.combat_pages(), 3);
+    for part in [BodyPart::ArmL, BodyPart::ArmR] {
+        game.key(']').unwrap();
+        for lang in [Language::Ko, Language::En] {
+            let page = frame(&game, lang);
+            assert!(
+                page.contains(lang.text("접촉 반격", "Contact retaliation")),
+                "{page}"
+            );
+            assert!(page.contains(lang.body_part(part)), "{page}");
+            assert!(page.contains(lang.text("전기", "Electric")), "{page}");
+            assert!(!page.contains(lang.text("명중 판정", "Attack roll")));
+        }
+    }
+}
+
+/// A multi-byte name must not crowd the defender or outcome off the screen.
+/// Start with a shattered leg and inspect an incoming strike at both sizes.
+#[test]
+fn long_names_keep_the_defender_and_result_visible_when_badly_hurt() {
+    let data = Catalog::from_json(r#"[
+        {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+        {"type":"terrain","id":"closed","copy-from":"floor"},
+        {"type":"MONSTER","id":"long","name":"오랫동안 지하 연구소에 갇혀 있던 방호복 차림의 변이 생존자 in a battered suit",
+         "symbol":"M","speed":100,"hp":80,"vision_night":3,"aggression":100,"morale":100,
+         "melee_skill":100,"melee_dice":1,"melee_dice_sides":1}
+    ]"#).unwrap();
+    let mut mission = arena_with_data(&data, 34, false, None).mission;
+    mission.world.set_survivor(Survivor::new(&data)).unwrap();
+    mission
+        .world
+        .spawn_monster(Point { x: 1, y: 0 }, "long")
+        .unwrap();
+    let mut game = combat_session(mission);
+    game.mission
+        .world
+        .injure_with(BodyPart::LegR, u16::MAX, crt_core::InjuryKind::Cut)
+        .unwrap();
+    game.key('.').unwrap();
+    for lang in [Language::Ko, Language::En] {
+        let tr = |ko, en| lang.text(ko, en);
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let map = sized_frame(&game, lang, cols, rows);
+            assert!(map.contains(tr("골절 1", "Break 1")), "{map}");
+            game.key('?').unwrap();
+            let panel = sized_frame(&game, lang, cols, rows);
+            let row = panel
+                .lines()
+                .find(|line| line.contains(" → "))
+                .expect("attack heading");
+            assert!(row.contains("오랫동안") && row.contains('…'), "{panel}");
+            assert!(row.contains(tr("→ 생존자", "→ You")), "{panel}");
+            assert!(row.contains(tr("명중", "Hit")), "{panel}");
+            assert!(panel.contains(tr("Q 종료", "Q quit")), "{panel}");
+            game.key('?').unwrap();
+            assert_eq!(sized_frame(&game, lang, cols, rows), map);
+        }
+    }
+}

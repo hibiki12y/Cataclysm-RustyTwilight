@@ -28,6 +28,8 @@
 #include "mapgen/mapgendata.h"
 #include "math/line.h"
 #include "math/rng_scope.h"
+#include "melee.h"
+#include "mondefense.h"
 #include "monster.h"
 #include "monstergenerator.h"
 #include "mtype.h"
@@ -313,6 +315,11 @@ auto write_zombies(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Exclude the null entry and Catch-only data the Rust catalog never sees.
+auto reference_mtype(const mtype& type) -> bool {
+    return type.id && (type.src.empty() || type.src.back().second != mod_id("test_data"));
+}
+
 /// Compare finalized types including species flags. A fresh monster's destination
 /// is its own square, which matters for KEEP_DISTANCE. Do not run a movement turn.
 auto write_monster_definitions(JsonOut& json) -> void {
@@ -323,10 +330,7 @@ auto write_monster_definitions(JsonOut& json) -> void {
     const auto& you = get_avatar();
     const auto player_faction = mfaction_id("player");
     const auto origin = tripoint_bub_ms(60, 60, 0);
-    auto types =
-        MonsterGenerator::generator().get_all_mtypes() | filter([](const auto& type) {
-            return type.id && (type.src.empty() || type.src.back().second != mod_id("test_data"));
-        });
+    auto types = MonsterGenerator::generator().get_all_mtypes() | filter(reference_mtype);
     json.start_object();
     for (const auto& type : types) {
         const auto sample = monster(type.id, origin);
@@ -966,6 +970,154 @@ auto write_injuries(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Sample fresh monsters only. Looking up effective resistance clamps unused
+/// negative armor defaults just like monster::absorb_hit does.
+auto write_monster_combat(JsonOut& json) -> void {
+    using namespace std::views;
+    const auto scope = rng_scope(42U);
+    const auto origin = tripoint_bub_ms(60, 60, 0);
+    auto types = MonsterGenerator::generator().get_all_mtypes() | filter(reference_mtype);
+    for (const auto& type : types) {
+        const auto sample = monster(type.id, origin);
+        const auto prefix = type.id.str() + ".";
+        const auto armor = sample.resists();
+        json.member(prefix + "melee_skill", static_cast<int>(sample.get_hit_base()));
+        json.member(prefix + "dodge", static_cast<int>(sample.get_dodge_base()));
+        json.member(prefix + "size_penalty", sample.size_melee_penalty());
+        json.member(prefix + "can_bleed", !sample.is_immune_effect(efftype_id("bleed")));
+        const auto reaction = [&](const auto& key, const auto defense) {
+            json.member(prefix + key);
+            if (type.sp_defense == defense) {
+                json.write(type.def_chance);
+            } else {
+                json.write_null();
+            }
+        };
+        reaction("zapback", &mdefense::zapback);
+        reaction("acid_splash", &mdefense::acidsplash);
+        for (const auto& [id, kind] : get_dt_map()) {
+            const auto key = prefix + id + ".";
+            const auto unit = damage_unit(kind, 1);
+            json.member(key + "resist", static_cast<int>(armor.get_effective_resist(unit)));
+            json.member(key + "immune", sample.is_immune_damage(kind));
+            json.member(key + "amount", static_cast<int>(type.melee_damage.type_damage(kind)));
+            json.member(key + "penetration",
+                        static_cast<int>(type.melee_damage.get_armor_pen(kind)));
+        }
+    }
+}
+
+/// Compare actual worn-side coverage, per-material armor and damage scaling.
+/// The fifth damage increment destroys a standard garment.
+auto write_combat_armor(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    for (const auto* name :
+         {"jacket_leather", "kevlar", "gloves_leather", "gauntlet_fencing", "gauntlet_fencing_l",
+          "shield_wooden", "shield_targe_wooden", "striped_shirt", "striped_pants", "hoodie",
+          "hat_hard", "helmet_army", "ballistic_vest_light", "pants_leather"}) {
+        CAPTURE(name);
+        const auto id = itype_id(name);
+        REQUIRE(id.is_valid());
+        auto armor = item::spawn(id);
+        if (armor->is_sided()) { REQUIRE(armor->set_side(side::LEFT)); }
+        const auto prefix = id.str() + ".";
+        json.member(prefix + "layer", static_cast<int>(armor->get_layer()));
+        json.member(prefix + "conductive", armor->conductive());
+        json.member(prefix + "parts", armor->get_covered_body_parts().count());
+        json.member(prefix + "chip", armor->chip_resistance(!armor->has_flag(flag_STURDY)));
+        json.member(prefix + "sturdy", armor->has_flag(flag_STURDY));
+        json.member(prefix + "fragile", armor->has_flag(flag_FRAGILE));
+        json.member(prefix + "unbreakable", armor->has_flag(flag_UNBREAKABLE));
+        json.member(prefix + "max_damage", armor->max_damage() / itype::damage_scale);
+        for (const auto& part : hit_parts()) {
+            const auto coverage = armor->covers(part) ? armor->get_coverage(part) : 0;
+            json.member(prefix + "coverage." + part.id().str(), coverage);
+        }
+        for (const auto& [key, kind] : get_dt_map()) {
+            json.member(prefix + key + ".self", std::min(65535, armor->damage_resist(kind, true)));
+        }
+        for (const auto damage : {0, 1, 2, 3, 4}) {
+            armor->set_damage(damage * itype::damage_scale);
+            for (const auto& [key, kind] : get_dt_map()) {
+                json.member(prefix + key + "." + std::to_string(damage), armor->damage_resist(kind));
+            }
+        }
+    }
+}
+
+/// Carry penetration from the leather jacket into the vest beneath it.
+auto write_penetration(JsonOut& json) -> void {
+    const auto jacket = item::spawn("jacket_leather");
+    const auto vest = item::spawn("kevlar");
+    for (const auto kind : {DT_BASH, DT_CUT, DT_STAB, DT_BULLET}) {
+        for (const auto penetration : {0, 3, 8, 20, 50}) {
+            auto hit = damage_unit(kind, 40, penetration);
+            const auto key = string_format("layers.%s.%d.", io::enum_to_string(kind), penetration);
+            jacket->mitigate_damage(hit);
+            json.member(key + "outer", static_cast<int>(hit.amount));
+            json.member(key + "remaining", static_cast<int>(hit.res_pen));
+            vest->mitigate_damage(hit);
+            json.member(key + "inner", static_cast<int>(hit.amount));
+            json.member(key + "spent", static_cast<int>(hit.res_pen));
+        }
+    }
+}
+
+/// Ask the melee system for its average roll, then apply Creature's per-type
+/// truncation. The preview assumes no critical hit or target armor.
+auto write_combat_preview(JsonOut& json) -> void {
+    auto& you = get_avatar();
+    clear_character(you, false);
+    REQUIRE(you.primary_weapon().is_null());
+    for (const auto strength : {1, 8, 20}) {
+        you.set_str_bonus(strength - you.str_max);
+        const auto preview = [&](const item& weapon) {
+            auto damage = damage_instance{};
+            melee::roll_all_damage(you, false, damage, true, weapon, melee::default_attack(weapon));
+            const auto id = weapon.is_null() ? "unarmed" : weapon.typeId().str();
+            const auto total =
+                static_cast<int>(damage.type_damage(DT_BASH))
+                + static_cast<int>(damage.type_damage(DT_CUT))
+                + static_cast<int>(damage.type_damage(DT_STAB));
+            json.member(string_format("preview.%d.%s", strength, id), total);
+        };
+        preview(you.primary_weapon());
+        for (const auto* name :
+             {"bat", "knife_combat", "katana", "spear_wood", "spear_steel", "katar",
+              "glass_shiv"}) {
+            preview(*item::spawn(itype_id(name)));
+        }
+    }
+}
+
+/// Item_factory finalizes STAB before the first swing. Test both damage
+/// types on the same weapon at each wear level, including pure blades.
+auto write_combat(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    json.start_object();
+    write_monster_combat(json);
+    write_combat_armor(json);
+    write_penetration(json);
+    write_combat_preview(json);
+    for (const auto* name :
+         {"knife_combat", "katana", "spear_wood", "spear_steel", "katar", "glass_shiv"}) {
+        CAPTURE(name);
+        const auto id = itype_id(name);
+        REQUIRE(id.is_valid());
+        auto weapon = item::spawn(id);
+        json.member(id.str() + ".moves", weapon->attack_cost());
+        json.member(id.str() + ".conductive", weapon->conductive());
+        json.member(id.str() + ".chip", weapon->chip_resistance());
+        for (const auto damage : {0, 1, 2, 3, 4}) {
+            weapon->set_damage(damage * itype::damage_scale);
+            const auto key = id.str() + "." + std::to_string(damage) + ".";
+            json.member(key + "cut", weapon->damage_melee(DT_CUT));
+            json.member(key + "stab", weapon->damage_melee(DT_STAB));
+        }
+    }
+    json.end_object();
+}
+
 /// Compare legal steps, including the passability check before combined_movecost.
 auto write_steps(JsonOut& json) -> void {
     const auto samples = std::array{
@@ -1213,6 +1365,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_burden(json);
     json.member("injuries");
     write_injuries(json);
+    json.member("combat");
+    write_combat(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

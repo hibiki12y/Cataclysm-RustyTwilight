@@ -193,6 +193,7 @@ impl Session<'_> {
 
     pub fn cancel(&mut self) {
         self.mode = Mode::Move;
+        self.combat_page = 0;
         self.menu = ItemMenu::default();
         self.notice = None;
     }

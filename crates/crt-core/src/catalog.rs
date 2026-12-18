@@ -2,9 +2,11 @@
 //! See src/map/mapdata.cpp and src/utils/assign.h in the BN checkout.
 
 mod body;
+mod combat;
 mod injury;
 mod items;
 mod monsters;
+mod protection;
 mod stamina;
 mod weapon;
 
@@ -19,9 +21,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 pub use body::{ArmorStats, BodyPart, Side};
+pub use combat::{DamageType, DamageUnit, MonsterCombat};
 pub use injury::{BandageTreatment, InjuryRules};
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub use monsters::MonsterDefinition;
+pub use protection::{ArmorLayer, ArmorProfile};
 pub use stamina::StaminaRules;
 pub use weapon::{DurabilityStats, WeaponStats};
 
@@ -30,6 +34,17 @@ use crate::mapgen::{
     RegionSettings,
 };
 use crate::Item;
+
+/// item::damage_level(4) subtracts one internal point from each scaled
+/// value before dividing. This matters for short weapon and garment lifetimes.
+pub(crate) fn damage_level(damage: u32, max_damage: u32) -> u8 {
+    let damage = damage.min(max_damage);
+    if damage == 0 {
+        return 0;
+    }
+    let scaled = |n| u64::from(n) * 1000 - 1;
+    (3 * scaled(damage) / scaled(max_damage) + 1) as u8
+}
 
 /// Number of applications in a pack and the fields of its BN heal action.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -281,6 +296,28 @@ impl Catalog {
 
     pub fn stamina_rules(&self) -> StaminaRules {
         self.stamina
+    }
+
+    /// Typed combat also permits lightweight blades with no bashing damage.
+    pub fn combat_weapon_stats(&self, item: Item) -> Option<WeaponStats> {
+        self.weapon_stats(item)
+            .or_else(|| self.items.blades.get(&item).map(|pair| pair.0))
+    }
+
+    pub fn combat_durability(&self, item: Item) -> Option<DurabilityStats> {
+        self.definition_for_item(item)?
+            .durability
+            .or_else(|| self.items.blades.get(&item).map(|pair| pair.1))
+    }
+
+    /// General garments are opt-in so previous checkpoints keep their equipment rules.
+    pub fn combat_armor_stats(&self, item: Item) -> Option<ArmorStats> {
+        self.armor_stats(item)
+            .or_else(|| self.items.garments.get(&item).copied())
+    }
+
+    pub fn armor_profile(&self, item: Item) -> Option<ArmorProfile> {
+        self.items.profiles.get(&item).copied()
     }
 
     pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {

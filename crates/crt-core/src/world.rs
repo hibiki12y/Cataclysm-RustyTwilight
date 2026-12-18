@@ -2,6 +2,7 @@
 
 mod carry;
 mod chase;
+mod combat;
 mod drops;
 mod encounter;
 mod injuries;
@@ -12,6 +13,7 @@ mod wear;
 
 use anyhow::{ensure, Context, Result};
 pub use carry::Load;
+pub use combat::{ArmorDamage, AttackReport, CombatReport, Combatant, DamageReport, HitResult};
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{BatteryState, Item, ItemInstance, LiquidStack, WeaponCondition};
 pub use survivor::Survivor;
@@ -80,6 +82,7 @@ pub enum Outcome {
     Blocked,
     NoTarget,
     Hit,
+    Missed,
     Killed,
     Bandaged,
     FullHealth,
@@ -119,6 +122,8 @@ pub struct Monster<'a> {
     loot: Vec<(Item, u16)>,
     pub position: Point,
     pub hp: u16,
+    pub bleeding: u16,
+    pub bleed_seconds: u32,
     stats: ZombieStats,
     // Hundredths of a move. Keep fractional credit across diagonal and slow player actions.
     credit: u64,
@@ -156,6 +161,7 @@ pub struct World<'a> {
     last_pickups: Vec<(Item, u16)>,
     healed: u16,
     combat: Random,
+    combat_rules: Option<combat::CombatState>,
     hit_rolls: Random,
     wear_rolls: Random,
     shield_rolls: Random,
@@ -197,6 +203,7 @@ impl<'a> World<'a> {
             last_pickups: Vec::new(),
             healed: 0,
             combat: Random(0),
+            combat_rules: None,
             hit_rolls: Random(HIT_SEED),
             wear_rolls: Random(WEAR_SEED),
             shield_rolls: Random(SHIELD_SEED),
@@ -270,6 +277,9 @@ impl<'a> World<'a> {
     /// Combat randomness is independent of terrain generation and the order of visits.
     pub fn seed_combat(&mut self, seed: u64) {
         self.combat = Random(seed);
+        if self.combat_enabled() {
+            self.combat_rules = Some(combat::CombatState::new(seed));
+        }
         self.drop_rolls = Random(seed);
         self.hit_rolls = Random(seed ^ HIT_SEED);
         self.wear_rolls = Random(seed ^ WEAR_SEED);
@@ -321,6 +331,8 @@ impl<'a> World<'a> {
             loot,
             position,
             hp: stats.hp,
+            bleeding: 0,
+            bleed_seconds: 0,
             stats,
             credit: 0,
             last_seen: None,
@@ -356,6 +368,9 @@ impl<'a> World<'a> {
     /// A failed action replaces the previous feedback even when restoring
     /// an old checkpoint whose pickup rules have since changed.
     pub fn clear_action_feedback(&mut self) {
+        if let Some(state) = &mut self.combat_rules {
+            state.report = None;
+        }
         self.last_weapon_wear = None;
         self.damage_dealt = 0;
         self.last_target = None;
@@ -493,6 +508,9 @@ impl<'a> World<'a> {
         ) {
             return result;
         }
+        if result == Outcome::Missed {
+            cost = cost.saturating_add(self.stumble_cost());
+        }
         let elapsed = self.elapsed_with_load(cost, load);
         self.advance_clock(result, cost, elapsed, load);
         result
@@ -506,6 +524,9 @@ impl<'a> World<'a> {
         // The breaking blow still uses the weapon's original damage, time,
         // weight and stamina cost. Only later attacks are made bare-handed.
         if matches!(result, Outcome::Hit | Outcome::Killed) {
+            if self.combat_enabled() {
+                self.contact_retaliation();
+            }
             self.wear_after_strike();
         }
         if !self.zombies.is_empty() || self.injuries.is_some() {
@@ -536,28 +557,44 @@ impl<'a> World<'a> {
     }
 
     fn strike(&mut self, index: usize) -> Outcome {
-        let damage = self.attack_damage().min(self.zombies[index].hp);
+        if self.combat_enabled() {
+            return self.combat_strike(index);
+        }
+        self.finish_strike(index, self.attack_damage())
+    }
+
+    fn finish_strike(&mut self, index: usize, damage: u16) -> Outcome {
+        let damage = damage.min(self.zombies[index].hp);
+        let target = self.zombies[index].kind;
+        let outcome = if damage == self.zombies[index].hp {
+            if !self.kill_monster(index) {
+                return Outcome::Blocked;
+            }
+            Outcome::Killed
+        } else {
+            self.zombies[index].hp -= damage;
+            Outcome::Hit
+        };
+        self.last_target = Some(target);
+        self.damage_dealt = damage;
+        outcome
+    }
+
+    fn kill_monster(&mut self, index: usize) -> bool {
         // A failed placement (e.g. a full u16 stack in a constructed world)
         // must never charge an attack or remove only part of the loot.
-        if damage == self.zombies[index].hp && !self.zombies[index].loot.is_empty() {
+        if !self.zombies[index].loot.is_empty() {
             let loot = std::mem::take(&mut self.zombies[index].loot);
             if self
                 .drop_monster_loot(self.zombies[index].position, &loot)
                 .is_err()
             {
                 self.zombies[index].loot = loot;
-                return Outcome::Blocked;
+                return false;
             }
-        }
-        self.last_target = Some(self.zombies[index].kind);
-        self.damage_dealt = damage;
-        let hp = &mut self.zombies[index].hp;
-        *hp -= self.damage_dealt;
-        if *hp > 0 {
-            return Outcome::Hit;
         }
         self.zombies.remove(index);
         self.kills += 1;
-        Outcome::Killed
+        true
     }
 }

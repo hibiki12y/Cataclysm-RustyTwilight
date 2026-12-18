@@ -433,7 +433,7 @@ impl World<'_> {
                     Outcome::Wielded(kind)
                 } else if self
                     .armor_stats(kind)
-                    .is_some_and(|armor| self.items.worn.slot(armor).is_none())
+                    .is_some_and(|armor| self.free_armor_slot(kind, armor))
                 {
                     Outcome::Worn(kind)
                 } else {
@@ -485,7 +485,7 @@ impl World<'_> {
             if self.limited_inventory()
                 && !self.fits_equipment(
                     self.weapon_instance(),
-                    self.items.worn.without(id),
+                    &self.items.worn.without(id),
                     Some(id),
                 )
             {
@@ -530,7 +530,7 @@ impl World<'_> {
             if self.items.weapon == Some(id) {
                 self.items.weapon = None;
             }
-            self.items.worn = self.items.worn.without(id);
+            self.items.worn.remove(id);
         }
         self.items.add_ground(position, kind, count);
         self.items
@@ -602,7 +602,7 @@ impl World<'_> {
         }
         let next = (!item.equipped).then_some(id);
         if self.weapon_stats(kind).is_some() {
-            if self.limited_inventory() && !self.fits_equipment(next, self.items.worn, None) {
+            if self.limited_inventory() && !self.fits_equipment(next, &self.items.worn, None) {
                 return Outcome::NoStorage;
             }
             if item.equipped {
@@ -616,7 +616,7 @@ impl World<'_> {
             } else {
                 self.wearing(id, stats)
             };
-            if self.limited_inventory() && !self.fits_equipment(self.weapon_instance(), worn, None)
+            if self.limited_inventory() && !self.fits_equipment(self.weapon_instance(), &worn, None)
             {
                 return Outcome::NoStorage;
             }
@@ -642,7 +642,7 @@ impl World<'_> {
                 self.items.worn = self.wearing(id, self.armor_stats(kind).expect("wearable item"));
             }
             Outcome::Stowed(_) => self.items.weapon = None,
-            Outcome::Removed(_) => self.items.worn = self.items.worn.without(id),
+            Outcome::Removed(_) => self.items.worn.remove(id),
             _ => {}
         }
         outcome
@@ -675,10 +675,6 @@ impl World<'_> {
         self.items.weapon
     }
 
-    pub fn armor_instance(&self) -> Option<u64> {
-        self.items.worn.torso
-    }
-
     pub fn weapon(&self) -> Option<Item> {
         self.weapon_instance()
             .map(|id| self.items.batches[&id].kind)
@@ -689,15 +685,23 @@ impl World<'_> {
     }
 
     pub fn weapon_stats(&self, item: Item) -> Option<WeaponStats> {
-        self.map.catalog().weapon_stats(item)
+        if self.combat_enabled() {
+            self.map.catalog().combat_weapon_stats(item)
+        } else {
+            self.map.catalog().weapon_stats(item)
+        }
     }
 
     pub fn armor_protection(&self, item: Item) -> Option<u16> {
-        self.map.catalog().armor_protection(item)
+        self.armor_stats(item).map(|stats| stats.protection)
     }
 
     pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
-        self.map.catalog().armor_stats(item)
+        if self.combat_enabled() {
+            self.map.catalog().combat_armor_stats(item)
+        } else {
+            self.map.catalog().armor_stats(item)
+        }
     }
 
     pub fn bat_equipped(&self) -> bool {
@@ -705,7 +709,8 @@ impl World<'_> {
     }
 
     pub fn jacket_equipped(&self) -> bool {
-        self.armor() == Some(Item::Jacket)
+        self.worn_armor_ids()
+            .any(|id| self.items.batches[&id].kind == Item::Jacket)
     }
 
     pub fn bat_damage(&self) -> Option<u16> {
@@ -733,8 +738,23 @@ impl World<'_> {
         self.equipped_weapon_stats().map_or(1, |stats| stats.reach)
     }
 
-    /// Maximum damage prevented by the torso layer alone.
+    /// Maximum bashing damage prevented by all covering torso layers.
     pub fn protection(&self) -> u16 {
+        if self.combat_enabled() {
+            return self
+                .worn_armor_ids()
+                .filter_map(|id| {
+                    let item = self.items.batches[&id].kind;
+                    self.armor_stats(item)?
+                        .covers(crate::BodyPart::Torso)
+                        .then_some(())?;
+                    Some(
+                        self.armor_profile(item)?
+                            .resistance(crate::DamageType::Bash, self.armor_damage(id)?),
+                    )
+                })
+                .fold(0, u16::saturating_add);
+        }
         self.armor().map_or(0, |item| {
             self.armor_protection(item)
                 .expect("placed armor requires stats")

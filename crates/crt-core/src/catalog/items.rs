@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    injury, positive, string_set, weapon, ArmorStats, BandageStats, Catalog, DurabilityStats,
-    WeaponStats,
+    injury, positive, protection::chip_resistance, string_set, weapon, ArmorProfile, ArmorStats,
+    BandageStats, Catalog, DurabilityStats, WeaponStats,
 };
 use crate::Item;
 
@@ -81,6 +81,9 @@ pub struct ItemDefinition {
     pub durability: Option<DurabilityStats>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub liquid: bool,
+    /// Kept out of the original item hash. Typed combat saves track it explicitly.
+    #[serde(skip)]
+    pub conductive: bool,
     pub bashing: i32,
     pub cutting: i32,
     pub to_hit: i32,
@@ -116,6 +119,9 @@ pub(super) struct ItemCatalog {
     definitions: BTreeMap<Item, ItemDefinition>,
     pub(super) weapons: BTreeMap<Item, WeaponStats>,
     pub(super) armor: BTreeMap<Item, ArmorStats>,
+    pub(super) garments: BTreeMap<Item, ArmorStats>,
+    pub(super) profiles: BTreeMap<Item, ArmorProfile>,
+    pub(super) blades: BTreeMap<Item, (WeaponStats, DurabilityStats)>,
     pub(super) bandage: Option<BandageStats>,
     pub(super) battery_capacity: Option<u16>,
 }
@@ -319,27 +325,51 @@ impl Sources {
                 "{}: {id} digital item volume must be at least 1 ml",
                 loaded.location
             );
-            // BN finalizes volume after inheritance, so a zero-volume parent
-            // still contributes zero to a child's relative volume.
-            loaded.definition.volume_ml = loaded.definition.volume_ml.max(1);
             let def = &mut loaded.definition;
-            if catalog.weapons.contains_key(&item) {
-                // item::chip_resistance(false) uses the best material. An
-                // abbreviated catalog may supply no material definitions.
-                let best = loaded
+            def.conductive = def.flags.contains("CONDUCTIVE")
+                || (!def.flags.contains("NONCONDUCTIVE")
+                    && loaded
+                        .materials
+                        .iter()
+                        .filter_map(|id| materials.get(id))
+                        .any(|mat| mat.conductive));
+            let armor = catalog
+                .armor
+                .get(&item)
+                .or_else(|| catalog.garments.get(&item));
+            let blade = def.kind == "GENERIC"
+                && def.bashing == 0
+                && def.cutting > 0
+                && def.volume_ml > 0
+                && def.weight_mg > 0
+                && u16::try_from(def.cutting).is_ok();
+            if armor.is_some() || catalog.weapons.contains_key(&item) || blade {
+                let components: Vec<_> = loaded
                     .materials
                     .iter()
-                    .filter_map(|id| materials.get(id))
-                    .copied()
-                    .max();
-                def.durability = Some(DurabilityStats {
-                    max_damage: loaded.max_damage.unwrap_or(4),
-                    chip_resistance: match best {
-                        None | Some(i32::MIN | i32::MAX) => 2,
-                        Some(n) => n.max(0) as u32,
-                    },
-                });
+                    .filter_map(|id| materials.get(id).copied())
+                    .collect();
+                let max_damage = loaded.max_damage.unwrap_or(4);
+                let durability = DurabilityStats {
+                    max_damage,
+                    chip_resistance: chip_resistance(&components, true),
+                };
+                if let Some(&stats) = armor {
+                    let profile =
+                        ArmorProfile::read(stats, def, &loaded.slot, &components, max_damage)
+                            .with_context(|| format!("{}: {id}", loaded.location))?;
+                    catalog.profiles.insert(item, profile);
+                } else if blade {
+                    if let Ok(stats) = WeaponStats::melee(def, false) {
+                        catalog.blades.insert(item, (stats, durability));
+                    }
+                } else {
+                    def.durability = Some(durability);
+                }
             }
+            // Determine weapon eligibility first. BN finalizes volume only after
+            // inheritance, so zero-volume parents still allow relative changes.
+            def.volume_ml = def.volume_ml.max(1);
             if let Some(container) = &mut def.container {
                 container.rigid = loaded.rigid.unwrap_or(true);
                 ensure!(
@@ -395,6 +425,8 @@ impl ItemCatalog {
             ("ARMOR", _) => {
                 if let Some(stats) = ArmorStats::read(item, def, &loaded.slot)? {
                     self.armor.insert(item, stats);
+                } else if let Some(stats) = ArmorStats::garment(def, &loaded.slot)? {
+                    self.garments.insert(item, stats);
                 }
             }
             ("COMESTIBLE", Item::Bandage) => {
@@ -562,7 +594,12 @@ impl Loaded {
             }
             &["capacity", "count"]
         } else {
-            &["material_thickness", "coverage", "encumbrance"]
+            &[
+                "material_thickness",
+                "coverage",
+                "encumbrance",
+                "environmental_protection",
+            ]
         };
         for &key in slot_fields {
             let base = self.slot[key].as_i64().unwrap_or_default();
@@ -570,7 +607,13 @@ impl Loaded {
                 self.slot[key] = n.into();
             }
         }
-        for key in ["covers", "use_action"] {
+        for key in [
+            "covers",
+            "use_action",
+            "resistance",
+            "armor_portion_data",
+            "consumed_slots",
+        ] {
             if let Some(value) = record.get(key) {
                 self.slot[key] = value.clone();
             }

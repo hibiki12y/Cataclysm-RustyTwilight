@@ -110,6 +110,16 @@ impl View {
         let world = &game.world;
         let damage = world.attack_damage();
         let duration = seconds(u64::from(world.elapsed_cost(world.attack_cost())));
+        if world.combat_enabled() {
+            // A strike now rolls damage. The weapon's accuracy modifier and
+            // the elapsed cost are knowable before the player commits.
+            let hit = self.to_hit(game, world.weapon());
+            let layers = world.worn_armor_ids().count();
+            return super::fit_name(
+                &format!("{hit}/{duration}s  {} {layers}", tr("착용", "Worn")),
+                usize::from(SIDEBAR_COLS),
+            );
+        }
         let armor = world.protection();
         let stats = format!(
             "{} {damage}/{duration}s  {} {armor}",
@@ -328,7 +338,8 @@ impl View {
                 let distance = |p: Point| here.x.abs_diff(p.x).max(here.y.abs_diff(p.y));
                 if let Some(zombie) = visible.iter().min_by_key(|z| distance(z.position)) {
                     let (symbol, color, name) = self.enemy(game, zombie.kind);
-                    labels.push(self.paint(color, name));
+                    labels
+                        .push(self.paint(color, super::fit_name(name, usize::from(SIDEBAR_COLS))));
                     let direction = offset(self.language, here, zombie.position);
                     let status = format!("{symbol}  {direction}  HP {}", zombie.hp);
                     let status = if status.width() > usize::from(SIDEBAR_COLS) {

@@ -7,7 +7,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{Item, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
-use crate::{random::Random, BandageTreatment, BodyPart, InjuryRules};
+use crate::{random::Random, BandageTreatment, BodyPart, DamageType, InjuryRules};
 
 const HOUR: u32 = 3600;
 const DAY: u32 = 24 * HOUR;
@@ -41,6 +41,35 @@ pub struct PartHealth {
     /// Improvement from replacing this dressing. Full-strength wraps need no replacement.
     #[serde(skip)]
     bandage_improvement: u16,
+}
+
+impl InjuryRules {
+    pub(super) fn add_bleed(&self, level: &mut u16, remaining: &mut u32, seconds: u32) {
+        *remaining = remaining.saturating_add(seconds);
+        if self.bleed_max_seconds != 0 {
+            *remaining = (*remaining).min(self.bleed_max_seconds);
+        }
+        *level = if *level == 0 {
+            1
+        } else {
+            (*level + u16::from(self.bleed_increment)).min(u16::from(self.bleed_max_intensity))
+        };
+    }
+
+    pub(super) fn decay_bleed(&self, level: &mut u16, remaining: &mut u32, turn: u64) {
+        // effect::decay only reduces intensity below a positive cap.
+        if *level > 1
+            && self.bleed_max_seconds > *remaining
+            && self.bleed_decay_seconds != 0
+            && turn % u64::from(self.bleed_decay_seconds) == 0
+        {
+            *level -= 1;
+        }
+        *remaining -= 1;
+        if *remaining == 0 {
+            *level = 0;
+        }
+    }
 }
 
 impl PartHealth {
@@ -108,16 +137,7 @@ impl PartHealth {
         // effect for each intensity level. Repeated effects add duration.
         for _ in 0..(damage / 25).clamp(1, 3) {
             let minutes = 1 + rolls.below(u64::from(damage)) as u32;
-            self.bleed_seconds = self.bleed_seconds.saturating_add(minutes * 60);
-            if rules.bleed_max_seconds != 0 {
-                self.bleed_seconds = self.bleed_seconds.min(rules.bleed_max_seconds);
-            }
-            self.bleeding = if self.bleeding == 0 {
-                1
-            } else {
-                (self.bleeding + u16::from(rules.bleed_increment))
-                    .min(u16::from(rules.bleed_max_intensity))
-            };
+            rules.add_bleed(&mut self.bleeding, &mut self.bleed_seconds, minutes * 60);
         }
     }
 
@@ -265,31 +285,50 @@ impl Injuries {
         percent(BodyPart::Head).min(percent(BodyPart::Torso))
     }
 
+    /// Creature::deal_damage calculates wounds and pain for each damage type
+    /// separately. Character::apply_damage removes HP and damages medicine once.
     fn hit(
         &mut self,
         part: BodyPart,
-        damage: u16,
-        kind: InjuryKind,
+        units: impl IntoIterator<Item = (DamageType, u16)>,
+        bleed_flag: bool,
         rules: &InjuryRules,
         rolls: &mut Random,
     ) -> u16 {
         let target = &mut self.parts[part.main_index()];
-        match kind {
-            InjuryKind::Cut | InjuryKind::Stab | InjuryKind::Bullet if damage > 15 => {
+        let mut total = 0_u16;
+        let mut pierced = false;
+        for (kind, damage) in units {
+            if damage == 0 {
+                continue;
+            }
+            total = total.saturating_add(damage);
+            pierced |= matches!(kind, DamageType::Cut | DamageType::Stab);
+            if damage > 15
+                && matches!(
+                    kind,
+                    DamageType::Cut | DamageType::Stab | DamageType::Bullet
+                )
+            {
                 target.start_bleeding(damage, rules, rolls);
             }
-            InjuryKind::Bite => target.bite(),
-            _ => {}
+            let divisor = match kind {
+                DamageType::Bash => 5,
+                DamageType::Acid => 3,
+                _ => 4,
+            };
+            self.pain = self
+                .pain
+                .saturating_add(rounded(rolls, u64::from(damage), divisor));
         }
-        // Creature::deal_damage accumulates pain by type, then
-        // Character::apply_damage adds half of the total damage.
-        let divisor = if kind == InjuryKind::Bash { 5 } else { 4 };
-        self.pain = self.pain.saturating_add(damage / 2).saturating_add(rounded(
-            rolls,
-            u64::from(damage),
-            divisor,
-        ));
-        target.damage(part, damage, rules, rolls)
+        if total == 0 {
+            return 0;
+        }
+        if bleed_flag && pierced && total > 6 {
+            rules.add_bleed(&mut target.bleeding, &mut target.bleed_seconds, 6 * 60);
+        }
+        self.pain = self.pain.saturating_add(total / 2);
+        target.damage(part, total, rules, rolls)
     }
 
     /// Process one elapsed second. A fatal infection also ends the encounter
@@ -311,18 +350,7 @@ impl Injuries {
                         break;
                     }
                 }
-                // effect::decay only reduces intensity below a positive cap.
-                if state.bleeding > 1
-                    && rules.bleed_max_seconds > state.bleed_seconds
-                    && rules.bleed_decay_seconds != 0
-                    && turn % u64::from(rules.bleed_decay_seconds) == 0
-                {
-                    state.bleeding -= 1;
-                }
-                state.bleed_seconds -= 1;
-                if state.bleed_seconds == 0 {
-                    state.bleeding = 0;
-                }
+                rules.decay_bleed(&mut state.bleeding, &mut state.bleed_seconds, turn);
             }
             if state.wound_seconds > 0 && state.progress_wound(rolls) {
                 for (target, p) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {
@@ -445,22 +473,40 @@ impl World<'_> {
         if damage == 0 {
             return;
         }
-        let lost = if let Some(injuries) = &mut self.injuries {
-            let lost = injuries.hit(
-                part,
-                damage,
-                kind,
-                self.map.catalog().injury_rules(),
-                &mut self.injury_rolls,
-            );
-            self.sync_injuries();
-            lost
-        } else {
+        let Some(injuries) = &mut self.injuries else {
             let lost = damage.min(self.hp);
             self.hp -= lost;
-            lost
+            self.damage_taken = self.damage_taken.saturating_add(lost);
+            return;
         };
+        let ty = match kind {
+            InjuryKind::Bash => DamageType::Bash,
+            InjuryKind::Cut => DamageType::Cut,
+            InjuryKind::Stab => DamageType::Stab,
+            InjuryKind::Bullet => DamageType::Bullet,
+            InjuryKind::Bite => {
+                injuries.parts[part.main_index()].bite();
+                DamageType::Biological
+            }
+        };
+        self.receive_units(part, [(ty, damage)], false);
+    }
+
+    pub(super) fn receive_units(
+        &mut self,
+        part: BodyPart,
+        units: impl IntoIterator<Item = (DamageType, u16)>,
+        bleed_flag: bool,
+    ) {
+        let lost = self.injuries.as_mut().expect("enabled").hit(
+            part,
+            units,
+            bleed_flag,
+            self.map.catalog().injury_rules(),
+            &mut self.injury_rolls,
+        );
         self.damage_taken = self.damage_taken.saturating_add(lost);
+        self.sync_injuries();
     }
 
     fn sync_injuries(&mut self) {

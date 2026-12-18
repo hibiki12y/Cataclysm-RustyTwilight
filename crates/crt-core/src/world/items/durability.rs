@@ -4,7 +4,7 @@
 use serde::Serialize;
 
 use super::World;
-use crate::{ItemDefinition, WeaponWear};
+use crate::{DurabilityStats, Item, WeaponWear};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct WeaponCondition {
@@ -15,10 +15,19 @@ pub struct WeaponCondition {
 }
 
 impl World<'_> {
+    pub(in crate::world) fn weapon_durability(&self, kind: Item) -> Option<DurabilityStats> {
+        if self.combat_enabled() {
+            self.map.catalog().combat_durability(kind)
+        } else {
+            self.item_definition(kind)?.durability
+        }
+    }
+
     /// Earlier saves used raw bashing even on custom weapons with
     /// REDUCED_BASHING. Their action histories rely on the old hit values.
-    pub(in crate::world) fn weapon_bashing(&self, def: &ItemDefinition, level: u8) -> Option<u16> {
-        def.durability?;
+    pub(in crate::world) fn weapon_bashing(&self, kind: Item, level: u8) -> Option<u16> {
+        self.weapon_durability(kind)?;
+        let def = self.item_definition(kind)?;
         Some(if self.weapon_wear() == WeaponWear::Legacy {
             def.bashing as u16
         } else {
@@ -30,22 +39,14 @@ impl World<'_> {
     /// survive at maximum damage until the next increment destroys it.
     pub fn weapon_condition(&self, id: u64) -> Option<WeaponCondition> {
         let (_, batch) = self.items.batch(id)?;
-        let def = self.item_definition(batch.kind)?;
-        let max_damage = def.durability?.max_damage;
+        let max_damage = self.weapon_durability(batch.kind)?.max_damage;
         let damage = batch.damage;
-        let level = if damage == 0 {
-            0
-        } else {
-            // item::damage_level(4) subtracts one internal point from each
-            // scaled value before dividing, which matters for short lifetimes.
-            let scaled = |n| u64::from(n) * 1000 - 1;
-            (3 * scaled(damage) / scaled(max_damage) + 1) as u8
-        };
+        let level = crate::catalog::damage_level(damage, max_damage);
         Some(WeaponCondition {
             damage,
             max_damage,
             level,
-            bashing: self.weapon_bashing(def, level)?,
+            bashing: self.weapon_bashing(batch.kind, level)?,
         })
     }
 
@@ -57,7 +58,7 @@ impl World<'_> {
         if self.hp == 0 || item.position.is_some() || def.flags.contains("UNBREAKABLE_MELEE") {
             return None;
         }
-        let limit = def.durability?.max_damage;
+        let limit = self.weapon_durability(item.kind)?.max_damage;
         let weapon = self.items.isolate(id);
         if weapon.damage < limit {
             weapon.damage += 1;

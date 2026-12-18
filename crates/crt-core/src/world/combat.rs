@@ -1,0 +1,182 @@
+//! Optional typed melee simulation. Legacy missions keep the original combat stream.
+
+mod armor;
+mod strikes;
+
+use anyhow::{ensure, Result};
+use serde::Serialize;
+
+use super::{Item, World};
+use crate::{random::Random, BodyPart, DamageType, DamageUnit, ZombieKind};
+
+/// These records describe one paid action, including hostile turns and contact defenses.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct CombatReport {
+    pub attacks: Vec<AttackReport>,
+    pub armor_damage: Vec<ArmorDamage>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Combatant {
+    Player,
+    Monster(String),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HitResult {
+    Miss,
+    Dodge,
+    Hit,
+    Critical,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct DamageReport {
+    pub kind: DamageType,
+    /// Expected damage without armor, including any skill or critical multiplier.
+    pub raw: u16,
+    pub blocked: u16,
+    /// Actual HP removed, capped at the target's remaining health.
+    pub dealt: u16,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct AttackReport {
+    pub attacker: Combatant,
+    pub defender: Combatant,
+    pub result: HitResult,
+    pub part: Option<BodyPart>,
+    /// The hit roll accounts for target size and immobility.
+    pub attack_roll: i32,
+    pub dodge_roll: i32,
+    pub retaliation: bool,
+    pub damage: Vec<DamageReport>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ArmorDamage {
+    pub id: u64,
+    /// Numeric catalog indices are local to the active data set.
+    #[serde(skip)]
+    pub item: Item,
+    pub item_id: String,
+    pub damage: u32,
+    pub destroyed: bool,
+}
+
+impl AttackReport {
+    fn new(attacker: Combatant, defender: Combatant, attack_roll: i32, dodge_roll: i32) -> Self {
+        // Both monster::melee_attack and Character::melee_attack accept a tie.
+        let result = if attack_roll >= dodge_roll {
+            HitResult::Hit
+        } else if attack_roll < 0 {
+            HitResult::Miss
+        } else {
+            HitResult::Dodge
+        };
+        Self {
+            attacker,
+            defender,
+            result,
+            part: None,
+            attack_roll,
+            dodge_roll,
+            retaliation: false,
+            damage: Vec::new(),
+        }
+    }
+
+    fn cap_damage(&mut self, mut hp: u16) -> u16 {
+        let before = hp;
+        for unit in &mut self.damage {
+            unit.dealt = unit.dealt.min(hp);
+            hp -= unit.dealt;
+        }
+        before - hp
+    }
+
+    fn incoming(kind: ZombieKind<'_>, attack: i32, dodge: i32) -> Self {
+        Self::new(
+            Combatant::Monster(kind.id().to_owned()),
+            Combatant::Player,
+            attack,
+            dodge,
+        )
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct CombatState {
+    rolls: Random,
+    armor: Random,
+    dodge_turn: u64,
+    dodges: u32,
+    pub(super) report: Option<CombatReport>,
+}
+
+impl CombatState {
+    pub(super) fn new(seed: u64) -> Self {
+        Self {
+            rolls: Random(seed ^ 0x6d65_6c65_655f_726e),
+            armor: Random(seed ^ 0x6172_6d6f_725f_726e),
+            dodge_turn: 0,
+            dodges: 0,
+            report: None,
+        }
+    }
+
+    fn record(&mut self, attack: AttackReport) {
+        self.report
+            .get_or_insert_with(CombatReport::default)
+            .attacks
+            .push(attack);
+    }
+}
+
+impl World<'_> {
+    /// Select detailed combat after configuring health pools and before the first action.
+    pub fn enable_combat(&mut self) -> Result<()> {
+        ensure!(self.injuries.is_some(), "combat requires injuries");
+        ensure!(
+            self.elapsed_moves == 0 && !self.combat_enabled(),
+            "combat must be enabled once before play begins"
+        );
+        self.combat_rules = Some(CombatState::new(self.combat.0));
+        Ok(())
+    }
+
+    pub fn combat_enabled(&self) -> bool {
+        self.combat_rules.is_some()
+    }
+
+    pub fn combat_report(&self) -> Option<&CombatReport> {
+        self.combat_rules.as_ref()?.report.as_ref()
+    }
+
+    fn combat_state(&mut self) -> &mut CombatState {
+        self.combat_rules.as_mut().expect("combat enabled")
+    }
+}
+
+/// BN combines like damage types before resolving armor. Preserve the first
+/// occurrence so that a broken outer layer cannot protect against a later type.
+fn combined(units: &[DamageUnit], bash: u16) -> Vec<DamageUnit> {
+    let mut merged: Vec<DamageUnit> = Vec::new();
+    let dice = DamageUnit {
+        kind: DamageType::Bash,
+        amount: bash,
+        penetration: 0,
+    };
+    for unit in units.iter().chain([&dice]) {
+        if let Some(current) = merged.iter_mut().find(|u| u.kind == unit.kind) {
+            current.amount = current.amount.saturating_add(unit.amount);
+            current.penetration = current.penetration.saturating_add(unit.penetration);
+        } else {
+            merged.push(*unit);
+        }
+    }
+    merged.retain(|u| u.amount > 0);
+    merged
+}

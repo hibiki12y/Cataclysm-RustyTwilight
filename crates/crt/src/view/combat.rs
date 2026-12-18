@@ -1,0 +1,343 @@
+//! Review the rolls that have already been resolved. Rendering this panel must
+//! not roll another attack, even when the target or weapon has disappeared.
+
+use crt_core::{ArmorLayer, Combatant, DamageType, HitResult, Item, Outcome, ZombieKind};
+use unicode_width::UnicodeWidthStr;
+
+use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
+use crate::controls::{CombatPage, Session};
+use crate::mission::Mission;
+
+impl Language {
+    pub(super) fn armor_layer(self, layer: ArmorLayer) -> &'static str {
+        use ArmorLayer::*;
+        match layer {
+            Personal => self.text("피부", "Personal"),
+            Underwear => self.text("속옷", "Underwear"),
+            Regular => self.text("일반", "Regular"),
+            Waist => self.text("허리", "Waist"),
+            Outer => self.text("겉옷", "Outer"),
+            Belted => self.text("벨트", "Belted"),
+            Aura => self.text("오라", "Aura"),
+        }
+    }
+
+    pub(super) fn damage_type(self, kind: DamageType) -> &'static str {
+        use DamageType::*;
+        match kind {
+            Bash => self.text("타격", "Bash"),
+            Cut => self.text("절단", "Cut"),
+            Stab => self.text("관통", "Stab"),
+            Bullet => self.text("탄환", "Bullet"),
+            Acid => self.text("산성", "Acid"),
+            Heat => self.text("열", "Heat"),
+            Cold => self.text("냉기", "Cold"),
+            Electric => self.text("전기", "Electric"),
+            Biological => self.text("생물학", "Biological"),
+            Dark => self.text("암흑", "Dark"),
+            Light => self.text("빛", "Light"),
+            Psi => self.text("정신", "Psi"),
+            True => self.text("고정", "True"),
+        }
+    }
+
+    fn hit_result(self, result: &HitResult) -> &'static str {
+        match result {
+            HitResult::Miss => self.text("빗나감", "Miss"),
+            HitResult::Dodge => self.text("회피", "Dodge"),
+            HitResult::Hit => self.text("명중", "Hit"),
+            HitResult::Critical => self.text("치명타", "Critical"),
+        }
+    }
+}
+
+/// Pad uncolored text by terminal cells so short Korean labels line up with
+/// the same numeric columns as the English headings.
+fn damage_row(kind: &str, raw: &str, blocked: &str, dealt: &str) -> String {
+    let mut line = format!("    {kind}");
+    for (cell, end) in [(raw, 27_usize), (blocked, 39), (dealt, 51)] {
+        line.push_str(&" ".repeat(end.saturating_sub(line.width() + cell.width())));
+        line.push_str(cell);
+    }
+    line
+}
+
+impl View {
+    pub(super) fn strike_message(&self, game: &Mission, outcome: Outcome) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let attack = game.world.combat_report().and_then(|log| {
+            log.attacks
+                .iter()
+                .find(|attack| matches!(attack.attacker, Combatant::Player))
+        });
+        let Some(attack) = attack else {
+            return match outcome {
+                Outcome::Killed => tr("처치!", "Killed!"),
+                Outcome::Missed => tr("빗나감", "Miss"),
+                _ => tr("명중", "Hit"),
+            }
+            .into();
+        };
+        let label = match (&attack.result, outcome) {
+            (HitResult::Critical, Outcome::Killed) => tr("치명타 처치!", "Critical kill!"),
+            (_, Outcome::Killed) => tr("처치!", "Killed!"),
+            (HitResult::Dodge, _) => tr("적 회피", "Enemy dodged"),
+            _ => self.language.hit_result(&attack.result),
+        };
+        format!("{label}  {}", self.actor(game, &attack.defender))
+    }
+
+    /// A single action can draw multiple counterattacks. Keep the latest
+    /// result on the map and leave every strike accessible in the full log.
+    pub(super) fn combat_summary(&self, game: &Mission, cols: u16) -> Option<String> {
+        let log = game.world.combat_report()?;
+        let attack = log.attacks.last()?;
+        let tr = |ko, en| self.language.text(ko, en);
+        let mut text = format!("  {} {}", tr("공격 횟수", "Attacks"), log.attacks.len());
+        if matches!(attack.defender, Combatant::Player) {
+            let result = match attack.result {
+                HitResult::Dodge => tr("내 회피", "You dodged"),
+                HitResult::Miss => tr("적 빗나감", "Enemy missed"),
+                HitResult::Hit => tr("피격", "Hit taken"),
+                HitResult::Critical => tr("치명타 피격", "Critical taken"),
+            };
+            text.push_str(&format!("   {result}"));
+            if let Some(part) = attack.part {
+                text.push_str(&format!(" {}", self.language.body_part(part)));
+            }
+        } else {
+            for row in &attack.damage {
+                text.push_str(&format!(
+                    "   {} {}",
+                    self.language.damage_type(row.kind),
+                    row.dealt
+                ));
+            }
+        }
+        let warning = log.armor_damage.iter().any(|event| event.destroyed);
+        let suffix = if warning {
+            tr("   방어구 파괴", "   Armor destroyed").to_owned()
+        } else if !log.armor_damage.is_empty() {
+            format!(
+                "   {} {}",
+                tr("방어구 손상", "Armor wear"),
+                log.armor_damage.len()
+            )
+        } else {
+            String::new()
+        };
+        let room = usize::from(cols).saturating_sub(suffix.width());
+        Some(self.paint(
+            if warning { DANGER } else { WATER },
+            format!("{}{suffix}", fit_name(&text, room)),
+        ))
+    }
+
+    /// The condition belongs to this copy, including when a pristine spare
+    /// of the same type is still on the ground.
+    pub(super) fn layer_status(&self, game: &Mission, id: u64, cols: u16) -> Option<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &game.world;
+        let it = world.instance(id)?;
+        let profile = world.armor_profile(it.kind)?;
+        let wear = world.armor_damage(id)?;
+        let status = format!(
+            "  #{id}  {}  {} {wear}/{}  {} {}  {} {}  {} {}",
+            self.language.armor_layer(profile.layer),
+            tr("손상", "Wear"),
+            profile.max_damage,
+            tr("타격", "Bash"),
+            profile.resistance(DamageType::Bash, wear),
+            tr("절단", "Cut"),
+            profile.resistance(DamageType::Cut, wear),
+            tr("관통", "Stab"),
+            profile.resistance(DamageType::Stab, wear),
+        );
+        Some(self.paint(
+            if it.equipped { MINT } else { WATER },
+            fit_name(&status, usize::from(cols)),
+        ))
+    }
+
+    pub(super) fn to_hit(&self, game: &Mission, weapon: Option<Item>) -> String {
+        let bonus = weapon
+            .and_then(|kind| game.world.item_definition(kind))
+            .map_or(0, |item| item.to_hit);
+        format!("{}{bonus:+}", self.language.text("명중", "Hit"))
+    }
+
+    fn actor<'a>(&self, game: &'a Mission, who: &'a Combatant) -> &'a str {
+        let Combatant::Monster(id) = who else {
+            return self.language.text("생존자", "You");
+        };
+        if let Some(kind) = ZombieKind::ALL.into_iter().find(|kind| kind.id() == id) {
+            return self.enemy(game, kind).2;
+        }
+        let kind = ZombieKind::Dynamic(id);
+        if game.world.monster_definition(kind).is_some() {
+            return self.enemy(game, kind).2;
+        }
+        id
+    }
+
+    pub(super) fn combat_totals(&self, game: &Mission, cols: u16) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let world = &game.world;
+        let Some((_, elapsed)) = game.last else {
+            // Starting wounds have no associated combat action.
+            return self.paused_clock(game);
+        };
+        let totals = format!(
+            "  {} {}   {} {}   {} {}   {}s",
+            tr("가한 피해", "Dealt"),
+            world.damage_dealt(),
+            tr("받은 피해", "Taken"),
+            world.damage_taken(),
+            tr("막음", "Blocked"),
+            world.blocked_damage(),
+            seconds(elapsed),
+        );
+        self.paint(PALE, fit_name(&totals, usize::from(cols)))
+    }
+
+    pub(super) fn combat_panel(&self, session: &Session, cols: u16) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let game = &session.mission;
+        let world = &game.world;
+        let width = usize::from(cols.saturating_sub(4));
+        let line = |s: &str| format!("  {}", fit_name(s, width));
+        let pages = session.combat_pages();
+        let mut lines = vec![self.paint(
+            RUST,
+            line(&format!(
+                "{}   {}/{}   {}",
+                tr("직전 행동 전투 기록", "COMBAT · LAST ACTION"),
+                session.combat_page + 1,
+                pages,
+                tr("일시 정지", "PAUSED")
+            )),
+        )];
+        match session.combat_entry() {
+            Some(CombatPage::Attack(attack, damage)) => {
+                let result = self.language.hit_result(&attack.result);
+                let target = attack.part.map_or("", |part| self.language.body_part(part));
+                let suffix = format!("   {result}  {target}");
+                let attacker = self.actor(game, &attack.attacker);
+                let defender = self.actor(game, &attack.defender);
+                // Keep the arrow and both roles even when the attacker has
+                // a long translated name and the result includes a body part.
+                let room = width.saturating_sub(suffix.width() + " → ".width());
+                let left = fit_name(attacker, room - defender.width().min(room / 2));
+                let right = fit_name(defender, room.saturating_sub(left.width()));
+                let tint = match attack.result {
+                    HitResult::Critical => AMBER,
+                    HitResult::Miss | HitResult::Dodge => WATER,
+                    HitResult::Hit => PALE,
+                };
+                lines.push(self.paint(tint, format!("  {left} → {right}{}", suffix.trim_end())));
+                if attack.retaliation {
+                    lines.push(line(tr("접촉 반격", "Contact retaliation")));
+                } else {
+                    lines.push(line(&format!(
+                        "{} {}    {} {}",
+                        tr("명중 판정", "Attack roll"),
+                        attack.attack_roll,
+                        tr("회피 판정", "Dodge roll"),
+                        attack.dodge_roll,
+                    )));
+                }
+                if damage.is_empty() {
+                    lines.push(self.paint(DIM, line(tr("피해 없음", "No damage."))));
+                } else {
+                    lines.push(self.paint(
+                        DIM,
+                        damage_row(
+                            tr("피해 유형", "Damage type"),
+                            tr("방어 전", "Raw"),
+                            tr("막음", "Blocked"),
+                            tr("적용", "Dealt"),
+                        ),
+                    ));
+                    let tint = if matches!(attack.attacker, Combatant::Player) {
+                        MINT
+                    } else {
+                        DANGER
+                    };
+                    for row in damage {
+                        lines.push(self.paint(
+                            if row.dealt == 0 { DIM } else { tint },
+                            damage_row(
+                                self.language.damage_type(row.kind),
+                                &row.raw.to_string(),
+                                &row.blocked.to_string(),
+                                &row.dealt.to_string(),
+                            ),
+                        ));
+                    }
+                }
+                if let Some(log) = world
+                    .combat_report()
+                    .filter(|log| !log.armor_damage.is_empty())
+                {
+                    if lines.len() < 16 {
+                        lines.push(self.paint(
+                            AMBER,
+                            line(&format!(
+                                "{} {}   {}",
+                                tr("방어구 손상", "Armor wear"),
+                                log.armor_damage.len(),
+                                tr("[ ] 상세 보기", "[ ] for details"),
+                            )),
+                        ));
+                    }
+                }
+                if world.last_weapon_wear().is_some() && lines.len() < 16 {
+                    lines.push(self.pickup_line(game, cols));
+                }
+            }
+            Some(CombatPage::Armor(events)) => {
+                lines.push(self.paint(AMBER, line(tr("방어구 손상", "ARMOR DAMAGE"))));
+                for event in events {
+                    let (_, name) = self.item(game, event.item);
+                    let state = if event.destroyed {
+                        tr("파괴", "Destroyed").to_owned()
+                    } else {
+                        format!("{} {}", tr("손상", "Wear"), event.damage)
+                    };
+                    lines.push(self.paint(
+                        if event.destroyed { DANGER } else { AMBER },
+                        line(&format!("#{}   {state}   {name}", event.id)),
+                    ));
+                }
+            }
+            None => {
+                lines.push(line(tr(
+                    "직전 행동에서 주고받은 공격이 없습니다.",
+                    "No attacks during the last action.",
+                )));
+                lines.push(String::new());
+                lines.push(line(tr(
+                    "적 쪽으로 이동하면 근접 공격합니다.",
+                    "Move into an enemy to attack.",
+                )));
+                lines.push(line(tr(
+                    "사거리 무기는 / 다음에 방향을 고르세요.",
+                    "For a reach weapon, press / then a direction.",
+                )));
+            }
+        }
+        lines.push(line(if pages > 1 {
+            tr(
+                "[ ] 이전·다음   ? / Esc 닫기",
+                "[ ] previous / next   ? / Esc back",
+            )
+        } else {
+            tr("? / Esc 닫기", "? / Esc back")
+        }));
+        lines.push(line(tr(
+            "P 저장   R 재시작   Q 종료",
+            "P save   R restart   Q quit",
+        )));
+        lines
+    }
+}

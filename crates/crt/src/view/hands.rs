@@ -74,23 +74,39 @@ impl View {
     pub(super) fn armor_status(&self, game: &Mission, id: u64, cols: u16) -> Option<String> {
         let world = &game.world;
         let it = world.instance(id)?;
-        let armor = hand_armor(game, it.kind)?;
+        let armor = world.armor_stats(it.kind)?;
         let side = if it.equipped {
             world.shield_side()
         } else {
             None
         };
         let tr = |ko, en| self.language.text(ko, en);
-        let status = format!(
-            "  #{id}  {}  {} {}%  {} {}  {} {}",
-            self.hand_parts(armor, side),
-            tr("피복률", "Cover"),
-            armor.coverage,
-            tr("방어", "Armor"),
-            armor.protection,
-            tr("부담", "Enc"),
-            armor.encumbrance,
-        );
+        let status = if world.combat_enabled() {
+            let parts = if armor.is_shield() || armor.is_gloves() {
+                self.hand_parts(armor, side).to_owned()
+            } else {
+                self.covered_parts(armor)
+            };
+            format!(
+                "  #{id}  {} {}%  {} {}  {parts}",
+                tr("피복률", "Cover"),
+                armor.coverage,
+                tr("부담", "Enc"),
+                armor.encumbrance,
+            )
+        } else {
+            hand_armor(game, it.kind)?;
+            format!(
+                "  #{id}  {}  {} {}%  {} {}  {} {}",
+                self.hand_parts(armor, side),
+                tr("피복률", "Cover"),
+                armor.coverage,
+                tr("방어", "Armor"),
+                armor.protection,
+                tr("부담", "Enc"),
+                armor.encumbrance,
+            )
+        };
         Some(self.paint(
             if it.equipped { MINT } else { WATER },
             fit_name(&status, usize::from(cols)),

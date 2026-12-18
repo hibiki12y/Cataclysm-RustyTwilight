@@ -183,7 +183,8 @@ impl View {
                     .is_some_and(|def| def.container.is_some())
                     || (power_controls && world.battery(it.id).is_some())
             });
-        let page = usize::from(rows.saturating_sub(13 + u16::from(show_details))).max(1);
+        let detail_rows = u16::from(show_details) + u16::from(world.combat_enabled());
+        let page = usize::from(rows.saturating_sub(13 + detail_rows)).max(1);
         let start = index.unwrap_or(0) / page * page;
         for i in start..start + page {
             let Some(it) = items.get(i) else {
@@ -300,6 +301,20 @@ impl View {
         }) {
             lines.push(status);
         }
+        if world.combat_enabled() {
+            let stats = selected.and_then(|it| {
+                self.layer_status(&session.mission, it.id, cols)
+                    .or_else(|| {
+                        let def = world.item_definition(it.kind)?;
+                        let condition = world.weapon_condition(it.id)?;
+                        let hit = self.to_hit(&session.mission, Some(it.kind));
+                        let edge = self.language.damage_type(def.edge_type());
+                        let cutting = def.cutting_at_level(condition.level);
+                        Some(self.paint(WATER, line(&format!("{hit}   {edge} {cutting}"))))
+                    })
+            });
+            lines.push(stats.unwrap_or_default());
+        }
         if show_details {
             let mut contents = selected
                 .and_then(|it| self.liquid_label(&session.mission, it.id))
@@ -353,6 +368,14 @@ impl View {
             )
         } else {
             match gear {
+                Some(Outcome::Worn(_)) if world.combat_enabled() => tr(
+                    "Enter / . 놓기   D 방향 지정   E 착용",
+                    "Enter / . drop   D direction   E wear",
+                ),
+                Some(Outcome::Removed(_)) if world.combat_enabled() => tr(
+                    "Enter / . 놓기   D 방향 지정   E 벗기",
+                    "Enter / . drop   D direction   E take off",
+                ),
                 Some(Outcome::HandsBusy) => tr(
                     "Enter / . 놓기   D 방향   E 양손 무기·방패 충돌",
                     "Enter / . drop   D direction   E hands busy",
@@ -412,6 +435,14 @@ impl View {
                 "W/S 선택   E 착용 후 [ 왼쪽   ] 오른쪽",
                 "W/S select   E to wear, then [ left   ] right",
             )
+        } else if show_gear_hint
+            && world.combat_enabled()
+            && matches!(gear, Some(Outcome::Worn(kind)) if super::hands::hand_armor(&session.mission, kind).is_none())
+        {
+            tr(
+                "W/S 선택   같은 겹에서 부위가 겹치면 교체",
+                "W/S select   Overlap on the same layer swaps gear",
+            )
         } else if !nearby {
             tr(
                 "W/S 선택   숫자 번호 입력   * 수량   +/- 조절",
@@ -421,6 +452,11 @@ impl View {
             tr(
                 "위험한 운반 허용  ·  무게 한도의 4배까지",
                 "Dangerous pickups allowed up to 4× safe weight",
+            )
+        } else if world.manual_pickup() && world.combat_enabled() {
+            tr(
+                "수납 공간 부족 시 착용 가능한 겹에 바로 장착",
+                "If needed, wear on an available layer",
             )
         } else if world.manual_pickup() && session.mission.survival {
             tr(

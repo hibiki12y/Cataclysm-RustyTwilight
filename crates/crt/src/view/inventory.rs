@@ -64,7 +64,7 @@ impl View {
     }
 
     /// Combine matching left/right limbs without hiding asymmetric coverage in custom data.
-    fn covered_parts(&self, armor: ArmorStats) -> String {
+    pub(super) fn covered_parts(&self, armor: ArmorStats) -> String {
         use BodyPart::*;
         let lang = self.language;
         if BodyPart::ALL.into_iter().all(|part| armor.covers(part)) {
@@ -332,9 +332,19 @@ impl View {
                 let (slot, stats, compact, detail, put_on, take_off) = if let Some(weapon) =
                     world.weapon_stats(item)
                 {
-                    let damage = world.attack_damage_for(Some(item));
                     let duration = action_time(world.attack_cost_for(Some(item)));
-                    let mut stats = format!("{} {damage} / {duration} s", tr("공격", "ATK"));
+                    let (power, short) = if world.combat_enabled() {
+                        let hit = self.to_hit(game, Some(item));
+                        let estimate = world.attack_damage_for(Some(item));
+                        (format!("{hit}  ≈{estimate}"), format!("{hit} ≈{estimate}"))
+                    } else {
+                        let damage = world.attack_damage_for(Some(item));
+                        (
+                            format!("{} {damage}", tr("공격", "ATK")),
+                            format!("{}{damage}", tr("공", "AT")),
+                        )
+                    };
+                    let mut stats = format!("{power} / {duration} s");
                     let cost = world.stamina_cost_for(Some(item));
                     if world.survivor().is_some() {
                         stats.push_str(&format!("  {} -{cost}", tr("지구력", "STA")));
@@ -342,16 +352,27 @@ impl View {
                     (
                         world.weapon(),
                         stats,
-                        format!("{}{damage}/{duration}s SP-{cost}", tr("공", "AT")),
+                        format!("{short}/{duration}s SP-{cost}"),
                         format!("{} {}", tr("사거리", "Reach"), weapon.reach),
                         tr("들기", "Wield"),
                         tr("넣기", "Stow"),
                     )
                 } else if let Some(armor) = world.armor_stats(item) {
+                    let profile = world
+                        .combat_enabled()
+                        .then(|| world.armor_profile(item))
+                        .flatten();
+                    let (protection, abbreviated) = if let Some(profile) = profile {
+                        let layer = self.language.armor_layer(profile.layer);
+                        (layer.to_owned(), layer.to_owned())
+                    } else {
+                        (
+                            format!("{} {}", tr("방어", "Armor"), armor.protection),
+                            format!("{}{}", tr("방", "AR"), armor.protection),
+                        )
+                    };
                     let mut stats = format!(
-                        "{} {}  {} {}%",
-                        tr("방어", "Armor"),
-                        armor.protection,
+                        "{protection}  {} {}%",
                         tr("피복률", "Cover"),
                         armor.coverage
                     );
@@ -359,12 +380,18 @@ impl View {
                         stats.push_str(&format!("  {} {}", tr("부담", "Enc"), armor.encumbrance));
                     }
                     (
-                        world.armor(),
+                        if world.combat_enabled() {
+                            // Another occupied layer can remain on the same body part.
+                            world
+                                .worn_armor_ids()
+                                .any(|id| world.instance(id).is_some_and(|it| it.kind == item))
+                                .then_some(item)
+                        } else {
+                            world.armor()
+                        },
                         stats,
                         format!(
-                            "{}{} {}% {}{}",
-                            tr("방", "AR"),
-                            armor.protection,
+                            "{abbreviated} {}% {}{}",
                             armor.coverage,
                             tr("부담", "Enc"),
                             armor.encumbrance

@@ -1,42 +1,39 @@
-//! The torso, glove and shield slots hold distinct physical items. Only the
+//! Clothing, gloves and a shield retain distinct physical identities. Only the
 //! shield has a chosen side, which is discarded when the shield comes off.
 
-use super::{ItemInstance, Outcome, World};
-use crate::{ArmorStats, BodyPart, Side};
+use super::{Item, ItemInstance, Outcome, World};
+use crate::{ArmorProfile, ArmorStats, BodyPart, Side};
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Worn {
-    pub(super) torso: Option<u64>,
+    /// In dressing order. The original rules keep only the most recent garment.
+    clothing: Vec<u64>,
     gloves: Option<u64>,
     shield: Option<(u64, Side)>,
 }
 
 impl Worn {
-    pub(in crate::world) fn ids(self) -> impl Iterator<Item = u64> {
-        [self.torso, self.gloves, self.shield.map(|(id, _)| id)]
-            .into_iter()
-            .flatten()
+    pub(in crate::world) fn ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.clothing
+            .iter()
+            .copied()
+            .chain(self.gloves)
+            .chain(self.shield.map(|(id, _)| id))
     }
 
-    pub(super) fn slot(self, stats: ArmorStats) -> Option<u64> {
-        if stats.is_shield() {
-            self.shield.map(|(id, _)| id)
-        } else if stats.is_gloves() {
-            self.gloves
-        } else {
-            self.torso
-        }
-    }
-
-    pub(super) fn without(mut self, id: u64) -> Self {
-        if self.torso == Some(id) {
-            self.torso = None;
-        } else if self.gloves == Some(id) {
+    pub(super) fn remove(&mut self, id: u64) {
+        self.clothing.retain(|&old| old != id);
+        if self.gloves == Some(id) {
             self.gloves = None;
         } else if self.shield.is_some_and(|(shield, _)| shield == id) {
             self.shield = None;
         }
-        self
+    }
+
+    pub(super) fn without(&self, id: u64) -> Self {
+        let mut next = self.clone();
+        next.remove(id);
+        next
     }
 }
 
@@ -48,6 +45,63 @@ fn arm(side: Side) -> BodyPart {
 }
 
 impl World<'_> {
+    /// Return each worn item once, even if it covers more than one part.
+    pub fn worn_armor_ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.items.worn.ids()
+    }
+
+    pub fn armor_profile(&self, item: Item) -> Option<ArmorProfile> {
+        self.map.catalog().armor_profile(item)
+    }
+
+    /// The old single-slot API presents the outermost layer on the torso.
+    pub fn armor_instance(&self) -> Option<u64> {
+        let clothing = &self.items.worn.clothing;
+        if !self.combat_enabled() {
+            return clothing.last().copied();
+        }
+        clothing
+            .iter()
+            .copied()
+            .filter(|&id| {
+                self.armor_stats(self.items.batches[&id].kind)
+                    .is_some_and(|a| a.covers(BodyPart::Torso))
+            })
+            .max_by_key(|id| {
+                self.armor_profile(self.items.batches[id].kind)
+                    .map(|p| p.layer)
+            })
+    }
+
+    pub fn armor_damage(&self, id: u64) -> Option<u32> {
+        let (_, batch) = self.items.batch(id)?;
+        self.armor_stats(batch.kind)?;
+        Some(batch.damage)
+    }
+
+    pub(in crate::world) fn set_armor_damage(&mut self, id: u64, damage: u32) {
+        debug_assert!(self.worn_armor_ids().any(|worn| worn == id));
+        self.items.isolate(id).damage = damage;
+    }
+
+    /// The blow can break a storage garment even when its pockets are full.
+    /// The carried contents remain available to move or drop after the hit.
+    pub(in crate::world) fn destroy_armor(&mut self, id: u64) {
+        debug_assert!(self.worn_armor_ids().any(|worn| worn == id));
+        self.items.worn.remove(id);
+        self.items.consume_one(id);
+    }
+
+    pub fn clothing_encumbrance(&self, part: BodyPart) -> u32 {
+        self.items
+            .worn
+            .clothing
+            .iter()
+            .filter_map(|id| self.armor_stats(self.items.batches[id].kind))
+            .map(|armor| armor.encumbrance_on(part))
+            .sum()
+    }
+
     pub fn gloves_instance(&self) -> Option<u64> {
         self.items.worn.gloves
     }
@@ -70,8 +124,7 @@ impl World<'_> {
 
     pub fn arm_encumbrance(&self, side: Side) -> u32 {
         let part = arm(side);
-        let torso = self.armor().and_then(|kind| self.armor_stats(kind));
-        torso.map_or(0, |a| a.encumbrance_on(part))
+        self.clothing_encumbrance(part)
             + self
                 .shield_stats()
                 .filter(|a| a.covers_on(part, self.shield_side()))
@@ -91,10 +144,7 @@ impl World<'_> {
     /// the new item covers. Do not include a shield that is being replaced.
     fn preferred_side(&self, shield: ArmorStats) -> Side {
         let burden = |side| {
-            let arm_cost = self
-                .armor()
-                .and_then(|kind| self.armor_stats(kind))
-                .map_or(0, |a| a.encumbrance_on(arm(side)));
+            let arm_cost = self.clothing_encumbrance(arm(side));
             let hand_cost = self
                 .glove_stats()
                 .filter(|a| shield.covers_hand(side, None) && a.covers_hand(side, None))
@@ -108,14 +158,51 @@ impl World<'_> {
         }
     }
 
+    /// A shirt and trousers can share a layer. Replacing a full suit can
+    /// displace both items, which must fit into the remaining pockets together.
+    fn overlaps(&self, old_id: u64, new: Item, stats: ArmorStats) -> bool {
+        if !self.combat_enabled() {
+            return true;
+        }
+        let old = self.items.batches[&old_id].kind;
+        if old == new {
+            return true;
+        }
+        let (Some(a), Some(b)) = (self.armor_profile(old), self.armor_profile(new)) else {
+            return true;
+        };
+        let previous = self.armor_stats(old).expect("worn garment");
+        a.layer == b.layer
+            && BodyPart::ALL
+                .into_iter()
+                .any(|p| stats.covers(p) && previous.covers(p))
+    }
+
+    pub(super) fn free_armor_slot(&self, kind: Item, stats: ArmorStats) -> bool {
+        let worn = &self.items.worn;
+        if stats.is_shield() {
+            worn.shield.is_none()
+        } else if stats.is_gloves() {
+            worn.gloves.is_none()
+        } else {
+            !worn
+                .clothing
+                .iter()
+                .any(|&old| self.overlaps(old, kind, stats))
+        }
+    }
+
     pub(super) fn wearing(&self, id: u64, stats: ArmorStats) -> Worn {
-        let mut worn = self.items.worn;
+        let mut worn = self.items.worn.clone();
         if stats.is_shield() {
             worn.shield = Some((id, self.preferred_side(stats)));
         } else if stats.is_gloves() {
             worn.gloves = Some(id);
         } else {
-            worn.torso = Some(id);
+            let kind = self.items.batch(id).expect("selected garment").1.kind;
+            worn.clothing
+                .retain(|&old| !self.overlaps(old, kind, stats));
+            worn.clothing.push(id);
         }
         worn
     }

@@ -15,7 +15,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{ArmorStats, BodyPart, Catalog, Item, Side, Survivor, WeaponWear};
+use crt_core::{ArmorStats, BodyPart, Catalog, DamageType, Item, Side, Survivor, WeaponWear};
 
 use controls::{Mode, Session};
 use mission::{InjuryStart, Mission, Phase, PickupMode, ShelterKit, Start, Wound};
@@ -27,7 +27,7 @@ const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select d
 const HELP: &str =
     "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--encounter MAP_ID]
     [--strength N] [--dexterity N] [--melee N] [--stamina N]
-    [--injuries] [--wound PART:TYPE:DAMAGE]
+    [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
     [--weapon-wear normal|always|off] [--load PATH] [--save PATH]
     [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
@@ -42,6 +42,9 @@ const HELP: &str =
   --encounter MAP_ID  Explore a populated BN sector without a relay or time limit.
                       Uses survival rules and seed 42 by default. Try
                       --encounter prison_1_b_9_hidden --replay ssss
+  --combat         Enable hit, dodge and critical rolls, typed damage, layered clothing,
+                   armor wear and injuries. Use ? for the last exchange, [ and ] to page.
+                   Also works with --item-info ID and --monster-info ID.
   --injuries       Track body parts, pain, bleeding and treatment in survival or encounters.
                    Press f, then 1 torso, 2 head, 3/4 left/right arm, 5/6 left/right leg.
                    Press f again to cancel. Save with p even while selecting a body part.
@@ -202,6 +205,7 @@ fn main() -> Result<()> {
     let mut spawns = None;
     let mut survival = false;
     let mut injuries = false;
+    let mut combat = false;
     let mut wound = None;
     let mut encounter = None;
     let mut manual = false;
@@ -260,6 +264,11 @@ fn main() -> Result<()> {
                 };
                 ensure!(!*enabled, "{flag} can only be used once");
                 *enabled = true;
+                continue;
+            }
+            Some("--combat") => {
+                ensure!(!combat, "--combat can only be used once");
+                combat = true;
                 continue;
             }
             Some("--injuries") => {
@@ -417,11 +426,17 @@ fn main() -> Result<()> {
         );
         survival = true;
     }
-    let injury_start = (injuries || wound.is_some()).then_some(InjuryStart { wound });
+    let inspect = matches!(command, Command::ItemInfo(_) | Command::MonsterInfo(_));
+    ensure!(
+        !combat || survival || inspect,
+        "--combat requires --survival, --encounter, --item-info or --monster-info"
+    );
+    let injury_start =
+        (injuries || wound.is_some() || (combat && survival)).then_some(InjuryStart { wound });
     let custom_stats = stats != SurvivorOptions::default();
     ensure!(
-        load_path.is_none() || (seed.is_none() && !survival && injury_start.is_none() && !custom_stats && shelter_item.is_none() && kit == ShelterKit::Standard && weapon_wear.is_none() && !manual && !dangerous),
-        "--load restores its own seed, mode and survivor. Omit --seed, --survival, --injuries, --wound, --shelter-item, --water-kit, --armor-kit, --weapon-wear, pickup and survivor options"
+        load_path.is_none() || (seed.is_none() && !survival && !combat && injury_start.is_none() && !custom_stats && shelter_item.is_none() && kit == ShelterKit::Standard && weapon_wear.is_none() && !manual && !dangerous),
+        "--load restores its own seed, mode and survivor. Omit --seed, --survival, --combat, --injuries, --wound, --shelter-item, --water-kit, --armor-kit, --weapon-wear, pickup and survivor options"
     );
     ensure!(
         injury_start.is_none() || survival,
@@ -511,6 +526,7 @@ fn main() -> Result<()> {
         kit,
         weapon_wear,
         injury_start,
+        combat,
     };
     match command {
         Command::ListMonsters => {
@@ -525,6 +541,16 @@ fn main() -> Result<()> {
                 .with_context(|| format!("unknown concrete monster {id:?}. Use --list-monsters"))?;
             let mut fields = serde_json::to_value(def)?;
             fields["attitude"] = serde_json::to_value(def.attitude())?;
+            if combat {
+                let stats = &def.combat;
+                fields["combat"] = serde_json::json!({
+                    "melee_skill":stats.melee_skill,"dodge":stats.dodge,"size_penalty":stats.size_penalty,
+                    "melee_damage":stats.melee_damage,"zapback":stats.zapback,"acid_splash":stats.acid_splash,
+                    "can_bleed":stats.can_bleed,
+                    "resistance":type_values(|kind|stats.resistance(kind)),
+                    "immune":DamageType::ALL.into_iter().filter(|&kind|stats.immune(kind)).collect::<Vec<_>>(),
+                });
+            }
             println!("{}", serde_json::to_string_pretty(&fields)?);
         }
         Command::ListItems => {
@@ -538,9 +564,32 @@ fn main() -> Result<()> {
                 .item_kind(&id)
                 .with_context(|| format!("unknown concrete item {id:?}. Use --list-items"))?;
             let mut fields = serde_json::to_value(data.definition_for_item(item))?;
-            fields["weapon"] = serde_json::to_value(data.weapon_stats(item))?;
-            if let Some(armor) = data.armor_stats(item) {
+            let weapon = if combat {
+                data.combat_weapon_stats(item)
+            } else {
+                data.weapon_stats(item)
+            };
+            fields["weapon"] = serde_json::to_value(weapon)?;
+            let stats = if combat {
+                data.combat_armor_stats(item)
+            } else {
+                data.armor_stats(item)
+            };
+            if let Some(armor) = stats {
                 fields["armor"] = armor_report(armor, None);
+                if let Some(profile) = data.armor_profile(item).filter(|_| combat) {
+                    armor_details(&mut fields["armor"], profile, 0);
+                }
+            }
+            if combat {
+                if let Some(def) = data.definition_for_item(item) {
+                    fields["conductive"] = def.conductive.into();
+                    if weapon.is_some() {
+                        fields["durability"] = serde_json::to_value(data.combat_durability(item))?;
+                        fields["weapon"]["edge"] = serde_json::to_value(def.edge_type())?;
+                        fields["weapon"]["edge_damage"] = def.cutting_at_level(0).into();
+                    }
+                }
             }
             println!("{}", serde_json::to_string_pretty(&fields)?);
         }
@@ -568,6 +617,18 @@ fn main() -> Result<()> {
                     " survival=true zombies={}",
                     mission.world.zombies().len()
                 ));
+                if combat {
+                    let kinds = || data.item_ids().filter_map(|id| data.item_kind(id));
+                    let weapons = kinds()
+                        .filter(|&k| data.combat_weapon_stats(k).is_some())
+                        .count();
+                    let armor = kinds()
+                        .filter(|&k| data.combat_armor_stats(k).is_some())
+                        .count();
+                    suffix.push_str(&format!(
+                        " combat=true combat_weapons={weapons} combat_armor={armor}"
+                    ));
+                }
                 if let Some(injuries) = mission.world.injuries() {
                     suffix.push_str(" injuries=true");
                     for (part, state) in injuries.parts() {
@@ -629,6 +690,9 @@ fn main() -> Result<()> {
                     Some(_) => eprintln!("seed={seed} survival=true"),
                     None => eprintln!("seed={seed}"),
                 }
+            }
+            if combat {
+                eprintln!("combat=true");
             }
             if let Some(options) = injury_start {
                 eprintln!("injuries=true");
@@ -722,6 +786,10 @@ fn main() -> Result<()> {
                 if session.mode == Mode::Treat {
                     state["treatment_pending"] = true.into();
                 }
+                if session.mode == Mode::Combat {
+                    state["combat_page"] = (session.combat_page + 1).into();
+                    state["combat_pages"] = session.combat_pages().into();
+                }
                 println!("{state}");
             } else if !interactive {
                 println!(
@@ -748,6 +816,22 @@ fn winning_route(session: &Session) -> Result<String> {
     Ok(route)
 }
 
+fn type_values(value: impl Fn(DamageType) -> u32) -> serde_json::Value {
+    DamageType::ALL
+        .into_iter()
+        .map(|kind| (kind.id().to_owned(), serde_json::Value::from(value(kind))))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+fn armor_details(fields: &mut serde_json::Value, profile: crt_core::ArmorProfile, damage: u32) {
+    fields["layer"] = serde_json::json!(profile.layer);
+    fields["damage"] = damage.into();
+    fields["max_damage"] = profile.max_damage.into();
+    fields["damage_level"] = profile.damage_level(damage).into();
+    fields["resistance"] = type_values(|kind| u32::from(profile.resistance(kind, damage)));
+}
+
 /// List the actual side of a worn shield. Before a side is chosen, use the
 /// original either-side tokens instead of implying that both arms are covered.
 fn armor_report(stats: ArmorStats, side: Option<Side>) -> serde_json::Value {
@@ -756,8 +840,10 @@ fn armor_report(stats: ArmorStats, side: Option<Side>) -> serde_json::Value {
         "shield"
     } else if stats.is_gloves() {
         "gloves"
-    } else {
+    } else if stats.covers(BodyPart::Torso) {
         "torso"
+    } else {
+        "clothing"
     };
     if stats.is_shield() && side.is_none() {
         covers.push("arm_either");
@@ -883,7 +969,18 @@ fn report(game: &Mission) -> serde_json::Value {
             "covers": covers,
         });
         let world = &game.world;
-        if game.has_armor_kit()
+        if world.combat_enabled() {
+            result["combat"] = true.into();
+            result["combat_report"] = json!(world.combat_report());
+            result["equipment"]["worn"] = world
+                .worn_armor_ids()
+                .map(serde_json::Value::from)
+                .collect();
+            result["equipment"]["torso_encumbrance"] =
+                world.clothing_encumbrance(BodyPart::Torso).into();
+        }
+        if world.combat_enabled()
+            || game.has_armor_kit()
             || world.gloves_instance().is_some()
             || world.shield_instance().is_some()
             || game
@@ -908,26 +1005,28 @@ fn report(game: &Mission) -> serde_json::Value {
                 "blocked": game.world.last_hit_blocked(),
             });
         }
-        if game.encounter.is_some() {
-            result["monsters"] = game
-                .world
-                .monsters()
-                .iter()
-                .map(|m| {
-                    json!({
-                        "id": m.kind.id(), "position": [m.position.x,m.position.y], "hp": m.hp,
-                        "attitude": m.attitude(point),
-                    })
-                })
-                .collect();
+        let actors = if game.encounter.is_some() {
+            "monsters"
         } else {
-            result["zombies"] = game
-            .world
-            .zombies()
+            "zombies"
+        };
+        result[actors] = world
+            .monsters()
             .iter()
-            .map(|z| json!({"id": z.kind.id(), "position": [z.position.x, z.position.y], "hp": z.hp}))
+            .map(|m| {
+                let mut actor = json!({
+                    "id": m.kind.id(), "position": [m.position.x,m.position.y], "hp": m.hp,
+                });
+                if game.encounter.is_some() {
+                    actor["attitude"] = json!(m.attitude(point));
+                }
+                if world.combat_enabled() {
+                    actor["bleeding"] = m.bleeding.into();
+                    actor["bleed_seconds"] = m.bleed_seconds.into();
+                }
+                actor
+            })
             .collect();
-        }
     }
     if game.survival || game.world.manual_pickup() {
         result["item_instances"] = game
@@ -951,10 +1050,27 @@ fn report(game: &Mission) -> serde_json::Value {
                             None
                         };
                         instance["armor"] = armor_report(stats, side);
+                        if let Some(profile) = game
+                            .world
+                            .armor_profile(it.kind)
+                            .filter(|_| game.world.combat_enabled())
+                        {
+                            armor_details(
+                                &mut instance["armor"],
+                                profile,
+                                game.world.armor_damage(it.id).expect("armor"),
+                            );
+                        }
                     }
                 }
                 if let Some(condition) = game.world.weapon_condition(it.id) {
                     instance["weapon_condition"] = json!(condition);
+                    if game.world.combat_enabled() {
+                        let def = game.world.item_definition(it.kind).expect("weapon");
+                        instance["weapon_condition"]["edge"] = json!(def.edge_type());
+                        instance["weapon_condition"]["edge_damage"] =
+                            def.cutting_at_level(condition.level).into();
+                    }
                     instance["wear_one_in"] = json!(game.world.wear_chance(it.kind));
                 }
                 if let Some(cell) = game.world.battery(it.id) {

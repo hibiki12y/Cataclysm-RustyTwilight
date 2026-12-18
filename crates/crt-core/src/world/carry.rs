@@ -117,7 +117,7 @@ impl World<'_> {
     /// Count each carried batch once. Pack volumes round independently, so
     /// summing the total number of applications first would lose precision.
     pub fn load(&self) -> Load {
-        self.load_with(self.weapon_instance(), self.items.worn, None)
+        self.load_with(self.weapon_instance(), &self.items.worn, None)
     }
 
     /// An upper bound avoids replaying routes on maps where even collecting
@@ -136,7 +136,7 @@ impl World<'_> {
         full.speed() < load.speed()
     }
 
-    fn load_with(&self, weapon: Option<u64>, worn: Worn, dropped: Option<u64>) -> Load {
+    fn load_with(&self, weapon: Option<u64>, worn: &Worn, dropped: Option<u64>) -> Load {
         let mut load = Load {
             capacity_mg: self.survivor.map_or(u64::MAX, Survivor::weight_capacity_mg),
             storage_ml: worn
@@ -172,7 +172,7 @@ impl World<'_> {
     pub(super) fn fits_equipment(
         &self,
         weapon: Option<u64>,
-        worn: Worn,
+        worn: &Worn,
         dropped: Option<u64>,
     ) -> bool {
         if self.survivor.is_none() {

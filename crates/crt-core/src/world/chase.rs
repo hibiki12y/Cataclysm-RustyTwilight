@@ -28,6 +28,9 @@ impl World<'_> {
             if self.hp == 0 {
                 return;
             }
+            if self.combat_enabled() && now / SCALE != (now - u64::from(slice)) / SCALE {
+                self.advance_monster_bleeding(now / SCALE);
+            }
             for index in 0..self.zombies.len() {
                 let speed = self.zombies[index].stats.speed;
                 self.zombies[index].credit += u64::from(slice) * u64::from(speed);
@@ -41,6 +44,11 @@ impl World<'_> {
 
     fn act(&mut self, index: usize, now: u64) {
         loop {
+            let typed_attack = self.combat_enabled()
+                && self.zombies[index].stats.melee_dice_sides == 0
+                && self
+                    .monster_definition(self.zombies[index].kind)
+                    .is_some_and(|def| def.combat.melee_damage.iter().any(|unit| unit.amount > 0));
             let zombie = &mut self.zombies[index];
             let pos = zombie.position;
             let distance = range(pos, self.player);
@@ -89,7 +97,7 @@ impl World<'_> {
             } else if distance == 1 {
                 if attitude == MonsterAttitude::Follow
                     || zombie.stats.melee_dice == 0
-                    || zombie.stats.melee_dice_sides == 0
+                    || (zombie.stats.melee_dice_sides == 0 && !typed_attack)
                 {
                     zombie.credit = 0;
                     return;
@@ -98,7 +106,11 @@ impl World<'_> {
                     return;
                 }
                 let stats = zombie.stats;
-                self.take_hit(stats);
+                if self.combat_enabled() {
+                    self.monster_strike(index, now);
+                } else {
+                    self.take_hit(stats);
+                }
                 if self.hp == 0 {
                     return;
                 }
@@ -121,7 +133,7 @@ impl World<'_> {
     }
 
     /// BN's neutral, same-size hit distribution. The catalog guarantees a positive total.
-    fn roll_hit_part(&mut self) -> BodyPart {
+    pub(super) fn roll_hit_part(&mut self) -> BodyPart {
         let weights = self.map.catalog().hit_weights();
         let mut ticket = self
             .hit_rolls
@@ -136,10 +148,7 @@ impl World<'_> {
     }
 
     fn take_hit(&mut self, stats: ZombieStats) {
-        let mut damage = 0;
-        for _ in 0..stats.melee_dice {
-            damage += 1 + self.combat.below(u64::from(stats.melee_dice_sides)) as u16;
-        }
+        let damage = self.roll_melee_dice(stats);
         let part = self.roll_hit_part();
         // Roll even when unarmored, so changing equipment never changes future hit locations.
         let coverage_roll = 1 + self.hit_rolls.below(100);
@@ -162,6 +171,15 @@ impl World<'_> {
         self.last_hit = Some((part, blocked));
         self.blocked_damage = self.blocked_damage.saturating_add(blocked);
         self.receive_damage(part, damage - blocked, super::InjuryKind::Bash);
+    }
+
+    pub(super) fn roll_melee_dice(&mut self, stats: ZombieStats) -> u16 {
+        if stats.melee_dice_sides == 0 {
+            return 0;
+        }
+        (0..stats.melee_dice)
+            .map(|_| 1 + self.combat.below(u64::from(stats.melee_dice_sides)) as u16)
+            .sum()
     }
 
     fn monster_step_cost(&self, actor: &Zombie, from: Point, to: Point) -> Option<u32> {

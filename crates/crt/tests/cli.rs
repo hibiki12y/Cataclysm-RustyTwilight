@@ -1362,3 +1362,52 @@ fn wounded_valley_route_collects_dressings_and_treats_the_correct_leg() {
         assert_eq!(moves + left, (moves * 7).div_ceil(500) * 100);
     }
 }
+
+/// Inspect an actual blade, a layered vest and a monster. Compare with
+/// the game's resolved values before running the route in the same mode.
+#[test]
+fn detailed_combat_queries_and_both_valley_routes_agree() {
+    let info = |args: &[&str]| -> Value { serde_json::from_str(&success(args)).unwrap() };
+    let old = info(&["--item-info", "scalpel"]);
+    assert!(old["weapon"].is_null());
+    let blade = info(&["--combat", "--item-info", "scalpel"]);
+    assert_eq!(blade["weapon"]["edge"], "stab");
+    assert_eq!(blade["weapon"]["edge_damage"], 7);
+    let vest = info(&["--combat", "--item-info", "kevlar"]);
+    assert_eq!(vest["armor"]["resistance"]["bullet"], 36);
+    assert_eq!(vest["armor"]["resistance"]["cut"], 24);
+    let zed = info(&["--monster-info", "mon_zombie_prisoner", "--combat"]);
+    assert_eq!(zed["combat"]["melee_skill"], 4);
+    let data = success(&["--survival", "--combat", "--check-data"]);
+    assert!(
+        data.contains("combat_weapons=740 combat_armor=436 injuries=true"),
+        "{data}"
+    );
+    for pickup in [&[][..], &["--manual-pickup"]] {
+        let start = [&["--survival", "--combat"][..], pickup].concat();
+        let keys = success(&[start.as_slice(), &["--route"]].concat());
+        let done = info(&[start.as_slice(), &["--replay", keys.trim()]].concat());
+        assert_eq!(done["phase"], "transmitted");
+        assert_eq!(done["combat"], true);
+        assert_eq!(done["equipment"]["worn"], json!([5, 6]));
+        assert!(done["kills"].as_u64().unwrap() > 0);
+    }
+}
+
+/// Combat and its history key are opt-in. Keep old saves, catalog commands
+/// and the non-survival relay from silently selecting the new rules.
+#[test]
+fn reject_incompatible_combat_options_and_modes() {
+    for args in [
+        &["--combat", "--replay", ""][..],
+        &["--combat", "--seed", "42", "--demo"],
+        &["--combat", "--list-items"],
+        &["--survival", "--combat", "--combat"],
+        &["--survival", "--replay", "?"],
+        &["--survival", "--combat", "--replay", "?s"],
+        &["--load", "nowhere", "--combat"],
+    ] {
+        let out = run(args);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{args:?}");
+    }
+}

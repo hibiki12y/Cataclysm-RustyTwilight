@@ -223,7 +223,7 @@ impl ArmorStats {
     }
 
     pub(super) fn read(item: Item, def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {
-        let mut hand_armor = match (item, def.id.as_str()) {
+        let hand_armor = match (item, def.id.as_str()) {
             (Item::Jacket | Item::Kevlar, _) => None,
             (Item::Dynamic(_), "gloves_leather" | "gauntlet_fencing" | "gauntlet_fencing_l") => {
                 Some(HandArmor::Gloves {
@@ -239,6 +239,46 @@ impl ArmorStats {
             }
             _ => return Ok(None),
         };
+        Self::from_fields(record, hand_armor)
+    }
+
+    /// Plain single-coverage clothing can use the existing hit targets. Leave
+    /// mounted plates, segmented armor and specialty equipment as ordinary loot.
+    pub(super) fn garment(def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {
+        if !record["material_thickness"].as_u64().is_some_and(|n| n > 0)
+            || !record["coverage"]
+                .as_u64()
+                .is_some_and(|n| (1..=100).contains(&n))
+            || record.get("armor_portion_data").is_some()
+            || record.get("consumed_slots").is_some()
+            || def.flags.iter().any(|flag| {
+                matches!(
+                    flag.as_str(),
+                    "POWERARMOR_EXO"
+                        | "POWERARMOR_EXTERNAL"
+                        | "POWERARMOR_PLATING"
+                        | "POWERARMOR_MOD"
+                        | "ARMOR_PLATE"
+                        | "BLOCK_WHILE_WORN"
+                )
+            })
+        {
+            return Ok(None);
+        }
+        let Some(parts) = string_set(&record["covers"]).ok() else {
+            return Ok(None);
+        };
+        if parts.is_empty()
+            || !parts
+                .iter()
+                .all(|p| matches!(p.as_str(), "arms" | "legs") || BodyPart::from_id(p).is_some())
+        {
+            return Ok(None);
+        }
+        Self::from_fields(record, None)
+    }
+
+    fn from_fields(record: &Value, mut hand_armor: Option<HandArmor>) -> Result<Option<Self>> {
         let protection = positive(record, "material_thickness")?;
         let encumbrance = match record.get("encumbrance") {
             None => 0,

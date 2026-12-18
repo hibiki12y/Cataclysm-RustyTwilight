@@ -28,6 +28,7 @@ enum Revision {
     HandArmor,
     Encounters,
     Injuries,
+    Combat,
 }
 
 impl Revision {
@@ -40,6 +41,7 @@ impl Revision {
             "0.13.4" => Self::HandArmor,
             "0.14.0" => Self::Encounters,
             "0.15.0" => Self::Injuries,
+            "0.16.0" => Self::Combat,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -69,6 +71,10 @@ pub(crate) struct Checkpoint {
     weapon_wear: Option<WeaponWear>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     injury_start: Option<InjuryStart>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    combat: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    combat_page: usize,
     actions: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     legacy_pickup: Option<u64>,
@@ -84,6 +90,10 @@ pub(crate) struct Checkpoint {
 struct FileContents {
     game: Checkpoint,
     checksum: u64,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 // FNV-1a over a stable byte representation detects accidental corruption across platforms.
@@ -204,6 +214,41 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
     if let Some(start) = initial.injury_start {
         serde_json::to_writer(&mut bytes, &(start, data.injury_rules()))?;
     }
+    if initial.world.combat_enabled() {
+        // Compact item and monster indexes are catalog-local. Tie only the
+        // resolved combat rules of entities in the starting world to this run.
+        serde_json::to_writer(&mut bytes, "combat")?;
+        let mut items = initial
+            .world
+            .instances()
+            .map(|it| (data.item_id(it.kind), it.kind))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        for actor in initial.world.monsters() {
+            let def = data.monster_definition(actor.kind.id());
+            // Valley actors use their BN flags and faction data as well as
+            // the melee and resistance fields used by encounters.
+            serde_json::to_writer(&mut bytes, &(actor.kind.id(), def, def.map(|d| &d.combat)))?;
+            items.extend(
+                actor
+                    .death_loot()
+                    .iter()
+                    .map(|&(kind, _)| (data.item_id(kind), kind)),
+            );
+        }
+        for (id, kind) in items {
+            serde_json::to_writer(
+                &mut bytes,
+                &(
+                    id,
+                    data.combat_weapon_stats(kind),
+                    data.combat_durability(kind),
+                    data.combat_armor_stats(kind),
+                    data.armor_profile(kind),
+                    data.item_definition(id).map(|d| d.conductive),
+                ),
+            )?;
+        }
+    }
     Ok(checksum(&bytes))
 }
 
@@ -294,6 +339,18 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     ensure!(
         game.mode != Mode::Treat || game.injury_start.is_some(),
         "invalid treatment mode"
+    );
+    ensure!(
+        !game.combat || (revision >= Revision::Combat && game.injury_start.is_some()),
+        "invalid saved combat rules"
+    );
+    ensure!(
+        if game.mode == Mode::Combat {
+            game.combat
+        } else {
+            game.combat_page == 0
+        },
+        "invalid combat log"
     );
     ensure!(
         game.survival || game.mode != Mode::Reach,
@@ -403,6 +460,7 @@ pub fn restore<'a>(
         // Pre-wear missions retain their original timing and combat rolls.
         weapon_wear: saved.weapon_wear.unwrap_or(WeaponWear::Legacy),
         injury_start: saved.injury_start,
+        combat: saved.combat,
     }
     .build(data, maps)?;
     ensure!(
@@ -427,6 +485,11 @@ pub fn restore<'a>(
         saved.menu.valid_source(&session.mission.world, saved.mode),
         "invalid saved item selection"
     );
+    ensure!(
+        saved.combat_page < session.combat_pages(),
+        "invalid combat log page"
+    );
+    session.combat_page = saved.combat_page;
     session.mode = saved.mode;
     session.menu = saved.menu;
     session.guide = saved.guide;
@@ -460,6 +523,8 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .survival
             .then(|| session.initial.world.weapon_wear()),
         injury_start: session.initial.injury_start,
+        combat: session.initial.world.combat_enabled(),
+        combat_page: session.combat_page,
         actions: session.commands().to_owned(),
         legacy_pickup: session.legacy_pickup,
         menu: session.menu.clone(),

@@ -1,0 +1,198 @@
+//! Outer-to-inner damage mitigation, per-copy armor wear and contact defenses.
+
+use super::{ArmorDamage, AttackReport, CombatReport, DamageReport};
+use crate::{random::Random, ArmorProfile, BodyPart, DamageType, DamageUnit, Side, World};
+
+/// Character::armor_absorb with NEW_ARMOR_CALCULATION enabled. The chance to
+/// chip a garment uses incoming damage, even when all of it was absorbed.
+fn wear(rolls: &mut Random, armor: ArmorProfile, unit: DamageUnit) -> u32 {
+    if armor.unbreakable
+        || armor.own_resistance(unit.kind) > 1000
+        || rolls.below(u64::from(armor.covered_parts.max(1))) != 0
+    {
+        return 0;
+    }
+    let raw = u64::from(unit.amount);
+    let chip = u64::from(armor.chip_resistance);
+    let resisted = if raw >= chip {
+        rolls.below(raw) < chip
+    } else {
+        rolls.below(100) != 0
+    };
+    if resisted || rolls.below(if armor.sturdy { 3 } else { 2 }) != 0 {
+        return 0;
+    }
+    if armor.fragile {
+        2 + rolls.below(2) as u32
+    } else {
+        1
+    }
+}
+
+impl World<'_> {
+    /// Acid on a bare hand uses the corresponding arm HP pool, but coverage
+    /// comes from gloves and shields. Ordinary attacks hit the selected part.
+    fn protect(&mut self, part: BodyPart, unit: &mut DamageUnit, hand: Option<Side>) {
+        let mut layers: Vec<_> = self
+            .worn_armor_ids()
+            .filter_map(|id| {
+                let item = self.instance(id)?.kind;
+                let armor = self.armor_stats(item)?;
+                let covered = hand.map_or_else(
+                    || armor.covers_on(part, self.shield_side()),
+                    |side| armor.covers_hand(side, self.shield_side()),
+                );
+                if !covered {
+                    return None;
+                }
+                Some((id, item, armor.coverage, self.armor_profile(item)?))
+            })
+            .collect();
+        layers.sort_by_key(|(_, _, _, profile)| profile.layer);
+        for (id, item, coverage, profile) in layers.into_iter().rev() {
+            if unit.amount == 0 {
+                break;
+            }
+            if self.combat_state().armor.below(100) >= u64::from(coverage) {
+                continue;
+            }
+            let damage = self.armor_damage(id).expect("worn armor");
+            let incoming = *unit;
+            unit.mitigate(u32::from(profile.resistance(unit.kind, damage)));
+            let increment = wear(&mut self.combat_state().armor, profile, incoming);
+            if increment == 0 {
+                continue;
+            }
+            let damage = damage.saturating_add(increment);
+            let destroyed = damage > profile.max_damage;
+            let item_id = self.item_definition(item).expect("worn armor").id.clone();
+            if destroyed {
+                self.destroy_armor(id);
+            } else {
+                self.set_armor_damage(id, damage);
+            }
+            self.combat_state()
+                .report
+                .get_or_insert_with(CombatReport::default)
+                .armor_damage
+                .push(ArmorDamage {
+                    id,
+                    item,
+                    item_id,
+                    damage,
+                    destroyed,
+                });
+        }
+    }
+
+    pub(super) fn resolve_incoming(
+        &mut self,
+        mut report: AttackReport,
+        part: BodyPart,
+        units: Vec<DamageUnit>,
+        bleed_flag: bool,
+    ) {
+        report.part = Some(part);
+        let mut blocked = 0_u16;
+        for mut unit in units {
+            let raw = unit.amount;
+            let hand = if report.retaliation && unit.kind == DamageType::Acid {
+                Some(if part == BodyPart::ArmL {
+                    Side::Left
+                } else {
+                    Side::Right
+                })
+            } else {
+                None
+            };
+            self.protect(part, &mut unit, hand);
+            let prevented = raw - unit.amount;
+            blocked = blocked.saturating_add(prevented);
+            report.damage.push(DamageReport {
+                kind: unit.kind,
+                raw,
+                blocked: prevented,
+                dealt: unit.amount,
+            });
+        }
+        self.last_hit = Some((part, blocked));
+        self.blocked_damage = self.blocked_damage.saturating_add(blocked);
+        let before = self.injuries().expect("combat survivor").part(part).hp;
+        self.receive_units(
+            part,
+            report.damage.iter().map(|row| (row.kind, row.dealt)),
+            bleed_flag,
+        );
+        report.cap_damage(before);
+        self.combat_state().record(report);
+    }
+
+    fn insulated(&self) -> bool {
+        if self
+            .weapon()
+            .and_then(|item| self.item_definition(item))
+            .is_some_and(|def| !def.conductive)
+        {
+            return true;
+        }
+        self.worn_armor_ids().any(|id| {
+            let item = self.instance(id).expect("worn item").kind;
+            self.armor_stats(item).is_some_and(|armor| {
+                armor.coverage >= 95
+                    && [Side::Left, Side::Right]
+                        .into_iter()
+                        .any(|side| armor.covers_hand(side, self.shield_side()))
+                    && self
+                        .item_definition(item)
+                        .is_some_and(|def| !def.conductive)
+            })
+        })
+    }
+
+    /// monster::on_hit tests even a killing strike. Resolve direct contact
+    /// before wear can remove the weapon that conducted or insulated the hit.
+    pub(in crate::world) fn contact_retaliation(&mut self) {
+        let target = self.last_target.expect("successful strike");
+        let Some(def) = self.monster_definition(target) else {
+            return;
+        };
+        let (kind, parts) = if let Some(chance) = def.combat.zapback {
+            if self.combat_state().rolls.below(101) > u64::from(chance) || self.insulated() {
+                return;
+            }
+            (DamageType::Electric, vec![BodyPart::ArmL, BodyPart::ArmR])
+        } else if let Some(chance) = def.combat.acid_splash {
+            if self.combat_state().rolls.below(101) > u64::from(chance)
+                || self
+                    .weapon()
+                    .and_then(|item| self.item_definition(item))
+                    .is_some_and(|def| !def.flags.contains("UNARMED_WEAPON"))
+            {
+                return;
+            }
+            let arm = if self.combat_state().rolls.below(2) == 0 {
+                BodyPart::ArmL
+            } else {
+                BodyPart::ArmR
+            };
+            (DamageType::Acid, vec![arm])
+        } else {
+            return;
+        };
+        let amount = (1 + self.combat_state().rolls.below(5)) as u16;
+        for part in parts {
+            let mut report = AttackReport::incoming(target, 0, 0);
+            report.retaliation = true;
+            self.resolve_incoming(
+                report,
+                part,
+                vec![DamageUnit {
+                    kind,
+                    amount,
+                    penetration: 0,
+                }],
+                false,
+            );
+        }
+    }
+}

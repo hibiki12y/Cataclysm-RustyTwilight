@@ -1,5 +1,7 @@
+mod combat;
 mod items;
 
+pub(crate) use combat::CombatPage;
 pub use items::{ItemMenu, PowerMode, Sort};
 
 use anyhow::{bail, ensure, Context, Result};
@@ -20,6 +22,7 @@ pub enum Mode {
     Close,
     Reach,
     Treat,
+    Combat,
     Overmap,
     Inventory,
     Nearby,
@@ -102,6 +105,7 @@ pub struct Session<'a> {
     pub(crate) initial: Mission<'a>,
     pub mission: Mission<'a>,
     pub mode: Mode,
+    pub combat_page: usize,
     pub menu: ItemMenu,
     pub guide: bool,
     pub notice: Option<Notice>,
@@ -118,6 +122,7 @@ impl<'a> Session<'a> {
             initial: mission.clone(),
             mission,
             mode: Mode::Move,
+            combat_page: 0,
             menu: ItemMenu::default(),
             guide: false,
             notice: None,
@@ -252,6 +257,14 @@ impl<'a> Session<'a> {
         if self.mode.item_list() && (key != 'r' || self.menu.editing) {
             return self.item_key(key);
         }
+        if self.mode == Mode::Combat && key != 'r' {
+            return self.combat_key(key);
+        }
+        if self.mode == Mode::Move && key == '?' && self.mission.world.combat_enabled() {
+            // The final exchange is still useful after death or transmission.
+            self.mode = Mode::Combat;
+            return Ok(());
+        }
         if self.mode == Mode::Treat && key != 'r' {
             if key == 'f' {
                 self.cancel();
@@ -281,9 +294,11 @@ impl<'a> Session<'a> {
         }
         if self.mission.survival {
             let gear = if key == '=' {
-                self.mission
-                    .extra_item()
-                    .filter(|&item| self.mission.world.weapon_stats(item).is_some())
+                let world = &self.mission.world;
+                self.mission.extra_item().filter(|&item| {
+                    world.weapon_stats(item).is_some()
+                        || (world.combat_enabled() && world.armor_stats(item).is_some())
+                })
             } else {
                 gear_for_key(key)
             };
@@ -372,6 +387,7 @@ impl<'a> Session<'a> {
             | Mode::Inventory
             | Mode::Reach
             | Mode::Treat
+            | Mode::Combat
             | Mode::Nearby
             | Mode::Carried => {
                 unreachable!("modal input handled above")

@@ -6,6 +6,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
+use super::protection::{Material, MaterialEdit};
 use super::ItemDefinition;
 use crate::MOVES_PER_TURN;
 
@@ -33,14 +34,14 @@ impl ItemDefinition {
 /// mandatory chip_resist field can also be inherited from a material template.
 #[derive(Default)]
 pub(super) struct Materials {
-    values: BTreeMap<String, i32>,
+    values: BTreeMap<String, Material>,
     deferred: Vec<MaterialCopy>,
 }
 
 struct MaterialCopy {
     id: String,
     parent: String,
-    chips: Option<i32>,
+    edit: MaterialEdit,
 }
 
 impl Materials {
@@ -52,15 +53,7 @@ impl Materials {
         .as_str()
         .filter(|id| !id.is_empty())
         .context("invalid material id")?;
-        let chips = record
-            .get("chip_resist")
-            .map(|chips| {
-                chips
-                    .as_i64()
-                    .and_then(|n| i32::try_from(n).ok())
-                    .with_context(|| format!("invalid chip_resist for material {id}"))
-            })
-            .transpose()?;
+        let edit = MaterialEdit::read(record, id)?;
         if let Some(parent) = record.get("copy-from") {
             let parent = parent
                 .as_str()
@@ -69,11 +62,10 @@ impl Materials {
             self.copy(MaterialCopy {
                 id: id.to_owned(),
                 parent: parent.to_owned(),
-                chips,
+                edit,
             });
         } else {
-            let chips = chips.with_context(|| format!("missing chip_resist for material {id}"))?;
-            self.values.insert(id.to_owned(), chips);
+            self.values.insert(id.to_owned(), edit.root(id)?);
         }
         Ok(())
     }
@@ -82,14 +74,13 @@ impl Materials {
     // must not retroactively change children already loaded.
     fn copy(&mut self, source: MaterialCopy) {
         if let Some(&parent) = self.values.get(&source.parent) {
-            self.values
-                .insert(source.id, source.chips.unwrap_or(parent));
+            self.values.insert(source.id, source.edit.apply(parent));
         } else {
             self.deferred.push(source);
         }
     }
 
-    pub(super) fn resolve(mut self) -> Result<BTreeMap<String, i32>> {
+    pub(super) fn resolve(mut self) -> Result<BTreeMap<String, Material>> {
         while !self.deferred.is_empty() {
             let pending = std::mem::take(&mut self.deferred);
             let count = pending.len();
@@ -141,8 +132,12 @@ impl WeaponStats {
     }
 
     pub(super) fn read(item: &ItemDefinition, dimensionless: bool) -> Result<Self> {
+        ensure!(item.bashing > 0, "expected positive bashing");
+        Self::melee(item, dimensionless)
+    }
+
+    pub(super) fn melee(item: &ItemDefinition, dimensionless: bool) -> Result<Self> {
         let bashing = u16::try_from(item.bashing).context("bashing exceeds 65535")?;
-        ensure!(bashing > 0, "expected positive bashing");
         let (attack_cost, weight_mg) = if dimensionless {
             // Small terrain and combat fixtures can omit both measurements.
             (MOVES_PER_TURN, 0)

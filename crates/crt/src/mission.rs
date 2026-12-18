@@ -137,6 +137,7 @@ pub struct Start<'s> {
     pub kit: ShelterKit,
     pub weapon_wear: WeaponWear,
     pub injury_start: Option<InjuryStart>,
+    pub combat: bool,
 }
 
 impl Start<'_> {
@@ -151,7 +152,7 @@ impl Start<'_> {
                 self.pickup,
                 self.weapon_wear,
             )?
-            .with_injuries(self.injury_start);
+            .with_rules(self.injury_start, self.combat);
         }
         if let Some(seed) = self.seed {
             return Mission::prepare_valley(data, seed, self)
@@ -352,7 +353,7 @@ impl<'a> Mission<'a> {
             phase: Phase::FindBattery,
             last: None,
         };
-        game.with_injuries(injury_start)
+        game.with_rules(injury_start, options.combat)
     }
 
     /// Replay the starting equipment and both route legs using the actual
@@ -397,6 +398,23 @@ impl<'a> Mission<'a> {
                 trial.player() == start && trial.bat_equipped() && trial.jacket_equipped(),
                 "could not collect shelter gear on seed {seed}"
             );
+        }
+        // The vest goes under the jacket. Move into reach of both eastern
+        // squares to pick it up even when automatic collection is disabled.
+        if world.combat_enabled() {
+            let east = Action::Step(Direction::East);
+            trial.apply(east);
+            solution.push(east);
+            if trial.hp() == 0 {
+                return Ok(false);
+            }
+            collect(&mut trial, &mut solution, Item::Kevlar)?;
+            let west = Action::Step(Direction::West);
+            trial.apply(west);
+            solution.push(west);
+            if trial.hp() == 0 {
+                return Ok(false);
+            }
         }
         // Use an adjacent supply stack for an open cut before leaving
         // the shelter. The same treatment rolls are replayed in live play.
@@ -465,8 +483,14 @@ impl<'a> Mission<'a> {
         Ok(true)
     }
 
-    /// Old saves and short missions retain their single health pool.
-    pub fn with_injuries(mut self, start: Option<InjuryStart>) -> Result<Self> {
+    #[cfg(test)]
+    pub fn with_injuries(self, start: Option<InjuryStart>) -> Result<Self> {
+        self.with_rules(start, false)
+    }
+
+    /// Enable all selected rules before the trial used to price the route.
+    fn with_rules(mut self, start: Option<InjuryStart>, combat: bool) -> Result<Self> {
+        let start = start.or_else(|| combat.then(InjuryStart::default));
         let baseline = (start.is_some() && self.valley.is_some()).then(|| self.clone());
         if start.is_some() {
             self.world.enable_injuries()?;
@@ -476,6 +500,9 @@ impl<'a> Mission<'a> {
             self.world
                 .injure_with(wound.part, wound.damage, wound.kind)?;
             ensure!(self.world.hp() > 0, "the starting wound would be fatal");
+        }
+        if combat {
+            self.world.enable_combat()?;
         }
         self.injury_start = start;
         if self.valley.is_some() && !self.plan_valley()? {
@@ -612,8 +639,14 @@ fn walk_to_relay(
         };
         let mut expected = trial.elapsed_moves() + route.moves;
         for (index, &step) in route.steps.iter().enumerate() {
-            // A strike replaces this step. Retry the original direction once the way clears.
+            // A target immune to the remaining weapons cannot be displaced.
+            // Bound attempts so even a modded stalemate leaves play accessible.
+            let mut attempts = 0;
             loop {
+                attempts += 1;
+                if trial.combat_enabled() && attempts > 128 {
+                    return Ok(false);
+                }
                 // A hit can change stamina and therefore the cost of the next swing.
                 let swing = trial.elapsed_cost(trial.attack_cost());
                 let outcome = trial.apply(Action::Step(step));
@@ -622,7 +655,7 @@ fn walk_to_relay(
                 }
                 ensure!(outcome != Outcome::Blocked, "blocked route on seed {seed}");
                 solution.push(Action::Step(step));
-                if !matches!(outcome, Outcome::Hit | Outcome::Killed) {
+                if !matches!(outcome, Outcome::Hit | Outcome::Killed | Outcome::Missed) {
                     break;
                 }
                 expected += u64::from(swing);
@@ -672,7 +705,8 @@ fn collect(world: &mut World, solution: &mut Vec<Action>, kind: Item) -> Result<
         world.item_id(kind)
     );
     solution.push(action);
-    if matches!(kind, Item::Bat | Item::Jacket) && !world.instance(id).is_some_and(|it| it.equipped)
+    if matches!(kind, Item::Bat | Item::Jacket | Item::Kevlar)
+        && !world.instance(id).is_some_and(|it| it.equipped)
     {
         let equip = Action::ToggleInstance(id);
         world.apply(equip);

@@ -7,9 +7,9 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    Action, ArmorStats, BodyPart, Catalog, Definition, Direction, Distance, FactionRelation,
-    InjuryKind, Item, Load, MapLibrary, MapSpec, MonsterAttitude, Outcome, Point, Side, SpawnKind,
-    Survivor, World, ZombieKind,
+    Action, ArmorStats, BodyPart, Catalog, DamageType, DamageUnit, Definition, Direction, Distance,
+    FactionRelation, InjuryKind, Item, Load, MapLibrary, MapSpec, MonsterAttitude, Outcome, Point,
+    Side, SpawnKind, Survivor, World, ZombieKind,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -27,6 +27,7 @@ struct Reference {
     survivor: BTreeMap<String, u32>,
     movement: BTreeMap<String, u32>,
     injuries: BTreeMap<String, Value>,
+    combat: BTreeMap<String, Value>,
     item_access: BTreeMap<String, bool>,
     carry: BTreeMap<String, Value>,
     containers: BTreeMap<String, Value>,
@@ -598,6 +599,187 @@ fn compare_injuries(data: &Catalog, expected: &BTreeMap<String, Value>) -> Resul
         }
     }
     compare_fields("injuries", expected, fields)
+}
+
+/// Check all 13 channels even when an attack or protection is absent. This
+/// catches stale inherited damage as well as a missing resistance or immunity.
+fn compare_combat(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
+    let mut fields = Vec::new();
+    for def in data.monster_definitions() {
+        let stats = &def.combat;
+        let id = &def.id;
+        fields.extend([
+            (format!("{id}.melee_skill"), json!(stats.melee_skill)),
+            (format!("{id}.dodge"), json!(stats.dodge)),
+            (format!("{id}.size_penalty"), json!(stats.size_penalty)),
+            (format!("{id}.can_bleed"), json!(stats.can_bleed)),
+            (format!("{id}.zapback"), json!(stats.zapback)),
+            (format!("{id}.acid_splash"), json!(stats.acid_splash)),
+        ]);
+        for kind in DamageType::ALL {
+            let key = format!("{id}.{}", kind.id());
+            let unit = stats.melee_damage.iter().find(|unit| unit.kind == kind);
+            fields.extend([
+                (format!("{key}.resist"), json!(stats.resistance(kind))),
+                (format!("{key}.immune"), json!(stats.immune(kind))),
+                (format!("{key}.amount"), json!(unit.map_or(0, |u| u.amount))),
+                (
+                    format!("{key}.penetration"),
+                    json!(unit.map_or(0, |u| u.penetration)),
+                ),
+            ]);
+        }
+    }
+    for id in [
+        "jacket_leather",
+        "kevlar",
+        "gloves_leather",
+        "gauntlet_fencing",
+        "gauntlet_fencing_l",
+        "shield_wooden",
+        "shield_targe_wooden",
+        "striped_shirt",
+        "striped_pants",
+        "hoodie",
+        "hat_hard",
+        "helmet_army",
+        "ballistic_vest_light",
+        "pants_leather",
+    ] {
+        let item = data
+            .item_kind(id)
+            .with_context(|| format!("missing {id}"))?;
+        let armor = data
+            .combat_armor_stats(item)
+            .with_context(|| format!("missing {id} coverage"))?;
+        let profile = data
+            .armor_profile(item)
+            .with_context(|| format!("missing {id} profile"))?;
+        fields.extend([
+            (format!("{id}.layer"), json!(profile.layer as u8)),
+            (
+                format!("{id}.conductive"),
+                json!(
+                    data.item_definition(id)
+                        .context("missing armor definition")?
+                        .conductive
+                ),
+            ),
+            (format!("{id}.parts"), json!(profile.covered_parts)),
+            (format!("{id}.chip"), json!(profile.chip_resistance)),
+            (format!("{id}.sturdy"), json!(profile.sturdy)),
+            (format!("{id}.fragile"), json!(profile.fragile)),
+            (format!("{id}.unbreakable"), json!(profile.unbreakable)),
+            (format!("{id}.max_damage"), json!(profile.max_damage)),
+        ]);
+        for part in BodyPart::ALL {
+            let coverage = if armor.covers_on(part, Some(Side::Left)) {
+                armor.coverage
+            } else {
+                0
+            };
+            fields.push((format!("{id}.coverage.{}", part.id()), json!(coverage)));
+        }
+        for kind in DamageType::ALL {
+            let key = format!("{id}.{}", kind.id());
+            fields.push((format!("{key}.self"), json!(profile.own_resistance(kind))));
+            for damage in 0..=4 {
+                fields.push((
+                    format!("{key}.{damage}"),
+                    json!(profile.resistance(kind, damage)),
+                ));
+            }
+        }
+    }
+    let outer = data.armor_profile(Item::Jacket).context("missing jacket")?;
+    let inner = data.armor_profile(Item::Kevlar).context("missing vest")?;
+    for kind in [
+        DamageType::Bash,
+        DamageType::Cut,
+        DamageType::Stab,
+        DamageType::Bullet,
+    ] {
+        for penetration in [0, 3, 8, 20, 50] {
+            let mut unit = DamageUnit {
+                kind,
+                amount: 40,
+                penetration,
+            };
+            let key = format!("layers.DT_{}.{penetration}", kind.id().to_ascii_uppercase());
+            unit.mitigate(u32::from(outer.resistance(kind, 0)));
+            fields.push((format!("{key}.outer"), json!(unit.amount)));
+            fields.push((format!("{key}.remaining"), json!(unit.penetration)));
+            unit.mitigate(u32::from(inner.resistance(kind, 0)));
+            fields.push((format!("{key}.inner"), json!(unit.amount)));
+            fields.push((format!("{key}.spent"), json!(unit.penetration)));
+        }
+    }
+    for id in [
+        "knife_combat",
+        "katana",
+        "spear_wood",
+        "spear_steel",
+        "katar",
+        "glass_shiv",
+    ] {
+        let item = data
+            .item_kind(id)
+            .with_context(|| format!("missing {id}"))?;
+        let def = data
+            .item_definition(id)
+            .with_context(|| format!("missing {id} definition"))?;
+        let stats = data
+            .combat_weapon_stats(item)
+            .with_context(|| format!("missing {id} stats"))?;
+        let durability = data
+            .combat_durability(item)
+            .with_context(|| format!("missing {id} durability"))?;
+        fields.push((format!("{id}.moves"), json!(stats.attack_cost)));
+        fields.push((format!("{id}.conductive"), json!(def.conductive)));
+        fields.push((format!("{id}.chip"), json!(durability.chip_resistance)));
+        for damage in 0..=4 {
+            for kind in [DamageType::Cut, DamageType::Stab] {
+                let amount = if def.edge_type() == kind {
+                    def.cutting_at_level(damage)
+                } else {
+                    0
+                };
+                fields.push((format!("{id}.{damage}.{}", kind.id()), json!(amount)));
+            }
+        }
+    }
+    let floor: MapSpec = serde_json::from_value(json!({"rows":["."],"fill_ter":"t_floor"}))?;
+    for strength in [1, 8, 20] {
+        let mut world = World::new(floor.build(data)?, Point { x: 0, y: 0 })?;
+        world.set_survivor(Survivor {
+            strength,
+            ..Survivor::new(data)
+        })?;
+        world.enable_injuries()?;
+        world.enable_combat()?;
+        fields.push((
+            format!("preview.{strength}.unarmed"),
+            json!(world.combat_damage_for(None)),
+        ));
+        for id in [
+            "bat",
+            "knife_combat",
+            "katana",
+            "spear_wood",
+            "spear_steel",
+            "katar",
+            "glass_shiv",
+        ] {
+            let item = data
+                .item_kind(id)
+                .with_context(|| format!("missing {id}"))?;
+            fields.push((
+                format!("preview.{strength}.{id}"),
+                json!(world.combat_damage_for(Some(item))),
+            ));
+        }
+    }
+    compare_fields("combat", expected, fields)
 }
 
 /// Check the three independent permissions BN exposes on the same adjacent square.
@@ -1338,6 +1520,7 @@ fn main() -> Result<()> {
     compare_survivor(&data, &reference.survivor)?;
     compare_movement(&data, &reference.movement)?;
     compare_injuries(&data, &reference.injuries)?;
+    compare_combat(&data, &reference.combat)?;
     compare_item_access(&data, &reference.item_access)?;
     compare_carry(&data, &reference.carry)?;
     compare_containers(&data, &reference.containers)?;
@@ -1363,7 +1546,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
@@ -1374,6 +1557,7 @@ fn main() -> Result<()> {
         reference.survivor.len(),
         reference.movement.len(),
         reference.injuries.len(),
+        reference.combat.len(),
         reference.item_access.len(),
         reference.carry.len(),
         reference.containers.len(),

@@ -1952,3 +1952,146 @@ fn wounded_valley_combat_preserves_coverage_and_treatment_choice() {
     );
     assert_eq!(dressed, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// The v0.15.0 binary saved a left-leg cut during the treatment picker.
+/// Replaying the file must not opt this wounded survivor into detailed combat.
+#[test]
+fn v015_treatment_does_not_enable_new_combat_on_upgrade() {
+    let crt = Sandbox::new("");
+    let game = json!({
+        "format":"crt-save-v1","version":"0.15.0","seed":42,"survival":true,
+        "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+        "shelter_item":"bat_metal_bolted","pickup":"automatic","weapon_wear":"normal",
+        "injury_start":{"wound":{"part":"leg_l","kind":"cut","damage":18}},"actions":"s",
+        "menu":{"sort":"id","filter":"","editing":false,"id":null,"typing_id":false,"count":null,"aiming":false},
+        "mode":"treat","guide":false,"rules":139920653725300090_u64
+    });
+    let path = crt.dir.join(SAVE);
+    fs::write(
+        &path,
+        json!({"game":game,"checksum":3072756125709946155_u64}).to_string(),
+    )
+    .unwrap();
+    let after = crt.replay(&["--load", SAVE, "--replay", "5", "--save", SAVE]);
+    assert_eq!(after["elapsed_moves"], 438);
+    assert_eq!(after["injuries"]["parts"]["leg_l"]["bandaged"], true);
+    assert!(after.get("combat").is_none());
+    assert_eq!(after, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let upgraded: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(upgraded["game"]["version"], env!("CARGO_PKG_VERSION"));
+    assert!(upgraded["game"].get("combat").is_none());
+}
+
+/// Reopen the second attack in a two-page exchange and take the next
+/// swing. The same actor must defend and the next dice must match live play.
+#[test]
+fn combat_log_replays_attacks_and_resumes_the_selected_page() {
+    let crt = Sandbox::new("");
+    let map = "prison_1_b_9_hidden";
+    let log = crt.replay(&[
+        "--encounter",
+        map,
+        "--combat",
+        "--replay",
+        "sss?]",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(log["combat_pages"], 2);
+    assert_eq!(log["combat_page"], 2);
+    assert_eq!(log["elapsed_moves"], 168);
+    assert_eq!(log["combat_report"]["attacks"][0]["result"], "critical");
+    assert_eq!(log["combat_report"]["attacks"][0]["damage"][0]["dealt"], 5);
+    assert_eq!(log["combat_report"]["attacks"][1]["part"], "leg_r");
+    assert_eq!(log["injuries"]["parts"]["leg_r"]["hp"], 75);
+    assert_eq!(log, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let next = crt.replay(&["--load", SAVE, "--replay", "?ss", "--save", SAVE]);
+    assert_eq!(
+        next,
+        crt.replay(&["--encounter", map, "--combat", "--replay", "sssss"])
+    );
+    assert_eq!(next["combat_report"]["attacks"][0]["result"], "miss");
+    let end = crt.replay(&[
+        "--load",
+        SAVE,
+        "--replay",
+        &format!("{}?", ".".repeat(100)),
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(end["phase"], "dead");
+    assert_eq!(end["combat_page"], 1);
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), end);
+    let restarted = crt.replay(&["--load", SAVE, "--replay", "r"]);
+    assert_eq!(
+        restarted,
+        crt.replay(&["--encounter", map, "--combat", "--replay", ""])
+    );
+}
+
+/// The shirt's physical number survives under two other layers. Swapping
+/// just the shirt after reload leaves the vest and jacket equipped.
+#[test]
+fn three_layers_and_a_spare_survive_reloading_and_switching_copies() {
+    let crt = Sandbox::new("");
+    let start = [
+        "--survival",
+        "--combat",
+        "--shelter-item",
+        "striped_shirt",
+        "--replay",
+    ];
+    let worn = crt.replay(&[start.as_slice(), &["w=sdvdx", "--save", SAVE]].concat());
+    assert_eq!(worn["equipment"]["worn"], json!([12, 5, 6]));
+    assert_eq!(worn["equipment"]["protection"], 19);
+    assert_eq!(instance(&worn, 12)["armor"]["layer"], "regular");
+    assert_eq!(instance(&worn, 6)["armor"]["layer"], "underwear");
+    assert_eq!(instance(&worn, 5)["armor"]["layer"], "outer");
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), worn);
+    let swapped = crt.replay(&["--load", SAVE, "--replay", ";13e", "--save", SAVE]);
+    assert_eq!(swapped["equipment"]["worn"], json!([5, 6, 13]));
+    assert_eq!(worn["load"], swapped["load"]);
+    assert_eq!(instance(&swapped, 12)["equipped"], false);
+    assert_eq!(instance(&swapped, 13)["equipped"], true);
+    assert_eq!(
+        swapped,
+        crt.replay(&[start.as_slice(), &["w=sdvdx;13e"]].concat())
+    );
+}
+
+/// Check individual material, dodge and inherited defense changes against
+/// a combat save. Shared HP histories must remain independent of those fields.
+#[test]
+fn combat_rules_check_inherited_armor_material_and_monster_dodge() {
+    let crt = Sandbox::with_local_tiles();
+    let path = crt.data.join("combat.json");
+    let mut records = survival_records();
+    records[4]["material"] = json!("shell");
+    records[4]["flags"] = json!(["OUTER"]);
+    records[4]["covers"] = json!("torso");
+    records[4]["coverage"] = json!(100);
+    records[6]["flags"] = json!(["SKINTIGHT"]);
+    records[10]["dodge"] = json!(1);
+    records.as_array_mut().unwrap().push(
+        json!({"type":"material","id":"shell","chip_resist":5,"cut_resist":3,"bash_resist":1}),
+    );
+    fs::write(&path, records.to_string()).unwrap();
+    let old = crt.replay(&["--survival", "--replay", "dv", "--save", "old.json"]);
+    let live = crt.replay(&["--survival", "--combat", "--replay", "dv", "--save", SAVE]);
+    let saved = fs::read(crt.dir.join(SAVE)).unwrap();
+    for pointer in ["/13/cut_resist", "/10/dodge", "/13/chip_resist"] {
+        let mut changed = records.clone();
+        *changed.pointer_mut(pointer).unwrap() = json!(7);
+        fs::write(&path, changed.to_string()).unwrap();
+        let out = crt.run(&["--load", SAVE, "--save", SAVE, "--replay", ""]);
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("save data mismatch"),
+            "{pointer}: {out:?}"
+        );
+        assert_eq!(saved, fs::read(crt.dir.join(SAVE)).unwrap());
+        assert_eq!(old, crt.replay(&["--load", "old.json", "--replay", ""]));
+    }
+    fs::write(&path, records.to_string()).unwrap();
+    assert_eq!(live, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
