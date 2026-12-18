@@ -7,7 +7,7 @@ use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    BodyPart, Catalog, Definition, Distance, Item, MapLibrary, MapSpec, Point, SpawnKind,
+    BodyPart, Catalog, Definition, Distance, Item, MapLibrary, MapSpec, Point, SpawnKind, Survivor,
     ZombieKind,
 };
 use serde::Deserialize;
@@ -20,6 +20,7 @@ struct Reference {
     zombies: BTreeMap<String, BTreeMap<String, u16>>,
     // BN stores the heal actor's bandages_power as a float. Do not round it to a CRT integer.
     items: BTreeMap<String, f64>,
+    survivor: BTreeMap<String, u32>,
     hit_weights: BTreeMap<String, u16>,
     lines: Vec<Line>,
     steps: Vec<Step>,
@@ -166,6 +167,11 @@ fn compare_stats(data: &Catalog, reference: &Reference) -> Result<()> {
             (format!("{id}.bashing"), f64::from(stats.bashing)),
             (format!("{id}.attack_cost"), f64::from(stats.attack_cost)),
             (format!("{id}.reach"), f64::from(stats.reach)),
+            (format!("{id}.weight_mg"), f64::from(stats.weight_mg)),
+            (
+                format!("{id}.always_two_handed"),
+                f64::from(u8::from(stats.always_two_handed)),
+            ),
         ]);
     }
     for item in Item::ARMORS {
@@ -187,6 +193,77 @@ fn compare_stats(data: &Catalog, reference: &Reference) -> Result<()> {
         }
     }
     compare_fields("items", &reference.items, fields)
+}
+
+/// Generate all equipment and stat combinations independently so a missing BN case fails too.
+fn compare_survivor(data: &Catalog, expected: &BTreeMap<String, u32>) -> Result<()> {
+    let rules = data.stamina_rules();
+    let maximum = rules.maximum;
+    let fresh = Survivor::new(data);
+    let tired = Survivor {
+        stamina: maximum / 8,
+        ..fresh
+    };
+    let mut fields = vec![
+        ("maximum".to_owned(), maximum),
+        ("regen".to_owned(), rules.regen),
+        ("walk_burn".to_owned(), fresh.walk_cost(100, rules)),
+        ("walk_tired".to_owned(), tired.walk_cost(141, rules)),
+    ];
+    let mut armors = vec![("none", None)];
+    for item in Item::ARMORS {
+        let id = item.id();
+        let armor = data
+            .armor_stats(item)
+            .with_context(|| format!("Rust missing {id}"))?;
+        armors.push((id, Some(armor)));
+        for part in [BodyPart::Torso, BodyPart::ArmL, BodyPart::ArmR] {
+            fields.push((
+                format!("{id}.encumbrance.{}", part.id()),
+                armor.encumbrance_on(part),
+            ));
+        }
+    }
+    let mut weapons = vec![("unarmed", None)];
+    for item in Item::WEAPONS {
+        let id = item.id();
+        let stats = data
+            .weapon_stats(item)
+            .with_context(|| format!("Rust missing {id}"))?;
+        weapons.push((id, Some(stats)));
+    }
+    for (strength, dexterity, melee, stamina) in [
+        (8, 8, 0, maximum),
+        (8, 8, 0, maximum / 4),
+        (8, 8, 0, maximum / 8),
+        (8, 8, 0, 0),
+        (2, 8, 0, maximum),
+        (8, 14, 0, maximum),
+        (8, 8, 10, maximum),
+        (8, 20, 10, maximum),
+    ] {
+        let survivor = Survivor {
+            strength,
+            dexterity,
+            melee,
+            stamina,
+        };
+        for &(armor_id, armor) in &armors {
+            for &(weapon_id, weapon) in &weapons {
+                let key =
+                    format!("{strength}/{dexterity}/{melee}/{stamina}.{armor_id}.{weapon_id}");
+                fields.push((
+                    format!("{key}.moves"),
+                    survivor.attack_cost(weapon, armor, maximum),
+                ));
+                fields.push((
+                    format!("{key}.stamina"),
+                    survivor.stamina_cost(weapon, armor),
+                ));
+            }
+        }
+    }
+    compare_fields("survivor", expected, fields)
 }
 
 fn compare_step(data: &Catalog, step: &Step) -> Result<()> {
@@ -306,6 +383,7 @@ fn main() -> Result<()> {
     compare_layer(&reference.terrain, data.terrains(), "t_null")?;
     compare_layer(&reference.furniture, data.furnishings(), "f_null")?;
     compare_stats(&data, &reference)?;
+    compare_survivor(&data, &reference.survivor)?;
     ensure!(
         !reference.lines.is_empty() && !reference.steps.is_empty(),
         "missing BN samples"
@@ -324,11 +402,12 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} survivor stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
         reference.items.len(),
+        reference.survivor.len(),
         reference.hit_weights.len(),
         reference.lines.len(),
         reference.steps.len()

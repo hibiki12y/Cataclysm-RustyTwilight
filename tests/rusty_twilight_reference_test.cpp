@@ -4,7 +4,9 @@
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
+#include "flag.h"
 #include "game.h"
+#include "game/bodypart.h"
 #include "game/damage.h"
 #include "item.h"
 #include "itype.h"
@@ -23,10 +25,15 @@
 #include "mtype.h"
 #include "options_helpers.h"
 #include "output.h"
+#include "player_helpers.h"
+#include "skill.h"
 #include "state_helpers.h"
 #include "type_id.h"
+#include "units_mass.h"
 #include "utils/path_info.h"
+#include "utils/string_formatter.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <fstream>
@@ -76,6 +83,9 @@ auto write_items(JsonOut& json) -> void {
         json.member(id.str() + ".bashing", id->melee[DT_BASH]);
         json.member(id.str() + ".attack_cost", weapon->attack_cost());
         json.member(id.str() + ".reach", weapon->reach_range(get_avatar()));
+        json.member(id.str() + ".weight_mg", units::to_milligram(weapon->weight()));
+        json.member(id.str() + ".always_two_handed",
+                    static_cast<int>(weapon->has_flag(flag_ALWAYS_TWOHAND)));
     }
     for (const auto* name : {"jacket_leather", "kevlar"}) {
         CAPTURE(name);
@@ -86,6 +96,77 @@ auto write_items(JsonOut& json) -> void {
         const auto armor = item::spawn(id);
         for (const auto& part : hit_parts()) {
             json.member(id.str() + ".coverage." + part.id().str(), armor->get_coverage(part));
+        }
+    }
+    json.end_object();
+}
+
+struct survivor_sample {
+    int stamina;
+    int strength = 8;
+    int dexterity = 8;
+    int melee = 0;
+};
+
+/// Measure unburdened walks and one turn of recovery, then vary the avatar and
+/// worn armor to exercise BN's low stamina penalty and optional two-handed grip.
+auto write_survivor(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    auto& you = get_avatar();
+    clear_character(you, false);
+    const auto maximum = you.get_stamina_max();
+    json.start_object();
+    json.member("maximum", maximum);
+    you.set_stamina(0);
+    you.update_stamina(1);
+    json.member("regen", you.get_stamina());
+    you.set_stamina(maximum);
+    you.burn_move_stamina(100);
+    json.member("walk_burn", maximum - you.get_stamina());
+    you.set_stamina(maximum / 8);
+    you.burn_move_stamina(141);
+    json.member("walk_tired", maximum / 8 - you.get_stamina());
+
+    const auto samples = std::array{
+        survivor_sample{.stamina = maximum},
+        survivor_sample{.stamina = maximum / 4},
+        survivor_sample{.stamina = maximum / 8},
+        survivor_sample{.stamina = 0},
+        survivor_sample{.stamina = maximum, .strength = 2},
+        survivor_sample{.stamina = maximum, .dexterity = 14},
+        survivor_sample{.stamina = maximum, .melee = 10},
+        survivor_sample{.stamina = maximum, .dexterity = 20, .melee = 10}};
+    const auto melee = skill_id("melee");
+    for (const auto* armor_id : {"none", "jacket_leather", "kevlar"}) {
+        const auto armor = std::string(armor_id);
+        CAPTURE(armor);
+        clear_character(you, false);
+        if (armor != "none") {
+            REQUIRE_FALSE(you.wear_item(item::spawn(itype_id(armor)), false));
+            for (const auto& part : {body_part_torso, body_part_arm_l, body_part_arm_r}) {
+                json.member(armor + ".encumbrance." + part.str(), you.encumb(part));
+            }
+        }
+        REQUIRE(you.primary_weapon().is_null());
+        REQUIRE(you.has_two_arms());
+        for (const auto& sample : samples) {
+            you.set_str_bonus(sample.strength - you.str_max);
+            you.set_dex_bonus(sample.dexterity - you.dex_max);
+            you.set_skill_level(melee, sample.melee);
+            you.set_stamina(sample.stamina);
+            const auto prefix = string_format(
+                "%d/%d/%d/%d.%s.", you.get_str(), you.get_dex(), you.get_skill_level(melee),
+                you.get_stamina(), armor);
+            const auto write_attack = [&](const item& weapon) {
+                const auto key = prefix + (weapon.is_null() ? "unarmed" : weapon.typeId().str());
+                json.member(key + ".moves", you.attack_cost(weapon));
+                // Same-z melee attacks spend at least 50 stamina, even at high skill.
+                json.member(key + ".stamina", std::max(50, you.get_melee_stamina_cost(weapon)));
+            };
+            write_attack(you.primary_weapon());
+            for (const auto* name : {"bat", "cudgel", "2h_flail_wood"}) {
+                write_attack(*item::spawn(itype_id(name)));
+            }
         }
     }
     json.end_object();
@@ -376,6 +457,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_maps(json);
     json.member("spawns");
     write_placements(json);
+    json.member("survivor");
+    write_survivor(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());
