@@ -25,6 +25,7 @@ struct Reference {
     movement: BTreeMap<String, u32>,
     item_access: BTreeMap<String, bool>,
     carry: BTreeMap<String, Value>,
+    containers: BTreeMap<String, Value>,
     burden: BTreeMap<String, Value>,
     hit_weights: BTreeMap<String, u16>,
     lines: Vec<Line>,
@@ -508,6 +509,106 @@ fn compare_carry(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<(
     compare_fields("carry", expected, fields)
 }
 
+/// Pour from a nearby glass bottle so a third charge is still available when
+/// each sample is full. Then carry both test vessels and compare how the
+/// jacket's remaining space limits expansion of the flexible bag.
+fn compare_containers(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
+    let mut fields = Vec::new();
+    let kind = |id: &str| {
+        data.item_kind(id)
+            .with_context(|| format!("Rust missing {id}"))
+    };
+    let clean = kind("water_clean")?;
+    let untreated = kind("water")?;
+    for id in ["water_clean", "water"] {
+        let liquid = data
+            .item_definition(id)
+            .with_context(|| format!("Rust missing {id}"))?;
+        fields.push((format!("{id}.liquid"), json!(liquid.liquid)));
+    }
+    let floor: MapSpec = serde_json::from_value(json!({"rows":[".."],"fill_ter":"t_floor"}))?;
+    let east = Point { x: 1, y: 0 };
+    for id in ["bottle_plastic", "bag_iv"] {
+        let stats = data
+            .item_definition(id)
+            .and_then(|def| def.container.as_ref())
+            .with_context(|| format!("Rust missing container {id}"))?;
+        fields.extend([
+            (format!("{id}.capacity_ml"), json!(stats.capacity_ml)),
+            (format!("{id}.rigid"), json!(stats.rigid)),
+            (format!("{id}.seals"), json!(stats.seals)),
+            (format!("{id}.watertight"), json!(stats.watertight)),
+        ]);
+        let mut world = World::new(floor.build(data)?, Point { x: 0, y: 0 })?;
+        world.place_item(east, kind("bottle_glass")?, 1)?;
+        world.place_item(east, kind(id)?, 1)?;
+        world.place_liquid(1, clean, 3)?;
+        let pour = Action::Pour { from: 1, to: 2 };
+        for charges in 0..=2 {
+            if charges > 0 {
+                transfer_moves(&mut world, pour, Outcome::Poured(clean))?;
+            }
+            let vessel = world.instance(2).context("missing receiving container")?;
+            let (weight, volume) = world.dimensions(vessel);
+            let prefix = format!("{id}.{charges}");
+            fields.extend([
+                (format!("{prefix}.weight_mg"), json!(weight)),
+                (format!("{prefix}.volume_ml"), json!(volume)),
+                (
+                    format!("{prefix}.clean"),
+                    json!(world.remaining_charges(2, clean)),
+                ),
+                (
+                    format!("{prefix}.untreated"),
+                    json!(world.remaining_charges(2, untreated)),
+                ),
+            ]);
+        }
+        ensure!(
+            world.pour_preview(1, 2) == Outcome::ContainerFull,
+            "{id} did not report full after two charges"
+        );
+    }
+    let mut world = World::new(floor.build(data)?, Point { x: 0, y: 0 })?;
+    world.set_survivor(Survivor::new(data))?;
+    world.set_manual_pickup(true);
+    let bottle = kind("bottle_plastic")?;
+    let bag = kind("bag_iv")?;
+    for item in [Item::Jacket, bottle, bag] {
+        world.place_item(east, item, 1)?;
+    }
+    world.place_liquid(2, clean, 2)?;
+    for (id, item) in [(1, Item::Jacket), (2, bottle), (3, bag)] {
+        transfer_moves(&mut world, Action::Pickup(id), Outcome::PickedUp(item))?;
+    }
+    for charges in 0..=1 {
+        if charges == 1 {
+            transfer_moves(
+                &mut world,
+                Action::Pour { from: 2, to: 3 },
+                Outcome::Poured(clean),
+            )?;
+        }
+        let load = world.load();
+        let prefix = format!("jacket.{charges}");
+        fields.extend([
+            (format!("{prefix}.weight_mg"), json!(load.weight_mg)),
+            (format!("{prefix}.volume_ml"), json!(load.volume_ml)),
+            (
+                format!("{prefix}.into_bag"),
+                json!(world.pour_preview(2, 3) == Outcome::Poured(clean)),
+            ),
+            (
+                format!("{prefix}.into_bottle"),
+                // The rigid bottle needs no extra storage. The bag starts empty,
+                // so a transfer preview would skip the bottle's capacity check.
+                json!(world.remaining_charges(2, clean) > 0),
+            ),
+        ]);
+    }
+    compare_fields("containers", expected, fields)
+}
+
 /// Compare independently generated weight probes with the actual BN avatar. Use
 /// one floor step per pace, so running consumes half the moves of walking.
 fn compare_burden(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
@@ -671,6 +772,7 @@ fn main() -> Result<()> {
     compare_movement(&data, &reference.movement)?;
     compare_item_access(&data, &reference.item_access)?;
     compare_carry(&data, &reference.carry)?;
+    compare_containers(&data, &reference.containers)?;
     compare_burden(&data, &reference.burden)?;
     ensure!(
         !reference.lines.is_empty() && !reference.steps.is_empty(),
@@ -690,7 +792,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} item access checks, {} carrying stats, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} item access checks, {} carrying stats, {} container stats, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
@@ -700,6 +802,7 @@ fn main() -> Result<()> {
         reference.movement.len(),
         reference.item_access.len(),
         reference.carry.len(),
+        reference.containers.len(),
         reference.burden.len(),
         reference.hit_weights.len(),
         reference.lines.len(),

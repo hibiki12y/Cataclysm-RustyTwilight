@@ -447,6 +447,58 @@ auto write_carry(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Fill a rigid bottle and a flexible IV bag one charge at a time. Ask BN itself
+/// how much more water fits, including whether it would mix in untreated water.
+auto write_containers(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    const auto clean = item::spawn("water_clean", calendar::turn, 1);
+    const auto untreated = item::spawn("water", calendar::turn, 1);
+    json.start_object();
+    json.member("water_clean.liquid", clean->made_of(LIQUID));
+    json.member("water.liquid", untreated->made_of(LIQUID));
+    for (const auto* name : {"bottle_plastic", "bag_iv"}) {
+        CAPTURE(name);
+        const auto id = itype_id(name);
+        REQUIRE(id.is_valid());
+        REQUIRE(id->container.get() != nullptr);
+        auto vessel = item::spawn(id);
+        REQUIRE(vessel->is_container_empty());
+        const auto prefix = id.str() + ".";
+        json.member(prefix + "capacity_ml", units::to_milliliter(vessel->get_container_capacity()));
+        json.member(prefix + "rigid", id->rigid);
+        json.member(prefix + "seals", id->container->seals);
+        json.member(prefix + "watertight", id->container->watertight);
+        for (const auto charges : {0, 1, 2}) {
+            CAPTURE(charges);
+            if (charges > 0) { REQUIRE_FALSE(vessel->fill_with(item::spawn(*clean))); }
+            const auto sample = prefix + std::to_string(charges) + ".";
+            json.member(sample + "weight_mg", units::to_milligram(vessel->weight()));
+            json.member(sample + "volume_ml", units::to_milliliter(vessel->volume()));
+            json.member(sample + "clean", vessel->get_remaining_capacity_for_liquid(*clean));
+            json.member(sample + "untreated", vessel->get_remaining_capacity_for_liquid(*untreated));
+        }
+    }
+
+    // Two charges fit the bag on the ground, but the carried bottle still
+    // takes up its full volume when emptied. Check space for a pour both ways.
+    auto& you = get_avatar();
+    clear_character(you, false);
+    REQUIRE_FALSE(you.wear_item(item::spawn("jacket_leather"), false));
+    auto& bottle = you.i_add(item::spawn("bottle_plastic"));
+    REQUIRE_FALSE(bottle.fill_with(item::spawn("water_clean", calendar::turn, 2)));
+    auto& bag = you.i_add(item::spawn("bag_iv"));
+    for (const auto charges : {0, 1}) {
+        if (charges == 1) { REQUIRE_FALSE(you.pour_into(bag, bottle.contents.front().split(1))); }
+        const auto sample = "jacket." + std::to_string(charges) + ".";
+        json.member(sample + "weight_mg", units::to_milligram(you.weight_carried()));
+        json.member(sample + "volume_ml", units::to_milliliter(you.volume_carried()));
+        json.member(sample + "into_bag", bag.get_remaining_capacity_for_liquid(*clean, you) > 0);
+        json.member(sample + "into_bottle",
+                    bottle.get_remaining_capacity_for_liquid(*clean, you) > 0);
+    }
+    json.end_object();
+}
+
 /// Each platinum bit weighs one gram. Sample the first whole percent of overburden
 /// and the first speed penalty on either side of their integer rounding boundaries.
 auto write_burden(JsonOut& json) -> void {
@@ -717,6 +769,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_item_access(json);
     json.member("carry");
     write_carry(json);
+    json.member("containers");
+    write_containers(json);
     json.member("burden");
     write_burden(json);
     json.end_object();
