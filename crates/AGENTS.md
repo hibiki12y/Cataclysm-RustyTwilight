@@ -41,6 +41,12 @@
   A failed pour from an empty source says nothing about the receiving bottle.
 - Check v0.13.0 saves against their original rule fields. After saving again, verify
   that changes to the mission's container or liquid definitions prevent a reload.
+- Try seed 54 in survival with `--shelter-item large_storage_battery`. The automatic
+  route and guide should avoid the two 150 kg batteries. Walking north directly must
+  still collect them, and the guide can then cross the empty square.
+- Check battery levels with more cells than fit on one inventory line. Keep the
+  individual levels accessible through `;` even after the mission ends. Reject both
+  new and restored charge prompts after death, timeout or transmission.
 - Keep large objects such as `broken_uafv_xm246e1` collectible. Its bashing value is
   positive but its swing exceeds the move limit. Only legacy weapon fixtures may omit
   both dimensions and still be wielded.

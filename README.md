@@ -3,7 +3,8 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.13.1** you can [pour clean water between containers](#pour-water-between-containers) with `--survival --water-kit`.
+In **v0.13.2** you can [charge and discharge individual batteries](#charge-and-discharge-batteries) in survival mode.
+Start with `--survival --water-kit` to [pour clean water between containers](#pour-water-between-containers).
 Use `--manual-pickup` to [pick up individual items, split bandages and manage your load](#pick-up-and-drop-items).
 With the default shelter gear, type `,13.` to take just the second bolted bat one square north.
 You can also [inspect 6,167 BN item types and choose a shelter item](#choose-a-shelter-item)
@@ -66,12 +67,13 @@ Pack 10 keeps two uses. The separated bandage gets its own number, 14.
 | D then a direction              | Drop on an adjacent square.                                                      |
 | E                               | In survival mode, equip or stow an item from the carried list.                   |
 | F                               | Choose where to pour water from the selected container.                          |
+| C / U                           | In survival mode, charge / discharge a battery from the carried list.            |
 | `/` then text and `.`           | Search by BN ID or English name.                                                 |
 | T                               | Cycle through number, name, weight and volume order.                             |
 
 In manual survival mode, you start with no storage. Your first weapon can go straight into your hands
 and you can put on the jacket as you take it. The jacket provides **1,000 ml** of storage.
-Worn and wielded gear adds weight but takes no space in your pockets. The battery needs **500 ml**.
+Worn and wielded gear adds weight but takes no space in your pockets. The depot battery needs **500 ml**.
 If you drop it, the objective moves to its new location.
 
 At strength 8 you can safely carry **45 kg**. Add `--dangerous-pickups` to `--survival --manual-pickup`
@@ -85,6 +87,30 @@ cargo run --quiet --locked -- --survival --manual-pickup --dangerous-pickups --s
 ```
 
 The anvil lowers your speed from 100 to 95. The pickup and step take **2.06 seconds** in total.
+
+### Charge and discharge batteries
+
+Try two empty light batteries one square north of the shelter start.
+
+```sh
+cargo run --locked -- --survival --manual-pickup --shelter-item light_battery_cell --lang en
+cargo run --quiet --locked -- --survival --manual-pickup --shelter-item light_battery_cell --replay ',5.,12.,13.;12c.;12u40.'
+cargo run --quiet --locked -- --item-info light_battery_cell
+```
+
+On seed 42, `,5.,12.,13.` puts on the jacket and picks up both batteries. Type `;12c.` to fill battery 12,
+then `;12u40.` to discharge 40 units. Press **I** to check the result. Battery 12 shows **60/100**
+and battery 13 still shows **0/100**. The replay takes **5 seconds**.
+
+Select a carried battery with `;` and its number. Press **C** to charge at the shelter start or on any
+of the eight adjacent squares. Press **U** anywhere to discharge the battery for testing. Enter a positive
+amount or leave it blank for the maximum. If you ask for more than the battery can accept or supply,
+the preview shows the amount available. Confirm with Enter or `.`. Each successful action costs 100 moves
+(one second at normal speed). Failed or canceled actions take no time.
+
+A light disposable battery (`light_disposable_cell`) starts at 300/300 and stays in your inventory at 0/300.
+It cannot be recharged. CRT does not yet simulate automatic charging of plutonium cells or powering devices.
+The relay still requires the medium battery from the depot, even when you carry other cells. It works at 0/500.
 
 ### Pour water between containers
 
@@ -133,7 +159,7 @@ open the south door and strike twice with `/s`. On seed 42 you kill the first zo
 Use `--shelter-item ID` only when starting a survival mission. Abstract templates and the mission battery at the depot
 are unavailable as shelter items. Press `=` for a wieldable `GENERIC` weapon from this square. The original gear and
 bandages keep their usual keys. With manual pickup, items marked `NO_DROP`, such as digital files, need a container.
-CRT does not yet simulate special actions for these extra items, crafting, cutting damage or hit rolls.
+CRT does not yet simulate most item-specific actions, crafting, cutting damage or hit rolls.
 
 ### Walk or run
 
@@ -240,6 +266,7 @@ normal speed and at least 25% stamina. The leather jacket protects your arms but
 | V                           | Wear or remove the jacket `[`. It covers 90% of the torso and arms. |
 | X                           | Wear or remove the vest `]`. It covers 85% of the torso.            |
 | F                           | Pour water in the `,` or `;` list. Elsewhere, use a bandage.        |
+| C / U in the `;` list       | Charge / discharge the selected battery in survival mode.           |
 | P                           | Save the current mission                                            |
 | . or 5                      | Wait for 100 moves (one second at normal speed)                     |
 | R / Q                       | Restart with the same map / quit                                    |
@@ -298,7 +325,7 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-CRT v0.13.1 can load v0.13.0 saves with the original BN data and upgrades them the next time you save.
+CRT v0.13.2 can load v0.13.0 and v0.13.1 saves with the original BN data. It upgrades them the next time you save.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
 start a new one with a separate save path.
 
@@ -319,7 +346,8 @@ returns from 73 to 40. Omitting `--save` on the second command leaves `demo-v013
 
 `--load` and `--save` work only with regular play or `--replay`. Loading restores the seed, mode,
 survivor stats, stamina, movement and pickup modes, and each item's number, location, count and equipped state.
-Loading restores container contents, too. If you saved while choosing where to pour, the same selection reopens.
+Loading also restores container contents and each battery's charge. You can resume while choosing where to pour
+or entering an amount to charge or discharge.
 **R** restarts at a walk with your original stamina.
 Omit `--seed`, `--survival`, `--shelter-item`, `--water-kit`, both pickup options and the four survivor options when loading.
 Use `--save` to save a replay.
@@ -386,6 +414,10 @@ In survival mode or with manual pickup, `item_instances` reports each item's uni
 `position`, `count` and `equipped` status. Carried items have a `null` position. For a pack of bandages,
 `count` gives the remaining uses.
 
+For a battery, `--item-info ID` reports `capacity`, `initial` and `rechargeable` in the `battery` object.
+In a replay, `item_instances[].battery` shows `capacity`, current `charges` and `rechargeable` for each cell.
+The top-level `battery` field records the mission battery's last position on the ground.
+
 With `--water-kit`, the report includes `"water_kit": true`. In `item_instances`, containers show capacity
 (`capacity_ml`), weight including contents (`weight_mg`) and external volume (`volume_ml`). The `contents`
 field is `null` when empty. Otherwise it gives the liquid's `instance`, `id`, `charges`, `volume_ml` and `weight_mg`.
@@ -421,7 +453,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **9,076 checks** include
+run `just crt-compare` to compare Rust results with the C++ engine. The **9,185 checks** include
+109 checks covering 24 battery definitions and the effects of charging and discharging,
 42 checks of container capacity, weight, volume, liquid compatibility and storage space,
 93 checks of item access, pickup and drop times, carrying capacity and overburden,
 72 checks of inherited fields and weapon stats across eight item types,
