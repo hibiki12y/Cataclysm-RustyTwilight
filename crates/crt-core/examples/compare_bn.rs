@@ -26,6 +26,7 @@ struct Reference {
     item_access: BTreeMap<String, bool>,
     carry: BTreeMap<String, Value>,
     containers: BTreeMap<String, Value>,
+    batteries: BTreeMap<String, Value>,
     burden: BTreeMap<String, Value>,
     hit_weights: BTreeMap<String, u16>,
     lines: Vec<Line>,
@@ -609,6 +610,84 @@ fn compare_containers(data: &Catalog, expected: &BTreeMap<String, Value>) -> Res
     compare_fields("containers", expected, fields)
 }
 
+/// Check the complete battery catalog against spawned BN magazines. In play,
+/// charge only the second light cell and compare both partial transfer limits.
+fn compare_batteries(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
+    let mut fields = Vec::new();
+    for id in data.item_ids() {
+        if let Some(stats) = data.item_definition(id).and_then(|def| def.battery) {
+            fields.extend([
+                (format!("{id}.capacity"), json!(stats.capacity)),
+                (format!("{id}.initial"), json!(stats.initial)),
+                (format!("{id}.rechargeable"), json!(stats.rechargeable)),
+            ]);
+        }
+    }
+
+    let floor: MapSpec = serde_json::from_value(json!({"rows":[".."],"fill_ter":"t_floor"}))?;
+    let start = Point { x: 0, y: 0 };
+    let east = Point { x: 1, y: 0 };
+    let mut world = World::new(floor.build(data)?, start)?;
+    world.set_survivor(Survivor::new(data))?;
+    world.set_manual_pickup(true);
+    world.set_charger(start)?;
+    world.place_item(east, Item::Jacket, 1)?;
+    world.place_item_by_id(east, "light_battery_cell", 2)?;
+    world.place_item_by_id(east, "light_disposable_cell", 1)?;
+    world.place_item(east, Item::Battery, 1)?;
+    for id in 1..=5 {
+        let kind = world.instance(id).context("missing placed gear")?.kind;
+        transfer_moves(&mut world, Action::Pickup(id), Outcome::PickedUp(kind))?;
+    }
+
+    for (id, name, delta) in [
+        (3, "light.fresh", 0_i32),
+        (4, "disposable.fresh", 0),
+        (5, "medium.fresh", 0),
+        (3, "light.full", 100),
+        (3, "light.partial", -40),
+        (4, "disposable.empty", -300),
+        (5, "medium.partial", 75),
+        (5, "medium.overfill", 500),
+        (5, "medium.overdraw", -600),
+    ] {
+        if delta != 0 {
+            let amount = delta.unsigned_abs();
+            let action = if delta > 0 {
+                Action::Charge { id, amount }
+            } else {
+                Action::Discharge { id, amount }
+            };
+            let (key, actual) = match world.apply(action) {
+                Outcome::Charged(n) if delta > 0 => ("added", n),
+                Outcome::Discharged(n) if delta < 0 => ("used", n),
+                result => anyhow::bail!("{name}: unexpected {result:?} for {action:?}"),
+            };
+            fields.push((format!("{name}.{key}"), json!(actual)));
+        }
+        let cell = world
+            .instance(id)
+            .with_context(|| format!("missing {name}"))?;
+        let (weight, volume) = world.dimensions(cell);
+        fields.extend([
+            (format!("{name}.weight_mg"), json!(weight)),
+            (format!("{name}.volume_ml"), json!(volume)),
+        ]);
+        if delta != 0 {
+            let state = world
+                .battery(id)
+                .with_context(|| format!("missing {name} state"))?;
+            fields.extend([
+                (format!("{name}.remaining"), json!(state.charges)),
+                (format!("{name}.carried"), json!(cell.position.is_none())),
+            ]);
+        }
+    }
+    let spare = world.battery(2).context("missing spare light cell")?;
+    fields.push(("light.spare".to_owned(), json!(spare.charges)));
+    compare_fields("batteries", expected, fields)
+}
+
 /// Compare independently generated weight probes with the actual BN avatar. Use
 /// one floor step per pace, so running consumes half the moves of walking.
 fn compare_burden(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
@@ -773,6 +852,7 @@ fn main() -> Result<()> {
     compare_item_access(&data, &reference.item_access)?;
     compare_carry(&data, &reference.carry)?;
     compare_containers(&data, &reference.containers)?;
+    compare_batteries(&data, &reference.batteries)?;
     compare_burden(&data, &reference.burden)?;
     ensure!(
         !reference.lines.is_empty() && !reference.steps.is_empty(),
@@ -792,7 +872,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} item access checks, {} carrying stats, {} container stats, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
@@ -803,6 +883,7 @@ fn main() -> Result<()> {
         reference.item_access.len(),
         reference.carry.len(),
         reference.containers.len(),
+        reference.batteries.len(),
         reference.burden.len(),
         reference.hit_weights.len(),
         reference.lines.len(),

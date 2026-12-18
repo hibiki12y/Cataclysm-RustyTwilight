@@ -10,6 +10,7 @@
 #include "game/damage.h"
 #include "item.h"
 #include "item/drop_token.h"
+#include "item_factory.h"
 #include "itype.h"
 #include "iuse_actor.h"
 #include "json.h"
@@ -499,6 +500,65 @@ auto write_containers(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Read every base-game battery magazine after inheritance. Use BN's ammo API on
+/// carried cells to measure the actual transfer when a request exceeds either limit.
+auto write_batteries(JsonOut& json) -> void {
+    namespace ranges = std::ranges;
+    using namespace std::views;
+    const auto scope = rng_scope(42U);
+    const auto battery = [](const auto* type) {
+        return type->magazine && type->magazine->type.contains(ammotype("battery"))
+            && (type->src.empty() || type->src.back().second != mod_id("test_data"));
+    };
+    const auto ids =
+        item_controller->all() | filter(battery)
+        | transform([](const auto* type) { return type->get_id().str(); })
+        | ranges::to<std::set<std::string>>();
+    json.start_object();
+    for (const auto& id : ids) {
+        const auto cell = item::spawn(itype_id(id));
+        json.member(id + ".capacity", cell->ammo_capacity());
+        json.member(id + ".initial", cell->ammo_remaining());
+        json.member(id + ".rechargeable", cell->has_flag(flag_RECHARGE));
+    }
+
+    auto& you = get_avatar();
+    clear_character(you, false);
+    auto& spare = you.i_add(item::spawn("light_battery_cell"));
+    auto& light = you.i_add(item::spawn("light_battery_cell"));
+    auto& disposable = you.i_add(item::spawn("light_disposable_cell"));
+    auto& medium = you.i_add(item::spawn("medium_battery_cell"));
+    REQUIRE(&spare != &light);
+    const auto measure = [&](const std::string& name, const item& cell) {
+        json.member(name + ".weight_mg", units::to_milligram(cell.weight()));
+        json.member(name + ".volume_ml", units::to_milliliter(cell.volume()));
+    };
+    const auto change = [&](const std::string& name, item& cell, const int amount) {
+        if (amount > 0) {
+            REQUIRE(cell.has_flag(flag_RECHARGE));
+            const auto before = cell.ammo_remaining();
+            cell.ammo_set(itype_id("battery"), before + amount);
+            json.member(name + ".added", cell.ammo_remaining() - before);
+        } else {
+            json.member(name + ".used", cell.ammo_consume(-amount, you.bub_pos()));
+        }
+        json.member(name + ".remaining", cell.ammo_remaining());
+        json.member(name + ".carried", you.has_item(cell));
+        measure(name, cell);
+    };
+    measure("light.fresh", light);
+    measure("disposable.fresh", disposable);
+    measure("medium.fresh", medium);
+    change("light.full", light, 100);
+    change("light.partial", light, -40);
+    json.member("light.spare", spare.ammo_remaining());
+    change("disposable.empty", disposable, -300);
+    change("medium.partial", medium, 75);
+    change("medium.overfill", medium, 500);
+    change("medium.overdraw", medium, -600);
+    json.end_object();
+}
+
 /// Each platinum bit weighs one gram. Sample the first whole percent of overburden
 /// and the first speed penalty on either side of their integer rounding boundaries.
 auto write_burden(JsonOut& json) -> void {
@@ -771,6 +831,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_carry(json);
     json.member("containers");
     write_containers(json);
+    json.member("batteries");
+    write_batteries(json);
     json.member("burden");
     write_burden(json);
     json.end_object();
