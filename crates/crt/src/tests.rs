@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 use crt_core::{Catalog, Item};
 use unicode_width::UnicodeWidthStr;
 
+use crate::checkpoint;
 use crate::controls::{Mode, Session};
 use crate::mission::{Mission, Phase};
 use crate::view::{Language, View};
@@ -182,6 +183,45 @@ fn death_precedes_transmission_and_timeout() {
     assert_eq!(game.world.elapsed_moves(), 200);
 }
 
+/// A long series of failed attempts must retain the visible message without filling the save.
+#[test]
+fn checkpoints_preserve_free_actions_and_pending_doors() {
+    let mut run = survival(42);
+    run.replay("g sss").unwrap();
+    run.replay(&"f".repeat(70_000)).unwrap();
+    assert_eq!(run.mission.world.elapsed_moves(), 300);
+    assert_eq!(run.commands(), "sssf");
+    let view = View {
+        language: Language::Ko,
+        color: false,
+    };
+    for key in ['f', 'o'] {
+        run.key(key).unwrap();
+        let bytes = checkpoint::encode(catalog(), &run).unwrap();
+        let restored = checkpoint::decode(&bytes, catalog()).unwrap();
+        assert_eq!(view.frame(&run, 80, 24), view.frame(&restored, 80, 24));
+        run = restored;
+    }
+    run.key('s').unwrap();
+    assert_eq!(run.commands(), "sssos");
+    run.replay("csgm").unwrap();
+    let bytes = checkpoint::encode(catalog(), &run).unwrap();
+    let mut restored = checkpoint::decode(&bytes, catalog()).unwrap();
+    assert_eq!(restored.mode, Mode::Overmap);
+    assert_eq!(restored.mission.last, run.mission.last);
+    assert_eq!(
+        restored.mission.world.zombies(),
+        run.mission.world.zombies()
+    );
+    restored.replay("mr").unwrap();
+    assert_eq!(restored.commands(), "");
+    assert_eq!(restored.mission.world.count(Item::Bandage), 0);
+    assert_eq!(
+        view.frame(&restored, 80, 24),
+        view.frame(&survival(42), 80, 24)
+    );
+}
+
 /// A route that narrowly survived the wider seed sweep guards against extra enemy turns.
 #[test]
 fn survival_route_finishes_with_single_digit_health() {
@@ -192,14 +232,31 @@ fn survival_route_finishes_with_single_digit_health() {
     assert_eq!(run.mission.world.elapsed_moves(), 21_934);
 }
 
-/// Replay the generated commands against live enemies, including all automated strikes.
+/// Interrupt every seed at a different point and compare the resumed run with uninterrupted play.
 #[test]
 #[ignore = "extended release check for 1024 survival missions"]
 fn survival_seed_sweep() {
     for seed in 0..1024 {
         let mut run = survival(seed);
-        run.replay(&run.solution()).unwrap();
+        let keys = run.solution();
+        let (before, after) = keys.split_at(seed as usize % keys.len());
+        run.replay(before).unwrap();
+        let bytes = checkpoint::encode(catalog(), &run).unwrap();
+        let mut resumed = checkpoint::decode(&bytes, catalog()).unwrap();
+        assert_eq!(
+            run.mission.world.zombies(),
+            resumed.mission.world.zombies(),
+            "seed {seed}"
+        );
+        run.replay(after).unwrap();
+        resumed.replay(after).unwrap();
+        assert_eq!(
+            crate::report(&run.mission),
+            crate::report(&resumed.mission),
+            "seed {seed}"
+        );
         let game = run.mission;
+        assert_eq!(game.world.count(Item::Battery), 0);
         assert_eq!(game.phase, Phase::Transmitted, "seed {seed}");
         assert_eq!(game.world.player(), game.relay);
         assert!(game.world.hp() > 0);

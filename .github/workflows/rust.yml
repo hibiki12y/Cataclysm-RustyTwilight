@@ -34,7 +34,7 @@ jobs:
           cargo +stable clippy --locked --workspace --all-targets -- -D warnings
       - name: Test the engine and terminal client
         run: cargo +${{ matrix.rust }} test --locked --workspace
-      - name: Replay 1,024 seeds with and without enemies and generate every supported map
+      - name: Replay 1,024 seeds, resume interrupted survival runs and generate all supported maps
         if: matrix.rust == 'stable'
         run: |
           cargo +stable test --locked --release --bin crt seed_sweep -- --ignored
