@@ -3,7 +3,8 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.14.0**, you can [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
+In **v0.15.0**, you can [treat injuries to individual body parts](#treat-a-wound).
+You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
 In survival mode, you can [wear gloves and switch your shield between arms](#wear-gloves-and-a-shield).
 Melee weapons can wear out and break. [Check the condition of each weapon](#check-weapon-wear) before your next fight.
 You can also [charge and discharge individual batteries](#charge-and-discharge-batteries).
@@ -20,6 +21,32 @@ guards the tower. Time advances only when you act.
 
 Run from the repository root with Rust 1.75+ and Cargo in a UTF-8 terminal of at least 56 columns
 and 21 rows. The client reads the BN data in this checkout and runs without SDL or a tileset.
+
+## Treat a wound
+
+Use `--injuries` with `--survival` or `--encounter MAP_ID` to track your head, torso, arms and legs separately.
+At strength 8, each starts with **84 HP**. An eye injury affects your head. Losing all head or torso HP is fatal.
+A broken leg prevents running. Pain slows your actions, and damage to either leg increases the cost of each step.
+
+To try the treatment screen, start with a cut on the left leg. A starting wound enables `--injuries` automatically.
+
+```sh
+cargo run --quiet --locked -- --survival --wound leg_l:cut:18 --replay sf --save leg-v015.json
+cargo run --quiet --locked -- --load leg-v015.json --replay 5
+```
+
+On seed 42, **S** collects three bandages. **F** opens the treatment screen and the save remembers this choice.
+After loading, press **5** to dress the left leg. Bleeding stops in this example. You have two bandages left
+and the leg is still at **66/84 HP** after **4.38 seconds**. The dressing supports gradual healing for up to a day.
+Each attempt has a 90% chance of stopping bleeding. Press **F** again or **Esc** to cancel the selection.
+
+The keys are **1** torso, **2** head, **3** left arm, **4** right arm, **5** left leg and **6** right leg.
+For `--wound PART:TYPE:DAMAGE` use `torso`, `head`, `eyes`, `arm_l`, `arm_r`, `leg_l` or `leg_r`.
+The damage types are `bash`, `cut`, `stab`, `bullet` and `bite`. A deep bite can become infected.
+The replay lists each part in `injuries.parts`. The top-level `hp` is the lower of the head and torso percentages, rounded up.
+
+The automatic route treats an initial bleed before leaving the shelter. If the route would kill you,
+you can still play manually. In that case `--route` and `--demo` report that the solver found no surviving route.
 
 ## Explore a BN map
 
@@ -297,7 +324,7 @@ Closed doors, windows and other barriers stop the swing. If there is no valid ta
 
 ### Find supplies and send the signal
 
-A bandage restores up to 20 HP immediately. Treatment takes three seconds at normal speed.
+With the default health rules, a bandage restores up to 20 HP immediately. Treatment takes three seconds at normal speed.
 Zombies can attack during that time.
 Each of the three cabins also has three bandages. The cabin closest to your starting square
 by Manhattan distance has a spare weapon or piece of armor with them. Look for `&` on the overmap.
@@ -348,28 +375,28 @@ default stats, normal speed, at least 25% stamina and no gloves or shield. The l
 
 ### Controls and armor
 
-| Keys                        | Action                                                              |
-| --------------------------- | ------------------------------------------------------------------- |
-| Arrows, WASD, hjkl, numpad  | Move. Bump a closed door to open it, then step through.             |
-| 7/9/1/3 or y/u/b/n          | Move diagonally                                                     |
-| `!`                         | Switch between walking and running in survival mode                 |
-| Move toward `Z`, `z` or `B` | Strike an adjacent enemy without moving.                            |
-| O or C, then a direction    | Open or close a door. Esc cancels.                                  |
-| M / G                       | Toggle the overmap / route guidance in Dusk Valley                  |
-| I                           | Open or close the inventory. Time pauses. Esc closes it.            |
-| `,` / `;`                   | Choose a nearby item to pick up / a carried item to drop or equip.  |
-| E                           | Wield or stow the bat `/`                                           |
-| T                           | Wield or stow the cudgel `)`                                        |
-| Z                           | Wield or stow the flail `}`                                         |
-| `=`                         | Wield or stow the extra melee weapon north of the start             |
-| `/` then a direction        | Strike with a reach weapon. Esc cancels.                            |
-| V                           | Wear or remove the jacket `[`. It covers 90% of the torso and arms. |
-| X                           | Wear or remove the vest `]`. It covers 85% of the torso.            |
-| F                           | Pour water in the `,` or `;` list. Elsewhere, use a bandage.        |
-| C / U in the `;` list       | Charge / discharge the selected battery in survival mode.           |
-| P                           | Save the current mission                                            |
-| . or 5                      | Wait for 100 moves (one second at normal speed)                     |
-| R / Q                       | Restart with the same map / quit                                    |
+| Keys                        | Action                                                                         |
+| --------------------------- | ------------------------------------------------------------------------------ |
+| Arrows, WASD, hjkl, numpad  | Move. Bump a closed door to open it, then step through.                        |
+| 7/9/1/3 or y/u/b/n          | Move diagonally                                                                |
+| `!`                         | Switch between walking and running in survival mode                            |
+| Move toward `Z`, `z` or `B` | Strike an adjacent enemy without moving.                                       |
+| O or C, then a direction    | Open or close a door. Esc cancels.                                             |
+| M / G                       | Toggle the overmap / route guidance in Dusk Valley                             |
+| I                           | Open or close the inventory. Time pauses. Esc closes it.                       |
+| `,` / `;`                   | Choose a nearby item to pick up / a carried item to drop or equip.             |
+| E                           | Wield or stow the bat `/`                                                      |
+| T                           | Wield or stow the cudgel `)`                                                   |
+| Z                           | Wield or stow the flail `}`                                                    |
+| `=`                         | Wield or stow the extra melee weapon north of the start                        |
+| `/` then a direction        | Strike with a reach weapon. Esc cancels.                                       |
+| V                           | Wear or remove the jacket `[`. It covers 90% of the torso and arms.            |
+| X                           | Wear or remove the vest `]`. It covers 85% of the torso.                       |
+| F                           | Pour water in the `,` or `;` list. Elsewhere, use a bandage or open treatment. |
+| C / U in the `;` list       | Charge / discharge the selected battery in survival mode.                      |
+| P                           | Save the current mission                                                       |
+| . or 5                      | Wait for 100 moves (one second at normal speed)                                |
+| R / Q                       | Restart with the same map / quit                                               |
 
 In survival mode, **E**, **T**, **Z**, `=`, **V**, **X** and **F** also work from the inventory. You can
 equip one weapon, one jacket or vest, one set of gloves and one shield at a time. With the bat equipped and the
@@ -379,7 +406,7 @@ At normal speed, equipping, replacing or stowing gear takes one second. Trying t
 Each incoming hit lands on the torso, head, eyes, left or right arm, or left or right leg.
 The game checks coverage on each hit. The jacket has a 90% chance to block up to 3 damage on
 the torso or either arm. The vest has an 85% chance to block up to 6 damage on the torso.
-It leaves both arms exposed. All body parts share one HP bar.
+It leaves both arms exposed. By default, all body parts share one HP bar.
 
 <details>
 <summary>Watch a v0.5 run with the bat, jacket and three zombie types (24 seconds, Korean)</summary>
@@ -425,9 +452,9 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-CRT v0.14.0 can load saves from v0.13.0 through v0.13.4 with the original BN data. Saving again upgrades the file.
+CRT v0.15.0 can load saves from v0.13.0 through v0.14.0 with the original BN data. Saving again upgrades the file.
 The entire save file, including your action history, can be up to 1 MiB.
-Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Missions from v0.13.3 and v0.13.4 keep their saved wear setting.
+Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
 start a new one with a separate save path.
 
@@ -451,7 +478,7 @@ survivor stats, stamina, movement and pickup modes, and each item's number, loca
 Loading also restores the shield's side, the weapon wear setting, each weapon's condition, container contents and each battery's charge.
 You can resume while choosing where to pour or entering an amount to charge or discharge.
 **R** restarts at a walk with your original stamina.
-Omit `--seed`, `--survival`, `--encounter`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
+Omit `--seed`, `--survival`, `--encounter`, `--injuries`, `--wound`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
 Use `--save` to save a replay.
 Resume with the same BN data you used to save. CRT checks the file for corruption
 before replaying your actions. It only replaces existing files that pass its save file checks.
@@ -576,7 +603,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **19,790 checks** include
+run `just crt-compare` to compare Rust results with the C++ engine. The **20,010 checks** include
+220 checks of body health, injured movement, bleeding and bandages,
 10,096 checks of monster stats, species, flags, factions and initial reactions across 631 types,
 seven checks of death drop groups and guaranteed prisoner clothing,
 291 checks of glove and shield coverage, side selection, encumbrance, handling costs, weapon compatibility and attack costs,

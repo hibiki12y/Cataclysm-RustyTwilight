@@ -87,3 +87,7 @@
 - Replay a prison save before the killing blow and while selecting item 25. Include
   the actual loot draw in the rules check and test histories longer than 64 KiB.
   Use the hand armor rules for v0.13.4 saves when upgrading the checkpoint format.
+- With injuries enabled, test a broken leg on seed 42 (leg_r:bash:84) as well as
+  a treatable cut (leg_l:cut:18). A fatal automatic route must not block manual
+  play or a reload. Confirm the picker survives a save and that an untreated
+  v0.14.0 session still uses the shared HP bar.
