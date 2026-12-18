@@ -124,6 +124,7 @@ impl View {
             };
             let time = match cost {
                 Ok(moves) => format!("{}s", seconds(u64::from(load.elapsed(moves)))),
+                Err(Outcome::NeedsContainer) => tr("용기 필요", "Needs container").into(),
                 Err(Outcome::CannotDrop) => tr("내려놓기 불가", "Cannot drop").into(),
                 Err(Outcome::NoStorage) => tr("수납 불가", "No room").into(),
                 Err(Outcome::TooHeavy) => tr("무게 초과", "Too heavy").into(),

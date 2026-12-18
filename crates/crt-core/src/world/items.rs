@@ -376,6 +376,12 @@ impl World<'_> {
         self.manual_pickup && self.survivor.is_some()
     }
 
+    /// BN's map::add_item_or_charges requires a host for NO_DROP items.
+    fn needs_container(&self, kind: Item) -> bool {
+        self.item_definition(kind)
+            .is_some_and(|def| def.flags.contains("NO_DROP"))
+    }
+
     /// Show whether a pickup would use storage, fill an empty equipment slot
     /// or fail. The first weapon or coat can be used before there are any pockets.
     pub fn pickup_preview(&self, id: u64) -> Outcome {
@@ -387,6 +393,11 @@ impl World<'_> {
         }
         let kind = item.kind;
         if self.limited_inventory() {
+            // Custom shelter supplies can include loose bionic weapons or files.
+            // Taking one would permanently occupy the survivor's limited pockets.
+            if self.needs_container(kind) {
+                return Outcome::NeedsContainer;
+            }
             let load = self.load();
             let (weight, volume) = self.dimensions(item);
             if !load.can_lift(weight, self.dangerous_pickups) {
@@ -433,11 +444,7 @@ impl World<'_> {
         if self.hp == 0 || item.position.is_some() || count == 0 || count > item.count {
             return Err(Outcome::Blocked);
         }
-        // map::add_item_or_charges rejects loose items such as digital files.
-        if self
-            .item_definition(item.kind)
-            .is_some_and(|def| def.flags.contains("NO_DROP"))
-        {
+        if self.needs_container(item.kind) {
             return Err(Outcome::CannotDrop);
         }
         if self.armor_instance() == Some(id) {

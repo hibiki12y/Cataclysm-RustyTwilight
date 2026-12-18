@@ -515,6 +515,10 @@ impl View {
         };
         let text = match outcome {
             Outcome::TooHeavy => tr("운반 무게 한도를 초과합니다.", "Over the weight limit."),
+            Outcome::NeedsContainer => tr(
+                "용기 없이는 주울 수 없습니다.",
+                "Cannot pick this up without a container.",
+            ),
             Outcome::CannotDrop => tr(
                 "바닥에 놓을 수 없는 물건입니다.",
                 "This item cannot be dropped loose.",

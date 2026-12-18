@@ -201,6 +201,53 @@ fn item_menus_preview_capacity_and_partial_drop_costs() {
     assert_eq!(run.mission.world.elapsed_moves(), 402);
 }
 
+/// A jacket has room for the integrated laser but cannot hold it loose.
+/// Check the preview and rejection, then reload and finish the original route.
+#[test]
+fn pickup_requiring_a_container_leaves_the_mission_unchanged() {
+    let mut run = Session::new(
+        Mission::valley(
+            catalog(),
+            42,
+            Some(Survivor::new(catalog())),
+            Some("bio_laser_gun"),
+            PickupMode::Manual,
+        )
+        .unwrap(),
+    );
+    let solution = run.solution();
+    let start = ",2.,5.";
+    run.replay(start).unwrap();
+    let before = crate::report(&run.mission);
+    for (keys, ko, en) in [
+        (",12", "용기 필요", "Needs container"),
+        (
+            ".",
+            "용기 없이는 주울 수 없습니다.",
+            "Cannot pick this up without a container.",
+        ),
+    ] {
+        run.replay(keys).unwrap();
+        assert_eq!(crate::report(&run.mission), before);
+        run = reload(&run);
+        assert_eq!(crate::report(&run.mission), before);
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            assert_fits(&run, cols, rows);
+            for language in [Language::Ko, Language::En] {
+                let frame = View {
+                    language,
+                    color: false,
+                }
+                .frame(&run, cols, rows);
+                assert!(frame.contains(language.text(ko, en)), "{frame}");
+            }
+        }
+    }
+    assert_eq!(run.mission.last, Some((Outcome::NeedsContainer, 0)));
+    run.replay(solution.strip_prefix(start).unwrap()).unwrap();
+    assert_eq!(run.mission.phase, Phase::Transmitted);
+}
+
 /// Fit a selection beyond the first page on small and large screens with
 /// enough identical weapons to require scrolling at both sizes.
 #[test]

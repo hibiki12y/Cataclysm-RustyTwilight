@@ -66,6 +66,7 @@ pub enum Outcome {
     PickedUp(Item),
     Dropped(Item),
     TooHeavy,
+    NeedsContainer,
     CannotDrop,
     NoStorage,
 }
@@ -354,7 +355,11 @@ impl<'a> World<'a> {
         };
         if matches!(
             result,
-            Outcome::MissingGear(_) | Outcome::Blocked | Outcome::NoStorage | Outcome::TooHeavy
+            Outcome::MissingGear(_)
+                | Outcome::Blocked
+                | Outcome::NoStorage
+                | Outcome::TooHeavy
+                | Outcome::NeedsContainer
         ) {
             return result;
         }

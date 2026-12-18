@@ -304,6 +304,30 @@ fn manual_survival_checks_storage_before_moving_gear() {
     assert_eq!(w.armor(), None);
 }
 
+/// A loose file must not get stuck in a survivor's pockets, even if its
+/// inherited NO_DROP flag is the only reason it cannot be collected.
+#[test]
+fn limited_inventory_refuses_loose_files_without_spending_time() {
+    let data = catalog();
+    let mut w = world(&data);
+    w.set_survivor(Survivor::new(&data)).unwrap();
+    let file = data.item_kind("guide").unwrap();
+    w.place_item(EAST, Jacket, 1).unwrap();
+    w.place_item(EAST, file, 1).unwrap();
+    assert_eq!(w.apply(Pickup(1)), Outcome::PickedUp(Jacket));
+    let load = w.load();
+    for dangerous in [false, true] {
+        w.set_dangerous_pickups(dangerous);
+        assert!(w.can_store(file, 1, dangerous));
+        assert_eq!(w.pickup_preview(2), Outcome::NeedsContainer);
+        assert_eq!(w.apply(Pickup(2)), Outcome::NeedsContainer);
+        assert!(w.last_pickups().is_empty());
+        assert_eq!(w.items_at(EAST), [(file, 1)]);
+        assert_eq!(w.load(), load);
+        assert_eq!(w.elapsed_moves(), 100);
+    }
+}
+
 /// Files inherit NO_DROP from their template. Even on a valid destination
 /// the preview and actual drop must refuse without moving the file or clock.
 #[test]
