@@ -101,7 +101,12 @@ impl View {
 
     pub(super) fn ranged_keys(&self, game: &Mission) -> [String; 2] {
         let tr = |ko, en| self.language.text(ko, en);
-        let first = if game.encounter.is_some() {
+        let first = if game.campaign.is_some() {
+            tr(
+                " WASD O/C 문 / 공격 . 대기 M 지도 G 출구 I 가방 F 치료",
+                " WASD O/C door / reach . wait M map G exit I bag F treat",
+            )
+        } else if game.encounter.is_some() {
             tr(
                 " WASD 이동·공격 O/C 문 / 공격 . 대기 I 소지품 F 치료",
                 " WASD move/hit O/C door / reach . wait I bag F treat",
@@ -449,7 +454,7 @@ impl View {
             rows.push(self.paint(DIM, tr("보이지 않음", "Out of sight")));
         }
         rows.push(self.health(game));
-        let (clock, moves) = if game.encounter.is_some() {
+        let (clock, moves) = if game.encounter.is_some() || game.campaign.is_some() {
             (tr("경과", "Elapsed"), world.elapsed_moves())
         } else {
             (tr("남은 시간", "Time left"), game.remaining())

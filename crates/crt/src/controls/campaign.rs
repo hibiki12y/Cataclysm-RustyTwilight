@@ -1,0 +1,61 @@
+//! A route uses ordinary steps, including opening doors. Stop at the
+//! boundary so a second, explicit movement key selects the destination.
+
+use anyhow::{ensure, Context, Result};
+use crt_core::{Action, Direction, Outcome};
+
+use super::{step_key, Session};
+
+impl Session<'_> {
+    pub(super) fn next_exit(&mut self) {
+        use Direction::*;
+        self.guide_exit = match self.guide_exit {
+            None => Some(East),
+            Some(East) => Some(South),
+            Some(South) => Some(West),
+            Some(West) => Some(North),
+            _ => None,
+        };
+        self.guide = self.guide_exit.is_some();
+    }
+
+    pub(super) fn approach_exit(&mut self) -> Result<()> {
+        if self.mission.phase.finished() {
+            return Ok(());
+        }
+        let dir = self.guide_exit.context("choose an exit with g first")?;
+        let target = self.mission.region_exit(dir).context("no exit here")?;
+        let route = self
+            .mission
+            .world
+            .walking_route(target)
+            .context("no walking route to exit")?;
+        for step in route.steps {
+            // Never spend an entire trip fighting an unseen enemy or
+            // walking while hit. Resolve the first collision and stop.
+            self.act(step_key(step), Action::Step(step));
+            let game = &self.mission;
+            if game.phase.finished()
+                || game.world.damage_taken() > 0
+                || game.world.last_hit_part().is_some()
+                || !matches!(game.last, Some((Outcome::Moved | Outcome::Opened, _)))
+            {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn cross_boundary(&mut self, dir: Direction) -> Result<()> {
+        ensure!(self.mission.campaign.is_some(), "no campaign");
+        let before = self.mission.world.elapsed_moves();
+        self.mission.cross_boundary(dir)?;
+        if self.mission.world.elapsed_moves() > before {
+            self.legacy_pickup = None;
+            self.commands.truncate(self.committed);
+            self.commands.push(step_key(dir));
+            self.commit_commands();
+        }
+        Ok(())
+    }
+}

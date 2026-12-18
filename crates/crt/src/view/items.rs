@@ -28,7 +28,7 @@ impl View {
 
     fn battery_hint(&self, session: &Session, rechargeable: bool) -> &'static str {
         let tr = |ko, en| self.language.text(ko, en);
-        if super::mapgen_area(&session.mission) && rechargeable {
+        if super::no_charger_on_map(&session.mission) && rechargeable {
             return if session.mode == Mode::Nearby {
                 tr(
                     "충전기 없음   주운 뒤 ;에서 U 방전",

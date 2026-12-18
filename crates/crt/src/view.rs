@@ -1,5 +1,6 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
+mod campaign;
 mod combat;
 mod encounter;
 mod hands;
@@ -84,10 +85,17 @@ fn grams(mg: u64) -> String {
         .to_owned()
 }
 
-/// Standalone encounters and connected sectors use the same BN map,
-/// creature and inventory presentation. Only the sector has a deadline.
+/// Exploration and connected sectors use the same creature and inventory
+/// presentation. Only the sector has a relay deadline.
 fn mapgen_area(game: &Mission) -> bool {
-    game.encounter.is_some() || game.in_sector()
+    game.encounter.is_some() || game.in_sector() || game.campaign.is_some()
+}
+
+/// The campaign keeps its original charging point in the valley.
+fn no_charger_on_map(game: &Mission) -> bool {
+    game.encounter.is_some()
+        || game.in_sector()
+        || (game.campaign.is_some() && game.region_kind() != crt_core::overmap::RegionKind::Valley)
 }
 
 fn battery_level(game: &Mission, id: u64) -> Option<String> {
@@ -304,6 +312,10 @@ impl View {
                     "Recover the battery in the sector.",
                 ),
             ),
+            Phase::Exploring if game.campaign.is_some() => {
+                location = self.region_title(game);
+                (WATER, location.as_str())
+            }
             Phase::Exploring => {
                 let id = &game.encounter.as_ref().expect("exploration map").id;
                 location = format!("{}  {id}", tr("탐색", "Explore"));
@@ -604,7 +616,7 @@ impl View {
                 "충전할 수 없는 배터리입니다.",
                 "This battery is not rechargeable.",
             ),
-            Outcome::NoCharger if mapgen_area(game) => {
+            Outcome::NoCharger if no_charger_on_map(game) => {
                 tr("이곳에는 충전기가 없습니다.", "No charger on this map.")
             }
             Outcome::NoCharger => tr(
@@ -1008,9 +1020,17 @@ impl View {
     ) -> Vec<String> {
         let game = &session.mission;
         let map = game.world.map();
-        let guide = (session.guide && sight.is_none())
-            .then(|| Guide::plan(game))
-            .flatten();
+        let exits = campaign::exits(game);
+        let guide = if !session.guide || sight.is_some() || game.phase.finished() {
+            None
+        } else if let Some(direction) = session.guide_exit {
+            exits
+                .iter()
+                .find(|exit| exit.direction == direction)
+                .and_then(|exit| Guide::to(game, exit.position))
+        } else {
+            Guide::plan(game)
+        };
         // Preserve the original relay view. Follow the player on larger maps and clamp at edges.
         let wide = cols >= 76;
         // Four columns separate the map from the left edge and the sidebar.
@@ -1037,7 +1057,9 @@ impl View {
             .collect();
         let panel = match (sight, &game.valley) {
             (Some(sight), _) => self.aim_sidebar(game, sight),
-            (_, _) if mapgen_area(game) => self.encounter_sidebar(game, &visible, guide.as_ref()),
+            (_, _) if mapgen_area(game) => {
+                self.encounter_sidebar(session, &visible, guide.as_ref(), &exits)
+            }
             (_, Some(valley)) => {
                 self.valley_sidebar(game, &valley.region, guide.as_ref(), &visible)
             }
@@ -1067,6 +1089,15 @@ impl View {
                         .any(|it| it.position == pos)
                 {
                     row.push_str(&self.paint(DANGER, '^'));
+                } else if let Some(exit) = exits
+                    .iter()
+                    .find(|exit| exit.position == pos && pos != player)
+                {
+                    let selected = Some(exit.direction) == session.guide_exit;
+                    row.push_str(&self.paint(
+                        if selected { AMBER } else { MINT },
+                        valley::arrow(exit.direction),
+                    ));
                 } else {
                     row.push_str(&self.tile(game, pos, cell, guided));
                 }
@@ -1182,6 +1213,8 @@ impl View {
             lines.extend(self.items(session, &items, cols, rows));
         } else if session.mode == Mode::Inventory {
             lines.extend(self.inventory(game, cols, rows));
+        } else if session.mode == Mode::Overmap && game.campaign.is_some() {
+            lines.extend(self.campaign_map(session, cols, rows));
         } else if let (Some(valley), Mode::Overmap) = (&game.valley, session.mode) {
             lines.extend(self.overmap(game, &valley.region));
             lines.push(String::new());
@@ -1233,7 +1266,7 @@ impl View {
             ));
             if let Some(cursor) = session.aim {
                 lines.extend(self.aim_keys(cursor));
-            } else if game.phase.finished() && game.in_sector() {
+            } else if game.phase.finished() && (game.in_sector() || game.campaign.is_some()) {
                 lines.push(
                     tr(
                         " M 지역 지도   I 소지품   [;] 상세 정보",

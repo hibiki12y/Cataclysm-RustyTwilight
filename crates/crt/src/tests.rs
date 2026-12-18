@@ -783,6 +783,7 @@ fn new_collectible_is_carried_without_a_weapon_action() {
 }
 
 mod batteries;
+mod campaign;
 mod combat_routes;
 mod hand_armor;
 mod injury_routes;

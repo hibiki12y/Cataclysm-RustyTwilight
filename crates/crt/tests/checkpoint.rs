@@ -2,6 +2,8 @@
 
 #[path = "checkpoint/autosave.rs"]
 mod autosave;
+#[path = "checkpoint/campaign.rs"]
+mod campaign;
 #[path = "checkpoint/direct.rs"]
 mod direct;
 

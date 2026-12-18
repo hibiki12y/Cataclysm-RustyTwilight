@@ -65,13 +65,19 @@ impl MissionState {
         }
         let game = &mut session.mission;
         game.world.restore_snapshot(&self.world, |id| {
+            if let Some(campaign) = &mut game.campaign {
+                return campaign.restore_region(data, id);
+            }
             ensure!(initial.sector_id() == Some(id), "unknown saved zone {id}");
             Ok(sector.context("missing linked sector")?.world.clone())
         })?;
+        if let Some(campaign) = &game.campaign {
+            campaign.validate()?;
+        }
         let now = game.world.elapsed_moves();
         let valid = if game.world.hp() == 0 {
             self.phase == Phase::Dead
-        } else if game.encounter.is_some() {
+        } else if game.encounter.is_some() || game.campaign.is_some() {
             self.phase == Phase::Exploring
         } else if self.phase == Phase::Transmitted {
             !game.in_sector() && game.world.player() == game.relay && now <= game.limit

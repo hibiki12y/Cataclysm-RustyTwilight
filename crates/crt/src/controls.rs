@@ -1,3 +1,4 @@
+mod campaign;
 mod combat;
 mod items;
 mod ranged;
@@ -115,6 +116,7 @@ pub struct Session<'a> {
     pub aim: Option<AimCursor>,
     pub menu: ItemMenu,
     pub guide: bool,
+    pub guide_exit: Option<Direction>,
     pub notice: Option<Notice>,
     // Retain state changes (including free drops) and one failed attempt for the status line.
     commands: String,
@@ -133,6 +135,7 @@ impl<'a> Session<'a> {
             aim: None,
             menu: ItemMenu::default(),
             guide: false,
+            guide_exit: None,
             notice: None,
             commands: String::new(),
             committed: 0,
@@ -345,6 +348,18 @@ impl<'a> Session<'a> {
         if self.mode == Mode::Aim && key != 'r' {
             return self.aim_key(key);
         }
+        if self.mission.campaign.is_some() && self.mode == Mode::Move {
+            if key == '>' {
+                return self.approach_exit();
+            }
+            if let Some(dir) = direction_for_key(key) {
+                if !self.mission.phase.finished()
+                    && self.mission.region_exit(dir) == Some(self.mission.world.player())
+                {
+                    return self.cross_boundary(dir);
+                }
+            }
+        }
         if self.mode == Mode::Move && matches!(key, '>' | '<') && self.mission.sector_id().is_some()
         {
             return self.travel(key);
@@ -455,7 +470,11 @@ impl<'a> Session<'a> {
                 return Ok(());
             }
             'g' if self.mission.valley.is_some() => {
-                self.guide = !self.guide;
+                if self.mission.campaign.is_some() {
+                    self.next_exit();
+                } else {
+                    self.guide = !self.guide;
+                }
                 self.mode = Mode::Move;
                 return Ok(());
             }
@@ -476,6 +495,7 @@ impl<'a> Session<'a> {
             'r' => {
                 self.mission = self.initial.clone();
                 self.guide = false;
+                self.guide_exit = None;
                 self.cancel();
                 self.legacy_pickup = None;
                 self.commands.clear();

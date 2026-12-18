@@ -2,9 +2,34 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.19.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.20.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
+
+## 계곡 밖으로 탐험하기
+
+`--campaign`은 시드 42의 황혼 계곡에서 시작합니다. 중계탑 송신과 시간 제한이 없으며 부상·전투·사격 규칙을 함께 사용합니다.
+**M**으로 현재 지역과 주위의 도시·도로·야생지·특수 지역을 확인하세요. 지도에 표시되는 출구는 현재 지도 안의 칸이고, 지역 주소는 계곡 `(0,0)`을 기준으로 합니다.
+**G**를 누르면 동→남→서→북→안내 끄기 순으로 바뀝니다. **>**로 선택한 출구까지 걷습니다. 공격하거나 피격되면 멈추므로 전투가 끝난 후 **>**를 다시 누르세요.
+출구에서 바깥 방향으로 한 걸음 더 이동하면 이웃 지역으로 넘어갑니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --overmap
+cargo run --quiet --locked -- --campaign --replay 'aeddva g>>>>>>>d' --save city-v020.json
+cargo run --quiet --locked -- --load city-v020.json --replay '>d' --save road-v020.json
+cargo run --quiet --locked -- --load road-v020.json --replay 'agg>a'
+```
+
+위 예제는 방망이와 재킷을 장착하고 동쪽으로 갑니다. 좀비를 한 마리 처치한 뒤 도시 `(1,0)`의 `cs_public_art_piece`에서 저장합니다.
+다시 불러와 동쪽 교차로 `(2,0)`에 도착하면 한 번 더 저장합니다. 마지막 명령은 도시를 거쳐 계곡 동쪽 출구 `[119,58]`로 돌아옵니다.
+**R**은 방문한 곳과 모든 변경 사항을 초기화합니다. `--sector`, `--encounter`, `--route`, `--demo`는 캠페인과 함께 쓸 수 없습니다.
+
+[지역 생성기](crt-core/src/overmap/frontier.rs)는 시드와 부호 있는 좌표로 지도를 선택합니다. 계곡은 120×120칸, 다른 지역은 24×24칸입니다.
+일곱 지역 폭의 띠마다 큰길 하나를 잇고 교차점 근처에 도시를 둡니다. 건물·물·가구를 그대로 두고 이동 가능한 야외 칸에 길을 냅니다.
+출구가 이어지지 않거나 장비와 몬스터를 배치할 수 없는 지도는 같은 유형의 다른 후보부터 시도합니다. 최종 대체 지도는 교차로입니다.
+BN 지형과 배치를 사용하며 지역 전체의 배치는 CRT 규칙입니다. 방문 전에는 이웃의 유형과 도로 연결만 계산합니다.
+방문 후에는 좌표별로 지도를 보관합니다. 다시 들어갈 때는 현재 진행 방향의 맞은편 입구를 사용합니다. 플레이어가 없는 지역의 몬스터 이동은 멈춥니다.
+`region`, `exits`, `guide_exit`, `active_zone`, `visited_zones`로 지역 주소·이름, 출구, 선택한 경로와 방문 기록을 확인할 수 있습니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -584,7 +609,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.19.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.18.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.20.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.19.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.
@@ -605,7 +630,7 @@ cargo run --quiet --locked -- --survival --replay "aeddva sssssssif"
 - `--save`를 지정하면 정상 종료 후 자동 저장합니다. 대화형 터미널이 없으면 화면에 표시한 상태를 저장하고,
   `--replay`와 함께 쓰면 지정한 키를 모두 재생한 뒤 저장합니다. 리플레이에서는 **P**로 저장할 수 없습니다.
 - `--load`, `--save`, `--autosave`는 일반 플레이나 `--replay`에서만 사용합니다. `--load`는 시드, 모드와 생존자 설정을 복원하므로
-  `--seed`, `--survival`, `--encounter`, `--sector`, `--ranged`, `--ranged-kit`, `--combat`, `--injuries`, `--wound`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, `--manual-pickup`, `--dangerous-pickups`, `--strength`, `--dexterity`, `--melee`, `--stamina`와 함께 지정할 수 없습니다. `--load`만 쓰면 **P**를 누르기 전까지 원본 파일을 유지합니다.
+  `--seed`, `--survival`, `--campaign`, `--encounter`, `--sector`, `--ranged`, `--ranged-kit`, `--combat`, `--injuries`, `--wound`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, `--manual-pickup`, `--dangerous-pickups`, `--strength`, `--dexterity`, `--melee`, `--stamina`와 함께 지정할 수 없습니다. `--load`만 쓰면 **P**를 누르기 전까지 원본 파일을 유지합니다.
 - [CRT 저장 파일](crt/src/checkpoint.rs)은 [월드 상태](crt-core/src/world/snapshot.rs)에서 이동 방식과 현재 지구력, 다음 회복까지 남은 시간, 문, 습득 설정, 물건별 위치·남은 횟수·장착 상태, 좀비의 위치와 남은 이동 점수, 전투 난수 상태를 복구합니다.
   입력 중인 검색어와 물건 번호, 정렬 기준과 방향 선택 화면도 복원합니다. 물을 받을 용기를 고르던 중이면 출발 용기와 입력하던 대상 번호가 유지됩니다.
   체크섬으로 손상 여부를 검사하고 지도, 초기 보급품의 배치 순서·좌표·종류·수량과 상속된 무게·부피·묶음 크기·수납공간, 최소 이동 비용과 지구력 설정, 무기별 무게·양손 전용 여부·타격·공격 비용·사거리, 방어구 두께·보호 부위·피복률·부담, 부위별 피격 가중치, 좀비 능력치 등 규칙 데이터가 달라지면 불러오기를 중단합니다.
@@ -870,7 +895,7 @@ BN의 특수 공격, 진영별 분노 변화, 시체·부활·해체는 아직 �
   불투명한 칸 자체는 보입니다. 열린 골판지 문은 걸어서 통과할 수 있어도 시야를 가립니다.
   임무와 탐험 모두 평면도를 알고 시작하며, 색상 모드에서는 시야 밖을 어둡게 표시합니다. `NO_COLOR=1`로 색상을 끌 수 있습니다.
 
-황혼 계곡은 CRT 전용 단일 층 월드입니다. 한 곳의 BN 구역을 대피소와 연결하거나 별도로 탐험할 수 있습니다.
+황혼 계곡은 CRT 전용 단일 층 지도입니다. 캠페인에서는 이웃 지역을 탐험하고, 송신 임무에서는 한 곳의 BN 구역을 대피소와 연결할 수 있습니다.
 계곡과 구역 탐험의 턴 처리, 추적과 공격 피해는 CRT 전용 규칙입니다. 부상 모드는 다리 체력에 따른 보행 비용을 반영합니다. 다리 장비의 부담은 제외합니다. 웅크리기·엎드리기, 돌연변이, 무술과 마법의 효과는 아직 반영하지 않습니다. 명중·회피, 소재별 저항과 방어구 손상은 `--combat`에서 처리합니다. 물기와 붙잡기 등 특수 공격의 지원 범위는 제한됩니다.
 BN 전체 월드 생성, 층간 이동, 차량, 광원과 지도 기억, Lua, 모드와 BN 저장 파일은 이후 이식 범위입니다.
 
@@ -885,6 +910,7 @@ cargo test --locked --release --test library mapgen_id_sweep -- --ignored
 cargo test --locked --release --test encounter_maps -- --ignored
 ```
 
+- [캠페인 경로 검사](crt/src/tests/campaign.rs)는 시드 1,024개에 네 방향을 번갈아 적용하고 이웃 지역에서 재개한 뒤 계곡으로 돌아옵니다.
 - [부상 경로 검사](crt/src/tests/injury_routes.rs)는 1,024개 시드에서 자동·수동 습득을 번갈아 적용합니다. 왼쪽 다리를 치료하기 직전 저장하고 재개해 송신까지 연속 플레이와 대조합니다.
 - [도로 연결 검사](crt-core/tests/overmap.rs)는 시드 257개에서 모든 건물과 다리를 방문할 수 있는지 확인합니다.
   [통합 테스트](crt-core/tests/checkout.rs)는 시드 42의 25개 구역을 역순으로 생성해 한 번에 만든 지도의 14,400칸과 대조합니다.

@@ -20,12 +20,15 @@ pub(super) struct Guide {
 
 impl Guide {
     pub fn plan(game: &Mission) -> Option<Self> {
+        Self::to(game, game.target()?)
+    }
+
+    pub(super) fn to(game: &Mission, target: Point) -> Option<Self> {
         let world = &game.world;
-        let target = game.target()?;
         let avoid = game
             .valley
             .as_ref()
-            .filter(|_| !game.in_sector())
+            .filter(|_| !super::mapgen_area(game))
             .and_then(|v| {
                 v.avoid_pickup.filter(|&pos| {
                     pos != target
@@ -116,7 +119,7 @@ pub(super) fn offset(language: Language, from: Point, to: Point) -> String {
     axes.join("  ")
 }
 
-fn arrow(direction: Direction) -> char {
+pub(super) fn arrow(direction: Direction) -> char {
     use Direction::*;
     match direction {
         North => '↑',

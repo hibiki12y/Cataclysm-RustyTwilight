@@ -42,6 +42,45 @@ impl<'a> World<'a> {
         ids.into_iter()
     }
 
+    /// A parked map can have opened doors or other local changes. Inspect
+    /// its actual boundary before attempting to enter it from another side.
+    pub fn zone_map(&self, id: &str) -> Option<&Map<'a>> {
+        if self.active_zone() == id {
+            Some(self.map())
+        } else {
+            self.zones.parked.get(id).map(|zone| &zone.map)
+        }
+    }
+
+    /// Cross a boundary at an explicit destination, even on a revisit.
+    /// Check occupancy before registering items or removing a parked zone.
+    pub fn enter_zone_at(
+        &mut self,
+        id: &str,
+        destination: Option<Self>,
+        arrival: Point,
+    ) -> Result<()> {
+        let (map, actors) = match &destination {
+            Some(world) => (world.map(), world.monsters()),
+            None => {
+                let zone = self
+                    .zones
+                    .parked
+                    .get(id)
+                    .with_context(|| format!("zone {id} has not been visited"))?;
+                (&zone.map, zone.monsters.as_slice())
+            }
+        };
+        ensure!(
+            map.at(arrival).and_then(crate::Cell::move_cost).is_some()
+                && !actors.iter().any(|actor| actor.position == arrival),
+            "blocked frontier entrance {arrival:?}"
+        );
+        self.enter_zone(id, destination)?;
+        self.player = arrival;
+        Ok(())
+    }
+
     /// Enter a newly generated map with Some(world), or resume a parked
     /// map with None. This swap is free. The client prices travel separately.
     /// A rejected transition never changes the clock, inventory or map.

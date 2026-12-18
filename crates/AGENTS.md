@@ -106,3 +106,8 @@
   the changes, while a shared-HP mission can still finish.
 - When checking a resumed shot, read the inserted magazine number and rounds
   from the gun. It becomes a separate inventory row only after unloading.
+- While testing a return trip, distinguish a crossing from a step. Stepping
+  onto a dropped weapon collects it in automatic mode. Crossing directly
+  onto the same tile leaves the weapon there for deliberate pickup.
+- Use the actual campaign commands in help examples. On seed 42 the first
+  attempt to reach the eastern exit stops in combat near the shelter.

@@ -1,0 +1,292 @@
+//! A region address identifies a whole map. Exit coordinates refer to tiles
+//! on the current map, including when the valley connects to a smaller site.
+
+use std::collections::HashSet;
+
+use crt_core::overmap::{RegionCoord, RegionKind};
+use crt_core::{Direction, Point};
+use unicode_width::UnicodeWidthStr;
+
+use super::{
+    fit_name, seconds,
+    valley::{arrow, offset},
+    Guide, Language, View, AMBER, DIM, MINT, PALE, RUST, SIDEBAR_COLS, WATER,
+};
+use crate::controls::Session;
+use crate::mission::{Mission, SIDES};
+
+pub(super) struct Exit {
+    pub direction: Direction,
+    pub position: Point,
+    key: char,
+    destination: RegionCoord,
+    kind: RegionKind,
+}
+
+/// Query the four boundaries once per view. The map can contain hundreds
+/// of visible tiles, but only the gate at each boundary permits crossing.
+pub(super) fn exits(game: &Mission) -> Vec<Exit> {
+    if game.campaign.is_none() {
+        return Vec::new();
+    }
+    SIDES
+        .into_iter()
+        .zip(['W', 'D', 'S', 'A'])
+        .filter_map(|(direction, key)| {
+            Some(Exit {
+                direction,
+                key,
+                position: game.region_exit(direction)?,
+                destination: game.region_coord().neighbor(direction)?,
+                kind: game.neighbor_kind(direction)?,
+            })
+        })
+        .collect()
+}
+
+impl Language {
+    fn region(self, kind: RegionKind) -> &'static str {
+        match kind {
+            RegionKind::Valley => self.text("황혼 계곡", "Dusk Valley"),
+            RegionKind::City => self.text("도시", "City"),
+            RegionKind::Road => self.text("도로", "Road"),
+            RegionKind::Wilderness => self.text("야생지", "Wilderness"),
+            RegionKind::Special => self.text("특수 지역", "Special"),
+        }
+    }
+
+    fn cardinal(self, direction: Direction) -> &'static str {
+        match direction {
+            Direction::North => self.text("북쪽", "North"),
+            Direction::East => self.text("동쪽", "East"),
+            Direction::South => self.text("남쪽", "South"),
+            Direction::West => self.text("서쪽", "West"),
+            _ => unreachable!("exits are cardinal"),
+        }
+    }
+}
+
+fn address(c: RegionCoord) -> String {
+    format!("({},{})", c.x, c.y)
+}
+
+fn padded(text: &str, width: usize) -> String {
+    format!("{text}{}", " ".repeat(width.saturating_sub(text.width())))
+}
+
+impl View {
+    pub(super) fn region_title(&self, game: &Mission) -> String {
+        let kind = game.region_kind();
+        let mut title = format!(
+            "{}  {}",
+            self.language.region(kind),
+            address(game.region_coord())
+        );
+        if kind != RegionKind::Valley {
+            title.push_str("  ");
+            title.push_str(game.region_name());
+        }
+        title
+    }
+
+    pub(super) fn campaign_sidebar(
+        &self,
+        session: &Session,
+        exits: &[Exit],
+        guide: Option<&Guide>,
+    ) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let game = &session.mission;
+        let here = game.world.player();
+        let elapsed = seconds(game.world.elapsed_moves());
+        let mut lines = vec![self.paint(
+            PALE,
+            fit_name(
+                &format!("@ {},{}   {elapsed} s", here.x, here.y),
+                usize::from(SIDEBAR_COLS),
+            ),
+        )];
+        if game.phase.finished() {
+            return lines;
+        }
+        let selected = exits
+            .iter()
+            .find(|exit| Some(exit.direction) == session.guide_exit);
+        let nearest = exits.iter().min_by_key(|exit| {
+            let p = exit.position;
+            p.x.abs_diff(here.x).max(p.y.abs_diff(here.y))
+        });
+        let Some(exit) = selected.or(nearest) else {
+            return lines;
+        };
+        let gate = exit.position;
+        let direction = self.language.cardinal(exit.direction);
+        let marker = arrow(exit.direction);
+        let label = tr("출구", "exit");
+        lines.push(self.paint(
+            if selected.is_some() { AMBER } else { WATER },
+            format!("{marker} {direction} {label} ({},{})", gate.x, gate.y),
+        ));
+        // The selected route survives a crossing. The new arrival gate
+        // must still explain how to step back across the same boundary.
+        if let Some(at) = exits.iter().find(|exit| exit.position == here) {
+            let kind = self.language.region(at.kind);
+            let marker = arrow(at.direction);
+            lines.push(if game.world.active_explosives().is_empty() {
+                self.paint(MINT, format!("[{}] {marker} {kind}", at.key))
+            } else {
+                self.paint(RUST, tr("폭발 후 이동 가능", "Wait for the blast"))
+            });
+        }
+        if let Some(plan) = guide {
+            lines.push(self.paint(MINT, plan.hint(game, self.language)));
+        } else if gate != here && selected.is_some() {
+            lines.push(self.paint(RUST, tr("경로 없음", "No route")));
+        } else if gate != here {
+            lines.push(offset(self.language, here, gate));
+        }
+        lines.push(if selected.is_some() && guide.is_some() {
+            tr("G 다음  > 자동 이동", "G next  > auto-walk").into()
+        } else {
+            tr("G 출구 선택  M 지도", "G cycle exits  M map").into()
+        });
+        lines
+    }
+
+    /// Center a small chart on the current region. A selected destination
+    /// retains its visited marker even with terminal colors turned off.
+    pub(super) fn campaign_map(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let game = &session.mission;
+        let here = game.region_coord();
+        let player = game.world.player();
+        let visited: HashSet<_> = game.visited_regions().collect();
+        let exits = exits(game);
+        let selected = exits
+            .iter()
+            .find(|exit| Some(exit.direction) == session.guide_exit);
+        let count = visited.len();
+        let mut lines = vec![self.paint(
+            RUST,
+            format!(
+                "  {}   {} {count}",
+                tr("캠페인 지도", "CAMPAIGN MAP"),
+                tr("방문 지역", "Visited")
+            ),
+        )];
+        let legend = [
+            self.paint(AMBER, tr("@  현재 지역", "@  Current region")),
+            self.paint(MINT, tr("●  방문한 지역", "●  Visited")),
+            self.paint(WATER, tr("+  미방문 이웃", "+  Unvisited neighbor")),
+            self.paint(AMBER, tr("[ ] 선택한 출구", "[ ] Selected exit")),
+            String::new(),
+            format!(
+                "{} ({},{})",
+                tr("현재 위치", "Local tile"),
+                player.x,
+                player.y
+            ),
+            self.paint(MINT, tr("일시 정지", "PAUSED")),
+        ];
+        let radius = i32::from((rows.saturating_sub(15) / 2).clamp(3, 4));
+        for dy in -radius..=radius {
+            let mut line = String::from("  ");
+            for dx in -radius..=radius {
+                let coord = here
+                    .x
+                    .checked_add(dx)
+                    .zip(here.y.checked_add(dy))
+                    .map(|(x, y)| RegionCoord::new(x, y));
+                let (color, glyph) = match coord {
+                    Some(p) if p == here => (AMBER, '@'),
+                    Some(p) if visited.contains(&p) => (MINT, '●'),
+                    Some(p) if exits.iter().any(|e| e.destination == p) => (WATER, '+'),
+                    _ => (DIM, '·'),
+                };
+                if selected.is_some_and(|e| Some(e.destination) == coord) {
+                    line.push_str(&self.paint(AMBER, format!("[{glyph}]")));
+                } else {
+                    line.push_str(&self.paint(color, format!(" {glyph} ")));
+                }
+            }
+            if let Some(label) = usize::try_from(dy + 3).ok().and_then(|i| legend.get(i)) {
+                line.push_str("   ");
+                line.push_str(label);
+            }
+            lines.push(line.trim_end().to_owned());
+        }
+        lines.push(self.paint(
+            DIM,
+            format!("  {}", "─".repeat(usize::from(cols.saturating_sub(4)))),
+        ));
+        lines.push(self.paint(
+            PALE,
+            format!(
+                "   {}{}{}{}{}",
+                padded(tr("방향", "Direction"), 10),
+                padded(tr("출구 좌표", "Exit tile"), 10),
+                padded(tr("도착 지역", "Region"), 12),
+                padded(tr("경로", "Via"), 6),
+                tr("지역 좌표", "Address")
+            ),
+        ));
+        for exit in &exits {
+            let active = Some(exit.direction) == session.guide_exit;
+            let marker = if active { '*' } else { ' ' };
+            let seen = if visited.contains(&exit.destination) {
+                '●'
+            } else {
+                '+'
+            };
+            let label = format!(
+                "{} {} {}",
+                exit.key,
+                arrow(exit.direction),
+                self.language.cardinal(exit.direction)
+            );
+            let tile = format!("({},{})", exit.position.x, exit.position.y);
+            let via = if game.road(exit.direction) {
+                tr("도로", "Road")
+            } else {
+                tr("샛길", "Trail")
+            };
+            let line = format!(
+                " {marker} {}{}{}{}{} {seen}",
+                padded(&label, 10),
+                padded(&tile, 10),
+                padded(self.language.region(exit.kind), 12),
+                padded(via, 6),
+                address(exit.destination)
+            );
+            lines.push(self.paint(
+                if active { AMBER } else { PALE },
+                fit_name(&line, usize::from(cols)),
+            ));
+        }
+        lines.push(String::new());
+        if !game.phase.finished() {
+            lines.push(
+                tr(
+                    " 출구에서 해당 방향으로 한 걸음 더 이동하세요.",
+                    " Step outward from the exit tile to cross.",
+                )
+                .into(),
+            );
+            lines.push(
+                tr(
+                    " 지도 닫고  G 출구 순환   > 선택한 출구로 자동 이동",
+                    " After closing map   G cycle exits   > auto-walk",
+                )
+                .into(),
+            );
+        }
+        lines.push(
+            tr(
+                " M / Esc 돌아가기   P 저장   R 재시작   Q 종료",
+                " M / Esc back   P save   R restart   Q quit",
+            )
+            .into(),
+        );
+        lines
+    }
+}

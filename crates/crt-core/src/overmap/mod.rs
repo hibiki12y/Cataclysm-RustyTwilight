@@ -1,7 +1,10 @@
 //! A small single-level region. Plan roads before generating the 24×24 local maps.
 //! Sector generation depends on the plan and coordinates, never on the order of visits.
 
+mod frontier;
 mod terrain;
+
+pub use frontier::{Frontier, FrontierRegion, RegionCoord, RegionKind};
 
 use serde::Deserialize;
 

@@ -38,6 +38,7 @@ enum Revision {
     Ranged,
     Sectors,
     Snapshot,
+    Campaign,
 }
 
 impl Revision {
@@ -54,6 +55,7 @@ impl Revision {
             "0.17.0" => Self::Ranged,
             "0.18.0" => Self::Sectors,
             "0.19.0" => Self::Snapshot,
+            "0.20.0" => Self::Campaign,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -70,6 +72,10 @@ pub(crate) struct Checkpoint {
     format: String,
     version: String,
     seed: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) campaign: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guide_exit: Option<crt_core::Direction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) encounter: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -331,6 +337,24 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         stored == checksum(&serde_json::to_vec(&game)?),
         "save checksum mismatch"
     );
+    if game.campaign {
+        ensure!(
+            revision >= Revision::Campaign
+                && game.survival
+                && game.ranged
+                && game.seed.is_some()
+                && game.encounter.is_none()
+                && game.sector.is_none()
+                && game.legacy_pickup.is_none()
+                && game.guide == game.guide_exit.is_some()
+                && game
+                    .guide_exit
+                    .map_or(true, |dir| crate::mission::SIDES.contains(&dir)),
+            "invalid saved campaign"
+        );
+    } else {
+        ensure!(game.guide_exit.is_none(), "exit guide outside a campaign");
+    }
     if let Some(id) = &game.sector {
         ensure!(
             revision >= Revision::Sectors
@@ -522,14 +546,24 @@ pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
     restore(parse(bytes)?, data, None)
 }
 
+#[cfg(test)]
+pub(crate) fn decode_with_maps<'a>(
+    bytes: &[u8],
+    data: &'a Catalog,
+    maps: &'a MapLibrary,
+) -> Result<Session<'a>> {
+    restore(parse(bytes)?, data, Some(maps))
+}
+
 pub fn restore<'a>(
     saved: Checkpoint,
     data: &'a Catalog,
-    maps: Option<&MapLibrary>,
+    maps: Option<&'a MapLibrary>,
 ) -> Result<Session<'a>> {
     let revision = Revision::of(&saved.version)?;
     let mission = Start {
         seed: saved.seed,
+        campaign: saved.campaign,
         encounter: saved.encounter.as_deref(),
         sector: saved.sector.as_deref(),
         survivor: saved.survivor,
@@ -592,6 +626,7 @@ pub fn restore<'a>(
     session.mode = saved.mode;
     session.menu = saved.menu;
     session.guide = saved.guide;
+    session.guide_exit = saved.guide_exit;
     Ok(session)
 }
 
@@ -601,6 +636,8 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         format: FORMAT.to_owned(),
         version: VERSION.to_owned(),
         seed: session.initial.seed(),
+        campaign: session.initial.campaign.is_some(),
+        guide_exit: session.guide_exit,
         encounter: session.initial.encounter.as_ref().map(|e| e.id.clone()),
         sector: session.initial.sector_id().map(str::to_owned),
         survival: session.initial.survival,

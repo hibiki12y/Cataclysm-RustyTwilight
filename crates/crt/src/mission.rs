@@ -1,7 +1,11 @@
 //! Relay missions have a time budget. Mapgen encounters allow free exploration.
 
+mod campaign;
 mod ranged;
 mod sector;
+
+use campaign::Campaign;
+pub(crate) use campaign::SIDES;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{Landscape, Overmap, Site, REGION_SIZE, SECTOR_SIZE};
@@ -132,6 +136,7 @@ pub struct InjuryStart {
 /// Resolve the catalog-dependent fields before entering this shared path.
 #[derive(Clone, Copy, Default)]
 pub struct Start<'s> {
+    pub campaign: bool,
     pub seed: Option<u64>,
     pub encounter: Option<&'s str>,
     pub sector: Option<&'s str>,
@@ -147,7 +152,28 @@ pub struct Start<'s> {
 }
 
 impl Start<'_> {
-    pub fn build<'a>(self, data: &'a Catalog, maps: Option<&MapLibrary>) -> Result<Mission<'a>> {
+    pub fn build<'a>(self, data: &'a Catalog, maps: Option<&'a MapLibrary>) -> Result<Mission<'a>> {
+        if self.campaign {
+            ensure!(
+                self.sector.is_none() && self.encounter.is_none() && self.survivor.is_some(),
+                "invalid campaign settings"
+            );
+            let seed = self.seed.context("missing campaign seed")?;
+            let mut game = Mission::prepare_valley(
+                data,
+                seed,
+                Start {
+                    ranged: true,
+                    ..self
+                },
+            )?;
+            game.campaign = Some(Campaign::new(
+                seed,
+                maps.context("missing campaign maps")?,
+                game.world.map(),
+            )?);
+            return Ok(game);
+        }
         ensure!(
             self.sector.is_none()
                 || (self.encounter.is_none() && self.survivor.is_some() && self.seed.is_some()),
@@ -189,6 +215,7 @@ pub struct Encounter {
 
 #[derive(Clone)]
 pub struct Mission<'a> {
+    pub campaign: Option<Campaign<'a>>,
     pub world: World<'a>,
     pub injury_start: Option<InjuryStart>,
     pub valley: Option<Valley>,
@@ -233,6 +260,7 @@ impl<'a> Mission<'a> {
         world.place_item(battery, Item::Battery, 1)?;
         Ok(Self {
             injury_start: None,
+            campaign: None,
             sector: None,
             sector_battery: None,
             world,
@@ -357,6 +385,7 @@ impl<'a> Mission<'a> {
         let game = Self {
             world,
             injury_start: None,
+            campaign: None,
             sector: None,
             sector_battery: None,
             battery,
@@ -536,7 +565,8 @@ impl<'a> Mission<'a> {
         let start = options
             .injury_start
             .or_else(|| combat.then(InjuryStart::default));
-        let baseline = (start.is_some() && self.valley.is_some()).then(|| self.clone());
+        let baseline =
+            (start.is_some() && self.valley.is_some() && !options.campaign).then(|| self.clone());
         if start.is_some() {
             self.world.enable_injuries()?;
         }
@@ -557,6 +587,11 @@ impl<'a> Mission<'a> {
             }
         }
         self.injury_start = start;
+        if options.campaign {
+            self.phase = Phase::Exploring;
+            self.limit = u64::MAX;
+            return Ok(self);
+        }
         if self.valley.is_some() && !self.plan_valley()? {
             // Severe wounds can kill the solver even before it leaves the
             // shelter. Still let the player try. Price the original deadline
@@ -605,6 +640,7 @@ impl<'a> Mission<'a> {
         pickup.configure(&mut world);
         Ok(Self {
             injury_start: None,
+            campaign: None,
             sector: None,
             sector_battery: None,
             encounter: Some(Encounter {
@@ -666,7 +702,7 @@ impl<'a> Mission<'a> {
         let outcome = self.world.apply(action);
         let now = self.world.elapsed_moves();
         self.last = Some((outcome, now - before));
-        if self.encounter.is_some() {
+        if self.encounter.is_some() || self.campaign.is_some() {
             if self.world.hp() == 0 {
                 self.phase = Phase::Dead;
             }

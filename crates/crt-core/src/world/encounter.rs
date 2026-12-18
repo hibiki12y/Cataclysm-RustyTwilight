@@ -82,6 +82,12 @@ fn item_position(map: &Map<'_>, passable: &[Point], item: &Spawn) -> Result<Poin
         .with_context(|| format!("no room for {} near {pos:?}", item.id))
 }
 
+enum Start {
+    Encounter,
+    Sector,
+    Frontier(Point),
+}
+
 impl<'a> World<'a> {
     pub fn monster_definition(&self, kind: ZombieKind<'_>) -> Option<&'a MonsterDefinition> {
         self.map.catalog().monster_definition(kind.id())
@@ -122,20 +128,22 @@ impl<'a> World<'a> {
     /// Keep the first occupant of each marked square in place. Additional
     /// members of a pack spread to nearby free squares in a stable order.
     pub fn from_encounter(generated: GeneratedMap<'a>, seed: u64) -> Result<Self> {
-        Self::from_populated(generated, seed, true)
+        Self::from_populated(generated, seed, Start::Encounter)
     }
 
     /// Quiet maps are useful supply stops. Keep the stricter monster
     /// requirement for standalone combat encounters.
     pub fn from_sector(generated: GeneratedMap<'a>, seed: u64) -> Result<Self> {
-        Self::from_populated(generated, seed, false)
+        Self::from_populated(generated, seed, Start::Sector)
     }
 
-    fn from_populated(
-        generated: GeneratedMap<'a>,
-        seed: u64,
-        require_monster: bool,
-    ) -> Result<Self> {
+    /// Place packs and supplies before checking the requested entrance.
+    /// Routes into a site must agree on actor order and their seeded drops.
+    pub fn from_frontier(generated: GeneratedMap<'a>, seed: u64, arrival: Point) -> Result<Self> {
+        Self::from_populated(generated, seed, Start::Frontier(arrival))
+    }
+
+    fn from_populated(generated: GeneratedMap<'a>, seed: u64, start: Start) -> Result<Self> {
         let GeneratedMap { map, mut spawns } = generated;
         let passable: Vec<_> = (0..map.height())
             .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
@@ -160,7 +168,7 @@ impl<'a> World<'a> {
             groups.push((group, def, anchor));
         }
         ensure!(
-            !require_monster || !groups.is_empty(),
+            !matches!(start, Start::Encounter) || !groups.is_empty(),
             "no monsters on this map and seed"
         );
         let mut actors = Vec::new();
@@ -187,29 +195,37 @@ impl<'a> World<'a> {
             }
         }
         ensure!(
-            !require_monster || !actors.is_empty(),
+            !matches!(start, Start::Encounter) || !actors.is_empty(),
             "no room for any monsters on this map"
         );
-        let first = actors.first().map(|actor| actor.0);
-        let center = Point {
-            x: map.width() / 2,
-            y: map.height() / 2,
-        };
         for item in spawns.iter_mut().filter(|s| s.kind == SpawnKind::Item) {
             item.position = item_position(&map, &passable, item)?;
             occupied.insert(item.position);
         }
         // Starting on a supply would silently skip automatic pickup.
-        let player = passable
-            .into_iter()
-            .filter(|p| !occupied.contains(p))
-            .min_by_key(|&p| {
-                (
-                    first.is_some_and(|target| !map.sees(p, target)),
-                    proximity(p, first.unwrap_or(center)),
-                )
-            })
-            .context("no free encounter starting square")?;
+        let player = if let Start::Frontier(point) = start {
+            ensure!(
+                passable.contains(&point) && !occupied.contains(&point),
+                "blocked frontier entrance {point:?}"
+            );
+            point
+        } else {
+            let first = actors.first().map(|actor| actor.0);
+            let center = Point {
+                x: map.width() / 2,
+                y: map.height() / 2,
+            };
+            passable
+                .into_iter()
+                .filter(|p| !occupied.contains(p))
+                .min_by_key(|&p| {
+                    (
+                        first.is_some_and(|target| !map.sees(p, target)),
+                        proximity(p, first.unwrap_or(center)),
+                    )
+                })
+                .context("no free encounter starting square")?
+        };
         let mut world = Self::new(map, player)?;
         world.seed_combat(seed);
         world.unplaced_monsters = unplaced;

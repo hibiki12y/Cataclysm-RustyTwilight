@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.19.0** [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.20.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -23,6 +23,26 @@ guards the tower. Time advances only when you act.
 
 Run from the repository root with Rust 1.75+ and Cargo in a UTF-8 terminal of at least 56 columns
 and 21 rows. The client reads the BN data in this checkout and runs without SDL or a tileset.
+
+## Explore beyond the valley
+
+Start with `--campaign` to explore Dusk Valley and its neighbors without a relay deadline.
+The default seed is 42. Injuries, detailed combat and ranged weapons are enabled.
+Press **M** to see the exit tiles on the current map and the addresses of nearby cities, roads, wilderness and special sites.
+The valley is at `(0,0)`. Press **G** to cycle east, south, west, north and off. Press **>** to walk to the selected exit.
+An attack or hit stops the walk. Once at the gate, take a step outward to enter the next region.
+
+```sh
+cargo run --quiet --locked -- --campaign --overmap
+cargo run --quiet --locked -- --campaign --replay 'aeddva g>>>>>>>d' --save city-v020.json
+cargo run --quiet --locked -- --load city-v020.json --replay '>d' --save road-v020.json
+cargo run --quiet --locked -- --load road-v020.json --replay 'agg>a'
+```
+
+The example equips a bat and jacket and heads east. After fighting a zombie you reach the city at `(1,0)`.
+The first save is inside `cs_public_art_piece`. The second is at a crossroads at `(2,0)`.
+The last command takes you west through the city to the valley's eastern gate at `[119,58]`.
+**R** restarts the campaign and clears all visits. Omit `--sector`, `--encounter`, `--route` and `--demo` in campaigns.
 
 ## Take a side trip
 
@@ -515,7 +535,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.19.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.20.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
@@ -541,7 +561,7 @@ survivor stats, stamina, movement and pickup modes, and each item's number, loca
 Loading also restores the shield's side, the weapon wear setting, each weapon's condition, container contents and each battery's charge.
 You can resume while choosing where to pour or entering an amount to charge or discharge.
 **R** restarts at a walk with your original stamina.
-Omit `--seed`, `--survival`, `--encounter`, `--sector`, `--ranged`, `--ranged-kit`, `--combat`, `--injuries`, `--wound`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
+Omit `--seed`, `--survival`, `--campaign`, `--encounter`, `--sector`, `--ranged`, `--ranged-kit`, `--combat`, `--injuries`, `--wound`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
 Resume with the same BN data you used to save. CRT checks the file for corruption before restoring the world. It only replaces existing files that pass its save file checks.
 Choose an existing folder outside the BN data directory for JSON saves.
 

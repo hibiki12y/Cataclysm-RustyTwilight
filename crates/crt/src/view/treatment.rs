@@ -76,7 +76,7 @@ impl View {
     }
 
     pub(super) fn paused_clock(&self, game: &Mission) -> String {
-        let (label, moves) = if game.encounter.is_some() {
+        let (label, moves) = if game.encounter.is_some() || game.campaign.is_some() {
             (
                 self.language.text("경과", "Elapsed"),
                 game.world.elapsed_moves(),

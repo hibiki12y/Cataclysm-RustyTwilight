@@ -6,6 +6,7 @@ use super::{
     fit_name, grams, seconds, valley::offset, Guide, View, AMBER, DANGER, DIM, MINT, PALE, RUST,
     SIDEBAR_COLS, WATER,
 };
+use crate::controls::Session;
 use crate::mission::{Mission, Phase};
 
 impl View {
@@ -86,14 +87,18 @@ impl View {
 
     pub(super) fn encounter_sidebar(
         &self,
-        game: &Mission,
+        session: &Session,
         visible: &[&Monster],
         guide: Option<&Guide>,
+        exits: &[super::campaign::Exit],
     ) -> Vec<String> {
+        let game = &session.mission;
         let tr = |ko, en| self.language.text(ko, en);
         let world = &game.world;
         let here = world.player();
-        let mut labels = if game.in_sector() {
+        let mut labels = if game.campaign.is_some() {
+            self.campaign_sidebar(session, exits, guide)
+        } else if game.in_sector() {
             let gate = game.sector_gate().expect("active sector");
             let mut labels = self.clock(
                 game,
@@ -166,7 +171,7 @@ impl View {
                     tr("막음", "Block")
                 ),
             ));
-        } else if !game.in_sector() {
+        } else if game.encounter.is_some() {
             labels.push(String::new());
         }
         if game.phase == Phase::TimedOut {
@@ -181,7 +186,7 @@ impl View {
             let (color, mood) = self.reaction(monster.attitude(here));
             let direction = offset(self.language, here, monster.position);
             let name = fit_name(name, usize::from(SIDEBAR_COLS) - 2);
-            if !game.in_sector() {
+            if game.encounter.is_some() {
                 labels.push(self.paint(DIM, tr("가까운 몬스터", "Nearest in view")));
             }
             labels.extend([
