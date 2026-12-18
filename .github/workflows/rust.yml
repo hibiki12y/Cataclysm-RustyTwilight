@@ -1,0 +1,36 @@
+name: Rusty Twilight
+
+on:
+  pull_request:
+    paths:
+      - "Cargo.*"
+      - "crates/**"
+      - "data/json/**"
+      - ".github/workflows/rust.yml"
+  push:
+    paths:
+      - "Cargo.*"
+      - "crates/**"
+      - "data/json/**"
+      - ".github/workflows/rust.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        rust: ["1.75.0", "stable"]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up Rust
+        run: rustup toolchain install ${{ matrix.rust }} --profile minimal --component rustfmt,clippy
+      - name: Format and lint
+        if: matrix.rust == 'stable'
+        run: |
+          cargo +stable fmt --all -- --check
+          cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test the engine and terminal client
+        run: cargo +${{ matrix.rust }} test --locked --workspace
