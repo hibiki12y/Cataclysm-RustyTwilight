@@ -10,13 +10,20 @@ use super::*;
 use crate::mission::Valley;
 
 fn encounter(enemy_x: u16, door: bool) -> Session<'static> {
+    arena(enemy_x, door, None)
+}
+
+fn arena(enemy_x: u16, door: bool, supplies: Option<Point>) -> Session<'static> {
     static DATA: OnceLock<Catalog> = OnceLock::new();
     let data = DATA.get_or_init(|| {
         Catalog::from_json(
             r#"[
                 {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
                 {"type":"terrain","id":"closed","name":"door","symbol":"+","move_cost":0,"open":"open"},
-                {"type":"terrain","id":"open","copy-from":"floor","symbol":"'","close":"closed"}
+                {"type":"terrain","id":"open","copy-from":"floor","symbol":"'","close":"closed"},
+                {"type":"MAGAZINE","id":"medium_battery_cell","capacity":425},
+                {"type":"COMESTIBLE","id":"bandages","charges":3,
+                 "use_action":{"type":"heal","bandages_power":3,"move_cost":300}}
             ]"#,
         )
         .unwrap()
@@ -30,6 +37,11 @@ fn encounter(enemy_x: u16, door: bool) -> Session<'static> {
     }))
     .unwrap();
     let mut world = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    let battery = Point { x: 6, y: 0 };
+    world.place_item(battery, Item::Battery, 1).unwrap();
+    if let Some(pos) = supplies {
+        world.place_item(pos, Item::Bandage, 3).unwrap();
+    }
     world
         .spawn_zombie(
             Point { x: enemy_x, y: 0 },
@@ -49,7 +61,7 @@ fn encounter(enemy_x: u16, door: bool) -> Session<'static> {
             solution: vec![],
         }),
         survival: true,
-        battery: Point { x: 6, y: 0 },
+        battery,
         relay: Point { x: 15, y: 0 },
         limit: 10_000,
         phase: Phase::FindBattery,
@@ -138,4 +150,71 @@ fn defeat_and_restart_are_visible_in_both_languages() {
     assert!(en.contains("You died") && en.contains("20.00 s") && en.contains("R  Try again"));
     session.key('r').unwrap();
     assert_eq!(frame(&session, Language::Ko), initial);
+}
+
+/// A closed door hides a pack until it opens. Route guidance must not cover visible supplies.
+#[test]
+fn supplies_appear_on_the_route_when_the_door_opens() {
+    let mut session = arena(34, true, Some(Point { x: 2, y: 0 }));
+    assert!(frame(&session, Language::Ko).contains("@+....*"));
+    session.replay("dg").unwrap();
+    assert!(frame(&session, Language::Ko).contains("@•!•••*"));
+    session.replay("dd").unwrap();
+    let picked = frame(&session, Language::Ko);
+    assert!(picked.contains("붕대 획득") && picked.contains("붕대 × 3"));
+    session.key('a').unwrap();
+    assert!(frame(&session, Language::En).contains("@••••*"));
+}
+
+/// Show the catalog values and actual HP changes even if the survivor takes damage while healing.
+#[test]
+fn inventory_displays_supplies_and_healing_under_attack() {
+    let mut session = arena(1, false, Some(Point { x: 0, y: 1 }));
+    session.replay("si").unwrap();
+    let ko = frame(&session, Language::Ko);
+    let en = frame(&session, Language::En);
+    assert!(ko.contains("소지품") && ko.contains("일시 정지") && ko.contains("붕대 × 3"));
+    assert!(en.contains("INVENTORY") && en.contains("PAUSED") && en.contains("Bandages × 3"));
+    assert!(en.contains("HP 95/100") && en.contains("Up to 15 HP") && en.contains("3.00 s"));
+    assert!(en.contains("Apply a bandage   +5 HP"));
+    assert!(en.contains("Medium battery × 0") && en.contains("Capacity 425"));
+    session.key('f').unwrap();
+    for lang in [Language::Ko, Language::En] {
+        let treated = frame(&session, lang);
+        assert!(treated.contains("HP 85/100") && treated.contains("× 2"));
+        assert!(treated.contains("+5 HP") && treated.contains("-15 HP"));
+    }
+}
+
+/// Invalid healing attempts explain why the action did not spend time or consume supplies.
+#[test]
+fn healing_failures_show_the_reason() {
+    let mut session = arena(34, false, Some(Point { x: 1, y: 0 }));
+    session.key('f').unwrap();
+    assert!(frame(&session, Language::Ko).contains("붕대가 없습니다"));
+    session.replay("dif").unwrap();
+    let full = frame(&session, Language::En);
+    assert!(full.contains("Already at full health.") && full.contains("Bandages × 3"));
+    assert_eq!(session.mission.world.elapsed_moves(), 100);
+}
+
+/// The installed battery disappears from the inventory as soon as transmission succeeds.
+#[test]
+fn battery_progress_is_visible_in_the_inventory() {
+    let mut session = encounter(34, false);
+    session.replay("ddddddi").unwrap();
+    let carried = frame(&session, Language::Ko);
+    assert!(carried.contains("중형 배터리 × 1") && carried.contains("자동으로 사용"));
+    session.replay("i ddddddddd i").unwrap();
+    let complete = frame(&session, Language::En);
+    assert!(complete.contains("Medium battery × 0") && complete.contains("Battery installed"));
+}
+
+/// A zombie takes visual precedence over loose items until it moves off the stack.
+#[test]
+fn visible_zombie_covers_supplies() {
+    let mut session = arena(2, false, Some(Point { x: 2, y: 0 }));
+    assert!(frame(&session, Language::En).contains("@.Z...*"));
+    session.key('.').unwrap();
+    assert!(frame(&session, Language::En).contains("@Z!...*"));
 }

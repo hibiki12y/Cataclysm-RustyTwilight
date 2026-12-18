@@ -1,5 +1,6 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
+mod inventory;
 #[cfg(test)]
 mod tests;
 mod valley;
@@ -8,7 +9,7 @@ use std::fmt::Display;
 
 use valley::Guide;
 
-use crt_core::{Cell, Direction, Map, Outcome, Point, MOVES_PER_TURN, PLAYER_DAMAGE};
+use crt_core::{Cell, Direction, Item, Map, Outcome, Point, MOVES_PER_TURN, PLAYER_DAMAGE};
 
 use crate::controls::{Mode, Session};
 use crate::mission::{Mission, Phase};
@@ -64,11 +65,15 @@ impl View {
         if pos == player {
             return self.paint(AMBER, '@');
         }
-        if pos == game.battery && game.phase == Phase::FindBattery {
-            return self.paint(AMBER, '*');
-        }
         if pos == game.relay {
             return self.paint(MINT, '>');
+        }
+        // The battery is a known objective. Other supplies are revealed by line of sight.
+        let visible = game.world.map().sees(player, pos);
+        match game.world.item_at(pos) {
+            Some(Item::Battery) => return self.paint(AMBER, '*'),
+            Some(Item::Bandage) if visible => return self.paint(MINT, '!'),
+            _ => {}
         }
         let symbol = match cell.furniture {
             Some(f) => match f.id.as_str() {
@@ -96,7 +101,7 @@ impl View {
         if guided {
             return self.paint(AMBER, if symbol == '+' { '+' } else { '•' });
         }
-        let color = if !game.world.map().sees(player, pos) {
+        let color = if !visible {
             DIM
         } else {
             match symbol {
@@ -227,7 +232,7 @@ impl View {
                 )
                 .into()
             }
-            Mode::Move | Mode::Overmap => {}
+            Mode::Move | Mode::Overmap | Mode::Inventory => {}
         }
         let Some((outcome, cost)) = game.last else {
             if game.survival {
@@ -247,21 +252,30 @@ impl View {
             .into();
         };
         let text = match outcome {
-            Outcome::Moved => tr("이동", "Moved"),
+            Outcome::Moved => match game.world.last_pickup() {
+                Some(Item::Battery) => tr("배터리 획득", "Picked up the battery."),
+                Some(Item::Bandage) => tr("붕대 획득", "Picked up bandages."),
+                None => tr("이동", "Moved"),
+            },
             Outcome::Opened => tr("문을 열었습니다.", "Opened the door."),
             Outcome::Closed => tr("문을 닫았습니다.", "Closed the door."),
             Outcome::Blocked => tr("그 방향은 막혀 있습니다.", "Blocked in that direction."),
             Outcome::Waited => tr("잠시 기다렸습니다.", "Waited."),
             Outcome::Hit => tr("좀비 공격", "Hit zombie"),
             Outcome::Killed => tr("좀비 처치!", "Zombie killed!"),
+            Outcome::Bandaged => tr("붕대 사용", "Bandaged"),
+            Outcome::FullHealth => tr("체력이 가득 찼습니다.", "Already at full health."),
+            Outcome::NoBandage => tr("붕대가 없습니다.", "No bandages left."),
         };
         let dealt = game.world.damage_dealt();
-        let strike = if dealt > 0 {
+        let effect = if dealt > 0 {
             self.paint(AMBER, format!("  Z -{dealt} HP"))
+        } else if game.world.healed() > 0 {
+            self.paint(MINT, format!("  +{} HP", game.world.healed()))
         } else {
             String::new()
         };
-        format!("{text}{strike}{wound}  {} s", seconds(cost))
+        format!("{text}{effect}{wound}  {} s", seconds(cost))
     }
 
     fn local_map(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
@@ -342,7 +356,9 @@ impl View {
             format!(" {}", self.objective(game.phase)),
             String::new(),
         ];
-        if let (Some(valley), Mode::Overmap) = (&game.valley, session.mode) {
+        if session.mode == Mode::Inventory {
+            lines.extend(self.inventory(game, cols));
+        } else if let (Some(valley), Mode::Overmap) = (&game.valley, session.mode) {
             lines.extend(self.overmap(game, &valley.region));
             lines.push(String::new());
             lines.push(
@@ -370,37 +386,30 @@ impl View {
             lines.extend(self.local_map(session, cols, rows));
             lines.push(String::new());
             lines.push(format!(" {}", self.paint(PALE, self.message(session))));
-            if game.valley.is_some() {
-                lines.push(
-                    tr(
-                        " WASD / 방향키 이동   M 지역 지도   G 경로 안내",
-                        " WASD / arrows move   M overmap   G route",
-                    )
-                    .into(),
-                );
-                lines.push(
-                    tr(
-                        " O / C 문 열기·닫기   . 대기   R 재시작   Q 종료",
-                        " O / C doors   . wait   R restart   Q quit",
-                    )
-                    .into(),
-                );
+            let keys = if game.survival {
+                tr(
+                    " WASD/방향키 이동   M 지도   G 경로   I 소지품   F 붕대",
+                    " WASD/arrows   M map   G route   I inventory   F bandage",
+                )
+            } else if game.valley.is_some() {
+                tr(
+                    " WASD/방향키 이동   M 지역 지도   G 경로   I 소지품",
+                    " WASD/arrows move   M overmap   G route   I inventory",
+                )
             } else {
-                lines.push(
-                    tr(
-                        " WASD / 방향키 이동   숫자패드 8방향   . 대기",
-                        " WASD / arrows move   Numpad 8-way   . wait",
-                    )
-                    .into(),
-                );
-                lines.push(
-                    tr(
-                        " O / C + 방향 열기·닫기   R 재시작   Q 종료",
-                        " O / C + direction open/close   R restart   Q quit",
-                    )
-                    .into(),
-                );
-            }
+                tr(
+                    " WASD/방향키 이동   숫자패드 8방향   I 소지품",
+                    " WASD/arrows move   Numpad 8-way   I inventory",
+                )
+            };
+            lines.push(keys.into());
+            lines.push(
+                tr(
+                    " O/C 문 열기·닫기   . 대기   R 재시작   Q 종료",
+                    " O/C doors   . wait   R restart   Q quit",
+                )
+                .into(),
+            );
         }
         lines.join("\n")
     }

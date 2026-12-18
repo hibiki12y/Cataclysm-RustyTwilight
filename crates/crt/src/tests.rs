@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use crt_core::Catalog;
+use crt_core::{Catalog, Item};
 use unicode_width::UnicodeWidthStr;
 
 use crate::controls::{Mode, Session};
@@ -160,20 +160,26 @@ fn death_precedes_transmission_and_timeout() {
     stats.speed = 100;
     stats.melee_dice = 100;
     stats.melee_dice_sides = 1;
-    game.world = World::new(game.world.map().clone(), game.world.player()).unwrap();
+    game.world = World::new(game.world.map().clone(), Point { x: 101, y: 76 }).unwrap();
+    game.battery = Point { x: 101, y: 77 };
+    game.world
+        .place_item(game.battery, Item::Battery, 1)
+        .unwrap();
+    game.apply(Action::Step(Direction::South));
+    assert_eq!(game.phase, Phase::ReachRelay);
     game.world
         .spawn_zombie(Point { x: 101, y: 79 }, stats)
         .unwrap();
     game.relay = Point { x: 101, y: 78 };
-    game.phase = Phase::ReachRelay;
-    game.limit = 100;
+    game.limit = 200;
     game.apply(Action::Step(Direction::South));
     assert_eq!(game.world.player(), game.relay);
     assert_eq!(game.world.hp(), 0);
+    assert_eq!(game.world.count(Item::Battery), 1);
     assert_eq!(game.phase, Phase::Dead);
     assert_eq!(game.target(), None);
     game.apply(Action::Wait);
-    assert_eq!(game.world.elapsed_moves(), 100);
+    assert_eq!(game.world.elapsed_moves(), 200);
 }
 
 /// A route that narrowly survived the wider seed sweep guards against extra enemy turns.

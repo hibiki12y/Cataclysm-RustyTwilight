@@ -1,8 +1,10 @@
 //! Player actions and deterministic, speed-based monster turns.
 
 mod chase;
+mod items;
 
 use anyhow::{ensure, Result};
+pub use items::Item;
 
 use crate::{random::Random, Cell, Direction, Distance, Map, Point, ZombieStats};
 
@@ -17,6 +19,7 @@ pub enum Action {
     Open(Direction),
     Close(Direction),
     Wait,
+    Bandage,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -28,6 +31,9 @@ pub enum Outcome {
     Blocked,
     Hit,
     Killed,
+    Bandaged,
+    FullHealth,
+    NoBandage,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,6 +57,9 @@ pub struct World<'a> {
     kills: u32,
     damage_taken: u16,
     damage_dealt: u16,
+    items: items::Items,
+    last_pickup: Option<Item>,
+    healed: u16,
     combat: Random,
 }
 
@@ -70,6 +79,9 @@ impl<'a> World<'a> {
             kills: 0,
             damage_taken: 0,
             damage_dealt: 0,
+            items: items::Items::default(),
+            last_pickup: None,
+            healed: 0,
             combat: Random(0),
         })
     }
@@ -148,9 +160,27 @@ impl<'a> World<'a> {
         }
         self.damage_dealt = 0;
         self.damage_taken = 0;
+        self.last_pickup = None;
+        self.healed = 0;
         let mut cost = MOVES_PER_TURN;
         let result = match action {
             Action::Wait => Outcome::Waited,
+            Action::Bandage => {
+                let Some(stats) = self.bandage_stats() else {
+                    return Outcome::NoBandage;
+                };
+                if self.count(Item::Bandage) == 0 {
+                    return Outcome::NoBandage;
+                }
+                if self.hp == PLAYER_MAX_HP {
+                    return Outcome::FullHealth;
+                }
+                self.consume(Item::Bandage);
+                self.healed = stats.healing().min(PLAYER_MAX_HP - self.hp);
+                self.hp += self.healed;
+                cost = stats.move_cost;
+                Outcome::Bandaged
+            }
             Action::Step(direction) | Action::Open(direction) | Action::Close(direction) => {
                 let Some(target) = self.player.neighbor(direction) else {
                     return Outcome::Blocked;
@@ -165,6 +195,7 @@ impl<'a> World<'a> {
                     match (action, step) {
                         (Action::Step(_), Some(moves)) => {
                             self.player = target;
+                            self.last_pickup = self.items.take_at(target);
                             cost = moves;
                             Outcome::Moved
                         }

@@ -13,6 +13,7 @@ pub enum Mode {
     Open,
     Close,
     Overmap,
+    Inventory,
 }
 
 /// The terminal and headless replays share the same key-to-action mapping.
@@ -61,7 +62,23 @@ impl<'a> Session<'a> {
         if self.mode == Mode::Overmap && !matches!(key, 'm' | 'r') {
             bail!("close the overmap with m first");
         }
+        if self.mode == Mode::Inventory && !matches!(key, 'i' | 'f' | 'r') {
+            bail!("close the inventory with i first");
+        }
         let direction = match key {
+            'i' => {
+                self.mode = if self.mode == Mode::Inventory {
+                    Mode::Move
+                } else {
+                    Mode::Inventory
+                };
+                return Ok(());
+            }
+            'f' if self.mission.survival => {
+                self.mode = Mode::Move;
+                self.mission.apply(Action::Bandage);
+                return Ok(());
+            }
             'm' if self.mission.valley.is_some() => {
                 self.mode = if self.mode == Mode::Overmap {
                     Mode::Move
@@ -108,7 +125,7 @@ impl<'a> Session<'a> {
             Mode::Move => Action::Step(direction),
             Mode::Open => Action::Open(direction),
             Mode::Close => Action::Close(direction),
-            Mode::Overmap => unreachable!("map view handles input first"),
+            Mode::Overmap | Mode::Inventory => unreachable!("modal input handled above"),
         });
         Ok(())
     }

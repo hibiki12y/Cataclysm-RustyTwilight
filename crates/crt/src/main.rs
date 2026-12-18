@@ -14,7 +14,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::Catalog;
+use crt_core::{Catalog, Item};
 
 use controls::{Mode, Session};
 use mission::{Mission, Phase};
@@ -44,6 +44,7 @@ Run crt without arguments to play the fixed relay mission.
 Move with arrows, WASD, hjkl or numpad 1-9. Diagonals also use yubn.
 Bump a door to open it, or type o/c followed by a direction to open/close.
 In the valley, m toggles the overmap and g toggles guidance to the next goal.
+Step on * or ! to pick up items. Press i for inventory, f to bandage in survival.
 Wait with . or 5, restart with r, quit with q. Spaces in a replay are ignored.";
 
 enum Command {
@@ -214,28 +215,7 @@ fn main() -> Result<()> {
             let data = load()?;
             let mut session = Session::new(load_mission(&data, seed, survival)?);
             session.replay(&keys)?;
-            let game = &session.mission;
-            let point = game.world.player();
-            let mut result = serde_json::json!({
-                "phase": game.phase, "player": [point.x, point.y],
-                "elapsed_moves": game.world.elapsed_moves(), "remaining_moves": game.remaining()
-            });
-            if let Some(seed) = seed {
-                result["seed"] = seed.into();
-                result["battery"] = serde_json::json!([game.battery.x, game.battery.y]);
-                result["relay"] = serde_json::json!([game.relay.x, game.relay.y]);
-                result["world_size"] =
-                    serde_json::json!([game.world.map().width(), game.world.map().height()]);
-            }
-            if survival {
-                result["survival"] = true.into();
-                result["hp"] = game.world.hp().into();
-                result["kills"] = game.world.kills().into();
-                result["zombies"] = game.world.zombies().iter().map(|z| {
-                    serde_json::json!({"position": [z.position.x, z.position.y], "hp": z.hp})
-                }).collect();
-            }
-            println!("{result}");
+            println!("{}", report(&session.mission));
         }
         Command::Play | Command::Demo | Command::Overmap => {
             let data = load()?;
@@ -268,6 +248,42 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn report(game: &Mission) -> serde_json::Value {
+    use serde_json::json;
+    let point = game.world.player();
+    let mut result = json!({
+        "phase": game.phase, "player": [point.x, point.y],
+        "elapsed_moves": game.world.elapsed_moves(), "remaining_moves": game.remaining()
+    });
+    if let Some(valley) = &game.valley {
+        result["seed"] = valley.region.seed().into();
+        result["battery"] = json!([game.battery.x, game.battery.y]);
+        result["relay"] = json!([game.relay.x, game.relay.y]);
+        result["world_size"] = json!([game.world.map().width(), game.world.map().height()]);
+    }
+    if game.survival {
+        result["survival"] = true.into();
+        result["hp"] = game.world.hp().into();
+        result["kills"] = game.world.kills().into();
+        result["zombies"] = game
+            .world
+            .zombies()
+            .iter()
+            .map(|z| json!({"position": [z.position.x, z.position.y], "hp": z.hp}))
+            .collect();
+    }
+    for (item, id) in [
+        (Item::Battery, "medium_battery_cell"),
+        (Item::Bandage, "bandages"),
+    ] {
+        let count = game.world.count(item);
+        if count > 0 {
+            result["inventory"][id] = count.into();
+        }
+    }
+    result
 }
 
 fn load_mission(data: &Catalog, seed: Option<u64>, survival: bool) -> Result<Mission<'_>> {

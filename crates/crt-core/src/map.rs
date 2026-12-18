@@ -78,6 +78,10 @@ impl<'a> Map<'a> {
         self.height
     }
 
+    pub(crate) fn catalog(&self) -> &'a Catalog {
+        self.catalog
+    }
+
     fn index(&self, point: Point) -> Option<usize> {
         if point.x >= self.width || point.y >= self.height {
             return None;

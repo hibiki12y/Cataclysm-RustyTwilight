@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use crt_core::overmap::{Landscape, Overmap, Sector, Site, REGION_SIZE};
-use crt_core::{Action, Direction, Point, Zombie, PLAYER_MAX_HP};
+use crt_core::{Action, Direction, Item, Point, Zombie, PLAYER_MAX_HP};
 use unicode_width::UnicodeWidthStr;
 
 use super::{seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
@@ -79,7 +79,7 @@ fn arrow(direction: Direction) -> char {
 }
 
 impl View {
-    fn health(&self, game: &Mission) -> String {
+    pub(super) fn health(&self, game: &Mission) -> String {
         if !game.survival {
             return String::new();
         }
@@ -135,7 +135,15 @@ impl View {
             self.health(game),
             self.paint(PALE, self.location(region, here)),
             format!("@  ({}, {})", here.x, here.y),
-            String::new(),
+            if game.survival {
+                let count = game.world.count(Item::Bandage);
+                self.paint(
+                    if count == 0 { DIM } else { MINT },
+                    format!("!  {} × {count}", tr("붕대", "Bandages")),
+                )
+            } else {
+                String::new()
+            },
         ]);
         if let Some(target) = game.target() {
             let (marker, label, color) = if game.phase == Phase::FindBattery {

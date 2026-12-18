@@ -2,7 +2,9 @@
 
 use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{Landscape, Overmap, Site, REGION_SIZE, SECTOR_SIZE};
-use crt_core::{Action, Catalog, Cell, Direction, MapSpec, Outcome, Point, World, MOVES_PER_TURN};
+use crt_core::{
+    Action, Catalog, Cell, Direction, Item, MapSpec, Outcome, Point, World, MOVES_PER_TURN,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -75,8 +77,10 @@ impl<'a> Mission<'a> {
                 "{name} is on an invalid tile"
             );
         }
+        let mut world = World::new(map, start)?;
+        world.place_item(battery, Item::Battery, 1)?;
         Ok(Self {
-            world: World::new(map, start)?,
+            world,
             valley: None,
             survival: false,
             battery,
@@ -102,6 +106,7 @@ impl<'a> Mission<'a> {
         let battery = region.landmark(Site::Depot).context("no depot")?;
         let relay = region.landmark(Site::Tower).context("no tower")?;
         let mut world = World::new(region.generate(catalog)?, start)?;
+        world.place_item(battery, Item::Battery, 1)?;
         if survival {
             populate(&region, &mut world, catalog)?;
         }
@@ -131,6 +136,10 @@ impl<'a> Mission<'a> {
                 "route mismatch on seed {seed}"
             );
         }
+        ensure!(
+            trial.count(Item::Battery) == 1,
+            "route missed the battery on seed {seed}"
+        );
         // Allow 40% for navigation and round up to a whole game second.
         let rate = u64::from(MOVES_PER_TURN);
         let limit = (trial.elapsed_moves() * 7).div_ceil(5 * rate) * rate;
@@ -170,11 +179,11 @@ impl<'a> Mission<'a> {
         // A transmission that finishes on the last move still counts.
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
-        } else if now <= self.limit && self.phase == Phase::ReachRelay && player == self.relay {
+        } else if now <= self.limit && player == self.relay && self.world.consume(Item::Battery) {
             self.phase = Phase::Transmitted;
         } else if now >= self.limit {
             self.phase = Phase::TimedOut;
-        } else if player == self.battery {
+        } else if self.world.count(Item::Battery) > 0 {
             self.phase = Phase::ReachRelay;
         }
     }
@@ -186,10 +195,16 @@ fn populate(region: &Overmap, world: &mut World, catalog: &Catalog) -> Result<()
     let stats = catalog
         .zombie()
         .context("survival requires the BN mon_zombie definition")?;
+    let bandage = catalog
+        .bandage()
+        .context("survival requires the BN bandages definition")?;
     world.seed_combat(region.seed());
     for y in 0..REGION_SIZE {
         for x in 0..REGION_SIZE {
             let sector = Point { x, y };
+            if let Some(square) = region.supply_square(sector) {
+                world.place_item(square, Item::Bandage, bandage.charges)?;
+            }
             let position = match region
                 .sector(sector)
                 .context("missing valley sector")?
