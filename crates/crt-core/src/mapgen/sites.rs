@@ -237,6 +237,7 @@ impl SiteCatalog {
             .context("missing floor cell")?;
         let mut map = Map::from_cells(data, width, height, tiles);
         map.initial_fields = fields;
+        map.floor_sections = sections.clone().into();
         map.set_elevation(z);
         Ok(SiteFloor {
             sections,

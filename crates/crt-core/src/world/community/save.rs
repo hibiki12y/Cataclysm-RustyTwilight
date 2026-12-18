@@ -122,6 +122,11 @@ impl World<'_> {
                             || (n.alive() && q.deadline.map_or(true, |v| v >= self.elapsed_moves))),
                     "invalid quest state"
                 );
+                self.validate_evidence(n, saved, &def.goal)?;
+                ensure!(
+                    q.status == QuestStatus::Offered || def.goal != super::Goal::Unsupported,
+                    "unsupported active quest"
+                );
                 match (def.deadline_days, q.accepted_at, q.deadline) {
                     (Some([low, high]), Some(start), Some(end)) => {
                         let delta = end.checked_sub(start).context("invalid deadline")?;

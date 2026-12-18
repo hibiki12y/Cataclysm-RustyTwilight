@@ -215,6 +215,7 @@ impl CommunityMenu {
     fn action(&self, game: &Mission, npc: &Npc) -> Result<NpcAction> {
         use CommunityInput::*;
         Ok(match self.input {
+            Talk if game.world.quest_contact(npc.id) => NpcAction::Talk,
             Talk | Mission => bail!("select an order, mission or trade"),
             Follow => NpcAction::Follow,
             Guard => NpcAction::Guard,
@@ -359,6 +360,9 @@ impl Session<'_> {
             .collect::<Vec<_>>());
         if let Some(npc) = menu.selected(world) {
             info["selected"] = json!(npc.id);
+            if world.quest_contact(npc.id) {
+                info["contact_requested"] = json!(true);
+            }
             info["conversation"] = json!(world.talk_npc(npc.id).ok());
             info["mission"] = json!(world.npc_quest(npc.id));
             if menu.input.trade() {

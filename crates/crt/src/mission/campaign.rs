@@ -49,8 +49,9 @@ pub enum CampaignRules {
     Tactics,
     Powers,
     Graphics,
-    #[default]
     Compatibility,
+    #[default]
+    Missions,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -82,6 +83,8 @@ pub struct Campaign<'a> {
     pub(crate) tactics_report: Option<crate::controls::TacticsReport>,
     pub(crate) hazard: Option<(crt_core::FieldKind, u8)>,
     pub(crate) vehicle_report: Option<crate::controls::VehicleFeedback>,
+    pub(crate) quest_giver: Option<String>,
+    pub(crate) quest_site: Option<std::sync::Arc<Building<'a>>>,
     pub(crate) community_report: Option<crate::controls::CommunityReport>,
     pub(crate) homestead_report: Option<crate::controls::HomesteadReport>,
     pub(crate) recipes: Option<&'a crt_core::crafting::RecipeCatalog>,
@@ -95,7 +98,7 @@ pub struct Campaign<'a> {
     pub(crate) ranged_kit: Option<String>,
     pub(crate) calendar: crt_core::Calendar,
     pub(crate) clock_start: super::ClockStart,
-    maps: &'a MapLibrary,
+    pub(super) maps: &'a MapLibrary,
     plan: Frontier,
     gates: [Point; 4],
     names: BTreeMap<RegionCoord, String>,
@@ -120,6 +123,8 @@ impl<'a> Campaign<'a> {
             rules,
             hazard: None,
             character: None,
+            quest_giver: None,
+            quest_site: None,
             community_report: None,
             vehicle_report: None,
             homestead_report: None,
@@ -147,8 +152,11 @@ impl<'a> Campaign<'a> {
         self.stairs().is_some() || self.building.is_some()
     }
 
-    fn building_at(&self, at: RegionCoord) -> Option<&Building<'a>> {
-        self.building.as_deref().filter(|_| at == Building::REGION)
+    pub(super) fn building_at(&self, at: RegionCoord) -> Option<&Building<'a>> {
+        self.building
+            .as_deref()
+            .or(self.quest_site.as_deref())
+            .filter(|_| at == Building::REGION)
     }
 
     pub(crate) fn stairs(&self) -> Option<&SiteStairs> {
@@ -535,7 +543,18 @@ impl Mission<'_> {
             );
             let (world, map_id) = campaign.generate(self.world.map().catalog(), coord, dir)?;
             name = Some(map_id);
-            (world.player(), Some(world))
+            let at = if let Some(building) = campaign.building_at(coord) {
+                let index = SIDES
+                    .iter()
+                    .position(|&d| d == dir)
+                    .context("invalid region direction")?;
+                building
+                    .gate(SIDES[(index + 2) % 4])
+                    .context("missing arrival gate")?
+            } else {
+                world.player()
+            };
+            (at, Some(world))
         };
         let before = self.world.elapsed_moves();
         let cost = self.world.elapsed_cost(MOVES_PER_TURN);

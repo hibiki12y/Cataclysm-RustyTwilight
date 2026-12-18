@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NpcAction {
+    Talk,
     Follow,
     Guard,
     Settle,
@@ -135,6 +136,7 @@ impl World<'_> {
         let zone = npc.zone.clone();
         let faction = npc.faction.clone();
         match action {
+            NpcAction::Talk => self.confirm_contact(id)?,
             NpcAction::Follow => {
                 ensure!(
                     self.reputation(&faction).is_some_and(|r| r.likes >= 0),
@@ -267,13 +269,14 @@ impl World<'_> {
                 q.status = QuestStatus::Active;
                 q.deadline = deadline;
                 q.accepted_at = Some(now);
+                self.update_objectives()?;
             }
             NpcAction::Complete { skills } => {
                 let q = npc.quest.as_ref().context("no mission")?;
                 ensure!(q.status == QuestStatus::Active, "mission is not active");
                 let kills = q.kills;
                 let def = self.npc_quest(id).context("unknown mission")?.clone();
-                self.fulfill(&def.goal, &skills, kills >= def.kills)?;
+                self.fulfill(id, &def.goal, &skills, kills >= def.kills)?;
                 self.pay_gifts(&def.rewards, report)?;
                 report.message = def.success;
                 report.completed = Some(def.id.clone());
@@ -301,9 +304,39 @@ impl World<'_> {
         Ok(())
     }
 
-    fn fulfill(&mut self, goal: &Goal, skills: &BTreeMap<String, u8>, kills: bool) -> Result<()> {
+    fn fulfill(
+        &mut self,
+        giver: u32,
+        goal: &Goal,
+        skills: &BTreeMap<String, u8>,
+        kills: bool,
+    ) -> Result<()> {
         match goal {
             Goal::Item { item, count } => self.hand_in(item, *count)?,
+            Goal::ItemGroup {
+                group,
+                choices,
+                count,
+            } => {
+                // BN requires the entire count of one alternative, never
+                // a mixture of different items from the same group.
+                for item in choices {
+                    let mut branch = self.clone();
+                    if branch.hand_in(item, *count).is_ok() {
+                        *self = branch;
+                        return Ok(());
+                    }
+                }
+                bail!("need {count} of one item from {group}")
+            }
+            Goal::Days(days) => ensure!(
+                self.quest_days() >= u64::from(*days),
+                "not enough days have passed"
+            ),
+            Goal::Visit(_) | Goal::Person { .. } => ensure!(
+                self.objective_met(giver, goal),
+                "mission objective not reached"
+            ),
             Goal::Skill { skill, level } => ensure!(
                 skills.get(skill).copied().unwrap_or_default() >= *level,
                 "need {skill} {level}"
@@ -311,13 +344,13 @@ impl World<'_> {
             Goal::KillType(_) | Goal::KillSpecies(_) => ensure!(kills, "kill target not reached"),
             Goal::All(goals) => {
                 for g in goals {
-                    self.fulfill(g, skills, kills)?;
+                    self.fulfill(giver, g, skills, kills)?;
                 }
             }
             Goal::Any(goals) => {
                 for g in goals {
                     let mut branch = self.clone();
-                    if branch.fulfill(g, skills, kills).is_ok() {
+                    if branch.fulfill(giver, g, skills, kills).is_ok() {
                         *self = branch;
                         return Ok(());
                     }

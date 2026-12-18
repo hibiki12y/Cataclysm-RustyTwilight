@@ -146,6 +146,7 @@ pub struct Start<'s> {
     pub campaign_rules: CampaignRules,
     pub powers: PowerOptions,
     pub site: Option<&'s str>,
+    pub quest_giver: Option<&'s str>,
     pub hazard: Option<(crt_core::FieldKind, u8)>,
     pub bn_import: Option<&'s crt_core::BnSave>,
     pub character: Option<&'s crt_core::character::CharacterOptions>,
@@ -187,6 +188,11 @@ impl Start<'_> {
             self.hazard.is_none()
                 || self.campaign && self.campaign_rules >= CampaignRules::Environment,
             "hazards require a new campaign"
+        );
+        ensure!(
+            self.quest_giver.is_none()
+                || self.campaign && self.campaign_rules >= CampaignRules::Missions,
+            "quest giver requires a campaign with extended missions"
         );
         ensure!(
             self.site.is_none() || self.campaign && self.campaign_rules >= CampaignRules::Levels,
@@ -430,7 +436,7 @@ impl Start<'_> {
                     .enable_vehicles(data.vehicle_catalog()?, calendar)?;
             }
             if self.campaign_rules >= CampaignRules::Community {
-                game.start_community(data)?;
+                game.start_community(data, self.quest_giver)?;
             }
             return Ok(game);
         }

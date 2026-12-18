@@ -1,24 +1,89 @@
 //! The valley shelter is part of the hand-built starting region. Other
 //! residents come from BN's mapgen definitions for the actual visited floor.
 
-use anyhow::{Context, Result};
+use anyhow::{ensure, Context, Result};
 use crt_core::{
+    community::Goal,
     overmap::{Building, Site, Vertical},
     Catalog, Direction, Point,
 };
 
 use super::Mission;
 
-impl Mission<'_> {
-    pub(super) fn start_community(&mut self, data: &Catalog) -> Result<()> {
+impl<'a> Mission<'a> {
+    pub(super) fn start_community(
+        &mut self,
+        data: &'a Catalog,
+        quest_giver: Option<&str>,
+    ) -> Result<()> {
         let rules = data.community_catalog()?;
+        let legacy;
+        let rules = if self.campaign.as_ref().context("missing campaign")?.rules
+            < super::CampaignRules::Missions
+        {
+            legacy = rules.legacy();
+            &legacy
+        } else {
+            rules
+        };
         self.world.enable_community(rules)?;
         let home = self
             .valley
             .as_ref()
             .and_then(|v| v.region.landmark(Site::Shelter))
             .context("missing shelter")?;
-        let resident = "NPC_evac_shelter_survivor";
+        const RESIDENT: &str = "NPC_evac_shelter_survivor";
+        let resident = quest_giver.unwrap_or(RESIDENT);
+        if let Some(id) = quest_giver {
+            let template = rules.templates().get(id).context("unknown quest giver")?;
+            let quest = template
+                .mission
+                .as_ref()
+                .and_then(|id| rules.missions().get(id))
+                .context("NPC has no mission offer")?;
+            ensure!(
+                !template.hostile
+                    && !rules.factions()[&template.faction].hostile
+                    && quest.goal != crt_core::community::Goal::Unsupported,
+                "NPC cannot offer a playable mission"
+            );
+            let seed = self.seed().context("missing campaign seed")?;
+            let campaign = self.campaign.as_mut().context("missing campaign")?;
+            campaign.quest_giver = Some(id.into());
+            // An explicit building keeps its normal placement. Otherwise
+            // reserve the first real map named by this chain in the east.
+            if campaign.building.is_none() {
+                let mut seen = std::collections::BTreeSet::new();
+                let mut current = Some(quest);
+                while let Some(q) = current.filter(|q| seen.insert(q.id.as_str())) {
+                    match &q.goal {
+                        Goal::Visit(map) | Goal::Person { map, .. } => {
+                            let site = match &q.goal {
+                                Goal::Person {
+                                    site: Some(name), ..
+                                } => {
+                                    let sites = data.site_catalog()?;
+                                    let building =
+                                        Building::new(&sites, data, campaign.maps, name, seed)?;
+                                    ensure!(
+                                        building.elevations().any(|z| building
+                                            .sections(z)
+                                            .is_some_and(|ss| ss.iter().any(|s| &s.map == map))),
+                                        "missing quest section {map}"
+                                    );
+                                    building
+                                }
+                                _ => Building::quest_section(data, campaign.maps, map, seed)?,
+                            };
+                            campaign.quest_site = Some(std::sync::Arc::new(site));
+                            break;
+                        }
+                        Goal::Unsupported => break,
+                        _ => current = q.followup.as_ref().and_then(|id| rules.missions().get(id)),
+                    }
+                }
+            }
+        }
         if rules.templates().contains_key(resident) {
             let world = &mut self.world;
             let square = [
@@ -47,7 +112,7 @@ impl Mission<'_> {
             world.spawn_npc(resident, square)?;
             // The valley uses a hand-built river palette and has no BN
             // harvest groups. Put the physical quest supplies on its shore.
-            if data.item_kind("cattail_stalk").is_some() {
+            if resident == RESIDENT && data.item_kind("cattail_stalk").is_some() {
                 let map = world.map();
                 let bank = (1..map.height() - 1)
                     .flat_map(|y| (1..map.width() - 1).map(move |x| Point { x, y }))
@@ -124,9 +189,7 @@ impl Mission<'_> {
             .as_ref()
             .context("community outside a campaign")?;
         let sections = campaign
-            .building
-            .as_deref()
-            .filter(|_| self.region_coord() == Building::REGION)
+            .building_at(self.region_coord())
             .and_then(|building| building.sections(self.world.elevation()));
         let seed = self.seed().context("missing campaign seed")?;
         self.world.populate_residents(sections, seed)?;

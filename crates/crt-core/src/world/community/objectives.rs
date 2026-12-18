@@ -1,0 +1,284 @@
+//! A quest points to a particular overmap section or resident. A subject
+//! that moves, follows or dies keeps its permanent NPC id across reloads.
+use super::{Duty, Goal, Npc, PersonGoal, QuestStatus, State, World};
+use crate::{overmap::SiteSection, Map, Point, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum QuestEvidence {
+    Visit {
+        zone: String,
+        position: Point,
+    },
+    Person {
+        zone: String,
+        anchor: Point,
+        npc: u32,
+        spoken: bool,
+    },
+}
+
+fn sections<'a>(map: &'a Map<'_>) -> impl Iterator<Item = &'a SiteSection> {
+    map.section.iter().chain(map.floor_sections.iter())
+}
+
+fn contains(section: &SiteSection, p: Point) -> bool {
+    p.x.checked_sub(section.origin.x).is_some_and(|d| d < 24)
+        && p.y.checked_sub(section.origin.y).is_some_and(|d| d < 24)
+}
+
+fn reached(map: &Map<'_>, at: Point, destination: &str) -> bool {
+    map.at(at).is_some() && sections(map).any(|s| s.map == destination && contains(s, at))
+}
+
+fn contacted(action: PersonGoal, target: &Npc, spoken: bool) -> bool {
+    match action {
+        PersonGoal::Talk => spoken,
+        PersonGoal::Recruit => {
+            target.alive() && matches!(target.duty, Duty::Follow | Duty::Settled | Duty::Forage)
+        }
+        PersonGoal::Eliminate => !target.alive(),
+    }
+}
+
+impl World<'_> {
+    pub(super) fn quest_days(&self) -> u64 {
+        self.senses.as_ref().map_or(
+            self.elapsed_moves / (86_400 * u64::from(MOVES_PER_TURN)),
+            |s| s.calendar.at(self.elapsed_moves).days,
+        )
+    }
+
+    /// Entering a building does not grant credit for its other sections.
+    /// Run after movement and when a crossing lands directly at the goal.
+    pub(super) fn record_visits(&mut self) {
+        let Some(c) = &self.community else { return };
+        if !c.state.npcs.iter().any(|n| {
+            n.quest.as_ref().is_some_and(|q| {
+                q.status == QuestStatus::Active
+                    && q.evidence.is_none()
+                    && matches!(&c.data.missions()[&q.id].goal, Goal::Visit(_))
+            })
+        }) {
+            return;
+        }
+        let zone = self.active_zone().to_owned();
+        let c = self.community.as_mut().expect("active quest");
+        for n in &mut c.state.npcs {
+            let Some(q) = n
+                .quest
+                .as_mut()
+                .filter(|q| q.status == QuestStatus::Active && q.evidence.is_none())
+            else {
+                continue;
+            };
+            if let Goal::Visit(map) = &c.data.missions()[&q.id].goal {
+                if reached(&self.map, self.player, map) {
+                    q.evidence = Some(QuestEvidence::Visit {
+                        zone: zone.clone(),
+                        position: self.player,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Resolve a targeted place_npcs update once on the matching map. A
+    /// naturally present resident on the same section can fill the role.
+    pub(super) fn update_objectives(&mut self) -> Result<()> {
+        self.record_visits();
+        let pending: Vec<_> = self
+            .npcs()
+            .filter_map(|n| {
+                let q = n.quest.as_ref()?;
+                if q.status != QuestStatus::Active || q.evidence.is_some() {
+                    return None;
+                }
+                let Goal::Person {
+                    template, map, at, ..
+                } = &self.npc_quest(n.id)?.goal
+                else {
+                    return None;
+                };
+                let section = sections(&self.map).find(|s| &s.map == map)?;
+                Some((
+                    n.id,
+                    template.clone(),
+                    section.translate(*at)?,
+                    section.clone(),
+                ))
+            })
+            .collect();
+        for (giver, template, anchor, section) in pending {
+            let zone = self.active_zone().to_owned();
+            let existing = self
+                .npcs()
+                .find(|n| {
+                    n.id != giver
+                        && n.template == template
+                        && n.alive()
+                        && n.zone == zone
+                        && n.position == anchor
+                        && !self.npcs().any(|other| {
+                            let bound = other.quest.as_ref().and_then(|q| q.evidence.as_ref());
+                            matches!(bound, Some(QuestEvidence::Person { npc, .. }) if *npc == n.id)
+                        })
+                })
+                .map(|n| n.id);
+            let target = if let Some(id) = existing {
+                id
+            } else {
+                let Some(at) = self.near_free(anchor, 2).filter(|p| contains(&section, *p)) else {
+                    continue;
+                };
+                self.spawn_npc(&template, at)?
+            };
+            self.npc_mut(giver)
+                .quest
+                .as_mut()
+                .expect("active quest")
+                .evidence = Some(QuestEvidence::Person {
+                zone,
+                anchor,
+                npc: target,
+                spoken: false,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn quest_contact(&self, id: u32) -> bool {
+        self.npcs().any(|n| {
+            let Some(q) = n.quest.as_ref() else {
+                return false;
+            };
+            let Some(QuestEvidence::Person {
+                npc, spoken: false, ..
+            }) = q.evidence
+            else {
+                return false;
+            };
+            q.status == QuestStatus::Active
+                && npc == id
+                && matches!(
+                    self.npc_quest(n.id).map(|d| &d.goal),
+                    Some(Goal::Person {
+                        action: PersonGoal::Talk,
+                        ..
+                    })
+                )
+        })
+    }
+
+    /// A map visit or contact is ready to report to the original giver.
+    pub fn quest_ready(&self, giver: u32) -> bool {
+        self.npc(giver)
+            .and_then(|n| n.quest.as_ref())
+            .is_some_and(|q| q.status == QuestStatus::Active)
+            && self
+                .npc_quest(giver)
+                .is_some_and(|d| self.objective_met(giver, &d.goal))
+    }
+
+    pub(super) fn confirm_contact(&mut self, id: u32) -> Result<()> {
+        ensure!(self.quest_contact(id), "no message to deliver");
+        let c = self.community.as_mut().expect("active quest");
+        for q in c.state.npcs.iter_mut().filter_map(|n| n.quest.as_mut()) {
+            if q.status == QuestStatus::Active
+                && matches!(
+                    c.data.missions()[&q.id].goal,
+                    Goal::Person {
+                        action: PersonGoal::Talk,
+                        ..
+                    }
+                )
+            {
+                if let Some(QuestEvidence::Person { npc, spoken, .. }) = &mut q.evidence {
+                    if *npc == id {
+                        *spoken = true;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn objective_met(&self, giver: u32, goal: &Goal) -> bool {
+        let evidence = self
+            .npc(giver)
+            .and_then(|n| n.quest.as_ref())
+            .and_then(|q| q.evidence.as_ref());
+        match (goal, evidence) {
+            (Goal::Visit(_), Some(QuestEvidence::Visit { .. })) => true,
+            (Goal::Person { action, .. }, Some(QuestEvidence::Person { npc, spoken, .. })) => self
+                .npc(*npc)
+                .is_some_and(|n| contacted(*action, n, *spoken)),
+            _ => false,
+        }
+    }
+
+    pub(super) fn validate_evidence(&self, giver: &Npc, saved: &State, goal: &Goal) -> Result<()> {
+        let q = giver.quest.as_ref().expect("quest");
+        let Some(evidence) = &q.evidence else {
+            ensure!(
+                q.status != QuestStatus::Completed
+                    || !matches!(goal, Goal::Visit(_) | Goal::Person { .. }),
+                "missing objective evidence"
+            );
+            return Ok(());
+        };
+        ensure!(
+            q.status != QuestStatus::Offered,
+            "unearned mission evidence"
+        );
+        match (goal, evidence) {
+            (Goal::Visit(destination), QuestEvidence::Visit { zone, position }) => {
+                ensure!(
+                    self.zone_map(zone)
+                        .is_some_and(|m| reached(m, *position, destination)),
+                    "unknown visited destination"
+                );
+            }
+            (
+                Goal::Person {
+                    action,
+                    template,
+                    map,
+                    at,
+                    ..
+                },
+                QuestEvidence::Person {
+                    zone,
+                    anchor,
+                    npc,
+                    spoken,
+                },
+            ) => {
+                let target = npc
+                    .checked_sub(1)
+                    .and_then(|i| saved.npcs.get(i as usize))
+                    .context("missing quest contact")?;
+                let source = self.zone_map(zone).context("unknown quest zone")?;
+                ensure!(
+                    target.id != giver.id
+                        && target.template == *template
+                        && (!*spoken || *action == PersonGoal::Talk)
+                        && sections(source)
+                            .any(|s| s.map == *map && s.translate(*at) == Some(*anchor))
+                        && (q.status != QuestStatus::Completed
+                            || match action {
+                                PersonGoal::Talk => *spoken,
+                                PersonGoal::Eliminate => !target.alive(),
+                                // An ally may later be assigned guard duty or die.
+                                PersonGoal::Recruit => true,
+                            }),
+                    "invalid quest contact"
+                );
+            }
+            _ => anyhow::bail!("unexpected objective progress"),
+        }
+        Ok(())
+    }
+}

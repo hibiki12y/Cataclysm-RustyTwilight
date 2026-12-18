@@ -2327,6 +2327,23 @@ fn compare_community(r: &Reference) -> Result<()> {
                     "mission {id} species goal"
                 );
             }
+            Goal::ItemGroup { count, .. } => ensure!(
+                m["goal"] == "MGOAL_FIND_ITEM_GROUP" && m["count"] == *count,
+                "mission {id} item group"
+            ),
+            Goal::Visit(_) => ensure!(
+                matches!(m["goal"].as_str(), Some("MGOAL_GO_TO" | "MGOAL_GO_TO_TYPE")),
+                "mission {id} destination"
+            ),
+            Goal::Person { action, .. } => {
+                use crt_core::community::PersonGoal;
+                let expected = match action {
+                    PersonGoal::Talk => "MGOAL_TALK_TO_NPC",
+                    PersonGoal::Recruit => "MGOAL_RECRUIT_NPC",
+                    PersonGoal::Eliminate => "MGOAL_ASSASSINATE",
+                };
+                ensure!(m["goal"] == expected, "mission {id} NPC objective");
+            }
             Goal::Unsupported => continue,
             _ => {
                 ensure!(

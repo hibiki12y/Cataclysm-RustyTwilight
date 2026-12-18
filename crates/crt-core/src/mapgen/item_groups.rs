@@ -392,6 +392,33 @@ impl ItemGroups {
         self.0.len()
     }
 
+    /// Quest membership is independent of a loot draw. Traverse only the
+    /// actual items, excluding packaging and zero-probability entries.
+    pub(crate) fn members(&self, name: &str) -> Option<Vec<String>> {
+        use std::collections::BTreeSet;
+        let mut seen = BTreeSet::from([name]);
+        let mut todo = vec![self.0.get(name)?];
+        let mut members = BTreeSet::new();
+        while let Some(group) = todo.pop() {
+            for entry in &group.entries {
+                if entry.probability == 0 || entry.count[1] <= 0 {
+                    continue;
+                }
+                match &entry.target {
+                    Target::Item(id) if id != "null" => {
+                        members.insert(id.clone());
+                    }
+                    Target::Group(id) if id != EMPTY && seen.insert(id) => {
+                        todo.push(self.0.get(id)?)
+                    }
+                    Target::Inline(child) => todo.push(child),
+                    _ => {}
+                }
+            }
+        }
+        (!members.is_empty()).then(|| members.into_iter().collect())
+    }
+
     pub(crate) fn contains(&self, name: &str) -> bool {
         name == EMPTY || self.0.contains_key(name)
     }

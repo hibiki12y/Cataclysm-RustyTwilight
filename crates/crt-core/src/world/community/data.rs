@@ -11,6 +11,7 @@ const KINDS: &[&str] = &[
     "npc",
     "npc_class",
     "mission_definition",
+    "item_group",
     "faction",
     "talk_topic",
     "mapgen",
@@ -45,13 +46,41 @@ pub struct Faction {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Goal {
-    Item { item: String, count: u16 },
-    Skill { skill: String, level: u8 },
+    Item {
+        item: String,
+        count: u32,
+    },
+    ItemGroup {
+        group: String,
+        count: u32,
+        choices: Vec<String>,
+    },
+    Days(u32),
+    Visit(String),
+    Person {
+        action: PersonGoal,
+        site: Option<String>,
+        template: String,
+        map: String,
+        at: Point,
+    },
+    Skill {
+        skill: String,
+        level: u8,
+    },
     KillType(String),
     KillSpecies(String),
     Any(Vec<Goal>),
     All(Vec<Goal>),
     Unsupported,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonGoal {
+    Talk,
+    Recruit,
+    Eliminate,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -79,7 +108,7 @@ pub struct MissionDefinition {
     pub recipes: Vec<String>,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub(super) struct Rules {
     pub templates: BTreeMap<String, NpcTemplate>,
     pub classes: BTreeMap<String, Class>,
@@ -89,6 +118,8 @@ pub(super) struct Rules {
     pub placements: BTreeMap<String, Vec<(String, Point)>>,
     #[serde(skip)]
     pub hash: u64,
+    #[serde(skip)]
+    legacy_hash: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -143,7 +174,10 @@ fn condition(v: &Value) -> Goal {
     }
     let part = &v["u_has_items"];
     if let (Some(item), Some(count)) = (optional_text(&part["item"]), quantity(part)) {
-        return Goal::Item { item, count };
+        return Goal::Item {
+            item,
+            count: u32::from(count),
+        };
     }
     let part = &v["u_has_skill"];
     if let (Some(skill), Some(level)) = (
@@ -181,7 +215,10 @@ fn mission(id: &str, row: &Value) -> Result<MissionDefinition> {
         .unwrap_or(0);
     let goal = match text(&row["goal"]) {
         "MGOAL_FIND_ITEM" => match (optional_text(&row["item"]), quantity(row)) {
-            (Some(item), Some(count)) => Goal::Item { item, count },
+            (Some(item), Some(count)) => Goal::Item {
+                item,
+                count: u32::from(count),
+            },
             _ => Goal::Unsupported,
         },
         "MGOAL_CONDITION" => condition(&row["goal_condition"]),
@@ -218,6 +255,79 @@ fn mission(id: &str, row: &Value) -> Result<MissionDefinition> {
             .filter_map(|e| optional_text(&e["u_learn_recipe"]))
             .collect(),
     })
+}
+
+/// Accept only objectives that have enough data for the game to resolve.
+/// In particular, a named NPC anywhere on the map is not proof of a rescue.
+fn extended_goal(row: &Value, rules: &Rules, groups: &crate::mapgen::ItemGroups) -> Option<Goal> {
+    let count = || {
+        u32::try_from(row.get("count").map_or(Some(1), Value::as_u64)?)
+            .ok()
+            .filter(|&n| n > 0)
+    };
+    match text(&row["goal"]) {
+        "MGOAL_FIND_ITEM" => Some(Goal::Item {
+            item: optional_text(&row["item"])?,
+            count: count()?,
+        }),
+        "MGOAL_FIND_ITEM_GROUP"
+            if row.get("container").is_none() && row["remove_container"] != true =>
+        {
+            let group = optional_text(&row["item_group"])?;
+            let choices = groups.members(&group)?;
+            Some(Goal::ItemGroup {
+                group,
+                count: count()?,
+                choices,
+            })
+        }
+        "MGOAL_CONDITION" => {
+            let condition = row["goal_condition"].as_object()?;
+            if condition.len() != 1 {
+                return None;
+            }
+            let days = u32::try_from(condition.get("days_since_cataclysm")?.as_u64()?).ok()?;
+            Some(Goal::Days(days))
+        }
+        "MGOAL_GO_TO_TYPE" | "MGOAL_GO_TO" => optional_text(&row["destination"]).map(Goal::Visit),
+        kind @ ("MGOAL_TALK_TO_NPC" | "MGOAL_RECRUIT_NPC" | "MGOAL_ASSASSINATE") => {
+            let action = match kind {
+                "MGOAL_TALK_TO_NPC" => PersonGoal::Talk,
+                "MGOAL_RECRUIT_NPC" => PersonGoal::Recruit,
+                _ => PersonGoal::Eliminate,
+            };
+            let start = &row["start"];
+            let mut targets = effects(&start["update_mapgen"]).flat_map(|update| {
+                effects(&update["place_npcs"])
+                    .filter(|n| n["target"] == true)
+                    .map(move |n| (update, n))
+            });
+            let (update, npc) = targets.next()?;
+            if targets.next().is_some() {
+                return None;
+            }
+            let template = optional_text(&npc["class"])?;
+            let rule = rules.templates.get(&template)?;
+            let hostile = rule.hostile || rules.factions.get(&rule.faction)?.hostile;
+            if hostile != (action == PersonGoal::Eliminate) {
+                return None;
+            }
+            let map = optional_text(&update["om_terrain"])
+                .or_else(|| optional_text(&start["assign_mission_target"]["om_terrain"]))?;
+            let at = Point {
+                x: coordinate(&npc["x"])?,
+                y: coordinate(&npc["y"])?,
+            };
+            (at.x < 24 && at.y < 24).then_some(Goal::Person {
+                action,
+                site: optional_text(&start["assign_mission_target"]["om_special"]),
+                template,
+                map,
+                at,
+            })
+        }
+        _ => None,
+    }
 }
 
 fn coordinate(v: &Value) -> Option<u16> {
@@ -291,15 +401,43 @@ impl CommunityCatalog {
     pub fn missions(&self) -> &BTreeMap<String, MissionDefinition> {
         &self.0.missions
     }
+    /// Recreate the exact v29 goal table and fingerprint for older campaigns.
+    pub fn legacy(&self) -> Self {
+        let mut rules = self.0.as_ref().clone();
+        for def in rules.missions.values_mut() {
+            if matches!(
+                def.goal,
+                Goal::ItemGroup { .. } | Goal::Visit(_) | Goal::Days(_) | Goal::Person { .. }
+            ) || matches!(def.goal, Goal::Item{count,..} if count > u32::from(u16::MAX))
+            {
+                def.goal = Goal::Unsupported;
+            }
+        }
+        rules.hash = rules.legacy_hash;
+        Self(Arc::new(rules))
+    }
     fn build(rows: Vec<Value>) -> Result<Self> {
         let n = rows.len();
         Self::build_layers(rows, n)
     }
     fn build_layers(rows: Vec<Value>, base_len: usize) -> Result<Self> {
         let mut rules = Rules::default();
+        let mut groups = crate::mapgen::ItemGroups::default();
+        let mut pending = BTreeMap::new();
+        let mut maps = std::collections::BTreeSet::new();
         for (index, row) in rows.into_iter().enumerate() {
             let kind = text(&row["type"]);
+            if kind == "item_group" {
+                groups.insert(&row, false)?;
+                continue;
+            }
             if kind == "mapgen" {
+                for id in effects(&row["om_terrain"])
+                    .flat_map(effects)
+                    .filter_map(optional_text)
+                {
+                    maps.insert(id);
+                }
                 placements(&mut rules, &row);
                 continue;
             }
@@ -377,6 +515,14 @@ impl CommunityCatalog {
                 _ => false,
             };
             ensure!(index >= base_len || !duplicate, "duplicate {kind} {id}");
+            if kind == "mission_definition" {
+                // Only resolve the last definition of an overridden mission.
+                if rules.missions[&id].goal == Goal::Unsupported {
+                    pending.insert(id, row);
+                } else {
+                    pending.remove(&id);
+                }
+            }
         }
         for npc in rules.templates.values() {
             ensure!(
@@ -390,7 +536,58 @@ impl CommunityCatalog {
         }
         let mut fingerprint = Fingerprint::new();
         fingerprint.record(&rules)?;
+        rules.legacy_hash = fingerprint.finish();
+        for (id, row) in pending {
+            if let Some(goal) = extended_goal(&row, &rules, &groups) {
+                // A target in a procedural wilderness needs the corresponding
+                // generator before a player can actually enter its section.
+                if matches!(&goal, Goal::Visit(map) | Goal::Person{map,..} if !maps.contains(map)) {
+                    continue;
+                }
+                rules.missions.get_mut(&id).expect("pending mission").goal = goal;
+            }
+        }
+        let mut fingerprint = Fingerprint::new();
+        fingerprint.record(&rules)?;
         rules.hash = fingerprint.finish();
         Ok(Self(Arc::new(rules)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CommunityCatalog, Goal};
+    use serde_json::json;
+
+    /// A mod can replace a deferred objective with an ordinary item request
+    /// or remove it entirely. Resolve just the final row in each layer.
+    #[test]
+    fn overridden_objectives_do_not_survive_later_layers() {
+        let days = json!({
+            "type":"mission_definition", "id":"job", "value":1,
+            "goal":"MGOAL_CONDITION", "goal_condition":{"days_since_cataclysm":7}
+        });
+        let item = json!({
+            "type":"mission_definition", "id":"job", "value":5,
+            "goal":"MGOAL_FIND_ITEM", "item":"rock", "count":2
+        });
+        let unknown = json!({
+            "type":"mission_definition", "id":"job", "value":0,
+            "goal":"MGOAL_UNKNOWN"
+        });
+        let load = |rows| CommunityCatalog::build_layers(rows, 1).unwrap();
+        let updated = load(vec![days.clone(), item.clone()]);
+        let expected = Goal::Item {
+            item: "rock".into(),
+            count: 2,
+        };
+        assert_eq!(updated.missions()["job"].goal, expected);
+        assert_eq!(updated.legacy().missions()["job"].goal, expected);
+        let timed = load(vec![item, days.clone()]);
+        assert_eq!(timed.missions()["job"].goal, Goal::Days(7));
+        assert_eq!(timed.legacy().missions()["job"].goal, Goal::Unsupported);
+        let removed = load(vec![days.clone(), unknown.clone()]);
+        assert_eq!(removed.missions()["job"].goal, Goal::Unsupported);
+        assert!(CommunityCatalog::build_layers(vec![days, unknown], 2).is_err());
     }
 }

@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.35.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.36.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -352,6 +352,21 @@ In this SpeedyDex example, a survivor with dexterity 14 takes one step east for 
 cargo run --quiet --locked --features lua -- --campaign --dexterity 14 --lua-mods speedydex --replay d --save speed-v035.json
 cargo run --quiet --locked --features lua -- --load speed-v035.json --lua-mods speedydex --replay ''
 ```
+
+## Visit a mission site and report back
+
+Choose a shelter resident with `--quest-giver`. If the first job needs a person or place, the destination appears east of the valley at `(1,0)`.
+An explicit `--site` takes priority. Press **"** for dialogue. Use **A** to accept, **I** to speak to the contact or **C** to report back. Confirm with **.**.
+
+```sh
+cargo run --quiet --locked -- --mission-info MISSION_ISHERWOOD_BARRY_1
+cargo run --quiet --locked -- --campaign --quest-giver isherwood_barry --replay '"a.aeddvag>>>>>>>>d' --save dairy-v036.json
+cargo run --quiet --locked -- --load dairy-v036.json --replay 'a774@g47474411222222222222222112222222214447888"c.'
+cargo run --quiet --locked -- --campaign --quest-giver isherwood_carlos --shelter-item anvil --replay '"a."c."m'
+```
+
+The second command accepts Barry’s job and saves on arrival at the west side of the dairy. On the way back, use **@ G** to break a zombie’s grip.
+Report to Barry for 20,000¢. The last example delivers an anvil to Carlos and shows his second request.
 
 ## Take a side trip
 
@@ -844,7 +859,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.35.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.36.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

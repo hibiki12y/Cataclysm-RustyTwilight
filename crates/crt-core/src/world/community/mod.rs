@@ -3,10 +3,14 @@
 
 mod data;
 mod interactions;
+mod objectives;
 mod save;
 mod turns;
-pub use data::{Class, CommunityCatalog, Faction, Gift, Goal, MissionDefinition, NpcTemplate};
+pub use data::{
+    Class, CommunityCatalog, Faction, Gift, Goal, MissionDefinition, NpcTemplate, PersonGoal,
+};
 pub use interactions::{Conversation, NpcAction, NpcReport};
+pub use objectives::QuestEvidence;
 
 use super::{Needs, World};
 use crate::{overmap::SiteSection, random::Random, Point};
@@ -43,6 +47,8 @@ pub struct Quest {
     pub kills: u32,
     pub deadline: Option<u64>,
     pub accepted_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<QuestEvidence>,
 }
 
 impl Quest {
@@ -53,6 +59,7 @@ impl Quest {
             kills: 0,
             deadline: None,
             accepted_at: None,
+            evidence: None,
         }
     }
 }
@@ -343,6 +350,7 @@ impl World<'_> {
         let c = self.community.as_ref().context("community disabled")?;
         let zone = self.active_zone().to_owned();
         if c.state.populated.contains(&zone) {
+            self.update_objectives()?;
             return Ok(vec![]);
         }
         let mut next = self.clone();
@@ -366,6 +374,7 @@ impl World<'_> {
             .state
             .populated
             .insert(zone);
+        next.update_objectives()?;
         *self = next;
         Ok(ids)
     }

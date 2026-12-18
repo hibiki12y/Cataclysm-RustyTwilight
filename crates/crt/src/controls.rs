@@ -103,7 +103,7 @@ pub(crate) fn gear_key(item: Item) -> char {
         .expect("equipment requires a control key")
 }
 
-fn step_key(direction: Direction) -> char {
+pub(crate) fn step_key(direction: Direction) -> char {
     use Direction::*;
     match direction {
         North => '8',

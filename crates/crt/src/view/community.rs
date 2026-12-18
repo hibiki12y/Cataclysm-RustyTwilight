@@ -4,7 +4,7 @@ use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, RUST, W
 use crate::controls::{CommunityInput, CommunityMenu, Session};
 use crate::mission::Mission;
 use crt_core::{
-    community::{Duty, Goal, QuestStatus},
+    community::{Duty, Goal, PersonGoal, QuestStatus},
     Point,
 };
 
@@ -48,6 +48,27 @@ impl Language {
     fn mission_goal(self, goal: &Goal, kills: u32, required: u32) -> String {
         match goal {
             Goal::Item { item, count } => format!("{item} ×{count}"),
+            Goal::ItemGroup { group, count, .. } => {
+                format!("{} {group} ×{count}", self.text("한 종류", "One type"))
+            }
+            Goal::Days(days) => format!(
+                "{} {days}",
+                self.text("대격변 후 경과 일수", "Days since cataclysm")
+            ),
+            Goal::Visit(map) => format!("{} {map}", self.text("방문", "Visit")),
+            Goal::Person {
+                action,
+                template,
+                map,
+                ..
+            } => {
+                let task = match action {
+                    PersonGoal::Talk => self.text("대화", "Talk to"),
+                    PersonGoal::Recruit => self.text("영입", "Recruit"),
+                    PersonGoal::Eliminate => self.text("처치", "Eliminate"),
+                };
+                format!("{task} {template} @ {map}")
+            }
             Goal::Skill { skill, level } => format!("{} {level}", self.skill(skill)),
             Goal::KillType(id) | Goal::KillSpecies(id) => format!("{id} {kills}/{required}"),
             Goal::All(goals) | Goal::Any(goals) => {
@@ -206,7 +227,19 @@ impl View {
                             def.value
                         )),
                     ));
-                    lines.push(line(&lang.mission_goal(&def.goal, q.kills, def.kills)));
+                    let goal = lang.mission_goal(&def.goal, q.kills, def.kills);
+                    let prefix = if world.quest_ready(npc.id) {
+                        tr("보고 가능  ", "Report ready  ")
+                    } else if matches!(def.goal, Goal::Visit(_) | Goal::Person { .. })
+                        && session.mission.campaign.as_ref().is_some_and(|c| {
+                            c.quest_site.is_some() && c.quest_giver.as_ref() == Some(&npc.template)
+                        })
+                    {
+                        tr("동쪽  ", "East  ")
+                    } else {
+                        ""
+                    };
+                    lines.push(line(&format!("{prefix}{goal}")));
                 } else {
                     lines.push(line(tr("의뢰가 없습니다.", "No mission.")));
                 }
@@ -231,10 +264,16 @@ impl View {
                 }
             }
             let dialogue = menu.dialogue(world, npc);
-            for text in dialogue
-                .iter()
-                .skip(menu.index)
-                .take(space.saturating_sub(2))
+            if menu.input == Talk && world.quest_contact(npc.id) {
+                lines.push(line(tr(
+                    ". 의뢰 메시지 전달",
+                    ". Deliver the mission message",
+                )));
+            }
+            for text in
+                dialogue.iter().skip(menu.index).take(space.saturating_sub(
+                    2 + usize::from(menu.input == Talk && world.quest_contact(npc.id)),
+                ))
             {
                 lines.push(line(text));
             }

@@ -185,3 +185,6 @@
 - Use World::sees for a line between two creatures, including a spell
   impact or target shared with an ally. A working opaque vehicle panel
   between them blocks the line even on transparent terrain.
+- Check field missions on the live return route. The inbound path from
+  the dairy can trigger a grab off the walking line. Escape before the
+  next step and send a trained fighter for a marked bandit in the cabin.

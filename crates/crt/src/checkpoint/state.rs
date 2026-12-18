@@ -158,7 +158,8 @@ impl MissionState {
                     && !npc.hostile
                     && report.moves > 0
                     && report.moves <= now
-                    && !matches!(report.input, CommunityInput::Talk | CommunityInput::Mission)
+                    && report.input!=CommunityInput::Mission
+                    && (report.input!=CommunityInput::Talk || game.world.npcs().any(|giver|matches!(giver.quest.as_ref().and_then(|q|q.evidence.as_ref()), Some(crt_core::community::QuestEvidence::Person{npc,spoken:true,..}) if *npc==report.id)))
                     && (report.completed.is_some() == done)
                     && report
                         .completed

@@ -104,6 +104,42 @@ impl<'a> Building<'a> {
         })
     }
 
+    /// Place a single mapgen section requested by a shelter contact east of
+    /// the valley. A closed western edge must never trap a visiting player.
+    pub fn quest_section(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        id: &str,
+        seed: u64,
+    ) -> Result<Self> {
+        let generated = maps.build_start(data, id, seed)?;
+        let section = generated
+            .map
+            .section
+            .clone()
+            .context("missing quest section")?;
+        let initial = World::from_sector(generated, seed)?;
+        let gates = {
+            let connected = initial.map().connected_to(initial.player());
+            SIDES.map(|dir| gate(&initial, dir, &connected))
+        };
+        ensure!(
+            gates[3].is_some(),
+            "no western entrance to quest section {id}"
+        );
+        let ground = Floor {
+            initial,
+            sections: vec![section],
+            offset: [0, 0],
+        };
+        Ok(Self {
+            id: id.to_owned(),
+            seed,
+            floors: BTreeMap::from([(0, ground)]),
+            gates,
+        })
+    }
+
     pub fn gate(&self, dir: Direction) -> Option<Point> {
         self.gates[SIDES.iter().position(|&d| d == dir)?]
     }

@@ -117,6 +117,7 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn advance_settlements(&mut self, start: u64) {
+        self.record_visits();
         let Some(c) = self.community.as_mut() else {
             return;
         };

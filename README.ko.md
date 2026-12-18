@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.35.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
+**v0.36.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
 [대피소와 BN 구역을 오가고](#대피소에서-다른-구역으로-가기) [총과 활을 쏘거나 물건을 던질 수 있습니다](#사격과-투척).
 [다친 부위를 골라 치료할 수 있습니다](#부상-치료하기).
 [BN 구역을 탐험하고 몬스터와 싸워 전리품을 챙길 수 있습니다](#bn-구역-탐험하기).
@@ -346,6 +346,21 @@ Lua 5.4는 선택 기능이며 컴파일에 C 컴파일러가 필요합니다. �
 cargo run --quiet --locked --features lua -- --campaign --dexterity 14 --lua-mods speedydex --replay d --save speed-v035.json
 cargo run --quiet --locked --features lua -- --load speed-v035.json --lua-mods speedydex --replay ''
 ```
+
+## 의뢰인의 부탁을 받고 돌아오기
+
+`--quest-giver`로 대피소의 의뢰인을 고르세요. 첫 의뢰에 특정 장소나 사람이 필요하면 계곡 동쪽 `(1,0)`에 목적지가 생깁니다.
+`--site`로 건물을 직접 고르면 그 건물이 우선합니다. **"**로 대화를 열고 **A**로 수락, **I**로 지정 인물과 대화, **C**로 보고합니다. **.**으로 확정하세요.
+
+```sh
+cargo run --quiet --locked -- --mission-info MISSION_ISHERWOOD_BARRY_1
+cargo run --quiet --locked -- --campaign --quest-giver isherwood_barry --replay '"a.aeddvag>>>>>>>>d' --save dairy-v036.json
+cargo run --quiet --locked -- --load dairy-v036.json --replay 'a774@g47474411222222222222222112222222214447888"c.'
+cargo run --quiet --locked -- --campaign --quest-giver isherwood_carlos --shelter-item anvil --replay '"a."c."m'
+```
+
+두 번째 명령은 배리의 부탁을 받고 낙농장 서쪽 구역에 도착해 저장합니다. 이어서 좀비에게 붙잡히면 **@ G**로 벗어나세요.
+대피소로 돌아가 보고하면 20,000¢를 받습니다. 마지막 예제는 카를로스에게 모루를 건네고 두 번째 부탁을 확인합니다.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -823,7 +838,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.35.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.36.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

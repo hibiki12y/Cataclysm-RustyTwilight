@@ -156,3 +156,58 @@ fn a_prior_cellar_never_gains_a_resident() {
     crt.reject(&["--load", SAVE, "--replay", "\"", "--save", SAVE]);
     assert_eq!(back, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Carlos asks for a real anvil. Resume the acceptance menu, deliver
+/// the heavy item from the nearby shelf and keep exactly one follow-up.
+#[test]
+fn selected_quest_giver_pays_once_and_remembers_the_next_offer() {
+    let crt = Sandbox::new("");
+    let start = [
+        "--campaign",
+        "--quest-giver",
+        "isherwood_carlos",
+        "--shelter-item",
+        "anvil",
+    ];
+    let replay = |keys: &str| crt.replay(&[&start[..], &["--replay", keys]].concat());
+    let offered = crt.replay(&[&start[..], &["--replay", "\"a", "--save", SAVE]].concat());
+    assert_eq!(offered["npcs"][0]["template"], "isherwood_carlos");
+    assert_eq!(offered["quest_site"]["map"], "cabin_isherwood");
+    let info = crt.replay(&["--mission-info", "MISSION_ISHERWOOD_CARLOS_1"]);
+    assert_eq!(info["goal"], offered["community"]["mission"]["goal"]);
+    assert_eq!(
+        info["goal"]["ItemGroup"]["choices"],
+        json!(["anvil", "anvil_bronze"])
+    );
+    let active = crt.replay(&["--load", SAVE, "--replay", ".\"c", "--save", SAVE]);
+    assert_eq!(active["npcs"][0]["quest"]["status"], "active");
+    let done = crt.replay(&["--load", SAVE, "--replay", ".\"m", "--save", SAVE]);
+    assert_eq!(done["npcs"][0]["credit"], 50_000);
+    assert_eq!(done["community_report"]["received"], 1);
+    assert_eq!(done["npcs"][0]["quest"]["id"], "MISSION_ISHERWOOD_CARLOS_2");
+    assert_eq!(
+        done["community"]["mission"]["goal"]["Person"]["template"],
+        "isherwood_chris"
+    );
+    assert_eq!(done, replay("\"a.\"c.\"m"));
+    crt.reject(&["--load", SAVE, "--replay", "c.", "--save", SAVE]);
+    assert_eq!(done, crt.replay(&["--load", SAVE, "--replay", ""]));
+    for id in ["missing", "bandit", "survivor_camper"] {
+        crt.reject(&["--campaign", "--quest-giver", id, "--replay", ""]);
+    }
+    crt.reject(&[
+        "--survival",
+        "--quest-giver",
+        "isherwood_carlos",
+        "--replay",
+        "",
+    ]);
+    crt.reject(&[
+        "--load",
+        SAVE,
+        "--quest-giver",
+        "isherwood_carlos",
+        "--replay",
+        "",
+    ]);
+}

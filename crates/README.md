@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.35.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.36.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -278,7 +278,7 @@ cargo run --quiet --locked -- --campaign --skill survival:2 --replay '"a.2222236
 마지막 예제는 강가에서 부들 줄기 20개를 모아 빌린 가방과 함께 돌려줍니다. 보상은 부들 젤리 7회분과 제작법입니다.
 
 [주민 데이터](crt-core/src/world/community/data.rs)는 `--list-npcs` 111종, 직군 99종, `--list-factions` 17개 세력과 `--list-missions` 의뢰 177개를 읽습니다.
-의뢰의 `objective_supported`는 목표를 판정할 수 있는지 표시합니다. 현재 124건이 물품·기술·몬스터 처치 또는 복합 조건을 사용합니다.
+의뢰의 `objective_supported`는 목표를 판정할 수 있는지 표시합니다. 현재 150건이 물품·기술·처치·방문·인물·경과일 또는 복합 조건을 사용합니다.
 전체 대화 트리와 위치·특수 이벤트에 의존하는 의뢰 일부는 아직 진행할 수 없습니다. 거래는 실물과 판매 재고를 갱신하며 호감도에 따라 가격이 달라집니다.
 [주민 행동](crt-core/src/world/community/turns.rs)은 근접전, 문 열기, 인근 채집과 식량 소비를 처리합니다. 다른 구역에 있을 때도 물과 음식이 줄어듭니다.
 전투 피해와 거래 가격 배율, 캠프 운영은 CRT 규칙을 사용합니다.
@@ -418,6 +418,24 @@ cargo run --quiet --locked --features lua -- --load speed-v035.json --lua-mods s
 
 [캐릭터 변환](crt-core/src/world/bn_save.rs)은 체력 비율, 생존 수치, 기술, 유파, 장착한 총과 탄창을 옮깁니다. 착용품의 마모와 식품의 나이, 일부 중첩 관계는 초기화합니다.
 [모드 호환성 검사](crt-core/examples/mod_compat.rs)는 모드마다 캐릭터를 만들고 장비를 다시 읽습니다. 스크립트 실행은 지원하는 이벤트와 저장 형식으로 제한합니다. 지문은 변경을 감지하며 작성자를 인증하지 않습니다.
+
+## 의뢰인의 부탁을 받고 돌아오기
+
+`--quest-giver`로 대피소의 의뢰인을 고르세요. 첫 의뢰에 특정 장소나 사람이 필요하면 계곡 동쪽 `(1,0)`에 목적지가 생깁니다.
+`--site`로 건물을 직접 고르면 그 건물이 우선합니다. **"**로 대화를 열고 **A**로 수락, **I**로 지정 인물과 대화, **C**로 보고합니다. **.**으로 확정하세요.
+
+```sh
+cargo run --quiet --locked -- --mission-info MISSION_ISHERWOOD_BARRY_1
+cargo run --quiet --locked -- --campaign --quest-giver isherwood_barry --replay '"a.aeddvag>>>>>>>>d' --save dairy-v036.json
+cargo run --quiet --locked -- --load dairy-v036.json --replay 'a774@g47474411222222222222222112222222214447888"c.'
+cargo run --quiet --locked -- --campaign --quest-giver isherwood_carlos --shelter-item anvil --replay '"a."c."m'
+```
+
+두 번째 명령은 배리의 부탁을 받고 낙농장 서쪽 구역에 도착해 저장합니다. 이어서 좀비에게 붙잡히면 **@ G**로 벗어나세요.
+대피소로 돌아가 보고하면 20,000¢를 받습니다. 마지막 예제는 카를로스에게 모루를 건네고 두 번째 부탁을 확인합니다.
+
+[의뢰 현장](crt/src/mission/community.rs)은 도착한 구역과 위치, 지정한 주민의 고유 번호와 대화 여부를 기록합니다.
+같은 건물의 다른 구역이나 같은 원형을 가진 다른 주민은 목표 달성으로 인정하지 않습니다. v0.35.0까지의 캠페인은 기존 124개 판정과 데이터 지문을 사용합니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -997,7 +1015,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.35.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.34.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.36.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.35.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

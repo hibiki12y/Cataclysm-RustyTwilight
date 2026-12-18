@@ -54,6 +54,7 @@ enum Revision {
     Powers,
     Graphics,
     Compatibility,
+    Missions,
 }
 
 impl Revision {
@@ -86,6 +87,7 @@ impl Revision {
             "0.33.0" => Self::Powers,
             "0.34.0" => Self::Graphics,
             "0.35.0" => Self::Compatibility,
+            "0.36.0" => Self::Missions,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -110,6 +112,8 @@ pub(crate) struct Checkpoint {
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) site: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) quest_giver: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sleeping: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -459,6 +463,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Powers => Revision::Powers,
             CampaignRules::Graphics => Revision::Graphics,
             CampaignRules::Compatibility => Revision::Compatibility,
+            CampaignRules::Missions => Revision::Missions,
         };
         ensure!(
             introduced <= revision,
@@ -700,6 +705,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "invalid saved site"
     );
     ensure!(
+        game.quest_giver.as_ref().map_or(true, |id| !id.is_empty()
+            && !id.chars().any(char::is_control)
+            && game
+                .campaign_rules
+                .is_some_and(|r| r >= crate::mission::CampaignRules::Missions)),
+        "invalid saved quest giver"
+    );
+    ensure!(
         game.community.is_some() == (game.mode == Mode::Community)
             && (game.community.is_none()
                 || game
@@ -864,6 +877,7 @@ pub fn restore_authorized<'a>(
             .unwrap_or(crate::mission::CampaignRules::Original),
         hazard: saved.hazard,
         site: saved.site.as_deref(),
+        quest_giver: saved.quest_giver.as_deref(),
         clock: saved.clock.unwrap_or_default(),
         encounter: saved.encounter.as_deref(),
         sector: saved.sector.as_deref(),
@@ -1033,6 +1047,11 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .map(|c| c.powers)
             .unwrap_or_default(),
         hazard: session.initial.campaign.as_ref().and_then(|c| c.hazard),
+        quest_giver: session
+            .initial
+            .campaign
+            .as_ref()
+            .and_then(|c| c.quest_giver.clone()),
         site: session
             .initial
             .campaign

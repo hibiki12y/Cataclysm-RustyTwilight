@@ -83,7 +83,23 @@ fn checkout_definitions_and_legacy_prices() {
             .values()
             .filter(|d| d.goal != Goal::Unsupported)
             .count(),
+        150
+    );
+    assert_eq!(
+        c.legacy()
+            .missions()
+            .values()
+            .filter(|d| d.goal != Goal::Unsupported)
+            .count(),
         124
+    );
+    assert_eq!(
+        c.missions()["MISSION_OLD_GUARD_REP_2"].goal,
+        Goal::Unsupported
+    );
+    assert_eq!(
+        c.missions()["MISSION_FREE_MERCHANTS_EVAC_2"].goal,
+        Goal::Unsupported
     );
     assert_eq!(
         c.missions()["MISSION_GET_INHALER"].deadline_days,
@@ -546,4 +562,168 @@ fn frontier_roads_keep_mapgen_residents() {
     w.enable_community(rules).unwrap();
     assert_eq!(w.populate_residents(None, 42).unwrap(), [1]);
     assert_eq!(w.npc(1).unwrap().template, "survivor_camper");
+}
+
+/// The lumbermill needs three belts of one kind. A failed mixed hand-in
+/// must leave every object intact, including across a reload.
+#[test]
+fn group_hand_in_selects_one_complete_alternative() {
+    let mut w = game();
+    let id = w.spawn_npc("NPC_lumbermill_merchant", p(1)).unwrap();
+    w.interact_npc(id, NpcAction::Accept).unwrap();
+    let other = w.place_single_by_id(p(1), "drivebelt").unwrap();
+    w.place_item_by_id(p(1), "drivebelt_makeshift", 2).unwrap();
+    let before = bytes(&w);
+    assert!(w.interact_npc(id, complete()).is_err());
+    assert_eq!(bytes(&w), before);
+    let mut w = resume(&w);
+    w.place_single_by_id(p(1), "drivebelt_makeshift").unwrap();
+    let payment = w.interact_npc(id, complete()).unwrap();
+    assert_eq!(payment.credit, 4000);
+    assert!(w.instance(other).is_some());
+    assert_eq!(w.items_at(p(1)).len(), 1);
+    let mut w = resume(&w);
+    assert_eq!(
+        w.npc_quest(id).unwrap().id,
+        "MISSION_LUMBERMILL_GET_1000_NAILS"
+    );
+    assert!(w.interact_npc(id, complete()).is_err());
+}
+
+/// A 100 litre order exceeds a single stack. Try an unreachable drum
+/// first, then pay from two nearby drums without deleting either vessel.
+#[test]
+fn large_liquid_orders_split_at_the_exact_charge() {
+    let (data, _, c) = checkout();
+    let real = &c.missions()["MISSION_CABIN_CHEMIST_GET_500_GAS"];
+    let Goal::Item { item, count } = &real.goal else {
+        panic!("missing gasoline goal")
+    };
+    assert_eq!(*count, 100_000);
+    let definitions = custom(
+        json!({"type":"mission_definition","id":"job","value":real.value,"goal":"MGOAL_FIND_ITEM","item":item,"count":count}),
+    );
+    let make = || {
+        let mut w = blank(data);
+        w.enable_community(&definitions).unwrap();
+        w
+    };
+    let mut w = make();
+    let id = w.spawn_npc("guardian", p(1)).unwrap();
+    w.interact_npc(id, NpcAction::Accept).unwrap();
+    let fuel = data.item_kind(item).unwrap();
+    let mut drums = vec![];
+    for (x, n) in [(3, 50_000), (1, 60_000), (1, 40_001)] {
+        if drums.len() == 2 {
+            let before = bytes(&w);
+            assert!(w.interact_npc(id, complete()).is_err());
+            assert_eq!(bytes(&w), before);
+        }
+        let drum = w.place_single_by_id(p(x), "30gal_drum").unwrap();
+        w.place_liquid(drum, fuel, n).unwrap();
+        drums.push(drum);
+    }
+    let mut fresh = make();
+    fresh
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        fresh.interact_npc(id, complete()).unwrap().credit,
+        real.value
+    );
+    assert_eq!(fresh.contents(drums[0]).unwrap().charges, 50_000);
+    assert!(fresh.instance(drums[1]).is_some() && fresh.contents(drums[1]).is_none());
+    assert_eq!(fresh.contents(drums[2]).unwrap().charges, 1);
+    let mut done = make();
+    done.restore_snapshot(&fresh.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&fresh), bytes(&done));
+}
+
+/// Use the actual calendar offset so the quest is still locked one turn
+/// before midnight, then finish after day seven begins.
+#[test]
+fn cataclysm_day_condition_uses_the_campaign_clock() {
+    let (data, _, c) = checkout();
+    let real = &c.missions()["MISSION_PROVE_YOU_ARE_A_SURVIVOR"];
+    assert_eq!(real.goal, Goal::Days(7));
+    let rules = custom(
+        json!({"type":"mission_definition","id":"job","value":real.value,"goal":"MGOAL_CONDITION","goal_condition":{"days_since_cataclysm":7}}),
+    );
+    let mut w = blank(data);
+    w.enable_senses(crt_core::Calendar::new(6, 23, 30).unwrap())
+        .unwrap();
+    w.enable_community(&rules).unwrap();
+    let id = w.spawn_npc("guardian", p(1)).unwrap();
+    w.interact_npc(id, NpcAction::Accept).unwrap();
+    w.advance_time(HOUR - 200).unwrap();
+    assert!(w.interact_npc(id, complete()).is_err());
+    w.advance_time(100).unwrap();
+    assert_eq!(w.interact_npc(id, complete()).unwrap().credit, real.value);
+}
+
+/// Bind a recruitment order to a real cabin section. A second survivor
+/// with the same template cannot substitute for the assigned tracker.
+#[test]
+fn recruitment_requires_the_marked_ally() {
+    let (data, maps, originals) = checkout();
+    let real = &originals.missions()["MISSION_RECRUIT_TRACKER"];
+    let Goal::Person {
+        template,
+        map,
+        action: crt_core::community::PersonGoal::Recruit,
+        ..
+    } = &real.goal
+    else {
+        panic!("missing tracker job")
+    };
+    let floor = maps.build(data, map, 42).unwrap();
+    let here = (0..floor.height())
+        .flat_map(|y| (1..floor.width() - 1).map(move |x| Point { x, y }))
+        .find(|at| {
+            [at.neighbor(West).unwrap(), *at, at.neighbor(East).unwrap()]
+                .into_iter()
+                .all(|p| floor.standing_cost(p).is_some())
+        })
+        .unwrap();
+    let target = here.neighbor(East).unwrap();
+    let rules=CommunityCatalog::from_json(&json!([
+        {"type":"faction","id":"camp","name":"camp","likes_u":1,"respects_u":1},
+        {"type":"npc_class","id":"helper","name":"helper"},
+        {"type":"npc","id":template,"class":"helper","faction":"camp"},
+        {"type":"npc","id":"guardian","class":"helper","faction":"camp","mission_offered":real.id},
+        {"type":"mapgen","om_terrain":map,"object":{}},
+        {"type":"mission_definition","id":real.id,"goal":"MGOAL_RECRUIT_NPC","value":real.value,
+            "start":{"assign_mission_target":{"om_terrain":map},"update_mapgen":{"place_npcs":[{"class":template,"x":target.x,"y":target.y,"target":true}]}}}
+    ]).to_string()).unwrap();
+    let make = || {
+        let mut w = World::new(floor.clone(), here).unwrap();
+        w.enable_community(&rules).unwrap();
+        w.spawn_npc("guardian", here.neighbor(West).unwrap())
+            .unwrap();
+        w
+    };
+    let mut w = make();
+    let other = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|d| here.neighbor(d))
+        .filter(|&p| p != target)
+        .find_map(|p| w.spawn_npc(template, p).ok())
+        .unwrap();
+    w.interact_npc(1, NpcAction::Accept).unwrap();
+    let id = w.npc_at(target).unwrap().id;
+    assert_ne!(id, other);
+    w.interact_npc(other, NpcAction::Follow).unwrap();
+    assert!(w.interact_npc(1, complete()).is_err());
+    let mut restored = make();
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    restored.interact_npc(id, NpcAction::Follow).unwrap();
+    assert!(restored.quest_ready(1));
+    assert_eq!(
+        restored.interact_npc(1, complete()).unwrap().credit,
+        real.value
+    );
+    assert!(restored.interact_npc(1, complete()).is_err());
 }

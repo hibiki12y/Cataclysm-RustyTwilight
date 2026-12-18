@@ -168,3 +168,26 @@ fn empty_and_hostile_dialogue_positions_are_checked() {
     assert!(game.community.valid(&game.mission, game.mode));
     assert!(game.commands().is_empty());
 }
+
+/// Read three real job types through the standard mission panel. The
+/// translated verb and the target id must fit both supported terminal sizes.
+#[test]
+fn group_visit_and_named_contacts_use_concrete_goals() {
+    for (giver, ko, en, target) in [
+        ("isherwood_carlos", "한 종류", "One type", "anvils_any"),
+        ("isherwood_barry", "방문", "Visit", "dairy_farm_isherwood_W"),
+        ("isherwood_chris", "대화", "Talk to", "isherwood_barry"),
+        ("old_guard_rep", "처치", "Eliminate", "bandit_cabin"),
+    ] {
+        let mut s = neighbors(&[giver]);
+        s.replay("\"m").unwrap();
+        screens(&s, |lang, screen| {
+            assert!(
+                screen.contains(lang.text(ko, en)) && screen.contains(target),
+                "{screen}"
+            );
+            assert!(screen.contains(lang.text("A 수락", "A accept")), "{screen}");
+        });
+        assert_eq!(s.mission.world.elapsed_moves(), 0);
+    }
+}

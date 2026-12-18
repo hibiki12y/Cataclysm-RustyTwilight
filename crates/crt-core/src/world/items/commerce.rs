@@ -58,12 +58,35 @@ impl World<'_> {
         Ok(())
     }
 
-    pub(in crate::world) fn hand_in(&mut self, name: &str, mut remaining: u16) -> Result<()> {
+    pub(in crate::world) fn hand_in(&mut self, name: &str, mut remaining: u32) -> Result<()> {
         let kind = self
             .map
             .catalog()
             .item_kind(name)
             .context("unknown quest item")?;
+        if self.item_definition(kind).is_some_and(|def| def.liquid) {
+            let containers: Vec<_> = self
+                .instances()
+                .filter(|it| !it.equipped && it.position.map_or(true, |p| self.can_access_items(p)))
+                .filter_map(|it| {
+                    let stack = self.contents(it.id)?;
+                    (stack.kind == kind
+                        && !self
+                            .food_for_npc(it.id)
+                            .is_some_and(|f| f.freshness == Freshness::Rotten))
+                    .then_some((it.id, stack.charges))
+                })
+                .collect();
+            for (id, charges) in containers {
+                let given = u32::from(charges).min(remaining);
+                self.remove_liquid_portions(id, given as u16);
+                remaining -= given;
+                if remaining == 0 {
+                    return Ok(());
+                }
+            }
+            anyhow::bail!("need {remaining} more {name}")
+        }
         let ids: Vec<_> = self
             .instances()
             .filter(|it| it.kind == kind && self.transferable(it.id))
@@ -71,7 +94,7 @@ impl World<'_> {
             .collect();
         for id in ids {
             let charges = self.pack_charges(id).unwrap_or(1);
-            let given = charges.min(remaining);
+            let given = u32::from(charges).min(remaining) as u16;
             self.items.isolate(id);
             if kind == Item::Bandage {
                 for _ in 0..given {
@@ -82,7 +105,7 @@ impl World<'_> {
             } else {
                 self.items.portions.insert(id, charges - given);
             }
-            remaining -= given;
+            remaining -= u32::from(given);
             if remaining == 0 {
                 return Ok(());
             }

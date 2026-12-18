@@ -219,3 +219,182 @@ fn shelter_resident_does_not_depend_on_profession_or_rotation() {
     let at = world.npc(1).unwrap().position;
     assert_eq!(at.x.abs_diff(home.x).max(at.y.abs_diff(home.y)), 1);
 }
+
+fn field_job(giver: &str) -> Session<'static> {
+    let (data, maps) = checkout();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        // The bandit in the cabin fights back. For the combat mission,
+        // send a trained survivor. Keep the two civilian trips unmodified.
+        survivor: Some(if giver == "old_guard_rep" {
+            Survivor {
+                strength: 12,
+                dexterity: 12,
+                melee: 5,
+                ..Survivor::new(data)
+            }
+        } else {
+            Survivor::new(data)
+        }),
+        quest_giver: Some(giver),
+        shelter_item: (giver == "isherwood_carlos").then_some("anvil"),
+        ..Default::default()
+    };
+    let mut s = Session::new(start.build(data, Some(maps)).unwrap());
+    s.replay("\"a.").unwrap();
+    if giver == "isherwood_carlos" {
+        s.replay("\"c.\"a.").unwrap();
+    }
+    s.replay("aeddvag").unwrap();
+    let gate = s.mission.region_exit(Direction::East).unwrap();
+    for _ in 0..96 {
+        if s.mission.world.player() == gate {
+            break;
+        }
+        s.key('>').unwrap();
+    }
+    assert_eq!(s.mission.world.player(), gate);
+    s.key('d').unwrap();
+    assert_eq!(
+        s.mission.region_exit(Direction::West),
+        Some(s.mission.world.player())
+    );
+    resume(&s)
+}
+
+/// Choose each step from the live route, so combat, blocked doors and a
+/// moving NPC are resolved by the same controls as a manual trip.
+fn walk(s: &mut Session, actor: Option<u32>) {
+    for _ in 0..140 {
+        let w = &s.mission.world;
+        assert!(!s.mission.phase.finished(), "survivor died on a mission");
+        if w.grabbed() {
+            s.replay("@g").unwrap();
+            continue;
+        }
+        let (destination, adjacent) = if let Some(id) = actor {
+            let n = w.npc(id).unwrap();
+            if !n.alive() {
+                return;
+            }
+            (n.position, !n.hostile)
+        } else {
+            (s.mission.region_exit(Direction::West).unwrap(), false)
+        };
+        let route = if adjacent {
+            Direction::ALL
+                .into_iter()
+                .filter_map(|d| destination.neighbor(d))
+                .filter_map(|p| w.walking_route_avoiding(p, Some(destination)))
+                .min_by_key(|r| r.moves)
+        } else {
+            w.walking_route(destination)
+        }
+        .expect("a reachable mission target");
+        let Some(&step) = route.steps.first() else {
+            return;
+        };
+        s.key(crate::controls::step_key(step)).unwrap();
+    }
+    panic!("mission route did not finish");
+}
+
+fn turn_in(s: &mut Session, mission: &str, credit: u32) {
+    walk(s, None);
+    s.key('a').unwrap();
+    walk(s, Some(1));
+    s.replay("\"c.").unwrap();
+    assert_eq!(
+        s.mission.community_report().unwrap().completed.as_deref(),
+        Some(mission)
+    );
+    assert_eq!(s.mission.world.npc(1).unwrap().credit, credit);
+    let mut restored = resume(s);
+    assert!(restored.replay("\"c.").is_err());
+    assert_eq!(restored.mission.world.npc(1).unwrap().credit, credit);
+}
+
+/// Visit the exact BN dairy section, cross back without losing the visit
+/// and collect the suit and credit from Barry just once.
+#[test]
+fn visit_a_named_section_and_report_back() {
+    let mut s = field_job("isherwood_barry");
+    assert!(s.mission.world.quest_ready(1));
+    assert_eq!(s.mission.region_name(), "dairy_farm_isherwood_W");
+    turn_in(&mut s, "MISSION_ISHERWOOD_BARRY_1", 20_000);
+    assert_eq!(s.mission.community_report().unwrap().received, 1);
+}
+
+/// The second Carlos errand needs an explicit conversation. Browsing the
+/// requested contact, saving, and reopening the menu cannot complete it.
+#[test]
+fn deliver_the_message_to_the_assigned_survivor() {
+    let mut s = field_job("isherwood_carlos");
+    let id = s
+        .mission
+        .world
+        .npcs()
+        .find(|n| n.template == "isherwood_chris")
+        .unwrap()
+        .id;
+    walk(&mut s, Some(id));
+    s.replay("\"i").unwrap();
+    let mut s = resume(&s);
+    assert!(!s.mission.world.quest_ready(1));
+    assert!(s.mission.world.quest_contact(id));
+    s.key('.').unwrap();
+    let mut s = resume(&s);
+    assert!(s.mission.world.quest_ready(1));
+    assert!(!s.mission.world.quest_contact(id));
+    turn_in(&mut s, "MISSION_ISHERWOOD_CARLOS_2", 70_000);
+}
+
+/// The cabin already has bandits. Bind the mission to the extra marked
+/// one, save while the target is alive, and refuse altered identity or map.
+#[test]
+fn hostile_target_uses_one_permanent_resident_id() {
+    use crt_core::community::QuestEvidence;
+    let mut s = field_job("old_guard_rep");
+    let w = &s.mission.world;
+    let QuestEvidence::Person { npc, .. } = w
+        .npc(1)
+        .unwrap()
+        .quest
+        .as_ref()
+        .unwrap()
+        .evidence
+        .as_ref()
+        .unwrap()
+    else {
+        panic!("missing target")
+    };
+    let id = *npc;
+    assert!(w.npcs().filter(|n| n.template == "bandit").count() > 1);
+    assert!(!w.quest_ready(1));
+    let (data, _) = checkout();
+    for (key, value) in [
+        ("npc", serde_json::json!(1)),
+        ("zone", serde_json::json!("valley")),
+        ("spoken", serde_json::json!(true)),
+    ] {
+        let mut bad = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        bad["community"]["npcs"][0]["quest"]["evidence"]["person"][key] = value;
+        let mut pristine = s.initial.clone();
+        let before = serde_json::to_value(pristine.world.snapshot().unwrap()).unwrap();
+        let campaign = pristine.campaign.as_mut().unwrap();
+        assert!(pristine
+            .world
+            .restore_snapshot(&serde_json::from_value(bad).unwrap(), |zone| campaign
+                .restore_region(data, zone))
+            .is_err());
+        assert_eq!(
+            before,
+            serde_json::to_value(pristine.world.snapshot().unwrap()).unwrap()
+        );
+    }
+    walk(&mut s, Some(id));
+    assert!(!s.mission.world.npc(id).unwrap().alive());
+    assert!(s.mission.world.quest_ready(1));
+    turn_in(&mut s, "MISSION_OLD_GUARD_REP_1", 50_000);
+}
