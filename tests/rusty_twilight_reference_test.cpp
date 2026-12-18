@@ -3,12 +3,14 @@
 #include "catch/catch.hpp"
 #include "game.h"
 #include "game/damage.h"
+#include "item.h"
 #include "itype.h"
 #include "iuse_actor.h"
 #include "json.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/mapdata.h"
+#include "map/submap.h"
 #include "mapgen/mapgen_constructor.h"
 #include "mapgen/mapgen_functions.h"
 #include "mapgen/mapgendata.h"
@@ -23,6 +25,7 @@
 
 #include <array>
 #include <fstream>
+#include <memory>
 #include <string>
 
 namespace {
@@ -194,6 +197,73 @@ auto write_maps(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Read the generated map before monster spawn points turn into mobile creatures.
+/// These sections have deterministic placements on the selected layer, even when
+/// their other layer or terrain uses a different random stream in each engine.
+auto write_placements(JsonOut& json) -> void {
+    const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
+    disable_mapgen = false;
+    const auto scope = rng_scope(42U);
+    const auto density = override_option("SPAWN_DENSITY", "1");
+    const auto item_rate = override_option("ITEM_SPAWNRATE", "1");
+    const auto wood_rate = override_option("SPAWN_RATE_scrap_wood", "1");
+    const auto rock_rate = override_option("SPAWN_RATE_rocks", "1");
+    const auto origin = tripoint_abs_omt::zero();
+    const auto offsets = point_range<point_omt_sm>(point_omt_sm::zero(), point_omt_sm(1, 1));
+    json.start_object();
+    for (const auto& id : std::array<std::string, 6>{
+             "state_park_0_1", "debug_ramps", "mil_barracks_roof_2", "fungal_tower",
+             "lab_escape_cells", "aircraft_carrier_2a_3"}) {
+        CAPTURE(id);
+        // Keep the four submaps in a private buffer so their pending spawns are observable.
+        auto buffer = mapbuffer();
+        for (const auto& offset : offsets) {
+            const auto abs = project_combine(origin, offset);
+            auto sm = std::make_unique<submap>(abs, buffer.get_dimension_id());
+            sm->set_all_ter(ter_id("t_dirt"));
+            sm->set_all_furn(furn_id("f_null"));
+            sm->set_all_traps(trap_id("tr_null"));
+            REQUIRE(buffer.add_submap(abs, sm));
+        }
+        auto local = mapgen_constructor(buffer);
+        REQUIRE(local.bind_omt_for_hook(origin));
+        auto settings = mapgendata(local, mapgendata::dummy_settings);
+        REQUIRE(run_mapgen_func(id, settings));
+        const auto items = id == "state_park_0_1";
+        json.member(id);
+        json.start_object();
+        json.member("layer", items ? "item" : "monster");
+        json.member("placements");
+        json.start_array();
+        auto written = 0;
+        const auto emit = [&](const point_omt_ms& pos, const auto& type, const auto count) {
+            json.start_object();
+            json.member("position", pos);
+            json.member("id", type.str());
+            json.member("count", count);
+            json.end_object();
+            ++written;
+        };
+        if (items) {
+            for (const auto& pos : local.points_on_zlevel()) {
+                for (const auto* it : local.i_at(pos)) { emit(pos, it->typeId(), it->count()); }
+            }
+        } else {
+            for (const auto& offset : offsets) {
+                const auto* sm = buffer.lookup_submap_in_memory(project_combine(origin, offset));
+                REQUIRE(sm != nullptr);
+                for (const auto& spawn : sm->spawns) {
+                    emit(project_combine(offset, spawn.pos), spawn.type, spawn.count);
+                }
+            }
+        }
+        REQUIRE(written > 0);
+        json.end_array();
+        json.end_object();
+    }
+    json.end_object();
+}
+
 } // namespace
 
 /// Run explicitly with just crt-compare to check the Rust port against a freshly loaded BN world.
@@ -219,6 +289,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_steps(json);
     json.member("maps");
     write_maps(json);
+    json.member("spawns");
+    write_placements(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

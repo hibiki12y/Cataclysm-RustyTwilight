@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
-use crt_core::{Catalog, Definition, Distance, MapLibrary, MapSpec, Point, ZombieKind};
+use crt_core::{Catalog, Definition, Distance, MapLibrary, MapSpec, Point, SpawnKind, ZombieKind};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -20,6 +20,20 @@ struct Reference {
     lines: Vec<Line>,
     steps: Vec<Step>,
     maps: BTreeMap<String, Vec<[String; 2]>>,
+    spawns: BTreeMap<String, SpawnSample>,
+}
+
+#[derive(Deserialize)]
+struct SpawnSample {
+    layer: SpawnKind,
+    placements: Vec<Placement>,
+}
+
+#[derive(Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+struct Placement {
+    position: [u16; 2],
+    id: String,
+    count: u32,
 }
 
 #[derive(Deserialize)]
@@ -192,6 +206,43 @@ fn compare_maps(data: &Catalog, maps: &MapLibrary, reference: &Reference) -> Res
     Ok(squares)
 }
 
+/// BN iterates submaps while CRT visits rows. Ignore order, but keep duplicate placements.
+fn compare_spawns(
+    data: &Catalog,
+    maps: &MapLibrary,
+    samples: BTreeMap<String, SpawnSample>,
+) -> Result<usize> {
+    ensure!(samples.len() == 6, "expected six BN placement samples");
+    let mut total = 0;
+    for (id, mut sample) in samples {
+        ensure!(
+            !sample.placements.is_empty(),
+            "{id}: empty BN placement sample"
+        );
+        let mut actual: Vec<_> = maps
+            .build_populated(data, &id, 0)?
+            .spawns
+            .into_iter()
+            .filter(|spawn| spawn.kind == sample.layer)
+            .map(|spawn| Placement {
+                position: [spawn.position.x, spawn.position.y],
+                id: spawn.id,
+                count: spawn.count,
+            })
+            .collect();
+        actual.sort_unstable();
+        sample.placements.sort_unstable();
+        ensure!(
+            actual == sample.placements,
+            "{id} {:?} placements: BN {:?}, Rust {actual:?}",
+            sample.layer,
+            sample.placements
+        );
+        total += actual.len();
+    }
+    Ok(total)
+}
+
 fn main() -> Result<()> {
     let path = env::args_os()
         .nth(1)
@@ -218,8 +269,9 @@ fn main() -> Result<()> {
         compare_step(&data, step)?;
     }
     let squares = compare_maps(&data, &maps, &reference)?;
+    let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} lines, {} steps and {squares} map squares.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
