@@ -220,6 +220,10 @@
   Upgrade NIGHTVISION with FEL_EYE still present, then reload. The
   prerequisite remains in the history after promotion. Removing it
   entirely from a checkpoint must fail.
+- Compare the same dose count across rule versions when adding active
+  branches to the mutation pool. With seed 42 the first ALPHA threshold
+  is dose six under v0.50 rules and dose four with active branches.
+  Test an imported light source through activation and purification too.
 - Spawn a Lua drone while tactical combat is enabled. A freshly created
   drone has no captured equipment. Verify the held items and loot seed
   independently when rebuilding the same drone after a reload.

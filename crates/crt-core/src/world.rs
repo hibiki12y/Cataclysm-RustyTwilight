@@ -615,6 +615,21 @@ impl<'a> World<'a> {
             return Outcome::Blocked;
         }
         self.clear_action_feedback();
+        if self.mutation_powered("SHELL2")
+            && matches!(
+                action,
+                Action::Step(_)
+                    | Action::Reach(_)
+                    | Action::Open(_)
+                    | Action::Close(_)
+                    | Action::Shoot(_)
+                    | Action::Aim(_)
+                    | Action::Throw { .. }
+                    | Action::ToggleRun
+            )
+        {
+            return Outcome::Blocked;
+        }
         let load = self.load();
         // A point-blank blast can change pain during this action. Apply the
         // speed shown in its preview and use new injuries on the next action.
@@ -807,6 +822,7 @@ impl<'a> World<'a> {
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
         self.regenerate_mana(turns);
         self.advance_bionics(result, turns);
+        self.advance_mutation_powers(start);
         #[cfg(feature = "lua")]
         self.lua_item_ticks(turns);
         self.advance_stamina(result, cost, turns, load);

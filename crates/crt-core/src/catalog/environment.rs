@@ -1,4 +1,4 @@
-//! Weather and the four field families used by the local simulation.
+//! Weather and fields used by the local simulation.
 
 mod forecast;
 
@@ -21,6 +21,10 @@ pub enum FieldKind {
     ToxicGas,
     #[serde(rename = "fd_nuke_gas")]
     NuclearGas,
+    #[serde(rename = "fd_web")]
+    Web,
+    #[serde(rename = "fd_fungal_haze")]
+    FungalHaze,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -44,6 +48,8 @@ impl FieldRules {
             Smoke => (2, 0, 10, 7, [false, true, true]),
             ToxicGas => (10, 180, 30, 15, [false, true, true]),
             NuclearGas => (100, 60, 15, 0, [false, false, true]),
+            Web => (u32::MAX / 60, 0, 0, 0, [false, false, true]),
+            FungalHaze => (4, 5, 13, 15, [false, false, true]),
         };
         Self {
             half_life: minutes * 60,
@@ -129,7 +135,20 @@ pub(crate) struct Climate {
     #[serde(skip)]
     pub(super) extra_weather: Vec<String>,
     types: BTreeMap<String, forecast::Condition>,
+    #[serde(serialize_with = "legacy_fields")]
     pub fields: BTreeMap<FieldKind, FieldRules>,
+}
+
+// The two mutation fields are hashed separately by active campaigns.
+fn legacy_fields<S: serde::Serializer>(
+    fields: &BTreeMap<FieldKind, FieldRules>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    fields
+        .iter()
+        .filter(|(key, _)| !matches!(key, FieldKind::Web | FieldKind::FungalHaze))
+        .collect::<BTreeMap<_, _>>()
+        .serialize(serializer)
 }
 
 impl Default for Climate {
@@ -139,7 +158,7 @@ impl Default for Climate {
             base: forecast::Base::default(),
             extra_weather: Vec::new(),
             types: BTreeMap::new(),
-            fields: [Fire, Smoke, ToxicGas, NuclearGas]
+            fields: [Fire, Smoke, ToxicGas, NuclearGas, Web, FungalHaze]
                 .into_iter()
                 .map(|k| (k, FieldRules::defaults(k)))
                 .collect(),

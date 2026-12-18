@@ -35,6 +35,8 @@ impl Language {
             FieldKind::Smoke => self.text("연기", "Smoke"),
             FieldKind::ToxicGas => self.text("독가스", "Toxic gas"),
             FieldKind::NuclearGas => self.text("방사성 가스", "Nuclear gas"),
+            FieldKind::Web => self.text("거미줄", "Web"),
+            FieldKind::FungalHaze => self.text("균류 안개", "Fungal haze"),
         }
     }
 }
@@ -45,6 +47,8 @@ fn symbol(kind: FieldKind) -> (u8, char) {
         FieldKind::Smoke => (PALE, '≋'),
         FieldKind::ToxicGas => (MINT, '☠'),
         FieldKind::NuclearGas => (AMBER, '☢'),
+        FieldKind::Web => (PALE, '}'),
+        FieldKind::FungalHaze => (MINT, '≋'),
     }
 }
 

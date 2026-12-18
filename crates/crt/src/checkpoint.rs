@@ -69,6 +69,7 @@ enum Revision {
     LayeredLabs,
     LuaDevices,
     Mutagenics,
+    ActiveMutations,
 }
 
 impl Revision {
@@ -116,6 +117,7 @@ impl Revision {
             "0.48.0" => Self::LayeredLabs,
             "0.49.0" => Self::LuaDevices,
             "0.50.0" => Self::Mutagenics,
+            "0.51.0" => Self::ActiveMutations,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -508,6 +510,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::LayeredLabs => Revision::LayeredLabs,
             CampaignRules::LuaDevices => Revision::LuaDevices,
             CampaignRules::Mutagenics => Revision::Mutagenics,
+            CampaignRules::ActiveMutations => Revision::ActiveMutations,
         };
         ensure!(
             introduced <= revision,
@@ -707,6 +710,13 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Settlement)),
         "invalid homestead menu"
+    );
+    ensure!(
+        game.powers.active_mutations.is_empty()
+            || game
+                .campaign_rules
+                .is_some_and(|r| r >= crate::mission::CampaignRules::ActiveMutations),
+        "invalid starting mutation rules"
     );
     ensure!(
         !game.powers.mutation_kit

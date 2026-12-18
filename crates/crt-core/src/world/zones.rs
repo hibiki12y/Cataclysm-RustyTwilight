@@ -105,6 +105,7 @@ impl<'a> World<'a> {
     ) -> Result<()> {
         let driver = crossing.map(|(id, _, _)| id);
         ensure!(self.hp > 0, "the survivor is dead");
+        ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
         ensure!(!self.grabbed(), "break the grab first");
         ensure!(!id.trim().is_empty(), "empty zone id");
         ensure!(id != self.active_zone(), "already in zone {id}");

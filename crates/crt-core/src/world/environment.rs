@@ -210,6 +210,17 @@ impl World<'_> {
             saved.parked.keys().eq(self.zones.parked.keys()),
             "invalid parked atmosphere"
         );
+        ensure!(
+            self.mutation_powers_enabled()
+                || saved
+                    .parked
+                    .values()
+                    .chain(std::iter::once(&saved.here))
+                    .flat_map(|f| f.cells.values())
+                    .flat_map(|cell| cell.keys())
+                    .all(|kind| !matches!(kind, FieldKind::Web | FieldKind::FungalHaze)),
+            "mutation fields require active mutation rules"
+        );
         saved.here.validate(&self.map)?;
         for (id, fields) in &saved.parked {
             fields.validate(self.zone_map(id).context("missing field zone")?)?;

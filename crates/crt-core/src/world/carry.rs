@@ -167,7 +167,9 @@ impl World<'_> {
                 .ids()
                 .filter_map(|id| self.instance(id))
                 .filter_map(|it| self.item_definition(it.kind))
-                .fold(0_u64, |total, def| total.saturating_add(def.storage_ml)),
+                .fold(self.shell_storage(), |total, def| {
+                    total.saturating_add(def.storage_ml)
+                }),
             ..Load::default()
         };
         for (b, n) in self.installed_bionics() {

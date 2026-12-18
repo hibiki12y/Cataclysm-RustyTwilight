@@ -218,6 +218,8 @@ impl Display<'_, '_> {
             FieldKind::Smoke => ("fd_smoke", "≋", WHITE),
             FieldKind::ToxicGas => ("fd_toxic_gas", "☠", AQUA),
             FieldKind::NuclearGas => ("fd_nuke_gas", "☢", AMBER),
+            FieldKind::Web => ("fd_web", "}", WHITE),
+            FieldKind::FungalHaze => ("fd_fungal_haze", "≋", AQUA),
         };
         let mut mask = 0;
         if self.atlas.connected(id) {

@@ -135,7 +135,8 @@ impl World<'_> {
     }
 
     pub fn can_run(&self) -> bool {
-        self.survivor.is_some_and(|s| s.can_run(self.stamina_max()))
+        !self.mutation_powered("SHELL2")
+            && self.survivor.is_some_and(|s| s.can_run(self.stamina_max()))
             && self.injuries.as_ref().map_or(true, Injuries::can_run)
     }
 
@@ -171,7 +172,7 @@ impl World<'_> {
         }
         let diagonal = diagonal && self.distance == Distance::Circular;
         let mut modifiers = self.mutation_effects();
-        modifiers.movecost_modifier *= self.servo_rate(running);
+        modifiers.movecost_modifier *= self.servo_rate(running) * self.wing_rate();
         #[cfg(feature = "lua")]
         if let Some(class) = self
             .lua_rpg()
@@ -226,7 +227,7 @@ impl World<'_> {
     pub fn walking_route_avoiding(&self, to: Point, avoid: Option<Point>) -> Option<Route> {
         let load = self.load();
         let speed = self.speed_with_load(load);
-        if self.boarded_vehicle().is_some() {
+        if self.boarded_vehicle().is_some() || self.mutation_powered("SHELL2") {
             return None;
         }
         let mut route = self.map.route_with(

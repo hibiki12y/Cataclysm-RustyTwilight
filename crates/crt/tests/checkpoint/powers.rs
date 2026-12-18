@@ -358,7 +358,8 @@ fn liquid_implant_fuel_resumes_without_taking_the_autodoc() {
 #[test]
 fn serum_and_threshold_resume_in_a_new_process() {
     let crt = Sandbox::new("");
-    let keys = "0d.0d.0d.0d.0d.0d";
+    // With active branches in the pool this seed crosses on dose four.
+    let keys = "0d.0d.0d.0d";
     let pending = crt.replay(&[
         "--campaign",
         "--mutation-kit",
@@ -377,9 +378,10 @@ fn serum_and_threshold_resume_in_a_new_process() {
         json!({"category":"ALPHA","tier":1})
     );
     assert_eq!(
-        after["powers"]["progression"]["modifiers"]["dexterity"]["multiply"],
-        0.5
+        after["powers"]["progression"]["modifiers"]["perception"]["add"],
+        2
     );
+    assert_eq!(after["powers"]["abilities"][0]["id"], "NAUSEA");
     assert_eq!(instance(&after, tube)["id"], "test_tube");
     assert!(instance(&after, tube)["contents"].is_null());
     assert_eq!(after["powers_menu"]["serum"], "iv_purifier");
@@ -407,4 +409,93 @@ fn serum_and_threshold_resume_in_a_new_process() {
         "",
     ]);
     crt.reject(&["--load", SAVE, "--mutation-kit", "--replay", ""]);
+}
+
+/// Save with the ability menu open, carry the same running interval into a
+/// second process and check that the first upkeep is charged only once.
+#[test]
+fn active_web_resumes_before_upkeep() {
+    let crt = Sandbox::new("");
+    let pending = crt.replay(&[
+        "--campaign",
+        "--mutation-kit",
+        "--active-mutation",
+        "WEB_WEAVER",
+        "--replay",
+        "0a.~10a",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(pending["fields"]["fd_web"], 3);
+    assert_eq!(pending["powers_menu"]["id"], "WEB_WEAVER");
+    assert_eq!(pending["powers_menu"]["powered"], true);
+    assert_eq!(pending["powers_menu"]["upkeep_in"], 4000);
+    assert_eq!(pending["needs"]["thirst"], 8);
+    assert_eq!(pending["powers"]["progression"]["syringe"], true);
+    let due = crt.replay(&["--load", SAVE, "--replay", "0~10a", "--save", SAVE]);
+    assert_eq!(due["needs"]["thirst"], 16);
+    assert_eq!(due["needs"]["hunger"], 217);
+    assert_eq!(due["powers_menu"]["upkeep_in"], 8000);
+    let off = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(off["powers"]["abilities"][0]["powered"], false);
+    assert_eq!(off["powers"]["report"]["units"], 0);
+    assert_eq!(off["elapsed_moves"], 12000);
+    assert_eq!(off, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(
+        off,
+        crt.replay(&[
+            "--campaign",
+            "--mutation-kit",
+            "--active-mutation",
+            "WEB_WEAVER",
+            "--replay",
+            "0a.~10a0~10a."
+        ])
+    );
+    crt.reject(&[
+        "--load",
+        SAVE,
+        "--active-mutation",
+        "BIOLUM1",
+        "--replay",
+        "",
+    ]);
+}
+
+/// The setup stores a stable list of BN IDs. Two compatible powers can
+/// run together while a duplicate, an upgrade pair or a passive ID fails.
+#[test]
+fn active_setup_checks_initial_traits() {
+    let crt = Sandbox::new("");
+    let both = crt.replay(&[
+        "--campaign",
+        "--active-mutation",
+        "WINGS_INSECT",
+        "--active-mutation",
+        "BIOLUM2",
+        "--replay",
+        "0a.0a2.",
+        "--save",
+        SAVE,
+    ]);
+    let abilities = both["powers"]["abilities"].as_array().unwrap();
+    assert_eq!(abilities.len(), 2);
+    assert_eq!(abilities[0]["id"], "BIOLUM2");
+    assert_eq!(abilities[1]["id"], "WINGS_INSECT");
+    assert!(abilities.iter().all(|a| a["powered"] == true));
+    assert_eq!(both["elapsed_moves"], 0);
+    assert_eq!(both, crt.replay(&["--load", SAVE, "--replay", ""]));
+    for id in ["BIOLUM2", "BIOLUM1", "QUICK"] {
+        crt.reject(&[
+            "--campaign",
+            "--active-mutation",
+            "BIOLUM2",
+            "--active-mutation",
+            id,
+            "--replay",
+            "",
+        ]);
+    }
+    crt.reject(&["--active-mutation", "BIOLUM2", "--replay", ""]);
+    crt.reject(&["--campaign", "--replay", "0a"]);
 }

@@ -46,8 +46,8 @@ pub use magic::{Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};
 pub use martial::{AttackArea, MartialStyle, Technique, TechniqueEffects};
 pub use monsters::MonsterDefinition;
 pub use mutations::{
-    Injection, Mutagen, Mutation, MutationCategory, MutationEffects, MutationModifiers,
-    StatModifier,
+    Injection, Mutagen, Mutation, MutationAction, MutationCategory, MutationCost, MutationEffects,
+    MutationModifiers, MutationPower, StatModifier,
 };
 pub use protection::{ArmorLayer, ArmorProfile};
 pub use ranged::{AmmoStats, ExplosionStats, GunStats, MagazineStats, ShotStats};
@@ -608,6 +608,7 @@ struct Sources {
     builds: BTreeMap<String, serde_json::Value>,
     mutation_categories: BTreeMap<String, MutationCategory>,
     mutations: BTreeMap<String, serde_json::Value>,
+    enchantments: BTreeMap<String, serde_json::Value>,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
     arts: martial::MartialArts,
     gates: BTreeMap<String, settlement::Gate>,
@@ -649,6 +650,13 @@ impl Sources {
                 return self.climate.add(header.kind.as_ref(), text)
             }
             "martial_art" | "technique" => return self.arts.add(header.kind.as_ref(), text),
+            "enchantment" => {
+                let record: serde_json::Value = serde_json::from_str(text)?;
+                if let Some(id) = record["id"].as_str() {
+                    self.enchantments.insert(id.into(), record);
+                }
+                return Ok(());
+            }
             "mutation_category" => {
                 let category = MutationCategory::read(text)?;
                 self.mutation_categories
@@ -859,7 +867,7 @@ impl Sources {
             magic: self.magic,
             implants: self.implants,
             mutation_categories: self.mutation_categories,
-            mutations: mutations::resolve(self.mutations)?,
+            mutations: mutations::resolve(self.mutations, &self.enchantments)?,
             palettes: self.palettes,
             region: Region::default(),
         };

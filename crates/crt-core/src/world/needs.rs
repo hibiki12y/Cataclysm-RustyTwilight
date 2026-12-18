@@ -100,7 +100,15 @@ impl Needs {
         Ok(())
     }
 
-    pub(super) fn iv_cost(&mut self, hunger: i32, thirst: i32, fatigue: i32) {
+    pub(super) fn vomit(&mut self) {
+        self.stomach_kcal = 0;
+        self.thirst = self.thirst.max(0);
+        self.bloated_seconds = 0;
+        self.sickness_seconds = self.sickness_seconds.saturating_sub(1800);
+        self.hunger = self.deficit();
+    }
+
+    pub(super) fn charge_needs(&mut self, hunger: i32, thirst: i32, fatigue: i32) {
         self.stored_kcal = self.stored_kcal.saturating_sub(hunger).clamp(0, CAPACITY);
         self.hunger = self.deficit();
         self.thirst = self.thirst.saturating_add(thirst).max(-100);

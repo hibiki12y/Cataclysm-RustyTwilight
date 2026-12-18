@@ -268,6 +268,9 @@ impl Language {
                 {
                     tabs.push(('u', tr("Lua 장치", "Lua devices")));
                 }
+                if world.mutation_powers_enabled() {
+                    tabs.push(('a', tr("능동 변이", "Abilities")));
+                }
                 if world.surgery_enabled() {
                     tabs.extend([('x', tr("제거", "Remove")), ('g', tr("전력망", "Grid"))]);
                 }

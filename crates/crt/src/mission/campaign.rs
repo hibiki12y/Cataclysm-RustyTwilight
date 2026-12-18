@@ -64,8 +64,9 @@ pub enum CampaignRules {
     Heritage,
     LayeredLabs,
     LuaDevices,
-    #[default]
     Mutagenics,
+    #[default]
+    ActiveMutations,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.50.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.51.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -642,10 +642,10 @@ cargo run --quiet --locked --features lua -- --load class-v049.json --lua-mods r
 ## 알파 계열의 임계점 넘기
 
 `--mutation-kit`으로 주사기와 시험관 26개를 받습니다. **0 D**로 주사제를 고르고 **.** 으로 확정합니다.
-시드 42에서는 알파 혈청을 다섯 번 사용한 뒤 여섯 번째 시험관을 선택한 채 저장합니다.
+시드 42에서는 알파 혈청을 세 번 사용한 뒤 네 번째 시험관을 선택한 채 저장합니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --seed 42 --mutation-kit --replay '0d.0d.0d.0d.0d.0d' --save alpha-v050.json
+cargo run --quiet --locked -- --campaign --seed 42 --mutation-kit --replay '0d.0d.0d.0d' --save alpha-v050.json
 cargo run --quiet --locked -- --load alpha-v050.json --replay '.0dk'
 ```
 
@@ -654,6 +654,21 @@ cargo run --quiet --locked -- --load alpha-v050.json --replay '.0dk'
 
 [변이 진행](crt-core/tests/mutations.rs)은 25개 계열의 선행·상충·승급 조건과 임계점을 확인하고 현재 부위 체력의 비율을 보존합니다.
 [주사제 검사](crt/tests/checkpoint/powers.rs)에서는 주사 직전의 선택, 일회분 소모, 사용 후 빈 시험관과 정화 결과를 대조합니다.
+
+## 거미줄을 만들고 유지 비용 확인하기
+
+**0 A**에서 `WEB_WEAVER`를 켜고 **~ 1**로 1분을 기다립니다. `powers_menu.upkeep_in`은 다음 비용이 발생할 때까지 남은 이동 점수입니다.
+아래 예제에서 4,000점은 40초입니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --mutation-kit --active-mutation WEB_WEAVER --replay '0a.~10a' --save web-v051.json
+cargo run --quiet --locked -- --load web-v051.json --replay '0~10a'
+```
+
+다시 1분이 지나면 갈증이 8에서 16으로 늘고 다음 비용까지 80초가 남습니다. **.** 으로 능력을 끌 수 있습니다.
+
+`--active-mutation ID`를 반복하면 양립 가능한 능력을 함께 시험할 수 있습니다.
+[행동과 유지비](crt/tests/checkpoint/powers.rs)는 거미줄, 발광, 날갯짓과 껍질의 상태를 추적합니다. 별도 시작 옵션은 캐릭터 생성 점수를 쓰지 않습니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -1233,7 +1248,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.50.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.49.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.51.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.50.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

@@ -35,7 +35,7 @@ const HELP: &str =
     [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
-    [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit] [--mutation-kit] [--magical-nights]
+    [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit] [--mutation-kit] [--active-mutation ID] [--magical-nights]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--quest-giver NPC_ID] [--quest-id MISSION_ID] [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
@@ -95,6 +95,10 @@ const HELP: &str =
   --augmentation-kit   Add battery storage, a battery system, a cell and a light CBM.
                    Doses of beast mutagen and purifier are on the shelter shelf.
                    Try --campaign --augmentation-kit --replay '0i.0f*4.0b2.'
+  --active-mutation ID   Start with a powered trait. Repeat for compatible abilities.
+                   Use 0A and . to toggle or trigger. Choose BIOLUM1, BIOLUM2,
+                   M_BLOOM, NAUSEA, SHELL2, VINES3, VOMITOUS, WEB_ROPE,
+                   WEB_WEAVER or WINGS_INSECT. Can be combined with --mutation-kit.
   --mutation-kit   Carry a syringe, alpha and beast serums, generic serum and purifier.
                    Open 0D, select a test tube and press . to inject one dose.
                    Check category scores and threshold progress in 0V.
@@ -669,6 +673,14 @@ fn main() -> Result<()> {
                 powers.augmentation_kit = true;
                 continue;
             }
+            Some("--active-mutation") => {
+                let id = args
+                    .next()
+                    .and_then(|s| s.into_string().ok())
+                    .context("--active-mutation requires a BN id")?;
+                powers.active_mutations.add(&id)?;
+                continue;
+            }
             Some("--mutation-kit") => {
                 ensure!(!powers.mutation_kit, "--mutation-kit can only be used once");
                 powers.mutation_kit = true;
@@ -882,7 +894,8 @@ fn main() -> Result<()> {
                     && quest_id.is_none()
                     && !powers.surgery_kit
                     && !powers.augmentation_kit
-                    && !powers.mutation_kit),
+                    && !powers.mutation_kit
+                    && powers.active_mutations.is_empty()),
             "--import-bn-world cannot add a site, mission, hazard or supplies"
         );
         let preview = matches!(command, Command::Character(creation::Query::Profile));
@@ -928,8 +941,8 @@ fn main() -> Result<()> {
                 && matches!(command, Command::Character(creation::Query::Profile))
                 && !powers.augmentation_kit
                 && !powers.surgery_kit
-                && !powers.mutation_kit),
-        "--augmentation-kit, --mutation-kit, --surgery-kit and --magical-nights require --campaign"
+                && !powers.mutation_kit && powers.active_mutations.is_empty()),
+        "--augmentation-kit, --mutation-kit, --active-mutation, --surgery-kit and --magical-nights require --campaign"
     );
     ensure!(
         quest_giver.is_none() || campaign,
@@ -2033,6 +2046,15 @@ fn report(game: &Mission) -> serde_json::Value {
                 })).collect::<Vec<_>>(),
                 "report": game.campaign.as_ref().and_then(|c| c.powers_report)
             });
+            if w.mutation_powers_enabled() {
+                result["powers"]["abilities"] = json!(w
+                    .mutation_powers()
+                    .map(|(id, power)| json!({
+                        "id":id,"powered":w.mutation_powered(id),"power":power,
+                        "moves":w.mutation_use_cost(id),"upkeep_in":w.mutation_upkeep_in(id),
+                    }))
+                    .collect::<Vec<_>>());
+            }
             if w.mutation_progression() {
                 result["powers"]["progression"] = json!({
                     "scores":w.mutation_scores(),

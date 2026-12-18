@@ -8,6 +8,60 @@ use std::path::Path;
 
 use super::Mission;
 
+/// Keep setup Copy while saves store the original BN ids, independent of
+/// catalog ordering or any future additions to the list of starters.
+#[derive(Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<String>", into = "Vec<&'static str>")]
+pub(crate) struct StartingPowers(u16);
+
+impl StartingPowers {
+    const IDS: [&'static str; 10] = [
+        "BIOLUM1",
+        "BIOLUM2",
+        "M_BLOOM",
+        "NAUSEA",
+        "SHELL2",
+        "VINES3",
+        "VOMITOUS",
+        "WEB_ROPE",
+        "WEB_WEAVER",
+        "WINGS_INSECT",
+    ];
+    fn ids(self) -> impl Iterator<Item = &'static str> {
+        Self::IDS
+            .into_iter()
+            .enumerate()
+            .filter_map(move |(i, id)| (self.0 & (1 << i) != 0).then_some(id))
+    }
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0 == 0
+    }
+    pub(crate) fn add(&mut self, id: &str) -> Result<()> {
+        let i = Self::IDS
+            .iter()
+            .position(|&name| name == id)
+            .with_context(|| format!("unsupported active mutation {id}"))?;
+        ensure!(self.0 & (1 << i) == 0, "duplicate active mutation {id}");
+        self.0 |= 1 << i;
+        Ok(())
+    }
+}
+impl TryFrom<Vec<String>> for StartingPowers {
+    type Error = anyhow::Error;
+    fn try_from(ids: Vec<String>) -> Result<Self> {
+        let mut powers = Self::default();
+        for id in ids {
+            powers.add(&id)?;
+        }
+        Ok(powers)
+    }
+}
+impl From<StartingPowers> for Vec<&'static str> {
+    fn from(powers: StartingPowers) -> Self {
+        powers.ids().collect()
+    }
+}
+
 #[derive(Clone, Copy, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PowerOptions {
@@ -16,6 +70,8 @@ pub struct PowerOptions {
     pub surgery_kit: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mutation_kit: bool,
+    #[serde(skip_serializing_if = "StartingPowers::is_empty")]
+    pub(crate) active_mutations: StartingPowers,
     pub magical_nights: bool,
     /// Saves from the introductory spell implementation omit this field.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -83,6 +139,7 @@ impl PowerOptions {
         world: &mut World,
         character: &CharacterProfile,
         mut implants: Vec<String>,
+        powers_allowed: bool,
     ) -> Result<()> {
         // A new BN import already applied its initial power, trait and
         // spell state atomically. Older CRT saves still use the old setup.
@@ -102,8 +159,18 @@ impl PowerOptions {
                 world.enable_bionics(&modules, 0)?;
             }
         }
-        if self.mutation_kit {
+        if !self.active_mutations.is_empty() {
+            world.add_starting_powers(self.active_mutations.ids())?;
+        }
+        // Imported or profession traits and future doses may grant an
+        // ability without an explicit starter. Retain older save rules.
+        let abilities =
+            powers_allowed && (self.mutation_kit || world.mutations().any(|m| m.power.is_some()));
+        if self.mutation_kit || abilities {
             world.enable_mutation_progression()?;
+        }
+        if abilities {
+            world.enable_mutation_powers()?;
         }
         let data = world.map().catalog();
         let kind = |id: &str| {

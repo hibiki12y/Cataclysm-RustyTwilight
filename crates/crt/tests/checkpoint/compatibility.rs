@@ -651,6 +651,44 @@ fn bn_world_resumes_without_source_or_generated_neighbors() {
     );
 }
 
+/// Selecting a native light source a second time must not convert it to
+/// an inborn trait. Remove it by injection after reopening the live switch.
+#[test]
+fn a_native_power_stays_acquired_when_requested_again() {
+    let crt = Sandbox::new("");
+    let path = "luminous.sav";
+    let mut input: Value =
+        serde_json::from_str(write_survivor(&crt, path).split_once('\n').unwrap().1).unwrap();
+    input["player"]["traits"] = json!(["QUICK"]);
+    input["player"]["mutations"] = json!({"QUICK":{}, "BIOLUM1":{}});
+    fs::write(crt.dir.join(path), format!("# version 30\n{input}")).unwrap();
+    let options = [
+        "--import-bn",
+        path,
+        "--mutation-kit",
+        "--active-mutation",
+        "BIOLUM1",
+    ];
+    let on = crt.replay(&[&options[..], &["--replay", "0a.", "--save", SAVE]].concat());
+    assert_eq!(on["powers"]["abilities"][0]["powered"], true);
+    assert_eq!(on["powers"]["mutations"], json!(["BIOLUM1", "QUICK"]));
+    crt.reject(&[
+        "--import-bn",
+        path,
+        "--active-mutation",
+        "BIOLUM2",
+        "--replay",
+        "",
+    ]);
+    fs::remove_file(crt.dir.join(path)).unwrap();
+    assert_eq!(on, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let clean = crt.replay(&["--load", SAVE, "--replay", "0dk.", "--save", SAVE]);
+    assert_eq!(clean["powers"]["mutations"], json!(["QUICK"]));
+    assert_eq!(clean["powers"]["abilities"], json!([]));
+    assert_eq!(clean, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(on, crt.replay(&["--load", SAVE, "--replay", "r0a."]));
+}
+
 /// Project a native v30 character into both preview and play. A partial
 /// level is already earned, so gaining XP does not require reading a new
 /// starter book. Check the zero-move slot, advance, delete the original

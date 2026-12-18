@@ -351,6 +351,11 @@ impl<'a> World<'a> {
         next.restore_vehicles(s.vehicles.as_ref())?;
         next.restore_feedback(s)?;
         next.restore_mobility(s.mobility.as_ref())?;
+        ensure!(
+            !next.mutation_powered("SHELL2")
+                || (!next.swimming() && next.boarded_vehicle().is_none()),
+            "invalid shell position"
+        );
         next.restore_environment(s.environment.as_ref())?;
         next.restore_senses(s.senses.as_ref())?;
         next.validate_pursuits()?;
@@ -412,6 +417,7 @@ impl<'a> World<'a> {
         }
         ensure!(
             s.hp <= PLAYER_MAX_HP
+                && (!s.running || !self.mutation_powered("SHELL2"))
                 && (!s.running
                     || (self.survivor.is_some()
                         && self.injuries.as_ref().map_or(true, Injuries::can_run))),

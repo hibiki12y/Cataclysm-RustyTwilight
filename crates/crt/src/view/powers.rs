@@ -6,13 +6,14 @@ use crate::{
     controls::{PowersMenu, PowersPage, Session},
     mission::Mission,
 };
-use crt_core::{Injection, Mutagen, SpellEnergy, SpellShape};
+use crt_core::{Injection, Mutagen, MutationAction, SpellEnergy, SpellShape};
 
 impl Language {
     fn power_page(self, page: PowersPage) -> &'static str {
         use PowersPage::*;
         match page {
             Mutations => self.text("돌연변이", "Mutations"),
+            Abilities => self.text("능동 변이", "Abilities"),
             Doses => self.text("유발제·정화제", "Doses"),
             Implants => self.text("생체공학", "Bionics"),
             Install => self.text("모듈 설치", "Install CBM"),
@@ -48,6 +49,12 @@ impl View {
                 tr("주문 연습", "Practiced spell").into()
             }
             _ if !r.complete => tr("작업 중단", "Interrupted").to_owned(),
+            Abilities => match r.units {
+                0 => tr("변이 끔", "Ability off"),
+                1 => tr("변이 켬", "Ability on"),
+                _ => tr("변이 사용", "Ability used"),
+            }
+            .into(),
             Doses if game.world.mutation_progression() => {
                 format!("{} {}", tr("투여 후 변이 수", "Traits after dose"), r.units)
             }
@@ -125,7 +132,12 @@ impl View {
                     tr("일시 정지", "PAUSED")
                 )),
             ),
-            line(if w.surgery_enabled() && w.magic_enabled() {
+            line(if w.mutation_powers_enabled() {
+                tr(
+                    "V 변이  A 능동 변이  D 투약  B 생체  [ ] 이동",
+                    "V traits A abilities D doses B implants [ ] tabs",
+                )
+            } else if w.surgery_enabled() && w.magic_enabled() {
                 tr(
                     "V 변이 D 섭취 B 생체 I 설치 X 제거 F 연료 G 전력 S/M",
                     "V/D traits B CBM I add X cut F fuel G grid S/M magic",
@@ -238,6 +250,8 @@ impl View {
                 for m in w.mutations() {
                     let kind = if m.threshold {
                         tr("임계점", "Threshold")
+                    } else if w.mutation_powers_enabled() && m.power.is_some() {
+                        tr("A 능동 변이", "A ability")
                     } else if m.supported() || w.mutation_progression() && m.progression_supported()
                     {
                         tr("효과 적용", "Effective")
@@ -269,6 +283,105 @@ impl View {
                     "변이 효과는 자동 적용됩니다. D 섭취",
                     "Traits apply automatically. D for doses",
                 )
+            }
+            Abilities => {
+                for (i, (id, power)) in w.mutation_powers().enumerate() {
+                    let on = w.mutation_powered(id);
+                    let label = if !power.toggle() {
+                        tr("사용", "Use")
+                    } else if on {
+                        tr("켬", "On")
+                    } else {
+                        tr("끔", "Off")
+                    };
+                    entries.push(format!("{label}  {id}"));
+                    if i != menu.index {
+                        continue;
+                    }
+                    let effect = match &power.action {
+                        MutationAction::Light(n) => format!("{} {n}", tr("발광", "Light")),
+                        MutationAction::Wings(rate) => format!(
+                            "{} ×{rate:.2}   {} 60",
+                            tr("이동 비용", "Move cost"),
+                            tr("소음", "Noise")
+                        ),
+                        MutationAction::Shell {
+                            bash, cut, bullet, ..
+                        } => format!(
+                            "{} {bash}/{cut}/{bullet} · {}",
+                            tr("방어", "Armor"),
+                            tr("움직일 수 없음", "Immobilizes")
+                        ),
+                        MutationAction::Web => {
+                            tr("밟은 칸에 거미줄을 칩니다.", "Spin webs to slow pursuers.").into()
+                        }
+                        MutationAction::Produce(item) => format!("{} {item}", tr("생성", "Create")),
+                        MutationAction::Bloom => tr(
+                            "반경 2칸에 균류 안개를 만듭니다.",
+                            "Release fungal haze within 2 tiles.",
+                        )
+                        .into(),
+                        MutationAction::Vomit => tr(
+                            "위 내용물을 비우고 식중독을 줄입니다.",
+                            "Empty stomach and reduce food poisoning.",
+                        )
+                        .into(),
+                    };
+                    details.push(effect);
+                    let c = &power.cost;
+                    let mut costs = Vec::new();
+                    if c.hunger {
+                        let kcal = if on {
+                            power.upkeep_kcal()
+                        } else {
+                            power.kcal()
+                        };
+                        costs.push(format!("-{kcal} kcal"))
+                    }
+                    if c.thirst {
+                        costs.push(format!("{} +{}", tr("갈증", "Thirst"), c.cost))
+                    }
+                    if c.fatigue {
+                        costs.push(format!("{} +{}", tr("피로", "Fatigue"), c.cost))
+                    }
+                    if c.stamina {
+                        costs.push(format!("{} -{}", tr("지구력", "Stamina"), c.cost))
+                    }
+                    if !costs.is_empty() {
+                        if !on {
+                            details.push(costs.join("  "))
+                        } else if c.time > 0 {
+                            details.push(format!(
+                                "{}  {}",
+                                tr("유지 비용", "Upkeep"),
+                                costs.join("  ")
+                            ));
+                        }
+                    }
+                    if let Some(moves) = w.mutation_use_cost(id) {
+                        let mut duration =
+                            format!("{} {}s", tr("소요", "Use"), seconds(moves.into()));
+                        if let Some(left) = w.mutation_upkeep_in(id) {
+                            duration.push_str(&format!(
+                                "  {} {}s",
+                                tr("다음 비용", "Upkeep in"),
+                                seconds(left)
+                            ));
+                        } else if c.time > 0 {
+                            duration.push_str(&format!(
+                                "  {} {}s",
+                                tr("유지 주기", "Upkeep every"),
+                                c.time
+                            ));
+                        }
+                        details.push(duration);
+                    } else {
+                        details.push(
+                            tr("현재 사용할 수 없습니다.", "Unavailable in current state.").into(),
+                        );
+                    }
+                }
+                tr(". 켜기 / 끄기 / 사용", ". toggle or use")
             }
             Doses => {
                 let mut injecting = false;

@@ -451,3 +451,74 @@ fn serum_requires_syringe_on_screen() {
     });
     assert_eq!(state(&s.mission.world), before);
 }
+
+fn with_active_mutation(id: &str) -> Mission<'static> {
+    let (data, maps) = populated_catalog();
+    let mut powers = crate::mission::PowerOptions::default();
+    powers.active_mutations.add(id).unwrap();
+    Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        powers,
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap()
+}
+
+/// Inspect costs, toggle the spinnerets, wait and reopen the same page.
+/// Both screen sizes must show the remaining interval in both languages.
+#[test]
+fn active_web_cost_and_maintenance() {
+    let initial = with_active_mutation("WEB_WEAVER");
+    let mut s = Session::new(initial.clone());
+    s.replay("0a").unwrap();
+    screens(&s, |lang, screen| {
+        for word in [
+            "WEB_WEAVER",
+            "-48 kcal",
+            lang.text("갈증 +8", "Thirst +8"),
+            lang.text("유지 주기 100s", "Upkeep every 100s"),
+            lang.text(". 켜기 / 끄기 / 사용", ". toggle or use"),
+        ] {
+            assert!(screen.contains(word), "{word} missing from {screen}");
+        }
+    });
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    s.replay(".~10a").unwrap();
+    screens(&s, |lang, screen| {
+        for word in [
+            lang.text("켬  WEB_WEAVER", "On  WEB_WEAVER"),
+            lang.text("다음 비용 40.00s", "Upkeep in 40.00s"),
+            "-69 kcal",
+        ] {
+            assert!(screen.contains(word), "{word} missing from {screen}");
+        }
+    });
+    s.key('.').unwrap();
+    assert!(!s.mission.world.mutation_powered("WEB_WEAVER"));
+    assert_eq!(s.mission.world.elapsed_moves(), 6000);
+    replayed(initial, &s);
+}
+
+/// Unavailable abilities are still inspectable. Trying to vomit on an
+/// empty stomach must leave the same entry selected with no clock change.
+#[test]
+fn active_empty_stomach_is_refused() {
+    let initial = with_active_mutation("NAUSEA");
+    let before = state(&initial.world);
+    let mut s = Session::new(initial);
+    s.replay("0a").unwrap();
+    assert!(s.key('.').is_err());
+    screens(&s, |lang, screen| {
+        for word in [
+            "NAUSEA",
+            lang.text("현재 사용할 수 없습니다.", "Unavailable in current state."),
+            lang.text("시간은 흐르지 않았습니다", "No time spent"),
+        ] {
+            assert!(screen.contains(word), "{word} missing from {screen}");
+        }
+    });
+    assert_eq!(state(&s.mission.world), before);
+}

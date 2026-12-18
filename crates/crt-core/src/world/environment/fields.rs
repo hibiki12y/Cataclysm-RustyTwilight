@@ -243,7 +243,11 @@ impl World<'_> {
     /// Each addition is bounded to the three intensities in field_type.json.
     pub fn add_field(&mut self, p: Point, kind: FieldKind, intensity: u8) -> Result<()> {
         ensure!(
-            self.hp > 0 && self.map.at(p).is_some() && (1..=3).contains(&intensity),
+            self.hp > 0
+                && self.map.at(p).is_some()
+                && (1..=3).contains(&intensity)
+                && (self.mutation_powers_enabled()
+                    || !matches!(kind, FieldKind::Web | FieldKind::FungalHaze)),
             "invalid field"
         );
         let Some(e) = &mut self.environment else {
@@ -253,6 +257,30 @@ impl World<'_> {
         self.invalidate_visibility();
         self.observe();
         Ok(())
+    }
+    pub(in crate::world) fn weave_web(&mut self, intensity: u8) {
+        if let Some(e) = &mut self.environment {
+            e.here
+                .add(index(&self.map, self.player), FieldKind::Web, intensity);
+            self.invalidate_visibility();
+        }
+    }
+
+    pub(in crate::world) fn mutation_bloom(&mut self) {
+        let p = self.player;
+        let e = self.environment.as_mut().expect("enabled");
+        for y in p.y.saturating_sub(2)..=p.y.saturating_add(2).min(self.map.height() - 1) {
+            for x in p.x.saturating_sub(2)..=p.x.saturating_add(2).min(self.map.width() - 1) {
+                let intensity = 1 + e.rolls.below(2) as u8;
+                e.here.add(
+                    index(&self.map, Point { x, y }),
+                    FieldKind::FungalHaze,
+                    intensity,
+                );
+            }
+        }
+        self.noise(p, 50, self.elapsed_moves);
+        self.invalidate_visibility();
     }
     pub(in crate::world) fn reduce_fire(&mut self, p: Point) {
         let i = index(&self.map, p);

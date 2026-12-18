@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 pub enum PowersPage {
     #[default]
     Mutations,
+    Abilities,
     Doses,
     Implants,
     Install,
@@ -22,30 +23,25 @@ pub enum PowersPage {
     Books,
 }
 impl PowersPage {
-    const ALL: [Self; 7] = [
-        Self::Mutations,
-        Self::Doses,
-        Self::Implants,
-        Self::Install,
-        Self::Fuel,
-        Self::Spells,
-        Self::Books,
-    ];
-    fn available(world: &World) -> &'static [Self] {
+    fn available(world: &World) -> Vec<Self> {
         use PowersPage::*;
-        const SURGERY: [PowersPage; 9] = [
-            Mutations, Doses, Implants, Install, Fuel, Remove, Grid, Spells, Books,
-        ];
-        match (world.surgery_enabled(), world.magic_enabled()) {
-            (true, true) => &SURGERY,
-            (true, false) => &SURGERY[..7],
-            (false, true) => &Self::ALL,
-            (false, false) => &Self::ALL[..5],
+        let mut tabs = vec![Mutations];
+        if world.mutation_powers_enabled() {
+            tabs.push(Abilities)
         }
+        tabs.extend([Doses, Implants, Install, Fuel]);
+        if world.surgery_enabled() {
+            tabs.extend([Remove, Grid]);
+        }
+        if world.magic_enabled() {
+            tabs.extend([Spells, Books]);
+        }
+        tabs
     }
     fn key(self) -> char {
         match self {
             Self::Mutations => 'v',
+            Self::Abilities => 'a',
             Self::Doses => 'd',
             Self::Implants => 'b',
             Self::Install => 'i',
@@ -201,6 +197,13 @@ impl PowersReport {
                 #[cfg(feature = "lua")]
                 Mutations if world.has_lua_haircut() => plain && self.units == 1 && self.moves > 0,
                 Mutations => false,
+                Abilities => {
+                    plain
+                        && self.complete
+                        && self.units <= 2
+                        && (self.moves == 0 || self.units == 2)
+                        && world.mutation_powers().next().is_some()
+                }
                 Implants => plain && self.complete && self.moves == 0 && self.units <= 1,
                 Install | Remove if world.surgery_enabled() => {
                     plain
@@ -313,6 +316,7 @@ impl PowersMenu {
         use PowersPage::*;
         match self.page {
             Mutations => world.mutations().count(),
+            Abilities => world.mutation_powers().count(),
             Implants | Remove => world.installed_bionics().count(),
             Grid => usize::from(world.implant_grid_limit() > 0),
             Spells => world.known_spells().count(),
@@ -373,6 +377,18 @@ impl PowersMenu {
         };
         match self.page {
             Mutations => anyhow::bail!("traits are automatic"),
+            Abilities => {
+                let (id, power) = next
+                    .mutation_powers()
+                    .nth(self.index)
+                    .context("no active mutation")?;
+                next.use_mutation(id)?;
+                report.units = if power.toggle() {
+                    u32::from(next.mutation_powered(id))
+                } else {
+                    2
+                };
+            }
             Doses | Install | Fuel => {
                 let item = self
                     .items(&next)
@@ -788,6 +804,15 @@ impl PowersMenu {
         }
         match self.page {
             Mutations => menu["id"] = json!(world.mutations().nth(self.index).map(|m| &m.id)),
+            Abilities => {
+                if let Some((id, power)) = world.mutation_powers().nth(self.index) {
+                    menu["id"] = json!(id);
+                    menu["power"] = json!(power);
+                    menu["powered"] = json!(world.mutation_powered(id));
+                    menu["moves"] = json!(world.mutation_use_cost(id));
+                    menu["upkeep_in"] = json!(world.mutation_upkeep_in(id));
+                }
+            }
             Grid => menu["limit_kj"] = json!(world.implant_grid_limit()),
             Implants | Remove => {
                 menu["id"] = json!(world

@@ -1,6 +1,7 @@
 //! An acquired mutation may replace its direct predecessor. Preserve the
 //! original traits and the ordered upgrades so purification can undo them.
 
+mod abilities;
 mod effects;
 mod progression;
 use super::World;
@@ -26,6 +27,8 @@ pub(super) struct Mutations {
     rolls: Random,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progression: Option<Vec<DoseEvent>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    powered: Option<std::collections::BTreeMap<String, u64>>,
     #[serde(skip)]
     modifiers: crate::MutationModifiers,
     #[serde(skip)]
@@ -113,6 +116,9 @@ impl Mutations {
     }
 
     fn update(&mut self, data: &Catalog) {
+        if let Some(on) = &mut self.powered {
+            on.retain(|id, _| self.active.contains(id));
+        }
         if self.progression.is_some() {
             self.update_modifiers(data);
         }
@@ -238,6 +244,7 @@ impl<'a> World<'a> {
             imported: BTreeSet::new(),
             acquired: Vec::new(),
             progression: None,
+            powered: None,
             modifiers: Default::default(),
             #[cfg(feature = "lua")]
             appearance: Default::default(),
@@ -345,6 +352,16 @@ impl<'a> World<'a> {
         ensure!(
             next.preserves_links(initial, self.map.catalog()),
             "lost imported mutation prerequisites"
+        );
+        ensure!(next.powered == saved.powered, "missing powered trait");
+        next.validate_powers(self.map.catalog(), initial, self.elapsed_moves)?;
+        ensure!(
+            self.environment.is_some()
+                || !next
+                    .powered
+                    .as_ref()
+                    .is_some_and(|on| on.contains_key("WEB_WEAVER")),
+            "web weaving requires field rules"
         );
         self.mutations = Some(next);
         Ok(())

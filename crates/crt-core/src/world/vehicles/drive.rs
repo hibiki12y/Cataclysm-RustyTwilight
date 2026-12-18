@@ -84,6 +84,7 @@ impl World<'_> {
         let mut turns = 1;
         match action {
             Board => {
+                ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
                 ensure!(aboard.is_none(), "already aboard");
                 next.player = v.seat(&data).context("no working driver's seat")?;
                 next.running = false;

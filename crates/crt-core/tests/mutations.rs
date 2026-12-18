@@ -216,5 +216,7 @@ fn invalid_chain_rejected_atomically() {
     }
 }
 
+#[path = "mutations/abilities.rs"]
+mod abilities;
 #[path = "mutations/progression.rs"]
 mod progression;

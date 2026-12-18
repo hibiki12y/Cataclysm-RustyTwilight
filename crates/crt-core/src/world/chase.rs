@@ -59,7 +59,17 @@ impl World<'_> {
             let mut index = 0;
             while index < self.zombies.len() {
                 let slot = self.zombies[index].spawn_index;
-                let speed = self.zombies[index].spell_speed(self.map.catalog());
+                let actor = &self.zombies[index];
+                let mut speed = actor.spell_speed(self.map.catalog());
+                let web = self.field_at(actor.position, crate::FieldKind::Web);
+                if web > 0
+                    && !actor
+                        .definition
+                        .or_else(|| self.monster_definition(actor.kind))
+                        .is_some_and(|d| d.flags.contains("FLIES") || d.flags.contains("WEBWALK"))
+                {
+                    speed /= 1 + u16::from(web);
+                }
                 if speed == 0 && !self.zombies[index].spell_effects.is_empty() {
                     self.zombies[index].credit = 0;
                     index += 1;

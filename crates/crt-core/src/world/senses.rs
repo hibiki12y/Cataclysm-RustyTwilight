@@ -245,7 +245,7 @@ impl Senses {
     ) -> bool {
         let player = sight.player;
         let d = distance(player, p);
-        if d > VIEW || map.at(p).is_none() {
+        if d > VIEW || (sight.shell && d > 2) || map.at(p).is_none() {
             return false;
         }
         let light = self.light(map, p, sky, env, vehicles, sight);
@@ -268,6 +268,7 @@ impl Senses {
 struct Sight {
     player: Point,
     implant: u16,
+    shell: bool,
     night: f32,
 }
 
@@ -275,7 +276,8 @@ impl World<'_> {
     fn sight(&self) -> Sight {
         Sight {
             player: self.player,
-            implant: self.implant_light(),
+            implant: self.implant_light().max(self.mutation_light()),
+            shell: self.mutation_powered("SHELL2"),
             night: if self.has_spell_effect("dark_sight") {
                 f32::from(VIEW)
             } else {
@@ -414,6 +416,9 @@ impl World<'_> {
     }
 
     pub fn can_see(&self, p: Point) -> bool {
+        if self.mutation_powered("SHELL2") && distance(self.player, p) > 2 {
+            return false;
+        }
         self.senses.as_ref().map_or_else(
             || {
                 self.sees(self.player, p)

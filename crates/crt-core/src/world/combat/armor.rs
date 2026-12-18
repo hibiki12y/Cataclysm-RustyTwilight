@@ -139,6 +139,7 @@ impl World<'_> {
             };
             self.protect(part, &mut unit, hand, percent);
             self.implant_protect(part, &mut unit, percent);
+            self.shell_protect(part, &mut unit, percent);
             let prevented = raw - unit.amount;
             blocked = blocked.saturating_add(prevented);
             report.damage.push(DamageReport {

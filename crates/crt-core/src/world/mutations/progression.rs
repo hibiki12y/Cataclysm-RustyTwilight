@@ -117,7 +117,7 @@ impl Mutations {
         let mut stack: Vec<_> = data
             .mutations()
             .filter(|m| {
-                m.progression_supported()
+                (m.progression_supported() || (self.powered.is_some() && m.power.is_some()))
                     && !m.category.is_empty()
                     && (if category == "ANY" {
                         m.valid
@@ -399,7 +399,7 @@ impl<'a> World<'a> {
         next.advance_time(time)?;
         if next.hp > 0 {
             let needs = next.needs.as_mut().expect("enabled");
-            needs.iv_cost(change.hunger, change.thirst, change.fatigue);
+            needs.charge_needs(change.hunger, change.thirst, change.fatigue);
             if needs.death.is_some() {
                 next.die_from_needs()
             }

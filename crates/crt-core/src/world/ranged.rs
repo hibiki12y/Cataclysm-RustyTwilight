@@ -170,6 +170,9 @@ impl World<'_> {
     }
 
     fn check_target(&self, target: Point, range: u16) -> Result<u16, Outcome> {
+        if self.mutation_powered("SHELL2") {
+            return Err(Outcome::Blocked);
+        }
         let distance = self.distance_to(self.player, target);
         if self.map.at(target).is_none() || distance == 0 || distance > range {
             return Err(Outcome::OutOfRange);

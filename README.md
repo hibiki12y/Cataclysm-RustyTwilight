@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.50.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.51.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -528,15 +528,27 @@ With other mods, press **0** and then **U** to check which devices you carry.
 ## Cross the Alpha mutation threshold
 
 `--mutation-kit` supplies a syringe and 26 tubes. Use **0 D** to select a dose and **.** to inject it.
-In the seed 42 campaign, take five Alpha doses, then save with the sixth tube selected.
+In the seed 42 campaign, take three Alpha doses, then save with the fourth tube selected.
 
 ```sh
-cargo run --quiet --locked -- --campaign --seed 42 --mutation-kit --replay '0d.0d.0d.0d.0d.0d' --save alpha-v050.json
+cargo run --quiet --locked -- --campaign --seed 42 --mutation-kit --replay '0d.0d.0d.0d' --save alpha-v050.json
 cargo run --quiet --locked -- --load alpha-v050.json --replay '.0dk'
 ```
 
-After the sixth injection, `powers.progression.threshold` shows tier 1 of `ALPHA`. **0 D K** selects the purifier.
+After the fourth injection, `powers.progression.threshold` shows tier 1 of `ALPHA`. **0 D K** selects the purifier.
 Empty tubes remain in your inventory.
+
+## Spin a web and check the next upkeep cost
+
+Use **0 A** to turn on `WEB_WEAVER` and **~ 1** to wait one minute. `powers_menu.upkeep_in` is measured in moves.
+In this example 4,000 moves correspond to 40 seconds.
+
+```sh
+cargo run --quiet --locked -- --campaign --mutation-kit --active-mutation WEB_WEAVER --replay '0a.~10a' --save web-v051.json
+cargo run --quiet --locked -- --load web-v051.json --replay '0~10a'
+```
+
+After another minute, thirst rises from 8 to 16. The next upkeep is 80 seconds away. Press **.** to turn the ability off.
 
 ## Take a side trip
 
@@ -1029,7 +1041,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.50.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.51.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
