@@ -108,6 +108,22 @@ impl World<'_> {
         if self.environment.is_none() || self.hp == 0 {
             return;
         }
+        #[cfg(feature = "lua")]
+        if self.lua_session.as_ref().is_some_and(|s| s.has_weather()) {
+            // BN refreshes every five absolute game minutes, including when
+            // an imported survivor starts partway through a minute.
+            let e = self.environment.as_ref().expect("enabled");
+            let (calendar, seed) = (e.calendar, e.seed);
+            let mut at = start;
+            while let Some(next) = calendar
+                .next_tick(at, 300)
+                .filter(|n| *n <= self.elapsed_moves)
+            {
+                let weather = self.map.catalog().weather_at(calendar, seed, next);
+                self.lua_weather(&weather.id);
+                at = next;
+            }
+        }
         let mut previous = start / SECOND;
         let end = self.elapsed_moves / SECOND;
         while previous < end && self.hp > 0 {

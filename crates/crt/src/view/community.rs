@@ -144,6 +144,16 @@ impl View {
             "\" / Esc 닫기   P 저장   R 재시작   Q 종료",
             "\" / Esc back   P save   R restart   Q quit",
         ));
+        #[cfg(feature = "lua")]
+        if let Some(question) = menu.lua.as_ref().and_then(|s| s.question.as_deref()) {
+            return vec![
+                title,
+                rule,
+                line(question),
+                line(tr("Y 허용   N 취소", "Y allow   N cancel")),
+                close,
+            ];
+        }
         let Some(npc) = menu.selected(world) else {
             return vec![
                 title,

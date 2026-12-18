@@ -20,6 +20,11 @@ pub struct MonsterDefinition {
     pub id: String,
     pub name: String,
     pub symbol: String,
+    /// BN computes these during loading, before final armor and mod adjustments.
+    #[serde(skip)]
+    pub difficulty: i32,
+    #[serde(skip)]
+    pub difficulty_base: i32,
     pub hp: u16,
     pub speed: u16,
     pub vision_night: u16,
@@ -69,6 +74,8 @@ impl MonsterDefinition {
             id: String::new(),
             name: String::new(),
             symbol: "?".into(),
+            difficulty: 0,
+            difficulty_base: 0,
             hp: 0,
             speed: 0,
             vision_night: 1,
@@ -128,6 +135,7 @@ impl MonsterDefinition {
         if number(record, "hp", &mut self.hp)? {
             ensure!(self.hp > 0, "hp must be positive");
         }
+        number(record, "diff", &mut self.difficulty_base)?;
         self.tactics.apply(record)?;
         self.life.apply(record)?;
         number(record, "speed", &mut self.speed)?;
@@ -353,6 +361,8 @@ struct Loaded<'a> {
     partial: Vec<&'a Source>,
     has_vision: bool,
     combat: MonsterSource,
+    attacks: BTreeSet<String>,
+    emissions: BTreeSet<String>,
 }
 
 impl<'a> Loaded<'a> {
@@ -365,6 +375,7 @@ impl<'a> Loaded<'a> {
         }
         let def = self.definition.get_or_insert_with(MonsterDefinition::blank);
         for parent in self.partial.drain(..) {
+            difficulty_ids(&parent.record, &mut self.attacks, &mut self.emissions);
             self.combat
                 .apply(&parent.record)
                 .and_then(|_| def.apply(&parent.record))
@@ -372,10 +383,62 @@ impl<'a> Loaded<'a> {
         }
         self.combat.apply(&src.record)?;
         def.apply(&src.record)?;
+        difficulty_ids(&src.record, &mut self.attacks, &mut self.emissions);
+        let attacks = self
+            .attacks
+            .iter()
+            .filter(|id| {
+                !matches!(
+                    id.as_str(),
+                    "PARROT" | "PARROT_AT_DANGER" | "EAT_CROP" | "EAT_FOOD"
+                )
+            })
+            .count();
+        def.difficulty = self.combat.difficulty(
+            def,
+            src.record["melee_cut"].as_i64().unwrap_or(0),
+            attacks + 8 * self.emissions.len(),
+        );
         if mission {
             ensure!(self.has_vision, "missing vision_night");
             def.stats().validate()?;
         }
         Ok(())
+    }
+}
+
+/// Difficulty counts all BN specials, including actions not simulated in combat.
+fn difficulty_ids(row: &Value, attacks: &mut BTreeSet<String>, emissions: &mut BTreeSet<String>) {
+    let replace = row["special_attacks"].is_array();
+    if replace {
+        attacks.clear();
+    }
+    let source = if replace { row } else { &row["extend"] };
+    for entry in source["special_attacks"].as_array().into_iter().flatten() {
+        let id = if entry.is_array() {
+            entry[0].as_str()
+        } else {
+            entry["id"].as_str().or_else(|| entry["type"].as_str())
+        };
+        if let Some(id) = id {
+            attacks.insert(id.to_owned());
+        }
+    }
+    if !replace {
+        let remove = &row["delete"]["special_attacks"];
+        for id in remove.as_str().into_iter().chain(
+            remove
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        ) {
+            attacks.remove(id);
+        }
+    }
+    for entry in row["emit_fields"].as_array().into_iter().flatten() {
+        if let Some(id) = entry.as_str().or_else(|| entry["emit_id"].as_str()) {
+            emissions.insert(id.to_owned());
+        }
     }
 }

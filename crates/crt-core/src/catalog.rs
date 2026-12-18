@@ -184,6 +184,8 @@ pub struct Catalog {
     mod_hash: Option<u64>,
     #[cfg(feature = "lua")]
     mod_sources: Vec<mods::ModInfo>,
+    #[cfg(feature = "lua")]
+    no_practice: bool,
     excluded_items: BTreeSet<String>,
     excluded_monsters: BTreeSet<String>,
     recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
@@ -812,6 +814,8 @@ impl Sources {
             mod_hash: None,
             #[cfg(feature = "lua")]
             mod_sources: vec![],
+            #[cfg(feature = "lua")]
+            no_practice: false,
             excluded_items: BTreeSet::new(),
             excluded_monsters: BTreeSet::new(),
             recipes: Default::default(),

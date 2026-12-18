@@ -38,7 +38,7 @@ dependencies = [
 
 [[package]]
 name = "cataclysm-rusty-twilight"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "anyhow",
  "crossterm",
@@ -92,7 +92,7 @@ dependencies = [
 
 [[package]]
 name = "crt-core"
-version = "0.37.0"
+version = "0.38.0"
 dependencies = [
  "anyhow",
  "json-strip-comments",

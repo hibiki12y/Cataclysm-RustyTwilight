@@ -402,3 +402,88 @@ fn alternate_graphics_slots_cannot_overwrite_the_import() {
         assert!(!crt.dir.join("player.json").exists());
     }
 }
+
+/// Run the original skill callback and storm in one campaign. A CLI
+/// restart must restore the selected skill and the next charge boundary.
+#[cfg(feature = "lua")]
+#[test]
+fn weather_and_skill_scripts_resume_together() {
+    let crt = Sandbox::new("");
+    let ids = "weather_variants,skills_through_kills";
+    let first = crt.replay(&[
+        "--campaign",
+        "--lua-mods",
+        ids,
+        "--augmentation-kit",
+        "--start-day",
+        "105",
+        "--start-hour",
+        "0",
+        "--seed",
+        "155",
+        "--replay",
+        "~2%]",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(first["weather"]["id"], "geomagnetic_storm");
+    assert_eq!(first["powers"]["power_j"], 5000);
+    assert_eq!(first["lua_skill"]["widget"], json!(["XP: 0", "Total: 0"]));
+    assert!(first["lua_skill"]["popup"]
+        .as_str()
+        .unwrap()
+        .contains("Needed XP: 12"));
+    let load = ["--load", SAVE, "--lua-mods", ids, "--replay"];
+    assert_eq!(first, crt.replay(&[&load[..], &[""]].concat()));
+    let next = crt.replay(&[&load[..], &["%~2"]].concat());
+    assert_eq!(next["powers"]["power_j"], 10000);
+    for key in ["y", "."] {
+        crt.reject(&[&load[..], &[key]].concat());
+    }
+    crt.reject(&[
+        "--load",
+        SAVE,
+        "--lua-mods",
+        "weather_variants",
+        "--replay",
+        "",
+    ]);
+}
+
+/// Resolve a real resident before a mod allows interaction. The prompt
+/// must survive a save without showing the inventory or costing any moves.
+#[cfg(feature = "lua")]
+#[test]
+fn npc_script_must_allow_the_interaction_before_trade() {
+    let crt = Sandbox::new("");
+    let id = "npc_lua_hook_test";
+    let args = [
+        "--campaign",
+        "--include-obsolete",
+        "--lua-mods",
+        id,
+        "--replay",
+    ];
+    let pending = crt.replay(&[&args[..], &["2\"", "--save", SAVE]].concat());
+    assert_eq!(
+        pending["community"]["lua"]["question"],
+        "Allow Interaction?"
+    );
+    assert!(pending["community"].get("conversation").is_none());
+    let load = ["--load", SAVE, "--lua-mods", id, "--replay"];
+    crt.reject(&[&load[..], &["b"]].concat());
+    let no = crt.replay(&[&load[..], &["n"]].concat());
+    assert!(no.get("community").is_none());
+    assert_eq!(no["elapsed_moves"], 0);
+    let yes = crt.replay(&[&load[..], &["yb"]].concat());
+    assert!(yes["community"]["goods"]
+        .as_array()
+        .is_some_and(|g| !g.is_empty()));
+    let chat = crt.replay(&[&args[..], &["1\"m", "--save", "talk.json"]].concat());
+    assert_eq!(
+        chat["community"]["conversation"]["greeting"],
+        "I'm on watch."
+    );
+    let restored = crt.replay(&["--load", "talk.json", "--lua-mods", id, "--replay", ""]);
+    assert_eq!(chat["community"], restored["community"]);
+}

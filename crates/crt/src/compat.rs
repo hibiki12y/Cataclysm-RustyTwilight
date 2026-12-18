@@ -266,6 +266,9 @@ impl Compatibility {
                 #[cfg(feature = "lua")]
                 {
                     state["lua_messages"] = json!(game.world.lua_messages().collect::<Vec<_>>());
+                    if let Some(menu) = game.world.lua_start_menu() {
+                        state["lua_menu"] = json!(menu);
+                    }
                 }
             }
         }

@@ -74,6 +74,9 @@ pub struct CommunityMenu {
     typing: bool,
     #[serde(skip)]
     pub blocked: bool,
+    #[cfg(feature = "lua")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lua: Option<crt_core::mods::LuaConversation>,
 }
 
 #[derive(Serialize)]
@@ -130,6 +133,16 @@ impl CommunityMenu {
     pub fn dialogue(&self, world: &World, npc: &Npc) -> Vec<String> {
         use CommunityInput::*;
         let mut rows = Vec::new();
+        #[cfg(feature = "lua")]
+        if let Some(line) = self
+            .lua
+            .as_ref()
+            .and_then(|s| s.topic.as_deref())
+            .and_then(|s| world.dialogue_line(s))
+        {
+            wrap(line, &mut rows);
+            return rows;
+        }
         if self.input == Talk {
             if let Ok(chat) = world.talk_npc(npc.id) {
                 wrap(&chat.greeting, &mut rows);
@@ -208,6 +221,36 @@ impl CommunityMenu {
         let Some(npc) = self.selected(world) else {
             return *self == Self::default() && Self::neighbors(world).next().is_none();
         };
+        #[cfg(feature = "lua")]
+        if world.has_lua_dialogue() || self.lua.is_some() {
+            let mut check = world.clone();
+            let answer = self
+                .lua
+                .as_ref()
+                .filter(|s| s.question.is_none())
+                .map(|_| true);
+            let Ok(mut expected) = check.lua_open_dialogue(npc.id, answer) else {
+                return false;
+            };
+            if let Some(state) = &mut expected {
+                if state.question.is_some()
+                    && (self.input != CommunityInput::Talk || self.index != 0 || self.typing)
+                {
+                    return false;
+                }
+                if self.input == CommunityInput::Mission {
+                    let Ok(topic) = check.lua_dialogue_option(npc.id, "TALK_MISSION_LIST") else {
+                        return false;
+                    };
+                    state.topic = topic;
+                } else if self.input != CommunityInput::Talk {
+                    state.topic = None;
+                }
+            }
+            if self.lua != expected {
+                return false;
+            }
+        }
         let len = self.len(world, npc);
         self.index < len.max(1) && (!self.typing || (self.input.trade() && len > 0))
     }
@@ -280,11 +323,52 @@ impl Session<'_> {
         );
         self.cancel();
         self.mode = Mode::Community;
+        #[cfg(feature = "lua")]
+        self.open_lua_dialogue(None)?;
         Ok(())
     }
 
+    #[cfg(feature = "lua")]
+    fn open_lua_dialogue(&mut self, answer: Option<bool>) -> Result<()> {
+        let w = &mut self.mission.world;
+        if !w.has_lua_dialogue() {
+            return Ok(());
+        }
+        let Some(id) = self.community.selected(w).map(|n| n.id) else {
+            return Ok(());
+        };
+        let response = w.lua_open_dialogue(id, answer)?;
+        if response
+            .as_ref()
+            .is_some_and(|s| s.question.is_none() && !s.allowed && !s.forced)
+        {
+            self.cancel();
+        } else {
+            self.community.lua = response;
+        }
+        Ok(())
+    }
     pub(super) fn community_key(&mut self, key: char) -> Result<()> {
         use CommunityInput::*;
+        #[cfg(feature = "lua")]
+        if let Some(lua) = &self.community.lua {
+            if lua.question.is_some() {
+                ensure!(
+                    matches!(key, 'y' | 'n' | '"'),
+                    "confirm the NPC interaction first"
+                );
+                return self.open_lua_dialogue(Some(key == 'y'));
+            }
+            let w = &mut self.mission.world;
+            let id = self
+                .community
+                .selected(w)
+                .context("missing conversation partner")?
+                .id;
+            if matches!(key, '"' | '[' | ']') {
+                w.lua_close_dialogue(id)?;
+            }
+        }
         if key == '"' {
             self.cancel();
             return Ok(());
@@ -301,6 +385,8 @@ impl Session<'_> {
                     npc,
                     ..Default::default()
                 };
+                #[cfg(feature = "lua")]
+                self.open_lua_dialogue(None)?;
             }
             'j' | 'k' => {
                 let len = menu.len(world, npc).max(1);
@@ -338,7 +424,28 @@ impl Session<'_> {
                 .into_iter()
                 .find(|i| i.key() == key)
                 .context("choose a conversation action")?;
+                #[cfg(feature = "lua")]
+                let mut lua = menu.lua.clone();
+                #[cfg(feature = "lua")]
+                if let Some(state) = &mut lua {
+                    let id = npc.id;
+                    state.topic = match input {
+                        Mission => self
+                            .mission
+                            .world
+                            .lua_dialogue_option(id, "TALK_MISSION_LIST")?,
+                        Talk => self
+                            .mission
+                            .world
+                            .clone()
+                            .lua_open_dialogue(id, Some(true))?
+                            .and_then(|r| r.topic),
+                        _ => None,
+                    };
+                }
                 *menu = CommunityMenu {
+                    #[cfg(feature = "lua")]
+                    lua,
                     npc: menu.npc,
                     input,
                     ..Default::default()
@@ -360,10 +467,23 @@ impl Session<'_> {
             .collect::<Vec<_>>());
         if let Some(npc) = menu.selected(world) {
             info["selected"] = json!(npc.id);
+            #[cfg(feature = "lua")]
+            if menu.lua.as_ref().is_some_and(|s| s.question.is_some()) {
+                return info;
+            }
             if world.quest_contact(npc.id) {
                 info["contact_requested"] = json!(true);
             }
             info["conversation"] = json!(world.talk_npc(npc.id).ok());
+            #[cfg(feature = "lua")]
+            if let Some(line) = menu
+                .lua
+                .as_ref()
+                .and_then(|s| s.topic.as_deref())
+                .and_then(|s| world.dialogue_line(s))
+            {
+                info["conversation"]["greeting"] = json!(line);
+            }
             info["mission"] = json!(world.npc_quest(npc.id));
             if menu.input.trade() {
                 info["goods"] = json!(menu.goods(world, npc));

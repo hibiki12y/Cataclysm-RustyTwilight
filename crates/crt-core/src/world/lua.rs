@@ -5,6 +5,17 @@ use crate::mods::{Event, LuaRuntime, Session, Storage};
 use anyhow::{ensure, Result};
 
 impl World<'_> {
+    pub(super) fn lua_weather(&mut self, id: &str) {
+        let power = self.bionic_power_j();
+        let capacity = self.bionic_capacity_j();
+        let installed = self.installed_bionics().next().is_some();
+        if let Some(session) = &mut self.lua_session {
+            match session.weather_update(id, installed, power, capacity) {
+                Ok(new_power) => self.apply_lua_charge(new_power),
+                Err(e) => session.report_error(e),
+            }
+        }
+    }
     pub fn lua_messages(&self) -> impl Iterator<Item = &str> {
         self.lua_session
             .iter()
@@ -17,6 +28,14 @@ impl World<'_> {
         ensure!(
             !session.accepts(Event::Map(&[])) || self.fleet.is_some(),
             "vehicle map hook requires enabled vehicles"
+        );
+        ensure!(
+            session.skills.is_empty() || self.training.is_some(),
+            "Lua skill callbacks require a campaign with training"
+        );
+        ensure!(
+            !session.has_dialogue() || self.community_enabled(),
+            "Lua dialogue requires a campaign with NPCs"
         );
         let mut next = self.clone();
         next.lua_session = Some(session);
@@ -35,6 +54,7 @@ impl World<'_> {
     pub(super) fn restore_lua_session(&mut self, saved: Option<&Storage>) -> Result<()> {
         match (&mut self.lua_session, saved) {
             (None, None) => Ok(()),
+            (Some(session), None) if !session.has_storage() => Ok(()),
             (Some(session), Some(data)) => {
                 session.load(data)?;
                 self.lua_actors(true)
@@ -93,5 +113,108 @@ impl World<'_> {
         next.replace_generated_vehicles(&edits)?;
         *self = next;
         Ok(())
+    }
+}
+
+impl World<'_> {
+    pub fn lua_skills(&self) -> &[String] {
+        self.lua_session.as_ref().map_or(&[], |s| &s.skills)
+    }
+    /// Reads must be pure, including sidebar callbacks and confirmation prompts.
+    pub fn lua_skill_info(&self, id: &str) -> Result<crate::mods::SkillDisplay> {
+        use anyhow::Context;
+        self.lua_session
+            .clone()
+            .context("Lua disabled")?
+            .skill_display(self.training().context("training disabled")?, id, false)
+    }
+    /// The caller explicitly confirms the purchase shown by lua_skill_info.
+    pub fn lua_raise_skill(&mut self, id: &str) -> Result<()> {
+        use anyhow::Context;
+        ensure!(self.hp > 0, "the survivor is dead");
+        let preview = self.lua_skill_info(id)?;
+        ensure!(
+            preview.handled && preview.question.is_some(),
+            "skill has no purchase offer"
+        );
+        let mut next = self.lua_session.clone().context("Lua disabled")?;
+        let t = self.training.as_mut().context("training disabled")?;
+        let display = next.skill_display(t, id, true)?;
+        ensure!(
+            display.question == preview.question && display.level == preview.level,
+            "Lua skill offer changed"
+        );
+        ensure!(
+            t.skills.len() < 4096 || t.skills.contains_key(id),
+            "too many skills"
+        );
+        let level = display.level + 1;
+        let equivalent = t.required(id) - t.practice.get(id).copied().unwrap_or(0);
+        t.experience = t
+            .experience
+            .checked_add(u64::from(equivalent))
+            .context("skill XP overflow")?;
+        t.skills.insert(id.into(), level);
+        t.practice.remove(id);
+        if id == "melee" {
+            self.survivor.as_mut().expect("training survivor").melee = level;
+        }
+        self.lua_session = Some(next);
+        Ok(())
+    }
+}
+
+impl World<'_> {
+    pub fn has_lua_dialogue(&self) -> bool {
+        self.lua_session.as_ref().is_some_and(Session::has_dialogue)
+    }
+    pub fn lua_start_menu(&self) -> Option<&crate::mods::LuaMenu> {
+        self.lua_session.as_ref()?.startup_menu()
+    }
+    pub fn lua_choose_start(&mut self, id: i32) -> Result<()> {
+        use anyhow::Context;
+        self.lua_session
+            .as_mut()
+            .context("Lua disabled")?
+            .choose(id)
+    }
+    pub fn lua_open_dialogue(
+        &mut self,
+        id: u32,
+        answer: Option<bool>,
+    ) -> Result<Option<crate::mods::LuaConversation>> {
+        let topic = self.npc_topic(id)?.to_owned();
+        self.lua_dialogue(id, &topic, answer, "on_dialogue_start")
+    }
+    pub fn lua_dialogue_option(&mut self, id: u32, topic: &str) -> Result<Option<String>> {
+        Ok(self
+            .lua_dialogue(id, topic, None, "on_dialogue_option")?
+            .and_then(|r| r.topic))
+    }
+    pub fn lua_close_dialogue(&mut self, id: u32) -> Result<()> {
+        self.lua_dialogue(id, "TALK_DONE", None, "on_dialogue_end")?;
+        Ok(())
+    }
+    fn lua_dialogue(
+        &mut self,
+        id: u32,
+        topic: &str,
+        answer: Option<bool>,
+        event: &str,
+    ) -> Result<Option<crate::mods::LuaConversation>> {
+        self.npc_topic(id)?;
+        let name = self.npc(id).expect("nearby").name.clone();
+        let Some(mut session) = self.lua_session.clone() else {
+            return Ok(None);
+        };
+        let result = session.npc_event(&name, topic, answer, event)?;
+        if let Some(redirect) = result.as_ref().and_then(|r| r.topic.as_deref()) {
+            ensure!(
+                self.dialogue_line(redirect).is_some(),
+                "unsupported Lua dialogue topic"
+            );
+        }
+        self.lua_session = Some(session);
+        Ok(result)
     }
 }

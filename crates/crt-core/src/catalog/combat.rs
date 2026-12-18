@@ -168,6 +168,25 @@ impl Default for MonsterSource {
 }
 
 impl MonsterSource {
+    /// mtype::load truncates twice. The local melee_cut bonus and the
+    /// unfinalized armor defaults (-1) are significant even for descendants.
+    pub(super) fn difficulty(&self, m: &super::MonsterDefinition, cut: i64, extra: usize) -> i32 {
+        let score = (f64::from(self.combat.melee_skill) + 1.)
+            * f64::from(m.melee_dice)
+            * (cut as f64 + f64::from(m.melee_dice_sides))
+            * 0.04
+            + (f64::from(self.combat.dodge) + 1.)
+                * (3.
+                    + f64::from(self.armor[DamageType::Bash as usize])
+                    + f64::from(self.armor[DamageType::Cut as usize]))
+                * 0.04
+            + (f64::from(m.difficulty_base) + extra as f64);
+        let factor = (f64::from(m.hp) + f64::from(m.speed) - f64::from(m.attack_cost)
+            + (f64::from(m.morale) + f64::from(m.aggression)) * 0.1)
+            * 0.01
+            + (f64::from(m.vision_day) + 2. * f64::from(m.vision_night)) * 0.01;
+        (f64::from(score as i32) * factor) as i32
+    }
     pub(super) fn apply(&mut self, record: &Value) -> Result<()> {
         for (key, slot) in [
             ("melee_skill", &mut self.combat.melee_skill),

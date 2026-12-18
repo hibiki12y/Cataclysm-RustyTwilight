@@ -240,7 +240,7 @@ impl Catalog {
             / ((pressure + noise(mod_seed, days / 200.) * 10.) / 1014.78).powi(peaks as i32)
             - winter * 1.6 / b.variation * (1 + ((draws >> 1) & 1)) as f64;
         let mut id = b.order[0].as_str();
-        for candidate in &b.order {
+        for candidate in b.order.iter().chain(&self.climate.extra_weather) {
             if self.climate.types.get(candidate).is_some_and(|t| {
                 t.requirements
                     .matches(id, pressure, humidity, temperature, clock.is_day)

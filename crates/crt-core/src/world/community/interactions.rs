@@ -55,6 +55,22 @@ impl World<'_> {
         Ok(())
     }
 
+    #[cfg(feature = "lua")]
+    pub(crate) fn npc_topic(&self, id: u32) -> Result<&str> {
+        self.can_talk(id)?;
+        let n = self.npc(id).expect("nearby");
+        Ok(&self.community.as_ref().expect("enabled").data.templates()[&n.template].chat)
+    }
+    #[cfg(feature = "lua")]
+    pub fn dialogue_line(&self, topic: &str) -> Option<&str> {
+        self.community
+            .as_ref()?
+            .data
+            .0
+            .greetings
+            .get(topic)
+            .map(String::as_str)
+    }
     pub fn talk_npc(&self, id: u32) -> Result<Conversation> {
         self.can_talk(id)?;
         let n = self.npc(id).expect("nearby");
@@ -115,6 +131,10 @@ impl World<'_> {
             id,
             ..NpcReport::default()
         };
+        #[cfg(feature = "lua")]
+        if next.has_lua_dialogue() {
+            next.lua_close_dialogue(id)?;
+        }
         next.perform_npc(id, action, &mut report)?;
         next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
         report.elapsed = next.elapsed_moves - self.elapsed_moves;

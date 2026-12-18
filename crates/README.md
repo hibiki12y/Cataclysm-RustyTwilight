@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.37.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.38.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -446,6 +446,23 @@ cargo run --quiet --locked -- --campaign --quest-giver isherwood_carlos --shelte
 같은 건물의 다른 구역이나 같은 원형을 가진 다른 주민은 목표 달성으로 인정하지 않습니다. v0.35.0까지의 캠페인은 기존 124개 판정과 데이터 지문을 사용합니다.
 
 
+
+## 자기 폭풍과 기술 경험치
+
+아래는 스크립트 두 개를 함께 사용하는 예제입니다. 신뢰하는 모드만 허용하세요.
+시드 155에서 자기 폭풍을 만나면 5분에 5,000J씩 충전합니다. 첫 저장 시 5,000J가 있고, 이어서 5분 더 기다리면 10,000J가 됩니다.
+
+```sh
+cargo run --quiet --locked --features lua -- --campaign --augmentation-kit --start-day 105 --start-hour 0 --seed 155 --lua-mods weather_variants,skills_through_kills --save storm-v038.json --replay '~2%]'
+cargo run --quiet --locked --features lua -- --load storm-v038.json --lua-mods weather_variants,skills_through_kills --replay '%~2'
+cargo run --quiet --locked --features lua -- --campaign --include-obsolete --lua-mods npc_lua_hook_test --replay '1"m'
+```
+
+`skills_through_kills`가 켜져 있으면 적을 처치해 경험치를 받습니다. **% ]**로 기술을 열고 **J/K**로 고른 뒤
+필요한 경험치를 확인하고 **Y** 또는 **.**으로 한 단계 올리세요. 마지막 명령에서는 대화 모드의 첫 번째 항목을 고른 다음 주민의 응답을 확인합니다.
+
+[스크립트 이벤트](crt-core/src/catalog/mods/lua/events.rs)는 새 실행 환경에 등록한 콜백을 호출합니다. 정해진 저장 값과 화면 선택을 복원합니다.
+Lua 전역 변수, 열린 파일과 실행 중인 함수는 저장하지 않습니다. 기상은 CRT의 모델을 사용합니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -1025,7 +1042,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.37.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.36.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.38.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.37.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

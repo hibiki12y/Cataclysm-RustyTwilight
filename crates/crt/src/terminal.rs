@@ -79,6 +79,8 @@ pub fn play(
                 session.cancel();
                 continue;
             }
+            #[cfg(feature = "lua")]
+            KeyCode::Enter if session.lua_skill_selection().is_some() => '.',
             KeyCode::Enter
                 if session.mode.item_list()
                     || matches!(

@@ -128,6 +128,13 @@ impl<'a> World<'a> {
     pub fn bionic_power_j(&self) -> u64 {
         self.bionics.as_ref().map_or(0, |s| s.power)
     }
+    #[cfg(feature = "lua")]
+    pub(super) fn apply_lua_charge(&mut self, power: u64) {
+        if let Some(b) = &mut self.bionics {
+            debug_assert!(power <= b.capacity);
+            b.power = power;
+        }
+    }
     pub fn bionic_capacity_j(&self) -> u64 {
         self.bionics.as_ref().map_or(0, |s| s.capacity)
     }

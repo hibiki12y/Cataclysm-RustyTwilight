@@ -7,6 +7,8 @@ pub use load::ModAudit;
 #[cfg(feature = "lua")]
 pub(crate) use lua::events::{Event, Session, Storage};
 #[cfg(feature = "lua")]
+pub use lua::events::{LuaConversation, LuaMenu, SkillDisplay};
+#[cfg(feature = "lua")]
 pub use lua::LuaRuntime;
 
 use super::{collect_files, read_data_file};

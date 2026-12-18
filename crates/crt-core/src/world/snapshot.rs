@@ -159,6 +159,7 @@ impl<'a> World<'a> {
             lua_storage: self
                 .lua_session
                 .as_ref()
+                .filter(|s| s.has_storage())
                 .map(crate::mods::Session::save)
                 .transpose()?,
             community: self.community.as_ref().map(|c| c.state.clone()),

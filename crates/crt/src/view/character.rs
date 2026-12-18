@@ -152,6 +152,53 @@ impl View {
             ),
             rule.clone(),
         ];
+        #[cfg(feature = "lua")]
+        if let Some(id) = session.lua_skill_selection() {
+            let n = game.world.lua_skills().len();
+            lines.push(self.paint(
+                MINT,
+                line(&format!(
+                    "{}/{}   {}   {} {}",
+                    session.character_offset + 1,
+                    n,
+                    self.language.skill(id),
+                    tr("레벨", "Level"),
+                    training.level(id)
+                )),
+            ));
+            match game.world.lua_skill_info(id) {
+                Ok(details) if details.handled => {
+                    lines.push(line(&details.widget.join("   ")));
+                    let prompt = details
+                        .question
+                        .as_deref()
+                        .or(details.popup.as_deref())
+                        .unwrap_or_default();
+                    for row in prompt.lines().take(3) {
+                        lines.push(line(row));
+                    }
+                    if details.question.is_some() {
+                        lines.push(self.paint(
+                            AMBER,
+                            line(tr(
+                                "Enter / . / Y  경험치 사용 확인",
+                                "Enter / . / Y  Confirm XP purchase",
+                            )),
+                        ));
+                    }
+                }
+                _ => lines.push(line(tr(
+                    "이 기술에는 사용할 수 없습니다.",
+                    "No action for this skill.",
+                ))),
+            }
+            lines.push(rule);
+            lines.push(line(tr(
+                "J/K 기술 선택   % 닫기",
+                "J/K select skill   % back",
+            )));
+            return lines;
+        }
         if page == 0 {
             lines.extend(self.character_overview(profile, training, width));
         } else {

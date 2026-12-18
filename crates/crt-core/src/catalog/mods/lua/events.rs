@@ -1,7 +1,13 @@
 //! Recreate script closures from trusted source for each event. Only a small,
 //! typed projection of mod_storage lives across turns, saves and world clones.
 mod bindings;
+mod dialogue;
+pub use dialogue::{LuaConversation, LuaMenu};
+mod skills;
 mod storage;
+pub(super) use skills::prepare_ui;
+pub use skills::SkillDisplay;
+mod weather;
 
 use super::{checked, dispatch, LuaRuntime, Program};
 use anyhow::{ensure, Context, Result};
@@ -24,7 +30,16 @@ pub(super) const HOOKS: &[&str] = &[
     "on_monster_loaded",
     "on_npc_spawn",
     "on_npc_loaded",
+    "on_game_started",
+    "on_try_npc_interaction",
+    "on_npc_interaction",
+    "on_dialogue_start",
+    "on_dialogue_option",
+    "on_dialogue_end",
     "on_mon_death",
+    "on_character_death",
+    "on_character_display_skill_action",
+    "on_character_display_skill_info",
     "on_mapgen_postprocess",
 ];
 
@@ -34,7 +49,8 @@ pub(crate) enum Event<'a> {
     Load,
     Monster(&'a str, bool),
     Npc(&'a str, bool),
-    Killed(&'a str),
+    Killed(&'a str, i32, i32),
+    NpcKilled,
     Map(&'a [u32]),
 }
 
@@ -47,7 +63,8 @@ impl Event<'_> {
             Self::Monster(_, true) => &["on_creature_loaded", "on_monster_loaded"],
             Self::Npc(_, false) => &["on_creature_spawn", "on_npc_spawn"],
             Self::Npc(_, true) => &["on_creature_loaded", "on_npc_loaded"],
-            Self::Killed(_) => &["on_mon_death"],
+            Self::Killed(..) => &["on_mon_death"],
+            Self::NpcKilled => &["on_character_death"],
             Self::Map(_) => &["on_mapgen_postprocess"],
         }
     }
@@ -56,15 +73,24 @@ impl Event<'_> {
 #[derive(Clone, Debug)]
 pub(crate) struct Session {
     programs: Arc<[Program]>,
+    weather: Arc<[Program]>,
     storage: Storage,
     messages: VecDeque<String>,
+    pub(crate) skills: Arc<[String]>,
+    pub(crate) no_practice: bool,
+    menu: Option<LuaMenu>,
 }
 
 impl Session {
     pub(crate) fn new(runtime: &LuaRuntime) -> Result<Option<Self>> {
         let mut programs = vec![];
+        let mut weather = vec![];
         let mut storage = Storage::default();
+        let mut menu = None;
         for p in &runtime.programs {
+            if p.hooks.contains("on_weather_updated") {
+                weather.push(p.clone());
+            }
             if !p.hooks.iter().any(|h| {
                 !matches!(
                     h.as_str(),
@@ -74,14 +100,29 @@ impl Session {
                 continue;
             }
             let lua = p.start()?;
+            if p.hooks.contains("on_game_started") {
+                ensure!(menu.is_none(), "multiple startup menus are unsupported");
+                menu = Some(dialogue::startup(&lua, &p.id, None)?);
+                storage.set_choice(None)?;
+            }
             storage.capture(&p.id, &lua)?;
             programs.push(p.clone());
         }
-        Ok((!programs.is_empty()).then(|| Self {
+        if !runtime.skills.is_empty() {
+            storage.init_character();
+        }
+        Ok((!programs.is_empty() || !weather.is_empty()).then(|| Self {
+            menu,
+            weather: weather.into(),
+            skills: runtime.skills.clone(),
+            no_practice: runtime.no_practice,
             programs: programs.into(),
             storage,
             messages: VecDeque::new(),
         }))
+    }
+    pub(crate) fn has_storage(&self) -> bool {
+        !self.programs.is_empty()
     }
     pub(crate) fn save(&self) -> Result<Storage> {
         let mut next = self.clone();
@@ -90,6 +131,11 @@ impl Session {
     }
     pub(crate) fn load(&mut self, saved: &Storage) -> Result<()> {
         saved.check(&self.storage)?;
+        if let Some(menu) = &self.menu {
+            if let Some(choice) = saved.choice()? {
+                menu.validate(choice)?;
+            }
+        }
         self.messages.clear();
         self.storage = saved.clone();
         self.emit(Event::Load)?;
@@ -106,17 +152,20 @@ impl Session {
     }
     /// A monster has already left the simulation when its death hook runs.
     /// Keep the kill, report hook failures, and discard the rejected edits.
-    pub(crate) fn notify_death(&mut self, id: &str) {
-        if let Err(e) = self.emit(Event::Killed(id)) {
-            self.message(format!(
-                "Lua: {}",
-                e.to_string()
-                    .chars()
-                    .take(512)
-                    .filter(|c| !c.is_control())
-                    .collect::<String>()
-            ));
+    pub(crate) fn notify_death(&mut self, event: Event<'_>) {
+        if let Err(e) = self.emit(event) {
+            self.report_error(e);
         }
+    }
+    pub(crate) fn report_error(&mut self, e: anyhow::Error) {
+        self.message(format!(
+            "Lua: {}",
+            format!("{e:#}")
+                .chars()
+                .take(512)
+                .filter(|c| !c.is_control())
+                .collect::<String>()
+        ));
     }
     pub(crate) fn accepts(&self, event: Event<'_>) -> bool {
         self.programs
@@ -136,9 +185,22 @@ impl Session {
             }
             let lua = p.start()?;
             storage.apply(&p.id, &lua)?;
+            if self.menu.as_ref().is_some_and(|m| m.id == p.id) {
+                checked(
+                    lua.set_named_registry_value("crt.choice", storage.choice()?.unwrap_or(-1)),
+                )?;
+            }
+            let death =
+                matches!(event, Event::Killed(..) | Event::NpcKilled) && !self.skills.is_empty();
+            if death {
+                storage.apply_character(&lua)?;
+            }
             let (changes, log) = checked(run(&lua, event))
                 .with_context(|| format!("{} {:?}", p.id, event.names()))?;
             storage.capture(&p.id, &lua)?;
+            if death {
+                storage.capture_character(&lua)?;
+            }
             vehicles.extend(changes);
             messages.extend(log.into_iter().map(|line| format!("{}: {line}", p.id)));
         }

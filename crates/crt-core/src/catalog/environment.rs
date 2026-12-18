@@ -124,6 +124,10 @@ impl FieldRules {
 #[derive(Debug, Serialize)]
 pub(crate) struct Climate {
     base: forecast::Base,
+    // Mod JSON already participates in the mod fingerprint. Keep the v35
+    // environment hash stable for previously ignored region overlays.
+    #[serde(skip)]
+    pub(super) extra_weather: Vec<String>,
     types: BTreeMap<String, forecast::Condition>,
     pub fields: BTreeMap<FieldKind, FieldRules>,
 }
@@ -133,6 +137,7 @@ impl Default for Climate {
         use FieldKind::*;
         Self {
             base: forecast::Base::default(),
+            extra_weather: Vec::new(),
             types: BTreeMap::new(),
             fields: [Fire, Smoke, ToxicGas, NuclearGas]
                 .into_iter()
@@ -143,6 +148,23 @@ impl Default for Climate {
 }
 
 impl Climate {
+    /// Region overlays may select a named extension of the default list.
+    pub(super) fn overlay(&mut self, row: &Value) -> Result<()> {
+        ensure!(
+            row["copy-from"] == "default"
+                && row["extend"]["weather_types"].is_array()
+                && row.get("weather_types").is_none()
+                && row.get("delete").is_none(),
+            "unsupported regional weather override"
+        );
+        let ids = serde_json::from_value::<Vec<String>>(row["extend"]["weather_types"].clone())?;
+        for id in &ids {
+            ensure!(self.types.contains_key(id), "unknown regional weather {id}");
+        }
+        self.extra_weather = ids;
+        Ok(())
+    }
+
     pub(super) fn add(&mut self, kind: &str, text: &str) -> Result<()> {
         let row: Value = serde_json::from_str(text)?;
         let id = row["id"].as_str().context("missing environment id")?;

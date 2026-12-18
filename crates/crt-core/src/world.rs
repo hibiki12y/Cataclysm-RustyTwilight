@@ -859,7 +859,13 @@ impl<'a> World<'a> {
             }
             #[cfg(feature = "lua")]
             if let Some(session) = self.lua_session.as_mut() {
-                session.notify_death(target.id());
+                let id = target.id();
+                let (difficulty, base) = self
+                    .map
+                    .catalog()
+                    .monster_definition(id)
+                    .map_or((0, 0), |m| (m.difficulty, m.difficulty_base));
+                session.notify_death(crate::mods::Event::Killed(id, difficulty, base));
             }
             Outcome::Killed
         } else {

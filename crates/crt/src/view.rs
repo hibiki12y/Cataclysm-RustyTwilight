@@ -1399,6 +1399,20 @@ impl View {
                 None => String::new(),
             },
         ];
+        #[cfg(feature = "lua")]
+        if let Some(menu) = game.world.lua_start_menu() {
+            let width = usize::from(cols.saturating_sub(3));
+            lines.truncate(1);
+            lines.push(self.paint(MINT, fit_name(&menu.title, width)));
+            for (id, (label, description)) in &menu.options {
+                lines.push(fit_name(&format!(" {id}  {label}"), width));
+                if usize::from(rows) >= menu.options.len() * 2 + 3 {
+                    lines.push(fit_name(&format!("    {description}"), width));
+                }
+            }
+            lines.push(tr(" 0 취소   P 저장   Q 종료", " 0 cancel   P save   Q quit").into());
+            return lines.join("\n");
+        }
         if session.mode == Mode::Combat {
             lines.extend(self.combat_panel(session, cols));
         } else if session.mode == Mode::Character {

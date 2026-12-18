@@ -47,11 +47,36 @@ fn check(fields: &Fields) -> Result<()> {
     Ok(())
 }
 impl Storage {
+    pub(super) fn set_choice(&mut self, choice: Option<i32>) -> Result<()> {
+        let mut fields = Fields::new();
+        if let Some(n) = choice {
+            fields.insert("choice".into(), Stored::Integer(n.into()));
+        }
+        self.0.insert("@menu".into(), fields);
+        self.size_limit()
+    }
+    pub(super) fn choice(&self) -> Result<Option<i32>> {
+        let fields = self.0.get("@menu").context("missing Lua menu")?;
+        if fields.is_empty() {
+            return Ok(None);
+        }
+        ensure!(fields.len() == 1, "invalid Lua menu");
+        match fields.get("choice") {
+            Some(Stored::Integer(n)) => Ok(Some(i32::try_from(*n)?)),
+            _ => anyhow::bail!("invalid Lua menu selection"),
+        }
+    }
     pub(super) fn check(&self, expected: &Self) -> Result<()> {
         ensure!(
             self.0.keys().eq(expected.0.keys()),
             "unexpected Lua storage modules"
         );
+        if let Some(values) = self.0.get("@avatar") {
+            ensure!(
+                values.values().all(|v| matches!(v, Stored::Text(_))),
+                "non-text avatar value"
+            );
+        }
         for fields in self.0.values() {
             check(fields)?;
         }
@@ -64,8 +89,24 @@ impl Storage {
         );
         Ok(())
     }
+    // '@' is not legal in a mod id. Creature values are shared by character
+    // callbacks, independently of each script's private game.mod_storage.
+    pub(super) fn init_character(&mut self) {
+        self.0.insert("@avatar".into(), Fields::new());
+    }
+    pub(super) fn apply_character(&self, lua: &Lua) -> Result<()> {
+        let values = checked(lua.create_table())?;
+        checked(lua.set_named_registry_value("crt.values", values))?;
+        self.apply_table("@avatar", lua, "crt.values")
+    }
+    pub(super) fn capture_character(&mut self, lua: &Lua) -> Result<()> {
+        self.capture_table("@avatar", lua, "crt.values")
+    }
     pub(super) fn capture(&mut self, id: &str, lua: &Lua) -> Result<()> {
-        let table: Table = checked(lua.named_registry_value("crt.storage"))?;
+        self.capture_table(id, lua, "crt.storage")
+    }
+    fn capture_table(&mut self, id: &str, lua: &Lua, key: &str) -> Result<()> {
+        let table: Table = checked(lua.named_registry_value(key))?;
         let mut fields = Fields::new();
         for pair in table.pairs::<Value, Value>() {
             ensure!(fields.len() < 128, "too many Lua storage keys");
@@ -89,7 +130,10 @@ impl Storage {
         self.size_limit()
     }
     pub(super) fn apply(&self, id: &str, lua: &Lua) -> Result<()> {
-        let table: Table = checked(lua.named_registry_value("crt.storage"))?;
+        self.apply_table(id, lua, "crt.storage")
+    }
+    fn apply_table(&self, id: &str, lua: &Lua, key: &str) -> Result<()> {
+        let table: Table = checked(lua.named_registry_value(key))?;
         // Mutate the table in place so module-local references stay valid.
         checked(table.clear())?;
         for (key, value) in self.0.get(id).context("missing Lua storage")? {

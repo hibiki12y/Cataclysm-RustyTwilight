@@ -489,3 +489,70 @@ fn new_zone_monsters_are_announced_only_on_first_entry() {
         1
     );
 }
+
+/// A menu mod only receives the in-memory lib.ui adapter. It cannot load
+/// other files or silently install an unconnected interaction callback.
+#[test]
+fn lua_ui_does_not_open_a_general_module_loader() {
+    let fixture = Fixture::new();
+    fs::write(
+        fixture.0.join("test/preload.lua"),
+        "game.add_hook('on_game_started', function() end)",
+    )
+    .unwrap();
+    let data = fixture.data();
+    for name in [
+        "os",
+        "../main",
+        "lib.ui.init",
+        "./lib.ui",
+        "lib/ui",
+        "other",
+    ] {
+        fixture.script(&format!("require('{name}')"));
+        let err = data.start_lua(&["test"]).unwrap_err();
+        assert!(format!("{err:#}").contains("unsupported Lua module"));
+    }
+    fixture.script("assert(require('lib.ui').query_yn ~= nil)");
+    let rt = data.start_lua(&["test"]).unwrap();
+    let mut game = world(&data, 8);
+    let before = serde_json::to_vec(&game.snapshot().unwrap()).unwrap();
+    assert!(game.enable_lua(&rt).is_err());
+    assert_eq!(
+        before,
+        serde_json::to_vec(&game.snapshot().unwrap()).unwrap()
+    );
+    fixture.script("game.add_hook('on_dialogue_end', function() end)");
+    assert!(data.start_lua(&["test"]).is_err());
+}
+
+/// A rejected charge is an event failure. Time proceeds, but the storage
+/// write made before the bad energy request must be discarded as well.
+#[test]
+fn a_failed_weather_hook_cannot_partially_change_storage() {
+    let fixture = Fixture::new();
+    fixture.script(
+        r#"
+        local store=game.mod_storage[game.current_mod]
+        store.count=3
+        game.add_hook('on_game_save', function() end)
+        game.add_hook('on_weather_updated', function()
+            store.count=4
+            gapi.get_avatar():mod_power_level(Energy.from_joule(1))
+        end)
+    "#,
+    );
+    let data = fixture.data();
+    let mut game = world(&data, 8);
+    game.enable_environment(crt_core::Calendar::default(), 42)
+        .unwrap();
+    game.enable_lua(&data.start_lua(&["test"]).unwrap())
+        .unwrap();
+    game.advance_time(30_000).unwrap();
+    assert_eq!(game.bionic_power_j(), 0);
+    let save = serde_json::to_value(game.snapshot().unwrap()).unwrap();
+    assert_eq!(save["lua_storage"]["test"]["count"]["integer"], 3);
+    assert!(game
+        .lua_messages()
+        .any(|s| s.contains("bionic power out of range")));
+}

@@ -39,6 +39,10 @@ impl World<'_> {
         if self.npc(id).expect("hostile NPC").alive() {
             Outcome::Hit
         } else {
+            #[cfg(feature = "lua")]
+            if let Some(session) = &mut self.lua_session {
+                session.notify_death(crate::mods::Event::NpcKilled);
+            }
             Outcome::Killed
         }
     }

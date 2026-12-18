@@ -188,3 +188,6 @@
 - Check field missions on the live return route. The inbound path from
   the dairy can trigger a grab off the walking line. Escape before the
   next step and send a trained fighter for a marked bandit in the cabin.
+- When a workspace version matches a dependency version, update only
+  the two workspace package records in Cargo.lock. Keep SDL and its
+  bindings at the versions resolved by the feature manifest.

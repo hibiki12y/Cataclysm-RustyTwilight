@@ -56,6 +56,7 @@ enum Revision {
     Compatibility,
     Missions,
     Title,
+    Scripts,
 }
 
 impl Revision {
@@ -90,6 +91,7 @@ impl Revision {
             "0.35.0" => Self::Compatibility,
             "0.36.0" => Self::Missions,
             "0.37.0" => Self::Title,
+            "0.38.0" => Self::Scripts,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -467,6 +469,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Compatibility => Revision::Compatibility,
             CampaignRules::Missions => Revision::Missions,
             CampaignRules::Title => Revision::Title,
+            CampaignRules::Scripts => Revision::Scripts,
         };
         ensure!(
             introduced <= revision,

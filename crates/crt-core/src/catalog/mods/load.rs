@@ -30,6 +30,10 @@ struct Filters {
     exclusive: bool,
     items: BTreeSet<String>,
     adjustments: Vec<Value>,
+    weather_bases: BTreeMap<String, Value>,
+    weather: Option<String>,
+    #[cfg(feature = "lua")]
+    no_practice: bool,
 }
 
 fn set(v: &Value) -> Result<BTreeSet<String>> {
@@ -41,6 +45,10 @@ fn set(v: &Value) -> Result<BTreeSet<String>> {
 impl Filters {
     fn add(&mut self, row: &Value) -> Result<()> {
         match row["type"].as_str() {
+            #[cfg(feature = "lua")]
+            Some("EXTERNAL_OPTION") if row["name"] == "SKILL_TRAINING_SPEED" => {
+                self.no_practice = row["value"].as_f64() == Some(0.);
+            }
             Some("MONSTER_BLACKLIST") => {
                 self.blacklist.extend(set(&row["monsters"])?);
                 self.categories.extend(set(&row["categories"])?);
@@ -52,11 +60,35 @@ impl Filters {
             }
             Some("ITEM_BLACKLIST") => self.items.extend(set(&row["items"])?),
             Some("monster_adjustment") => self.adjustments.push(row.clone()),
+            Some("base_weather") => {
+                self.weather_bases
+                    .insert(crate::catalog::optional::id(row)?.into(), row.clone());
+            }
+            Some("region_overlay")
+                if row["regions"]
+                    .as_array()
+                    .is_some_and(|r| r.iter().any(|id| id == "default")) =>
+            {
+                if let Some(id) = row["base_weather"].as_str() {
+                    self.weather = Some(id.into());
+                }
+            }
             _ => {}
         }
         Ok(())
     }
     fn apply(self, catalog: &mut Catalog) -> Result<()> {
+        if let Some(id) = self.weather.as_deref().filter(|id| *id != "default") {
+            let row = self
+                .weather_bases
+                .get(id)
+                .context("unknown region weather profile")?;
+            catalog.climate.overlay(row)?;
+        }
+        #[cfg(feature = "lua")]
+        {
+            catalog.no_practice = self.no_practice;
+        }
         catalog.excluded_items = self.items;
         for (id, def) in &mut catalog.monsters.definitions {
             if !self.allowed.contains(id)
@@ -244,6 +276,9 @@ impl ModPlan {
                             "MONSTER_BLACKLIST",
                             "MONSTER_WHITELIST",
                             "monster_adjustment",
+                            "EXTERNAL_OPTION",
+                            "region_overlay",
+                            "base_weather",
                         ],
                     )? {
                         filters.add(&row)?;

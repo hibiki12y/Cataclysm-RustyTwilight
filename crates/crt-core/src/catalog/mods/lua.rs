@@ -31,6 +31,8 @@ pub struct LuaRuntime {
     hash: u64,
     programs: Vec<Program>,
     startup_log: Vec<String>,
+    skills: std::sync::Arc<[String]>,
+    no_practice: bool,
 }
 
 fn checked<T>(res: mlua::Result<T>) -> Result<T> {
@@ -81,12 +83,36 @@ impl Catalog {
                     program.hooks.insert(name.into());
                 }
             }
+            ensure!(
+                !program.hooks.iter().any(|h| matches!(
+                    h.as_str(),
+                    "on_try_npc_interaction"
+                        | "on_npc_interaction"
+                        | "on_dialogue_start"
+                        | "on_dialogue_option"
+                        | "on_dialogue_end"
+                )),
+                "NPC callbacks must be registered through a Lua startup menu"
+            );
             let log: Table = checked(lua.named_registry_value("crt.log"))?;
             for line in log.sequence_values::<String>() {
                 startup_log.push(format!("{}: {}", program.id, checked(line)?));
             }
         }
+        let skills = if programs.iter().any(|p| {
+            p.hooks.contains("on_character_display_skill_action")
+                || p.hooks.contains("on_character_display_skill_info")
+        }) {
+            self.character_catalog()?
+                .skills
+                .into_keys()
+                .collect::<Vec<_>>()
+        } else {
+            vec![]
+        };
         Ok(LuaRuntime {
+            no_practice: self.no_practice && !skills.is_empty(),
+            skills: skills.into(),
             catalog,
             hash,
             programs,
@@ -136,6 +162,9 @@ impl Program {
     fn start(&self) -> Result<Lua> {
         let lua = checked(sandbox(&self.id))?;
         for (name, text) in &self.scripts {
+            if *name == "main.lua" {
+                checked(events::prepare_ui(&lua))?;
+            }
             checked(
                 lua.load(text)
                     .set_mode(ChunkMode::Text)

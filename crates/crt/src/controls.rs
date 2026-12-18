@@ -411,6 +411,10 @@ impl<'a> Session<'a> {
 
     pub fn character_last_offset(&self, page: usize) -> usize {
         match page {
+            #[cfg(feature = "lua")]
+            1 if !self.mission.world.lua_skills().is_empty() => {
+                self.mission.world.lua_skills().len()
+            }
             1 => self.mission.training().map_or(0, |t| t.skills.len()),
             2 => self.mission.character().map_or(0, |p| p.traits.len()),
             _ => 0,
@@ -418,8 +422,29 @@ impl<'a> Session<'a> {
         .saturating_sub(1)
     }
 
+    #[cfg(feature = "lua")]
+    pub(crate) fn lua_skill_selection(&self) -> Option<&str> {
+        if self.mode != Mode::Character || self.character_page != 1 {
+            return None;
+        }
+        self.mission
+            .world
+            .lua_skills()
+            .get(self.character_offset)
+            .map(String::as_str)
+    }
     fn character_key(&mut self, key: char) -> Result<()> {
         match key {
+            #[cfg(feature = "lua")]
+            'y' | '.' if self.lua_skill_selection().is_some() => {
+                let id = self.lua_skill_selection().expect("selected").to_owned();
+                self.mission.world.lua_raise_skill(&id)?;
+                self.commands.truncate(self.committed);
+                self.commands.push_str("%]");
+                self.commands.push_str(&"j".repeat(self.character_offset));
+                self.commands.push_str("y%");
+                self.commit_commands();
+            }
             '%' => self.cancel(),
             '[' | ']' => {
                 self.character_page = (self.character_page + if key == ']' { 1 } else { 2 }) % 3;
@@ -442,6 +467,19 @@ impl<'a> Session<'a> {
     pub fn key(&mut self, key: char) -> Result<()> {
         let key = key.to_ascii_lowercase();
         self.notice = None;
+        #[cfg(feature = "lua")]
+        if key != 'r' && self.mission.world.lua_start_menu().is_some() {
+            let n = key
+                .to_digit(10)
+                .context("choose a Lua menu number or 0 to cancel")? as i32;
+            self.mission
+                .world
+                .lua_choose_start(if n == 0 { -1 } else { n })?;
+            self.commands.truncate(self.committed);
+            self.commands.push(key);
+            self.commit_commands();
+            return Ok(());
+        }
         if self.mode == Mode::Vehicle && (key != 'r' || self.vehicle.editing) {
             return self.vehicle_key(key);
         }

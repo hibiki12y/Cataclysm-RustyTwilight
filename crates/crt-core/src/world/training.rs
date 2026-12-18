@@ -27,6 +27,10 @@ impl World<'_> {
     }
 
     pub fn practice(&mut self, skill: &str, amount: u32, cap: u8) -> u32 {
+        #[cfg(feature = "lua")]
+        if self.lua_session.as_ref().is_some_and(|s| s.no_practice) {
+            return 0;
+        }
         let Some(training) = &mut self.training else {
             return 0;
         };

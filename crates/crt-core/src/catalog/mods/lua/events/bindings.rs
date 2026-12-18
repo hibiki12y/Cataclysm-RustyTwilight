@@ -39,23 +39,48 @@ pub(in crate::catalog::mods::lua) fn install(lua: &Lua) -> Result<()> {
     Ok(())
 }
 
-struct MonsterType(String);
+struct MonsterType(String, Option<(i32, i32)>);
 impl UserData for MonsterType {
     fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
         m.add_method("str", |_, id, ()| Ok(id.0.clone()));
+        m.add_method("obj", |lua, id, ()| {
+            let (difficulty, base) =
+                id.1.ok_or_else(|| Error::runtime("monster type details unavailable"))?;
+            let obj = lua.create_table()?;
+            obj.raw_set("difficulty", difficulty)?;
+            obj.raw_set("difficulty_base", base)?;
+            Ok(obj)
+        });
     }
 }
-struct Monster(String);
+struct Monster(String, Option<(i32, i32)>);
 impl UserData for Monster {
     fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
-        m.add_method("get_type", |_, mon, ()| Ok(MonsterType(mon.0.clone())));
+        m.add_method("get_type", |_, mon, ()| {
+            Ok(MonsterType(mon.0.clone(), mon.1))
+        });
         m.add_method("is_avatar", |_, _, ()| Ok(false));
+        m.add_method("is_hallucination", |_, _, ()| Ok(false));
     }
 }
-struct Avatar;
+struct Avatar(bool);
 impl UserData for Avatar {
     fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
-        m.add_method("is_avatar", |_, _, ()| Ok(true));
+        m.add_method("is_avatar", |_, a, ()| Ok(a.0));
+        m.add_method("as_character", |_, a, ()| Ok(Avatar(a.0)));
+        m.add_method("get_value", |lua, a, key: String| {
+            if !a.0 {
+                return Err(Error::runtime("unsupported NPC values"));
+            }
+            super::skills::get_value(lua, &key)
+        });
+        m.add_method("set_value", |lua, a, (key, text): (String, String)| {
+            if !a.0 || key.is_empty() || key.len() > 128 || text.len() > 2048 {
+                return Err(Error::runtime("invalid character value"));
+            }
+            let table: Table = lua.named_registry_value("crt.values")?;
+            table.raw_set(key, text)
+        });
     }
 }
 
@@ -103,7 +128,7 @@ pub(super) fn parameters<'a>(
 ) -> Result<Option<AnyUserData<'a>>> {
     match event {
         Event::Monster(id, _) => {
-            let mon = lua.create_userdata(Monster(id.to_owned()))?;
+            let mon = lua.create_userdata(Monster(id.to_owned(), None))?;
             params.raw_set("monster", mon.clone())?;
             params.raw_set("creature", mon)?;
         }
@@ -113,9 +138,13 @@ pub(super) fn parameters<'a>(
             params.raw_set("creature", npc.clone())?;
             params.raw_set("npc", npc)?;
         }
-        Event::Killed(id) => {
-            params.raw_set("killer", Avatar)?;
-            params.raw_set("mon", Monster(id.to_owned()))?;
+        Event::Killed(id, difficulty, base) => {
+            params.raw_set("killer", Avatar(true))?;
+            params.raw_set("mon", Monster(id.to_owned(), Some((difficulty, base))))?;
+        }
+        Event::NpcKilled => {
+            params.raw_set("killer", Avatar(true))?;
+            params.raw_set("char", Avatar(false))?;
         }
         Event::Map(ids) => {
             let map = lua.create_userdata(Map {

@@ -57,6 +57,10 @@ const HELP: &str =
   --lua-mods ID,...  Explicitly run these active mods in a build with --features lua.
                    Use --campaign or --survival. Repeat the same list on --load.
                    Saved games restore their data mods and verify both fingerprints.
+                   With Skills Through Kills, use %] to open skills, J/K to select
+                   and Enter, . or Y to confirm the displayed XP cost.
+                   A Lua startup menu accepts option numbers or 0 to cancel.
+                   Answer NPC interaction questions with Y or N.
   --lang ko|en     Display language (Korean by default)
   --seed N|random  Choose a valley, map preview or encounter seed (u64)
   --survival       Start the valley with gear and three zombie types (default seed 42).
@@ -1545,6 +1549,11 @@ fn main() -> Result<()> {
                     if session.mode == Mode::Character {
                         state["character_page"] = (session.character_page + 1).into();
                         state["character_offset"] = session.character_offset.into();
+                        #[cfg(feature = "lua")]
+                        if let Some(id) = session.lua_skill_selection() {
+                            state["lua_skill"] =
+                                serde_json::to_value(session.mission.world.lua_skill_info(id)?)?;
+                        }
                     }
                     if session.mode == Mode::Rest {
                         state["waiting"] = true.into();
