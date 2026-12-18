@@ -78,3 +78,12 @@
   treats arguments after `--check-mods` as mod IDs. Catch2 spells its option `--user-dir=PATH`.
 - Give each concrete `GENERIC` item in BN comparison data its own `name`, including
   children that use `copy-from` with a named abstract parent.
+- Check adjacent detection before applying night vision. At seed 42 in
+  `retirement_community_park_2`, the brainless zombie can strike after two waits
+  even with zero night vision. A 3d0 attack by `mon_dragonfly_mega` deals no damage.
+- In encounters, reserve only valid monster anchors. Check aquatic and deep water
+  restrictions at spawn and on each step. Count unplaced pack members separately
+  from kills. Keep wall overflow within two visible tiles and preserve sealed storage.
+- Replay a prison save before the killing blow and while selecting item 25. Include
+  the actual loot draw in the rules check and test histories longer than 64 KiB.
+  Use the hand armor rules for v0.13.4 saves when upgrading the checkpoint format.

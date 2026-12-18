@@ -3,7 +3,8 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.13.4**, you can [wear gloves and switch your shield between arms](#wear-gloves-and-a-shield) in survival mode.
+In **v0.14.0**, you can [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
+In survival mode, you can [wear gloves and switch your shield between arms](#wear-gloves-and-a-shield).
 Melee weapons can wear out and break. [Check the condition of each weapon](#check-weapon-wear) before your next fight.
 You can also [charge and discharge individual batteries](#charge-and-discharge-batteries).
 Start with `--survival --water-kit` to [pour clean water between containers](#pour-water-between-containers).
@@ -17,10 +18,49 @@ then cross the river to send a rescue signal from the radio tower `>`. Five regu
 guard the shelter, depot and cabins, two decayed zombies `z` guard the bridges and one tough zombie `B`
 guards the tower. Time advances only when you act.
 
-## Play survival mode
-
 Run from the repository root with Rust 1.75+ and Cargo in a UTF-8 terminal of at least 56 columns
 and 21 rows. The client reads the BN data in this checkout and runs without SDL or a tileset.
+
+## Explore a BN map
+
+Use `--list-monsters` to browse **631 monster types** and `--monster-info ID` to see one type's
+stats and initial reaction as JSON. The Labrador puppy (`mon_dog_pup`) has 8 HP and ignores you.
+Rabbits flee and prisoner zombies attack. Other creatures may follow without attacking or be friendly.
+
+```sh
+cargo run --quiet --locked -- --list-monsters
+cargo run --quiet --locked -- --monster-info mon_dog_pup
+cargo run --locked -- --encounter prison_1_b_9_hidden --lang en
+```
+
+`--encounter MAP_ID` starts you near the first monster on a single 24×24 [BN map](#preview-bn-maps).
+The map and seed must allow at least one monster to spawn and leave a free starting square for you.
+You can explore freely without a relay, time limit, guided route or extra shelter gear.
+Survival rules apply automatically. You can also pass `--survival` explicitly.
+Omit `--overmap`, `--route`, `--demo`, `--shelter-item`, `--water-kit` and `--armor-kit` in encounters.
+
+On the default seed **42**, you start at (20, 11) in the prison. Press **S** three times to kill the
+prisoner zombie one square south in **1.68 seconds**. Press **S** again to step onto (20, 12) and
+collect the loot, including a striped shirt (`striped_shirt`, #25) and pants (`striped_pants`, #26).
+Try saving between the kill and the pickup.
+
+```sh
+cargo run --quiet --locked -- --encounter prison_1_b_9_hidden --replay sss --save prison-v014.json
+cargo run --quiet --locked -- --load prison-v014.json --replay s
+```
+
+In the replay JSON, `encounter` gives the map ID, `seed` and `world_size` describe the map and
+`phase` is `exploring` while you are alive. Each entry in `monsters` shows a living creature's
+`id`, `position`, `hp` and `attitude`. The `unplaced_monsters` count tells you how many creatures
+couldn't spawn because they had no suitable free square within three tiles of their marker.
+For example, fish need swimmable water.
+Check `item_instances` to see where the loot went.
+
+You can set [survivor stats](#survivor-stats-and-stamina) and [weapon wear](#check-weapon-wear).
+With `--manual-pickup`, press `,` to choose what to take. You start with no storage for the uniform.
+Adding `--dangerous-pickups` raises the weight limit but leaves the storage limit in place.
+
+## Play survival mode
 
 ```sh
 cargo run --locked -- --survival --lang en
@@ -273,7 +313,7 @@ Reaching `>` with the battery installs it in the relay and sends the signal.
 
 ### Survivor stats and stamina
 
-Use any of these options when starting a new mission with `--survival`.
+Use any of these options when starting with `--survival` or `--encounter MAP_ID`.
 
 | Option        | Range                 | Default       | Effect                                                   |
 | ------------- | --------------------- | ------------- | -------------------------------------------------------- |
@@ -385,8 +425,9 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-CRT v0.13.4 can load saves from v0.13.0 through v0.13.3 with the original BN data. Saving again upgrades the file.
-Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Missions from v0.13.3 keep their saved wear setting.
+CRT v0.14.0 can load saves from v0.13.0 through v0.13.4 with the original BN data. Saving again upgrades the file.
+The entire save file, including your action history, can be up to 1 MiB.
+Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Missions from v0.13.3 and v0.13.4 keep their saved wear setting.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
 start a new one with a separate save path.
 
@@ -410,7 +451,7 @@ survivor stats, stamina, movement and pickup modes, and each item's number, loca
 Loading also restores the shield's side, the weapon wear setting, each weapon's condition, container contents and each battery's charge.
 You can resume while choosing where to pour or entering an amount to charge or discharge.
 **R** restarts at a walk with your original stamina.
-Omit `--seed`, `--survival`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
+Omit `--seed`, `--survival`, `--encounter`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
 Use `--save` to save a replay.
 Resume with the same BN data you used to save. CRT checks the file for corruption
 before replaying your actions. It only replaces existing files that pass its save file checks.
@@ -517,7 +558,10 @@ cargo run --locked -- --mapgen lab_escape_cells --spawns json
 
 The preview reads individual placements (`item`, `monster`, `place_item`, `place_monster`),
 group draws (`items`, `monsters`, `place_items`, `place_monsters`) and `place_loot`.
-You can inspect these maps or export their placements. Playable missions have their own layouts.
+To preview an [encounter](#explore-a-bn-map), use the same map ID and seed in both modes.
+Pass `--seed 42` to `--mapgen` to match the default encounter. Creatures sharing a square in the
+preview spread out to nearby free squares where possible. An item marked inside a wall that
+cannot hold items can move up to two squares when you play.
 
 - `--spawns map` marks items and monsters on the map and lists each placement below it.
   In the shipwreck, `&` at (12, 9) marks two placements, `razorclaw_roe × 5` and `mon_razorclaw × 1`.
@@ -532,7 +576,9 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **9,685 checks** include
+run `just crt-compare` to compare Rust results with the C++ engine. The **19,790 checks** include
+10,096 checks of monster stats, species, flags, factions and initial reactions across 631 types,
+seven checks of death drop groups and guaranteed prisoner clothing,
 291 checks of glove and shield coverage, side selection, encumbrance, handling costs, weapon compatibility and attack costs,
 209 checks of material resistance, damage levels, bashing damage, breakage and spare weapons across six BN weapons and three test weapons,
 109 checks covering 24 battery definitions and the effects of charging and discharging,
@@ -542,9 +588,9 @@ run `just crt-compare` to compare Rust results with the C++ engine. The **9,685 
 attack time and stamina cost across 96 combinations of survivor stats, armor and weapons,
 walking and running costs, stamina recovery, the automatic switch to walking, weapon damage and reach,
 hit location weights, armor thickness and coverage,
-and 32 fixed item and monster placements across six BN maps and two temporary maps built from JSON.
+and 34 fixed item and monster placements across seven BN maps and two temporary maps built from JSON.
 
-CRT supports single-level missions with doors, zombie pursuit, melee combat, gear, batteries,
+CRT supports single-level missions and encounters with doors, monster pursuit, melee combat, gear, batteries,
 bandages and water containers. Full BN world generation, the complete BN combat rules, mods and
 BN save files remain outside this version.
 The Rust code and missions follow the Cataclysm and Bright
