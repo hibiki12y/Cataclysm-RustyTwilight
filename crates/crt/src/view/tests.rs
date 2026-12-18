@@ -107,6 +107,137 @@ fn sized_frame(session: &Session, language: Language, cols: u16, rows: u16) -> S
     result
 }
 
+fn runner(stamina: u32) -> Session<'static> {
+    let mut game = encounter(34, false).mission;
+    game.world
+        .set_survivor(Survivor {
+            strength: 8,
+            dexterity: 8,
+            melee: 0,
+            stamina,
+        })
+        .unwrap();
+    Session::new(game)
+}
+
+/// Only the movement screen accepts the toggle. Paused screens and prompts must
+/// still show the selected pace without hiding shortcuts or the objective.
+#[test]
+fn pace_is_visible_across_views_and_changes_without_spending_time() {
+    let mut session = runner(10_000);
+    for (keys, ko, en) in [
+        ("", "걷기  [!] 달리기", "Walking  [!] Run"),
+        ("!", "달리기  [!] 걷기", "Running  [!] Walk"),
+        ("i", "달리기", "Running"),
+        ("im", "달리기", "Running"),
+        ("mo", "달리기", "Running"),
+        ("g!", "걷기  [!] 달리기", "Walking  [!] Run"),
+    ] {
+        for key in keys.chars() {
+            session.key(key).unwrap();
+        }
+        for (language, pace) in [(Language::Ko, ko), (Language::En, en)] {
+            for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                let screen = sized_frame(&session, language, cols, rows);
+                let objective = screen.lines().nth(1).unwrap();
+                assert!(objective.contains(language.text("배터리를 찾아", "Take the * battery")));
+                assert!(objective.ends_with(pace), "{screen}");
+                assert_eq!(screen.contains("[!]"), session.mode == Mode::Move);
+                assert!(screen.contains(language.text("Q 종료", "Q quit")));
+            }
+        }
+    }
+    assert_eq!(session.mission.world.elapsed_moves(), 0);
+    assert!(frame(&session, Language::En).contains("Switched to walking.  0.00 s"));
+}
+
+/// A forced stop and both kinds of pickup must remain visible in the same frame.
+/// The next toggle explains the strict threshold and points to the wait action.
+#[test]
+fn forced_stop_preserves_supplies_and_recovery_hint() {
+    for mixed in [false, true] {
+        let mut session = runner(1001);
+        let pos = Point { x: 1, y: 0 };
+        let world = &mut session.mission.world;
+        world.place_item(pos, Item::Bandage, 3).unwrap();
+        if mixed {
+            world.place_item(pos, Item::Bat, 1).unwrap();
+        }
+        session.replay("!d").unwrap();
+        for language in [Language::Ko, Language::En] {
+            for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                let screen = sized_frame(&session, language, cols, rows);
+                for label in [
+                    language.text("걷기  [!] 달리기", "Walking  [!] Run"),
+                    language.text("지구력 부족으로 걷기로 전환", "Low stamina. Now walking."),
+                    language.text("! 붕대 × 3", "! Bandages × 3"),
+                    language.text("I 소지품", "I bag"),
+                    "0.50 s",
+                ] {
+                    assert!(screen.contains(label), "{label}\n{screen}");
+                }
+                assert_eq!(
+                    screen.contains(language.text("/ 방망이 × 1", "/ Bat × 1")),
+                    mixed
+                );
+            }
+        }
+        session.key('!').unwrap();
+        for language in [Language::Ko, Language::En] {
+            let rejected = frame(&session, language);
+            assert!(rejected.contains("10%") && rejected.contains("0.00 s"));
+            assert!(rejected.contains(language.text(". 대기", ". wait")));
+        }
+        session.replay("555!").unwrap();
+        assert!(frame(&session, Language::En).contains("Started running.  0.00 s"));
+    }
+}
+
+/// The second running step drops below 10% before recovery. Include the remaining
+/// four walking steps, even when recalculating the estimate from half a turn in.
+#[test]
+fn guide_prices_a_partial_run_without_changing_the_live_survivor() {
+    let mut session = runner(1115);
+    session.replay("!g").unwrap();
+    let before = crate::report(&session.mission);
+    for language in [Language::Ko, Language::En] {
+        let screen = frame(&session, language);
+        assert!(screen.contains(language.text("달리기→걷기  5.00 s", "Run→Walk  5.00 s")));
+    }
+    assert_eq!(before, crate::report(&session.mission));
+    session.key('d').unwrap();
+    assert!(frame(&session, Language::En).contains("Run→Walk  4.50 s"));
+    session.key('d').unwrap();
+    assert!(frame(&session, Language::En).contains("Walk  4.00 s"));
+    session.replay("dddd").unwrap();
+    assert_eq!(session.mission.world.elapsed_moves(), 500);
+    assert_eq!(session.mission.phase, Phase::ReachRelay);
+    for language in [Language::Ko, Language::En] {
+        let screen = frame(&session, language);
+        assert!(screen.contains(language.text("배터리를 챙겼습니다", "Battery secured.")));
+        assert!(screen.contains(language.text("걷기  [!] 달리기", "Walking  [!] Run")));
+    }
+}
+
+/// Stopping as the battery is picked up changes the next leg. Every step of
+/// this leg still used the running cost, so its estimate must say just Run.
+#[test]
+fn stopping_on_arrival_does_not_add_a_walking_segment() {
+    let mut session = runner(1284);
+    session.key('g').unwrap();
+    assert!(frame(&session, Language::En).contains("Walk  6.00 s"));
+    session.key('!').unwrap();
+    for language in [Language::Ko, Language::En] {
+        let screen = frame(&session, language);
+        assert!(screen.contains(language.text("달리기  3.00 s", "Run  3.00 s")));
+    }
+    session.replay("dddddd").unwrap();
+    assert_eq!(session.mission.world.elapsed_moves(), 300);
+    let next = frame(&session, Language::En);
+    assert!(next.contains("Low stamina. Now walking.") && next.contains("Walk  9.00 s"));
+    assert!(next.contains("* Battery × 1"));
+}
+
 /// A punch crosses the quarter-stamina threshold before a full second elapses.
 /// All three views must show the same warning and waiting must clear it again.
 #[test]

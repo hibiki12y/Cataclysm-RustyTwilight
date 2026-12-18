@@ -220,6 +220,41 @@ fn custom_survivor_recovers_across_a_save_boundary() {
     );
 }
 
+/// Resume halfway through a turn. The second running step reaches 10% before
+/// recovery. Gaining enough to run again must not silently change back to running.
+#[test]
+fn resume_running_across_exhaustion_and_manual_restart() {
+    let crt = Sandbox::new("");
+    let start = ["--survival", "--stamina", "1116"];
+    let first = crt.replay(&[&start[..], &["--replay", "!a", "--save", SAVE]].concat());
+    assert_eq!(first["elapsed_moves"], 50);
+    assert_eq!(first["survivor"]["stamina"], 1058);
+    assert_eq!(first["movement"]["mode"], "run");
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), first);
+    let second = crt.replay(&["--load", SAVE, "--replay", "d", "--save", SAVE]);
+    assert_eq!(second["elapsed_moves"], 100);
+    assert_eq!(second["survivor"]["stamina"], 1020);
+    assert_eq!(
+        second["movement"],
+        json!({"mode":"walk", "auto_stopped":true, "can_run":true})
+    );
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), second);
+    assert_eq!(
+        crt.replay(&["--load", SAVE, "--replay", "a"])["elapsed_moves"],
+        200
+    );
+    let resumed = crt.replay(&["--load", SAVE, "--replay", "!a"]);
+    assert_eq!(resumed["elapsed_moves"], 150);
+    assert_eq!(
+        resumed,
+        crt.replay(&[&start[..], &["--replay", "!ad!a"]].concat())
+    );
+    assert_eq!(
+        crt.replay(&["--load", SAVE, "--replay", "r"]),
+        crt.replay(&[&start[..], &["--replay", ""]].concat())
+    );
+}
+
 /// Resume with the bag open, switch both slots and save between strikes. Switching back
 /// beside a live guard must reproduce the damage and timing of an uninterrupted fight.
 #[test]
@@ -356,6 +391,7 @@ fn invalid_commands_leave_the_checkpoint_untouched() {
         &["--load", SAVE, "--replay", "dp", "--save", SAVE],
         &["--replay", "P"],
         &["--replay", "/s", "--save", SAVE],
+        &["--replay", "!", "--save", SAVE],
         &["--replay", "d", "--save", "."],
         &["--save", "missing-dir/slot.json"],
     ] {
@@ -408,8 +444,12 @@ fn previous_versions_are_neither_loaded_nor_overwritten() {
     crt.success(&["--save", SAVE]);
     let path = crt.dir.join(SAVE);
     let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    saved["game"].as_object_mut().unwrap().remove("survivor");
-    for version in ["0.4.0", "0.5.0", "0.6.0", "0.7.0", "0.8.0", "0.9.0"] {
+    for version in [
+        "0.10.0", "0.9.0", "0.8.0", "0.7.0", "0.6.0", "0.5.0", "0.4.0",
+    ] {
+        if version == "0.9.0" {
+            saved["game"].as_object_mut().unwrap().remove("survivor");
+        }
         saved["game"]["version"] = json!(version);
         let old = serde_json::to_vec(&saved).unwrap();
         fs::write(&path, &old).unwrap();
@@ -431,11 +471,12 @@ fn changed_stamina_settings_invalidate_checkpoints() {
     let rules = json!([
         {"type":"EXTERNAL_OPTION", "name":"PLAYER_MAX_STAMINA", "stype":"int", "value":9000},
         {"type":"EXTERNAL_OPTION", "name":"PLAYER_BASE_STAMINA_REGEN_RATE", "stype":"float", "value":21},
-        {"type":"EXTERNAL_OPTION", "name":"PLAYER_BASE_STAMINA_BURN_RATE", "stype":"int", "value":16}
+        {"type":"EXTERNAL_OPTION", "name":"PLAYER_BASE_STAMINA_BURN_RATE", "stype":"int", "value":16},
+        {"type":"EXTERNAL_OPTION", "name":"MIN_MOVE_COST", "stype":"int", "value":20}
     ]);
     fs::write(&path, rules.to_string()).unwrap();
     crt.success(&["--save", SAVE]);
-    for index in 0..3 {
+    for index in 0..rules.as_array().unwrap().len() {
         let mut changed = rules.clone();
         changed[index]["value"] = json!(25);
         fs::write(&path, changed.to_string()).unwrap();

@@ -2,6 +2,7 @@
 
 mod chase;
 mod items;
+mod movement;
 mod survivor;
 
 use anyhow::{ensure, Context, Result};
@@ -28,6 +29,7 @@ pub enum Action {
     Close(Direction),
     Wait,
     Bandage,
+    ToggleRun,
     ToggleGear(Item),
 }
 
@@ -37,6 +39,9 @@ pub enum Outcome {
     Opened,
     Closed,
     Waited,
+    Running,
+    Walking,
+    TooTired,
     Blocked,
     NoTarget,
     Hit,
@@ -68,6 +73,8 @@ pub struct World<'a> {
     player: Point,
     elapsed_moves: u64,
     survivor: Option<Survivor>,
+    running: bool,
+    stopped_running: bool,
     pub distance: Distance,
     zombies: Vec<Zombie>,
     hp: u16,
@@ -95,6 +102,8 @@ impl<'a> World<'a> {
             player,
             elapsed_moves: 0,
             survivor: None,
+            running: false,
+            stopped_running: false,
             distance: Distance::default(),
             zombies: Vec::new(),
             hp: PLAYER_MAX_HP,
@@ -227,9 +236,11 @@ impl<'a> World<'a> {
         self.last_hit = None;
         self.last_pickups.clear();
         self.healed = 0;
+        self.stopped_running = false;
         let mut cost = MOVES_PER_TURN;
         let result = match action {
             Action::Wait => Outcome::Waited,
+            Action::ToggleRun => return self.toggle_run(),
             Action::ToggleGear(item) => {
                 let count = self.count(item);
                 let (slot, equip, unequip) = match item {
@@ -294,9 +305,10 @@ impl<'a> World<'a> {
                     let step = self.map.step_cost(self.player, target, self.distance);
                     match (action, step) {
                         (Action::Step(_), Some(moves)) => {
+                            let diagonal = self.player.x != target.x && self.player.y != target.y;
+                            cost = self.adjust_step(moves, diagonal, self.running);
                             self.player = target;
                             self.last_pickups = self.items.take_at(target);
-                            cost = moves;
                             Outcome::Moved
                         }
                         (Action::Close(_), _) if self.map.change_door(target, false) => {

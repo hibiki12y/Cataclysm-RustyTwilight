@@ -1,4 +1,4 @@
-//! Base walking and recovery options from game_balance.jsonc.
+//! Movement and recovery options from game_balance.jsonc.
 
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
@@ -10,6 +10,8 @@ pub struct StaminaRules {
     pub maximum: u32,
     pub regen: u32,
     pub walk_burn: u32,
+    /// Minimum paid moves before restoring a diagonal's length.
+    pub min_move_cost: u32,
 }
 
 #[derive(Default)]
@@ -17,6 +19,7 @@ pub(super) struct Options {
     maximum: Option<u32>,
     regen: Option<u32>,
     walk_burn: Option<u32>,
+    min_move_cost: Option<u32>,
 }
 
 impl Options {
@@ -28,10 +31,21 @@ impl Options {
             "PLAYER_MAX_STAMINA" => (&mut self.maximum, "int"),
             "PLAYER_BASE_STAMINA_REGEN_RATE" => (&mut self.regen, "float"),
             "PLAYER_BASE_STAMINA_BURN_RATE" => (&mut self.walk_burn, "int"),
+            "MIN_MOVE_COST" => (&mut self.min_move_cost, "int"),
             _ => return Ok(()),
         };
         ensure!(slot.is_none(), "duplicate EXTERNAL_OPTION {name}");
         ensure!(record["stype"] == kind, "{name} expected stype {kind}");
+        if name == "MIN_MOVE_COST" {
+            // Character::run_cost clamps the option at one. Bound the time spent
+            // processing enemy turns from a single custom movement setting.
+            let n = record["value"]
+                .as_i64()
+                .and_then(|v| u16::try_from(v.max(1)).ok())
+                .context("MIN_MOVE_COST expected an integer up to 65535")?;
+            *slot = Some(u32::from(n));
+            return Ok(());
+        }
         // BN declares regeneration as a float. CRT supports deterministic whole points.
         let value = if kind == "float" {
             record["value"]
@@ -56,6 +70,7 @@ impl Options {
             maximum: self.maximum.unwrap_or(10_000),
             regen: self.regen.unwrap_or(20),
             walk_burn: self.walk_burn.unwrap_or(15),
+            min_move_cost: self.min_move_cost.unwrap_or(20),
         }
     }
 }

@@ -132,8 +132,7 @@ impl<'a> Mission<'a> {
         }
         for target in [battery, relay] {
             let route = trial
-                .map()
-                .route(trial.player(), target, trial.distance)
+                .walking_route(target)
                 .with_context(|| format!("seed {seed} has no route to {target:?}"))?;
             let mut expected = trial.elapsed_moves() + route.moves;
             for step in route.steps {

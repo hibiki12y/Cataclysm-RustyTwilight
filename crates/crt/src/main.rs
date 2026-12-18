@@ -60,6 +60,9 @@ In the valley, m toggles the overmap and g toggles guidance to the next goal.
 Step on * batteries, ! bandages or & mixed supplies to collect everything.
 Press i for inventory.
 In survival, step into Z (zombie), z (decayed) or B (tough) to strike.
+Press ! in movement mode to toggle running for free. Running needs over 10%
+stamina to start. Dropping to 10% or less on a step switches you back to walking.
+G estimates travel time at your current pace, including any switch back to walking.
 Walk left for the bat (e), cudgel (t) and wooden flail (z), or right for the
 leather jacket (v) and Kevlar vest (x). Check coverage and reach with i.
 With the flail, press / then a direction to strike up to two squares away.
@@ -306,8 +309,8 @@ fn main() -> Result<()> {
                 ));
                 let rules = data.stamina_rules();
                 suffix.push_str(&format!(
-                    " stamina_max={} stamina_regen={} walk_burn={}",
-                    rules.maximum, rules.regen, rules.walk_burn
+                    " stamina_max={} stamina_regen={} walk_burn={} min_move_cost={}",
+                    rules.maximum, rules.regen, rules.walk_burn, rules.min_move_cost
                 ));
                 for (item, name) in [
                     (Item::Bat, "bat"),
@@ -433,6 +436,11 @@ fn report(game: &Mission) -> serde_json::Value {
         result["survival"] = true.into();
         result["survivor"] = json!(survivor);
         result["survivor"]["stamina_max"] = game.world.stamina_max().into();
+        result["movement"] = json!({
+            "mode": if game.world.is_running() { "run" } else { "walk" },
+            "can_run": game.world.can_run(),
+            "auto_stopped": game.world.stopped_running(),
+        });
         result["hp"] = game.world.hp().into();
         result["kills"] = game.world.kills().into();
         let armor = game

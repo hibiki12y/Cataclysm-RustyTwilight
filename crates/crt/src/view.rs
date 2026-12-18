@@ -180,20 +180,33 @@ impl View {
         self.paint(color, symbol)
     }
 
-    fn objective(&self, phase: Phase) -> String {
+    fn objective(&self, session: &Session, cols: u16) -> String {
         let tr = |ko, en| self.language.text(ko, en);
+        let game = &session.mission;
+        let phase = game.phase;
+        let show_toggle =
+            game.world.survivor().is_some() && session.mode == Mode::Move && !phase.finished();
+        let compact = show_toggle && cols < 64;
         let (color, text) = match phase {
             Phase::FindBattery => (
                 AMBER,
                 tr(
-                    "* 배터리를 찾아 > 중계기로 가져가세요.",
+                    if compact {
+                        "* 배터리를 찾아 > 중계기로!"
+                    } else {
+                        "* 배터리를 찾아 > 중계기로 가져가세요."
+                    },
                     "Take the * battery to the > relay.",
                 ),
             ),
             Phase::ReachRelay => (
                 MINT,
                 tr(
-                    "배터리를 챙겼습니다. > 중계기로 이동하세요.",
+                    if compact {
+                        "배터리를 챙겼습니다. > 중계기로!"
+                    } else {
+                        "배터리를 챙겼습니다. > 중계기로 이동하세요."
+                    },
                     "Battery secured. Reach the > relay.",
                 ),
             ),
@@ -219,7 +232,29 @@ impl View {
                 ),
             ),
         };
-        self.paint(color, text)
+        let objective = self.paint(color, text);
+        if game.world.survivor().is_none() {
+            return objective;
+        }
+        // A bracketed key distinguishes the run command from the bandage map symbol.
+        // Paused screens and direction prompts show the mode without suggesting a toggle.
+        let (pace, key, tint) = if game.world.is_running() {
+            (
+                tr("달리기", "Running"),
+                tr("  [!] 걷기", "  [!] Walk"),
+                AMBER,
+            )
+        } else {
+            (tr("걷기", "Walking"), tr("  [!] 달리기", "  [!] Run"), MINT)
+        };
+        let mut gap = usize::from(cols).saturating_sub(1 + text.width() + pace.width());
+        let mut status = self.paint(tint, pace);
+        if show_toggle {
+            let available = game.world.is_running() || game.world.can_run();
+            gap = gap.saturating_sub(key.width());
+            status.push_str(&self.paint(if available { PALE } else { DIM }, key));
+        }
+        format!("{objective}{}{status}", " ".repeat(gap))
     }
 
     fn clock(&self, game: &Mission, title: &str) -> Vec<String> {
@@ -278,10 +313,10 @@ impl View {
         labels
     }
 
-    /// Use the spare line above the combat log so retaliation never hides a mixed pickup.
+    /// Keep picked-up items visible when the combat log reports a forced stop.
     fn pickup_line(&self, game: &Mission, cols: u16) -> String {
         let stacks = game.world.last_pickups();
-        if stacks.len() < 2 {
+        if stacks.is_empty() || (stacks.len() == 1 && !game.world.stopped_running()) {
             return String::new();
         }
         let mut names = String::new();
@@ -385,6 +420,15 @@ impl View {
             .into();
         };
         let text = match outcome {
+            Outcome::Running => tr("달리기를 시작합니다.", "Started running."),
+            Outcome::Walking => tr("걷기로 전환했습니다.", "Switched to walking."),
+            Outcome::TooTired => tr(
+                "지구력이 10%를 넘어야 달릴 수 있습니다.",
+                "Need over 10% stamina to run. Wait with 5.",
+            ),
+            Outcome::Moved if game.world.stopped_running() => {
+                tr("지구력 부족으로 걷기로 전환", "Low stamina. Now walking.")
+            }
             Outcome::Moved if game.world.last_pickups().len() > 1 => {
                 tr("보급품 획득", "Supplies collected.")
             }
@@ -535,7 +579,7 @@ impl View {
                 self.paint(RUST, "RUSTY TWILIGHT"),
                 subtitle
             ),
-            format!(" {}", self.objective(game.phase)),
+            format!(" {}", self.objective(session, cols)),
             match session.notice {
                 Some(Notice::Saved) => self.paint(MINT, tr(" 저장했습니다.", " Game saved.")),
                 Some(Notice::SaveFailed) => self.paint(

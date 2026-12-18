@@ -1,10 +1,10 @@
-//! Melee and walking costs for a medium human with two arms and no special traits.
+//! Combat and stamina for a medium human with two arms and no special traits.
 
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{Item, Outcome, World, MOVES_PER_TURN};
-use crate::{ArmorStats, BodyPart, Catalog, StaminaRules, WeaponStats};
+use crate::{ArmorStats, BodyPart, Catalog, WeaponStats};
 
 /// Validate deserialized profiles against the active catalog before calculating costs.
 /// World::set_survivor performs this check for simulation clients.
@@ -46,7 +46,7 @@ impl Survivor {
         u64::from(self.stamina) * 4 < u64::from(maximum)
     }
 
-    fn stamina_ratio(self, maximum: u32) -> f32 {
+    pub(super) fn stamina_ratio(self, maximum: u32) -> f32 {
         self.stamina.min(maximum) as f32 / maximum.max(1) as f32
     }
 
@@ -88,13 +88,6 @@ impl Survivor {
         let strength = 0.75 + 1.0 / (2.0 + f32::from(self.strength) * 0.25);
         (((weight + arms * 2 + 50) as f32 * skill * strength) as u32).max(50)
     }
-
-    /// Character::burn_move_stamina for unburdened walking, including the current
-    /// stamina modifier. BN truncates only after multiplying by the modifier.
-    pub fn walk_cost(self, moves: u32, rules: StaminaRules) -> u32 {
-        let modifier = (self.stamina_ratio(rules.maximum) + 1.0) / 2.0;
-        (f64::from(moves) * f64::from(rules.walk_burn) / 100.0 * f64::from(modifier)) as u32
-    }
 }
 
 impl World<'_> {
@@ -106,6 +99,8 @@ impl World<'_> {
         );
         survivor.validate(self.map.catalog())?;
         self.survivor = Some(survivor);
+        self.running = false;
+        self.stopped_running = false;
         Ok(())
     }
 
@@ -155,13 +150,19 @@ impl World<'_> {
         let rules = self.map.catalog().stamina_rules();
         let burn = match result {
             Outcome::Hit | Outcome::Killed => self.stamina_cost(),
-            Outcome::Moved => s.walk_cost(moves, rules),
+            Outcome::Moved => s.move_burn(moves, rules, self.running),
             _ => 0,
         };
         // A depleted survivor can still swing. Clamp the charge before recovering.
-        let remaining = u64::from(s.stamina.saturating_sub(burn));
-        s.stamina =
-            (remaining + turns * u64::from(rules.regen)).min(u64::from(rules.maximum)) as u32;
+        s.stamina = s.stamina.saturating_sub(burn);
+        // game::on_move_effects checks after the step, before any turn recovery.
+        // A stationary action such as a strike cannot trigger this transition.
+        if result == Outcome::Moved && self.running && !s.can_run(rules.maximum) {
+            self.running = false;
+            self.stopped_running = true;
+        }
+        s.stamina = (u64::from(s.stamina) + turns * u64::from(rules.regen))
+            .min(u64::from(rules.maximum)) as u32;
         self.survivor = Some(s);
     }
 }

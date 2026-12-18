@@ -15,26 +15,30 @@ pub(super) struct Guide {
     pub path: HashSet<Point>,
     first: Direction,
     moves: u64,
+    walks_after_run: bool,
 }
 
 impl Guide {
     pub fn plan(game: &Mission) -> Option<Self> {
         let world = &game.world;
-        let route = world
-            .map()
-            .route(world.player(), game.target()?, world.distance)?;
+        let route = world.walking_route(game.target()?)?;
         let first = *route.steps.first()?;
-        // Guidance prices walking and opening doors. Enemies may move before we get there.
+        // Price the walking path with the selected pace, stamina and partial turn.
+        // Enemies may move before we get there, so guidance excludes combat.
         let mut trial = world.navigation_copy();
         let mut path = HashSet::new();
+        let mut walks_after_run = false;
         for direction in route.steps {
+            // A stop on the last step still means we ran the entire route.
+            walks_after_run |= world.is_running() && !trial.is_running();
             trial.apply(Action::Step(direction));
             path.insert(trial.player());
         }
         Some(Self {
             path,
             first,
-            moves: route.moves,
+            moves: trial.elapsed_moves() - world.elapsed_moves(),
+            walks_after_run,
         })
     }
 }
@@ -245,19 +249,24 @@ impl View {
             }
             labels.push(format!("   {}", offset(self.language, here, target)));
             labels.push(match guide {
-                Some(plan) => self.paint(
-                    MINT,
-                    format!(
-                        "{}  {}  {} s",
-                        arrow(plan.first),
-                        if game.survival {
-                            tr("도보", "Walk")
-                        } else {
-                            tr("경로", "Route")
-                        },
-                        seconds(plan.moves)
-                    ),
-                ),
+                Some(plan) => {
+                    let label = if !game.survival {
+                        tr("경로", "Route")
+                    } else if plan.walks_after_run {
+                        tr("달리기→걷기", "Run→Walk")
+                    } else if game.world.is_running() {
+                        tr("달리기", "Run")
+                    } else {
+                        tr("도보", "Walk")
+                    };
+                    let dir = arrow(plan.first);
+                    let time = seconds(plan.moves);
+                    let mut text = format!("{dir}  {label}  {time} s");
+                    if text.width() > usize::from(SIDEBAR_COLS) {
+                        text = format!("{dir} {label} {time}s");
+                    }
+                    self.paint(MINT, text)
+                }
                 None => tr("G  경로 표시", "G  Show route").into(),
             });
         } else {

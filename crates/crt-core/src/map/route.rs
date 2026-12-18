@@ -23,6 +23,18 @@ impl Map<'_> {
     /// Plan a least-cost walk, allowing one ordinary door transition per visited square.
     /// The live map is unchanged. A second leg should be planned after playing the first.
     pub fn route(&self, from: Point, to: Point, distance: Distance) -> Option<Route> {
+        self.route_with(from, to, distance, |base, _| base)
+    }
+
+    /// Apply the same character modifiers to each edge and to the A* lower bound.
+    /// Opening a door still costs one whole turn, separate from entering its square.
+    pub(crate) fn route_with(
+        &self,
+        from: Point,
+        to: Point,
+        distance: Distance,
+        adjust: impl Fn(u32, bool) -> u32,
+    ) -> Option<Route> {
         let origin = self.index(from)?;
         let target = self.index(to)?;
         self.cells[origin].move_cost()?;
@@ -41,10 +53,13 @@ impl Map<'_> {
         passable[target]?;
         // Even the unobstructed route must pay the cheapest tile cost on every step.
         let min = passable.iter().flatten().map(|p| p.cost).min()?;
+        let step_cost =
+            |start, end, diagonal| adjust(distance.cost(start, end, diagonal), diagonal);
+        let diagonal = u64::from(step_cost(min, min, true));
+        let straight = u64::from(step_cost(min, min, false));
         let estimate = |p: Point| {
             let (dx, dy) = (p.x.abs_diff(to.x), p.y.abs_diff(to.y));
-            u64::from(dx.min(dy)) * u64::from(distance.cost(min, min, true))
-                + u64::from(dx.abs_diff(dy)) * u64::from(distance.cost(min, min, false))
+            u64::from(dx.min(dy)) * diagonal + u64::from(dx.abs_diff(dy)) * straight
         };
         let width = usize::from(self.width);
         let mut costs = vec![u64::MAX; self.cells.len()];
@@ -87,9 +102,9 @@ impl Map<'_> {
                 };
                 let Some(end) = passable[index] else { continue };
                 let diagonal = next.x != pos.x && next.y != pos.y;
-                let step = distance.cost(start.cost, end.cost, diagonal);
-                let price = step + if end.opens { MOVES_PER_TURN } else { 0 };
-                let new_cost = spent + u64::from(price);
+                let step = step_cost(start.cost, end.cost, diagonal);
+                let door = if end.opens { MOVES_PER_TURN } else { 0 };
+                let new_cost = spent + u64::from(step) + u64::from(door);
                 if new_cost < costs[index] {
                     costs[index] = new_cost;
                     previous[index] = Some((current, dir));

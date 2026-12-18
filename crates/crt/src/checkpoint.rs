@@ -127,7 +127,8 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         game.actions
             .chars()
             .all(|key| "123456789wasdhjklyubnoc.".contains(key)
-                || (game.survival && (matches!(key, 'f' | '/') || gear_for_key(key).is_some()))),
+                || (game.survival
+                    && (matches!(key, 'f' | '/' | '!') || gear_for_key(key).is_some()))),
         "invalid saved action"
     );
     Ok(game)

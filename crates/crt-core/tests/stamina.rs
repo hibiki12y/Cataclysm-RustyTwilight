@@ -62,7 +62,8 @@ fn only_named_stamina_options_override_defaults() {
         StaminaRules {
             maximum: 4321,
             regen: 9,
-            walk_burn: 15
+            walk_burn: 15,
+            min_move_cost: 20,
         }
     );
     let survivor = Survivor::new(&data);
@@ -102,6 +103,27 @@ fn malformed_and_duplicate_stamina_options_name_the_setting() {
         }
         let error = catalog(vec![option(name, "string", json!(3))]).unwrap_err();
         assert!(format!("{error:#}").contains("stype"), "{error:#}");
+    }
+}
+
+/// The move floor follows BN's clamp to one. Reject duplicate, malformed or
+/// excessive values before any player action can trigger enemy processing.
+#[test]
+fn minimum_move_cost_is_a_bounded_integer() {
+    let setting = |value| option("MIN_MOVE_COST", "int", value);
+    for (value, expected) in [(-1, 1), (0, 1), (75, 75), (65535, 65535)] {
+        let data = catalog(vec![setting(json!(value))]).unwrap();
+        assert_eq!(data.stamina_rules().min_move_cost, expected);
+    }
+    for rows in [
+        vec![setting(json!(1)), setting(json!(1))],
+        vec![option("MIN_MOVE_COST", "float", json!(20))],
+        vec![setting(json!(65536))],
+        vec![setting(json!(1.5))],
+        vec![setting(json!(null))],
+    ] {
+        let error = catalog(rows).unwrap_err();
+        assert!(format!("{error:#}").contains("MIN_MOVE_COST"));
     }
 }
 
@@ -284,7 +306,7 @@ fn equipped_armor_changes_previews_and_reach_costs() {
 }
 
 /// Walking uses the current stamina fraction and retains the diagonal remainder.
-/// The third diagonal crosses two turns while every step still takes 142 moves.
+/// Character::run_cost turns 142 base moves into 141. The third step crosses two turns.
 #[test]
 fn walking_uses_catalog_rates_and_turn_boundaries() {
     let data = catalog(vec![
@@ -300,9 +322,9 @@ fn walking_uses_catalog_rates_and_turn_boundaries() {
     })
     .unwrap();
     for (direction, elapsed, expected) in [
-        (SouthEast, 142, 194),
-        (NorthWest, 284, 188),
-        (SouthEast, 426, 189),
+        (SouthEast, 141, 194),
+        (NorthWest, 282, 188),
+        (SouthEast, 423, 189),
     ] {
         assert_eq!(w.apply(Step(direction)), Outcome::Moved);
         assert_eq!((w.elapsed_moves(), stamina(&w)), (elapsed, expected));

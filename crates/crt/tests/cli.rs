@@ -53,6 +53,7 @@ fn checks_game_data() {
         "stamina_max=10000",
         "stamina_regen=20",
         "walk_burn=15",
+        "min_move_cost=20",
         "bat_damage=26",
         "bat_attack_cost=111",
         "bat_weight_mg=1133000",
@@ -333,6 +334,7 @@ fn invalid_arguments_return_failure() {
     assert!(help.contains("place_loot") && help.contains("& mixed supplies"));
     assert!(help.contains("wooden flail (z)") && help.contains("press / then a direction"));
     assert!(help.contains("leather jacket (v)") && help.contains("Kevlar vest (x)"));
+    assert!(help.contains("Press !") && help.contains("over 10%"));
     for flag in ["--strength", "--dexterity", "--melee", "--stamina"] {
         assert!(help.contains(flag));
     }
@@ -393,7 +395,7 @@ fn overmap_defaults_follow_the_selected_mode() {
     assert!(!preview.contains("HP "));
     let survival = success(&["--overmap", "--survival", "--lang", "en"]);
     assert!(survival.lines().next().unwrap().ends_with("Seed 42"));
-    assert!(survival.contains("HP 100/100") && survival.contains("285.00 s"));
+    assert!(survival.contains("HP 100/100") && survival.contains("284.00 s"));
     let explicit = success(&["--survival", "--seed", "0", "--overmap", "--lang", "en"]);
     assert!(explicit.lines().next().unwrap().ends_with("Seed 0"));
     assert!(explicit.contains("HP 100/100"));
@@ -462,6 +464,65 @@ fn tired_survivors_recover_only_as_time_passes() {
     assert_eq!(replay("0", "")["equipment"]["attack_cost"], 88);
 }
 
+/// A single floor step shows the cost of each pace. A door still takes a full
+/// turn to open, and a stationary gear change receives ordinary turn recovery.
+#[test]
+fn replay_distinguishes_running_from_non_movement_actions() {
+    let start = survival_replay("!");
+    assert_eq!(start["elapsed_moves"], 0);
+    assert_eq!(start["survivor"]["stamina"], 10000);
+    assert_eq!(
+        start["movement"],
+        json!({"mode":"run", "can_run":true, "auto_stopped":false})
+    );
+    let sprint = survival_replay("!a");
+    let walk = survival_replay("a");
+    assert_eq!(sprint["player"], walk["player"]);
+    assert_eq!(sprint["inventory"], walk["inventory"]);
+    assert_eq!(sprint["elapsed_moves"], 50);
+    assert_eq!(walk["elapsed_moves"], 100);
+    assert_eq!(sprint["survivor"]["stamina"], 9895);
+    assert_eq!(walk["survivor"]["stamina"], 10000);
+    let wield = survival_replay("!ae");
+    assert_eq!(wield["elapsed_moves"], 150);
+    assert_eq!(wield["survivor"]["stamina"], 9915);
+    assert_eq!(wield["movement"], sprint["movement"]);
+    let door = survival_replay("!ssss");
+    assert_eq!(door["player"], survival_replay("ssss")["player"]);
+    assert_eq!(door["elapsed_moves"], 250);
+    assert_eq!(door["movement"]["mode"], "run");
+    assert_eq!(survival_replay("b")["elapsed_moves"], 141);
+    assert_eq!(survival_replay("!b")["elapsed_moves"], 70);
+}
+
+/// At exactly 10% starting a run is denied. Waiting restores eligibility, and
+/// switching back to a walk on the next step does not charge for two actions.
+#[test]
+fn running_has_a_strict_threshold_and_does_not_resume_after_rest() {
+    let replay = |keys| -> Value {
+        serde_json::from_str(&success(&[
+            "--survival",
+            "--stamina",
+            "1000",
+            "--replay",
+            keys,
+        ]))
+        .unwrap()
+    };
+    let denied = replay("!");
+    assert_eq!(denied, replay(""));
+    assert_eq!(denied["movement"]["can_run"], false);
+    let ready = replay("!.");
+    assert_eq!(ready["movement"]["mode"], "walk");
+    assert_eq!(ready["movement"]["can_run"], true);
+    let stopped = replay("!.!a");
+    assert_eq!(stopped["elapsed_moves"], 150);
+    assert_eq!(stopped["movement"]["auto_stopped"], true);
+    assert_eq!(stopped["movement"]["mode"], "walk");
+    let recovered = replay("!.!a 55");
+    assert_eq!(recovered["movement"], ready["movement"]);
+}
+
 /// Generate and play a route with changing swing times, including the slowest opening profile.
 #[test]
 fn survival_route_uses_the_requested_stats_and_initial_stamina() {
@@ -484,9 +545,9 @@ fn survival_route_uses_the_requested_stats_and_initial_stamina() {
     let result: Value =
         serde_json::from_str(&success(&[&args[..], &["--replay", &keys]].concat())).unwrap();
     assert_eq!(result["phase"], "transmitted");
-    assert_eq!(result["elapsed_moves"], 20603);
-    assert_eq!(result["remaining_moves"], 8297);
-    assert_eq!(result["survivor"]["stamina"], 1801);
+    assert_eq!(result["elapsed_moves"], 20570);
+    assert_eq!(result["remaining_moves"], 8230);
+    assert_eq!(result["survivor"]["stamina"], 1782);
 }
 
 /// Collect the same gear before either fight so the clock differs only by the swing cost.
@@ -557,8 +618,8 @@ fn survival_restart_restores_combat_and_replay() {
     );
     assert_eq!(won["phase"], "transmitted");
     assert_eq!(won["player"], json!([114, 29]));
-    assert_eq!(won["elapsed_moves"], 20318);
-    assert_eq!(won["remaining_moves"], 8182);
+    assert_eq!(won["elapsed_moves"], 20285);
+    assert_eq!(won["remaining_moves"], 8115);
     assert_eq!(won["hp"], 59);
     assert_eq!(won["kills"], 2);
     assert_eq!(won["zombies"].as_array().unwrap().len(), 6);

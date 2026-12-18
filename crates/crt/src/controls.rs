@@ -1,5 +1,5 @@
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, Direction, Item};
+use crt_core::{Action, Direction, Item, Outcome};
 
 use crate::mission::Mission;
 
@@ -82,7 +82,7 @@ pub struct Session<'a> {
     pub mode: Mode,
     pub guide: bool,
     pub notice: Option<Notice>,
-    // Only completed actions affect the simulation. Keep one failed attempt for the status line.
+    // Retain paid actions, successful pace changes and one failed attempt for the status line.
     commands: String,
     committed: usize,
 }
@@ -118,7 +118,16 @@ impl<'a> Session<'a> {
         }
         self.commands.push(key);
         self.mission.apply(action);
-        if self.mission.last.is_some_and(|(_, cost)| cost > 0) {
+        if let Some((outcome, cost)) = self.mission.last {
+            if matches!(outcome, Outcome::Running | Outcome::Walking) {
+                // Between paid actions, three successful toggles are equivalent to one.
+                // Keep a pair when the last message reports a return to the original pace.
+                if self.commands.ends_with("!!!") {
+                    self.commands.truncate(self.commands.len() - 2);
+                }
+            } else if cost == 0 {
+                return;
+            }
             self.committed = self.commands.len();
         }
     }
@@ -145,6 +154,7 @@ impl<'a> Session<'a> {
                     step_key(d)
                 }
                 Action::Wait => '5',
+                Action::ToggleRun => '!',
                 Action::Bandage => 'f',
                 Action::ToggleGear(item) => gear_key(item),
             };
@@ -184,6 +194,10 @@ impl<'a> Session<'a> {
             }
             'f' if self.mission.survival => {
                 self.act(key, Action::Bandage);
+                return Ok(());
+            }
+            '!' if self.mission.survival && self.mode == Mode::Move => {
+                self.act(key, Action::ToggleRun);
                 return Ok(());
             }
             'm' if self.mission.valley.is_some() => {

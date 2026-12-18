@@ -255,6 +255,62 @@ fn checkpoints_preserve_free_actions_and_pending_doors() {
     );
 }
 
+/// A successful toggle has no time cost but changes future moves. Repeated toggles
+/// and failed gear selections must not fill a save or discard the final pace.
+#[test]
+fn free_pace_changes_survive_compaction_and_reload() {
+    use crt_core::Outcome;
+    let mut run = survival(42);
+    let reload = |s: &Session| {
+        checkpoint::decode(&checkpoint::encode(catalog(), s).unwrap(), catalog()).unwrap()
+    };
+    let start = crate::report(&run.mission);
+    run.replay(&"!e".repeat(70_000)).unwrap();
+    assert_eq!(run.commands(), "!!e");
+    assert_eq!(crate::report(&run.mission), start);
+    run = reload(&run);
+    run.replay("!").unwrap();
+    assert_eq!(run.commands(), "!");
+    assert_eq!(run.mission.last, Some((Outcome::Running, 0)));
+    run = reload(&run);
+    assert!(run.mission.world.is_running());
+    assert_eq!(run.mission.last, Some((Outcome::Running, 0)));
+    run.replay("a ! ! !").unwrap();
+    assert_eq!(run.commands(), "!a!");
+    assert_eq!(run.mission.last, Some((Outcome::Walking, 0)));
+    run = reload(&run);
+    run.replay("d").unwrap();
+    assert_eq!(run.mission.world.elapsed_moves(), 150);
+    assert!(!run.mission.world.is_running());
+    run.replay("!r").unwrap();
+    assert_eq!(run.commands(), "");
+    assert_eq!(crate::report(&run.mission), start);
+}
+
+/// The pace key must never consume a pending direction or alter a paused mission.
+#[test]
+fn pace_key_is_only_active_in_survival_movement() {
+    for mut session in [Session::new(Mission::new(catalog()).unwrap()), valley(42)] {
+        assert!(session.key('!').is_err());
+        assert!(crate::report(&session.mission).get("movement").is_none());
+    }
+    for key in ['i', 'm', 'o', 'c', '/'] {
+        let mut session = survival(42);
+        session.key('!').unwrap();
+        session.key(key).unwrap();
+        let mode = session.mode;
+        assert!(session.key('!').is_err(), "{key}");
+        assert_eq!(session.mode, mode);
+        assert!(session.mission.world.is_running());
+        assert_eq!(session.commands(), "!");
+    }
+    let mut session = survival(42);
+    session.replay(&session.solution()).unwrap();
+    let complete = crate::report(&session.mission);
+    session.key('!').unwrap();
+    assert_eq!(crate::report(&session.mission), complete);
+}
+
 /// Failed selections cost nothing. A carried item can be toggled from the paused inventory.
 #[test]
 fn shelter_gear_can_be_removed_re_equipped_and_reset() {
@@ -462,7 +518,7 @@ fn cabin_loot_is_restored_on_reload_and_restart() {
         assert_eq!((world.count(Item::Bandage), world.count(Item::Bat)), (6, 2));
         assert!(world.bat_equipped() && world.jacket_equipped());
         assert_eq!((world.attack_damage(), world.protection()), (66, 3));
-        assert_eq!((world.hp(), world.elapsed_moves()), (90, 6574));
+        assert_eq!((world.hp(), world.elapsed_moves()), (90, 6570));
     }
     resumed = reload(&resumed);
     for (cols, rows) in [(56, 21), (80, 24)] {
@@ -491,7 +547,43 @@ fn survival_route_through_sustained_attacks() {
     run.replay(&run.solution()).unwrap();
     assert_eq!(run.mission.phase, Phase::Transmitted);
     assert_eq!(run.mission.world.hp(), 42);
-    assert_eq!(run.mission.world.elapsed_moves(), 22_540);
+    assert_eq!(run.mission.world.elapsed_moves(), 22_463);
+}
+
+/// The seed 42 walking solution also works when starting at a run. Save on each
+/// side of the automatic slowdown and compare the rest of the fight and trip.
+#[test]
+fn running_to_the_relay_survives_a_mid_route_slowdown() {
+    let mut run = survival(42);
+    let keys = run.solution();
+    let mut direct = survival(42);
+    direct.replay(&format!("!{keys}")).unwrap();
+    assert_eq!(direct.mission.phase, Phase::Transmitted);
+    assert_eq!(direct.mission.world.elapsed_moves(), 13_680);
+    assert_eq!(direct.mission.world.hp(), 65);
+    assert_eq!(direct.mission.world.kills(), 1);
+    let mut stopped = false;
+    run.key('!').unwrap();
+    for key in keys.chars() {
+        let before = run.mission.world.is_running();
+        run.key(key).unwrap();
+        if run.mission.world.stopped_running() {
+            assert!(before && !stopped);
+            stopped = true;
+            assert!(!run.mission.world.is_running());
+        }
+        if run.mission.world.stopped_running() || run.mission.world.elapsed_moves() == 50 {
+            let bytes = checkpoint::encode(catalog(), &run).unwrap();
+            let restored = checkpoint::decode(&bytes, catalog()).unwrap();
+            assert_eq!(
+                crate::report(&run.mission),
+                crate::report(&restored.mission)
+            );
+            run = restored;
+        }
+    }
+    assert!(stopped);
+    assert_eq!(crate::report(&run.mission), crate::report(&direct.mission));
 }
 
 /// A reach key after death must leave the inventory and overmap accessible.
