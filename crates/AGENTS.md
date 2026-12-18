@@ -7,7 +7,7 @@
   on its own and seed 42 with `--survival`. An explicit `--seed` takes precedence in both modes.
 - Check both languages at 56×21 and 80×24 after sidebar changes. At the minimum size only
   14 map rows are visible, so assert that key hints appear as well as checking line widths.
-- Test saves with a separate data directory. The catalog scans every JSON file under its root,
+- Test saves with a separate data directory. The catalog scans every .json and .jsonc file under its root,
   so keep checkpoints outside it and check explicit autosave paths before entering the terminal.
 - Check data-dependent assumptions against the checkout. In particular, passability and
   transparency are independent. An open cardboard door is passable and still blocks sight.
@@ -15,3 +15,7 @@
   Keep the baseline and any deliberate differences in `crates/README.md` up to date.
 - For C++ mapgen comparisons, set `disable_mapgen = false` after `clear_all_state()` with
   `restore_on_out_of_scope`. Otherwise the Catch runner substitutes a grass field for every id.
+- Check mapgen ranges against both `jmapgen_int` constructors. A one-element coordinate array
+  is fixed, while a one-element array for a defaulted field retains its default upper endpoint.
+- Check placement markers against the underlying furniture and terrain glyphs. For example,
+  `lab_escape_cells` uses `&` for furniture as well as for overlapping placements in the overlay.

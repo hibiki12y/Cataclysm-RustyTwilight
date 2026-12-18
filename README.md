@@ -3,7 +3,8 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.5.0** you can wield a baseball bat and wear a leather jacket against three kinds of zombies.
+In **v0.6.0** you can [preview item and monster locations on BN maps](#preview-bn-maps)
+or export the placements as JSON.
 
 In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
 then cross the river to send a rescue signal from the radio tower `>`. Five regular zombies `Z`
@@ -96,23 +97,23 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-**Upgrading from v0.4?** CRT v0.5.0 refuses to load or overwrite saves from other versions.
+**Upgrading from v0.5?** CRT v0.6.0 cannot load or overwrite saves from other versions.
 If `crt-save.json` holds an older mission, start a new one with a separate save path.
 
 ```sh
-cargo run --locked -- --survival --save crt-v05.json --lang en
+cargo run --locked -- --survival --save crt-v06.json --lang en
 ```
 
 To try saving and resuming without an interactive terminal, run these two commands.
 
 ```sh
-cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v05.json
-cargo run --quiet --locked -- --load demo-v05.json --replay if
+cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v06.json
+cargo run --quiet --locked -- --load demo-v06.json --replay if
 ```
 
 The first command saves just after the first kill with both items equipped. The second opens your
 inventory, uses a bandage and prints the result as JSON. You have 100 HP and two bandages.
-Omitting `--save` leaves `demo-v05.json` unchanged.
+Omitting `--save` leaves `demo-v06.json` unchanged.
 
 `--load` and `--save` work only with regular play or `--replay`. A save includes its seed and mode,
 so omit `--seed` and `--survival` when loading. The replay input cannot contain `p`.
@@ -161,16 +162,35 @@ In survival mode, `equipment` shows the weapon, armor, attack damage and protect
 `zombies` gives a surviving enemy's BN ID, position and HP. When you carry items, `inventory`
 lists counts by BN ID, including equipped gear. Every 100 `elapsed_moves` is one game second.
 
+## Preview BN maps
+
+Choose an ID from `--list-maps` to preview a 24×24 section of terrain and furniture.
+This checkout has **1,307 IDs** from **731 supported mapgen records**. The default seed is 0.
+
 ```sh
 cargo run --locked -- --list-maps
 cargo run --locked -- --mapgen radio_tower --seed 42 --lang en
+cargo run --locked -- --mapgen stadium_1_2 --seed 42 --spawns map --lang en
+cargo run --locked -- --mapgen lab_escape_cells --spawns json
+```
+
+The preview reads BN's singular placement rules (`item`, `monster`, `place_item` and `place_monster`).
+The playable missions keep their own item and enemy layouts.
+
+- `--spawns map` marks items and monsters on the map and lists each placement below it.
+  In the stadium example, look for zombies at (11, 12) and cleats at (16, 17).
+- `--spawns json` lists the kind, BN ID, position and count of each placement in `spawns`.
+  The top left is `[0, 0]`. The x coordinate increases to the right and y increases downward.
+
+```sh
 cargo run --locked -- --check-data
 cargo test --workspace --locked
 ```
 
-The preview shows a 24×24 section of BN terrain and furniture. Use `--data-dir PATH` to select
-another BN `data/json` directory. With the [BN build dependencies](docs/en/dev/building/cmake.md)
-and [just](https://just.systems/), run `just crt-compare` to compare Rust results with the C++ engine.
+Use `--data-dir PATH` to select another BN `data/json` directory.
+With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
+run `just crt-compare` to compare Rust results with the C++ engine. The **8,558 checks** include
+19 new fixed item and monster placements across six maps.
 
 CRT supports single-level missions with doors, zombie pursuit, melee combat, gear, batteries and
 bandages. Full BN world generation, the complete BN combat rules, mods and BN save files remain
