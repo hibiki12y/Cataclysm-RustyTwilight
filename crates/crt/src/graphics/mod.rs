@@ -7,6 +7,7 @@ mod draw;
 mod settings;
 mod slots;
 mod terrain;
+pub(crate) mod title;
 
 /// The three alternate slots have their own primary and backup paths.
 pub(crate) fn protect_slots(
@@ -500,7 +501,25 @@ pub fn play<'a>(
         maps,
         load,
     };
-    let root = asset_root(slot.data_dir)?;
+    with_window(slot.data_dir, language, slot.path, |window| {
+        window.play(session, &mut storage)
+    })
+}
+
+struct Window<'a, 'tex, 'ttf> {
+    client: &'a mut Client,
+    display: &'a mut Display<'tex, 'ttf>,
+    events: &'a mut sdl2::EventPump,
+    root: &'a Path,
+}
+
+fn with_window(
+    data_dir: &Path,
+    language: Language,
+    manual: &Path,
+    run: impl FnOnce(&mut Window) -> Result<()>,
+) -> Result<()> {
+    let root = asset_root(data_dir)?;
     let sdl = sdl2::init().map_err(anyhow::Error::msg)?;
     let video = sdl.video().map_err(anyhow::Error::msg)?;
     let _image = sdl2::image::init(sdl2::image::InitFlag::PNG).map_err(anyhow::Error::msg)?;
@@ -518,50 +537,67 @@ pub fn play<'a>(
     canvas.set_logical_size(WIDTH, HEIGHT)?;
     canvas.set_blend_mode(BlendMode::Blend);
     let creator = canvas.texture_creator();
-    let mut client = Client::new(&sdl, &root, language, slot.path);
+    let mut client = Client::new(&sdl, &root, language, manual);
     let mut display = Display::new(canvas, &creator, &fonts, &root, client.prefs.tiles)?;
     let mut events = sdl.event_pump().map_err(anyhow::Error::msg)?;
-    let mut panel = Panel::new(session, client.language);
-    loop {
-        if display.tileset != client.prefs.tiles {
-            match display.set_tiles(&root, client.prefs.tiles) {
-                Ok(()) => {}
-                Err(e) => {
-                    client.error = Some(e.to_string());
-                    client.prefs.tiles = display.tileset;
-                    client.persist();
+    run(&mut Window {
+        client: &mut client,
+        display: &mut display,
+        events: &mut events,
+        root: &root,
+    })
+}
+
+impl Window<'_, '_, '_> {
+    fn play<'a>(&mut self, session: &mut Session<'a>, storage: &mut Storage<'a, '_>) -> Result<()> {
+        let Window {
+            client,
+            display,
+            events,
+            root,
+        } = self;
+        let mut panel = Panel::new(session, client.language);
+        loop {
+            if display.tileset != client.prefs.tiles {
+                match display.set_tiles(root, client.prefs.tiles) {
+                    Ok(()) => {}
+                    Err(e) => {
+                        client.error = Some(e.to_string());
+                        client.prefs.tiles = display.tileset;
+                        client.persist();
+                    }
+                }
+            }
+            display.draw(session, client, &panel)?;
+            let event = if let Some((started, _, _)) = client.camera.motion {
+                if started.elapsed() >= Duration::from_millis(135) {
+                    client.camera.motion = None;
+                }
+                events.wait_event_timeout(12)
+            } else {
+                Some(events.wait_event())
+            };
+            if let Some(event) = event {
+                if let Some(cmd) = client.event(event, session, display) {
+                    if !client.command(cmd, session, storage) {
+                        break;
+                    }
+                    // Camera animation, dragging and hovering leave the game unchanged.
+                    if matches!(
+                        cmd,
+                        Command::Scroll(_)
+                            | Command::Key(_)
+                            | Command::Open(_)
+                            | Command::Back
+                            | Command::Load
+                            | Command::Save
+                            | Command::Language
+                    ) {
+                        panel = Panel::new(session, client.language);
+                    }
                 }
             }
         }
-        display.draw(session, &client, &panel)?;
-        let event = if let Some((started, _, _)) = client.camera.motion {
-            if started.elapsed() >= Duration::from_millis(135) {
-                client.camera.motion = None;
-            }
-            events.wait_event_timeout(12)
-        } else {
-            Some(events.wait_event())
-        };
-        if let Some(event) = event {
-            if let Some(cmd) = client.event(event, session, &display) {
-                if !client.command(cmd, session, &mut storage) {
-                    break;
-                }
-                // Camera animation, dragging and hovering leave the game unchanged.
-                if matches!(
-                    cmd,
-                    Command::Scroll(_)
-                        | Command::Key(_)
-                        | Command::Open(_)
-                        | Command::Back
-                        | Command::Load
-                        | Command::Save
-                        | Command::Language
-                ) {
-                    panel = Panel::new(session, client.language);
-                }
-            }
-        }
+        Ok(())
     }
-    Ok(())
 }

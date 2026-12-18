@@ -356,6 +356,8 @@ fn replay_file(path: &Path) -> Result<String> {
 fn main() -> Result<()> {
     let mut command = Command::Play;
     let mut graphics = false;
+    #[cfg(feature = "graphics")]
+    let mut title = true;
     let mut language = Language::default();
     let mut seed = None;
     let mut spawns = None;
@@ -388,11 +390,18 @@ fn main() -> Result<()> {
     let mut autosave_path = None;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
+        #[cfg(feature = "graphics")]
+        {
+            title &= matches!(
+                arg.to_str(),
+                Some("--graphics" | "--lang" | "--data-dir" | "--save" | "--autosave")
+            );
+        }
         let selected = match arg.to_str() {
             Some("-h" | "--help") => {
                 println!("{NAME}\n\n{HELP}");
                 #[cfg(feature = "graphics")]
-                println!("  --graphics       Open the SDL client (F1 settings, F2 language, F3 save slots)");
+                println!("  --graphics       Open the SDL title screen. Add --campaign or --load PATH to play directly.\n                   F1 settings, F2 language, F3 save slots");
                 return Ok(());
             }
             Some("-V" | "--version") => {
@@ -997,6 +1006,15 @@ fn main() -> Result<()> {
     } else if matches!(command, Command::Overmap) {
         seed.get_or_insert(0);
     }
+    #[cfg(feature = "graphics")]
+    if graphics && title {
+        return graphics::title::run(
+            &data_dir,
+            language,
+            save_path.as_deref(),
+            autosave_path.as_deref(),
+        );
+    }
     let saved = load_path
         .as_deref()
         .map(|path| checkpoint::load(path).with_context(|| format!("loading {}", path.display())))
@@ -1010,14 +1028,7 @@ fn main() -> Result<()> {
         }
         None => Catalog::load_with_maps(&data_dir).context(DATA_HINT),
     };
-    let load_start_maps = || match &plan {
-        Some(plan) => {
-            let pair = plan.load_with_start_maps()?;
-            compat::check_core(&pair.0, &data_dir)?;
-            Ok(pair)
-        }
-        None => Catalog::load_with_start_maps(&data_dir).context(DATA_HINT),
-    };
+    let load_start_maps = || compat::start_maps(&data_dir, plan.as_ref());
     let load = || match &plan {
         Some(plan) => {
             let catalog = plan.load_for_mission()?;

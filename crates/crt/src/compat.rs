@@ -206,6 +206,22 @@ impl Options {
     }
 }
 
+/// Both direct play and the graphical title screen must resolve the same
+/// maps, including the selected mods' starting locations and buildings.
+pub fn start_maps(
+    data_dir: &Path,
+    plan: Option<&ModPlan>,
+) -> Result<(Catalog, crt_core::MapLibrary)> {
+    match plan {
+        Some(plan) => {
+            let pair = plan.load_with_start_maps()?;
+            check_core(&pair.0, data_dir)?;
+            Ok(pair)
+        }
+        None => Catalog::load_with_start_maps(data_dir).context(crate::DATA_HINT),
+    }
+}
+
 pub fn check_core(data: &Catalog, data_dir: &Path) -> Result<()> {
     ensure!(
         data.source() == Some(data_dir.canonicalize()?.as_path()),

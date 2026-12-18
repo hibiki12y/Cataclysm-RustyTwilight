@@ -3,18 +3,16 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.36.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
-You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
-You can [treat injuries to individual body parts](#treat-a-wound).
-You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
-In survival mode, you can [wear gloves and switch your shield between arms](#wear-gloves-and-a-shield).
-Melee weapons can wear out and break. [Check the condition of each weapon](#check-weapon-wear) before your next fight.
-You can also [charge and discharge individual batteries](#charge-and-discharge-batteries).
-Start with `--survival --water-kit` to [pour clean water between containers](#pour-water-between-containers).
-Use `--manual-pickup` to [pick up individual items, split bandages and manage your load](#pick-up-and-drop-items).
-With the default shelter gear, type `,13.` to take just the second bolted bat one square north.
-You can also [inspect 6,167 BN item types and choose a shelter item](#choose-a-shelter-item)
-and [preview loot and monster groups on BN maps](#preview-bn-maps).
+In **v0.37.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+Both clients can [open the same save](#save-and-resume-a-mission).
+
+```sh
+cargo run --release --locked -- --campaign --lang en --save twilight.json
+```
+
+- [Explore](#explore-beyond-the-valley), [find food](#eat-drink-and-sleep), [craft](#craft-and-cook-in-the-shelter) and [build a home](#build-power-the-shelter-and-grow-food).
+- [Recruit a companion](#travel-with-a-survivor), [take a job](#visit-a-mission-site-and-report-back) or [drive](#drive-and-service-a-vehicle).
+- [Bring a BN survivor and load mods](#bring-a-bn-survivor-and-load-mods) or [try the shorter survival mission](#play-survival-mode).
 
 In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
 then cross the river to send a rescue signal from the radio tower `>`. Five regular zombies `Z`
@@ -33,8 +31,16 @@ Keep `gfx/`, `data/font/unifont.ttf` and `data/sound/Basic/` beside the game dat
 
 ```sh
 sudo apt-get install libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev libsdl2-mixer-dev
-cargo run --release --locked --features graphics -- --graphics --campaign --lang en
+cargo run --release --locked --features graphics -- --graphics --lang en
 ```
+
+Press **N** or click **New game**. Choose a seed, scenario, profession, sex and starting location.
+Review the starting gear, choose a skill and adjust its level. The first purchase raises it to level 2.
+Use **L** or **F3** on the title screen to pick a slot, then press **Enter** to continue.
+**P** saves to that slot in game. **Q** exits. With `--save`, a normal exit also writes the selected slot.
+
+To skip the title, append `--campaign` for a new game or `--load my-slot.json` to continue an existing one.
+Supply any required Lua approvals on the command line.
 
 Click a neighboring tile to step, or your current tile to wait. Use the wheel to zoom and **Home** to center the view.
 The right sidebar lists the available actions. **F4** shows more. In a vehicle, click above or below the driver to change speed, left or right to steer and the driver to brake.
@@ -859,7 +865,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.36.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.37.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
@@ -1024,9 +1030,8 @@ walking and running costs, stamina recovery, the automatic switch to walking, we
 hit location weights, armor thickness and coverage,
 and 34 fixed item and monster placements across seven BN maps and two temporary maps built from JSON.
 
-CRT supports single-level missions and encounters with doors, monster pursuit, melee and ranged combat, gear, batteries,
-bandages and water containers. Full BN world generation, the complete BN combat rules, mods and
-BN save files remain outside this version.
+The campaign includes multiple floors, vehicle travel, residents and combat. BN character import and mods have
+[documented limits](#bring-a-bn-survivor-and-load-mods). World generation and combat still differ from BN.
 The Rust code and missions follow the Cataclysm and Bright
 Nights contributors’ [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) license.
 See [LICENSE.txt](LICENSE.txt) for component-specific terms.

@@ -8,7 +8,7 @@ use super::{fit_name, Language, View, AMBER, DIM, MINT, PALE, RUST, WATER};
 use crate::controls::Session;
 
 impl Language {
-    pub(super) fn skill(self, id: &str) -> &str {
+    pub(crate) fn skill(self, id: &str) -> &str {
         match id {
             "barter" => self.text("거래", "Bartering"),
             "speech" => self.text("화술", "Speaking"),

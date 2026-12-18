@@ -1,0 +1,348 @@
+//! The title screen and play share a window, renderer, audio device and
+//! manual slot paths. No save is written by browsing or by a failed launch.
+
+mod paint;
+mod selection;
+#[cfg(test)]
+mod tests;
+use super::{key_char, with_window, Storage, Window};
+use crate::{
+    checkpoint::{self, Autosave, Slot},
+    controls::Session,
+    view::Language,
+};
+use anyhow::{Context, Result};
+use crt_core::{Catalog, MapLibrary};
+use sdl2::{
+    event::{Event, WindowEvent},
+    keyboard::Keycode,
+    mouse::MouseButton,
+    rect::Rect,
+};
+use selection::{Creator, Draft, Field};
+use std::path::Path;
+
+#[derive(Default, Clone, Copy, Eq, PartialEq)]
+enum Page {
+    #[default]
+    Home,
+    Create,
+    Continue,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Action {
+    New,
+    Load,
+    Back,
+    Quit,
+    Language,
+    Confirm,
+    Focus(usize),
+    Adjust(usize, i32),
+    Digit(char),
+}
+
+#[derive(Default)]
+struct Title {
+    page: Page,
+    index: usize,
+    draft: Draft,
+    creator: Option<Creator>,
+    error: Option<String>,
+    confirm_overwrite: bool,
+    buttons: Vec<(Rect, Action)>,
+    cursor: (i32, i32),
+}
+
+/// Only preparation errors can return to the menu. Propagate errors from
+/// play or the final save to the caller just like direct campaign launches.
+struct Played(Result<()>);
+
+struct Paths<'a> {
+    data: &'a Path,
+    save: Option<&'a Path>,
+    auto: Option<&'a Path>,
+}
+
+pub(crate) fn run(
+    data: &Path,
+    language: Language,
+    save: Option<&Path>,
+    auto: Option<&Path>,
+) -> Result<()> {
+    let paths = Paths { data, save, auto };
+    let manual = save.unwrap_or_else(|| Path::new("crt-save.json"));
+    with_window(data, language, manual, |window| {
+        Title::default().run(window, &paths)
+    })
+}
+
+impl Title {
+    fn count(&self) -> usize {
+        match self.page {
+            Page::Home => 3,
+            Page::Create => Field::ALL.len(),
+            Page::Continue => 4,
+        }
+    }
+    fn focus(&self, delta: i32) -> Action {
+        Action::Focus((self.index as i32 + delta).rem_euclid(self.count() as i32) as usize)
+    }
+
+    fn event(&mut self, event: Event) -> Option<Action> {
+        use Action::*;
+        match event {
+            Event::Quit { .. }
+            | Event::Window {
+                win_event: WindowEvent::Close,
+                ..
+            } => Some(Quit),
+            Event::MouseMotion { x, y, .. } => {
+                self.cursor = (x, y);
+                None
+            }
+            Event::MouseButtonDown {
+                mouse_btn: MouseButton::Right,
+                ..
+            } => Some(Back),
+            Event::MouseButtonDown {
+                mouse_btn: MouseButton::Left,
+                x,
+                y,
+                ..
+            } => self
+                .buttons
+                .iter()
+                .rev()
+                .find_map(|(r, a)| r.contains_point((x, y)).then_some(*a)),
+            Event::MouseWheel { y, .. } if y != 0 => Some(if self.page == Page::Create {
+                Adjust(self.index, y.signum())
+            } else {
+                self.focus(-y.signum())
+            }),
+            Event::KeyDown {
+                keycode: Some(k),
+                keymod,
+                repeat,
+                ..
+            } => {
+                let create = self.page == Page::Create;
+                if repeat
+                    && !matches!(
+                        k,
+                        Keycode::UP
+                            | Keycode::DOWN
+                            | Keycode::LEFT
+                            | Keycode::RIGHT
+                            | Keycode::BACKSPACE
+                    )
+                {
+                    return None;
+                }
+                match k {
+                    Keycode::F2 => Some(Language),
+                    Keycode::ESCAPE => Some(Back),
+                    Keycode::Q => Some(Quit),
+                    Keycode::N if self.page == Page::Home => Some(New),
+                    Keycode::L | Keycode::F3 if self.page == Page::Home => Some(Load),
+                    Keycode::UP => Some(self.focus(-1)),
+                    Keycode::DOWN | Keycode::TAB => Some(self.focus(1)),
+                    Keycode::LEFT if create => Some(Adjust(self.index, -1)),
+                    Keycode::RIGHT if create => Some(Adjust(self.index, 1)),
+                    Keycode::PAGEUP if create => Some(Adjust(self.index, -10)),
+                    Keycode::PAGEDOWN if create => Some(Adjust(self.index, 10)),
+                    Keycode::RETURN | Keycode::KP_ENTER => Some(Confirm),
+                    _ => match key_char(k, keymod)? {
+                        c @ ('0'..='9' | '\u{8}') if create && self.index == 0 => Some(Digit(c)),
+                        c @ '1'..='4' if self.page == Page::Continue => {
+                            Some(Focus(c as usize - '1' as usize))
+                        }
+                        _ => None,
+                    },
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn run(&mut self, window: &mut Window, paths: &Paths) -> Result<()> {
+        use Action::*;
+        loop {
+            self.draw(window)?;
+            let Some(mut action) = self.event(window.events.wait_event()) else {
+                continue;
+            };
+            if self.page == Page::Home && action == Confirm {
+                action = [New, Load, Quit][self.index];
+            }
+            let lang = window.client.language;
+            self.error = None;
+            if action != Confirm {
+                self.confirm_overwrite = false;
+            }
+            if !matches!(action, Digit(_)) {
+                self.draft.editing = false;
+            }
+            match action {
+                Quit => break,
+                Back if self.page == Page::Home => break,
+                Back => {
+                    self.page = Page::Home;
+                    self.index = 0;
+                }
+                Language => {
+                    window.client.language = match lang {
+                        crate::view::Language::Ko => crate::view::Language::En,
+                        crate::view::Language::En => crate::view::Language::Ko,
+                    };
+                }
+                New => {
+                    if self.creator.is_none() {
+                        self.busy(window)?;
+                        match Creator::load(paths.data) {
+                            Ok(c) => {
+                                self.draft.normalize(&c);
+                                self.creator = Some(c);
+                            }
+                            Err(e) => {
+                                self.error = Some(e.to_string());
+                                continue;
+                            }
+                        }
+                    }
+                    self.page = Page::Create;
+                    self.index = 0;
+                }
+                Load => {
+                    self.page = Page::Continue;
+                    self.index = window.client.slots.active;
+                }
+                Focus(i) => self.index = i,
+                Adjust(i, d) => {
+                    self.index = i;
+                    self.draft
+                        .change(self.creator.as_ref().expect("creation"), Field::ALL[i], d);
+                }
+                Digit(ch) => self.draft.digit(ch),
+                Confirm => {
+                    if self.page == Page::Create
+                        && !self.confirm_overwrite
+                        && paths.save.is_some_and(|p| p.exists())
+                    {
+                        self.confirm_overwrite = true;
+                        continue;
+                    }
+                    self.busy(window)?;
+                    let result = if self.page == Page::Create {
+                        self.start(window, paths)
+                    } else {
+                        self.resume(window, paths)
+                    };
+                    match result {
+                        Ok(Played(exit)) => return exit,
+                        Err(e) => {
+                            self.confirm_overwrite = false;
+                            eprintln!("{e:#}");
+                            self.error = Some(e.to_string());
+                        }
+                    }
+                }
+            }
+            if let Some(audio) = &window.client.audio {
+                audio.cue(&window.client.prefs, self.error.is_none());
+            }
+        }
+        Ok(())
+    }
+
+    fn start(&self, window: &mut Window, paths: &Paths) -> Result<Played> {
+        let creator = self.creator.as_ref().context("No character data")?;
+        let game = creator.session(&self.draft)?;
+        window.client.slots.active = 0;
+        window.campaign(paths, game, &creator.data, creator.maps(), false)
+    }
+
+    fn resume(&self, window: &mut Window, paths: &Paths) -> Result<Played> {
+        let path = &window.client.slots.paths[self.index];
+        let lang = window.client.language;
+        let saved = checkpoint::load(path).with_context(|| {
+            if path.exists() {
+                lang.text(
+                    "저장 파일 또는 백업을 불러올 수 없습니다.",
+                    "Cannot read the save or its backup.",
+                )
+            } else {
+                lang.text(
+                    "빈 슬롯입니다. 다른 저장 파일을 선택하세요.",
+                    "Empty slot. Choose a saved game.",
+                )
+            }
+        })?;
+        let options = crate::compat::Options::default();
+        // A saved title slot can select its JSON layers. Lua campaigns
+        // require a direct launch with the same explicit script approval.
+        let plan = options.plan(paths.data, Some(&saved))?;
+        if plan.is_some() {
+            let root = options.directory(paths.data)?;
+            for output in window
+                .client
+                .slots
+                .paths
+                .iter()
+                .map(|p| p.as_path())
+                .chain(paths.auto)
+            {
+                checkpoint::protect_inputs(output, None, Some(&root))?;
+            }
+        }
+        let (mut data, maps) = crate::compat::start_maps(paths.data, plan.as_ref())?;
+        saved.powers.load(
+            &mut data,
+            paths.data,
+            plan.as_ref().and_then(|p| p.root("MagicalNights")),
+        )?;
+        let game = checkpoint::restore_authorized(saved, &data, Some(&maps), &[])?;
+        window.client.slots.active = self.index;
+        window.campaign(paths, game, &data, &maps, true)
+    }
+}
+
+impl Window<'_, '_, '_> {
+    fn campaign<'a>(
+        &mut self,
+        paths: &Paths,
+        game: Session<'a>,
+        data: &'a Catalog,
+        maps: &'a MapLibrary,
+        resuming: bool,
+    ) -> Result<Played> {
+        let manual = self.client.slots.paths[self.client.slots.active].clone();
+        let mut game = game;
+        let slot = Slot {
+            path: &manual,
+            data_dir: paths.data,
+            data,
+        };
+        let load = resuming.then_some(manual.as_path());
+        if paths.save.is_some() {
+            slot.check()?;
+        }
+        let mut autosave = Autosave::new(&slot, paths.auto, load, &game)?;
+        if self.client.slots.active != 0 {
+            autosave.check_alternate(&manual, load)?;
+        }
+        let mut storage = Storage {
+            manual: &slot,
+            autosave: &mut autosave,
+            maps: Some(maps),
+            load,
+        };
+        let exit = self.play(&mut game, &mut storage).and_then(|()| {
+            if paths.save.is_some() {
+                slot.save(&game)?;
+            }
+            autosave.save(&game)
+        });
+        Ok(Played(exit))
+    }
+}

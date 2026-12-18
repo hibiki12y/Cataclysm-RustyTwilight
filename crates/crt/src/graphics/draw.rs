@@ -21,11 +21,11 @@ pub(super) const AMBER: Color = Color::RGB(255, 185, 105);
 pub(super) const AQUA: Color = Color::RGB(111, 218, 201);
 pub(super) const WHITE: Color = Color::RGB(231, 237, 232);
 pub(super) const RED: Color = Color::RGB(252, 118, 101);
-const MUTED: Color = Color::RGB(153, 174, 183);
-const LINE: Color = Color::RGB(54, 73, 81);
-const PANEL: Color = Color::RGB(25, 35, 41);
-const BUTTON: Color = Color::RGB(36, 50, 57);
-const RUST: Color = Color::RGB(250, 132, 75);
+pub(super) const MUTED: Color = Color::RGB(153, 174, 183);
+pub(super) const LINE: Color = Color::RGB(54, 73, 81);
+pub(super) const PANEL: Color = Color::RGB(25, 35, 41);
+pub(super) const BUTTON: Color = Color::RGB(36, 50, 57);
+pub(super) const RUST: Color = Color::RGB(250, 132, 75);
 
 pub(super) fn map_mode(mode: Mode) -> bool {
     matches!(
@@ -76,7 +76,7 @@ pub(super) struct Display<'tex, 'ttf> {
     pub(super) atlas: Atlas<'tex>,
     pub(super) tileset: usize,
     pub(super) buttons: Vec<(Rect, Command)>,
-    fonts: [Font<'ttf, 'static>; 3],
+    fonts: [Font<'ttf, 'static>; 4],
     cache: HashMap<(usize, String), Texture<'tex>>,
     mouse: (i32, i32),
 }
@@ -94,6 +94,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             ttf.load_font(&font, 16).map_err(anyhow::Error::msg)?,
             ttf.load_font(&font, 20).map_err(anyhow::Error::msg)?,
             ttf.load_font(&font, 28).map_err(anyhow::Error::msg)?,
+            ttf.load_font(&font, 64).map_err(anyhow::Error::msg)?,
         ];
         let atlas = Atlas::load(creator, &root.join("gfx").join(TILESETS[tileset]))?;
         Ok(Self {
@@ -167,7 +168,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.label(r, size, text, color, true)
     }
 
-    fn text(
+    pub(super) fn text(
         &mut self,
         x: i32,
         y: i32,
@@ -398,7 +399,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             if world.monster_tactics_enabled() {
                 items.push(('@', tr("전술", "Tactics")));
             }
-            if world.magic_enabled() {
+            if world.mutations_enabled() && world.bionics_enabled() {
                 items.push(('0', tr("능력", "Powers")));
             }
         }
@@ -438,17 +439,24 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             ],
             Mode::Rest if world.needs().is_some() => vec![('z', tr("수면 전환", "Sleep"))],
 
-            Mode::Powers => vec![
-                ('v', tr("변이", "Traits")),
-                ('d', tr("투약", "Doses")),
-                ('b', tr("이식 장치", "Implants")),
-                ('i', tr("설치", "Install")),
-                ('f', tr("충전", "Fuel")),
-                ('s', tr("주문", "Spells")),
-                ('m', tr("마법서", "Books")),
-                (',', tr("이전 대상", "Prev target")),
-                (';', tr("다음 대상", "Next target")),
-            ],
+            Mode::Powers => {
+                let mut tabs = vec![
+                    ('v', tr("변이", "Traits")),
+                    ('d', tr("투약", "Doses")),
+                    ('b', tr("이식 장치", "Implants")),
+                    ('i', tr("설치", "Install")),
+                    ('f', tr("충전", "Fuel")),
+                ];
+                if world.magic_enabled() {
+                    tabs.extend([
+                        ('s', tr("주문", "Spells")),
+                        ('m', tr("마법서", "Books")),
+                        (',', tr("이전 대상", "Prev target")),
+                        (';', tr("다음 대상", "Next target")),
+                    ]);
+                }
+                tabs
+            }
             Mode::Tactics => vec![
                 ('v', tr("위협", "Threats")),
                 ('c', tr("시체", "Corpses")),

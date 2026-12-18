@@ -69,7 +69,7 @@ impl Slots {
     ) -> Result<bool> {
         let index = self.selected.unwrap_or(self.active);
         let path = self.paths.get(index).context("invalid save slot")?;
-        if index != 0 {
+        if path != storage.manual.path {
             storage.autosave.check_alternate(path, storage.load)?;
         }
         if self.selected.is_some()
