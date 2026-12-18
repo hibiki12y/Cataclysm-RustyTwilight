@@ -251,3 +251,5 @@ __cmake_systeminformation/
 
 # Cataclysm: Rusty Twilight (Cargo workspace)
 /target/
+crt-save.json
+crt-save.json.*.tmp

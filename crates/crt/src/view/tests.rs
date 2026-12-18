@@ -218,3 +218,18 @@ fn visible_zombie_covers_supplies() {
     session.key('.').unwrap();
     assert!(frame(&session, Language::En).contains("@Z!...*"));
 }
+
+/// The terminal reports save results without replacing the active map, inventory or objective.
+#[test]
+fn save_status_is_visible_in_every_view() {
+    let mut session = encounter(34, false);
+    for keys in ["", "i", "im"] {
+        session.replay(keys).unwrap();
+        session.notice = Some(Notice::Saved);
+        let saved = frame(&session, Language::Ko);
+        assert!(saved.contains("저장했습니다.") && saved.contains("배터리를 찾아"));
+        session.notice = Some(Notice::SaveFailed);
+        let failed = frame(&session, Language::En);
+        assert!(failed.contains("Save failed.") && failed.contains("Take the * battery"));
+    }
+}

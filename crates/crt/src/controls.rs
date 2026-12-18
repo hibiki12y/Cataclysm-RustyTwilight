@@ -6,7 +6,8 @@ use crate::mission::Mission;
 /// A complete, deterministic run through the northern corridor.
 const DEMO: &str = "dd wwwww wwwww dddddd dddddd dddddd";
 
-#[derive(Default, Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Default, Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Mode {
     #[default]
     Move,
@@ -16,12 +17,22 @@ pub enum Mode {
     Inventory,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Notice {
+    Saved,
+    SaveFailed,
+}
+
 /// The terminal and headless replays share the same key-to-action mapping.
 pub struct Session<'a> {
-    initial: Mission<'a>,
+    pub(crate) initial: Mission<'a>,
     pub mission: Mission<'a>,
     pub mode: Mode,
     pub guide: bool,
+    pub notice: Option<Notice>,
+    // Only completed actions affect the simulation. Keep one failed attempt for the status line.
+    commands: String,
+    committed: usize,
 }
 
 impl<'a> Session<'a> {
@@ -31,6 +42,31 @@ impl<'a> Session<'a> {
             mission,
             mode: Mode::Move,
             guide: false,
+            notice: None,
+            commands: String::new(),
+            committed: 0,
+        }
+    }
+
+    pub fn commands(&self) -> &str {
+        &self.commands
+    }
+
+    fn act(&mut self, key: char, action: Action) {
+        self.mode = Mode::Move;
+        if self.mission.phase.finished() {
+            return;
+        }
+        self.commands.truncate(self.committed);
+        match action {
+            Action::Open(_) => self.commands.push('o'),
+            Action::Close(_) => self.commands.push('c'),
+            _ => {}
+        }
+        self.commands.push(key);
+        self.mission.apply(action);
+        if self.mission.last.is_some_and(|(_, cost)| cost > 0) {
+            self.committed = self.commands.len();
         }
     }
 
@@ -59,6 +95,7 @@ impl<'a> Session<'a> {
     pub fn key(&mut self, key: char) -> Result<()> {
         use Direction::*;
         let key = key.to_ascii_lowercase();
+        self.notice = None;
         if self.mode == Mode::Overmap && !matches!(key, 'm' | 'r') {
             bail!("close the overmap with m first");
         }
@@ -75,8 +112,7 @@ impl<'a> Session<'a> {
                 return Ok(());
             }
             'f' if self.mission.survival => {
-                self.mode = Mode::Move;
-                self.mission.apply(Action::Bandage);
+                self.act(key, Action::Bandage);
                 return Ok(());
             }
             'm' if self.mission.valley.is_some() => {
@@ -112,21 +148,23 @@ impl<'a> Session<'a> {
                 self.mission = self.initial.clone();
                 self.guide = false;
                 self.mode = Mode::Move;
+                self.commands.clear();
+                self.committed = 0;
                 return Ok(());
             }
             '.' | '5' => {
-                self.mode = Mode::Move;
-                self.mission.apply(Action::Wait);
+                self.act(key, Action::Wait);
                 return Ok(());
             }
             _ => bail!("unknown key {key:?}"),
         };
-        self.mission.apply(match std::mem::take(&mut self.mode) {
+        let action = match self.mode {
             Mode::Move => Action::Step(direction),
             Mode::Open => Action::Open(direction),
             Mode::Close => Action::Close(direction),
             Mode::Overmap | Mode::Inventory => unreachable!("modal input handled above"),
-        });
+        };
+        self.act(key, action);
         Ok(())
     }
 

@@ -9,7 +9,8 @@ use crossterm::terminal::{
 };
 use crossterm::{execute, queue};
 
-use crate::controls::{Mode, Session};
+use crate::checkpoint::Slot;
+use crate::controls::{Mode, Notice, Session};
 use crate::view::{View, MIN_COLS, MIN_ROWS};
 
 struct Screen;
@@ -27,7 +28,7 @@ impl Drop for Screen {
     }
 }
 
-pub fn play(mut session: Session, view: View) -> io::Result<()> {
+pub fn play(session: &mut Session, view: View, slot: &Slot) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _screen = Screen;
     let mut out = io::stdout().lock();
@@ -41,7 +42,7 @@ pub fn play(mut session: Session, view: View) -> io::Result<()> {
                 view.language.text("터미널 최소 크기", "Minimum size")
             )
         } else {
-            view.frame(&session, cols, rows)
+            view.frame(session, cols, rows)
         };
         queue!(out, MoveTo(0, 0), Clear(ClearType::All))?;
         out.write_all(frame.replace('\n', "\r\n").as_bytes())?;
@@ -58,11 +59,19 @@ pub fn play(mut session: Session, view: View) -> io::Result<()> {
         }
         let ch = match key.code {
             KeyCode::Char('q' | 'Q') => break,
+            KeyCode::Char('p' | 'P') if !small => {
+                session.notice = Some(match slot.save(session) {
+                    Ok(()) => Notice::Saved,
+                    Err(_) => Notice::SaveFailed,
+                });
+                continue;
+            }
             KeyCode::Esc => {
                 if session.mode == Mode::Move {
                     break;
                 }
                 session.mode = Mode::Move;
+                session.notice = None;
                 continue;
             }
             KeyCode::Up => 'w',

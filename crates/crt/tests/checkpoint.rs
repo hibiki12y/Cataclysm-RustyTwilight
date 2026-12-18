@@ -1,0 +1,207 @@
+//! Each test runs the real client across processes, with a private directory for save files.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use serde_json::{json, Value};
+
+const SAVE: &str = "mission slot.json";
+
+struct Sandbox {
+    dir: PathBuf,
+    data: PathBuf,
+}
+
+impl Sandbox {
+    fn new(data: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "crt-checkpoint-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        let data = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/json")
+            .join(data);
+        Self { dir, data }
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_crt"))
+            .current_dir(&self.dir)
+            .arg("--data-dir")
+            .arg(&self.data)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn success(&self, args: &[&str]) -> String {
+        let out = self.run(args);
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn replay(&self, args: &[&str]) -> Value {
+        serde_json::from_str(&self.success(args)).unwrap()
+    }
+
+    fn reject(&self, args: &[&str]) {
+        let out = self.run(args);
+        assert!(
+            !out.status.success() && out.stdout.is_empty() && !out.stderr.is_empty(),
+            "{args:?}: {out:?}"
+        );
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// Save between strikes, bandage from the inventory, then compare later combat with an unbroken run.
+#[test]
+fn survival_resume_preserves_combat_and_supplies() {
+    let crt = Sandbox::new("");
+    let route = crt.success(&["--survival", "--route"]);
+    let remaining = route.trim().strip_prefix("22222").unwrap();
+    let wounded = crt.replay(&["--survival", "--replay", "ssssss", "--save", SAVE]);
+    assert_eq!(wounded["inventory"], json!({"bandages": 3}));
+    assert_eq!(wounded["hp"], 91);
+    assert_eq!(wounded["kills"], 0);
+    let healed = crt.replay(&["--load", SAVE, "--replay", "sif", "--save", SAVE]);
+    assert_eq!(healed["inventory"], json!({"bandages": 2}));
+    assert_eq!(healed["hp"], 100);
+    assert_eq!(healed["kills"], 1);
+    assert_eq!(healed["elapsed_moves"], 1000);
+    let resumed = crt.replay(&["--load", SAVE, "--replay", remaining]);
+    let direct = crt.replay(&["--survival", "--replay", &format!("sssssssif{remaining}")]);
+    assert_eq!(resumed, direct);
+    assert_eq!(resumed["phase"], "transmitted");
+    assert_eq!(resumed["inventory"], json!({"bandages": 2}));
+}
+
+/// The relay consumes the saved battery once. Restarting the same save returns to the original map.
+#[test]
+fn relay_resume_can_transmit_or_restart() {
+    let crt = Sandbox::new("furniture_and_terrain");
+    let pickup = crt.replay(&["--save", SAVE, "--replay", "dd wwwww wwwww i"]);
+    assert_eq!(pickup["inventory"], json!({"medium_battery_cell": 1}));
+    assert_eq!(pickup["phase"], "reach_relay");
+    let frame = crt.success(&["--load", SAVE, "--lang", "en"]);
+    assert!(frame.contains("INVENTORY") && frame.contains("Medium battery × 1"));
+    let sent = crt.replay(&["--load", SAVE, "--replay", "i dddddd dddddd dddddd"]);
+    assert_eq!(sent["phase"], "transmitted");
+    assert_eq!(sent["elapsed_moves"], 3300);
+    assert!(sent.get("inventory").is_none());
+    assert_eq!(
+        crt.replay(&["--load", SAVE, "--replay", "r"]),
+        crt.replay(&["--replay", ""])
+    );
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), pickup);
+}
+
+/// A redirected peaceful run restores its full-width seed and the player's guidance preference.
+#[test]
+fn redirected_play_round_trips_a_peaceful_valley() {
+    let crt = Sandbox::new("");
+    let seed = u64::MAX.to_string();
+    let before = crt.success(&["--seed", &seed, "--save", SAVE]);
+    assert!(before.lines().next().unwrap().ends_with(&seed));
+    assert!(!before.contains("HP "));
+    assert_eq!(crt.success(&["--load", SAVE]), before);
+    let guided = crt.replay(&["--load", SAVE, "--replay", "g", "--save", SAVE]);
+    assert_eq!(guided["elapsed_moves"], 0);
+    assert!(crt.success(&["--load", SAVE]).contains('•'));
+}
+
+/// Bad options and replay keys must fail without replacing a valid checkpoint or saving by default.
+#[test]
+fn invalid_commands_leave_the_checkpoint_untouched() {
+    let crt = Sandbox::new("furniture_and_terrain");
+    crt.success(&["--save", SAVE]);
+    let path = crt.dir.join(SAVE);
+    let original = fs::read(&path).unwrap();
+    for args in [
+        &["--load"][..],
+        &["--save"],
+        &["--load", SAVE, "--load", SAVE],
+        &["--save", SAVE, "--save", SAVE],
+        &["--load", SAVE, "--seed", "42"],
+        &["--survival", "--load", SAVE],
+        &["--load", SAVE, "--demo"],
+        &["--load", SAVE, "--route"],
+        &["--demo", "--save", SAVE],
+        &["--route", "--save", SAVE],
+        &["--load", SAVE, "--replay", "dp", "--save", SAVE],
+        &["--replay", "P"],
+        &["--replay", "d", "--save", "."],
+        &["--save", "missing-dir/slot.json"],
+    ] {
+        crt.reject(args);
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+    assert_eq!(fs::read_dir(&crt.dir).unwrap().count(), 1);
+}
+
+/// The data loader reads nested JSON files. A save under its root would break the next launch.
+#[test]
+fn saves_cannot_pollute_the_catalog() {
+    let mut crt = Sandbox::new("furniture_and_terrain");
+    let root = crt.dir.join("tiles");
+    fs::create_dir_all(root.join("nested")).unwrap();
+    for entry in fs::read_dir(&crt.data).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            fs::copy(entry.path(), root.join(entry.file_name())).unwrap();
+        }
+    }
+    crt.data = root;
+    crt.reject(&["--save", "tiles/nested/slot.json"]);
+    assert!(!crt.data.join("nested/slot.json").exists());
+    crt.success(&["--save", "tiles/../slot.json"]);
+    crt.success(&["--load", "slot.json"]);
+}
+
+/// Truncated files, edited actions with a stale checksum and unrelated JSON all need protection.
+#[test]
+fn damaged_and_foreign_files_are_protected() {
+    let crt = Sandbox::new("furniture_and_terrain");
+    crt.reject(&["--load", SAVE]);
+    crt.success(&["--save", SAVE]);
+    let path = crt.dir.join(SAVE);
+    let original = fs::read(&path).unwrap();
+    let mut changed: Value = serde_json::from_slice(&original).unwrap();
+    changed["game"]["actions"] = json!("d");
+    let edited = serde_json::to_vec(&changed).unwrap();
+    for bytes in [
+        &original[..original.len() / 2],
+        edited.as_slice(),
+        br#"{"score":42}"#,
+    ] {
+        fs::write(&path, bytes).unwrap();
+        crt.reject(&["--load", SAVE]);
+        crt.reject(&["--save", SAVE]);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+}
+
+/// Both catalogs can build the relay. A save still requires the catalog it was made with.
+#[test]
+fn incompatible_data_cannot_resume_a_checkpoint() {
+    let mut crt = Sandbox::new("furniture_and_terrain");
+    crt.success(&["--save", SAVE]);
+    crt.data.pop();
+    let out = crt.run(&["--load", SAVE]);
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("data mismatch"));
+}

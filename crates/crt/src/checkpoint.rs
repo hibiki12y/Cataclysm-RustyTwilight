@@ -1,0 +1,221 @@
+//! Rebuild a short mission from its actions. The simulation is the only authority for
+//! door changes, pickups, enemy credit, pursuit targets and the combat RNG stream.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{ensure, Context, Result};
+use crt_core::{Catalog, Point};
+use serde::{Deserialize, Serialize};
+
+use crate::controls::{Mode, Session};
+use crate::mission::Mission;
+
+const FORMAT: &str = "crt-save-v1";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const MAX_BYTES: u64 = 64 * 1024;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Checkpoint {
+    format: String,
+    version: String,
+    seed: Option<u64>,
+    survival: bool,
+    actions: String,
+    mode: Mode,
+    guide: bool,
+    rules: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileContents {
+    game: Checkpoint,
+    checksum: u64,
+}
+
+// FNV-1a over a stable byte representation detects accidental corruption across platforms.
+// This is a local save format, with no authenticity or anti-cheat guarantee.
+fn checksum(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+/// Include every potential door replacement and the concrete layout produced by the palettes.
+fn rules(data: &Catalog, initial: &Mission) -> Result<u64> {
+    let map = initial.world.map();
+    let mut bytes = serde_json::to_vec(&(
+        data.terrains().collect::<Vec<_>>(),
+        data.furnishings().collect::<Vec<_>>(),
+        data.battery_capacity(),
+        data.bandage(),
+        data.zombie(),
+        map.width(),
+        map.height(),
+        initial.limit,
+    ))?;
+    for y in 0..map.height() {
+        for x in 0..map.width() {
+            let cell = map.at(Point { x, y }).expect("in-bounds square");
+            serde_json::to_writer(
+                &mut bytes,
+                &(&cell.terrain.id, cell.furniture.map(|f| &f.id)),
+            )?;
+        }
+    }
+    Ok(checksum(&bytes))
+}
+
+fn read(path: &Path) -> Result<Vec<u8>> {
+    ensure!(
+        fs::symlink_metadata(path)?.is_file(),
+        "expected a regular save file"
+    );
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= MAX_BYTES, "save file too large");
+    Ok(bytes)
+}
+
+fn parse(bytes: &[u8]) -> Result<Checkpoint> {
+    let FileContents {
+        game,
+        checksum: stored,
+    } = serde_json::from_slice(bytes).context("invalid CRT save file")?;
+    ensure!(game.format == FORMAT, "unsupported save format");
+    ensure!(
+        game.version == VERSION,
+        "save requires CRT {}",
+        game.version
+    );
+    ensure!(
+        stored == checksum(&serde_json::to_vec(&game)?),
+        "save checksum mismatch"
+    );
+    if game.seed.is_none() {
+        ensure!(
+            !game.survival && !game.guide && game.mode != Mode::Overmap,
+            "invalid relay save"
+        );
+    }
+    // In particular, reject restart commands before replaying any untrusted input.
+    ensure!(
+        game.actions
+            .bytes()
+            .all(|b| b"123456789wasdhjklyubnoc.f".contains(&b)),
+        "invalid saved action"
+    );
+    Ok(game)
+}
+
+pub fn load<'a>(path: &Path, data: &'a Catalog) -> Result<Session<'a>> {
+    decode(&read(path)?, data)
+}
+
+pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
+    let saved = parse(bytes)?;
+    let mission = crate::load_mission(data, saved.seed, saved.survival)?;
+    ensure!(
+        rules(data, &mission)? == saved.rules,
+        "save data mismatch. Use the original BN data directory"
+    );
+    let mut session = Session::new(mission);
+    session.replay(&saved.actions)?;
+    ensure!(
+        session.commands() == saved.actions,
+        "inconsistent saved actions"
+    );
+    session.mode = saved.mode;
+    session.guide = saved.guide;
+    Ok(session)
+}
+
+pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
+    let game = Checkpoint {
+        format: FORMAT.to_owned(),
+        version: VERSION.to_owned(),
+        seed: session.initial.valley.as_ref().map(|v| v.region.seed()),
+        survival: session.initial.survival,
+        actions: session.commands().to_owned(),
+        mode: session.mode,
+        guide: session.guide,
+        rules: rules(data, &session.initial)?,
+    };
+    let contents = FileContents {
+        checksum: checksum(&serde_json::to_vec(&game)?),
+        game,
+    };
+    let bytes = serde_json::to_vec_pretty(&contents)?;
+    ensure!(bytes.len() as u64 <= MAX_BYTES, "save file too large");
+    Ok(bytes)
+}
+
+pub struct Slot<'a> {
+    pub path: &'a Path,
+    pub data_dir: &'a Path,
+    pub data: &'a Catalog,
+}
+
+impl Slot<'_> {
+    /// Probe an explicit autosave destination before starting an interactive mission.
+    pub fn check(&self) -> Result<()> {
+        let (tmp, file) = self.prepare()?;
+        drop(file);
+        fs::remove_file(tmp)?;
+        Ok(())
+    }
+
+    fn prepare(&self) -> Result<(PathBuf, File)> {
+        let path = self.path;
+        if path.extension().is_some_and(|ext| ext == "json") {
+            // The BN catalog reads every JSON file below its root, including nested directories.
+            let parent = path
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            ensure!(
+                !parent
+                    .canonicalize()?
+                    .starts_with(self.data_dir.canonicalize()?),
+                "choose a save path outside the BN data directory"
+            );
+        }
+        match fs::symlink_metadata(path) {
+            Ok(_) => {
+                parse(&read(path)?)
+                    .context("refusing to overwrite an unrelated or invalid save file")?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        let mut name = path
+            .file_name()
+            .context("missing save file name")?
+            .to_owned();
+        name.push(format!(".{}.tmp", std::process::id()));
+        let tmp = path.with_file_name(name);
+        let file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        Ok((tmp, file))
+    }
+
+    /// Write a sibling file first so a failed write cannot truncate the previous checkpoint.
+    pub fn save(&self, session: &Session) -> Result<()> {
+        let bytes = encode(self.data, session)?;
+        let (tmp, mut file) = self.prepare()?;
+        let result = (|| -> io::Result<()> {
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&tmp, self.path)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(tmp);
+        }
+        Ok(result?)
+    }
+}

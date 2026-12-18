@@ -114,8 +114,8 @@ impl View {
             String::new(),
             rule,
             tr(
-                "  I / Esc 닫기     R 재시작    Q 종료",
-                "  I / Esc back     R restart    Q quit",
+                "  I / Esc 닫기    P 저장    R 재시작    Q 종료",
+                "  I / Esc back    P save    R restart    Q quit",
             )
             .into(),
         ]);

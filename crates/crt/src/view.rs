@@ -11,7 +11,7 @@ use valley::Guide;
 
 use crt_core::{Cell, Direction, Item, Map, Outcome, Point, MOVES_PER_TURN, PLAYER_DAMAGE};
 
-use crate::controls::{Mode, Session};
+use crate::controls::{Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
 
 const RUST: u8 = 209;
@@ -354,7 +354,17 @@ impl View {
                 subtitle
             ),
             format!(" {}", self.objective(game.phase)),
-            String::new(),
+            match session.notice {
+                Some(Notice::Saved) => self.paint(MINT, tr(" 저장했습니다.", " Game saved.")),
+                Some(Notice::SaveFailed) => self.paint(
+                    DANGER,
+                    tr(
+                        " 저장 실패. 경로와 권한을 확인하세요.",
+                        " Save failed. Check the path and permissions.",
+                    ),
+                ),
+                None => String::new(),
+            },
         ];
         if session.mode == Mode::Inventory {
             lines.extend(self.inventory(game, cols));
@@ -377,8 +387,8 @@ impl View {
             );
             lines.push(
                 tr(
-                    " M / Esc 돌아가기   R 재시작   Q 종료",
-                    " M / Esc back   R restart   Q quit",
+                    " M / Esc 돌아가기   P 저장   R 재시작   Q 종료",
+                    " M / Esc back   P save   R restart   Q quit",
                 )
                 .into(),
             );
@@ -405,8 +415,8 @@ impl View {
             lines.push(keys.into());
             lines.push(
                 tr(
-                    " O/C 문 열기·닫기   . 대기   R 재시작   Q 종료",
-                    " O/C doors   . wait   R restart   Q quit",
+                    " O/C 문 열기·닫기   . 대기   P 저장   R 재시작   Q 종료",
+                    " O/C doors   . wait   P save   R restart   Q quit",
                 )
                 .into(),
             );

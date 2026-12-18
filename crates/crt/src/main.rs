@@ -1,5 +1,6 @@
 //! Cataclysm: Rusty Twilight terminal client and replay tool.
 
+mod checkpoint;
 mod controls;
 mod mission;
 mod terminal;
@@ -11,7 +12,7 @@ use std::collections::hash_map::RandomState;
 use std::env;
 use std::hash::BuildHasher;
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Catalog, Item};
@@ -24,12 +25,15 @@ const NAME: &str = "Cataclysm: Rusty Twilight";
 const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select data/json";
 
 const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival]
+    [--load PATH] [--save PATH]
     [--check-data | --list-maps | --mapgen ID | --overmap | --route | --demo | --replay KEYS]
 
   --data-dir PATH  BN JSON directory (data/json by default)
   --lang ko|en     Display language (Korean by default)
   --seed N|random  Choose a valley or map preview seed (u64)
   --survival       Add zombies to the valley (default seed 42). Step into Z to strike.
+  --load PATH      Resume a CRT checkpoint, including its seed and mode
+  --save PATH      Save on exit or after replay. Also sets the manual save path.
   --overmap        Print the regional map (default seed 0, or 42 with --survival)
   --route          Print a winning sequence for --replay
   --check-data     Validate tiles, palettes, supported maps and the mission
@@ -45,6 +49,8 @@ Move with arrows, WASD, hjkl or numpad 1-9. Diagonals also use yubn.
 Bump a door to open it, or type o/c followed by a direction to open/close.
 In the valley, m toggles the overmap and g toggles guidance to the next goal.
 Step on * or ! to pick up items. Press i for inventory, f to bandage in survival.
+Press p in live play to save to --save, --load or crt-save.json, in that order.
+Use --load and --save only with play or --replay. Omit --seed and --survival on load.
 Wait with . or 5, restart with r, quit with q. Spaces in a replay are ignored.";
 
 enum Command {
@@ -76,6 +82,8 @@ fn main() -> Result<()> {
     let mut seed = None;
     let mut survival = false;
     let mut data_dir = None;
+    let mut load_path = None;
+    let mut save_path = None;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         let selected = match arg.to_str() {
@@ -91,6 +99,20 @@ fn main() -> Result<()> {
                 data_dir = Some(PathBuf::from(
                     args.next().context("--data-dir requires a path")?,
                 ));
+                continue;
+            }
+            Some(flag @ ("--load" | "--save")) => {
+                let target = if flag == "--load" {
+                    &mut load_path
+                } else {
+                    &mut save_path
+                };
+                ensure!(target.is_none(), "{flag} can only be used once");
+                let path = args
+                    .next()
+                    .filter(|s| !s.is_empty() && !s.to_string_lossy().starts_with("--"))
+                    .with_context(|| format!("{flag} requires a path"))?;
+                *target = Some(PathBuf::from(path));
                 continue;
             }
             Some("--lang") => {
@@ -146,6 +168,15 @@ fn main() -> Result<()> {
         command = selected;
     }
 
+    ensure!(
+        load_path.is_none() || (seed.is_none() && !survival),
+        "--load restores its own seed and mode. Omit --seed and --survival"
+    );
+    ensure!(
+        (save_path.is_none() && load_path.is_none())
+            || matches!(command, Command::Play | Command::Replay(_)),
+        "--save and --load are only available for play or --replay"
+    );
     let data_dir = data_dir.unwrap_or_else(default_data_dir);
     if survival {
         ensure!(
@@ -211,40 +242,58 @@ fn main() -> Result<()> {
             }
             println!("{}", session.solution());
         }
-        Command::Replay(keys) => {
+        Command::Replay(_) | Command::Play | Command::Demo | Command::Overmap => {
             let data = load()?;
-            let mut session = Session::new(load_mission(&data, seed, survival)?);
-            session.replay(&keys)?;
-            println!("{}", report(&session.mission));
-        }
-        Command::Play | Command::Demo | Command::Overmap => {
-            let data = load()?;
-            let mut session = Session::new(load_mission(&data, seed, survival)?);
-            if matches!(command, Command::Play)
+            let mut session = match &load_path {
+                Some(path) => checkpoint::load(path, &data)
+                    .with_context(|| format!("loading {}", path.display()))?,
+                None => Session::new(load_mission(&data, seed, survival)?),
+            };
+            let interactive = matches!(command, Command::Play)
                 && io::stdin().is_terminal()
-                && io::stdout().is_terminal()
-            {
+                && io::stdout().is_terminal();
+            let slot = checkpoint::Slot {
+                path: save_path
+                    .as_deref()
+                    .or(load_path.as_deref())
+                    .unwrap_or_else(|| Path::new("crt-save.json")),
+                data_dir: &data_dir,
+                data: &data,
+            };
+            if interactive {
+                if save_path.is_some() {
+                    slot.check()
+                        .with_context(|| format!("checking save path {}", slot.path.display()))?;
+                }
                 let color = env::var_os("NO_COLOR").is_none();
-                return Ok(terminal::play(session, View { language, color })?);
-            }
-            if matches!(command, Command::Overmap) {
+                terminal::play(&mut session, View { language, color }, &slot)?;
+            } else if let Command::Replay(keys) = &command {
+                session.replay(keys)?;
+            } else if matches!(command, Command::Overmap) {
                 session.mode = Mode::Overmap;
-            }
-            if matches!(command, Command::Demo) {
+            } else if matches!(command, Command::Demo) {
                 session.replay(&session.solution())?;
                 ensure!(
                     session.mission.phase == Phase::Transmitted,
                     "demo did not reach the relay"
                 );
             }
-            println!(
-                "{}",
-                View {
-                    language,
-                    color: false
-                }
-                .frame(&session, 80, 24)
-            );
+            if save_path.is_some() {
+                slot.save(&session)
+                    .with_context(|| format!("saving {}", slot.path.display()))?;
+            }
+            if matches!(command, Command::Replay(_)) {
+                println!("{}", report(&session.mission));
+            } else if !interactive {
+                println!(
+                    "{}",
+                    View {
+                        language,
+                        color: false
+                    }
+                    .frame(&session, 80, 24)
+                );
+            }
         }
     }
     Ok(())
