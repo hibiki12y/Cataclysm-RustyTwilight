@@ -3,8 +3,9 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.13.0** you can [pick up individual items, split bandages and manage your load](#pick-up-and-drop-items).
-Start survival mode with `--manual-pickup` and type `,13.` to take just the second bolted bat one square north.
+In **v0.13.1** you can [pour clean water between containers](#pour-water-between-containers) with `--survival --water-kit`.
+Use `--manual-pickup` to [pick up individual items, split bandages and manage your load](#pick-up-and-drop-items).
+With the default shelter gear, type `,13.` to take just the second bolted bat one square north.
 You can also [inspect 6,167 BN item types and choose a shelter item](#choose-a-shelter-item)
 and [preview loot and monster groups on BN maps](#preview-bn-maps).
 
@@ -64,6 +65,7 @@ Pack 10 keeps two uses. The separated bandage gets its own number, 14.
 | `*` then a number, or `+` / `-` | Choose how many bandage uses to drop.                                            |
 | D then a direction              | Drop on an adjacent square.                                                      |
 | E                               | In survival mode, equip or stow an item from the carried list.                   |
+| F                               | Choose where to pour water from the selected container.                          |
 | `/` then text and `.`           | Search by BN ID or English name.                                                 |
 | T                               | Cycle through number, name, weight and volume order.                             |
 
@@ -83,6 +85,29 @@ cargo run --quiet --locked -- --survival --manual-pickup --dangerous-pickups --s
 ```
 
 The anvil lowers your speed from 100 to 95. The pickup and step take **2.06 seconds** in total.
+
+### Pour water between containers
+
+Start with `--survival --water-kit` to replace the two bolted bats one square north with a plastic bottle
+of clean water (12) and an empty IV bag (13). You cannot combine `--water-kit` with `--shelter-item`.
+
+```sh
+cargo run --locked -- --survival --manual-pickup --water-kit --lang en
+cargo run --quiet --locked -- --survival --manual-pickup --water-kit --replay ',12f13. ,12f13. ,5. ,13. ;13. ,13.'
+```
+
+Select the source in the nearby (`,`) or carried (`;`) list and press **F**. Choose a nearby or carried
+container and press Enter or `.` to pour **250 ml**. Each pour takes one second at normal speed.
+
+On seed 42, the first `,12f13.` leaves half the water (14) in the bottle and gives the portion in the bag
+a new number (15). The second empties the bottle and adds the rest to portion 15. The replay then puts on
+the jacket (5), picks up the bag, drops it and picks it up again. All 500 ml stay in the bag.
+The full replay takes **6.27 seconds**.
+
+The jacket's storage limit applies in survival mode with manual pickup (`--survival --manual-pickup`).
+If you put both containers in the jacket first, only the first pour fits. The bottle always takes up 500 ml.
+The bag expands from 50 to 300 ml and would reach 550 ml on the second pour. Together they would need
+1,050 ml, exceeding the jacket's 1,000 ml capacity. Drop the bottle to finish pouring.
 
 ### Choose a shelter item
 
@@ -214,7 +239,7 @@ normal speed and at least 25% stamina. The leather jacket protects your arms but
 | `/` then a direction        | Strike with a reach weapon. Esc cancels.                            |
 | V                           | Wear or remove the jacket `[`. It covers 90% of the torso and arms. |
 | X                           | Wear or remove the vest `]`. It covers 85% of the torso.            |
-| F                           | Use a bandage                                                       |
+| F                           | Pour water in the `,` or `;` list. Elsewhere, use a bandage.        |
 | P                           | Save the current mission                                            |
 | . or 5                      | Wait for 100 moves (one second at normal speed)                     |
 | R / Q                       | Restart with the same map / quit                                    |
@@ -273,8 +298,9 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-**CRT v0.13.0 cannot load or overwrite saves from v0.12 or earlier.**
-If `crt-save.json` holds an older mission, start a new one with a separate save path.
+CRT v0.13.1 can load v0.13.0 saves with the original BN data and upgrades them the next time you save.
+**It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
+start a new one with a separate save path.
 
 ```sh
 cargo run --locked -- --survival --save crt-v013.json --lang en
@@ -293,10 +319,11 @@ returns from 73 to 40. Omitting `--save` on the second command leaves `demo-v013
 
 `--load` and `--save` work only with regular play or `--replay`. Loading restores the seed, mode,
 survivor stats, stamina, movement and pickup modes, and each item's number, location, count and equipped state.
+Loading restores container contents, too. If you saved while choosing where to pour, the same selection reopens.
 **R** restarts at a walk with your original stamina.
-Omit `--seed`, `--survival`, `--shelter-item`, both pickup options and the four survivor options when loading.
+Omit `--seed`, `--survival`, `--shelter-item`, `--water-kit`, both pickup options and the four survivor options when loading.
 Use `--save` to save a replay.
-Resume with the same CRT version and BN data you used to save. CRT checks the file for corruption
+Resume with the same BN data you used to save. CRT checks the file for corruption
 before replaying your actions. It only replaces existing files that pass its save file checks.
 Choose an existing folder outside the BN data directory for JSON saves.
 
@@ -338,7 +365,8 @@ in **202.85 seconds** with **59 HP**, two kills and three bandages left at the d
 
 Add `--manual-pickup` to `--route` or `--demo` to include the required pickups in the solution.
 On seed 42 the manual route takes **199.85 seconds** and ends with **49 HP** and two kills.
-Pass the keys to `--replay` with the same mode, pickup options, seed, shelter item and starting stats to get the final state as JSON.
+Pass the keys to `--replay` with the same mode, pickup options, seed and starting stats to get the final state as JSON.
+Repeat `--shelter-item ID` or `--water-kit` if you used it.
 In survival mode, `survivor` shows strength, dexterity, melee skill, `stamina` and `stamina_max`.
 `load` reports carried weight and capacity in milligrams, stored volume and storage capacity in milliliters, and speed.
 `movement.mode` is `walk` or `run`. `movement.can_run` reports whether you have enough stamina to start running.
@@ -357,6 +385,11 @@ lists counts by BN ID, including equipped gear.
 In survival mode or with manual pickup, `item_instances` reports each item's unique number (`instance`), BN type (`id`),
 `position`, `count` and `equipped` status. Carried items have a `null` position. For a pack of bandages,
 `count` gives the remaining uses.
+
+With `--water-kit`, the report includes `"water_kit": true`. In `item_instances`, containers show capacity
+(`capacity_ml`), weight including contents (`weight_mg`) and external volume (`volume_ml`). The `contents`
+field is `null` when empty. Otherwise it gives the liquid's `instance`, `id`, `charges`, `volume_ml` and `weight_mg`.
+The liquid has no separate entry in `inventory`.
 
 ## Preview BN maps
 
@@ -388,7 +421,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **9,034 checks** include
+run `just crt-compare` to compare Rust results with the C++ engine. The **9,076 checks** include
+42 checks of container capacity, weight, volume, liquid compatibility and storage space,
 93 checks of item access, pickup and drop times, carrying capacity and overburden,
 72 checks of inherited fields and weapon stats across eight item types,
 attack time and stamina cost across 96 combinations of survivor stats, armor and weapons,
@@ -396,9 +430,9 @@ walking and running costs, stamina recovery, the automatic switch to walking, we
 hit location weights, armor thickness and coverage,
 and 32 fixed item and monster placements across six BN maps and two temporary maps built from JSON.
 
-CRT supports single-level missions with doors, zombie pursuit, melee combat, gear, batteries and
-bandages. Full BN world generation, the complete BN combat rules, mods and BN save files remain
-outside this version.
+CRT supports single-level missions with doors, zombie pursuit, melee combat, gear, batteries,
+bandages and water containers. Full BN world generation, the complete BN combat rules, mods and
+BN save files remain outside this version.
 The Rust code and missions follow the Cataclysm and Bright
 Nights contributors’ [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) license.
 See [LICENSE.txt](LICENSE.txt) for component-specific terms.

@@ -34,6 +34,13 @@
   After a battery drop, check the guide, overmap and legend both before and after recovery.
 - Check raw action cost against elapsed time with a heavy load. The anvil lowers speed
   to 95 at strength 8. Apply speed once for time and use raw moves for stamina.
+- In manual survival, carry both water kit vessels in the leather jacket. Pouring once
+  raises storage use from 550 to 800 ml. A second pour must leave time and contents
+  unchanged until the bottle is dropped. Check both vessel and liquid ids on reload.
+- Compare a rigid bottle's remaining capacity directly when the other vessel is empty.
+  A failed pour from an empty source says nothing about the receiving bottle.
+- Check v0.13.0 saves against their original rule fields. After saving again, verify
+  that changes to the mission's container or liquid definitions prevent a reload.
 - Keep large objects such as `broken_uafv_xm246e1` collectible. Its bashing value is
   positive but its swing exceeds the move limit. Only legacy weapon fixtures may omit
   both dimensions and still be wielded.
