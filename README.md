@@ -1,10 +1,10 @@
 # Cataclysm: Rusty Twilight
 
-[한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
+[한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.10.0** you can choose your survivor's strength, dexterity, melee skill and starting stamina.
-Press **I** to see how long each swing takes and how much stamina it costs with your current armor.
+In **v0.11.0** press `!` to [switch between walking and running](#walk-or-run) in survival mode.
+Press **G** to see your travel time and whether you will need to walk part of the route.
 You can also [preview loot and monster groups on BN maps](#preview-bn-maps).
 
 In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
@@ -21,7 +21,7 @@ and 21 rows. The client reads the BN data in this checkout and runs without SDL 
 cargo run --locked -- --survival --lang en
 ```
 
-The default seed is **42**, with a 285-second limit. Start in the E4 shelter.
+The default seed is **42**, with a 284-second limit at the default stats. Start in the E4 shelter.
 
 1. Type `aeddva` (or `4e66v4`) to gear up in six seconds. Step left onto the baseball bat `/`
    and press **E** to wield it. Step right twice onto the leather jacket `[` and press **V** to put
@@ -39,6 +39,26 @@ cargo run --quiet --locked -- --survival --replay "aa t dddd x aa sssssss"
 ```
 
 You collect four pieces of gear and kill the zombie in **16.64 seconds** with **95 HP**.
+
+### Walk or run
+
+You start out walking. Press `!` on the movement screen to run. Press it again to walk.
+Switching takes no time. You need **more than 10% stamina** to start running.
+If a step leaves you at 10% or less, you switch back to walking before that turn's recovery.
+Press `!` again when you have recovered enough.
+
+At full stamina, a straight step across the shelter floor costs 1 second and 15 stamina
+walking, or 0.50 seconds and 105 stamina running, before recovery. Running speeds up steps.
+Opening a door, changing gear and swinging a weapon still take their usual time.
+
+Try the opening fight at a run. Single quotes keep the shell from interpreting `!`.
+
+```sh
+cargo run --quiet --locked -- --survival --replay '!aeddva sssssss'
+```
+
+You finish in **9.06 seconds** with **95 HP** and **8,996 stamina**. Walking the same route saves
+684 stamina but takes four seconds longer.
 
 ### Strike from inside the shelter
 
@@ -62,7 +82,9 @@ by Manhattan distance has a spare weapon or piece of armor with them. Look for `
 On seed 42, step onto `&` inside the C4 cabin to pick up all three bandages and a bat at once.
 
 Press **M** to find the depot in B4 and the tower in E2. Press **M** again, then **G** to
-mark a route to the next objective. Allow extra time for gear changes, fighting and healing.
+mark a route to the next objective. The estimate follows the walking route at your current pace,
+including doors and any automatic return to walking (`Run→Walk`). Allow extra time for gear changes,
+fighting and healing.
 Stepping onto `*` picks up the battery. Reaching `>` installs it in the relay and sends the signal.
 
 ### Survivor stats and stamina
@@ -77,7 +99,7 @@ Use any of these options when starting a new mission with `--survival`.
 | `--stamina`   | 0 to the data maximum | 10,000 (full) | Sets your starting stamina                               |
 
 Below **25% stamina** (2,500 in this checkout), the display warns **LOW** and attacks slow down.
-You can still attack at zero. Walking and attacking spend stamina. You recover 20 points per
+You can still attack at zero. Moving and attacking spend stamina. You recover 20 points per
 full second of game time, even while moving. Wait with **.** or **5** to recover without moving.
 
 Try the first fight with a skilled survivor who starts tired.
@@ -88,6 +110,7 @@ cargo run --quiet --locked -- --survival --strength 12 --dexterity 14 --melee 6 
 
 You finish at **13.13 seconds** with **1,174 stamina**. The next swing costs 136 stamina and takes 1.11 seconds.
 
+Press **I** to compare weapons with your current stats and armor.
 At the default stats with at least 25% stamina, each cell below shows **seconds / stamina spent**
 per hit, before recovery. The leather jacket protects your arms, but it also makes swinging more tiring.
 
@@ -104,6 +127,7 @@ per hit, before recovery. The leather jacket protects your arms, but it also mak
 | --------------------------- | ------------------------------------------------------------------- |
 | Arrows, WASD, hjkl, numpad  | Move. Bump a closed door to open it, then step through.             |
 | 7/9/1/3 or y/u/b/n          | Move diagonally                                                     |
+| `!`                         | Switch between walking and running in survival mode                 |
 | Move toward `Z`, `z` or `B` | Strike an adjacent enemy without moving.                            |
 | O or C, then a direction    | Open or close a door. Esc cancels.                                  |
 | M / G                       | Toggle the overmap / route guidance in Dusk Valley                  |
@@ -172,26 +196,27 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-**CRT v0.10.0 cannot load or overwrite saves from v0.9 or earlier.**
+**CRT v0.11.0 cannot load or overwrite saves from v0.10 or earlier.**
 If `crt-save.json` holds an older mission, start a new one with a separate save path.
 
 ```sh
-cargo run --locked -- --survival --save crt-v010.json --lang en
+cargo run --locked -- --survival --save crt-v011.json --lang en
 ```
 
 To try saving and resuming without an interactive terminal, run these two commands.
 
 ```sh
-cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v010.json
-cargo run --quiet --locked -- --load demo-v010.json --replay if
+cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v011.json
+cargo run --quiet --locked -- --load demo-v011.json --replay if
 ```
 
 The first command saves just after the first kill with both items equipped. The second opens your
 inventory, uses a bandage and prints the result as JSON. You have 100 HP and two bandages.
-Omitting `--save` leaves `demo-v010.json` unchanged.
+Omitting `--save` leaves `demo-v011.json` unchanged.
 
 `--load` and `--save` work only with regular play or `--replay`. Loading restores the seed, mode,
-survivor stats and current stamina. Omit `--seed`, `--survival` and the four survivor options
+survivor stats, stamina and movement mode. **R** restarts at a walk with your original stamina.
+Omit `--seed`, `--survival` and the four survivor options
 when loading. The replay input cannot contain `p`.
 Resume with the same CRT version and BN data you used to save. CRT checks the file for corruption
 before replaying your actions. It only replaces existing files that pass its save file checks.
@@ -229,12 +254,16 @@ cargo run --quiet --locked -- --survival --replay "$keys"
 ```
 
 `--help` lists the options and controls. `--overmap` prints the regional map. `--demo` shows the
-final frame of a winning run. `--route` prints the keys for that run, including gear changes and
+final frame of a winning run. `--route` prints a walking solution, including gear changes and
 attacks, and reports the seed and mode on standard error. On seed 42 this route sends the signal
-in **203.18 seconds** with **59 HP**, two kills and three bandages left at the default stats.
+in **202.85 seconds** with **59 HP**, two kills and three bandages left at the default stats.
 
 Pass the keys to `--replay` with the same mode, seed and starting stats to get the final state as JSON.
 In survival mode, `survivor` shows strength, dexterity, melee skill, `stamina` and `stamina_max`.
+`movement.mode` is `walk` or `run`. `movement.can_run` reports whether you have enough stamina to start running.
+`movement.auto_stopped` records an automatic return to walking on the last action.
+For example, `--survival --stamina 1116 --replay '!ad'` leaves you walking with 1,020 stamina.
+You reached exactly 1,000 on the second step, then recovered 20, so both flags are true.
 `equipment` shows the weapon, armor, attack damage, protection and the next attack's time
 and stamina costs (`attack_cost` and `stamina_cost`).
 It also gives the weapon's `reach` in squares, the body parts the armor `covers` and its
@@ -275,9 +304,10 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **8,809 checks** include
+run `just crt-compare` to compare Rust results with the C++ engine. The **8,869 checks** include
 attack time and stamina cost across 96 combinations of survivor stats, armor and weapons,
-walking and recovery, weapon damage and reach, hit location weights, armor thickness and coverage,
+walking and running costs, stamina recovery, the automatic switch to walking, weapon damage and reach,
+hit location weights, armor thickness and coverage,
 and 32 fixed item and monster placements across six BN maps and two temporary maps built from JSON.
 
 CRT supports single-level missions with doors, zombie pursuit, melee combat, gear, batteries and

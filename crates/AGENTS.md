@@ -17,6 +17,9 @@
   Keep the baseline and any deliberate differences in `crates/README.md` up to date.
 - Read the cost of a strike before applying it. Stamina may change during the strike, so
   the post-action preview prices the next one. Test a low-stamina route and reload mid-turn.
+- `Map::step_cost` gives the raw terrain cost. Use `World::walking_route` for player paths.
+  A floor diagonal costs 142 on the map, 141 walking and 70 running in survival mode.
+  Check for an automatic return to walking after charging a step and before turn recovery.
 - For C++ mapgen comparisons, set `disable_mapgen = false` after `clear_all_state()` with
   `restore_on_out_of_scope`. Otherwise the Catch runner substitutes a grass field for every id.
 - Check mapgen ranges against both `jmapgen_int` constructors. A one-element coordinate array
