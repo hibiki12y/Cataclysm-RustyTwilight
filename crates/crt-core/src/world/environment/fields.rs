@@ -33,6 +33,25 @@ impl Fields {
                 }
             }
         }
+        // Initial placements are applied once, before this zone is parked.
+        // Like field::add_field, duplicate intensities stack on the first cloud.
+        for f in map.initial_fields() {
+            let life = map.catalog().climate.fields[&f.kind].half_life;
+            let intensity = f.intensity.saturating_sub((f.age / life).min(3) as u8);
+            if intensity == 0 {
+                continue;
+            }
+            let cloud = fields
+                .cells
+                .entry(index(map, f.position))
+                .or_default()
+                .entry(f.kind)
+                .or_insert(Cloud {
+                    intensity: 0,
+                    age: f.age % life,
+                });
+            cloud.intensity = (cloud.intensity + intensity).min(3);
+        }
         fields
     }
 
@@ -69,7 +88,7 @@ impl Fields {
         let mut changed = false;
         self.cells.retain(|&i, row| {
             let cell = map.at(point(map, i)).expect("field tile");
-            let outside = cell.terrain.roof.is_none();
+            let outside = map.outdoors(point(map, i));
             row.retain(|kind, c| {
                 if *kind == Fire && cell.terrain.id == "t_lava" {
                     return true;
@@ -238,6 +257,17 @@ impl World<'_> {
             .into_iter()
             .flatten()
             .map(|(&k, c)| (k, c.intensity))
+    }
+    /// Seconds accumulated toward the next intensity loss. A missing cloud has no age.
+    pub fn field_age_at(&self, p: Point, kind: FieldKind) -> Option<u32> {
+        self.map.at(p)?;
+        self.environment
+            .as_ref()?
+            .here
+            .cells
+            .get(&index(&self.map, p))?
+            .get(&kind)
+            .map(|c| c.age)
     }
     pub fn field_at(&self, p: Point, kind: FieldKind) -> u8 {
         self.fields_at(p)

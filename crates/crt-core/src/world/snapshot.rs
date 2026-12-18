@@ -20,7 +20,6 @@ use super::{
 };
 use crate::{random::Random, BodyPart, Distance};
 
-const MAX_ZONES: usize = 4096;
 const MAX_TILES: usize = 1 << 22;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -85,6 +84,8 @@ pub struct WorldSnapshot {
 }
 
 impl WorldSnapshot {
+    pub const MAX_ZONES: usize = 4096;
+
     pub fn active_zone(&self) -> &str {
         &self.active
     }
@@ -98,7 +99,7 @@ impl WorldSnapshot {
 
     fn check_zones(&self) -> Result<()> {
         ensure!(
-            !self.zones.is_empty() && self.zones.len() <= MAX_ZONES,
+            !self.zones.is_empty() && self.zones.len() <= Self::MAX_ZONES,
             "invalid zone count"
         );
         ensure!(
@@ -211,11 +212,18 @@ impl<'a> World<'a> {
                 .checked_add(usize::from(initial.map.width()) * usize::from(initial.map.height()))
                 .context("zone area overflow")?;
             ensure!(tiles <= MAX_TILES, "too many loaded tiles");
-            generated += initial.zombies.len();
+            generated +=
+                initial.zombies.len() - next.retired_turrets(&area.id, &initial.zombies)?;
             let active = area.id == s.active;
             let zone = area
                 .restore(initial, &mut next, &mut ids, active)
                 .with_context(|| format!("restoring zone {}", area.id))?;
+            ensure!(
+                zone.monsters
+                    .iter()
+                    .all(|m| !next.is_retired(&area.id, m.spawn_index)),
+                "a deactivated turret is still present"
+            );
             alive += zone.monsters.len();
             if active {
                 next.zones.active = Some(area.id.clone());

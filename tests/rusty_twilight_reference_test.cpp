@@ -1,3 +1,4 @@
+#include "active_tile_data_def.h"
 #include "all_enum_values.h"
 #include "anatomy.h"
 #include "avatar.h"
@@ -7,6 +8,7 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "character_effects.h"
+#include "construction.h"
 #include "craft/recipe_dictionary.h"
 #include "effect.h"
 #include "flag.h"
@@ -21,10 +23,12 @@
 #include "itype.h"
 #include "iuse_actor.h"
 #include "json.h"
+#include "map/field_type.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
 #include "map/mapdata.h"
 #include "map/submap.h"
+#include "map/wind_tile.h"
 #include "map_helpers.h"
 #include "mapgen/mapgen.h"
 #include "mapgen/mapgen_constructor.h"
@@ -42,6 +46,8 @@
 #include "options.h"
 #include "options_helpers.h"
 #include "output.h"
+#include "overmap/omdata.h"
+#include "overmap/overmap.h"
 #include "pickup.h"
 #include "pickup_token.h"
 #include "player_activity.h"
@@ -55,6 +61,7 @@
 #include "scenario.h"
 #include "skill.h"
 #include "sounds.h"
+#include "start_location.h"
 #include "state_helpers.h"
 #include "type_id.h"
 #include "units.h"
@@ -62,6 +69,7 @@
 #include "utils/enum_conversions.h"
 #include "utils/path_info.h"
 #include "utils/string_formatter.h"
+#include "weather/weather_type.h"
 
 #include <algorithm>
 #include <array>
@@ -1844,6 +1852,156 @@ auto write_calendar(JsonOut& json) -> void {
     json.end_array();
 }
 
+/// Export the skill, time and tile checks from finalized construction records.
+/// CRT deliberately handles a subset of the special construction callbacks.
+auto write_homestead(JsonOut& json) -> void {
+    json.member("construction");
+    json.start_object();
+    for (const auto& id : constructions::get_all_sorted()) {
+        const auto& plan = id.obj();
+        json.member(plan.id.str());
+        json.start_object();
+        json.member("moves", to_moves<int>(plan.time));
+        json.member("skills");
+        json.start_object();
+        for (const auto& [skill, level] : plan.required_skills) { json.member(skill.str(), level); }
+        json.end_object();
+        json.member("flags", plan.pre_flags);
+        json.member("before_terrain", plan.pre_terrain.str());
+        json.member("before_furniture", plan.pre_furniture.str());
+        json.member("after_terrain", plan.post_terrain.str());
+        json.member("after_furniture", plan.post_furniture.str());
+        json.end_object();
+    }
+    json.end_object();
+    json.member("seeds");
+    json.start_object();
+    for (const auto* type : item_controller->all()) {
+        if (!type->seed || !type->comestible
+            || (!type->src.empty() && type->src.back().second == mod_id("test_data"))) {
+            continue;
+        }
+        const auto& seed = *type->seed;
+        json.member(type->get_id().str());
+        json.start_object();
+        json.member("fruit", seed.fruit_id.str());
+        json.member("grow_seconds", to_seconds<int>(seed.grow));
+        json.member("required_flag", seed.required_terrain_flag);
+        json.member("byproducts", seed.byproducts);
+        json.member("spawn_seeds", seed.spawn_seeds);
+        json.member("fruit_div", seed.fruit_div);
+        json.end_object();
+    }
+    json.end_object();
+    json.member("devices");
+    json.start_object();
+    for (const auto& tile : furn_t::get_all()) {
+        if (!tile.id || !tile.active
+            || (!tile.src.empty() && tile.src.back().second == mod_id("test_data"))) {
+            continue;
+        }
+        const auto* device = tile.active.get();
+        json.member(tile.id.str());
+        json.start_array();
+        json.write(device->get_type());
+        if (const auto* battery = dynamic_cast<const battery_tile*>(device)) {
+            json.write(battery->max_stored);
+        } else if (const auto* panel = dynamic_cast<const solar_tile*>(device)) {
+            json.write(panel->power);
+        } else if (const auto* turbine = dynamic_cast<const wind_tile*>(device)) {
+            json.write(turbine->power);
+        } else if (const auto* charger = dynamic_cast<const charger_tile*>(device)) {
+            json.write(charger->power);
+        } else if (const auto* steady = dynamic_cast<const steady_consumer_tile*>(device)) {
+            json.write(steady->power);
+            json.write(to_seconds<int>(steady->consume_every));
+            json.write(steady->transform.id.str());
+        } else if (const auto* watcher = dynamic_cast<const charge_watcher_tile*>(device)) {
+            json.write(watcher->min_power);
+            json.write(watcher->transform.id.str());
+        }
+        json.end_array();
+    }
+    json.end_object();
+}
+
+/// Compare weather effects by id. The Rust local forecast has no absolute
+/// BN world position, so random weather generation is outside this contract.
+auto write_climate(JsonOut& json) -> void {
+    json.member("conditions");
+    json.start_object();
+    for (const auto& w : weather_types::get_all()) {
+        json.member(w.id.str());
+        json.start_array();
+        json.write(static_cast<int>(w.precip));
+        json.write(w.rains);
+        json.write(w.acidic);
+        json.write(w.light_modifier);
+        json.write(std::lround(w.sight_penalty * 1000.0f));
+        json.write(w.sound_attn);
+        json.write(w.ranged_penalty);
+        json.end_array();
+    }
+    json.end_object();
+    json.member("fields");
+    json.start_object();
+    for (const auto& id : {fd_fire, fd_smoke, fd_toxic_gas, fd_nuke_gas}) {
+        json.member(id->id.str());
+        json.start_array();
+        for (const auto& level : id->intensity_levels) {
+            json.start_array();
+            json.write(level.transparent);
+            json.write(std::lround(level.light_emitted));
+            json.end_array();
+        }
+        json.end_array();
+    }
+    json.end_object();
+    json.member("warmth");
+    json.start_object();
+    for (const auto* type : item_controller->all()) {
+        if (type->armor && type->armor->warmth != 0
+            && (type->src.empty() || type->src.back().second != mod_id("test_data"))) {
+            json.member(type->get_id().str(), type->armor->warmth);
+        }
+    }
+    json.end_object();
+}
+
+/// The overmap matcher runs against actual rotated BN terrains. A single
+/// target is deterministic and needs no access to private location internals.
+auto write_access(JsonOut& json) -> void {
+    namespace ranges = std::ranges;
+    using namespace std::views;
+    const auto scope = rng_scope(42U);
+    json.member("starting_maps");
+    json.start_object();
+    for (const auto& location : start_locations::get_all()) {
+        if (location.targets_count() != 1) { continue; }
+        const auto& [target, mode] = location.random_target();
+        const auto maps =
+            overmap_terrains::get_all()
+            | filter([&](const auto& type) { return is_ot_match(target, type.id.id(), mode); })
+            | transform(&oter_t::get_mapgen_id) | ranges::to<std::set<std::string>>();
+        json.member(location.id.str(), maps);
+    }
+    json.end_object();
+    json.member("vertical");
+    json.start_object();
+    for (const auto& t : ter_t::get_all()) {
+        if (!t.id || (!t.src.empty() && t.src.back().second == mod_id("test_data"))) { continue; }
+        const auto land =
+            t.movecost > 0 && !t.has_flag(TFLAG_NO_FLOOR) && !t.has_flag(TFLAG_DEEP_WATER)
+            && !t.has_flag(TFLAG_WATER_CUBE);
+        json.member(t.id.str());
+        json.start_array();
+        json.write(land && t.has_flag(TFLAG_GOES_UP));
+        json.write(land && t.has_flag(TFLAG_GOES_DOWN));
+        json.end_array();
+    }
+    json.end_object();
+}
+
 } // namespace
 
 /// Run explicitly with just crt-compare to check the Rust port against a freshly loaded BN world.
@@ -1914,6 +2072,9 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     json.member("training");
     write_training(json);
     write_creation_and_recipes(json);
+    write_homestead(json);
+    write_climate(json);
+    write_access(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

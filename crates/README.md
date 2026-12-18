@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.27.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.28.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -122,7 +122,7 @@ cargo run --quiet --locked -- --load skills-v024.json --replay '%*d+.'
 
 [캐릭터 생성](crt-core/src/character/mod.rs)은 직업 274종·시나리오 40종·특성 765종·기술 28종을 읽습니다.
 시작 특성은 200종이며 허용되는 직업과 시나리오 조합은 3,123개입니다. 능력치는 4~20, 구매 기술은 2~10레벨입니다.
-[시작 위치](crt-core/src/world/start_site.rs)는 계곡의 자연 구역 한 곳에 해당 지도를 배치하고 대피소까지 갈 수 있는 칸을 고릅니다.
+[시작 위치](crt-core/src/world/start_site.rs)는 선택한 지도의 구역을 설치합니다. 일부 지하 시나리오는 지상으로 올라가거나 잠긴 문을 열어야 대피소로 갈 수 있습니다.
 하드코딩된 지도나 특수 배치가 필요한 장소를 생성하지 못하면 들판이나 숲, 대피소로 대체하고 `start_site.fallback`에 표시합니다.
 대피소의 식량은 원래 위치에 남습니다. `--ranged-kit`을 추가하면 지급 무기는 수납하거나 바닥에 놓고 추가 무기를 듭니다.
 [성장 규칙](crt-core/src/character/training.rs)은 기술별로 `100 × (현재 레벨 + 1)²`만큼 연습하면 레벨을 올리고 초과분을 버립니다.
@@ -201,6 +201,34 @@ cargo run --quiet --locked -- --campaign --hazard fd_toxic_gas:3 --replay 'w;78e
 [불과 기체](crt-core/src/world/environment/fields.rs)는 `fd_fire`, `fd_smoke`, `fd_toxic_gas`, `fd_nuke_gas`를 지원합니다.
 정지한 구역에 돌아오면 경과 시간만큼 위험 물질이 줄어듭니다. 그동안의 번짐과 강수는 따로 계산하지 않습니다.
 점화는 내장 연료를 쓰며 별도 부싯깃이나 햇빛이 필요 없는 도구를 지원합니다. 밭을 가꿀 때는 일기예보와 기온을 먼저 확인하세요.
+
+## 지하실과 건물 탐험
+
+계단이나 사다리 위에서 **[**로 내려가고 **]**로 올라갑니다. 시드 42의 대피소에서는 **Y**를 눌러 북서쪽 계단으로 가세요.
+지하에서는 자연광과 태양광 발전이 사라집니다. **^**로 손전등을 켜세요. **복귀 불가**라고 표시되는 집 지하실은 올라간 뒤 같은 길로 돌아갈 수 없습니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --replay 'y[^m' --save cellar-v028.json
+cargo run --quiet --locked -- --load cellar-v028.json --replay 'm]'
+cargo run --quiet --locked -- --list-start-locations --scenario basement_dweller
+cargo run --quiet --locked -- --list-sites --seed 42
+cargo run --quiet --locked -- --campaign --site hospital --replay 'gad'
+cargo run --quiet --locked -- --campaign --freeform --start-location water_tower --replay 'w[]s]w]s]w]s]w]'
+cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,122.aaaab]wwwwwwwwwwwwwwwwwwww|7c.www'
+```
+
+`--list-sites`는 지정한 시드에서 서쪽으로 출입할 수 있는 건물을 보여 줍니다. `--site`로 시작하면 **A**로 계곡에 나가고 **D**로 돌아옵니다.
+일반 캐릭터는 시나리오의 시작 위치에서 고릅니다. `--freeform`에서는 전체 위치 92곳을 고를 수 있습니다.
+물탑 내부에서는 **|**와 숫자판 방향을 누른 뒤 **G**로 레버를 조작하거나 **U**로 철망을 넘습니다.
+**N**은 낙하 높이를 먼저 표시합니다. **.**으로 내려가면 다치거나 사망할 수 있습니다.
+마지막 예제는 연구소 지하에서 출입증을 줍고, 지상 단말기에 **|7C.**로 사용해 문을 열고 포탑을 정지시킵니다.
+
+[다층 지역](crt-core/src/overmap/levels.rs)은 지상 좌표와 층을 함께 기록하며 이웃 지역으로 가는 출구는 지상에 있습니다.
+[건물](crt-core/src/overmap/complex.rs)은 BN 구역의 회전·위치와 층별 원점을 적용해 계단을 연결합니다. 24×24 구역이 빈틈없이 모인 층을 지원합니다.
+시드 42의 병원은 72×72 크기이며 동쪽과 남쪽은 벽입니다. 물탑의 수조 층은 72×72, 바로 위쪽은 24×24입니다.
+일반 시나리오는 계곡 일부에 시작 구역을 배치합니다. `--site`와 물탑 내부 시작은 계곡 바로 동쪽에 건물을 둡니다.
+연구소는 BN 지도 조각을 조립한 지하 한 층과 지상 출입구를 사용합니다. 빙설 연구소의 전용 온도, 절차적 다층 배치와 층간 소리·시야 전파는 남아 있습니다.
+실제 생성이 실패하면 `start_site.fallback`으로 표시합니다. 검사한 네 시드에서 지하 시작은 각각 14곳입니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -780,7 +808,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.27.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.26.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.28.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.27.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

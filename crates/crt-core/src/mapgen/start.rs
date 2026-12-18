@@ -1,0 +1,391 @@
+//! Scenario-only projection of BN fixtures, alongside the normal placement streams.
+//! Keep a fixture and its inventory on the same square, even for ranged coordinates.
+
+use super::paint::{index, Canvas, Size};
+use super::spawn::{defaulted, Range, SpawnRolls};
+use super::{ItemPlacement, Spawn, SpawnKind, SpawnRule};
+use crate::{random::Random, Catalog, FieldKind, FieldPlacement, Point};
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Default)]
+pub(super) struct Fixtures {
+    pub symbols: BTreeMap<String, Vec<Fixture>>,
+    pub coordinates: Vec<Fixture>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct Fixture {
+    x: Option<Range>,
+    y: Option<Range>,
+    #[serde(default, deserialize_with = "defaulted::<_,1>")]
+    repeat: Option<Range>,
+    #[serde(flatten)]
+    object: Object,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "fixture")]
+enum Object {
+    #[serde(rename = "fields")]
+    Field {
+        field: FieldKind,
+        #[serde(default = "default_intensity")]
+        intensity: u8,
+        #[serde(default)]
+        age: u32,
+    },
+    #[serde(rename = "toilets")]
+    Toilet {
+        #[serde(default, deserialize_with = "defaulted::<_,0>")]
+        amount: Option<Range>,
+    },
+    #[serde(rename = "liquids")]
+    Liquid {
+        liquid: String,
+        #[serde(default, deserialize_with = "defaulted::<_,0>")]
+        amount: Option<Range>,
+        #[serde(default, deserialize_with = "defaulted::<_,1>")]
+        chance: Option<Range>,
+    },
+    #[serde(rename = "gaspumps")]
+    Pump { fuel: Option<String> },
+    #[serde(rename = "computers")]
+    Computer,
+    #[serde(rename = "signs")]
+    Sign,
+    #[serde(rename = "vendingmachines")]
+    Vending {
+        #[serde(default)]
+        reinforced: bool,
+        stock: Box<ItemPlacement>,
+    },
+    #[serde(rename = "sealed_item")]
+    Sealed {
+        furniture: String,
+        item: Option<Box<SpawnRule>>,
+        items: Option<Box<ItemPlacement>>,
+        #[serde(default, deserialize_with = "defaulted::<_,100>")]
+        chance: Option<Range>,
+    },
+}
+
+fn default_intensity() -> u8 {
+    1
+}
+
+fn supported(name: &str, rule: &Value) -> bool {
+    name != "fields"
+        || matches!(
+            rule["field"].as_str(),
+            Some("fd_fire" | "fd_smoke" | "fd_toxic_gas" | "fd_nuke_gas")
+        )
+}
+
+fn read(name: &str, mut value: Value) -> Option<Fixture> {
+    let rule = value.as_object_mut()?;
+    if name == "vendingmachines" {
+        let id = rule
+            .remove("item_group")
+            .unwrap_or_else(|| json!("default_vending_machine"));
+        rule.insert("stock".into(), json!({"item":id,"chance":100}));
+    }
+    rule.insert("fixture".into(), name.into());
+    serde_json::from_value(value).ok()
+}
+
+/// Consume only known optional layers. Unknown map operations remain visible to
+/// the strict map parser, including predecessor maps and conditional nesting.
+pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
+    let object = value.as_object_mut()?;
+    for name in [
+        "faction_owner",
+        "place_npcs",
+        "npcs",
+        "place_graffiti",
+        "place_traps",
+        "traps",
+        "place_vehicles",
+        "vehicles",
+        "place_zones",
+    ] {
+        object.remove(name);
+    }
+    if let Some(set) = object.get_mut("set").and_then(Value::as_array_mut) {
+        set.retain(|op| {
+            !["point", "line", "square"]
+                .iter()
+                .any(|key| matches!(op[*key].as_str(), Some("radiation" | "trap")))
+        });
+    }
+    // A scenario is embedded in the standalone valley, with no neighboring BN
+    // mapgen ids. Use only the explicit fallback of a neighbor-dependent chunk.
+    if let Some(nests) = object.get_mut("place_nested").and_then(Value::as_array_mut) {
+        nests.retain_mut(|entry| {
+            if let Some(rule) = entry.as_object_mut() {
+                if rule.remove("neighbors").is_some() {
+                    let Some(fallback) = rule.remove("else_chunks") else {return false};
+                    rule.insert("chunks".into(),fallback);
+                }
+                if let Some(chunks) = rule.get_mut("chunks").and_then(Value::as_array_mut) {
+                    chunks.retain(|chunk| !matches!(chunk.as_array(),Some(pair) if pair.len()==2 && pair[1]==0));
+                }
+            }
+            true
+        });
+    }
+    let mut fixtures = Fixtures::default();
+    for name in [
+        "computers",
+        "signs",
+        "toilets",
+        "liquids",
+        "gaspumps",
+        "vendingmachines",
+        "sealed_item",
+        "fields",
+    ] {
+        if let Some(entries) = object.remove(name) {
+            let Value::Object(entries) = entries else {
+                return None;
+            };
+            for (key, entry) in entries {
+                let rules = fixtures.symbols.entry(key).or_default();
+                let list = match entry {
+                    Value::Array(list) => list,
+                    value => vec![value],
+                };
+                for value in list.into_iter().filter(|v| supported(name, v)) {
+                    rules.push(read(name, value)?);
+                }
+            }
+        }
+        if let Some(entries) = object.remove(&format!("place_{name}")) {
+            let Value::Array(entries) = entries else {
+                return None;
+            };
+            for entry in entries.into_iter().filter(|v| supported(name, v)) {
+                fixtures.coordinates.push(read(name, entry)?);
+            }
+        }
+    }
+    Some(fixtures)
+}
+
+impl Fixture {
+    pub(super) fn check(&self, size: Option<Size>, catalog: &Catalog) -> Result<()> {
+        match size {
+            Some((w, h)) => {
+                self.x.context("missing fixture x")?.check_axis("x", w)?;
+                self.y.context("missing fixture y")?.check_axis("y", h)?;
+            }
+            None => ensure!(
+                self.x.is_none() && self.y.is_none(),
+                "coordinates on fixture symbol"
+            ),
+        }
+        let furn = |id: &str| {
+            catalog
+                .furniture(id)
+                .with_context(|| format!("unknown fixture {id}"))
+                .map(|_| ())
+        };
+        let ter = |id: &str| {
+            catalog
+                .terrain(id)
+                .with_context(|| format!("unknown fixture {id}"))
+                .map(|_| ())
+        };
+        match &self.object {
+            Object::Field { intensity, .. } => {
+                ensure!((1..=3).contains(intensity), "invalid field intensity")
+            }
+            Object::Toilet { .. } => {
+                furn("f_toilet")?;
+                ensure!(catalog.has_item("water"), "missing water");
+            }
+            Object::Liquid { liquid, chance, .. } => {
+                ensure!(catalog.has_item(liquid), "unknown liquid {liquid}");
+                ensure!(
+                    !chance.is_some_and(|r| r.bounds().0 == 0),
+                    "invalid liquid chance"
+                );
+            }
+            Object::Pump { fuel } => match fuel.as_deref() {
+                Some("gasoline") => ter("t_gas_pump")?,
+                Some("diesel") => ter("t_diesel_pump")?,
+                None => {
+                    ter("t_gas_pump")?;
+                    ter("t_diesel_pump")?;
+                }
+                _ => anyhow::bail!("unsupported pump fuel"),
+            },
+            Object::Sign => furn("f_sign")?,
+            Object::Computer => ter("t_console")?,
+            Object::Vending { reinforced, stock } => {
+                stock.validate(None, catalog)?;
+                if *reinforced {
+                    furn("f_vending_reinforced")?
+                } else {
+                    furn("f_vending_c")?;
+                    furn("f_vending_o")?;
+                }
+            }
+            Object::Sealed {
+                furniture,
+                item,
+                items,
+                chance,
+            } => {
+                furn(furniture)?;
+                ensure!(
+                    !chance.is_some_and(|r| r.bounds().1 > 100),
+                    "invalid sealed item chance"
+                );
+                ensure!(item.is_some() || items.is_some(), "empty sealed item rule");
+                if let Some(rule) = item {
+                    rule.validate(SpawnKind::Item, None, catalog)?;
+                }
+                if let Some(rule) = items {
+                    rule.validate(None, catalog)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply(
+        &self,
+        at: Option<Point>,
+        canvas: &mut Canvas,
+        rng: &mut Random,
+        out: &mut SpawnRolls,
+        fields: &mut FieldRolls,
+    ) -> Result<()> {
+        // Never advance the terrain, fixture, loot or monster streams for a field.
+        let is_field = matches!(self.object, Object::Field { .. });
+        let rng = if is_field { &mut fields.rng } else { rng };
+        let catalog = canvas.catalog;
+        let attempts = self.repeat.unwrap_or(Range::Fixed(1)).pick(rng).max(1);
+        if is_field {
+            ensure!(
+                fields.placements.len() + usize::from(attempts) <= usize::from(u16::MAX),
+                "too many mapgen fields"
+            );
+        } else {
+            out.reserve(attempts)?;
+        }
+        for _ in 0..attempts {
+            let p = match at {
+                Some(p) => p,
+                None => Point {
+                    x: self.x.context("missing fixture x")?.pick(rng),
+                    y: self.y.context("missing fixture y")?.pick(rng),
+                },
+            };
+            let tile = &mut canvas.tiles[index(p, canvas.size.0)];
+            let mut liquid_stack = |id: &str, count: u16| {
+                if count > 0 {
+                    out.spawns.push(Spawn {
+                        kind: SpawnKind::Item,
+                        id: id.to_owned(),
+                        position: p,
+                        count: u32::from(count),
+                    });
+                }
+            };
+            match &self.object {
+                Object::Field {
+                    field,
+                    intensity,
+                    age,
+                } => fields.placements.push(FieldPlacement {
+                    position: p,
+                    kind: *field,
+                    intensity: *intensity,
+                    age: *age,
+                }),
+                Object::Toilet { amount } => {
+                    tile.furniture = catalog.furniture("f_toilet");
+                    let amount = amount.unwrap_or(Range::Fixed(0)).pick(rng);
+                    liquid_stack("water", if amount == 0 { 24 } else { amount });
+                }
+                Object::Liquid {
+                    liquid,
+                    amount,
+                    chance,
+                } => {
+                    let chance = chance.unwrap_or(Range::Fixed(1)).pick(rng);
+                    if chance > 1 && rng.below(u64::from(chance)) != 0 {
+                        continue;
+                    }
+                    let count = match amount {
+                        Some(r) if r.bounds().1 > 0 => r.pick(rng),
+                        _ => catalog
+                            .item_definition(liquid)
+                            .context("missing liquid")?
+                            .default_charges
+                            .max(1),
+                    };
+                    liquid_stack(liquid, count);
+                }
+                Object::Pump { fuel } => {
+                    let diesel = fuel
+                        .as_deref()
+                        .map_or_else(|| rng.below(4) == 0, |id| id == "diesel");
+                    tile.terrain = catalog.terrain(if diesel {
+                        "t_diesel_pump"
+                    } else {
+                        "t_gas_pump"
+                    });
+                    tile.furniture = None;
+                }
+                Object::Sign => tile.furniture = catalog.furniture("f_sign"),
+                Object::Computer => {
+                    tile.terrain = catalog.terrain("t_console");
+                    tile.furniture = None;
+                }
+                Object::Vending { reinforced, stock } => {
+                    let open = !*reinforced && rng.below(2) == 0;
+                    let id = if open {
+                        "f_vending_o"
+                    } else if *reinforced {
+                        "f_vending_reinforced"
+                    } else {
+                        "f_vending_c"
+                    };
+                    tile.furniture = catalog.furniture(id);
+                    if !open {
+                        stock.roll(Some(p), catalog, rng, out)?;
+                    }
+                }
+                Object::Sealed {
+                    furniture,
+                    item,
+                    items,
+                    chance,
+                } => {
+                    let chance = chance.unwrap_or(Range::Fixed(100)).pick(rng);
+                    if chance < 100 && rng.below(100) >= u64::from(chance) {
+                        continue;
+                    }
+                    tile.furniture = catalog.furniture(furniture);
+                    if let Some(rule) = item {
+                        rule.roll(Some(p), catalog, rng, out)?;
+                    }
+                    if let Some(rule) = items {
+                        rule.roll(Some(p), catalog, rng, out)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct FieldRolls {
+    pub rng: Random,
+    pub placements: Vec<FieldPlacement>,
+}

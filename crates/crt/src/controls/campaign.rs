@@ -9,13 +9,18 @@ use super::{step_key, Session};
 impl Session<'_> {
     pub(super) fn next_exit(&mut self) {
         use Direction::*;
-        self.guide_exit = match self.guide_exit {
-            None => Some(East),
-            Some(East) => Some(South),
-            Some(South) => Some(West),
-            Some(West) => Some(North),
-            _ => None,
-        };
+        if self.mission.world.elevation() != 0 {
+            return;
+        }
+        let order = [East, South, West, North];
+        let start = self
+            .guide_exit
+            .and_then(|d| order.iter().position(|&e| d == e))
+            .map_or(0, |i| i + 1);
+        self.guide_exit = order
+            .into_iter()
+            .skip(start)
+            .find(|&dir| self.mission.region_exit(dir).is_some());
         self.guide = self.guide_exit.is_some();
     }
 
@@ -51,6 +56,13 @@ impl Session<'_> {
         let before = self.mission.world.elapsed_moves();
         self.mission.cross_boundary(dir)?;
         if self.mission.world.elapsed_moves() > before {
+            if self
+                .guide_exit
+                .is_some_and(|d| self.mission.region_exit(d).is_none())
+            {
+                self.guide = false;
+                self.guide_exit = None;
+            }
             self.legacy_pickup = None;
             self.commands.truncate(self.committed);
             self.commands.push(step_key(dir));

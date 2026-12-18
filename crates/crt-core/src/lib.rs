@@ -23,7 +23,7 @@ pub use catalog::{
     ShotStats, Side, SiteRules, StaminaRules, WeaponStats, Weather, ZombieKind, ZombieStats,
 };
 pub use geometry::{Direction, Point};
-pub use map::{Cell, Distance, Map, Route};
+pub use map::{Cell, Distance, FieldPlacement, Map, Route};
 pub use mapgen::{GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
 pub use world::{
     Action, ActiveExplosive, ArmorDamage, AttackReport, AttackSource, BatteryState, BuildReport,

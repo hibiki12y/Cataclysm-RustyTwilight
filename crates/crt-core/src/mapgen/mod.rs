@@ -9,7 +9,9 @@ mod nested;
 mod paint;
 mod palette;
 mod region;
+mod sites;
 mod spawn;
+mod start;
 mod weights;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +29,7 @@ use loot::{ItemPlacement, LootPlacement};
 use monster_placement::MonsterPlacement;
 pub(crate) use palette::{validate_palettes, NamedPalette, Palette};
 pub(crate) use region::{Region, RegionSettings};
+pub use sites::{SiteCatalog, SiteFloor, SiteSection, SiteStairs, SiteStart};
 use spawn::SpawnRule;
 pub use spawn::{Spawn, SpawnKind};
 

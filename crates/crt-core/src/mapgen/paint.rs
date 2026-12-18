@@ -233,6 +233,10 @@ pub(super) struct Canvas<'a> {
 }
 
 impl Paint {
+    pub(super) fn is_empty(&self) -> bool {
+        self.set.is_empty() && self.place_terrain.is_empty() && self.place_furniture.is_empty()
+    }
+
     pub(super) fn check(&self, size: Size, catalog: &Catalog) -> Result<()> {
         for (phase, rules) in [
             (None, &self.set),

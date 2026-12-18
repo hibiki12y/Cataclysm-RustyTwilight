@@ -56,9 +56,7 @@ impl Site {
                 (sunlight + weather.as_ref().map_or(0., |w| f32::from(w.light_modifier))).max(0.);
         }
         for (&i, d) in &self.devices {
-            let outdoors = map
-                .at(point(map, i))
-                .is_some_and(|cell| cell.terrain.roof.is_none());
+            let outdoors = map.outdoors(point(map, i));
             match *d {
                 Device::Solar { watts } if outdoors => {
                     grid.solar_watts += (watts as f32 * sunlight / 100.0) as u64

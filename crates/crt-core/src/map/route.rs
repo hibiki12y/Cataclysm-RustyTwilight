@@ -19,7 +19,44 @@ struct Passage {
     opens: bool,
 }
 
-impl Map<'_> {
+impl<'a> Map<'a> {
+    fn passage(&self, cell: crate::Cell<'a>) -> Option<Passage> {
+        if let Some(cost) = self.walk_cost(cell) {
+            Some(Passage { cost, opens: false })
+        } else if cell.can_bump_open() {
+            let cost = self.walk_cost(self.door_transition(cell, true)?)?;
+            Some(Passage { cost, opens: true })
+        } else {
+            None
+        }
+    }
+
+    /// One flood for all possible start squares, using the same doors and diagonals as A*.
+    pub(crate) fn connected_to(&self, from: Point) -> impl Fn(Point) -> bool + '_ {
+        let mut seen = vec![false; self.cells.len()];
+        let mut pending = Vec::new();
+        if let Some(index) = self
+            .index(from)
+            .filter(|&i| self.walk_cost(self.cells[i]).is_some())
+        {
+            seen[index] = true;
+            pending.push(from);
+        }
+        while let Some(point) = pending.pop() {
+            for direction in Direction::ALL {
+                let Some(next) = point.neighbor(direction) else {
+                    continue;
+                };
+                let Some(i) = self.index(next) else { continue };
+                if !seen[i] && self.passage(self.cells[i]).is_some() {
+                    seen[i] = true;
+                    pending.push(next);
+                }
+            }
+        }
+        move |p| self.index(p).is_some_and(|i| seen[i])
+    }
+
     /// Plan a least-cost walk, allowing one ordinary door transition per visited square.
     /// The live map is unchanged. A second leg should be planned after playing the first.
     pub fn route(&self, from: Point, to: Point, distance: Distance) -> Option<Route> {
@@ -39,21 +76,8 @@ impl Map<'_> {
     ) -> Option<Route> {
         let origin = self.index(from)?;
         let target = self.index(to)?;
-        self.cells[origin].move_cost()?;
-        let mut passable: Vec<_> = self
-            .cells
-            .iter()
-            .map(|&cell| {
-                if let Some(cost) = cell.move_cost() {
-                    Some(Passage { cost, opens: false })
-                } else if cell.can_bump_open() {
-                    let cost = self.door_transition(cell, true)?.move_cost()?;
-                    Some(Passage { cost, opens: true })
-                } else {
-                    None
-                }
-            })
-            .collect();
+        self.walk_cost(self.cells[origin])?;
+        let mut passable: Vec<_> = self.cells.iter().map(|&cell| self.passage(cell)).collect();
         if let Some(index) = avoid
             .and_then(|pos| self.index(pos))
             .filter(|i| *i != origin)

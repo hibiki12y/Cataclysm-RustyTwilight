@@ -256,6 +256,12 @@ impl View {
             [(item, _)] if visible => return self.paint(WATER, self.item(game, *item).0),
             _ => {}
         }
+        if game.levels_enabled()
+            && cell.furniture.is_some_and(|f| f.id.starts_with("f_olight"))
+            && cell.terrain.id == "t_stairs_down"
+        {
+            return self.paint(MINT, '>');
+        }
         let symbol = match cell.furniture {
             Some(f) => match f.id.as_str() {
                 // BN mannequins and shooting targets use the survivor's glyph.

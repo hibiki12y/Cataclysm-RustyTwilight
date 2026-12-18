@@ -306,7 +306,7 @@ pub struct World<'a> {
 impl<'a> World<'a> {
     pub fn new(map: Map<'a>, player: Point) -> Result<Self> {
         ensure!(
-            map.at(player).and_then(Cell::move_cost).is_some(),
+            map.standing_cost(player).is_some(),
             "invalid starting position {player:?}"
         );
         Ok(Self {
@@ -464,7 +464,7 @@ impl<'a> World<'a> {
         loot: Vec<(Item, u16)>,
     ) -> Result<()> {
         ensure!(
-            self.map.at(position).and_then(Cell::move_cost).is_some(),
+            self.map.standing_cost(position).is_some(),
             "invalid zombie position {position:?}"
         );
         ensure!(

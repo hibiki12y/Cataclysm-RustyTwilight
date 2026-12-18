@@ -14,6 +14,8 @@ mod crafting;
 mod direct;
 #[path = "checkpoint/homestead.rs"]
 mod homestead;
+#[path = "checkpoint/levels.rs"]
+mod levels;
 #[path = "checkpoint/needs.rs"]
 mod needs;
 #[path = "checkpoint/senses.rs"]

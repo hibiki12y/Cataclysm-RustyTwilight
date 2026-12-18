@@ -31,12 +31,12 @@ const HELP: &str =
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
     [--start-day N] [--start-hour N] [--season-days N]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
-    [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
+    [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
     [--weapon-wear normal|always|off] [--load PATH] [--save PATH] [--autosave PATH]
     [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
      --list-recipes | --recipe-info ID | --list-constructions | --construction-info ID |
-     --list-maps [--expanded] |
+     --list-maps [--expanded] | --list-sites |
      --mapgen ID [--spawns map|json] |
      --overmap | --route | --demo | --replay KEYS]
 
@@ -48,7 +48,8 @@ const HELP: &str =
                    survival, injuries, combat and ranged weapons. Default seed 42.
                    Open m for the region map. Use g to select east, south, west,
                    north or off. Use > to walk to the selected exit. Step outward
-                   to cross. Try --campaign --replay 'aeddva g>>>>>>>da'
+                   to cross. Press [ to go down or ] to go up at stairs and ladders.
+                   Try --campaign --replay 'aeddva g>>>>>>>da'
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
                    Food and drinking water are north of the shelter start.
@@ -59,6 +60,8 @@ const HELP: &str =
                    7 for a day or 8 for eight hours. Press ~ again to cancel.
   --character-info Resolve a character and equipment as JSON (default seed 42).
   --list-scenarios List BN scenario IDs. --list-professions accepts --scenario ID.
+  --list-start-locations  List BN starting locations. Filter with --scenario ID.
+                   Use --freeform to choose any listed ID, including water_tower.
   --list-traits    List starting traits. --list-skills lists skill IDs.
   --profession ID  Choose an occupation for a new --campaign or --character-info.
                    Add --scenario ID, --start-location ID, --age N or --female.
@@ -80,6 +83,13 @@ const HELP: &str =
                    F fills a nearby vessel from a pump or river. Boil raw water with +.
                    M moves furniture to a second direction and X bashes the square.
                    L lights firewood with matches. E spends water to douse a fire.
+  --list-sites     List building IDs with a connected entrance for this seed (default 42).
+  --site BUILDING  Start at a connected building east of the valley. Try hospital,
+                   school, campground or town_hall. Step west to return to the valley.
+                   At a lab, take a science ID and use |, direction, C, . at its reader.
+                   A one-way escape shown beside ] cannot be reversed.
+                   Use |, direction, G for a gate lever, U to climb a chain-link fence
+                   or N to descend a ledge. Check drop height before confirming with .
   --hazard FIELD:INTENSITY   Start a new campaign in fd_fire, fd_smoke, fd_toxic_gas
                    or fd_nuke_gas at intensity 1-3. Use # for weather and exposure.
                    Try --campaign --hazard fd_smoke:2 --replay '~1#'
@@ -199,6 +209,7 @@ enum Command {
     MonsterInfo(String),
     ItemInfo(String),
     ListMaps,
+    ListSites,
     Mapgen(String),
     Overmap,
     Route,
@@ -279,6 +290,7 @@ fn main() -> Result<()> {
     let mut ranged_kit = None;
     let mut wound = None;
     let mut hazard = None;
+    let mut site = None;
     let mut encounter = None;
     let mut sector = None;
     let mut expanded = false;
@@ -369,6 +381,19 @@ fn main() -> Result<()> {
                 injuries = true;
                 continue;
             }
+            Some("--site") => {
+                ensure!(site.is_none(), "--site can only be used once");
+                let id = args
+                    .next()
+                    .and_then(|arg| arg.into_string().ok())
+                    .context("--site requires a BN building id")?;
+                ensure!(
+                    !id.is_empty() && !id.chars().any(char::is_control),
+                    "invalid building id"
+                );
+                site = Some(id);
+                continue;
+            }
             Some("--hazard") => {
                 ensure!(hazard.is_none(), "--hazard can only be used once");
                 let text = args
@@ -422,6 +447,7 @@ fn main() -> Result<()> {
             }
             Some("--character-info") => Command::Character(creation::Query::Profile),
             Some("--list-professions") => Command::Character(creation::Query::Professions),
+            Some("--list-start-locations") => Command::Character(creation::Query::Locations),
             Some("--list-scenarios") => Command::Character(creation::Query::Scenarios),
             Some("--list-traits") => Command::Character(creation::Query::Traits),
             Some("--list-skills") => Command::Character(creation::Query::Skills),
@@ -554,6 +580,7 @@ fn main() -> Result<()> {
                 }
             }
             Some("--list-maps") => Command::ListMaps,
+            Some("--list-sites") => Command::ListSites,
             Some("--spawns") => {
                 ensure!(spawns.is_none(), "--spawns can only be used once");
                 spawns = Some(match args.next().as_deref().and_then(|v| v.to_str()) {
@@ -582,7 +609,7 @@ fn main() -> Result<()> {
         };
         ensure!(
             matches!(command, Command::Play),
-            "choose one of --check-data, --list-items, --item-info, --list-recipes, --recipe-info, --list-constructions, --construction-info, --list-monsters, --monster-info, --list-maps, --mapgen, --overmap, --route, --demo or --replay"
+            "choose one of --check-data, --list-items, --item-info, --list-recipes, --recipe-info, --list-constructions, --construction-info, --list-monsters, --monster-info, --list-maps, --list-sites, --mapgen, --overmap, --route, --demo or --replay"
         );
         command = selected;
     }
@@ -600,6 +627,7 @@ fn main() -> Result<()> {
         "--start-day, --start-hour and --season-days require --campaign"
     );
     clock.resolve()?;
+    ensure!(site.is_none() || campaign, "--site requires --campaign");
     if campaign {
         ensure!(
             matches!(
@@ -697,6 +725,7 @@ fn main() -> Result<()> {
                 command,
                 Command::Mapgen(_)
                     | Command::ListMaps
+                    | Command::ListSites
                     | Command::ListItems
                     | Command::ItemInfo(_)
                     | Command::ListConstructions
@@ -736,6 +765,7 @@ fn main() -> Result<()> {
                 command,
                 Command::Mapgen(_)
                     | Command::ListMaps
+                    | Command::ListSites
                     | Command::ListItems
                     | Command::ItemInfo(_)
                     | Command::ListConstructions
@@ -757,6 +787,7 @@ fn main() -> Result<()> {
         campaign,
         campaign_rules: mission::CampaignRules::default(),
         hazard,
+        site: site.as_deref(),
         character: character.as_ref(),
         clock,
         seed,
@@ -878,6 +909,16 @@ fn main() -> Result<()> {
                 }
             }
             println!("{}", serde_json::to_string_pretty(&fields)?);
+        }
+        Command::ListSites => {
+            use crt_core::overmap::{Building, SiteCatalog};
+            let (data, maps) = Catalog::load_with_start_maps(&data_dir).context(DATA_HINT)?;
+            let sites = SiteCatalog::load(&data_dir)?;
+            print_ids(
+                sites.ids().filter(|id| {
+                    Building::new(&sites, &data, &maps, id, seed.unwrap_or(42)).is_ok()
+                }),
+            )?;
         }
         Command::ListMaps => {
             ensure!(seed.is_none(), "--list-maps does not take a seed");
@@ -1067,7 +1108,16 @@ fn main() -> Result<()> {
                     .as_ref()
                     .is_some_and(|s| s.campaign || s.encounter.is_some() || s.sector.is_some())
             {
-                let (catalog, maps) = load_maps()?;
+                let (catalog, maps) = if site.is_some()
+                    || character.is_some()
+                    || saved
+                        .as_ref()
+                        .is_some_and(|s| s.character.is_some() || s.site.is_some())
+                {
+                    Catalog::load_with_start_maps(&data_dir).context(DATA_HINT)?
+                } else {
+                    load_maps()?
+                };
                 (catalog, Some(maps))
             } else {
                 (load()?, None)
@@ -1298,7 +1348,7 @@ fn report(game: &Mission) -> serde_json::Value {
         if let (Some(profile), Some(training)) = (game.character(), game.training()) {
             result["character"] = json!(profile);
             if let Some(site) = game.campaign.as_ref().and_then(|c| c.start_site.as_ref()) {
-                result["start_site"] = json!(site);
+                result["start_site"] = json!(site.site);
             }
             result["training"] = json!({
                 "skills": training.skills, "practice": training.practice,
@@ -1333,6 +1383,27 @@ fn report(game: &Mission) -> serde_json::Value {
         result["visited_zones"] = json!(game.world.visited_zones().collect::<Vec<_>>());
         let coord = game.region_coord();
         result["region"] = json!({"x": coord.x, "y": coord.y, "kind": game.region_kind(), "map": game.region_name()});
+        if game.levels_enabled() {
+            use crt_core::overmap::Vertical;
+            let z = game.world.elevation();
+            result["region"]["z"] = json!(z);
+            if let Some(building) = game.campaign.as_ref().and_then(|c| c.building.as_deref()) {
+                result["site"] = json!({"id":building.id,"x":crt_core::overmap::Building::REGION.x,
+                    "y":crt_core::overmap::Building::REGION.y, "floors":building.elevations().collect::<Vec<_>>()});
+                if game.region_coord() == crt_core::overmap::Building::REGION {
+                    result["site"]["sections"] = json!(building
+                        .sections(z)
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|s| &s.map)
+                        .collect::<Vec<_>>());
+                }
+            }
+            result["stairs"] = json!({"down":game.can_travel_vertical(Vertical::Down),"up":game.can_travel_vertical(Vertical::Up)});
+            if game.one_way_ascent() {
+                result["stairs"]["one_way"] = true.into();
+            }
+        }
         result["exits"] = mission::SIDES.into_iter().filter_map(|dir| {
             let p = game.region_exit(dir)?;
             let next = coord.neighbor(dir)?;

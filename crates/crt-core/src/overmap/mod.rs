@@ -1,14 +1,20 @@
 //! A small single-level region. Plan roads before generating the 24×24 local maps.
 //! Sector generation depends on the plan and coordinates, never on the order of visits.
 
+mod complex;
+pub use complex::Building;
 mod frontier;
+mod levels;
 mod terrain;
 
 pub use frontier::{Frontier, FrontierRegion, RegionCoord, RegionKind};
+pub use levels::{LevelCoord, LevelRegion, Vertical};
 
 use serde::Deserialize;
 
 use crate::{random::Random, Direction, Point};
+
+pub use crate::mapgen::{SiteCatalog, SiteFloor, SiteSection, SiteStairs, SiteStart};
 
 /// Width and height of a local map in squares, as in a single BN overmap terrain.
 pub const SECTOR_SIZE: u16 = 24;

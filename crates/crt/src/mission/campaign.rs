@@ -4,10 +4,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
-use crt_core::overmap::{Frontier, RegionCoord, RegionKind};
+use crt_core::overmap::{
+    Frontier, LevelCoord, RegionCoord, RegionKind, SiteStairs, SiteStart, Vertical,
+};
 use crt_core::{Catalog, Direction, Map, MapLibrary, Outcome, Point, World, MOVES_PER_TURN};
 
 use super::{Mission, Phase};
+use crt_core::overmap::Building;
 
 pub(crate) const SIDES: [Direction; 4] = [
     Direction::North,
@@ -38,8 +41,9 @@ pub enum CampaignRules {
     Character,
     Crafting,
     Settlement,
-    #[default]
     Environment,
+    #[default]
+    Levels,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -72,7 +76,8 @@ pub struct Campaign<'a> {
     pub(crate) learned: BTreeSet<String>,
     pub(crate) work_report: Option<crt_core::crafting::WorkReport>,
     pub(crate) craft_report: Option<crt_core::crafting::CraftReport>,
-    pub(crate) start_site: Option<crt_core::StartSite>,
+    pub(crate) start_site: Option<SiteStart>,
+    pub(crate) building: Option<std::sync::Arc<Building<'a>>>,
     pub(crate) character: Option<std::sync::Arc<crt_core::character::CharacterProfile>>,
     pub(crate) options: Option<crt_core::character::CharacterOptions>,
     pub(crate) ranged_kit: Option<String>,
@@ -109,6 +114,7 @@ impl<'a> Campaign<'a> {
             work_report: None,
             craft_report: None,
             start_site: None,
+            building: None,
             options: None,
             ranged_kit: None,
             calendar: clock_start.resolve()?,
@@ -120,7 +126,35 @@ impl<'a> Campaign<'a> {
         })
     }
 
+    pub(crate) fn starts_away(&self) -> bool {
+        self.stairs().is_some() || self.building.is_some()
+    }
+
+    fn building_at(&self, at: RegionCoord) -> Option<&Building<'a>> {
+        self.building.as_deref().filter(|_| at == Building::REGION)
+    }
+
+    pub(crate) fn stairs(&self) -> Option<&SiteStairs> {
+        self.start_site.as_ref()?.stairs.as_ref()
+    }
+
+    fn connected(&self, coord: RegionCoord, dir: Direction) -> Option<RegionCoord> {
+        let i = SIDES.iter().position(|&d| d == dir)?;
+        let next = coord.neighbor(dir)?;
+        if let Some(building) = self.building_at(coord) {
+            building.gate(dir)?;
+        }
+        if let Some(building) = self.building_at(next) {
+            building.gate(SIDES[(i + 2) % 4])?;
+        }
+        Some(next)
+    }
+
     fn gate(&self, coord: RegionCoord, map: &Map, direction: Direction) -> Option<Point> {
+        self.connected(coord, direction)?;
+        if let Some(building) = self.building_at(coord) {
+            return building.gate(direction);
+        }
         if coord == RegionCoord::VALLEY {
             let index = SIDES.iter().position(|&side| side == direction)?;
             return Some(self.gates[index]);
@@ -138,6 +172,9 @@ impl<'a> Campaign<'a> {
             coord != RegionCoord::VALLEY,
             "the valley must already be loaded"
         );
+        if let Some(building) = self.building_at(coord) {
+            return Ok((building.fresh(0)?, building.id.clone()));
+        }
         let region = self.plan.generate(data, self.maps, coord)?;
         let at = self
             .plan
@@ -150,6 +187,21 @@ impl<'a> Campaign<'a> {
     /// Mapgen places the monsters before selecting an entrance. On restore
     /// any entrance gives the same actors. The snapshot supplies the player.
     pub(crate) fn restore_region(&mut self, data: &'a Catalog, id: &str) -> Result<World<'a>> {
+        if self.rules >= CampaignRules::Levels {
+            if id == SiteStairs::ZONE {
+                return self
+                    .stairs()
+                    .context("unexpected lower starting area")?
+                    .generate(data, self.maps);
+            }
+            let level = LevelCoord::from_zone_id(id).context("invalid campaign zone")?;
+            if level.z != 0 {
+                if let Some(building) = self.building_at(level.region) {
+                    return building.fresh(level.z);
+                }
+                return Ok(self.plan.generate_level(data, self.maps, level)?.world);
+            }
+        }
         let coord = RegionCoord::from_zone_id(id).context("noncanonical region id")?;
         let (world, name) = self.generate(data, coord, Direction::South)?;
         ensure!(self.names.insert(coord, name).is_none(), "duplicate region");
@@ -159,10 +211,17 @@ impl<'a> Campaign<'a> {
     /// Saved roads may loop. All visits must be reachable from the valley
     /// through a chain of orthogonally adjacent visited maps.
     pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(
+            self.building.is_none() || self.names.contains_key(&Building::REGION),
+            "missing starting building"
+        );
         let mut pending = vec![RegionCoord::VALLEY];
         let mut seen = BTreeSet::from([RegionCoord::VALLEY]);
         while let Some(coord) = pending.pop() {
-            for next in SIDES.into_iter().filter_map(|dir| coord.neighbor(dir)) {
+            for next in SIDES
+                .into_iter()
+                .filter_map(|dir| self.connected(coord, dir))
+            {
                 if self.names.contains_key(&next) && seen.insert(next) {
                     pending.push(next);
                 }
@@ -174,6 +233,158 @@ impl<'a> Campaign<'a> {
 }
 
 impl Mission<'_> {
+    pub(crate) fn activate_start(&mut self) -> Result<()> {
+        let Some(c) = &mut self.campaign else {
+            return Ok(());
+        };
+        if let Some(building) = &c.building {
+            if c.start_site.is_some() {
+                building.activate_shaft(&mut self.world)?;
+            } else {
+                let gate = building
+                    .gate(Direction::West)
+                    .context("no western entrance")?;
+                self.world.enter_zone_at(
+                    &Building::REGION.zone_id(),
+                    Some(building.fresh(0)?),
+                    gate,
+                )?;
+            }
+            c.names.insert(Building::REGION, building.id.clone());
+        } else if let Some(start) = c.start_site.as_ref().filter(|s| s.stairs.is_some()) {
+            start.activate(&mut self.world, c.maps)?;
+        } else {
+            return Ok(());
+        }
+        if let Some((kind, level)) = c.hazard {
+            self.world.add_field(self.world.player(), kind, level)?;
+        }
+        self.world.finish_start_observation()
+    }
+
+    /// Permanent construction must not sever the only link to a parked floor
+    /// or replace an arrival square with an impassable obstacle.
+    pub(crate) fn check_passages(&self, next: &World, p: Point) -> Result<()> {
+        let old = self.world.map().at(p).context("missing site")?;
+        let new = next.map().at(p).context("missing result")?;
+        for dir in [Vertical::Down, Vertical::Up] {
+            ensure!(
+                !dir.available(old) || dir.available(new),
+                "work would block the stairs"
+            );
+        }
+        if SIDES.into_iter().any(|d| self.region_exit(d) == Some(p)) {
+            ensure!(
+                next.map().standing_cost(p).is_some(),
+                "work would block the entrance"
+            );
+        }
+        if let Some(stairs) = self.campaign.as_ref().and_then(Campaign::stairs) {
+            if self.world.active_zone() == "valley" && p == stairs.down {
+                ensure!(
+                    stairs.surface_landing(new),
+                    "work would block the lower floor"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn one_way_ascent(&self) -> bool {
+        self.campaign
+            .as_ref()
+            .and_then(Campaign::stairs)
+            .is_some_and(|s| s.ascent_only && s.matches_vertical(&self.world, Vertical::Up))
+    }
+
+    pub fn levels_enabled(&self) -> bool {
+        self.campaign
+            .as_ref()
+            .is_some_and(|c| c.rules >= CampaignRules::Levels)
+    }
+
+    pub fn can_travel_vertical(&self, dir: Vertical) -> bool {
+        let Some(c) = &self.campaign else {
+            return false;
+        };
+        if !self.levels_enabled()
+            || self.phase.finished()
+            || !self.world.active_explosives().is_empty()
+        {
+            return false;
+        }
+        if c.stairs()
+            .is_some_and(|s| s.matches_vertical(&self.world, dir))
+        {
+            return self
+                .world
+                .map()
+                .at(self.world.player())
+                .is_some_and(|cell| dir.available(cell));
+        }
+        let Some(at) = self.world.level_coord() else {
+            return false;
+        };
+        if let Some(building) = c.building_at(at.region) {
+            return building.can_travel(&self.world, dir);
+        }
+        if !self.world.can_travel_vertical(dir) {
+            return false;
+        }
+        if at == LevelCoord::surface(RegionCoord::VALLEY) {
+            return self
+                .valley
+                .as_ref()
+                .and_then(|v| v.region.vertical_access(dir))
+                == Some(self.world.player());
+        }
+        at.neighbor(dir)
+            .is_some_and(|to| to.z == 0 || self.floor_name(to).is_some())
+    }
+
+    fn floor_name(&self, coord: LevelCoord) -> Option<&str> {
+        let c = self.campaign.as_ref()?;
+        if let Some(building) = c.building_at(coord.region) {
+            return building.sections(coord.z).map(|_| building.id.as_str());
+        }
+        let surface = c.names.get(&coord.region)?;
+        if coord.z == 0 {
+            return Some(surface);
+        }
+        let base = if coord.region == RegionCoord::VALLEY {
+            if coord.z < 0 {
+                "shelter"
+            } else {
+                "radio_tower_1"
+            }
+        } else {
+            surface.as_str()
+        };
+        c.maps.level_id(base, coord.z)
+    }
+
+    pub fn travel_vertical(&mut self, dir: Vertical) -> Result<()> {
+        ensure!(
+            self.can_travel_vertical(dir),
+            "no accessible stairs in that direction"
+        );
+        let c = self.campaign.as_ref().context("no campaign")?;
+        let before = self.world.elapsed_moves();
+        if let Some(stairs) = c.stairs().filter(|s| s.matches_vertical(&self.world, dir)) {
+            stairs.travel(&mut self.world)?;
+        } else if let Some(building) = c.building_at(self.region_coord()) {
+            building.travel(&mut self.world, dir)?;
+        } else {
+            c.plan.travel_vertical(&mut self.world, c.maps, dir)?;
+        }
+        self.clear_work_reports();
+        self.last = Some((Outcome::Moved, self.world.elapsed_moves() - before));
+        if self.world.hp() == 0 {
+            self.phase = Phase::Dead;
+        }
+        Ok(())
+    }
+
     pub fn character(&self) -> Option<&crt_core::character::CharacterProfile> {
         self.campaign.as_ref()?.character.as_deref()
     }
@@ -183,7 +394,9 @@ impl Mission<'_> {
     }
 
     pub fn region_coord(&self) -> RegionCoord {
-        RegionCoord::from_zone_id(self.world.active_zone()).unwrap_or(RegionCoord::VALLEY)
+        self.world
+            .level_coord()
+            .map_or(RegionCoord::VALLEY, |c| c.region)
     }
 
     pub fn region_kind(&self) -> RegionKind {
@@ -193,13 +406,23 @@ impl Mission<'_> {
     }
 
     pub fn region_name(&self) -> &str {
-        self.campaign
-            .as_ref()
-            .and_then(|c| c.names.get(&self.region_coord()))
-            .map_or("valley", String::as_str)
+        if self.world.active_zone() == SiteStairs::ZONE {
+            return self
+                .campaign
+                .as_ref()
+                .and_then(Campaign::stairs)
+                .map_or("valley", |s| s.lower.as_str());
+        }
+        self.world
+            .level_coord()
+            .and_then(|c| self.floor_name(c))
+            .unwrap_or("valley")
     }
 
     pub fn region_exit(&self, dir: Direction) -> Option<Point> {
+        if self.world.elevation() != 0 {
+            return None;
+        }
         self.campaign
             .as_ref()?
             .gate(self.region_coord(), self.world.map(), dir)
@@ -250,7 +473,10 @@ impl Mission<'_> {
                 .context("missing return gate")?;
             (at, None)
         } else {
-            ensure!(campaign.names.len() < 4096, "visited region limit reached");
+            ensure!(
+                self.world.visited_zones().count() < crt_core::WorldSnapshot::MAX_ZONES,
+                "visited region limit reached"
+            );
             let (world, map_id) = campaign.generate(self.world.map().catalog(), coord, dir)?;
             name = Some(map_id);
             (world.player(), Some(world))

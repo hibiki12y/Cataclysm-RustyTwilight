@@ -11,8 +11,9 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::paint::{index, points, rotate, Canvas, Paint, Size, Tile};
 use super::spawn::{defaulted, Range, SpawnRolls};
+use super::start::{self, Fixture};
 use super::weights::{weighted_ids, Weighted};
-use super::{palette, GeneratedMap, MapSpec, Streams};
+use super::{palette, GeneratedMap, MapSpec, Palette, Streams};
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
 
 const MAX_DEPTH: usize = 16;
@@ -41,7 +42,7 @@ impl Nest {
         }
     }
 
-    fn fits(&self, at: Option<Point>, size: Size, chunks: &Chunks) -> bool {
+    fn fits(&self, at: Option<Point>, size: Size, chunks: &Chunks, clip: bool) -> bool {
         let Some((x, y)) = self.position(at) else {
             return false;
         };
@@ -50,8 +51,8 @@ impl Nest {
         }
         let valid = |axis: Range, length, limit| {
             let end = axis.bounds().1;
-            end.checked_add(length).is_some_and(|v| v <= limit)
-                && end % SECTOR_SIZE + length <= SECTOR_SIZE
+            end.checked_add(length)
+                .is_some_and(|v| clip || (v <= limit && end % SECTOR_SIZE + length <= SECTOR_SIZE))
         };
         let (min, max) = self.rotation.unwrap_or(Range::Fixed(0)).bounds();
         max <= 4
@@ -84,12 +85,19 @@ pub(super) struct Template {
     size: Size,
     spec: MapSpec,
     ops: Operations,
+    fixtures: Vec<Fixture>,
+    pub(super) clip: bool,
 }
 
 impl Template {
     /// Extract the extra layers before decoding the ordinary MapSpec. Keeping
     /// them separate preserves the strict standalone format used in missions.
-    pub(super) fn read(mut value: Value, root_size: Option<Size>) -> Option<Self> {
+    pub(super) fn read(mut value: Value, root_size: Option<Size>, projected: bool) -> Option<Self> {
+        let fixtures = if projected {
+            start::project(&mut value)?
+        } else {
+            Default::default()
+        };
         let object = value.as_object_mut()?;
         object.remove("//");
         let declared = object.remove("mapgensize");
@@ -148,19 +156,45 @@ impl Template {
         {
             return None;
         }
-        Some(Self { size, spec, ops })
+        spec.palette.fixtures = fixtures.symbols;
+        Some(Self {
+            size,
+            spec,
+            ops,
+            fixtures: fixtures.coordinates,
+            clip: false,
+        })
     }
 
     pub(super) fn size(&self) -> Size {
         self.size
     }
 
+    /// An unrotated section may still supply the building's floors and
+    /// fixed stairs when a decorative room has unsupported nested pieces.
+    pub(super) fn into_base(self) -> Option<MapSpec> {
+        (self.size == (SECTOR_SIZE, SECTOR_SIZE)
+            && self.ops.rotation.is_none()
+            && self.ops.paint.is_empty()
+            && !self.spec.rows.is_empty())
+        .then_some(self.spec)
+    }
+
     /// Preflight all alternatives, including the ones on a zero-chance spawn.
-    fn supported(&self, catalog: &Catalog, chunks: &Chunks) -> bool {
-        let Some(keys) = self.spec.palette.all_overlays(catalog) else {
+    fn supported(
+        &self,
+        catalog: &Catalog,
+        chunks: &Chunks,
+        palettes: &BTreeMap<String, Palette>,
+    ) -> bool {
+        let Some(keys) = self.spec.palette.all_overlays(palettes) else {
             return false;
         };
-        if self.ops.paint.check(self.size, catalog).is_err()
+        if self
+            .fixtures
+            .iter()
+            .any(|f| f.check(Some(self.size), catalog).is_err())
+            || self.ops.paint.check(self.size, catalog).is_err()
             || self.spec.palette.validate(catalog).is_err()
             || self
                 .spec
@@ -175,7 +209,7 @@ impl Template {
                 .ops
                 .place_nested
                 .iter()
-                .all(|nest| nest.fits(None, self.size, chunks))
+                .all(|nest| nest.fits(None, self.size, chunks, self.clip))
         {
             return false;
         }
@@ -192,7 +226,7 @@ impl Template {
                     if !rules.as_ref().is_some_and(|rules| {
                         rules
                             .iter()
-                            .all(|rule| rule.fits(Some(at), self.size, chunks))
+                            .all(|rule| rule.fits(Some(at), self.size, chunks, false))
                     }) {
                         return false;
                     }
@@ -207,6 +241,7 @@ impl Template {
 pub(super) struct Library {
     pending: BTreeMap<String, Option<Vec<(Template, u32)>>>,
     chunks: Chunks,
+    pub(super) palettes: Option<BTreeMap<String, Palette>>,
 }
 
 impl Library {
@@ -216,7 +251,7 @@ impl Library {
             .entry(id.to_owned())
             .or_insert_with(|| Some(Vec::new()));
         if let Some(variants) = slot {
-            if let Some(template) = Template::read(value, None) {
+            if let Some(template) = Template::read(value, None, self.palettes.is_some()) {
                 variants.push((template, weight));
             } else {
                 // Do not change the distribution by dropping just one variant.
@@ -226,6 +261,9 @@ impl Library {
     }
 
     pub(super) fn finish(&mut self, catalog: &Catalog) {
+        if let Some(palettes) = &mut self.palettes {
+            palettes.retain(|_, palette| palette.validate(catalog).is_ok());
+        }
         let mut pending = std::mem::take(&mut self.pending)
             .into_iter()
             .filter_map(|(id, variants)| Some((id, variants?)))
@@ -234,10 +272,13 @@ impl Library {
             let mut next = Vec::new();
             let mut ready = Vec::new();
             for (id, variants) in pending {
-                if variants
-                    .iter()
-                    .all(|(t, _)| t.supported(catalog, &self.chunks))
-                {
+                if variants.iter().all(|(t, _)| {
+                    t.supported(
+                        catalog,
+                        &self.chunks,
+                        self.palettes.as_ref().unwrap_or(&catalog.palettes),
+                    )
+                }) {
                     ready.push((
                         id,
                         Weighted::from_counts(variants).expect("positive chunk weights"),
@@ -255,7 +296,11 @@ impl Library {
     }
 
     pub(super) fn supports(&self, catalog: &Catalog, root: &Template) -> bool {
-        root.supported(catalog, &self.chunks)
+        root.supported(
+            catalog,
+            &self.chunks,
+            self.palettes.as_ref().unwrap_or(&catalog.palettes),
+        )
     }
 
     pub(super) fn generate<'a>(
@@ -268,7 +313,13 @@ impl Library {
         let area = usize::from(width) * usize::from(height);
         let mut run = Run {
             chunks: &self.chunks,
+            palettes: self.palettes.as_ref().unwrap_or(&catalog.palettes),
             rng: Random(seed),
+            fixtures: Random(seed ^ 0x6669_7874_7572_6501),
+            fields: start::FieldRolls {
+                rng: Random(seed ^ 0x6669_656c_6473_0001),
+                placements: Vec::new(),
+            },
             streams: Streams::new(seed),
             rolls: SpawnRolls::default(),
             budget: 1 << 20,
@@ -296,6 +347,7 @@ impl Library {
             .map(Tile::cell)
             .collect::<Result<_>>()?;
         let mut map = Map::from_cells(catalog, width, height, cells);
+        map.initial_fields = run.fields.placements;
         map.resolve_region(&mut run.rng);
         let turns = root
             .ops
@@ -314,7 +366,10 @@ impl Library {
 
 struct Run<'a> {
     chunks: &'a Chunks,
+    palettes: &'a BTreeMap<String, Palette>,
     rng: Random,
+    fixtures: Random,
+    fields: start::FieldRolls,
     streams: Streams,
     rolls: SpawnRolls,
     budget: usize,
@@ -333,7 +388,9 @@ impl Run<'_> {
         let catalog = canvas.catalog;
         let spec = &template.spec;
         let (width, height) = canvas.size;
-        let palette = spec.palette.prepare_layers(catalog, &mut self.rng, true)?;
+        let palette = spec
+            .palette
+            .prepare_layers(catalog, &mut self.rng, Some(self.palettes))?;
         template
             .ops
             .paint
@@ -358,12 +415,16 @@ impl Run<'_> {
             .terrain(canvas, &mut self.rng, &mut self.budget)?;
         let mut pieces = Vec::new();
         let mut nests = Vec::new();
+        let mut fixtures = Vec::new();
         for (at, key) in
             points(canvas.size).zip(spec.rows.iter().flat_map(|row| row.graphemes(true)))
         {
             let tile = &mut canvas.tiles[index(at, width)];
             palette.paint_furniture(catalog, key, &mut tile.furniture, &mut self.rng)?;
-            self.reserve(palette.pieces(key).len() + palette.nests(key).len())?;
+            self.reserve(
+                palette.pieces(key).len() + palette.nests(key).len() + palette.fixtures(key).len(),
+            )?;
+            fixtures.extend(palette.fixtures(key).iter().map(|&f| (Some(at), f)));
             for &piece in palette.pieces(key) {
                 pieces.push((Some(at), piece));
             }
@@ -375,6 +436,16 @@ impl Run<'_> {
             .ops
             .paint
             .furniture(canvas, &mut self.rng, &mut self.budget)?;
+        fixtures.extend(template.fixtures.iter().map(|f| (None, f)));
+        for (at, fixture) in fixtures {
+            fixture.apply(
+                at,
+                canvas,
+                &mut self.fixtures,
+                &mut self.rolls,
+                &mut self.fields,
+            )?;
+        }
         pieces.extend(spec.coordinate_rules().map(|rule| (None, rule)));
         if !pieces.is_empty() {
             // Monster groups probe the local, unrotated footprint before the
@@ -404,6 +475,8 @@ impl Run<'_> {
                 if id == "null" {
                     continue;
                 }
+                let clip = template.clip;
+                let parent_fill = spec.fill_ter.as_deref().and_then(|id| catalog.terrain(id));
                 let template = self.chunks[id].pick(&mut self.rng);
                 let origin = Point {
                     x: x.pick(&mut self.rng),
@@ -421,21 +494,45 @@ impl Run<'_> {
                     }
                 };
                 self.reserve(usize::from(size.0) * usize::from(size.1))?;
+                let inside = |p: Point| p.x < width && p.y < height;
                 let mut child = Canvas {
                     catalog,
                     size,
                     tiles: points(size)
-                        .map(|p| canvas.tiles[index(transform(p), width)])
+                        .map(|p| {
+                            let q = transform(p);
+                            if inside(q) {
+                                canvas.tiles[index(q, width)]
+                            } else {
+                                Tile {
+                                    terrain: parent_fill,
+                                    furniture: None,
+                                }
+                            }
+                        })
                         .collect(),
                 };
                 let start = self.rolls.spawns.len();
+                let first_field = self.fields.placements.len();
                 self.apply(template, &mut child)
                     .with_context(|| format!("nested map {id} at {origin:?}"))?;
                 for (p, tile) in points(size).zip(child.tiles) {
-                    canvas.tiles[index(transform(p), width)] = tile;
+                    let q = transform(p);
+                    if inside(q) {
+                        canvas.tiles[index(q, width)] = tile;
+                    }
+                }
+                for field in &mut self.fields.placements[first_field..] {
+                    field.position = transform(field.position);
                 }
                 for spawn in &mut self.rolls.spawns[start..] {
                     spawn.position = transform(spawn.position);
+                }
+                // The BN OMT is cropped after drawing all siblings. Only discard
+                // placements beyond the complete grid, never wrap x into the next row.
+                if clip {
+                    self.rolls.spawns.retain(|s| inside(s.position));
+                    self.fields.placements.retain(|f| inside(f.position));
                 }
             }
         }
@@ -461,7 +558,12 @@ pub(super) fn rotate_section(result: &mut GeneratedMap, turns: u16) -> Result<()
                 .context("invalid rotation")
         })
         .collect::<Result<_>>()?;
+    let mut fields = std::mem::take(&mut result.map.initial_fields);
+    for field in &mut fields {
+        field.position = rotate(field.position, size, turns);
+    }
     result.map = Map::from_cells(result.map.catalog(), size.0, size.1, cells);
+    result.map.initial_fields = fields;
     for spawn in &mut result.spawns {
         spawn.position = rotate(spawn.position, size, turns);
     }

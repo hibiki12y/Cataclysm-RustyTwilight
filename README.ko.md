@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.27.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
+**v0.28.0**에서는 [계곡 밖으로 탐험하고](#계곡-밖으로-탐험하기) [방문한 구역의 상태를 저장하고 이전 저장본을 자동으로 백업합니다](#저장하고-이어서-플레이하기).
 [대피소와 BN 구역을 오가고](#대피소에서-다른-구역으로-가기) [총과 활을 쏘거나 물건을 던질 수 있습니다](#사격과-투척).
 [다친 부위를 골라 치료할 수 있습니다](#부상-치료하기).
 [BN 구역을 탐험하고 몬스터와 싸워 전리품을 챙길 수 있습니다](#bn-구역-탐험하기).
@@ -168,6 +168,27 @@ cargo run --quiet --locked -- --campaign --hazard fd_toxic_gas:3 --replay 'w;78e
 인접한 불로 물 두 잔을 끓이면 전지를 아낄 수 있습니다. **|3E.**는 물 한 잔으로 불의 세기를 1 낮추며, 끄고 나서도 연기는 남습니다.
 `--hazard`로 발밑에 강도 1–3의 불·연기·독가스·방사성 가스를 둘 수 있습니다. 마지막 예제는 북쪽으로 피한 뒤
 방독면을 쓰고 독가스가 있는 칸으로 돌아옵니다. 필터는 연기나 독가스 속에서 10초마다 1씩 줄어듭니다.
+
+## 지하실과 건물 탐험
+
+계단이나 사다리 위에서 **[**로 내려가고 **]**로 올라갑니다. 시드 42의 대피소에서는 **Y**를 눌러 북서쪽 계단으로 가세요.
+지하에서는 자연광과 태양광 발전이 사라집니다. **^**로 손전등을 켜세요. **복귀 불가**라고 표시되는 집 지하실은 올라간 뒤 같은 길로 돌아갈 수 없습니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --replay 'y[^m' --save cellar-v028.json
+cargo run --quiet --locked -- --load cellar-v028.json --replay 'm]'
+cargo run --quiet --locked -- --list-start-locations --scenario basement_dweller
+cargo run --quiet --locked -- --list-sites --seed 42
+cargo run --quiet --locked -- --campaign --site hospital --replay 'gad'
+cargo run --quiet --locked -- --campaign --freeform --start-location water_tower --replay 'w[]s]w]s]w]s]w]'
+cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,122.aaaab]wwwwwwwwwwwwwwwwwwww|7c.www'
+```
+
+`--list-sites`는 지정한 시드에서 서쪽으로 출입할 수 있는 건물을 보여 줍니다. `--site`로 시작하면 **A**로 계곡에 나가고 **D**로 돌아옵니다.
+일반 캐릭터는 시나리오의 시작 위치에서 고릅니다. `--freeform`에서는 전체 위치 92곳을 고를 수 있습니다.
+물탑 내부에서는 **|**와 숫자판 방향을 누른 뒤 **G**로 레버를 조작하거나 **U**로 철망을 넘습니다.
+**N**은 낙하 높이를 먼저 표시합니다. **.**으로 내려가면 다치거나 사망할 수 있습니다.
+마지막 예제는 연구소 지하에서 출입증을 줍고, 지상 단말기에 **|7C.**로 사용해 문을 열고 포탑을 정지시킵니다.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -645,7 +666,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.27.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.28.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

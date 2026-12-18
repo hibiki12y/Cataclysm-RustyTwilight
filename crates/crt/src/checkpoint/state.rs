@@ -62,7 +62,11 @@ impl MissionState {
         let initial = &session.initial;
         let sector = initial.sector.as_ref();
         ensure!(
-            initial.world.map().at(self.battery).is_some(),
+            initial
+                .world
+                .zone_map("valley")
+                .and_then(|map| map.at(self.battery))
+                .is_some(),
             "invalid saved battery coordinates"
         );
         if let Some(position) = self.sector_battery {
@@ -85,6 +89,9 @@ impl MissionState {
         })?;
         if let Some(campaign) = &game.campaign {
             campaign.validate()?;
+            if game.levels_enabled() {
+                game.world.validate_site_zones(campaign.stairs())?;
+            }
         }
         ensure!(
             [
@@ -111,7 +118,12 @@ impl MissionState {
             };
             ensure!(
                 game.world.settlement_enabled()
-                    && nearby(report.target)
+                    && (if report.input == HomesteadInput::Descend {
+                        report.target == game.world.player()
+                            && game.campaign.as_ref().is_some_and(|c| c.building.is_some())
+                    } else {
+                        nearby(report.target)
+                    })
                     && report.input.available(game)
                     && report.input != HomesteadInput::Inspect
                     && report.moves <= now

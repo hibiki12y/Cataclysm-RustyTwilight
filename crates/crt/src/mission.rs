@@ -141,6 +141,7 @@ pub struct InjuryStart {
 pub struct Start<'s> {
     pub campaign: bool,
     pub campaign_rules: CampaignRules,
+    pub site: Option<&'s str>,
     pub hazard: Option<(crt_core::FieldKind, u8)>,
     pub character: Option<&'s crt_core::character::CharacterOptions>,
     pub clock: ClockStart,
@@ -159,7 +160,15 @@ pub struct Start<'s> {
 }
 
 impl Start<'_> {
-    pub fn build<'a>(
+    pub fn build<'a>(self, data: &'a Catalog, maps: Option<&'a MapLibrary>) -> Result<Mission<'a>> {
+        let mut mission = self.prepare(data, maps)?;
+        mission.activate_start()?;
+        Ok(mission)
+    }
+
+    /// Keep the surface pristine for direct snapshot restoration. A restart
+    /// uses the fully activated mission, including its initial lower floor.
+    pub(crate) fn prepare<'a>(
         mut self,
         data: &'a Catalog,
         maps: Option<&'a MapLibrary>,
@@ -174,6 +183,10 @@ impl Start<'_> {
                 || self.campaign && self.campaign_rules >= CampaignRules::Environment,
             "hazards require a new campaign"
         );
+        ensure!(
+            self.site.is_none() || self.campaign && self.campaign_rules >= CampaignRules::Levels,
+            "a building site needs a new campaign"
+        );
         if self.campaign {
             ensure!(
                 self.sector.is_none() && self.encounter.is_none() && self.survivor.is_some(),
@@ -187,8 +200,12 @@ impl Start<'_> {
                         .context("character data directory is missing")?,
                 )?;
                 let profile = characters.create(data, options, seed)?;
-                start_maps = characters
-                    .start_maps(&profile.location, maps.context("missing campaign maps")?);
+                let library = maps.context("missing campaign maps")?;
+                start_maps = if self.campaign_rules >= CampaignRules::Levels {
+                    characters.projected_start_maps(&profile.location, library)
+                } else {
+                    characters.start_maps(&profile.location, library)
+                };
                 let player = self
                     .survivor
                     .as_mut()
@@ -219,15 +236,38 @@ impl Start<'_> {
             let alternate = profile
                 .as_ref()
                 .filter(|p| self.character.is_some() && p.location != "sloc_shelter");
-            let start_site = if let Some(profile) = alternate {
+            let shaft = self.campaign_rules >= CampaignRules::Levels
+                && alternate.is_some_and(|p| p.location == "water_tower");
+            ensure!(
+                !shaft || self.site.is_none(),
+                "choose either the shaft or a building entrance"
+            );
+            let start_site = if let Some(profile) = alternate.filter(|_| !shaft) {
                 // Provisions belong to the shelter, even for a distant start.
                 campaign::stock_provisions(&mut game.world)?;
-                Some(game.world.start_in_valley(
-                    &game.valley.as_ref().context("no valley")?.region,
-                    maps.context("missing campaign maps")?,
-                    &profile.location,
-                    &start_maps,
-                )?)
+                let region = &game.valley.as_ref().context("no valley")?.region;
+                let library = maps.context("missing campaign maps")?;
+                Some(if self.campaign_rules >= CampaignRules::Levels {
+                    let root = data.source().context("no site directory")?;
+                    let sites = crt_core::overmap::SiteCatalog::load(root)?;
+                    sites.prepare_expedition(
+                        &mut game.world,
+                        region,
+                        library,
+                        &profile.location,
+                        &start_maps,
+                    )?
+                } else {
+                    crt_core::overmap::SiteStart {
+                        site: game.world.start_in_valley(
+                            region,
+                            library,
+                            &profile.location,
+                            &start_maps,
+                        )?,
+                        stairs: None,
+                    }
+                })
             } else {
                 None
             };
@@ -240,6 +280,34 @@ impl Start<'_> {
             )?);
             let campaign = game.campaign.as_mut().expect("new campaign");
             campaign.start_site = start_site;
+            if let Some(id) = self.site.or(shaft.then_some("water_tower")) {
+                ensure!(
+                    campaign.start_site.is_none(),
+                    "choose either a scenario location or a building entrance"
+                );
+                let sites = crt_core::overmap::SiteCatalog::load(
+                    data.source().context("no site directory")?,
+                )?;
+                let building = crt_core::overmap::Building::new(
+                    &sites,
+                    data,
+                    maps.context("missing maps")?,
+                    id,
+                    seed,
+                )?;
+                if shaft {
+                    campaign::stock_provisions(&mut game.world)?;
+                    campaign.start_site = Some(crt_core::overmap::SiteStart {
+                        site: crt_core::StartSite {
+                            map: "water_tower_-1zl".into(),
+                            position: building.shaft_entry()?,
+                            fallback: false,
+                        },
+                        stairs: None,
+                    });
+                }
+                campaign.building = Some(std::sync::Arc::new(building));
+            }
             if let Some(profile) = profile {
                 if self.character.is_some() {
                     game.world.equip_profile(&profile)?;
@@ -284,9 +352,11 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::Environment {
                 game.world.enable_environment(campaign.calendar, seed)?;
-                if let Some((kind, level)) = self.hazard {
-                    game.world.add_field(game.world.player(), kind, level)?;
-                    campaign.hazard = self.hazard;
+                campaign.hazard = self.hazard;
+                if !campaign.starts_away() {
+                    if let Some((kind, level)) = self.hazard {
+                        game.world.add_field(game.world.player(), kind, level)?;
+                    }
                 }
             }
             if self.campaign_rules >= CampaignRules::Senses {
@@ -489,7 +559,9 @@ impl<'a> Mission<'a> {
         let battery = region.landmark(Site::Depot).context("no depot")?;
         let relay = region.landmark(Site::Tower).context("no tower")?;
         let homestead = options.campaign && options.campaign_rules >= CampaignRules::Settlement;
-        let map = if homestead {
+        let map = if options.campaign && options.campaign_rules >= CampaignRules::Levels {
+            region.generate_layered(catalog)?
+        } else if homestead {
             region.generate_homestead(catalog)?
         } else {
             region.generate(catalog)?

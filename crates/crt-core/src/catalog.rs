@@ -177,6 +177,7 @@ pub struct Catalog {
     needs: NeedsRates,
     pub(crate) climate: environment::Climate,
     builds: BTreeMap<String, Construction>,
+    pub(crate) gates: BTreeMap<String, settlement::Gate>,
     pub(crate) groups: MonsterGroups,
     pub(crate) item_groups: ItemGroups,
     pub(crate) palettes: BTreeMap<String, Palette>,
@@ -228,6 +229,18 @@ impl Catalog {
             root,
             Sources {
                 maps: Some(MapLibrary::default()),
+                ..Sources::default()
+            },
+        )
+    }
+
+    /// Also index scenario projections. Existing previews and frontiers retain their original
+    /// records, variant weights and palette semantics, including when loaded this way.
+    pub fn load_with_start_maps(root: &Path) -> Result<(Self, MapLibrary)> {
+        Self::read(
+            root,
+            Sources {
+                maps: Some(MapLibrary::with_start_maps()),
                 ..Sources::default()
             },
         )
@@ -525,6 +538,7 @@ struct Sources {
     needs: food::Options,
     climate: environment::Climate,
     builds: BTreeMap<String, serde_json::Value>,
+    gates: BTreeMap<String, settlement::Gate>,
     groups: MonsterGroups,
     item_groups: ItemGroups,
     palettes: BTreeMap<String, Palette>,
@@ -562,6 +576,16 @@ impl Sources {
             "base_weather" | "weather_type" | "field_type" => {
                 return self.climate.add(header.kind.as_ref(), text)
             }
+            "gate" => {
+                if let Ok(gate) = serde_json::from_str::<settlement::Gate>(text) {
+                    if !gate.complex_shape && !gate.id.is_empty() && gate.door != gate.floor {
+                        for name in std::iter::once(&gate.id).chain(&gate.alias) {
+                            self.gates.insert(name.clone(), gate.clone());
+                        }
+                    }
+                }
+                return Ok(());
+            }
             "construction" => {
                 let row = serde_json::from_str(text)?;
                 self.builds.insert(optional::id(&row)?.to_owned(), row);
@@ -593,6 +617,12 @@ impl Sources {
                 }
                 return Ok(());
             }
+            "city_building" | "overmap_special" => {
+                if let Some(maps) = &mut self.maps {
+                    maps.add_levels(text)?;
+                }
+                return Ok(());
+            }
             "mapgen" => {
                 if let Some(maps) = &mut self.maps {
                     maps.add(text, file, index)?;
@@ -600,6 +630,9 @@ impl Sources {
                 return Ok(());
             }
             "palette" => {
+                if let Some(maps) = &mut self.maps {
+                    maps.add_start_palette(text)?;
+                }
                 let (id, mut palette) = serde_json::from_str::<NamedPalette>(text)?.into_parts();
                 if self.mission_only {
                     palette.clear_spawns();
@@ -670,6 +703,7 @@ impl Sources {
             needs: self.needs.rates,
             climate: self.climate,
             builds,
+            gates: self.gates,
             palettes: self.palettes,
             region: Region::default(),
         };

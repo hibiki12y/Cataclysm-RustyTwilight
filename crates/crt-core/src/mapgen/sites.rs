@@ -1,0 +1,237 @@
+//! Assemble connected BN city buildings and overmap specials one floor at a time.
+//! Floor plans come from relative overmap coordinates, never from suffixes on names.
+mod expedition;
+pub(super) mod lab;
+mod starts;
+mod terrain;
+
+use super::{nested, paint};
+use crate::{
+    catalog::optional, overmap::SECTOR_SIZE, Catalog, GeneratedMap, Map, MapLibrary, Point,
+};
+use anyhow::{ensure, Context, Result};
+pub use starts::{SiteStairs, SiteStart};
+use std::{collections::BTreeMap, path::Path};
+
+#[derive(Debug, Clone)]
+struct Part {
+    map: String,
+    facing: u16,
+}
+
+#[derive(Debug, Default)]
+struct Plan {
+    cells: BTreeMap<(i32, i32), Part>,
+    duplicate: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct SiteCatalog {
+    plans: BTreeMap<String, BTreeMap<i8, Plan>>,
+    terrain: terrain::Builtins,
+}
+
+/// Placement metadata for local NPC, vehicle and staircase coordinates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SiteSection {
+    pub map: String,
+    pub origin: Point,
+    /// Clockwise quarter turns, including the JSON rotation and the OMT facing.
+    pub turns: u16,
+}
+
+impl SiteSection {
+    /// Translate an unrotated section-local placement to the assembled floor.
+    pub fn translate(&self, local: Point) -> Option<Point> {
+        if local.x >= SECTOR_SIZE || local.y >= SECTOR_SIZE {
+            return None;
+        }
+        let p = paint::rotate(local, (SECTOR_SIZE, SECTOR_SIZE), self.turns);
+        Some(Point {
+            x: self.origin.x.checked_add(p.x)?,
+            y: self.origin.y.checked_add(p.y)?,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct SiteFloor<'a> {
+    pub sections: Vec<SiteSection>,
+    /// Relative OMT coordinates of the top-left corner, for stair matching across floors.
+    pub offset: [i32; 2],
+    pub generated: GeneratedMap<'a>,
+}
+
+impl SiteFloor<'_> {
+    pub fn section_at(&self, at: Point) -> Option<&SiteSection> {
+        self.sections.iter().find(|s| {
+            at.x / SECTOR_SIZE == s.origin.x / SECTOR_SIZE
+                && at.y / SECTOR_SIZE == s.origin.y / SECTOR_SIZE
+        })
+    }
+}
+
+impl Part {
+    fn parse(id: &str) -> Self {
+        for (turns, suffix) in ["_north", "_east", "_south", "_west"].iter().enumerate() {
+            if let Some(map) = id.strip_suffix(suffix) {
+                return Self {
+                    map: map.to_owned(),
+                    facing: turns as u16,
+                };
+            }
+        }
+        Self {
+            map: id.to_owned(),
+            facing: 0,
+        }
+    }
+}
+
+impl SiteCatalog {
+    /// Optional pass for campaign sites. Legacy previews do not load these layouts.
+    pub fn load(root: &Path) -> Result<Self> {
+        let mut sites = Self::default();
+        for row in optional::load(
+            root,
+            &[
+                "overmap_special",
+                "city_building",
+                "region_settings",
+                "overmap_terrain",
+                "start_location",
+            ],
+        )? {
+            if !matches!(
+                row["type"].as_str(),
+                Some("overmap_special" | "city_building")
+            ) {
+                sites.terrain.add(&row)?;
+                continue;
+            }
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
+            let mut floors = BTreeMap::<i8, Plan>::new();
+            for entry in row["overmaps"].as_array().into_iter().flatten() {
+                let Some(map) = entry["overmap"].as_str() else {
+                    continue;
+                };
+                let Ok([x, y, z]) = serde_json::from_value::<[i32; 3]>(entry["point"].clone())
+                else {
+                    continue;
+                };
+                if !(-10..=10).contains(&z) {
+                    continue;
+                }
+                let plan = floors.entry(z as i8).or_default();
+                plan.duplicate |= plan.cells.insert((x, y), Part::parse(map)).is_some();
+            }
+            if !floors.is_empty() {
+                sites.plans.entry(id.to_owned()).or_insert(floors);
+            }
+        }
+        Ok(sites)
+    }
+
+    /// Candidate building IDs. Actual entrances depend on the generated ground floor.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.plans
+            .iter()
+            .filter(|(_, floors)| floors.contains_key(&0))
+            .map(|(id, _)| id.as_str())
+    }
+
+    /// Assemble only complete rectangular floors. A missing sibling or a hole must not
+    /// become invented walkable ground. Reuse the same seed for all sibling crops.
+    pub fn build_floor<'a>(
+        &self,
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        id: &str,
+        z: i8,
+        seed: u64,
+    ) -> Result<SiteFloor<'a>> {
+        let plan = self
+            .plans
+            .get(id)
+            .and_then(|floors| floors.get(&z))
+            .with_context(|| format!("unknown floor {id} {z}"))?;
+        ensure!(!plan.duplicate, "ambiguous footprint for {id} {z}");
+        let bounds = |axis: fn(&(i32, i32)) -> i32| -> Result<(i32, u16)> {
+            let lo = plan.cells.keys().map(axis).min().context("empty floor")?;
+            let hi = plan.cells.keys().map(axis).max().context("empty floor")?;
+            let count =
+                u16::try_from(i64::from(hi) - i64::from(lo) + 1).context("oversized floor")?;
+            Ok((
+                lo,
+                count.checked_mul(SECTOR_SIZE).context("oversized floor")?,
+            ))
+        };
+        let (left, width) = bounds(|p| p.0)?;
+        let (top, height) = bounds(|p| p.1)?;
+        let area = usize::from(width) * usize::from(height);
+        ensure!(
+            area <= 1 << 20 && area == plan.cells.len() * usize::from(SECTOR_SIZE).pow(2),
+            "incomplete or oversized footprint for {id} {z}"
+        );
+        let mut tiles = vec![None; area];
+        let mut sections = Vec::new();
+        let mut spawns = Vec::new();
+        let mut fields = Vec::new();
+        for (&(x, y), part) in &plan.cells {
+            let origin = Point {
+                x: (x - left) as u16 * SECTOR_SIZE,
+                y: (y - top) as u16 * SECTOR_SIZE,
+            };
+            let (mut local, rotation) = maps
+                .special_section(data, &part.map, seed)
+                .with_context(|| format!("{id} {z} at ({x},{y})"))?;
+            nested::rotate_section(&mut local, part.facing)?;
+            for p in paint::points((SECTOR_SIZE, SECTOR_SIZE)) {
+                let at = Point {
+                    x: origin.x + p.x,
+                    y: origin.y + p.y,
+                };
+                tiles[paint::index(at, width)] = local.map.at(p);
+            }
+            ensure!(
+                spawns.len() + local.spawns.len() <= 1 << 20,
+                "too many floor placements"
+            );
+            ensure!(
+                fields.len() + local.map.initial_fields.len() <= 1 << 20,
+                "too many floor fields"
+            );
+            fields.extend(
+                local
+                    .map
+                    .initial_fields
+                    .into_iter()
+                    .map(|f| f.offset(origin)),
+            );
+            for mut spawn in local.spawns {
+                spawn.position.x += origin.x;
+                spawn.position.y += origin.y;
+                spawns.push(spawn);
+            }
+            sections.push(SiteSection {
+                map: part.map.clone(),
+                origin,
+                turns: (part.facing + rotation) % 4,
+            });
+        }
+        let tiles = tiles
+            .into_iter()
+            .collect::<Option<Vec<_>>>()
+            .context("missing floor cell")?;
+        let mut map = Map::from_cells(data, width, height, tiles);
+        map.initial_fields = fields;
+        map.set_elevation(z);
+        Ok(SiteFloor {
+            sections,
+            offset: [left, top],
+            generated: GeneratedMap { map, spawns },
+        })
+    }
+}

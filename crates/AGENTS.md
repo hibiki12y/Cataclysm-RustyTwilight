@@ -152,3 +152,9 @@
 - A BN heavy stick and splinter both use `stackable`. Spend one fuel
   portion through the same allocation path as crafting. Check that the
   other physical ids remain live and a second ignition is refused.
+- Check the actual building perimeter on both sides of a crossing. The
+  hospital has walls on its east and south edges. The exit guide must
+  skip these directions and never promise entry from a neighboring map.
+  Starting on another floor must leave no memory of the staging maps.
+  Compare physical ids and locations across a trip, then check food age
+  separately. A two-second detour must add two seconds even to water.

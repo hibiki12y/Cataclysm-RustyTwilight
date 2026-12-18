@@ -16,6 +16,14 @@ use serde_json::{json, Value};
 
 #[derive(Deserialize)]
 struct Reference {
+    construction: BTreeMap<String, Value>,
+    seeds: BTreeMap<String, Value>,
+    devices: BTreeMap<String, Value>,
+    conditions: BTreeMap<String, Value>,
+    warmth: BTreeMap<String, i16>,
+    fields: BTreeMap<String, [(bool, u8); 3]>,
+    starting_maps: BTreeMap<String, std::collections::BTreeSet<String>>,
+    vertical: BTreeMap<String, [bool; 2]>,
     terrain: BTreeMap<String, Value>,
     furniture: BTreeMap<String, Value>,
     zombies: BTreeMap<String, BTreeMap<String, u16>>,
@@ -2039,6 +2047,222 @@ fn compare_calendar(samples: &[Value]) -> Result<()> {
     Ok(())
 }
 
+/// Give a record-specific diagnostic even for inherited numeric fields.
+fn compare_record(group: &str, id: &str, rust: Value, bn: Option<&Value>) -> Result<()> {
+    let bn = bn.with_context(|| format!("BN missing {group} {id}"))?;
+    if let Some(fields) = rust.as_object() {
+        for (key, actual) in fields {
+            let expected = &bn[key];
+            ensure!(
+                expected == actual,
+                "{group} {id} {key}: BN {expected}, Rust {actual}"
+            );
+        }
+    }
+    ensure!(bn == &rust, "{group} {id}: BN {bn}, Rust {rust}");
+    Ok(())
+}
+
+/// Check every construction representable without the native special
+/// handlers and every comestible with a seed slot.
+fn compare_homestead(data: &Catalog, r: &Reference) -> Result<()> {
+    use crt_core::Device;
+    let mut plans = 0;
+    for p in data.constructions() {
+        let fields = json!({
+            "moves":p.duration_moves, "skills":p.skills, "flags":p.flags,
+            "before_terrain":p.pre_terrain.as_deref().unwrap_or_default(),
+            "before_furniture":p.pre_furniture.as_deref().unwrap_or_default(),
+            "after_terrain":p.post_terrain.as_deref().unwrap_or_default(),
+            "after_furniture":p.post_furniture.as_deref().unwrap_or_default()
+        });
+        compare_record("construction", &p.id, fields, r.construction.get(&p.id))?;
+        plans += 1;
+    }
+    let mut seeds = 0;
+    for id in data.item_ids() {
+        if let Some(seed) = data.item_definition(id).and_then(|i| i.seed.as_ref()) {
+            compare_record("seed", id, json!(seed), r.seeds.get(id))?;
+            seeds += 1;
+        }
+    }
+    ensure!(
+        seeds > 0
+            && seeds
+                == r.seeds
+                    .keys()
+                    .filter(|id| data
+                        .item_definition(id)
+                        .is_some_and(|d| d.kind == "COMESTIBLE"))
+                    .count(),
+        "unexpected seed count {seeds}"
+    );
+    let mut devices = 0;
+    for tile in data.furnishings() {
+        let Some(device) = &tile.site.device else {
+            continue;
+        };
+        let rule = match device {
+            Device::Battery { capacity } => json!(["battery", capacity]),
+            Device::Solar { watts } => json!(["solar", watts]),
+            Device::Charger { watts } => json!(["charger", watts]),
+            Device::Wind { watts } => json!(["wind", watts]),
+            Device::Steady {
+                kj,
+                period,
+                on_empty,
+            } => json!([
+                "steady_consumer",
+                kj,
+                period,
+                on_empty.as_deref().unwrap_or("f_null")
+            ]),
+            Device::Watcher { min_kj, powered } => json!(["charge_watcher", min_kj, powered]),
+        };
+        compare_record("grid device", &tile.id, rule, r.devices.get(&tile.id))?;
+        devices += 1;
+    }
+    // The reference marks other active tiles (portals and cable connectors)
+    // by name alone. None has a generator, consumer or storage rule.
+    ensure!(
+        devices > 0 && devices == r.devices.values().filter(|d| d.get(1).is_some()).count(),
+        "unexpected grid device count {devices}"
+    );
+    ensure!(plans > 0, "no constructions checked");
+    println!("Matched BN on {plans} construction plans, {seeds} seed definitions and {devices} grid devices.");
+    Ok(())
+}
+
+/// Compare the effect of each condition emitted by a deterministic local
+/// year. BN's spatial weather generator has a different input domain.
+fn compare_climate(data: &Catalog, r: &Reference) -> Result<()> {
+    let clock = Calendar::new(0, 0, 30)?;
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in [0, 42, 12345, 789] {
+        for hour in 0..120 * 24 {
+            let w = data.weather_at(
+                clock,
+                seed,
+                hour * 3600 * u64::from(crt_core::MOVES_PER_TURN),
+            );
+            if seen.insert(w.id.clone()) {
+                let values = json!([
+                    w.precipitation,
+                    w.rain,
+                    w.acidic,
+                    w.light_modifier,
+                    (w.sight_penalty * 1000.).round() as i64,
+                    w.sound_attenuation,
+                    w.ranged_penalty
+                ]);
+                compare_record("weather", &w.id, values, r.conditions.get(&w.id))?;
+            }
+        }
+    }
+    // Acidic precipitation requires the spatial weather-pattern simulation.
+    for (id, rule) in &r.conditions {
+        if id != "null" && !id.starts_with("test_") && rule[2] == false {
+            ensure!(seen.contains(id), "missing forecast condition {id}");
+        }
+    }
+    let warmth = data.item_ids().filter_map(|id| {
+        let n = data.item_definition(id)?.warmth;
+        (n != 0).then_some((id, n))
+    });
+    compare_fields("clothing warmth", &r.warmth, warmth)?;
+
+    // Drive visibility through the normal observation code. The field lies
+    // between player and target. Keep the room dark to isolate its own light.
+    let map: MapSpec = serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"}))?;
+    let mut base = World::new(map.build(data)?, Point { x: 0, y: 0 })?;
+    base.enable_environment(clock, 42)?;
+    base.enable_senses(clock)?;
+    let middle = Point { x: 1, y: 0 };
+    let target = Point { x: 2, y: 0 };
+    ensure!(
+        base.can_see(target) && base.light_at(middle) < 20,
+        "invalid dark room"
+    );
+    ensure!(r.fields.len() == 4, "missing BN field families");
+    for (id, levels) in &r.fields {
+        let kind: crt_core::FieldKind = serde_json::from_value(json!(id))?;
+        for (i, &(transparent, light)) in levels.iter().enumerate() {
+            let mut world = base.clone();
+            let intensity = u8::try_from(i + 1)?;
+            world.add_field(middle, kind, intensity)?;
+            ensure!(
+                world.can_see(target) == transparent,
+                "{id} level {intensity} transparency"
+            );
+            ensure!(
+                world.light_at(middle) == light.max(base.light_at(middle)),
+                "{id} level {intensity} light"
+            );
+        }
+    }
+    println!(
+        "Matched BN on {} forecast effects, {} garment warmth values and {} field intensities.",
+        seen.len(),
+        r.warmth.len(),
+        r.fields.len() * 3
+    );
+    Ok(())
+}
+
+/// A BN overmap id may rotate onto a common mapgen key. Compare the
+/// intersection with CRT's indexed maps, including locations with no match.
+fn compare_access(data: &Catalog, maps: &MapLibrary, r: &Reference) -> Result<()> {
+    use crt_core::overmap::Vertical;
+    use std::collections::BTreeSet;
+    let characters = crt_core::character::CharacterCatalog::load(Path::new("data/json"))?;
+    let locations: BTreeSet<_> = characters.start_locations().collect();
+    let indexed: BTreeSet<_> = maps.ids().chain(maps.additional_ids()).collect();
+    let mut matches = 0;
+    for (id, eligible) in &r.starting_maps {
+        ensure!(
+            locations.contains(id.as_str()),
+            "unknown starting location {id}"
+        );
+        let expected: BTreeSet<_> = eligible
+            .iter()
+            .filter(|s| indexed.contains(s.as_str()))
+            .cloned()
+            .collect();
+        let actual: BTreeSet<_> = characters.start_maps(id, maps).into_iter().collect();
+        ensure!(
+            actual == expected,
+            "start {id}: BN {expected:?}, Rust {actual:?}"
+        );
+        matches += actual.len();
+    }
+    ensure!(
+        matches > 0 && r.starting_maps.len() == 64,
+        "incomplete BN starting locations"
+    );
+    let mut passages = 0;
+    for tile in data.terrains() {
+        let cell = crt_core::Cell {
+            terrain: tile,
+            furniture: None,
+        };
+        let directions = [Vertical::Up.available(cell), Vertical::Down.available(cell)];
+        ensure!(
+            r.vertical.get(&tile.id) == Some(&directions),
+            "vertical access {}: BN {:?}, Rust {directions:?}",
+            tile.id,
+            r.vertical.get(&tile.id)
+        );
+        passages += usize::from(directions.contains(&true));
+    }
+    ensure!(
+        passages > 0 && data.terrains().len() == r.vertical.len(),
+        "incomplete BN vertical terrain"
+    );
+    println!("Matched BN on {} single-target starts ({matches} maps) and {} terrain transitions ({passages} climbable).",
+        r.starting_maps.len(), r.vertical.len());
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let path = env::args_os()
         .nth(1)
@@ -2049,6 +2273,9 @@ fn main() -> Result<()> {
     let (data, maps) = Catalog::load_with_maps(Path::new("data/json"))?;
     compare_layer(&reference.terrain, data.terrains(), "t_null")?;
     compare_layer(&reference.furniture, data.furnishings(), "f_null")?;
+    compare_homestead(&data, &reference)?;
+    compare_climate(&data, &reference)?;
+    compare_access(&data, &maps, &reference)?;
     compare_stats(&data, &reference)?;
     compare_food(&data, &reference.food)?;
     compare_training(&data, &reference.training)?;

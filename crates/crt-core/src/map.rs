@@ -5,7 +5,25 @@ pub(crate) use snapshot::MapDelta;
 
 pub use route::Route;
 
-use crate::{Catalog, Definition, Direction, Point};
+use crate::{Catalog, Definition, Direction, FieldKind, Point};
+
+/// One BN mapgen field before weather, elapsed time and overlapping clouds are applied.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct FieldPlacement {
+    pub position: Point,
+    pub kind: FieldKind,
+    pub intensity: u8,
+    /// Time already elapsed when the map was generated, in BN turns (seconds).
+    pub age: u32,
+}
+
+impl FieldPlacement {
+    pub(crate) fn offset(mut self, origin: Point) -> Self {
+        self.position.x += origin.x;
+        self.position.y += origin.y;
+        self
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Cell<'a> {
@@ -60,7 +78,9 @@ pub struct Map<'a> {
     catalog: &'a Catalog,
     width: u16,
     height: u16,
+    pub(crate) initial_fields: Vec<FieldPlacement>,
     cells: Vec<Cell<'a>>,
+    elevation: i8,
     // Only changed cells need their initial value for the map fingerprint.
     originals: std::collections::BTreeMap<usize, Cell<'a>>,
 }
@@ -75,11 +95,44 @@ impl<'a> Map<'a> {
         assert_eq!(cells.len(), usize::from(width) * usize::from(height));
         Self {
             catalog,
+            initial_fields: Vec::new(),
             width,
             height,
             cells,
+            elevation: 0,
             originals: Default::default(),
         }
+    }
+
+    /// A single-floor preview uses raw BN movement costs. On an actual
+    /// upper level, air is transparent but cannot support a standing actor.
+    pub(crate) fn set_elevation(&mut self, z: i8) {
+        self.elevation = z;
+    }
+
+    pub fn elevation(&self) -> i8 {
+        self.elevation
+    }
+
+    pub(crate) fn outdoors(&self, p: Point) -> bool {
+        self.elevation >= 0 && self.at(p).is_some_and(|c| c.terrain.roof.is_none())
+    }
+
+    pub(crate) fn supported(&self, cell: Cell<'_>) -> bool {
+        self.elevation == 0 || !cell.terrain.flags.contains("NO_FLOOR")
+    }
+
+    fn walk_cost(&self, cell: Cell<'_>) -> Option<u16> {
+        self.supported(cell).then(|| cell.move_cost()).flatten()
+    }
+
+    pub fn standing_cost(&self, point: Point) -> Option<u16> {
+        self.walk_cost(self.at(point)?)
+    }
+
+    /// Sparse mapgen metadata. Current intensity and age belong to each active world.
+    pub fn initial_fields(&self) -> &[FieldPlacement] {
+        &self.initial_fields
     }
 
     pub(crate) fn resolve_region(&mut self, rng: &mut crate::random::Random) {
@@ -91,6 +144,15 @@ impl<'a> Map<'a> {
     /// Bake a scenario site into the initial terrain. A subsequent save
     /// verifies the composed map before applying any player-made changes.
     pub(crate) fn install_site(&mut self, origin: Point, site: &Self) {
+        self.initial_fields.retain(|f| {
+            let p = f.position;
+            p.x < origin.x
+                || p.y < origin.y
+                || p.x - origin.x >= site.width
+                || p.y - origin.y >= site.height
+        });
+        self.initial_fields
+            .extend(site.initial_fields.iter().map(|f| f.offset(origin)));
         for y in 0..site.height {
             let row = usize::from(origin.y + y) * usize::from(self.width) + usize::from(origin.x);
             let first = usize::from(y) * usize::from(site.width);
@@ -183,8 +245,8 @@ impl<'a> Map<'a> {
             return None;
         }
         Some(distance.cost(
-            self.at(from)?.move_cost()?,
-            self.at(to)?.move_cost()?,
+            self.standing_cost(from)?,
+            self.standing_cost(to)?,
             dx == 1 && dy == 1,
         ))
     }

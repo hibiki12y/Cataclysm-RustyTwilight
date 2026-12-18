@@ -2,11 +2,13 @@
 //! physical components and tool charges as crafting. Permanent edits are
 //! applied before replaying any subsequent door changes from a snapshot.
 
+mod access;
+mod climb;
 mod crops;
 mod grid;
 mod save;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -36,6 +38,8 @@ pub(super) struct Settlement {
 #[serde(deny_unknown_fields)]
 struct Site {
     changes: BTreeMap<u32, Edit>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    retired: BTreeSet<usize>,
     crops: BTreeMap<u32, Crop>,
     stored_kj: u64,
     #[serde(skip)]

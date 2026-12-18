@@ -251,6 +251,35 @@ impl CharacterCatalog {
             .collect()
     }
 
+    /// Resolve the scenario projections independently of the frozen preview index.
+    /// BN PREFIX includes the base and requires an underscore before any suffix.
+    pub fn projected_start_maps(&self, location: &str, maps: &crate::MapLibrary) -> Vec<String> {
+        let Some(targets) = self.locations.get(location) else {
+            return Vec::new();
+        };
+        maps.start_ids()
+            .filter(|&id| {
+                targets.iter().any(|entry| {
+                    let Some(base) = entry.as_str().or_else(|| entry["om_terrain"].as_str()) else {
+                        return false;
+                    };
+                    match entry["om_terrain_match_type"].as_str().unwrap_or("TYPE") {
+                        "EXACT" => id == base,
+                        "PREFIX" => id
+                            .strip_prefix(base)
+                            .is_some_and(|s| s.is_empty() || s.starts_with('_')),
+                        "CONTAINS" => id.contains(base),
+                        "TYPE" => id.strip_prefix(base).is_some_and(|s| {
+                            matches!(s, "" | "_north" | "_south" | "_east" | "_west")
+                        }),
+                        _ => false,
+                    }
+                })
+            })
+            .map(str::to_owned)
+            .collect()
+    }
+
     pub fn load(root: &Path) -> Result<Self> {
         Self::build(optional::load(root, KINDS)?)
     }

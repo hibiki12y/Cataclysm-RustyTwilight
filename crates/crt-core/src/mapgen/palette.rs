@@ -10,6 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::nested::Nest;
+use super::start::Fixture;
 use super::weights::{Selection, Weighted};
 use super::{ItemPlacement, MonsterPlacement, Piece, SpawnKind, SpawnRule};
 use crate::{random::Random, Catalog, Cell, Definition};
@@ -225,6 +226,8 @@ pub(crate) struct Palette {
     /// unsupported layer (e.g. a vehicle) on a key that may never be used.
     #[serde(skip)]
     overlays: BTreeMap<String, Option<Vec<Nest>>>,
+    #[serde(skip)]
+    pub(super) fixtures: BTreeMap<String, Vec<Fixture>>,
 }
 
 #[derive(Deserialize)]
@@ -291,7 +294,7 @@ impl Palette {
     /// that the first preview seed would miss.
     pub(super) fn all_overlays<'a>(
         &'a self,
-        catalog: &'a Catalog,
+        palettes: &'a BTreeMap<String, Palette>,
     ) -> Option<BTreeMap<&'a str, Option<Vec<&'a Nest>>>> {
         let mut keys = BTreeMap::new();
         let mut pending = vec![self];
@@ -299,7 +302,7 @@ impl Palette {
         while let Some(palette) = pending.pop() {
             for id in palette.palettes.iter().flat_map(Selection::values) {
                 if seen.insert(id) {
-                    pending.push(catalog.palettes.get(id)?);
+                    pending.push(palettes.get(id)?);
                 }
             }
             for (key, rules) in &palette.overlays {
@@ -383,6 +386,12 @@ impl Palette {
     }
 
     pub(super) fn validate(&self, catalog: &Catalog) -> Result<()> {
+        for (key, fixtures) in &self.fixtures {
+            check_key(key)?;
+            for fixture in fixtures {
+                fixture.check(None, catalog)?;
+            }
+        }
         for (key, piece) in self.spawn_rules() {
             check_key(key)?;
             piece
@@ -430,6 +439,7 @@ struct Layers<'a> {
     furniture: Vec<&'a Rule>,
     spawns: Vec<Piece<'a>>,
     nests: Vec<&'a Nest>,
+    fixtures: Vec<&'a Fixture>,
 }
 
 #[derive(Default)]
@@ -445,14 +455,14 @@ impl Palette {
         catalog: &'a Catalog,
         rng: &mut Random,
     ) -> Result<Placements<'a>> {
-        self.prepare_layers(catalog, rng, false)
+        self.prepare_layers(catalog, rng, None)
     }
 
     pub(super) fn prepare_layers<'a>(
         &'a self,
         catalog: &'a Catalog,
         rng: &mut Random,
-        extended: bool,
+        extended: Option<&'a BTreeMap<String, Palette>>,
     ) -> Result<Placements<'a>> {
         self.validate(catalog)?;
         let mut out = Placements::default();
@@ -473,7 +483,11 @@ impl Palette {
                 let start = pending.len();
                 for selection in &palette.palettes {
                     let id = selection.pick(rng);
-                    pending.push((&catalog.palettes[id], false));
+                    let palette = extended
+                        .unwrap_or(&catalog.palettes)
+                        .get(id)
+                        .with_context(|| format!("missing palette {id}"))?;
+                    pending.push((palette, false));
                 }
                 pending[start..].reverse();
                 continue;
@@ -483,7 +497,11 @@ impl Palette {
                 out.args
                     .insert(name, (param.default.pick(rng), param.layer()));
             }
-            if extended {
+            if extended.is_some() {
+                for (key, fixtures) in &palette.fixtures {
+                    reserve(fixtures.len())?;
+                    out.keys.entry(key).or_default().fixtures.extend(fixtures);
+                }
                 for (key, nests) in &palette.overlays {
                     if let Some(nests) = nests {
                         reserve(nests.len())?;
@@ -509,6 +527,12 @@ impl Palette {
 }
 
 impl Placements<'_> {
+    pub(super) fn fixtures(&self, key: &str) -> &[&Fixture] {
+        self.keys
+            .get(key)
+            .map_or(&[], |layers| layers.fixtures.as_slice())
+    }
+
     pub(super) fn nests(&self, key: &str) -> &[&Nest] {
         self.keys
             .get(key)

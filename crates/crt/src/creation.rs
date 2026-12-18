@@ -13,6 +13,7 @@ pub enum Query {
     Profile,
     Professions,
     Scenarios,
+    Locations,
     Traits,
     Skills,
 }
@@ -84,8 +85,9 @@ impl Creation {
                 ensure!(
                     self.flags
                         .iter()
-                        .all(|f| q == Query::Professions && f == "--scenario"),
-                    "only --list-professions takes a --scenario filter"
+                        .all(|f| matches!(q, Query::Professions | Query::Locations)
+                            && f == "--scenario"),
+                    "only --list-professions and --list-start-locations take a --scenario filter"
                 );
                 return Ok((!self.flags.is_empty()).then_some(self.options));
             }
@@ -133,6 +135,17 @@ impl Query {
                     seed.unwrap_or(42),
                 )?;
                 println!("{}", serde_json::to_string(&profile)?);
+            }
+            Self::Locations => {
+                if let Some(filter) = options {
+                    let scene = characters
+                        .scenarios
+                        .get(&filter.scenario)
+                        .with_context(|| format!("unknown scenario {}", filter.scenario))?;
+                    print_ids(scene.allowed_locs.iter().map(String::as_str))?;
+                } else {
+                    print_ids(characters.start_locations())?;
+                }
             }
             Self::Professions => {
                 if let Some(filter) = options {

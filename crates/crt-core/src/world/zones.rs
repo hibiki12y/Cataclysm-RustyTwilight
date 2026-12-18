@@ -72,7 +72,7 @@ impl<'a> World<'a> {
             }
         };
         ensure!(
-            map.at(arrival).and_then(crate::Cell::move_cost).is_some()
+            map.standing_cost(arrival).is_some()
                 && !actors.iter().any(|actor| actor.position == arrival),
             "blocked frontier entrance {arrival:?}"
         );

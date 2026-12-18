@@ -323,3 +323,19 @@ impl Catalog {
         Ok(hash.finish())
     }
 }
+
+/// A straight gate starts one tile beyond a wall adjacent to its control.
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct Gate {
+    pub id: String,
+    #[serde(default, deserialize_with = "super::string_set")]
+    pub alias: BTreeSet<String>,
+    pub door: String,
+    pub floor: String,
+    #[serde(deserialize_with = "super::string_set")]
+    pub walls: BTreeSet<String>,
+    #[serde(default)]
+    pub moves: u32,
+    #[serde(default)]
+    pub complex_shape: bool,
+}

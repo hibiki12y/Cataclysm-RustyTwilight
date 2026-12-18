@@ -1,5 +1,7 @@
 //! Index standalone BN maps and their supported nested dependencies.
 
+mod levels;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -7,10 +9,10 @@ use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{nested, weights::Weighted, GeneratedMap, MapSpec};
+use super::{nested, start, weights::Weighted, GeneratedMap, MapSpec, NamedPalette};
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(untagged)]
 enum Targets {
     Single(String),
@@ -53,8 +55,17 @@ struct Extra {
 pub struct MapLibrary {
     records: Vec<Record>,
     sections: BTreeMap<String, Vec<(Section, u32)>>,
+    extended: Index,
+    starts: Option<Index>,
+    lab_methods: std::collections::BTreeSet<String>,
+    levels: levels::Levels,
+}
+
+#[derive(Default, Debug)]
+struct Index {
     extra: Vec<Extra>,
     additional: BTreeMap<String, Vec<(Section, u32)>>,
+    special: BTreeMap<String, Vec<(Section, u32)>>,
     nested: nested::Library,
 }
 
@@ -71,49 +82,134 @@ impl MapLibrary {
 
     /// Additional records that supply at least one id absent from the original index.
     pub fn additional_record_count(&self) -> usize {
-        self.extra.len()
+        self.extended.extra.len()
     }
 
     /// Keep the original list and variant weights stable for saves and seeded selection.
     pub fn additional_ids(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.additional.keys().map(String::as_str)
+        self.extended.additional.keys().map(String::as_str)
     }
 
-    pub(crate) fn finish(&mut self, catalog: &Catalog) {
-        self.nested.finish(catalog);
-        self.extra.retain_mut(|record| {
-            record
-                .locations
-                .retain(|(id, _)| id != "null" && !self.sections.contains_key(id));
-            !record.locations.is_empty() && self.nested.supports(catalog, &record.spec)
-        });
-        for (record, entry) in self.extra.iter_mut().enumerate() {
-            for (id, origin) in entry.locations.drain(..) {
-                self.additional
-                    .entry(id)
-                    .or_default()
-                    .push((Section { record, origin }, entry.weight));
-            }
+    pub(crate) fn with_start_maps() -> Self {
+        let mut index = Index::default();
+        index.nested.palettes = Some(BTreeMap::new());
+        Self {
+            starts: Some(index),
+            ..Self::default()
         }
     }
 
-    fn generate_extra<'a>(
+    pub(crate) fn add_start_palette(&mut self, text: &str) -> Result<()> {
+        if let Some(index) = &mut self.starts {
+            let mut value = serde_json::from_str(text)?;
+            let Some(fixtures) = start::project(&mut value).filter(|f| f.coordinates.is_empty())
+            else {
+                return Ok(());
+            };
+            if let Ok(palette) = serde_json::from_value::<NamedPalette>(value) {
+                let (id, mut palette) = palette.into_parts();
+                palette.fixtures = fixtures.symbols;
+                if let Some(palettes) = &mut index.nested.palettes {
+                    palettes.insert(id, palette);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(&mut self, catalog: &Catalog) {
+        self.extended.finish(catalog, &self.sections, |record| {
+            self.levels.keep_base(record)
+        });
+        if let Some(index) = &mut self.starts {
+            index.finish(catalog, &BTreeMap::new(), |_| {});
+        }
+    }
+
+    /// Scenario-only JSON projections. These may omit e.g. vehicles and NPCs.
+    pub fn start_ids(&self) -> impl Iterator<Item = &str> {
+        self.starts
+            .iter()
+            .flat_map(|s| s.additional.keys().map(String::as_str))
+    }
+
+    /// Generate a scenario map from the separate index and crop its selected footprint.
+    pub fn build_start<'a>(
         &self,
-        record: &Extra,
         catalog: &'a Catalog,
+        id: &str,
+        seed: u64,
+    ) -> Result<GeneratedMap<'a>> {
+        self.oriented_start(catalog, id, seed).map(|(map, _)| map)
+    }
+
+    pub(super) fn oriented_start<'a>(
+        &self,
+        catalog: &'a Catalog,
+        id: &str,
         seed: u64,
     ) -> Result<(GeneratedMap<'a>, u16)> {
-        self.nested
-            .generate(&record.spec, catalog, seed)
-            .with_context(|| format!("{}: mapgen entry {}", record.file.display(), record.index))
+        self.projected(catalog, id, seed, false)
+    }
+
+    pub(super) fn special_section<'a>(
+        &self,
+        catalog: &'a Catalog,
+        id: &str,
+        seed: u64,
+    ) -> Result<(GeneratedMap<'a>, u16)> {
+        self.projected(catalog, id, seed, true)
+    }
+
+    pub(super) fn lab_method(&self, id: &str) -> bool {
+        self.lab_methods.contains(id)
+    }
+
+    pub(super) fn projected_template<'a>(
+        &self,
+        data: &'a Catalog,
+        body: Value,
+        seed: u64,
+    ) -> Result<GeneratedMap<'a>> {
+        let index = self.starts.as_ref().context("start map index not loaded")?;
+        let template = nested::Template::read(body, Some((SECTOR_SIZE, SECTOR_SIZE)), true)
+            .context("invalid procedural template")?;
+        ensure!(
+            index.nested.supports(data, &template),
+            "missing procedural map dependencies"
+        );
+        index.nested.generate(&template, data, seed).map(|(g, _)| g)
+    }
+
+    fn projected<'a>(
+        &self,
+        catalog: &'a Catalog,
+        id: &str,
+        seed: u64,
+        special: bool,
+    ) -> Result<(GeneratedMap<'a>, u16)> {
+        let index = self.starts.as_ref().context("start map index not loaded")?;
+        let variants = index
+            .additional
+            .get(id)
+            .or_else(|| if special { index.special.get(id) } else { None })
+            .with_context(|| format!("unknown or unsupported start map {id:?}"))?;
+        let choices =
+            Weighted::from_counts(variants.iter().copied()).map_err(anyhow::Error::msg)?;
+        let section = choices.pick(&mut Random(!seed));
+        let (mut generated, turns) =
+            index.generate_extra(&index.extra[section.record], catalog, seed)?;
+        Self::crop(&mut generated, section.origin)?;
+        nested::rotate_section(&mut generated, turns)?;
+        Ok((generated, turns % 4))
     }
 
     pub fn validate(&self, catalog: &Catalog) -> Result<()> {
         for record in &self.records {
             record.build(catalog, 0)?;
         }
-        for record in &self.extra {
-            self.generate_extra(record, catalog, 0)?;
+        for record in &self.extended.extra {
+            self.extended.generate_extra(record, catalog, 0)?;
         }
         Ok(())
     }
@@ -134,7 +230,7 @@ impl MapLibrary {
         let variants = self
             .sections
             .get(id)
-            .or_else(|| self.additional.get(id))
+            .or_else(|| self.extended.additional.get(id))
             .with_context(|| format!("unknown or unsupported mapgen id {id:?}"))?;
         let choices =
             Weighted::from_counts(variants.iter().copied()).map_err(anyhow::Error::msg)?;
@@ -143,7 +239,8 @@ impl MapLibrary {
         let (mut result, turns) = if self.sections.contains_key(id) {
             (self.records[section.record].build(catalog, seed)?, 0)
         } else {
-            self.generate_extra(&self.extra[section.record], catalog, seed)?
+            self.extended
+                .generate_extra(&self.extended.extra[section.record], catalog, seed)?
         };
         Self::crop(&mut result, section.origin)?;
         nested::rotate_section(&mut result, turns)?;
@@ -165,9 +262,8 @@ impl MapLibrary {
                 cells.push(map.at(p).context("section outside mapgen rows")?);
             }
         }
-        result.map = Map::from_cells(map.catalog(), SECTOR_SIZE, SECTOR_SIZE, cells);
-        result.spawns.retain_mut(|spawn| {
-            let point = &mut spawn.position;
+        let mut cropped = Map::from_cells(map.catalog(), SECTOR_SIZE, SECTOR_SIZE, cells);
+        let inside = |point: &mut Point| {
             if point.x / SECTOR_SIZE != origin.x / SECTOR_SIZE
                 || point.y / SECTOR_SIZE != origin.y / SECTOR_SIZE
             {
@@ -176,12 +272,36 @@ impl MapLibrary {
             point.x -= origin.x;
             point.y -= origin.y;
             true
-        });
+        };
+        result
+            .spawns
+            .retain_mut(|spawn| inside(&mut spawn.position));
+        cropped.initial_fields = std::mem::take(&mut result.map.initial_fields);
+        cropped
+            .initial_fields
+            .retain_mut(|field| inside(&mut field.position));
+        result.map = cropped;
         Ok(())
     }
 
     pub(crate) fn add(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
         let mut entry: Value = serde_json::from_str(text)?;
+        if self.starts.is_some() && entry["method"] == "lua" && entry["disabled"] != true {
+            for id in entry["om_terrain"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if matches!(
+                    (entry["luamethod"].as_str(), id),
+                    (Some("lab"), "lab_stairs" | "lab_finale")
+                        | (Some("lab_ice"), "ice_lab_stairs" | "ice_lab_finale")
+                ) {
+                    self.lab_methods.insert(id.to_owned());
+                }
+            }
+        }
         if entry["method"] != "json" || entry["disabled"] == true {
             return Ok(());
         }
@@ -199,7 +319,27 @@ impl MapLibrary {
         let weight = weight as u32;
         if entry["om_terrain"].is_null() {
             if let Some(id) = entry["nested_mapgen_id"].take().as_str() {
-                self.nested.add(id, entry["object"].take(), weight);
+                if let Some(index) = &mut self.starts {
+                    let mut body = entry["object"].clone();
+                    // This one palette puts the battery's state on an item group rule.
+                    // Keep its physical battery in the same id/count model as other loot.
+                    if id == "lab_finale_loot_ice" {
+                        if let Some(rules) = body
+                            .pointer_mut("/mapping/R/items")
+                            .and_then(Value::as_array_mut)
+                        {
+                            for rule in rules {
+                                if rule["item"] == "heavy_atomic_battery_cell" {
+                                    if let Some(row) = rule.as_object_mut() {
+                                        row.remove("charges");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    index.nested.add(id, body, weight);
+                }
+                self.extended.nested.add(id, entry["object"].take(), weight);
             }
             return Ok(());
         }
@@ -208,6 +348,14 @@ impl MapLibrary {
         let Some(object) = entry["object"].as_object() else {
             return Ok(());
         };
+        if let Some(starts) = &mut self.starts {
+            let value = entry["object"].clone();
+            // Skip invalid projections without making strictly supported maps unloadable.
+            if let Ok(Some(record)) = Extra::read(value, targets.clone(), file, index, weight, true)
+            {
+                starts.extra.push(record);
+            }
+        }
         // Keep this list frozen: previously indexed row maps use the
         // original variant weights and random stream even if new variants exist.
         if !object.contains_key("rows")
@@ -237,19 +385,11 @@ impl MapLibrary {
                 )
             })
         {
-            let Some(spec) = nested::Template::read(entry["object"].take(), Some(targets.size()?))
-            else {
-                return Ok(());
-            };
-            let (width, height) = spec.size();
-            let locations = targets.locations(width, height)?;
-            self.extra.push(Extra {
-                file: file.to_owned(),
-                index,
-                spec,
-                weight,
-                locations,
-            });
+            if let Some(record) =
+                Extra::read(entry["object"].take(), targets, file, index, weight, false)?
+            {
+                self.extended.extra.push(record);
+            }
             return Ok(());
         }
         let spec: MapSpec = serde_json::from_value(entry["object"].take())?;
@@ -270,6 +410,98 @@ impl MapLibrary {
             spec,
         });
         Ok(())
+    }
+}
+
+impl Extra {
+    fn read(
+        value: Value,
+        targets: Targets,
+        file: &Path,
+        index: usize,
+        weight: u32,
+        projected: bool,
+    ) -> Result<Option<Self>> {
+        let Some(spec) = nested::Template::read(value, Some(targets.size()?), projected) else {
+            return Ok(None);
+        };
+        let (width, height) = spec.size();
+        let locations = targets.locations(width, height)?;
+        Ok(Some(Self {
+            file: file.to_owned(),
+            index,
+            spec,
+            weight,
+            locations,
+        }))
+    }
+}
+
+impl Index {
+    fn finish(
+        &mut self,
+        catalog: &Catalog,
+        excluded: &BTreeMap<String, Vec<(Section, u32)>>,
+        mut unsupported: impl FnMut(Extra),
+    ) {
+        self.nested.finish(catalog);
+        for mut record in std::mem::take(&mut self.extra) {
+            record
+                .locations
+                .retain(|(id, _)| id != "null" && !excluded.contains_key(id));
+            if record.locations.is_empty() {
+                continue;
+            }
+            let projected = self.nested.palettes.is_some();
+            let ice = projected
+                && record
+                    .locations
+                    .iter()
+                    .all(|(id, _)| id == "lab_finale_1level_ice");
+            if !ice && self.nested.supports(catalog, &record.spec) {
+                self.extra.push(record);
+            } else if ice
+                || projected
+                    && record.locations.iter().all(|(id, _)| {
+                        matches!(id.as_str(), "island_sand" | "mi-go_camp1" | "mi-go_camp2")
+                    })
+            {
+                record.spec.clip = !ice;
+                if self.nested.supports(catalog, &record.spec) {
+                    for (id, origin) in record.locations.drain(..) {
+                        self.special.entry(id).or_default().push((
+                            Section {
+                                record: self.extra.len(),
+                                origin,
+                            },
+                            record.weight,
+                        ));
+                    }
+                    self.extra.push(record);
+                }
+            } else {
+                unsupported(record);
+            }
+        }
+        for (record, entry) in self.extra.iter_mut().enumerate() {
+            for (id, origin) in entry.locations.drain(..) {
+                self.additional
+                    .entry(id)
+                    .or_default()
+                    .push((Section { record, origin }, entry.weight));
+            }
+        }
+    }
+
+    fn generate_extra<'a>(
+        &self,
+        record: &Extra,
+        catalog: &'a Catalog,
+        seed: u64,
+    ) -> Result<(GeneratedMap<'a>, u16)> {
+        self.nested
+            .generate(&record.spec, catalog, seed)
+            .with_context(|| format!("{}: mapgen entry {}", record.file.display(), record.index))
     }
 }
 
@@ -330,5 +562,20 @@ impl Targets {
             );
         }
         Ok(locations)
+    }
+}
+
+impl MapLibrary {
+    /// Playable sector projections including complete boundary-crossing room layouts.
+    pub fn build_expedition<'a>(
+        &self,
+        data: &'a Catalog,
+        id: &str,
+        seed: u64,
+    ) -> Result<GeneratedMap<'a>> {
+        if self.lab_method(id) {
+            return super::sites::lab::underground(data, self, id, seed);
+        }
+        self.special_section(data, id, seed).map(|(g, _)| g)
     }
 }

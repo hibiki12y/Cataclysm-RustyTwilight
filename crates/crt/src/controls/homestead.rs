@@ -23,11 +23,19 @@ pub enum HomesteadInput {
     Bash,
     Light,
     Douse,
+    Card,
+    Gate,
+    Fence,
+    Descend,
 }
 
 impl HomesteadInput {
     pub(crate) fn available(self, game: &Mission) -> bool {
-        !matches!(self, Self::Light | Self::Douse) || game.world.weather().is_some()
+        match self {
+            Self::Card | Self::Gate | Self::Fence | Self::Descend => game.levels_enabled(),
+            Self::Light | Self::Douse => game.world.weather().is_some(),
+            _ => true,
+        }
     }
 
     fn key(self) -> char {
@@ -43,6 +51,10 @@ impl HomesteadInput {
             Self::Bash => 'x',
             Self::Light => 'l',
             Self::Douse => 'e',
+            Self::Card => 'c',
+            Self::Gate => 'g',
+            Self::Fence => 'u',
+            Self::Descend => 'n',
         }
     }
 }
@@ -262,6 +274,14 @@ impl Mission<'_> {
         self.campaign.as_ref()?.homestead_report.as_ref()
     }
 
+    pub fn ledge_height(&self, point: Point) -> Option<u8> {
+        self.campaign
+            .as_ref()?
+            .building
+            .as_ref()?
+            .ledge_height(&self.world, point)
+    }
+
     fn homestead(&mut self, menu: &HomesteadMenu) -> Result<()> {
         use HomesteadInput::*;
         let target = menu.square(self).context("invalid work site")?;
@@ -327,10 +347,40 @@ impl Mission<'_> {
                 next.ignite_at(target)?;
                 true
             }
+            Gate => {
+                next.toggle_gate(target)?;
+                true
+            }
+            Fence => next.climb_fence(target)?,
+            Descend => {
+                let building = self
+                    .campaign
+                    .as_ref()
+                    .and_then(|c| c.building.as_ref())
+                    .context("this ledge has no reachable floor below")?;
+                building.descend_ledge(&mut next, target)?;
+                true
+            }
+            Card => {
+                next.use_science_id(target)?;
+                true
+            }
             Douse => {
                 next.extinguish_at(target)?;
                 true
             }
+        };
+        if self.levels_enabled() && matches!(menu.input, Build | Move | Bash | Till | Sow | Harvest)
+        {
+            self.check_passages(&next, target)?;
+            if let Some(to) = destination {
+                self.check_passages(&next, to)?;
+            }
+        }
+        let target = if menu.input == Descend {
+            next.player()
+        } else {
+            target
         };
         let moves = next.elapsed_moves() - self.world.elapsed_moves();
         self.clear_work_reports();
@@ -361,6 +411,9 @@ impl Session<'_> {
         if let Some(pos) = menu.square(game) {
             let cell = game.world.map().at(pos).expect("validated menu square");
             details["position"] = json!(pos);
+            if let Some(height) = game.ledge_height(pos) {
+                details["drop_levels"] = json!(height);
+            }
             details["terrain"] = json!(cell.terrain.id);
             details["furniture"] = json!(cell.furniture.map(|f| &f.id));
             details["crop"] = json!(game.world.crop_at(pos));
@@ -496,6 +549,7 @@ impl Session<'_> {
             _ => {
                 let input = [
                     Inspect, Build, Till, Sow, Harvest, Fill, Switch, Move, Bash, Light, Douse,
+                    Card, Gate, Fence, Descend,
                 ]
                 .into_iter()
                 .find(|input| input.key() == key && input.available(&self.mission))

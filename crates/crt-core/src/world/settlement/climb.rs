@@ -1,0 +1,187 @@
+//! Gate controls, chain-link fences and ledge descent use existing terrain,
+//! survivor stats, damage and saved random streams.
+use super::World;
+use crate::{BodyPart, DamageType, DamageUnit, Direction, InjuryKind, Point, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+
+const CARDINAL: [Direction; 4] = [
+    Direction::North,
+    Direction::East,
+    Direction::South,
+    Direction::West,
+];
+
+impl World<'_> {
+    /// Toggle a straight gate following gates::toggle_gate. Refuse to crush an
+    /// occupant or an item when closing. Returns true when the passage opens.
+    pub fn toggle_gate(&mut self, control: Point) -> Result<bool> {
+        let kind = &self.work_square(control)?.terrain.id;
+        let data = self.map.catalog();
+        let gate = data
+            .gates
+            .get(kind)
+            .context("not a supported gate control")?;
+        let mut tiles = Vec::new();
+        for d in CARDINAL {
+            let Some(wall) = control.neighbor(d) else {
+                continue;
+            };
+            if !self
+                .map
+                .at(wall)
+                .is_some_and(|c| gate.walls.contains(&c.terrain.id))
+            {
+                continue;
+            }
+            for ray in CARDINAL {
+                let mut p = wall;
+                while let Some(next) = p.neighbor(ray) {
+                    p = next;
+                    if p == control {
+                        break;
+                    }
+                    let Some(c) = self.map.at(p) else { break };
+                    if c.terrain.id != gate.door && c.terrain.id != gate.floor {
+                        break;
+                    }
+                    tiles.push(p);
+                }
+            }
+        }
+        ensure!(!tiles.is_empty(), "no connected gate");
+        let open = tiles
+            .iter()
+            .any(|&p| self.map.at(p).is_some_and(|c| c.terrain.id == gate.door));
+        let target = data
+            .terrain(if open { &gate.floor } else { &gate.door })
+            .context("missing gate terrain")?;
+        let mut trial = self.clone();
+        for p in tiles {
+            let mut c = trial.map.at(p).context("gate outside the map")?;
+            if c.terrain.id == target.id {
+                continue;
+            }
+            ensure!(
+                c.furniture.is_none()
+                    && (open
+                        || (trial.player != p
+                            && trial.items_at(p).is_empty()
+                            && !trial.monsters().iter().any(|m| m.position == p))),
+                "gate is obstructed"
+            );
+            c.terrain = target;
+            trial.edit_site(p, c);
+        }
+        trial.work(trial.elapsed_cost(gate.moves))?;
+        *self = trial;
+        Ok(open)
+    }
+
+    /// Resolve the climb and the step off the fence together, so a checkpoint
+    /// never places a standing survivor on an impassable chain-link tile.
+    pub fn climb_fence(&mut self, fence: Point) -> Result<bool> {
+        let cell = self.work_square(fence)?;
+        ensure!(
+            cell.terrain.id == "t_chainfence"
+                && cell.terrain.flags.contains("CLIMBABLE")
+                && cell.furniture.is_none(),
+            "not a climbable chain-link fence"
+        );
+        let landing = CARDINAL
+            .into_iter()
+            .find(|&d| self.player.neighbor(d) == Some(fence))
+            .and_then(|d| fence.neighbor(d))
+            .context("climb straight across the fence")?;
+        let cost = self
+            .map
+            .standing_cost(landing)
+            .context("no landing past the fence")?;
+        ensure!(
+            !self.monsters().iter().any(|m| m.position == landing),
+            "blocked landing"
+        );
+        let dex = self.survivor.map_or(8, |s| s.dexterity);
+        let mut trial = self.clone();
+        let slip = trial
+            .settlement
+            .as_mut()
+            .context("missing settlement")?
+            .rolls
+            .below(u64::from(dex))
+            == 0;
+        let moves = if slip {
+            400
+        } else {
+            trial.player = landing;
+            trial.refresh_senses();
+            400 - 10 * u32::from(dex) + (2 + u32::from(cost)) * 25
+        };
+        trial.work(trial.elapsed_cost(moves))?;
+        *self = trial;
+        Ok(!slip)
+    }
+
+    /// iexamine::ledge can control one level of the fall. trapfunc::ledge
+    /// applies force 30 per remaining level with Character::impact scaling.
+    pub(crate) fn land_from_ledge(&mut self, height: u8) -> Result<()> {
+        let dex = self.survivor.map_or(8, |s| s.dexterity);
+        let enc = |part| self.clothing_encumbrance(part) as f64;
+        let burden = (enc(BodyPart::LegL) + enc(BodyPart::LegR)) * 0.5 + enc(BodyPart::Torso);
+        let skill = f64::from(dex) * 0.5 + f64::from(self.skill("dodge")) - burden / 10.;
+        let mut modifier = (1. - 0.04 * skill).clamp(0., 1.);
+        let rolls = &mut self
+            .settlement
+            .as_mut()
+            .context("settlement is disabled")?
+            .rolls;
+        let controlled = 0.8 + rolls.below(2001) as f64 / 10000. > modifier;
+        let force = f64::from(height - u8::from(controlled)) * 30.;
+        let moves = ((1. + modifier) * f64::from(MOVES_PER_TURN)).round() as u32;
+        self.work(self.elapsed_cost(moves))?;
+        if self.hp == 0 || force == 0. {
+            return Ok(());
+        }
+        let ground = self.map.at(self.player).context("no ground")?;
+        let effective = force
+            + if ground.terrain.flags.contains("DIGGABLE") {
+                0.
+            } else {
+                3.
+            };
+        let mut armor = 25.;
+        if effective > 30. {
+            let ratio = 30. / effective;
+            armor *= ratio;
+            modifier = ratio * modifier + (1. - ratio) * modifier.powf(ratio);
+        }
+        if modifier * effective < 5. {
+            return Ok(());
+        }
+        for part in BodyPart::MAIN {
+            let roll = self
+                .settlement
+                .as_mut()
+                .context("settlement is disabled")?
+                .rolls
+                .below(41)
+                + 60;
+            let mut damage = DamageUnit {
+                kind: DamageType::Bash,
+                amount: (effective * roll as f64 / 100.) as u16,
+                penetration: 0,
+            };
+            if self.combat_enabled() {
+                self.protect(part, &mut damage, None, armor.round() as u16);
+            }
+            self.receive_damage(
+                part,
+                (f64::from(damage.amount) * modifier).round() as u16,
+                InjuryKind::Bash,
+            );
+            if self.hp == 0 || self.injuries().is_none() {
+                break;
+            }
+        }
+        Ok(())
+    }
+}

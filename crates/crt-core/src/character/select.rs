@@ -277,7 +277,8 @@ impl CharacterCatalog {
         );
         let location = options.location.as_ref().unwrap_or(&scene.allowed_locs[0]);
         ensure!(
-            scene.allowed_locs.contains(location),
+            scene.allowed_locs.contains(location)
+                || (options.freeform && self.locations.contains_key(location)),
             "invalid starting location {location}"
         );
         let mut skills = job.skills.clone();

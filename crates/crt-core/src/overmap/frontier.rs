@@ -1,7 +1,7 @@
 //! A coordinate selects one reproducible map. Planning and generation never
 //! depend on how many other regions have already been visited.
 
-mod roads;
+pub(super) mod roads;
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};

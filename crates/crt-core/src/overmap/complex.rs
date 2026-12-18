@@ -1,0 +1,175 @@
+//! A connected, multi-section BN building can occupy the region east of
+//! the valley. Use the original floor offsets when pairing its stairwells.
+mod shaft;
+
+use super::{
+    levels::closest, Direction, LevelCoord, RegionCoord, SiteCatalog, SiteSection, Vertical,
+    SECTOR_SIZE,
+};
+use crate::{Catalog, MapLibrary, Point, World, WorldSnapshot, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+use std::collections::BTreeMap;
+
+const SIDES: [Direction; 4] = [
+    Direction::North,
+    Direction::East,
+    Direction::South,
+    Direction::West,
+];
+
+struct Floor<'a> {
+    offset: [i32; 2],
+    sections: Vec<SiteSection>,
+    initial: World<'a>,
+}
+
+/// Pristine maps are shared by mission clones. A second visit always uses
+/// the parked world rather than generating another copy of the supplies.
+pub struct Building<'a> {
+    pub id: String,
+    pub seed: u64,
+    floors: BTreeMap<i8, Floor<'a>>,
+    gates: [Option<Point>; 4],
+}
+
+fn gate(world: &World<'_>, dir: Direction, connected: &impl Fn(Point) -> bool) -> Option<Point> {
+    let map = world.map();
+    let along_x = matches!(dir, Direction::North | Direction::South);
+    let n = if along_x { map.width() } else { map.height() };
+    let mut lanes = (1..n - 1).collect::<Vec<_>>();
+    lanes.sort_by_key(|v| v.abs_diff(n / 2));
+    lanes
+        .into_iter()
+        .map(|v| match dir {
+            Direction::North => Point { x: v, y: 0 },
+            Direction::South => Point {
+                x: v,
+                y: map.height() - 1,
+            },
+            Direction::West => Point { x: 0, y: v },
+            Direction::East => Point {
+                x: map.width() - 1,
+                y: v,
+            },
+            _ => unreachable!("cardinal boundary"),
+        })
+        .find(|&p| {
+            map.at(p).is_some_and(super::frontier::roads::safe)
+                && world.items_at(p).is_empty()
+                && world.monsters().iter().all(|m| m.position != p)
+                && map.initial_fields().iter().all(|f| f.position != p)
+                && connected(p)
+        })
+}
+
+impl<'a> Building<'a> {
+    pub const REGION: RegionCoord = RegionCoord::new(1, 0);
+
+    pub fn new(
+        sites: &SiteCatalog,
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        id: &str,
+        seed: u64,
+    ) -> Result<Self> {
+        let make = |z| -> Result<Floor<'a>> {
+            let layer = sites.build_floor(data, maps, id, z, seed)?;
+            Ok(Floor {
+                initial: shaft::initial(layer.generated, id, z, seed)?,
+                sections: layer.sections,
+                offset: layer.offset,
+            })
+        };
+        let ground = make(0)?;
+        // A complete outside wall is common in the hospital. Only expose
+        // edges connected to the actual walkable part of the ground floor.
+        let gates = {
+            let connected = ground.initial.map().connected_to(ground.initial.player());
+            SIDES.map(|dir| gate(&ground.initial, dir, &connected))
+        };
+        ensure!(gates[3].is_some(), "no connected west entrance to {id}");
+        let mut floors = BTreeMap::from([(0, ground)]);
+        for sign in [-1, 1] {
+            for depth in 1..=10 {
+                let z = sign * depth;
+                let Ok(floor) = make(z) else { break };
+                floors.insert(z, floor);
+            }
+        }
+        Ok(Self {
+            id: id.to_owned(),
+            seed,
+            floors,
+            gates,
+        })
+    }
+
+    pub fn gate(&self, dir: Direction) -> Option<Point> {
+        self.gates[SIDES.iter().position(|&d| d == dir)?]
+    }
+
+    pub fn fresh(&self, z: i8) -> Result<World<'a>> {
+        Ok(self
+            .floors
+            .get(&z)
+            .context("missing building floor")?
+            .initial
+            .clone())
+    }
+
+    pub fn sections(&self, z: i8) -> Option<&[SiteSection]> {
+        Some(&self.floors.get(&z)?.sections)
+    }
+
+    pub fn elevations(&self) -> impl Iterator<Item = i8> + '_ {
+        self.floors.keys().copied()
+    }
+
+    fn destination(&self, world: &World<'a>, dir: Vertical) -> Option<(LevelCoord, Point)> {
+        let at = world.level_coord()?;
+        if at.region != Self::REGION || !world.can_travel_vertical(dir) {
+            return None;
+        }
+        let to = at.neighbor(dir)?;
+        let source = self.floors.get(&at.z)?;
+        let dest = self.floors.get(&to.z)?;
+        let shift = |n: u16, i: usize| {
+            let offset = i64::from(source.offset[i]) - i64::from(dest.offset[i]);
+            u16::try_from(i64::from(n) + offset * i64::from(SECTOR_SIZE)).ok()
+        };
+        let p = world.player();
+        let origin = Point {
+            x: shift(p.x, 0)?,
+            y: shift(p.y, 1)?,
+        };
+        let map = world
+            .zone_map(&to.zone_id())
+            .unwrap_or_else(|| dest.initial.map());
+        map.at(origin)?;
+        let landing = closest(map, origin, dir.opposite(), world.distance)?;
+        Some((to, landing))
+    }
+
+    pub fn can_travel(&self, world: &World<'a>, dir: Vertical) -> bool {
+        self.destination(world, dir).is_some()
+    }
+
+    pub fn travel(&self, world: &mut World<'a>, dir: Vertical) -> Result<()> {
+        let (to, p) = self
+            .destination(world, dir)
+            .context("no matching building stairs")?;
+        let id = to.zone_id();
+        let fresh = if world.zone_map(&id).is_none() {
+            ensure!(
+                world.visited_zones().count() < WorldSnapshot::MAX_ZONES,
+                "visited region limit reached"
+            );
+            Some(self.fresh(to.z)?)
+        } else {
+            None
+        };
+        let cost = world.elapsed_cost(MOVES_PER_TURN);
+        world.enter_zone_at(&id, fresh, p)?;
+        world.advance_time(cost)
+    }
+}

@@ -46,6 +46,7 @@ enum Revision {
     Crafting,
     Settlement,
     Environment,
+    Levels,
 }
 
 impl Revision {
@@ -70,6 +71,7 @@ impl Revision {
             "0.25.0" => Self::Crafting,
             "0.26.0" => Self::Settlement,
             "0.27.0" => Self::Environment,
+            "0.28.0" => Self::Levels,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -92,10 +94,12 @@ pub(crate) struct Checkpoint {
     campaign_rules: Option<crate::mission::CampaignRules>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) site: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sleeping: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    character: Option<crt_core::character::CharacterOptions>,
+    pub(crate) character: Option<crt_core::character::CharacterOptions>,
     #[serde(default, skip_serializing_if = "is_zero")]
     character_page: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -394,6 +398,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Crafting => Revision::Crafting,
             CampaignRules::Settlement => Revision::Settlement,
             CampaignRules::Environment => Revision::Environment,
+            CampaignRules::Levels => Revision::Levels,
         };
         ensure!(
             introduced <= revision,
@@ -576,6 +581,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 && game.hazard.map_or(true, |(_, n)| (1..=3).contains(&n))),
         "invalid saved weather or starting hazard"
     );
+    ensure!(
+        game.site.as_ref().map_or(true, |name| !name.is_empty()
+            && !name.chars().any(char::is_control)
+            && game
+                .campaign_rules
+                .is_some_and(|r| r >= crate::mission::CampaignRules::Levels)),
+        "invalid saved site"
+    );
     ensure!(game.menu.valid(game.mode), "invalid saved item menu");
     // In particular, reject restart commands before replaying any untrusted input.
     ensure!(
@@ -590,6 +603,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Settlement)
                     && "|vibtshmx".contains(key))
+                || (game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Levels)
+                    && key == 'g')
                 || (game.clock.is_some() && key == '~')
                 || (game
                     .campaign_rules
@@ -684,7 +701,7 @@ pub fn restore<'a>(
     maps: Option<&'a MapLibrary>,
 ) -> Result<Session<'a>> {
     let revision = Revision::of(&saved.version)?;
-    let mission = Start {
+    let mut mission = Start {
         seed: saved.seed,
         campaign: saved.campaign,
         character: saved.character.as_ref(),
@@ -692,6 +709,7 @@ pub fn restore<'a>(
             .campaign_rules
             .unwrap_or(crate::mission::CampaignRules::Original),
         hazard: saved.hazard,
+        site: saved.site.as_deref(),
         clock: saved.clock.unwrap_or_default(),
         encounter: saved.encounter.as_deref(),
         sector: saved.sector.as_deref(),
@@ -712,13 +730,22 @@ pub fn restore<'a>(
         ranged: saved.ranged,
         ranged_kit: saved.ranged_kit.as_deref(),
     }
-    .build(data, maps)?;
+    .prepare(data, maps)?;
+    let surface = mission
+        .campaign
+        .as_ref()
+        .is_some_and(|c| c.starts_away())
+        .then(|| mission.clone());
+    mission.activate_start()?;
     ensure!(
         rules(data, &mission, revision)? == saved.rules,
         "save data mismatch. Use the original BN data directory"
     );
     let mut session = Session::new(mission);
     if let Some(state) = &saved.state {
+        if let Some(base) = surface {
+            session.mission = base;
+        }
         state.restore(&mut session, &saved, data)?;
     } else {
         replay_actions(&mut session, &saved, revision)?;
@@ -775,6 +802,12 @@ pub fn restore<'a>(
     session.mode = saved.mode;
     session.menu = saved.menu;
     session.guide = saved.guide;
+    ensure!(
+        saved
+            .guide_exit
+            .map_or(true, |dir| session.mission.region_exit(dir).is_some()),
+        "no such exit in this area"
+    );
     session.guide_exit = saved.guide_exit;
     session.sleeping = saved.sleeping;
     Ok(session)
@@ -799,6 +832,13 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         crafting: (session.mode == Mode::Crafting).then(|| session.crafting.clone()),
         homestead: (session.mode == Mode::Homestead).then(|| session.homestead.clone()),
         hazard: session.initial.campaign.as_ref().and_then(|c| c.hazard),
+        site: session
+            .initial
+            .campaign
+            .as_ref()
+            .filter(|c| c.start_site.is_none())
+            .and_then(|c| c.building.as_ref())
+            .map(|b| b.id.clone()),
         clock: session.initial.campaign.as_ref().map(|c| c.clock_start),
         guide_exit: session.guide_exit,
         encounter: session.initial.encounter.as_ref().map(|e| e.id.clone()),

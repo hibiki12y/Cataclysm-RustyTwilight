@@ -289,10 +289,8 @@ impl World<'_> {
         ensure!(count > 0, "empty item stack at {pos:?}");
         ensure!(
             pos != self.player
-                && self
-                    .map
-                    .at(pos)
-                    .is_some_and(|cell| cell.terrain.cost > 0 || has_flag(cell, "PLACE_ITEM")),
+                && self.map.at(pos).is_some_and(|cell| self.map.supported(cell)
+                    && (cell.terrain.cost > 0 || has_flag(cell, "PLACE_ITEM"))),
             "invalid item position {pos:?}"
         );
         match item {
@@ -384,7 +382,7 @@ impl World<'_> {
             && self
                 .map
                 .at(pos)
-                .is_some_and(|cell| !has_flag(cell, "NOITEM"))
+                .is_some_and(|cell| self.map.supported(cell) && !has_flag(cell, "NOITEM"))
     }
 
     /// Resolve a live physical id, including one in the middle of a placement.

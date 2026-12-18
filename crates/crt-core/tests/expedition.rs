@@ -1,0 +1,262 @@
+//! Compare assembled BN layouts with the actual generated sections, then traverse them.
+use crt_core::{
+    character::CharacterCatalog,
+    overmap::{Overmap, Site, SiteCatalog, SiteStairs, SiteStart, Vertical},
+    Action, Calendar, Catalog, Direction, Distance, MapLibrary, Outcome, Point, World,
+};
+use std::{path::Path, sync::OnceLock};
+
+fn checkout() -> &'static (Catalog, MapLibrary, SiteCatalog, CharacterCatalog) {
+    static DATA: OnceLock<(Catalog, MapLibrary, SiteCatalog, CharacterCatalog)> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
+        (
+            data,
+            maps,
+            SiteCatalog::load(&root).unwrap(),
+            CharacterCatalog::load(&root).unwrap(),
+        )
+    })
+}
+
+fn point(x: u16, y: u16) -> Point {
+    Point { x, y }
+}
+
+fn fresh(seed: u64, loc: &str) -> (World<'static>, SiteStart, Point) {
+    let (data, maps, sites, chars) = checkout();
+    let region = Overmap::new(seed);
+    let home = region.landmark(Site::Shelter).unwrap();
+    let mut w = World::new(region.generate_layered(data).unwrap(), home).unwrap();
+    let ids = chars.projected_start_maps(loc, maps);
+    let start = sites
+        .prepare_expedition(&mut w, &region, maps, loc, &ids)
+        .unwrap();
+    w.enable_settlement(Calendar::default()).unwrap();
+    w.set_manual_pickup(true);
+    (w, start, home)
+}
+
+fn resume(w: &World<'_>, mut base: World<'_>, start: &SiteStart) {
+    let snap = w.snapshot().unwrap();
+    let (data, maps, _, _) = checkout();
+    base.restore_snapshot(&snap, |id| {
+        assert_eq!(id, SiteStairs::ZONE);
+        start.stairs.as_ref().unwrap().generate(data, maps)
+    })
+    .unwrap();
+    base.validate_site_zones(start.stairs.as_ref()).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&snap).unwrap(),
+        serde_json::to_vec(&base.snapshot().unwrap()).unwrap()
+    );
+}
+
+/// Exercise the constrained scenarios, including a restore on each side of
+/// the one-way basement ascent and a check that the unlocked walk is absent.
+#[test]
+fn constraints() {
+    let (_, maps, _, _) = checkout();
+    let cases = [
+        ("sloc_basement_game", "basement"),
+        ("sloc_basement_hidden_lab", "basement_hidden_lab_stairs"),
+        ("sloc_deserted_island", "island_sand"),
+        ("sloc_mi-go_camp", "mi-go_camp1"),
+        ("sloc_ice_lab_finale", "ice_lab_finale"),
+        ("sloc_lab_finale", "lab_finale"),
+        ("sloc_lab_random", "lab_stairs"),
+        ("sloc_ice_lab_stairs", "ice_lab_stairs"),
+    ];
+    for seed in [0, 42, 12345, u64::MAX] {
+        for (loc, name) in cases {
+            let (mut w, start, home) = fresh(seed, loc);
+            assert_eq!(start.site.map, name, "{loc} {seed}");
+            let base = w.clone();
+            assert!(!start.site.fallback);
+            start.activate(&mut w, maps).unwrap();
+            assert_eq!(w.player(), start.site.position);
+            resume(&w, base.clone(), &start);
+            if let Some(s) = &start.stairs {
+                assert!(s.matches_vertical(&w, Vertical::Up));
+                s.travel(&mut w).unwrap();
+                assert_eq!(w.player(), s.down);
+                let path = w.map().route(w.player(), home, Distance::Circular);
+                assert_eq!(path.is_some(), s.ascent_only);
+                resume(&w, base, &start);
+                assert_eq!(s.matches_vertical(&w, Vertical::Down), !s.ascent_only);
+                let at = w.elapsed_moves();
+                assert_eq!(s.travel(&mut w).is_err(), s.ascent_only);
+                assert_eq!(w.elapsed_moves() == at, s.ascent_only);
+            }
+        }
+    }
+}
+
+fn walk(w: &mut World<'_>, to: Point) {
+    for d in w.walking_route(to).unwrap().steps {
+        w.apply(Action::Step(d));
+    }
+    assert_eq!(w.player(), to);
+    assert!(w.hp() > 0);
+}
+
+fn fetch(w: &mut World<'_>, name: &str) -> u64 {
+    let item = w.instances().find(|i| w.item_id(i.kind) == name).unwrap();
+    let p = item.position.unwrap();
+    let to = std::iter::once(p)
+        .chain(Direction::ALL.into_iter().filter_map(|d| p.neighbor(d)))
+        .filter_map(|q| Some((w.walking_route(q)?.moves, q)))
+        .min_by_key(|(n, _)| *n)
+        .unwrap()
+        .1;
+    walk(w, to);
+    assert_eq!(
+        w.apply(Action::Pickup(item.id)),
+        Outcome::PickedUp(item.kind)
+    );
+    assert_eq!(w.instance(item.id).unwrap().position, None);
+    item.id
+}
+
+/// Walk to the real dock and pick up one of its ropes. Replaying the map
+/// must leave just the other rope on the floor and preserve the carried ID.
+#[test]
+fn collect_a_dock_rope() {
+    let (mut w, start, _) = fresh(0, "sloc_deserted_island");
+    let rope = checkout().0.item_kind("rope_30").unwrap();
+    let base = w.clone();
+    let remaining = |w: &World<'_>| {
+        w.instances()
+            .filter(|i| i.kind == rope && i.position.is_some())
+            .count()
+    };
+    assert_eq!(remaining(&w), 2);
+    fetch(&mut w, "rope_30");
+    assert_eq!(remaining(&w), 1);
+    assert_eq!(w.count(rope), 1);
+    resume(&w, base, &start);
+}
+
+/// Recover the seeded ID, climb back out, use it at the installed reader
+/// and cross the actual doors. A dismissed turret must never become a kill.
+#[test]
+fn escape_through_the_card_reader() {
+    let (data, maps, _, _) = checkout();
+    let card = data.item_kind("id_science").unwrap();
+    for loc in [
+        "sloc_lab_finale",
+        "sloc_ice_lab_finale",
+        "sloc_lab_random",
+        "sloc_ice_lab_stairs",
+    ] {
+        let (mut w, start, home) = fresh(1, loc);
+        let base = w.clone();
+        let s = start.stairs.as_ref().unwrap();
+        start.activate(&mut w, maps).unwrap();
+        assert_eq!(
+            w.map().width(),
+            if loc.ends_with("finale") { 24 } else { 48 }
+        );
+        let key = fetch(&mut w, "id_science");
+        walk(&mut w, s.up);
+        s.travel(&mut w).unwrap();
+        assert_eq!(w.instance(key).unwrap().kind, card);
+        let reader = point(s.down.x - 1, s.down.y - 21);
+        let door = point(reader.x + 1, reader.y);
+        let t = w.elapsed_moves();
+        assert!(w.use_science_id(reader).is_err());
+        assert_eq!(w.elapsed_moves(), t);
+        assert_eq!(w.count(card), 1);
+        assert!(w.walking_route(home).is_none());
+        walk(&mut w, point(reader.x + 1, reader.y + 1));
+        let mut no_card = w.clone();
+        assert!(no_card.consume(card));
+        let before = serde_json::to_vec(&no_card.snapshot().unwrap()).unwrap();
+        assert!(no_card.use_science_id(reader).is_err());
+        assert_eq!(
+            before,
+            serde_json::to_vec(&no_card.snapshot().unwrap()).unwrap()
+        );
+        assert_eq!(w.monsters().len(), 1);
+        let kills = w.kills();
+        let t = w.elapsed_moves();
+        assert_eq!(w.use_science_id(reader).unwrap(), 2);
+        assert_eq!(w.elapsed_moves() - t, u64::from(crt_core::MOVES_PER_TURN));
+        assert!(w.monsters().is_empty());
+        assert_eq!(w.kills(), kills);
+        assert_eq!(w.count(card), 0);
+        assert!(w.instance(key).is_none());
+        assert_eq!(w.map().at(door).unwrap().terrain.id, "t_door_metal_c");
+        resume(&w, base.clone(), &start);
+        walk(&mut w, door);
+        walk(&mut w, home);
+        assert_eq!(w.map().at(door).unwrap().terrain.id, "t_door_metal_o");
+        resume(&w, base, &start);
+    }
+}
+
+/// Start a real Basement Dweller with only the profession's carrying capacity.
+/// Recover a generated jar upstairs, eat one portion and resume with the same ID.
+#[test]
+fn forage_after_leaving_the_basement() {
+    let (data, maps, sites, chars) = checkout();
+    let seed = 0;
+    let location = "sloc_basement_game";
+    let profile = chars
+        .create(
+            data,
+            &crt_core::character::CharacterOptions {
+                scenario: "basement_dweller".into(),
+                location: Some(location.into()),
+                ..Default::default()
+            },
+            seed,
+        )
+        .unwrap();
+    let region = Overmap::new(seed);
+    let ids = chars.projected_start_maps(&profile.location, maps);
+    let mut w = World::new(
+        region.generate_layered(data).unwrap(),
+        region.landmark(Site::Shelter).unwrap(),
+    )
+    .unwrap();
+    let start = sites
+        .prepare_expedition(&mut w, &region, maps, &profile.location, &ids)
+        .unwrap();
+    w.set_manual_pickup(true);
+    w.equip_profile(&profile).unwrap();
+    w.enable_training(&profile).unwrap();
+    w.enable_needs().unwrap();
+    let mut restored = w.clone();
+    start.activate(&mut w, maps).unwrap();
+    let stairs = start.stairs.as_ref().unwrap();
+    assert!(stairs.ascent_only);
+    stairs.travel(&mut w).unwrap();
+    let honey = data.item_kind("honey_glassed").unwrap();
+    assert_eq!(w.count(honey), 0);
+    let key = fetch(&mut w, "honey_glassed");
+    let pack = w.food(key).unwrap();
+    assert_eq!(pack.portions, 10);
+    assert_eq!(w.needs().unwrap().hunger, 100);
+    let expected = w.after_consuming(key).unwrap();
+    assert_eq!(w.apply(Action::Consume(key)), Outcome::Consumed(honey));
+    assert_eq!(w.needs().unwrap().hunger, 53);
+    assert_eq!(w.needs().unwrap().stomach_kcal, expected.stomach_kcal);
+    let snap = w.snapshot().unwrap();
+    restored
+        .restore_snapshot(&snap, |id| {
+            assert_eq!(id, SiteStairs::ZONE);
+            stairs.generate(data, maps)
+        })
+        .unwrap();
+    restored.validate_site_zones(Some(stairs)).unwrap();
+    assert_eq!(restored.food(key).unwrap().portions, 9);
+    assert_eq!(restored.instance(key).unwrap().position, None);
+    assert_eq!(restored.needs(), w.needs());
+    assert_eq!(restored.load(), w.load());
+    assert_eq!(
+        serde_json::to_vec(&snap).unwrap(),
+        serde_json::to_vec(&restored.snapshot().unwrap()).unwrap()
+    );
+}

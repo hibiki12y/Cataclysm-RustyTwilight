@@ -32,7 +32,7 @@ fn wear(rolls: &mut Random, armor: ArmorProfile, unit: DamageUnit) -> u32 {
 impl World<'_> {
     /// Acid on a bare hand uses the corresponding arm HP pool, but coverage
     /// comes from gloves and shields. Ordinary attacks hit the selected part.
-    fn protect(
+    pub(in crate::world) fn protect(
         &mut self,
         part: BodyPart,
         unit: &mut DamageUnit,

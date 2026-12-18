@@ -1,0 +1,290 @@
+//! Standalone projections of procedural starting terrains. Respect the active
+//! data directory's OMT declarations, biome weights and population groups.
+use super::super::{paint, spawn::SpawnRolls, weights::Weighted, Spawn, SpawnKind};
+use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Cell, GeneratedMap, Map, Point};
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Default)]
+pub(super) struct Builtins {
+    starts: BTreeMap<String, String>,
+    declarations: BTreeMap<String, Value>,
+    swamp: Option<Biome>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Biome {
+    groundcover: BTreeMap<String, u32>,
+    components: BTreeMap<String, Component>,
+    terrain_furniture: BTreeMap<String, Decoration>,
+    item_group: String,
+    item_group_chance: u8,
+    item_spawn_iterations: u16,
+}
+
+#[derive(Debug, Deserialize)]
+struct Component {
+    sequence: u16,
+    chance: u32,
+    types: BTreeMap<String, u32>,
+}
+#[derive(Debug, Deserialize)]
+struct Decoration {
+    chance: u32,
+    furniture: BTreeMap<String, u32>,
+}
+
+fn weights(entries: &BTreeMap<String, u32>) -> Result<Weighted<&str>> {
+    Weighted::from_counts(
+        entries
+            .iter()
+            .filter(|(_, n)| **n > 0)
+            .map(|(id, &n)| (id.as_str(), n)),
+    )
+    .map_err(anyhow::Error::msg)
+}
+
+fn draw_loot(
+    data: &Catalog,
+    group: &str,
+    at: Point,
+    rng: &mut Random,
+    out: &mut SpawnRolls,
+) -> Result<()> {
+    for (id, count) in data.item_groups.roll(group, rng, &mut out.group_budget)? {
+        out.reserve(1)?;
+        out.spawns.push(Spawn {
+            kind: SpawnKind::Item,
+            id,
+            position: at,
+            count,
+        });
+    }
+    Ok(())
+}
+
+impl Biome {
+    fn generate<'a>(
+        &self,
+        data: &'a Catalog,
+        rng: &mut Random,
+        out: &mut SpawnRolls,
+    ) -> Result<Vec<Cell<'a>>> {
+        let ground = weights(&self.groundcover)?;
+        let mut components = self
+            .components
+            .values()
+            .map(|c| Ok((c.sequence, c.chance, weights(&c.types)?)))
+            .collect::<Result<Vec<_>>>()?;
+        components.sort_by_key(|c| c.0);
+        let mut cells = Vec::new();
+        for _ in paint::points((SECTOR_SIZE, SECTOR_SIZE)) {
+            let mut terrain = data
+                .terrain(ground.pick(rng))
+                .context("missing swamp ground")?;
+            let mut furniture = None;
+            for (_, chance, pool) in &components {
+                if *chance > 0 && rng.below(u64::from(*chance)) == 0 {
+                    let id = *pool.pick(rng);
+                    if let Some(tile) = data.terrain(id) {
+                        terrain = tile;
+                    } else {
+                        furniture = Some(
+                            data.furniture(id)
+                                .with_context(|| format!("unknown biome feature {id}"))?,
+                        );
+                    }
+                    break;
+                }
+            }
+            if let Some(decoration) = self.terrain_furniture.get(&terrain.id) {
+                if decoration.chance > 0 && rng.below(u64::from(decoration.chance)) == 0 {
+                    let pool = weights(&decoration.furniture)?;
+                    furniture = Some(
+                        data.furniture(pool.pick(rng))
+                            .context("missing water plant")?,
+                    );
+                }
+            }
+            cells.push(Cell { terrain, furniture });
+        }
+        for _ in 0..self.item_spawn_iterations {
+            if rng.below(100) < u64::from(self.item_group_chance) {
+                let at = Point {
+                    x: rng.below(24) as u16,
+                    y: rng.below(24) as u16,
+                };
+                draw_loot(data, &self.item_group, at, rng, out)?;
+            }
+        }
+        Ok(cells)
+    }
+}
+
+fn underground<'a>(
+    data: &'a Catalog,
+    mine: bool,
+    rng: &mut Random,
+    out: &mut SpawnRolls,
+) -> Result<Vec<Cell<'a>>> {
+    // The mutable mine_tunnel finale joins the tunnel to the north. A standalone
+    // subway uses the north-south branch of BN's built-in straight track generator.
+    let mut cells = Vec::new();
+    for Point { x, y } in paint::points((SECTOR_SIZE, SECTOR_SIZE)) {
+        let mut id = if mine {
+            let chamber = x > 1 + rng.below(3) as u16
+                && x < 22 - rng.below(3) as u16
+                && y > 1 + rng.below(3) as u16
+                && y < 22 - rng.below(3) as u16;
+            if chamber || (matches!(x, 12 | 13) && y <= 3) {
+                "t_rock_floor"
+            } else {
+                "t_rock"
+            }
+        } else {
+            let tie = y % 3 == 1;
+            match (x, tie) {
+                (4 | 8 | 15 | 19, true) => "t_railroad_track_on_tie",
+                (4 | 8 | 15 | 19, false) => "t_railroad_track",
+                (3..=9 | 14..=20, true) => "t_railroad_tie",
+                (3..=9 | 14..=20, false) => "t_railroad_rubble",
+                _ => "t_rock_floor",
+            }
+        };
+        let mut furniture = None;
+        if id == "t_rock_floor" && rng.below(if mine { 10 } else { 12 }) == 0 {
+            id = "t_moss_underground";
+            if rng.below(15) == 0 {
+                furniture = Some(
+                    data.furniture("f_cave_mushrooms")
+                        .context("missing cave mushrooms")?,
+                );
+            }
+        }
+        cells.push(Cell {
+            terrain: data
+                .terrain(id)
+                .with_context(|| format!("unknown underground tile {id}"))?,
+            furniture,
+        });
+    }
+    if mine {
+        ensure!(data.has_item("corpse"), "missing corpse item");
+        for _ in 0..(4 + rng.below(5)) {
+            let position = Point {
+                x: 4 + rng.below(16) as u16,
+                y: 4 + rng.below(16) as u16,
+            };
+            out.reserve(1)?;
+            out.spawns.push(Spawn {
+                kind: SpawnKind::Item,
+                id: "corpse".into(),
+                position,
+                count: 1,
+            });
+            if rng.below(100) < 60 {
+                draw_loot(data, "mon_zombie_miner_death_drops", position, rng, out)?;
+            }
+        }
+        data.groups.draw_pack(
+            "GROUP_DOG_THING",
+            Point {
+                x: 12 + rng.below(2) as u16,
+                y: 12 + rng.below(2) as u16,
+            },
+            rng,
+            out,
+        )?;
+    }
+    Ok(cells)
+}
+
+impl Builtins {
+    pub(super) fn target(&self, loc: &str) -> Option<&str> {
+        self.starts.get(loc).map(String::as_str)
+    }
+
+    pub(super) fn add(&mut self, row: &Value) -> Result<()> {
+        let Some(id) = row["id"].as_str() else {
+            return Ok(());
+        };
+        match row["type"].as_str() {
+            Some("start_location") => {
+                if let Some(terrain) = row["terrain"][0].as_str() {
+                    self.starts.insert(id.to_owned(), terrain.to_owned());
+                }
+            }
+            Some("region_settings") if id == "default" => {
+                if let Some(settings) = row["forest_mapgen_settings"].get("forest_water") {
+                    self.swamp = Some(serde_json::from_value(settings.clone())?);
+                }
+            }
+            Some("overmap_terrain")
+                if id == "mine_finale"
+                    || (id == "forest_water"
+                        && row["mapgen"][0]["method"] == "builtin"
+                        && row["mapgen"][0]["name"] == "forest")
+                    || (id == "subway"
+                        && row["mapgen_straight"][0]["method"] == "builtin"
+                        && row["mapgen_straight"][0]["name"] == "subway_straight") =>
+            {
+                self.declarations
+                    .insert(id.to_owned(), row["spawns"].clone());
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn generate<'a>(
+        &self,
+        data: &'a Catalog,
+        location: &str,
+        seed: u64,
+    ) -> Result<Option<(&str, GeneratedMap<'a>)>> {
+        let Some(id) = self.starts.get(location) else {
+            return Ok(None);
+        };
+        let Some(population) = self.declarations.get(id) else {
+            return Ok(None);
+        };
+        let mut rng = Random(seed ^ 0x6269_6f6d_6500_0001);
+        let mut out = SpawnRolls::default();
+        let cells = match id.as_str() {
+            "forest_water" => self
+                .swamp
+                .as_ref()
+                .context("missing swamp biome")?
+                .generate(data, &mut rng, &mut out)?,
+            "mine_finale" | "subway" => underground(data, id == "mine_finale", &mut rng, &mut out)?,
+            _ => return Ok(None),
+        };
+        if let Some(group) = population["group"].as_str() {
+            if rng.below(100) < population["chance"].as_u64().unwrap_or(0) {
+                let [lo, hi] =
+                    serde_json::from_value::<[u16; 2]>(population["population"].clone())?;
+                ensure!(hi >= lo, "invalid overmap population");
+                let mut budget = u64::from(lo) + rng.below(u64::from(hi - lo) + 1);
+                while budget > 0 {
+                    let at = Point {
+                        x: rng.below(24) as u16,
+                        y: rng.below(24) as u16,
+                    };
+                    let cost = data.groups.draw_pack(group, at, &mut rng, &mut out)?;
+                    budget = budget.saturating_sub(cost.max(1));
+                }
+            }
+        }
+        let mut map = Map::from_cells(data, SECTOR_SIZE, SECTOR_SIZE, cells);
+        map.resolve_region(&mut rng);
+        Ok(Some((
+            id,
+            GeneratedMap {
+                map,
+                spawns: out.spawns,
+            },
+        )))
+    }
+}

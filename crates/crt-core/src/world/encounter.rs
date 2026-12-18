@@ -63,7 +63,9 @@ fn item_position(map: &Map<'_>, passable: &[Point], item: &Spawn) -> Result<Poin
     let cell = map
         .at(pos)
         .context("item placement outside encounter map")?;
-    if !has_flag(cell, "NOITEM") || cell.terrain.cost > 0 || has_flag(cell, "PLACE_ITEM") {
+    if map.supported(cell)
+        && (!has_flag(cell, "NOITEM") || cell.terrain.cost > 0 || has_flag(cell, "PLACE_ITEM"))
+    {
         return Ok(pos);
     }
     passable
@@ -147,7 +149,7 @@ impl<'a> World<'a> {
         let GeneratedMap { map, mut spawns } = generated;
         let passable: Vec<_> = (0..map.height())
             .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
-            .filter(|&p| map.at(p).and_then(Cell::move_cost).is_some())
+            .filter(|&p| map.standing_cost(p).is_some())
             .collect();
         let mut groups = Vec::new();
         let mut occupied = HashSet::new();
@@ -162,7 +164,7 @@ impl<'a> World<'a> {
             let cell = map.at(group.position).with_context(|| {
                 format!("monster {} outside map at {:?}", group.id, group.position)
             })?;
-            let anchor = cell.move_cost().is_some()
+            let anchor = map.standing_cost(group.position).is_some()
                 && def.allows_water_depth(cell)
                 && occupied.insert(group.position);
             groups.push((group, def, anchor));

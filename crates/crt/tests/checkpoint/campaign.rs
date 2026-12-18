@@ -29,7 +29,7 @@ fn combat_interrupts_navigation_and_boundaries_need_a_step() {
     assert_eq!(city["player"], json!([0, 10]));
     assert_eq!(
         city["region"],
-        json!({"kind":"city","map":"cs_public_art_piece","x":1,"y":0})
+        json!({"kind":"city","map":"cs_public_art_piece","x":1,"y":0,"z":0})
     );
     assert_eq!(city["exits"][3]["visited"], true);
     assert_eq!(city["exits"][1]["visited"], false);

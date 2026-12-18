@@ -229,6 +229,19 @@ impl World<'_> {
         Ok(())
     }
 
+    /// A scenario may build intermediate maps while placing the survivor.
+    /// Only the actual starting tile should reveal its surroundings.
+    pub fn finish_start_observation(&mut self) -> Result<()> {
+        ensure!(self.elapsed_moves == 0, "start already played");
+        if let Some(s) = &mut self.senses {
+            for trace in s.parked.values_mut() {
+                *trace = Arc::default();
+            }
+            self.initialize_sky();
+        }
+        Ok(())
+    }
+
     pub fn senses_enabled(&self) -> bool {
         self.senses.is_some()
     }
@@ -297,6 +310,9 @@ impl World<'_> {
 
     /// Unobstructed ambient light. The BN equinox daylight baseline is 100.
     pub fn ambient_light(&self) -> u8 {
+        if self.senses_enabled() && self.elevation() < 0 {
+            return 0;
+        }
         self.senses.as_ref().map_or(100, |s| {
             let sky = s.calendar.at(self.elapsed_moves).light;
             (sky + self.weather().map_or(0., |w| f32::from(w.light_modifier))).max(1.) as u8

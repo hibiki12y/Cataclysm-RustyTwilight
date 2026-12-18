@@ -38,6 +38,54 @@ impl<'a> World<'a> {
         location: &str,
         candidates: &[String],
     ) -> Result<StartSite> {
+        let data = self.map.catalog();
+        self.start_site(region, location, candidates, false, |id| {
+            Self::from_sector(
+                maps.build_populated(data, id, region.seed())?,
+                region.seed(),
+            )
+        })
+    }
+
+    /// Use the projected BN map index, including fixtures and multi-section sites.
+    /// Existing checkpoints continue to call start_in_valley with their original candidate pool.
+    pub fn start_at_location(
+        &mut self,
+        region: &Overmap,
+        maps: &MapLibrary,
+        location: &str,
+        candidates: &[String],
+    ) -> Result<StartSite> {
+        let data = self.map.catalog();
+        self.start_site(region, location, candidates, true, |id| {
+            Self::from_sector(maps.build_start(data, id, region.seed())?, region.seed())
+        })
+    }
+
+    pub(crate) fn start_with_sector(
+        &mut self,
+        region: &Overmap,
+        location: &str,
+        id: &str,
+        site: &Self,
+    ) -> Result<StartSite> {
+        ensure!(
+            std::ptr::eq(self.map.catalog(), site.map.catalog()),
+            "site uses a different catalog"
+        );
+        self.start_site(region, location, &[id.to_owned()], true, |_| {
+            Ok(site.clone())
+        })
+    }
+
+    fn start_site(
+        &mut self,
+        region: &Overmap,
+        location: &str,
+        candidates: &[String],
+        projected: bool,
+        generate: impl Fn(&str) -> Result<Self>,
+    ) -> Result<StartSite> {
         let size = REGION_SIZE * SECTOR_SIZE;
         ensure!(
             self.elapsed_moves == 0
@@ -53,6 +101,21 @@ impl<'a> World<'a> {
                 let sector = Point { x, y };
                 let tile = region.sector(sector).context("missing sector")?;
                 if !matches!(tile.landscape, Landscape::Meadow | Landscape::Woods) {
+                    continue;
+                }
+                // Never paint over another ground batch or actor, even if its
+                // new terrain would still happen to be passable.
+                if projected
+                    && (self
+                        .items
+                        .batches()
+                        .filter_map(|(_, i)| i.position)
+                        .any(|p| Overmap::sector_of(p) == sector)
+                        || self
+                            .monsters()
+                            .iter()
+                            .any(|m| Overmap::sector_of(m.position) == sector))
+                {
                     continue;
                 }
                 let origin = Point {
@@ -72,17 +135,13 @@ impl<'a> World<'a> {
         for i in 0..candidates.len() {
             let id =
                 &candidates[(i + (seed % candidates.len() as u64) as usize) % candidates.len()];
-            let Ok(generated) = maps.build_populated(self.map.catalog(), id, seed) else {
-                continue;
-            };
-            let Ok(site) = Self::from_sector(generated, seed) else {
-                continue;
-            };
+            let Ok(site) = generate(id) else { continue };
             if site.map.width() != SECTOR_SIZE || site.map.height() != SECTOR_SIZE {
                 continue;
             }
-            for &(_, origin) in sectors.iter().take(3) {
-                if let Ok(next) = self.with_site(&site, origin) {
+            let attempts = if projected { sectors.len() } else { 3 };
+            for &(_, origin) in sectors.iter().take(attempts) {
+                if let Ok(next) = self.with_site(&site, origin, projected) {
                     *self = next;
                     return Ok(StartSite {
                         map: id.clone(),
@@ -94,6 +153,9 @@ impl<'a> World<'a> {
         }
         // Some BN starts depend on hardcoded mapgen, an upper floor or
         // special scenario extras. Preserve an accessible outdoor start.
+        if projected && matches!(location, "sloc_field" | "sloc_forest") {
+            sectors.sort_by_key(|&((_, _, woods, _), _)| woods != (location == "sloc_forest"));
+        }
         for &(_, origin) in &sectors {
             let local = sector_points()
                 .filter(|&p| {
@@ -132,12 +194,19 @@ impl<'a> World<'a> {
         })
     }
 
-    fn with_site(&self, site: &Self, origin: Point) -> Result<Self> {
+    fn with_site(&self, site: &Self, origin: Point, projected: bool) -> Result<Self> {
         let mut trial = self.clone();
         trial.map.install_site(origin, &site.map);
-        for item in site.instances() {
-            let p = translated(origin, item.position.context("unexpected carried item")?);
-            trial.place_item(p, item.kind, item.count)?;
+        if projected {
+            for (_, batch) in site.items.batches() {
+                let p = translated(origin, batch.position.context("unexpected carried item")?);
+                trial.place_item(p, batch.kind, batch.count)?;
+            }
+        } else {
+            for item in site.instances() {
+                let p = translated(origin, item.position.context("unexpected carried item")?);
+                trial.place_item(p, item.kind, item.count)?;
+            }
         }
         for m in site.monsters() {
             trial.spawn_monster(translated(origin, m.position), m.kind.id())?;
@@ -162,6 +231,28 @@ impl<'a> World<'a> {
                 .any(|m| p.x.abs_diff(m.position.x).max(p.y.abs_diff(m.position.y)) < 4);
             (threat, exposed, center_distance(p))
         });
+        if projected {
+            let selected = {
+                let connected = trial.map.connected_to(self.player);
+                free.into_iter().map(|p| translated(origin, p)).find(|&p| {
+                    connected(p)
+                        && trial.map.at(p).is_some_and(|cell| {
+                            ![
+                                "NOITEM",
+                                "SEALED",
+                                "DEEP_WATER",
+                                "LAVA",
+                                "SHARP",
+                                "NO_FLOOR",
+                            ]
+                            .iter()
+                            .any(|flag| super::items::has_flag(cell, flag))
+                        })
+                })
+            };
+            trial.player = selected.context("site is disconnected from the shelter")?;
+            return Ok(trial);
+        }
         for p in free.into_iter().take(24) {
             trial.player = translated(origin, p);
             if trial.can_drop_at(trial.player)
@@ -174,5 +265,46 @@ impl<'a> World<'a> {
             }
         }
         anyhow::bail!("site is disconnected from the shelter")
+    }
+}
+
+impl<'a> World<'a> {
+    /// Test access to the rest of the valley after a successful ID swipe.
+    /// The live map and its original fingerprint must still have locked doors.
+    pub(crate) fn start_in_lab(
+        &mut self,
+        region: &Overmap,
+        id: &str,
+        site: &Self,
+    ) -> Result<Point> {
+        let mut preview = site.clone();
+        let entrance = site
+            .map
+            .catalog()
+            .terrain("t_door_metal_c")
+            .context("missing lab doors")?;
+        for x in [11, 12] {
+            let p = Point { x, y: 0 };
+            let mut cell = preview.map.at(p).context("missing lab door")?;
+            ensure!(cell.terrain.id == "t_door_metal_locked", "invalid lab door");
+            cell.terrain = entrance;
+            preview.map.rebuild_tile(p, cell);
+        }
+        let home = self.player;
+        let placement = self.start_with_sector(region, "", id, &preview)?;
+        ensure!(!placement.fallback, "no room for the lab");
+        let sector = Overmap::sector_of(placement.position);
+        let origin = Point {
+            x: sector.x * SECTOR_SIZE,
+            y: sector.y * SECTOR_SIZE,
+        };
+        let down = translated(origin, Point { x: 11, y: 21 });
+        ensure!(
+            self.map.route(down, home, self.distance).is_some(),
+            "blocked lab exit"
+        );
+        self.map.install_site(origin, &site.map);
+        self.player = down;
+        Ok(down)
     }
 }

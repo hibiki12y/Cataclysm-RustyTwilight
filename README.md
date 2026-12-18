@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.27.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.28.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -174,6 +174,27 @@ On seed 42, press **|3L.** to light a stick on the southeast bench with a match 
 Boil two servings of water over the fire to conserve the battery. **|3E.** uses one serving of water to reduce fire intensity by one. Smoke lingers after the flames go out.
 Use `--hazard` to start in fire, smoke, toxic gas or radioactive gas of intensity 1–3. The last example moves north, puts on a gas mask and steps back into the gas.
 The mask spends one filter charge per ten seconds in smoke or toxic gas.
+
+## Explore basements and buildings
+
+Stand on stairs or a ladder and press **[** to descend or **]** to climb. On seed 42, press **Y** to reach the shelter stairs to the northwest.
+There is no daylight or solar power underground. Press **^** for your lamp. A **one way** warning means the house has no return stair.
+
+```sh
+cargo run --quiet --locked -- --campaign --replay 'y[^m' --save cellar-v028.json
+cargo run --quiet --locked -- --load cellar-v028.json --replay 'm]'
+cargo run --quiet --locked -- --list-start-locations --scenario basement_dweller
+cargo run --quiet --locked -- --list-sites --seed 42
+cargo run --quiet --locked -- --campaign --site hospital --replay 'gad'
+cargo run --quiet --locked -- --campaign --freeform --start-location water_tower --replay 'w[]s]w]s]w]s]w]'
+cargo run --quiet --locked -- --campaign --seed 10 --scenario lab_chal --start-location sloc_lab_finale --replay 'ddddu,122.aaaab]wwwwwwwwwwwwwwwwwwww|7c.www'
+```
+
+`--list-sites` shows buildings with a western entrance for the chosen seed. At a `--site` entrance, press **A** to reach the valley and **D** to return.
+A scenario restricts your starting location. Use `--freeform` to pick any of the 92 locations.
+In the water tower press **|**, a numpad direction and **G** to operate a gate or **U** to climb a fence.
+**N** shows the drop before you descend. Confirming with **.** can injure or kill you.
+The last example retrieves a science ID underground and uses **|7C.** at the surface reader to unlock the lab and disarm its turret.
 
 ## Take a side trip
 
@@ -666,7 +687,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.27.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.28.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

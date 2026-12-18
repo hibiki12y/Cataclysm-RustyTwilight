@@ -83,7 +83,7 @@ impl World<'_> {
     }
 
     pub fn sheltered(&self, p: Point) -> bool {
-        self.map.at(p).is_some_and(|c| c.terrain.roof.is_some())
+        self.map.at(p).is_some() && !self.map.outdoors(p)
     }
 
     pub(super) fn until_environment_tick(&self, moves: u32) -> u32 {

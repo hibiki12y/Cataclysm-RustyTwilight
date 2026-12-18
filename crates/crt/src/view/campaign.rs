@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use crt_core::overmap::{RegionCoord, RegionKind};
+use crt_core::overmap::{RegionCoord, RegionKind, Vertical};
 use crt_core::{Direction, Point};
 use unicode_width::UnicodeWidthStr;
 
@@ -82,6 +82,9 @@ impl View {
             self.language.region(kind),
             address(game.region_coord())
         );
+        if game.levels_enabled() {
+            title.push_str(&format!("  Z{:+}", game.world.elevation()));
+        }
         if kind != RegionKind::Valley {
             title.push_str("  ");
             title.push_str(game.region_name());
@@ -126,7 +129,12 @@ impl View {
             let p = exit.position;
             p.x.abs_diff(here.x).max(p.y.abs_diff(here.y))
         });
+        let stairs = self.stair_hint(game);
         let Some(exit) = selected.or(nearest) else {
+            if let Some(hint) = stairs {
+                lines.push(self.paint(MINT, hint));
+            }
+            lines.push(tr("M 지역 지도", "M map").into());
             return lines;
         };
         let gate = exit.position;
@@ -155,12 +163,33 @@ impl View {
         } else if gate != here {
             lines.push(offset(self.language, here, gate));
         }
-        lines.push(if selected.is_some() && guide.is_some() {
+        lines.push(if let Some(hint) = stairs {
+            self.paint(MINT, hint)
+        } else if selected.is_some() && guide.is_some() {
             tr("G 다음  > 자동 이동", "G next  > auto-walk").into()
         } else {
             tr("G 출구 선택  M 지도", "G cycle exits  M map").into()
         });
         lines
+    }
+
+    fn stair_hint(&self, game: &Mission) -> Option<&'static str> {
+        if !game.levels_enabled() {
+            return None;
+        }
+        let tr = |ko, en| self.language.text(ko, en);
+        match (
+            game.can_travel_vertical(Vertical::Down),
+            game.can_travel_vertical(Vertical::Up),
+        ) {
+            (true, true) => Some(tr("[ 아래로  ] 위로", "[ down   ] up")),
+            (true, false) => Some(tr("[ 아래층으로", "[ downstairs")),
+            (false, true) if game.one_way_ascent() => {
+                Some(tr("] 위로 (복귀 불가)", "] up (one way)"))
+            }
+            (false, true) => Some(tr("] 위층으로", "] upstairs")),
+            (false, false) => None,
+        }
     }
 
     /// Center a small chart on the current region. A selected destination
@@ -189,7 +218,11 @@ impl View {
             self.paint(MINT, tr("●  방문한 지역", "●  Visited")),
             self.paint(WATER, tr("+  미방문 이웃", "+  Unvisited neighbor")),
             self.paint(AMBER, tr("[ ] 선택한 출구", "[ ] Selected exit")),
-            String::new(),
+            if game.levels_enabled() {
+                tr("[ 아래로   ] 위로", "[ down   ] up").into()
+            } else {
+                String::new()
+            },
             format!(
                 "{} ({},{})",
                 tr("현재 위치", "Local tile"),
@@ -229,6 +262,34 @@ impl View {
             DIM,
             format!("  {}", "─".repeat(usize::from(cols.saturating_sub(4)))),
         ));
+        if game.levels_enabled() && game.world.elevation() != 0 {
+            lines.push(format!(
+                "  {}",
+                tr(
+                    "지상에서만 다른 지역으로 이동할 수 있습니다.",
+                    "Travel between regions on the surface."
+                )
+            ));
+            if let Some(hint) = self.stair_hint(game) {
+                lines.push(self.paint(MINT, format!("  {hint}")));
+            } else if !game.phase.finished() {
+                lines.push(format!(
+                    "  {}",
+                    tr(
+                        "계단이나 사다리 위로 이동하세요.",
+                        "Stand on stairs or a ladder to change floors."
+                    )
+                ));
+            }
+            lines.push(format!(
+                "  {}",
+                tr(
+                    "M / Esc 돌아가기   P 저장   R 재시작   Q 종료",
+                    "M / Esc back   P save   R restart   Q quit"
+                )
+            ));
+            return lines;
+        }
         lines.push(self.paint(
             PALE,
             format!(

@@ -3,6 +3,7 @@
 mod character;
 mod crafting;
 mod homestead;
+mod levels;
 mod needs;
 mod senses;
 mod weather;

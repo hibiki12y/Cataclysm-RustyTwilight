@@ -47,7 +47,7 @@ impl Frontier {
     }
 }
 
-pub(super) fn safe(cell: Cell<'_>) -> bool {
+pub(in crate::overmap) fn safe(cell: Cell<'_>) -> bool {
     cell.move_cost().is_some()
         && !["NO_FLOOR", "SWIMMABLE", "DEEP_WATER", "SHARP", "LAVA"]
             .iter()

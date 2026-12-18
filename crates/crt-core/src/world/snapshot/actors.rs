@@ -7,9 +7,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::super::{items::snapshot::Record, zones::Zone, Monster, World};
-use crate::{
-    fingerprint::Fingerprint, map::MapDelta, Catalog, Cell, Point, ZombieKind, MOVES_PER_TURN,
-};
+use crate::{fingerprint::Fingerprint, map::MapDelta, Catalog, Point, ZombieKind, MOVES_PER_TURN};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,7 +104,7 @@ impl Actor {
             .at(self.position)
             .context("monster outside zone")?;
         ensure!(
-            cell.move_cost().is_some()
+            initial.map.standing_cost(self.position).is_some()
                 && source
                     .definition
                     .map_or(true, |def| def.allows_water_depth(cell)),
@@ -216,11 +214,7 @@ impl Area {
         world.restore_site(&self.id, &mut initial.map, self.paused_at)?;
         initial.map.restore_delta(&self.map)?;
         ensure!(
-            initial
-                .map
-                .at(self.player)
-                .and_then(Cell::move_cost)
-                .is_some(),
+            initial.map.standing_cost(self.player).is_some(),
             "invalid zone starting point"
         );
         ensure!(

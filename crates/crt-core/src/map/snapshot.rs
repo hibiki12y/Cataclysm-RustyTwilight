@@ -42,6 +42,11 @@ impl<'a> Map<'a> {
                 hash.update(id.as_bytes());
             }
         }
+        // Keep the checksum of every legacy map, which has no placement stream.
+        if !self.initial_fields.is_empty() {
+            hash.record(&self.initial_fields)
+                .expect("plain field placements");
+        }
         hash.finish()
     }
 

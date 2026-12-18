@@ -5,6 +5,7 @@ pub use crafting::CraftMenu;
 mod homestead;
 pub use homestead::{HomesteadInput, HomesteadMenu, HomesteadReport};
 mod items;
+mod levels;
 mod ranged;
 mod rest;
 
@@ -453,6 +454,9 @@ impl<'a> Session<'a> {
             if key == '~' {
                 self.begin_rest();
                 return Ok(());
+            }
+            if matches!(key, '[' | ']') && self.mission.levels_enabled() {
+                return self.vertical_step(key);
             }
             if key == '>' {
                 return self.approach_exit();

@@ -25,6 +25,10 @@ impl Language {
             Light => self.text("점화", "Light fire"),
             Douse => self.text("소화", "Douse fire"),
             Switch => self.text("전원 전환", "Switch appliance"),
+            Card => self.text("연구소 출입증", "Science ID"),
+            Gate => self.text("레버 조작", "Gate lever"),
+            Fence => self.text("울타리 넘기", "Climb fence"),
+            Descend => self.text("난간 내려가기", "Descend ledge"),
         }
     }
 
@@ -84,6 +88,8 @@ impl View {
         let lang = self.language;
         let result = if report.completed {
             lang.text("완료", "Done")
+        } else if report.input == HomesteadInput::Fence {
+            lang.text("미끄러짐", "Slipped")
         } else if report.input == HomesteadInput::Bash {
             lang.text("파괴 실패", "Still intact")
         } else {
@@ -219,11 +225,28 @@ impl View {
             lines.push(line("7 ↖   8 ↑   9 ↗"));
             lines.push(line("4 ←    @    6 →"));
             lines.push(line("1 ↙   2 ↓   3 ↘"));
+            if game.levels_enabled() {
+                lines.push(line(tr(
+                    "G 레버   U 울타리 넘기   N 난간 내려가기",
+                    "G lever   U climb fence   N descend ledge",
+                )));
+            }
             if world.weather().is_some() {
                 lines.push(line(tr(
                     "L 점화   E 물로 끄기",
                     "L light fire   E douse with water",
                 )));
+                if game.levels_enabled()
+                    && world.can_see(target)
+                    && world
+                        .map()
+                        .at(target)
+                        .is_some_and(|c| c.terrain.id == "t_card_science")
+                {
+                    lines.push(
+                        self.paint(MINT, line(tr("C 연구소 출입증 사용", "C swipe science ID"))),
+                    );
+                }
                 if world.can_see(target) {
                     let fields = world
                         .fields_at(target)
@@ -310,6 +333,24 @@ impl View {
                         )));
                     }
                 }
+                Descend => {
+                    let warning = if let Some(height) = game.ledge_height(target) {
+                        format!(
+                            "{height}{}",
+                            tr(
+                                "층 낙하 위험! 부상을 입거나 사망할 수 있습니다.",
+                                "-level drop! You may be injured or killed."
+                            )
+                        )
+                    } else {
+                        tr(
+                            "내려갈 수 있는 난간이 아닙니다.",
+                            "No reachable landing below this ledge.",
+                        )
+                        .into()
+                    };
+                    lines.push(self.paint(DANGER, line(&warning)));
+                }
                 _ => lines.push(line(match menu.input {
                     Inspect => tr(
                         "주변 한 칸을 선택하고 작업 키를 누르세요.",
@@ -330,6 +371,18 @@ impl View {
                     Light => tr(
                         "선택한 칸의 땔감과 주변의 성냥이 필요합니다.",
                         "Needs firewood on site and a charged firestarter.",
+                    ),
+                    Gate => tr(
+                        "옆의 레버로 연결된 문을 여닫습니다.",
+                        "Operate the adjacent gate lever.",
+                    ),
+                    Fence => tr(
+                        "곧장 철망을 넘습니다. 미끄러질 수 있습니다.",
+                        "Climb straight across. You may slip.",
+                    ),
+                    Card => tr(
+                        "출입증으로 문을 열고 포탑을 정지합니다.",
+                        "Swipe an ID to unlock doors and disarm turrets.",
                     ),
                     Douse => tr(
                         "물 한 잔으로 불의 세기를 1 낮춥니다.",
