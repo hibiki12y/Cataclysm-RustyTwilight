@@ -125,3 +125,22 @@ fn scalar_flag_edits_match_array_edits() {
     assert_eq!(flags.len(), 1);
     assert!(flags.contains("TRANSPARENT"));
 }
+
+/// Aliases may point forward, including in inheritance and door references, but cannot shadow ids.
+#[test]
+fn aliases_are_scoped_and_unambiguous() {
+    let tiles = r##"[
+        {"type":"terrain","id":"closed","copy-from":"old_open","open":"old_open","move_cost":0},
+        {"type":"terrain","id":"open","alias":["old_open","second"],"name":"door","symbol":".","move_cost":2},
+        {"type":"furniture","id":"bench","alias":"old_open","name":"seat","symbol":"#","move_cost_mod":1}
+    ]"##;
+    let catalog = Catalog::from_json(tiles).unwrap();
+    assert_eq!(catalog.terrain("closed").unwrap().name, "door");
+    assert_eq!(catalog.furniture("old_open").unwrap().id, "bench");
+    for bad in ["closed", "open", ""] {
+        let err = Catalog::from_json(&tiles.replace("second", bad)).unwrap_err();
+        assert!(format!("{err:#}").contains("alias"));
+    }
+    let duplicate = tiles.replace(r#""id":"closed""#, r#""id":"closed","alias":"second""#);
+    assert!(Catalog::from_json(&duplicate).is_err());
+}

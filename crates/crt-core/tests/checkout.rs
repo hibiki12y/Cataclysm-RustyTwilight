@@ -137,3 +137,23 @@ fn auto_walls_join_corners_and_junctions() {
     assert_eq!(rows, ["┌─+─┐", "│.│.│", r#"├"┼─┤"#, "│.│.│", "└─┴─┘"]);
     assert_eq!(map.terrain_symbol(p(5, 0)), None);
 }
+
+/// Old mapgen ids must resolve to the same tile without changing the number of definitions.
+#[test]
+fn legacy_mapgen_ids_resolve_to_canonical_tiles() {
+    let catalog = catalog();
+    for (alias, current) in [
+        ("t_wall_h", "t_wall"),
+        ("t_wall_v", "t_wall"),
+        ("t_hole", "t_open_air"),
+    ] {
+        assert!(std::ptr::eq(
+            catalog.terrain(alias).unwrap(),
+            catalog.terrain(current).unwrap()
+        ));
+    }
+    assert_eq!(
+        catalog.furniture("f_floor_canvas").unwrap().id,
+        "f_punching_bag"
+    );
+}

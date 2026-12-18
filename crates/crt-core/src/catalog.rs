@@ -27,8 +27,22 @@ pub struct Definition {
 /// Base-game definitions indexed separately, as in BN's two generic factories.
 #[derive(Debug)]
 pub struct Catalog {
-    terrain: BTreeMap<String, Definition>,
-    furniture: BTreeMap<String, Definition>,
+    terrain: Definitions,
+    furniture: Definitions,
+}
+
+/// Legacy mapgen ids point to the same object and never count as separate tiles.
+#[derive(Debug)]
+struct Definitions {
+    entries: BTreeMap<String, Definition>,
+    aliases: BTreeMap<String, String>,
+}
+
+impl Definitions {
+    fn get(&self, id: &str) -> Option<&Definition> {
+        self.entries
+            .get(self.aliases.get(id).map_or(id, String::as_str))
+    }
 }
 
 impl Catalog {
@@ -65,11 +79,11 @@ impl Catalog {
     }
 
     pub fn terrains(&self) -> impl ExactSizeIterator<Item = &Definition> {
-        self.terrain.values()
+        self.terrain.entries.values()
     }
 
     pub fn furnishings(&self) -> impl ExactSizeIterator<Item = &Definition> {
-        self.furniture.values()
+        self.furniture.entries.values()
     }
 }
 
@@ -92,31 +106,33 @@ struct Header<'a> {
     kind: Cow<'a, str>,
 }
 
-/// BN's assign_set accepts a single flag as well as an array, including in extend/delete.
-fn read_flags<'de, D: serde::Deserializer<'de>>(
+/// Both flags and aliases accept a single string as well as an array.
+fn read_strings<'de, D: serde::Deserializer<'de>>(
     input: D,
 ) -> std::result::Result<Option<BTreeSet<String>>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
-    enum Flags {
+    enum Strings {
         Single(String),
         Multiple(BTreeSet<String>),
     }
-    Ok(Some(match Flags::deserialize(input)? {
-        Flags::Single(tag) => BTreeSet::from([tag]),
-        Flags::Multiple(tags) => tags,
+    Ok(Some(match Strings::deserialize(input)? {
+        Strings::Single(tag) => BTreeSet::from([tag]),
+        Strings::Multiple(tags) => tags,
     }))
 }
 
 #[derive(Default, Deserialize)]
 struct Changes {
-    #[serde(default, deserialize_with = "read_flags")]
+    #[serde(default, deserialize_with = "read_strings")]
     flags: Option<BTreeSet<String>>,
 }
 
 #[derive(Deserialize)]
 struct Source {
     id: Option<String>,
+    #[serde(default, deserialize_with = "read_strings")]
+    alias: Option<BTreeSet<String>>,
     #[serde(rename = "abstract")]
     template: Option<String>,
     #[serde(rename = "copy-from")]
@@ -128,7 +144,7 @@ struct Source {
     connects_to: Option<String>,
     open: Option<String>,
     close: Option<String>,
-    #[serde(default, deserialize_with = "read_flags")]
+    #[serde(default, deserialize_with = "read_strings")]
     flags: Option<BTreeSet<String>>,
     #[serde(default)]
     extend: Changes,
@@ -284,7 +300,21 @@ impl Fields {
     }
 }
 
-fn resolve_table(sources: &Table, layer: Layer) -> Result<BTreeMap<String, Definition>> {
+fn resolve_table(sources: &Table, layer: Layer) -> Result<Definitions> {
+    let mut aliases = BTreeMap::new();
+    for (id, source) in sources {
+        for alias in source.alias.iter().flatten() {
+            ensure!(
+                source.id.is_some()
+                    && !alias.is_empty()
+                    && !sources.contains_key(alias)
+                    && aliases.insert(alias.clone(), id.clone()).is_none(),
+                "{}: invalid or duplicate alias {alias:?} for {id}",
+                source.file.display()
+            );
+        }
+    }
+    let canonical = |id: &str| aliases.get(id).map(String::as_str);
     // Follow forward references without recursive calls, then apply parents before children.
     let mut cache: BTreeMap<&str, Fields> = BTreeMap::new();
     for start in sources.keys() {
@@ -311,7 +341,7 @@ fn resolve_table(sources: &Table, layer: Layer) -> Result<BTreeMap<String, Defin
             })?;
             chain.push((id, source));
             match source.parent.as_deref() {
-                Some(parent) => id = parent,
+                Some(parent) => id = canonical(parent).unwrap_or(parent),
                 None => break Fields::default(),
             }
         };
@@ -333,7 +363,9 @@ fn resolve_table(sources: &Table, layer: Layer) -> Result<BTreeMap<String, Defin
         for (action, target) in [("open", &definition.open), ("close", &definition.close)] {
             if let Some(target) = target {
                 ensure!(
-                    sources.get(target).is_some_and(|s| s.id.is_some()),
+                    sources
+                        .get(canonical(target).unwrap_or(target))
+                        .is_some_and(|s| s.id.is_some()),
                     "{}: {id} has invalid {action} target {target}",
                     source.file.display()
                 );
@@ -341,5 +373,8 @@ fn resolve_table(sources: &Table, layer: Layer) -> Result<BTreeMap<String, Defin
         }
         definitions.insert(id.to_owned(), definition);
     }
-    Ok(definitions)
+    Ok(Definitions {
+        entries: definitions,
+        aliases,
+    })
 }
