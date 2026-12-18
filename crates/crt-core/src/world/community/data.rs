@@ -1,4 +1,6 @@
 //! Optional BN survivor, camp faction, conversation and mission records.
+mod assignments;
+pub use assignments::{Assignment, Objective};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
 
 use anyhow::{ensure, Context, Result};
@@ -68,6 +70,7 @@ pub enum Goal {
         skill: String,
         level: u8,
     },
+    Assignment(Assignment),
     KillType(String),
     KillSpecies(String),
     Any(Vec<Goal>),
@@ -120,6 +123,8 @@ pub(super) struct Rules {
     pub hash: u64,
     #[serde(skip)]
     legacy_hash: u64,
+    #[serde(skip)]
+    standard_hash: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -403,7 +408,7 @@ impl CommunityCatalog {
     }
     /// Recreate the exact v29 goal table and fingerprint for older campaigns.
     pub fn legacy(&self) -> Self {
-        let mut rules = self.0.as_ref().clone();
+        let mut rules = self.standard().0.as_ref().clone();
         for def in rules.missions.values_mut() {
             if matches!(
                 def.goal,
@@ -537,19 +542,29 @@ impl CommunityCatalog {
         let mut fingerprint = Fingerprint::new();
         fingerprint.record(&rules)?;
         rules.legacy_hash = fingerprint.finish();
-        for (id, row) in pending {
-            if let Some(goal) = extended_goal(&row, &rules, &groups) {
+        for (id, row) in &pending {
+            if let Some(goal) = extended_goal(row, &rules, &groups) {
                 // A target in a procedural wilderness needs the corresponding
                 // generator before a player can actually enter its section.
                 if matches!(&goal, Goal::Visit(map) | Goal::Person{map,..} if !maps.contains(map)) {
                     continue;
                 }
-                rules.missions.get_mut(&id).expect("pending mission").goal = goal;
+                rules.missions.get_mut(id).expect("pending mission").goal = goal;
             }
         }
         let mut fingerprint = Fingerprint::new();
         fingerprint.record(&rules)?;
-        rules.hash = fingerprint.finish();
+        rules.standard_hash = fingerprint.finish();
+        for (id, row) in pending {
+            if rules.missions[&id].goal == Goal::Unsupported {
+                if let Some(task) = Assignment::read(&id, &row, &rules) {
+                    rules.missions.get_mut(&id).expect("known").goal = Goal::Assignment(task);
+                }
+            }
+        }
+        let mut fp = Fingerprint::new();
+        fp.record(&rules)?;
+        rules.hash = fp.finish();
         Ok(Self(Arc::new(rules)))
     }
 }

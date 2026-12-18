@@ -83,8 +83,17 @@ fn checkout_definitions_and_legacy_prices() {
             .values()
             .filter(|d| d.goal != Goal::Unsupported)
             .count(),
+        176
+    );
+    assert_eq!(
+        c.standard()
+            .missions()
+            .values()
+            .filter(|d| d.goal != Goal::Unsupported)
+            .count(),
         150
     );
+    assert_eq!(c.missions()["MISSION_NULL"].goal, Goal::Unsupported);
     assert_eq!(
         c.legacy()
             .missions()
@@ -94,11 +103,11 @@ fn checkout_definitions_and_legacy_prices() {
         124
     );
     assert_eq!(
-        c.missions()["MISSION_OLD_GUARD_REP_2"].goal,
+        c.standard().missions()["MISSION_OLD_GUARD_REP_2"].goal,
         Goal::Unsupported
     );
     assert_eq!(
-        c.missions()["MISSION_FREE_MERCHANTS_EVAC_2"].goal,
+        c.standard().missions()["MISSION_FREE_MERCHANTS_EVAC_2"].goal,
         Goal::Unsupported
     );
     assert_eq!(

@@ -147,6 +147,7 @@ pub struct Start<'s> {
     pub powers: PowerOptions,
     pub site: Option<&'s str>,
     pub quest_giver: Option<&'s str>,
+    pub quest_id: Option<&'s str>,
     pub hazard: Option<(crt_core::FieldKind, u8)>,
     pub bn_import: Option<&'s crt_core::BnSave>,
     pub character: Option<&'s crt_core::character::CharacterOptions>,
@@ -190,9 +191,13 @@ impl Start<'_> {
             "hazards require a new campaign"
         );
         ensure!(
-            self.quest_giver.is_none()
+            self.quest_giver.is_none() && self.quest_id.is_none()
                 || self.campaign && self.campaign_rules >= CampaignRules::Missions,
             "quest giver requires a campaign with extended missions"
+        );
+        ensure!(
+            self.quest_id.is_none() || self.campaign_rules >= CampaignRules::Objectives,
+            "field assignments require a new campaign"
         );
         ensure!(
             self.site.is_none() || self.campaign && self.campaign_rules >= CampaignRules::Levels,
@@ -447,7 +452,7 @@ impl Start<'_> {
                 }
             }
             if self.campaign_rules >= CampaignRules::Community {
-                game.start_community(data, self.quest_giver)?;
+                game.start_community(data, self.quest_giver, self.quest_id)?;
             }
             return Ok(game);
         }

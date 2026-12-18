@@ -2,12 +2,16 @@
 //! are shared by navigation copies and validated when restoring a campaign.
 
 mod data;
+mod field;
+pub(crate) use field::FieldSite;
+pub use field::{Download, FieldProgress};
 mod interactions;
 mod objectives;
 mod save;
 mod turns;
 pub use data::{
-    Class, CommunityCatalog, Faction, Gift, Goal, MissionDefinition, NpcTemplate, PersonGoal,
+    Assignment, Class, CommunityCatalog, Faction, Gift, Goal, MissionDefinition, NpcTemplate,
+    Objective, PersonGoal,
 };
 pub use interactions::{Conversation, NpcAction, NpcReport};
 pub use objectives::QuestEvidence;
@@ -94,6 +98,8 @@ pub struct Npc {
     pub hp: u16,
     pub strength: u16,
     pub hostile: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    field_role: Option<String>,
     pub duty: Duty,
     pub needs: Needs,
     pub quest: Option<Quest>,
@@ -125,6 +131,8 @@ pub(super) struct State {
     camps: BTreeMap<String, Camp>,
     populated: BTreeSet<String>,
     recipes: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    rescued: BTreeMap<String, usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -299,6 +307,7 @@ impl World<'_> {
             hp: 60 + 3 * strength,
             strength,
             hostile,
+            field_role: None,
             duty: Duty::Guard,
             needs: Needs::new(rolls.next()),
             quest: rule.mission.clone().map(Quest::offered),

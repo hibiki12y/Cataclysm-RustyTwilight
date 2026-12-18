@@ -1,0 +1,590 @@
+//! A field site's identity is rebuilt from the assignment's fresh map.
+//! Only the player's evidence and the ordinary actor changes are saved.
+use super::World;
+use crate::Point;
+#[derive(Clone, Debug)]
+pub(crate) struct FieldSite {
+    pub id: String,
+    pub at: Point,
+    pub targets: Vec<usize>,
+}
+impl World<'_> {
+    pub(crate) fn set_field_site(&mut self, site: FieldSite) {
+        self.map.assignment = Some(std::sync::Arc::new(site));
+    }
+    pub fn field_target(&self) -> Option<(&str, Point, usize)> {
+        let s = self.map.assignment.as_ref()?;
+        Some((&s.id, s.at, s.targets.len()))
+    }
+}
+
+use super::{distance, Assignment, Duty, Goal, Npc, Objective, QuestEvidence, QuestStatus, State};
+use crate::{MonsterAttitude, MOVES_PER_TURN};
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct Download {
+    pub drive: u64,
+    pub file: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum FieldProgress {
+    Hunt {
+        slain: BTreeSet<usize>,
+    },
+    Rescue {
+        slot: usize,
+    },
+    Terminal {
+        download: Option<Download>,
+    },
+    Dialogue {
+        residents: Vec<u32>,
+        agreed: BTreeSet<u32>,
+    },
+    Eliminate {
+        npc: u32,
+        challenged: bool,
+    },
+    Safe {
+        at: Point,
+    },
+}
+
+impl World<'_> {
+    fn active_field(&self) -> Option<(u32, &Assignment)> {
+        let s = self.map.assignment.as_ref()?;
+        self.npcs().find_map(|n| {
+            let q = n.quest.as_ref()?;
+            if q.id != s.id || q.status != QuestStatus::Active {
+                return None;
+            }
+            let Goal::Assignment(t) = &self.npc_quest(n.id)?.goal else {
+                return None;
+            };
+            Some((n.id, t))
+        })
+    }
+    fn remember(&mut self, id: u32, progress: FieldProgress) {
+        let zone = self.active_zone().to_owned();
+        self.npc_mut(id)
+            .quest
+            .as_mut()
+            .expect("accepted mission")
+            .evidence = Some(QuestEvidence::Field { zone, progress });
+    }
+    pub(super) fn field_progress(&self, giver: u32) -> Option<&FieldProgress> {
+        let QuestEvidence::Field { progress, .. } =
+            self.npc(giver)?.quest.as_ref()?.evidence.as_ref()?
+        else {
+            return None;
+        };
+        Some(progress)
+    }
+    fn actor_site(&self, at: Point) -> Result<Point> {
+        let connected = self.map.connected_to(self.player);
+        (0..self.map.height())
+            .flat_map(|y| (0..self.map.width()).map(move |x| Point { x, y }))
+            .filter(|&p| {
+                connected(p)
+                    && self.npc_square_free(p)
+                    && p.x > 0
+                    && p.y > 0
+                    && p.x + 1 < self.map.width()
+                    && p.y + 1 < self.map.height()
+            })
+            .min_by_key(|&p| (distance(p, at), p.y, p.x))
+            .context("no reachable quest actor square")
+    }
+    pub(super) fn setup_field(&mut self) -> Result<()> {
+        let Some((id, t)) = self.active_field() else {
+            return Ok(());
+        };
+        if self.field_progress(id).is_some() {
+            return Ok(());
+        }
+        let site = self.map.assignment.clone().expect("field");
+        let at = site.at;
+        match t.action.clone() {
+            Objective::Dialogue { contacts, .. } => {
+                let mut residents = Vec::new();
+                for template in contacts {
+                    let existing = {
+                        let connected = self.map.connected_to(self.player);
+                        self.npcs()
+                            .find(|n| {
+                                n.id != id
+                                    && n.template == template
+                                    && n.zone == self.active_zone()
+                                    && n.alive()
+                                    && !n.hostile
+                                    && connected(n.position)
+                            })
+                            .map(|n| n.id)
+                    };
+                    let npc = match existing {
+                        Some(npc) => npc,
+                        None => self.spawn_npc(&template, self.actor_site(at)?)?,
+                    };
+                    residents.push(npc);
+                }
+                self.remember(
+                    id,
+                    FieldProgress::Dialogue {
+                        residents,
+                        agreed: BTreeSet::new(),
+                    },
+                );
+            }
+            Objective::Eliminate { template } => {
+                let extra: Vec<_> = t
+                    .updates
+                    .iter()
+                    .filter(|u| u.get("om_terrain").map_or(true, |m| m == &t.map))
+                    .flat_map(|u| u["place_npcs"].as_array().into_iter().flatten())
+                    .filter(|n| n["target"] != true)
+                    .filter_map(|n| {
+                        Some((
+                            n["class"].as_str()?.to_owned(),
+                            self.map.section.as_ref()?.translate(Point {
+                                x: n["x"].as_u64()?.try_into().ok()?,
+                                y: n["y"].as_u64()?.try_into().ok()?,
+                            })?,
+                        ))
+                    })
+                    .collect();
+                let npc = self.spawn_npc(&template, self.actor_site(at)?)?;
+                self.npc_mut(npc).field_role = Some(site.id.clone());
+                for (other, p) in extra {
+                    self.spawn_npc(&other, self.actor_site(p)?)?;
+                }
+                self.remember(
+                    id,
+                    FieldProgress::Eliminate {
+                        npc,
+                        challenged: false,
+                    },
+                );
+            }
+            Objective::Rescue { .. } | Objective::Hunt { .. } => {
+                // An actor killed before acceptance cannot be spawned again
+                // or retroactively counted for a different step of a chain.
+                let alive = site
+                    .targets
+                    .iter()
+                    .filter(|&&slot| self.zombies.iter().any(|m| m.spawn_index == slot))
+                    .count();
+                if alive == 0
+                    || (matches!(t.action, Objective::Hunt { all: true, .. })
+                        && alive < site.targets.len())
+                {
+                    self.npc_mut(id)
+                        .quest
+                        .as_mut()
+                        .expect("accepted mission")
+                        .status = QuestStatus::Failed;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn record_safety(&mut self) {
+        let Some((
+            id,
+            Assignment {
+                action: Objective::Safety,
+                ..
+            },
+        )) = self.active_field()
+        else {
+            return;
+        };
+        let site = self.map.assignment.as_ref().expect("field");
+        if self.field_progress(id).is_none()
+            && distance(self.player, site.at) <= 1
+            && self.map.standing_cost(self.player).is_some()
+            && self.fields_at(self.player).next().is_none()
+            && !self.zombies.iter().any(|z| {
+                distance(z.position, self.player) <= 12
+                    && z.attitude(self.player) == MonsterAttitude::Attack
+            })
+            && !self.npcs().any(|n| {
+                n.zone == self.active_zone()
+                    && n.alive()
+                    && n.hostile
+                    && distance(n.position, self.player) <= 12
+            })
+        {
+            self.remember(id, FieldProgress::Safe { at: self.player });
+        }
+    }
+
+    pub(in crate::world) fn record_field_kill(&mut self, slot: usize) {
+        let Some((id, t)) = self.active_field() else {
+            return;
+        };
+        let site = self.map.assignment.as_ref().expect("field");
+        if !site.targets.contains(&slot) {
+            return;
+        }
+        match &t.action {
+            Objective::Hunt { .. } => {
+                let mut slain = match self.field_progress(id) {
+                    Some(FieldProgress::Hunt { slain }) => slain.clone(),
+                    _ => BTreeSet::new(),
+                };
+                if slain.insert(slot) {
+                    self.remember(id, FieldProgress::Hunt { slain });
+                }
+            }
+            Objective::Rescue { .. }
+                if self.field_progress(id).is_none()
+                    && !self
+                        .zombies
+                        .iter()
+                        .any(|m| site.targets.contains(&m.spawn_index)) =>
+            {
+                self.npc_mut(id)
+                    .quest
+                    .as_mut()
+                    .expect("active rescue")
+                    .status = QuestStatus::Failed;
+                self.earn_trust(id, -3);
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn field_contact(&self, npc: u32) -> Option<u32> {
+        let (id, t) = self.active_field()?;
+        let Objective::Dialogue { required, .. } = t.action else {
+            return None;
+        };
+        let FieldProgress::Dialogue { residents, agreed } = self.field_progress(id)? else {
+            return None;
+        };
+        (agreed.len() < usize::from(required) && residents.contains(&npc) && !agreed.contains(&npc))
+            .then_some(id)
+    }
+
+    pub(super) fn agree(&mut self, id: u32, npc: u32) -> Result<()> {
+        let (_, task) = self.active_field().context("missing contact assignment")?;
+        if let Objective::Dialogue {
+            item: Some(item), ..
+        } = &task.action
+        {
+            self.hand_in(&item.clone(), 1)?;
+        }
+        let q = self.npc_mut(id).quest.as_mut().expect("active contact");
+        let Some(QuestEvidence::Field {
+            progress: FieldProgress::Dialogue { agreed, .. },
+            ..
+        }) = &mut q.evidence
+        else {
+            bail!("unknown mission contact")
+        };
+        ensure!(agreed.insert(npc), "already agreed");
+        Ok(())
+    }
+
+    /// A terminal, a marked animal and a peaceful assassination target
+    /// require a confirmed action. Rejected actions spend no time or items.
+    pub fn interact_field(&mut self) -> Result<()> {
+        ensure!(self.hp > 0, "the survivor is dead");
+        let mut next = self.clone();
+        next.perform_field()?;
+        next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
+        *self = next;
+        Ok(())
+    }
+
+    fn perform_field(&mut self) -> Result<()> {
+        let (id, task) = self.active_field().context("no active assignment here")?;
+        let site = self.map.assignment.clone().expect("field");
+        let progress = match task.action.clone() {
+            Objective::Terminal { action, item } => {
+                ensure!(
+                    self.field_progress(id).is_none()
+                        && distance(self.player, site.at) == 1
+                        && self
+                            .map
+                            .at(site.at)
+                            .is_some_and(|c| c.terrain.id == "t_console"),
+                    "stand beside the unused mission console"
+                );
+                let download = if action == "download_software" {
+                    let file = item.context("missing software")?;
+                    ensure!(
+                        self.map
+                            .catalog()
+                            .item_definition(&file)
+                            .is_some_and(|def| def.flags.contains("DIGITAL")),
+                        "missing digital file"
+                    );
+                    let drive = self
+                        .instances()
+                        .find(|i| self.trader_item(i.id) == Some("usb_drive"))
+                        .context("carry an empty USB drive")?
+                        .id;
+                    Some(Download { drive, file })
+                } else {
+                    if let Some(part) = item {
+                        self.hand_in(&part, 1)?;
+                    }
+                    None
+                };
+                FieldProgress::Terminal { download }
+            }
+            Objective::Rescue { tool, .. } => {
+                ensure!(self.field_progress(id).is_none(), "already rescued");
+                let index = self
+                    .zombies
+                    .iter()
+                    .position(|m| {
+                        site.targets.contains(&m.spawn_index)
+                            && distance(m.position, self.player) == 1
+                    })
+                    .context("stand beside the assigned animal")?;
+                ensure!(
+                    self.instances()
+                        .any(|i| self.item_id(i.kind) == tool && i.position.is_none()),
+                    "carry the rescue equipment"
+                );
+                let slot = self.zombies.remove(index).spawn_index;
+                let zone = self.active_zone().to_owned();
+                self.community
+                    .as_mut()
+                    .expect("community")
+                    .state
+                    .rescued
+                    .insert(zone, slot);
+                FieldProgress::Rescue { slot }
+            }
+            Objective::Eliminate { .. } => {
+                let Some(&FieldProgress::Eliminate {
+                    npc,
+                    challenged: false,
+                }) = self.field_progress(id)
+                else {
+                    bail!("no unchallenged target")
+                };
+                self.can_talk(npc)?;
+                let n = self.npc_mut(npc);
+                n.duty = Duty::Guard;
+                n.hostile = true;
+                FieldProgress::Eliminate {
+                    npc,
+                    challenged: true,
+                }
+            }
+            _ => bail!("use the mission's combat, contact or travel objective"),
+        };
+        self.remember(id, progress);
+        Ok(())
+    }
+
+    fn achieved(
+        &self,
+        task: &Assignment,
+        site: &FieldSite,
+        progress: &FieldProgress,
+        saved: &State,
+    ) -> bool {
+        match (&task.action, progress) {
+            (Objective::Hunt { all, .. }, FieldProgress::Hunt { slain }) => {
+                !slain.is_empty() && (!all || slain.len() == site.targets.len())
+            }
+            (Objective::Eliminate { .. }, FieldProgress::Eliminate { npc, .. }) => {
+                resident(saved, *npc).is_some_and(|n| !n.alive())
+            }
+            (Objective::Dialogue { required, .. }, FieldProgress::Dialogue { agreed, .. }) => {
+                agreed.len() >= usize::from(*required)
+            }
+            (Objective::Terminal { item, .. }, FieldProgress::Terminal { download: Some(id) }) => {
+                Some(id.file.as_str()) == item.as_deref()
+                    && self.trader_item(id.drive) == Some("usb_drive")
+            }
+            (Objective::Terminal { .. }, FieldProgress::Terminal { download: None })
+            | (Objective::Safety, FieldProgress::Safe { .. })
+            | (Objective::Rescue { .. }, FieldProgress::Rescue { .. }) => true,
+            _ => false,
+        }
+    }
+
+    pub(super) fn field_ready(&self, task: &Assignment, zone: &str, p: &FieldProgress) -> bool {
+        let Some(site) = self.zone_map(zone).and_then(|m| m.assignment.as_deref()) else {
+            return false;
+        };
+        self.achieved(
+            task,
+            site,
+            p,
+            &self.community.as_ref().expect("enabled").state,
+        )
+    }
+
+    pub(super) fn finish_field(&mut self, giver: u32) -> Result<()> {
+        match self.field_progress(giver) {
+            Some(FieldProgress::Terminal { download: Some(id) }) => self.remove_sale(id.drive)?,
+            Some(&FieldProgress::Eliminate {
+                npc,
+                challenged: true,
+            }) => {
+                self.npc_mut(npc).hostile = false;
+                self.npc_mut(npc).field_role = None;
+            }
+            Some(&FieldProgress::Eliminate { npc, .. }) => self.npc_mut(npc).field_role = None,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(in crate::world) fn rescued_slot(&self, zone: &str) -> Option<usize> {
+        self.community.as_ref()?.state.rescued.get(zone).copied()
+    }
+
+    pub(in crate::world) fn restore_rescues(&mut self, saved: Option<&State>) -> Result<()> {
+        if let Some(state) = saved {
+            ensure!(
+                state.rescued.len() <= state.npcs.len(),
+                "too many captured animals"
+            );
+            self.community
+                .as_mut()
+                .context("community disabled")?
+                .state
+                .rescued = state.rescued.clone();
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_field(
+        &self,
+        giver: &Npc,
+        saved: &State,
+        task: &Assignment,
+        zone: &str,
+        p: &FieldProgress,
+    ) -> Result<()> {
+        let quest = giver.quest.as_ref().expect("quest");
+        let map = self.zone_map(zone).context("invalid objective zone")?;
+        let site = map.assignment.as_deref().context("missing mission map")?;
+        ensure!(
+            site.id == quest.id && saved.populated.contains(zone),
+            "wrong mission location"
+        );
+        let done = quest.status == QuestStatus::Completed;
+        let valid = match (&task.action, p) {
+            (Objective::Hunt { .. }, FieldProgress::Hunt { slain }) => {
+                let actors = if zone == self.active_zone() {
+                    self.monsters()
+                } else {
+                    &self.zones.parked[zone].monsters
+                };
+                !slain.is_empty()
+                    && slain.len() <= self.kills as usize
+                    && slain.iter().all(|s| {
+                        site.targets.contains(s)
+                            && (!actors.iter().any(|m| m.spawn_index == *s)
+                                || self.quest_revival(zone, *s))
+                    })
+            }
+            (Objective::Rescue { .. }, FieldProgress::Rescue { slot }) => {
+                site.targets.contains(slot) && saved.rescued.get(zone) == Some(slot)
+            }
+            (Objective::Eliminate { template }, FieldProgress::Eliminate { npc, challenged }) => {
+                resident(saved, *npc).is_some_and(|n| {
+                    n.id != giver.id
+                        && &n.template == template
+                        && (if done {
+                            n.field_role.is_none()
+                        } else {
+                            n.field_role.as_ref() == Some(&quest.id)
+                        })
+                        && (!*challenged || n.hostile != done)
+                })
+            }
+            (
+                Objective::Dialogue {
+                    contacts, required, ..
+                },
+                FieldProgress::Dialogue { residents, agreed },
+            ) => {
+                residents.len() == contacts.len()
+                    && residents.iter().zip(contacts).all(|(id, t)| {
+                        resident(saved, *id).is_some_and(|n| n.id != giver.id && &n.template == t)
+                    })
+                    && agreed.len() <= usize::from(*required)
+                    && agreed.iter().all(|id| residents.contains(id))
+            }
+            (Objective::Terminal { action, item }, FieldProgress::Terminal { download }) => {
+                if action == "download_software" {
+                    download.as_ref().is_some_and(|d| {
+                        d.drive > 0
+                            && d.drive <= self.items.last_id
+                            && Some(d.file.as_str()) == item.as_deref()
+                            && self
+                                .instance(d.drive)
+                                .map_or(true, |it| !done && self.item_id(it.kind) == "usb_drive")
+                    })
+                } else {
+                    download.is_none()
+                }
+            }
+            (Objective::Safety, FieldProgress::Safe { at }) => {
+                distance(*at, site.at) <= 1 && map.standing_cost(*at).is_some()
+            }
+            _ => false,
+        };
+        ensure!(
+            valid
+                && (!done
+                    || matches!(p, FieldProgress::Terminal { .. })
+                    || self.achieved(task, site, p, saved)),
+            "invalid field mission evidence"
+        );
+        Ok(())
+    }
+}
+
+fn resident(saved: &State, id: u32) -> Option<&Npc> {
+    saved.npcs.get(id.checked_sub(1)? as usize)
+}
+impl State {
+    fn field_evidence(&self) -> impl Iterator<Item = (&str, &FieldProgress, QuestStatus)> {
+        self.npcs.iter().filter_map(|n| {
+            let q = n.quest.as_ref()?;
+            let QuestEvidence::Field { zone, progress } = q.evidence.as_ref()? else {
+                return None;
+            };
+            Some((zone.as_str(), progress, q.status))
+        })
+    }
+    pub(super) fn challenged(&self, id: u32) -> bool {
+        self.field_evidence().any(|(_, p, status)| {
+            status != QuestStatus::Completed
+                && matches!(p,FieldProgress::Eliminate{npc,challenged:true} if *npc==id)
+        })
+    }
+    pub(super) fn validate_rescues(&self) -> Result<()> {
+        for (zone, slot) in &self.rescued {
+            ensure!(
+                self.field_evidence().any(|(z, p, _)| {
+                    z == zone && matches!(p,FieldProgress::Rescue{slot:s} if s==slot)
+                }),
+                "unbound captured animal"
+            );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

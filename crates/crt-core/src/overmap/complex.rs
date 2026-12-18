@@ -1,5 +1,6 @@
 //! A connected, multi-section BN building can occupy the region east of
 //! the valley. Use the original floor offsets when pairing its stairwells.
+mod assignments;
 mod shaft;
 
 use super::{

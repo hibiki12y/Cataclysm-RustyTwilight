@@ -142,7 +142,7 @@ pub(super) struct Items {
     /// First instance id to batch. As items move, only their location changes.
     batches: BTreeMap<u64, Batch>,
     pub(super) cargo: BTreeMap<u64, Batch>,
-    last_id: u64,
+    pub(super) last_id: u64,
     /// Cached totals for rendering each visible square.
     ground: HashMap<Point, Vec<(Item, u16)>>,
     /// Repeated mapgen placements can add thousands of batches of one kind.

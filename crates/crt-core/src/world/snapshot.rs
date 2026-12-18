@@ -254,6 +254,7 @@ impl<'a> World<'a> {
         next.restore_tactics(s.tactics.as_ref())?;
         let revivals = next.restore_lifecycle(s.lifecycle.as_ref(), s.visited_zones())?;
         next.restore_settlement(s.settlement.as_ref(), s.visited_zones())?;
+        next.restore_rescues(s.community.as_ref())?;
         let mut ids = Ids::default();
         next.restore_inventory(&s.inventory, &mut ids)?;
         let mut tiles = 0usize;
@@ -271,6 +272,20 @@ impl<'a> World<'a> {
             ensure!(tiles <= MAX_TILES, "too many loaded tiles");
             generated +=
                 initial.zombies.len() - next.retired_turrets(&area.id, &initial.zombies)?;
+            if let Some(slot) = next.rescued_slot(&area.id) {
+                ensure!(
+                    initial
+                        .map
+                        .assignment
+                        .as_ref()
+                        .is_some_and(|s| s.targets.contains(&slot))
+                        && !next.is_retired(&area.id, slot),
+                    "invalid captured animal"
+                );
+                generated = generated
+                    .checked_sub(1)
+                    .context("invalid number of rescued creatures")?;
+            }
             let active = area.id == s.active;
             let zone = area
                 .restore(initial, &mut next, &mut ids, active)
@@ -278,7 +293,8 @@ impl<'a> World<'a> {
             ensure!(
                 zone.monsters
                     .iter()
-                    .all(|m| !next.is_retired(&area.id, m.spawn_index)),
+                    .all(|m| !next.is_retired(&area.id, m.spawn_index)
+                        && next.rescued_slot(&area.id) != Some(m.spawn_index)),
                 "a deactivated turret is still present"
             );
             alive += zone.monsters.len();

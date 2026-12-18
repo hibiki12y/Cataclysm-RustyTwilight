@@ -2344,8 +2344,41 @@ fn compare_community(r: &Reference) -> Result<()> {
                 };
                 ensure!(m["goal"] == expected, "mission {id} NPC objective");
             }
-            Goal::Unsupported => continue,
-            _ => {
+            Goal::Assignment(task) => {
+                use crt_core::community::Objective;
+                let expected = match &task.action {
+                    Objective::Hunt { all: true, .. } => "MGOAL_KILL_MONSTERS",
+                    Objective::Hunt { monster, .. } if monster == "mon_zombie_nemesis" => {
+                        "MGOAL_KILL_NEMESIS"
+                    }
+                    Objective::Hunt { .. } => "MGOAL_KILL_MONSTER",
+                    Objective::Rescue { .. } => "MGOAL_FIND_MONSTER",
+                    Objective::Terminal { action, .. } if action == "download_software" => {
+                        "MGOAL_FIND_ANY_ITEM"
+                    }
+                    Objective::Terminal { .. } => "MGOAL_COMPUTER_TOGGLE",
+                    Objective::Dialogue { .. } => "MGOAL_CONDITION",
+                    Objective::Eliminate { .. } => "MGOAL_ASSASSINATE",
+                    Objective::Safety => "MGOAL_GO_TO",
+                };
+                ensure!(
+                    m["goal"] == expected,
+                    "mission {id} expected {expected}, got {}",
+                    m["goal"]
+                );
+                if expected == "MGOAL_CONDITION" {
+                    continue;
+                }
+            }
+            Goal::Unsupported => {
+                ensure!(m["goal"] == "MGOAL_NULL", "unhandled BN mission {id}");
+                continue;
+            }
+            Goal::Item { .. }
+            | Goal::Days(_)
+            | Goal::Skill { .. }
+            | Goal::All(_)
+            | Goal::Any(_) => {
                 ensure!(
                     m["goal"] == "MGOAL_CONDITION",
                     "mission {id} conditional goal"

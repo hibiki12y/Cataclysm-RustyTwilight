@@ -57,8 +57,9 @@ pub enum CampaignRules {
     Assembly,
     Surgery,
     Actions,
-    #[default]
     ScriptActions,
+    #[default]
+    Objectives,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -91,6 +92,8 @@ pub struct Campaign<'a> {
     pub(crate) hazard: Option<(crt_core::FieldKind, u8)>,
     pub(crate) vehicle_report: Option<crate::controls::VehicleFeedback>,
     pub(crate) quest_giver: Option<String>,
+    pub(crate) quest_id: Option<String>,
+    pub(crate) field_route: BTreeMap<RegionCoord, std::sync::Arc<Building<'a>>>,
     pub(crate) quest_site: Option<std::sync::Arc<Building<'a>>>,
     pub(crate) community_report: Option<crate::controls::CommunityReport>,
     pub(crate) homestead_report: Option<crate::controls::HomesteadReport>,
@@ -131,6 +134,8 @@ impl<'a> Campaign<'a> {
             hazard: None,
             character: None,
             quest_giver: None,
+            quest_id: None,
+            field_route: BTreeMap::new(),
             quest_site: None,
             community_report: None,
             vehicle_report: None,
@@ -164,6 +169,7 @@ impl<'a> Campaign<'a> {
             .as_deref()
             .or(self.quest_site.as_deref())
             .filter(|_| at == Building::REGION)
+            .or_else(|| self.field_route.get(&at).map(AsRef::as_ref))
     }
 
     pub(crate) fn stairs(&self) -> Option<&SiteStairs> {
@@ -495,12 +501,12 @@ impl Mission<'_> {
         action: crt_core::vehicles::VehicleAction,
     ) -> Result<crt_core::vehicles::VehicleReport> {
         let campaign = self.campaign.as_mut().context("not a campaign")?;
-        let report = campaign.plan.drive_with_site(
-            &mut self.world,
-            campaign.maps,
-            campaign.building.as_deref(),
-            action,
-        )?;
+        let report =
+            campaign
+                .plan
+                .drive_with_gates(&mut self.world, campaign.maps, action, |at| {
+                    campaign.building_at(at).map(|b| SIDES.map(|d| b.gate(d)))
+                })?;
         if let Some(name) = &report.new_region {
             let coord = RegionCoord::from_zone_id(self.world.active_zone())
                 .context("missing surface destination")?;

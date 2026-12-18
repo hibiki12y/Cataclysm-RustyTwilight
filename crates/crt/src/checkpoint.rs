@@ -62,6 +62,7 @@ enum Revision {
     Surgery,
     Actions,
     ScriptActions,
+    Objectives,
 }
 
 impl Revision {
@@ -102,6 +103,7 @@ impl Revision {
             "0.41.0" => Self::Surgery,
             "0.42.0" => Self::Actions,
             "0.43.0" => Self::ScriptActions,
+            "0.44.0" => Self::Objectives,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -128,6 +130,8 @@ pub(crate) struct Checkpoint {
     pub(crate) site: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) quest_giver: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) quest_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sleeping: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -485,6 +489,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Surgery => Revision::Surgery,
             CampaignRules::Actions => Revision::Actions,
             CampaignRules::ScriptActions => Revision::ScriptActions,
+            CampaignRules::Objectives => Revision::Objectives,
         };
         ensure!(
             introduced <= revision,
@@ -749,6 +754,16 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "invalid saved quest giver"
     );
     ensure!(
+        game.quest_id.as_ref().map_or(true, |id| game
+            .campaign_rules
+            .is_some_and(|r| r >= crate::mission::CampaignRules::Objectives)
+            && game.quest_giver.is_some()
+            && game.site.is_none()
+            && !id.is_empty()
+            && !id.chars().any(char::is_control)),
+        "invalid saved field assignment"
+    );
+    ensure!(
         game.community.is_some() == (game.mode == Mode::Community)
             && (game.community.is_none()
                 || game
@@ -914,6 +929,7 @@ pub fn restore_authorized<'a>(
         hazard: saved.hazard,
         site: saved.site.as_deref(),
         quest_giver: saved.quest_giver.as_deref(),
+        quest_id: saved.quest_id.as_deref(),
         clock: saved.clock.unwrap_or_default(),
         encounter: saved.encounter.as_deref(),
         sector: saved.sector.as_deref(),
@@ -1083,6 +1099,11 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .map(|c| c.powers)
             .unwrap_or_default(),
         hazard: session.initial.campaign.as_ref().and_then(|c| c.hazard),
+        quest_id: session
+            .initial
+            .campaign
+            .as_ref()
+            .and_then(|c| c.quest_id.clone()),
         quest_giver: session
             .initial
             .campaign

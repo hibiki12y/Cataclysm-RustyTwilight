@@ -295,20 +295,27 @@ impl Language {
                 ('x', tr("시체 파괴", "Pulp")),
                 ('b', tr("도축", "Butcher")),
             ],
-            Mode::Community => vec![
-                ('i', tr("대화", "Talk")),
-                ('m', tr("의뢰", "Mission")),
-                ('f', tr("동행", "Follow")),
-                ('g', tr("경비", "Guard")),
-                ('t', tr("정착", "Settle")),
-                ('v', tr("채집", "Forage")),
-                ('a', tr("수락", "Accept")),
-                ('c', tr("완료", "Complete")),
-                ('x', tr("포기", "Abandon")),
-                ('b', tr("구매", "Buy")),
-                ('s', tr("판매", "Sell")),
-                ('d', tr("기부", "Donate")),
-            ],
+            Mode::Community if game.community.field => vec![('.', tr("현장 행동", "Field action"))],
+            Mode::Community => {
+                let mut options = vec![
+                    ('i', tr("대화", "Talk")),
+                    ('m', tr("의뢰", "Mission")),
+                    ('f', tr("동행", "Follow")),
+                    ('g', tr("경비", "Guard")),
+                    ('t', tr("정착", "Settle")),
+                    ('v', tr("채집", "Forage")),
+                    ('a', tr("수락", "Accept")),
+                    ('c', tr("완료", "Complete")),
+                    ('x', tr("포기", "Abandon")),
+                    ('b', tr("구매", "Buy")),
+                    ('s', tr("판매", "Sell")),
+                    ('d', tr("기부", "Donate")),
+                ];
+                if world.field_target().is_some() {
+                    options.insert(0, ('e', tr("현장 행동", "Field action")));
+                }
+                options
+            }
             Mode::Vehicle if game.vehicle.amount.is_some() => digits(),
             Mode::Vehicle if game.vehicle.input.targeted() => {
                 let mut buttons = vec![

@@ -69,6 +69,8 @@ pub struct CommunityReport {
 #[serde(default, deny_unknown_fields)]
 pub struct CommunityMenu {
     pub npc: usize,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub field: bool,
     pub input: CommunityInput,
     pub index: usize,
     typing: bool,
@@ -217,6 +219,14 @@ impl CommunityMenu {
         let world = &game.world;
         if game.phase.finished() || !world.community_enabled() || game.campaign.is_none() {
             return false;
+        }
+        if self.field {
+            return world.field_target().is_some()
+                && *self
+                    == Self {
+                        field: true,
+                        ..Self::default()
+                    };
         }
         let Some(npc) = self.selected(world) else {
             return *self == Self::default() && Self::neighbors(world).next().is_none();
@@ -375,6 +385,27 @@ impl Session<'_> {
         }
         let world = &self.mission.world;
         let menu = &mut self.community;
+        if key == 'e' && world.field_target().is_some() {
+            *menu = CommunityMenu {
+                field: true,
+                ..Default::default()
+            };
+            return Ok(());
+        }
+        if menu.field && key == '.' {
+            self.mission.world.interact_field()?;
+            self.mission.clear_work_reports();
+            self.mission.last = None;
+            if self.mission.world.hp() == 0 {
+                self.mission.phase = Phase::Dead;
+            }
+            self.cancel();
+            self.legacy_pickup = None;
+            self.commands.truncate(self.committed);
+            self.commands.push_str("\"e.");
+            self.commit_commands();
+            return Ok(());
+        }
         let npc = menu.selected(world).context("no adjacent survivor")?;
         menu.blocked = false;
         match key {

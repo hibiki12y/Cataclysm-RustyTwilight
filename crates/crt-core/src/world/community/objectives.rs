@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuestEvidence {
+    Field {
+        zone: String,
+        progress: super::FieldProgress,
+    },
     Visit {
         zone: String,
         position: Point,
@@ -54,6 +58,7 @@ impl World<'_> {
     /// Entering a building does not grant credit for its other sections.
     /// Run after movement and when a crossing lands directly at the goal.
     pub(super) fn record_visits(&mut self) {
+        self.record_safety();
         let Some(c) = &self.community else { return };
         if !c.state.npcs.iter().any(|n| {
             n.quest.as_ref().is_some_and(|q| {
@@ -88,6 +93,7 @@ impl World<'_> {
     /// Resolve a targeted place_npcs update once on the matching map. A
     /// naturally present resident on the same section can fill the role.
     pub(super) fn update_objectives(&mut self) -> Result<()> {
+        self.setup_field()?;
         self.record_visits();
         let pending: Vec<_> = self
             .npcs()
@@ -150,6 +156,9 @@ impl World<'_> {
     }
 
     pub fn quest_contact(&self, id: u32) -> bool {
+        if self.field_contact(id).is_some() {
+            return true;
+        }
         self.npcs().any(|n| {
             let Some(q) = n.quest.as_ref() else {
                 return false;
@@ -183,6 +192,9 @@ impl World<'_> {
     }
 
     pub(super) fn confirm_contact(&mut self, id: u32) -> Result<()> {
+        if let Some(giver) = self.field_contact(id) {
+            return self.agree(giver, id);
+        }
         ensure!(self.quest_contact(id), "no message to deliver");
         let c = self.community.as_mut().expect("active quest");
         for q in c.state.npcs.iter_mut().filter_map(|n| n.quest.as_mut()) {
@@ -211,6 +223,9 @@ impl World<'_> {
             .and_then(|n| n.quest.as_ref())
             .and_then(|q| q.evidence.as_ref());
         match (goal, evidence) {
+            (Goal::Assignment(task), Some(QuestEvidence::Field { zone, progress })) => {
+                self.field_ready(task, zone, progress)
+            }
             (Goal::Visit(_), Some(QuestEvidence::Visit { .. })) => true,
             (Goal::Person { action, .. }, Some(QuestEvidence::Person { npc, spoken, .. })) => self
                 .npc(*npc)
@@ -224,7 +239,10 @@ impl World<'_> {
         let Some(evidence) = &q.evidence else {
             ensure!(
                 q.status != QuestStatus::Completed
-                    || !matches!(goal, Goal::Visit(_) | Goal::Person { .. }),
+                    || !matches!(
+                        goal,
+                        Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_)
+                    ),
                 "missing objective evidence"
             );
             return Ok(());
@@ -234,6 +252,9 @@ impl World<'_> {
             "unearned mission evidence"
         );
         match (goal, evidence) {
+            (Goal::Assignment(task), QuestEvidence::Field { zone, progress }) => {
+                self.validate_field(giver, saved, task, zone, progress)?
+            }
             (Goal::Visit(destination), QuestEvidence::Visit { zone, position }) => {
                 ensure!(
                     self.zone_map(zone)

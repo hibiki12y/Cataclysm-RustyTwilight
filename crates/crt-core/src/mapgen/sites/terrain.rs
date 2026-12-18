@@ -12,6 +12,7 @@ pub(super) struct Builtins {
     starts: BTreeMap<String, String>,
     declarations: BTreeMap<String, Value>,
     swamp: Option<Biome>,
+    forests: BTreeMap<String, Biome>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -217,6 +218,12 @@ impl Builtins {
                 }
             }
             Some("region_settings") if id == "default" => {
+                for name in ["forest", "forest_thick"] {
+                    if let Some(settings) = row["forest_mapgen_settings"].get(name) {
+                        self.forests
+                            .insert(name.to_owned(), serde_json::from_value(settings.clone())?);
+                    }
+                }
                 if let Some(settings) = row["forest_mapgen_settings"].get("forest_water") {
                     self.swamp = Some(serde_json::from_value(settings.clone())?);
                 }
@@ -287,5 +294,115 @@ impl Builtins {
                 spawns: out.spawns,
             },
         )))
+    }
+}
+
+impl super::SiteCatalog {
+    /// An outdoor mission overlays BN's mapgen update on the regional
+    /// groundcover. Named indoor maps retain their own seeded rotation.
+    pub(crate) fn field_map<'a>(
+        &self,
+        data: &'a Catalog,
+        maps: &crate::MapLibrary,
+        task: &crate::community::Assignment,
+        seed: u64,
+    ) -> Result<GeneratedMap<'a>> {
+        let mut generated = match task.map.as_str() {
+            "field" => {
+                let mut body = serde_json::json!({"rows":vec![" ".repeat(24);24],"fill_ter":"t_region_groundcover"});
+                if let Some(overlay) = task.updates.iter().find(|u| u.get("rows").is_some()) {
+                    for key in ["rows", "terrain", "furniture", "place_loot"] {
+                        if let Some(value) = overlay.get(key) {
+                            body[key] = value.clone();
+                        }
+                    }
+                }
+                maps.projected_template(data, body, seed)?
+            }
+            "forest" | "forest_thick" => {
+                let mut rng = Random(seed ^ 0x666f_7265_7374);
+                let mut out = SpawnRolls::default();
+                let cells = self
+                    .terrain
+                    .forests
+                    .get(&task.map)
+                    .context("missing forest biome")?
+                    .generate(data, &mut rng, &mut out)?;
+                let mut map = Map::from_cells(data, SECTOR_SIZE, SECTOR_SIZE, cells);
+                map.resolve_region(&mut rng);
+                out.spawns.retain(|s| data.spawn_enabled(s.kind, &s.id));
+                GeneratedMap {
+                    map,
+                    spawns: out.spawns,
+                }
+            }
+            "lab" | "ice_lab" => super::lab::underground(data, maps, &task.map, seed)?,
+            _ => maps.build_expedition(data, &task.map, seed)?,
+        };
+        if generated.map.section.is_none() {
+            generated.map.section = Some(super::SiteSection {
+                map: task.map.clone(),
+                origin: Point { x: 0, y: 0 },
+                turns: 0,
+            });
+            generated.map.section_seed = Some(seed);
+        }
+        Ok(generated)
+    }
+}
+
+impl Map<'_> {
+    /// Run the same individual and population rolls as regular mapgen,
+    /// retaining the mission's target bit on every member of a drawn pack.
+    pub(crate) fn mission_spawns(
+        &self,
+        task: &crate::community::Assignment,
+        seed: u64,
+    ) -> Result<Vec<(Spawn, bool)>> {
+        use super::super::{MonsterPlacement, SpawnRule};
+        use crate::community::Objective;
+        let mut rolled = SpawnRolls::default();
+        let mut result = Vec::new();
+        let mut rng = Random(seed ^ 0x7175_6573_7473);
+        let size = Some((self.width(), self.height()));
+        for update in &task.updates {
+            for key in ["place_monster", "place_monsters"] {
+                for row in update[key].as_array().into_iter().flatten() {
+                    let target = row["target"] == true;
+                    if key == "place_monsters" {
+                        let population: MonsterPlacement = serde_json::from_value(row.clone())?;
+                        population.validate(size, self.catalog())?;
+                        population.roll(None, self, &mut rng, &mut rolled)?;
+                    } else {
+                        let mut actor = row.clone();
+                        let object = actor.as_object_mut().context("invalid mission actor")?;
+                        object.remove("target");
+                        object.remove("name");
+                        let rule: SpawnRule = serde_json::from_value(actor)?;
+                        rule.validate(SpawnKind::Monster, size, self.catalog())?;
+                        rule.roll(None, self.catalog(), &mut rng, &mut rolled)?;
+                    }
+                    result.extend(rolled.spawns.drain(..).map(|s| (s, target)));
+                }
+            }
+        }
+        if let Objective::Hunt { monster, .. } | Objective::Rescue { monster, .. } = &task.action {
+            if task.updates.is_empty() {
+                result.push((
+                    Spawn {
+                        kind: SpawnKind::Monster,
+                        id: monster.clone(),
+                        position: task.at,
+                        count: 1,
+                    },
+                    true,
+                ));
+            }
+            ensure!(
+                result.iter().any(|(_, target)| *target),
+                "mission did not generate any targets"
+            );
+        }
+        Ok(result)
     }
 }

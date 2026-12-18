@@ -15,18 +15,32 @@ impl<'a> Mission<'a> {
         &mut self,
         data: &'a Catalog,
         quest_giver: Option<&str>,
+        quest_id: Option<&str>,
     ) -> Result<()> {
         let rules = data.community_catalog()?;
-        let legacy;
-        let rules = if self.campaign.as_ref().context("missing campaign")?.rules
-            < super::CampaignRules::Missions
-        {
-            legacy = rules.legacy();
-            &legacy
+        let campaign = self.campaign.as_mut().context("missing campaign")?;
+        let selected = quest_id.or_else(|| {
+            if campaign.rules < super::CampaignRules::Objectives {
+                return None;
+            }
+            let key = rules.templates().get(quest_giver?)?.mission.as_deref()?;
+            matches!(rules.missions().get(key)?.goal, Goal::Assignment(_)).then_some(key)
+        });
+        let (rules, owner) = if campaign.rules < super::CampaignRules::Missions {
+            (rules.legacy(), None)
+        } else if let Some(id) = selected {
+            ensure!(
+                campaign.building.is_none(),
+                "field assignment needs its own site"
+            );
+            let (r, g) = rules.with_assignment(id, quest_giver)?;
+            campaign.quest_id = Some(id.into());
+            (r, Some(g))
         } else {
-            rules
+            (rules.standard(), None)
         };
-        self.world.enable_community(rules)?;
+        let quest_giver = owner.as_deref().or(quest_giver);
+        self.world.enable_community(&rules)?;
         let home = self
             .valley
             .as_ref()
@@ -57,6 +71,35 @@ impl<'a> Mission<'a> {
                 let mut current = Some(quest);
                 while let Some(q) = current.filter(|q| seen.insert(q.id.as_str())) {
                     match &q.goal {
+                        Goal::Assignment(_) => {
+                            use crt_core::overmap::RegionCoord;
+                            let sites = data.site_catalog()?;
+                            let mut x = 1;
+                            let mut next = Some(q);
+                            let mut visited = std::collections::BTreeSet::new();
+                            while let Some(step) = next.filter(|v| visited.insert(v.id.as_str())) {
+                                if matches!(step.goal, Goal::Assignment(_)) {
+                                    ensure!(x <= 16, "too many field sites");
+                                    let area = std::sync::Arc::new(Building::assignment(
+                                        data,
+                                        campaign.maps,
+                                        &sites,
+                                        step,
+                                        seed,
+                                    )?);
+                                    if x == 1 {
+                                        campaign.quest_site = Some(area.clone());
+                                    }
+                                    campaign.field_route.insert(RegionCoord::new(x, 0), area);
+                                    x += 1;
+                                }
+                                next = step
+                                    .followup
+                                    .as_ref()
+                                    .and_then(|id| rules.missions().get(id));
+                            }
+                            break;
+                        }
                         Goal::Visit(map) | Goal::Person { map, .. } => {
                             let site = match &q.goal {
                                 Goal::Person {

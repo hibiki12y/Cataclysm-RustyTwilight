@@ -193,12 +193,20 @@ impl World<'_> {
             .filter_map(|life| life.remains.as_ref())
     }
 
+    pub(super) fn quest_revival(&self, zone: &str, slot: usize) -> bool {
+        self.lifecycle
+            .as_ref()
+            .and_then(|s| s.zones.get(zone))
+            .and_then(|p| p.changed.get(&slot))
+            .is_some_and(|f| f.revivals > 0)
+    }
     pub(super) fn next_monster_slot(&self) -> usize {
         let live = self
             .zombies
             .last()
             .map_or(0, |m| m.spawn_index + 1)
-            .max(self.after_retired_slot());
+            .max(self.after_retired_slot())
+            .max(self.rescued_slot(self.active_zone()).map_or(0, |i| i + 1));
         self.lifecycle
             .as_ref()
             .and_then(|s| s.zones.get(self.active_zone()))

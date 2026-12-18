@@ -37,7 +37,7 @@ const HELP: &str =
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
     [--start-day N] [--start-hour N] [--season-days N] [--augmentation-kit] [--surgery-kit] [--magical-nights]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
-    [--quest-giver NPC_ID] [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
+    [--quest-giver NPC_ID] [--quest-id MISSION_ID] [--site BUILDING] [--hazard FIELD:INTENSITY] [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
     [--weapon-wear normal|always|off] [--load PATH] [--save PATH] [--autosave PATH]
     [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
@@ -144,6 +144,10 @@ const HELP: &str =
   --list-vehicles       List vehicles. Use --vehicle-info ID for the ordered mounts.
   --list-vehicle-parts  List parts. Use --vehicle-part-info ID for tools and flags.
   --list-vehicle-groups List spawn groups. Use --vehicle-group-info ID for weights.
+  --quest-id MISSION_ID  Start a BN field assignment at its original step.
+                   Accept at the shelter with \"a. and travel east to the site.
+                   Use \"e. beside the marked animal, computer or peaceful target.
+                   Talk with \"i. for contacts. Return to the giver with \"c.
   --quest-giver NPC_ID   Choose the friendly shelter resident and their original BN offer.
                    Try --campaign --quest-giver isherwood_carlos --shelter-item anvil
                    with --replay '\"a.\"c.\"m' to finish the first job and see the next.
@@ -395,6 +399,7 @@ fn main() -> Result<()> {
     let mut hazard = None;
     let mut site = None;
     let mut quest_giver = None;
+    let mut quest_id = None;
     let mut encounter = None;
     let mut sector = None;
     let mut expanded = false;
@@ -536,6 +541,18 @@ fn main() -> Result<()> {
             Some("--injuries") => {
                 ensure!(!injuries, "--injuries can only be used once");
                 injuries = true;
+                continue;
+            }
+            Some("--quest-id") => {
+                ensure!(quest_id.is_none(), "--quest-id can only be used once");
+                let id = args
+                    .next()
+                    .and_then(|arg| arg.into_string().ok())
+                    .filter(|s| {
+                        !s.is_empty() && !s.starts_with("--") && !s.chars().any(char::is_control)
+                    })
+                    .context("--quest-id requires a mission id")?;
+                quest_id = Some(id);
                 continue;
             }
             Some("--quest-giver") => {
@@ -884,6 +901,10 @@ fn main() -> Result<()> {
         quest_giver.is_none() || campaign,
         "--quest-giver requires --campaign"
     );
+    ensure!(
+        quest_id.is_none() || (campaign && site.is_none()),
+        "--quest-id requires --campaign without --site"
+    );
     ensure!(site.is_none() || campaign, "--site requires --campaign");
     if campaign {
         ensure!(
@@ -1093,6 +1114,7 @@ fn main() -> Result<()> {
         hazard,
         site: site.as_deref(),
         bn_import: None,
+        quest_id: quest_id.as_deref(),
         quest_giver: quest_giver.as_deref(),
         character: character.as_ref(),
         clock,
@@ -1464,6 +1486,7 @@ fn main() -> Result<()> {
             {
                 let (catalog, maps) = if site.is_some()
                     || quest_giver.is_some()
+                    || quest_id.is_some()
                     || character.is_some()
                     || saved.as_ref().is_some_and(|s| {
                         s.character.is_some() || s.site.is_some() || s.quest_giver.is_some()
@@ -1756,6 +1779,17 @@ fn report(game: &Mission) -> serde_json::Value {
         }
         if game.world.community_enabled() {
             if let Some(campaign) = &game.campaign {
+                if let Some(id) = &campaign.quest_id {
+                    result["quest_id"] = json!(id);
+                    result["quest_route"] = json!(campaign
+                        .field_route
+                        .iter()
+                        .map(|(p, b)| json!({"map":b.id,"region":[p.x,p.y]}))
+                        .collect::<Vec<_>>());
+                    if let Some((name, at, count)) = game.world.field_target() {
+                        result["field_target"] = json!({"mission":name,"at":at,"count":count});
+                    }
+                }
                 if let Some(id) = &campaign.quest_giver {
                     result["quest_giver"] = json!(id);
                 }

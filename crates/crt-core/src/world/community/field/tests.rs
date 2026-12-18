@@ -1,0 +1,321 @@
+//! Integration across BN map generation, resident actions, combat, zone
+//! parking and the canonical actor snapshot. Only travel is shortened.
+use super::*;
+use crate::{
+    community::{CommunityCatalog, NpcAction},
+    overmap::{Building, SiteCatalog},
+    Action, Catalog, Direction, MapLibrary, MapSpec, Outcome, WorldSnapshot,
+};
+use serde_json::json;
+use std::{path::Path, sync::OnceLock};
+
+struct Data {
+    data: Catalog,
+    maps: MapLibrary,
+    sites: SiteCatalog,
+}
+
+fn data() -> &'static Data {
+    static DATA: OnceLock<Data> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
+        let sites = data.site_catalog().unwrap();
+        Data { data, maps, sites }
+    })
+}
+
+fn base(rules: &CommunityCatalog, owner: &str) -> World<'static> {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":[".....",".....","....."],"fill_ter":"t_floor"}))
+            .unwrap();
+    let mut world = World::new(spec.build(&data().data).unwrap(), Point { x: 2, y: 1 }).unwrap();
+    world.enable_lifecycle(42).unwrap();
+    world.enable_community(rules).unwrap();
+    world.spawn_npc(owner, Point { x: 3, y: 1 }).unwrap();
+    world.populate_residents(None, 42).unwrap();
+    world
+}
+
+fn report() -> NpcAction {
+    NpcAction::Complete {
+        skills: Default::default(),
+    }
+}
+
+fn trip(id: &str) -> (World<'static>, Building<'static>, World<'static>) {
+    let d = data();
+    let (rules, owner) = d
+        .data
+        .community_catalog()
+        .unwrap()
+        .with_assignment(id, None)
+        .unwrap();
+    let building =
+        Building::assignment(&d.data, &d.maps, &d.sites, &rules.missions()[id], 42).unwrap();
+    let start = base(&rules, &owner);
+    let mut world = start.clone();
+    let supply = world.interact_npc(1, NpcAction::Accept).unwrap();
+    assert!(world.interact_npc(1, report()).is_err());
+    for item in supply.received {
+        assert!(matches!(
+            world.apply(Action::Pickup(item)),
+            Outcome::PickedUp(_)
+        ));
+    }
+    world
+        .enter_zone_at(
+            "east",
+            Some(building.fresh(0).unwrap()),
+            building.gate(Direction::West).unwrap(),
+        )
+        .unwrap();
+    world.populate_residents(building.sections(0), 42).unwrap();
+    (world, building, start)
+}
+
+fn restore(
+    world: &World<'_>,
+    building: &Building<'static>,
+    initial: &World<'static>,
+) -> World<'static> {
+    let state = serde_json::to_vec(&world.snapshot().unwrap()).unwrap();
+    let mut copy = initial.clone();
+    copy.restore_snapshot(
+        &serde_json::from_slice::<WorldSnapshot>(&state).unwrap(),
+        |_| building.fresh(0),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_vec(&copy.snapshot().unwrap()).unwrap(),
+        state
+    );
+    copy
+}
+
+fn approach(w: &mut World<'_>, at: Point) {
+    w.player = Direction::ALL
+        .into_iter()
+        .filter_map(|d| at.neighbor(d))
+        .find(|&p| w.npc_square_free(p) || p == w.player)
+        .expect("reachable target");
+}
+
+fn hunt(w: &mut World<'_>, all: bool) {
+    let site = w.map.assignment.clone().unwrap();
+    if let Some(other) = w
+        .zombies
+        .iter()
+        .position(|m| !site.targets.contains(&m.spawn_index))
+    {
+        assert!(w.kill_monster(other));
+        assert!(!w.quest_ready(1));
+    }
+    for &slot in &site.targets {
+        let index = w
+            .zombies
+            .iter()
+            .position(|m| m.spawn_index == slot)
+            .unwrap();
+        assert!(w.kill_monster(index));
+        if !all {
+            break;
+        }
+        if Some(&slot) != site.targets.last() {
+            assert!(!w.quest_ready(1));
+        }
+    }
+}
+
+fn solve(w: &mut World<'_>) {
+    let site = w.map.assignment.clone().unwrap();
+    let (_, task) = w.active_field().unwrap();
+    match task.action.clone() {
+        Objective::Hunt { all, .. } => hunt(w, all),
+        Objective::Safety => {
+            assert!(!w.quest_ready(1));
+            approach(w, site.at);
+            w.apply(Action::Wait);
+        }
+        Objective::Terminal { .. } => {
+            assert!(w.interact_field().is_err());
+            approach(w, site.at);
+            w.interact_field().unwrap();
+            assert!(w.interact_field().is_err());
+        }
+        Objective::Rescue { .. } => {
+            let at = w
+                .zombies
+                .iter()
+                .find(|m| site.targets.contains(&m.spawn_index))
+                .unwrap()
+                .position;
+            approach(w, at);
+            let kills = w.kills;
+            w.interact_field().unwrap();
+            assert_eq!(w.kills, kills);
+            assert!(w.interact_field().is_err());
+        }
+        Objective::Eliminate { .. } => {
+            let Some(&FieldProgress::Eliminate { npc, .. }) = w.field_progress(1) else {
+                panic!()
+            };
+            let at = w.npc(npc).unwrap().position;
+            approach(w, at);
+            if !w.npc(npc).unwrap().hostile {
+                w.interact_field().unwrap();
+                assert!(w.npc(npc).unwrap().hostile);
+            }
+            for _ in 0..200 {
+                if !w.npc(npc).unwrap().alive() {
+                    break;
+                }
+                w.strike_npc(w.npc(npc).unwrap().position);
+            }
+        }
+        Objective::Dialogue { required, .. } => {
+            let Some(FieldProgress::Dialogue { residents, .. }) = w.field_progress(1).cloned()
+            else {
+                panic!()
+            };
+            for npc in residents.into_iter().take(usize::from(required)) {
+                assert!(!w.quest_ready(1));
+                approach(w, w.npc(npc).unwrap().position);
+                w.interact_npc(npc, NpcAction::Talk).unwrap();
+                assert!(w.interact_npc(npc, NpcAction::Talk).is_err());
+            }
+        }
+    }
+}
+
+/// Solve all 26 real assignments, reopen the parked area and give the
+/// original resident exactly one completion and the advertised credit.
+#[test]
+fn all_assignments_progress_resume_and_pay_once() {
+    let catalog = data().data.community_catalog().unwrap();
+    let mut count = 0;
+    for quest in catalog
+        .missions()
+        .values()
+        .filter(|q| matches!(q.goal, Goal::Assignment(_)))
+    {
+        let id = &quest.id;
+        eprintln!("exercising {id}");
+        let (mut w, b, initial) = trip(id);
+        solve(&mut w);
+        assert!(w.quest_ready(1), "{id}");
+        let mut w = restore(&w, &b, &initial);
+        w.enter_zone("valley", None).unwrap();
+        w.populate_residents(None, 42).unwrap();
+        let mut w = restore(&w, &b, &initial);
+        let r = w.interact_npc(1, report()).unwrap();
+        assert_eq!(r.completed.as_ref(), Some(id));
+        assert_eq!(r.credit, quest.value);
+        let mut w = restore(&w, &b, &initial);
+        assert!(w.interact_npc(1, report()).is_err());
+        assert_eq!(w.npc(1).unwrap().credit, quest.value);
+        count += 1;
+    }
+    assert_eq!(count, 26);
+}
+
+/// Losing the assigned dog leaves a dead actor, not captured cargo, and
+/// the failed rescue cannot be revived by reopening the checkpoint.
+#[test]
+fn animal_death_fails_without_creating_a_capture() {
+    let (mut w, b, initial) = trip("MISSION_RESCUE_DOG");
+    let slot = w.map.assignment.as_ref().unwrap().targets[0];
+    let index = w
+        .zombies
+        .iter()
+        .position(|m| m.spawn_index == slot)
+        .unwrap();
+    assert!(w.kill_monster(index));
+    let w = restore(&w, &b, &initial);
+    assert_eq!(
+        w.npc(1).unwrap().quest.as_ref().unwrap().status,
+        QuestStatus::Failed
+    );
+    assert!(w.rescued_slot("east").is_none());
+}
+
+/// Saving an unrelated dead creature, an unmarked bandit or a made-up
+/// dialogue promise must fail before changing the recipient world.
+#[test]
+fn forged_target_or_contact_cannot_replace_the_actual_one() {
+    for id in [
+        "MISSION_KILL_ZOMBIE_MOM",
+        "MISSION_FREE_MERCHANTS_EVAC_2",
+        "MISSION_REFUGEE_Boris_CLEANUP",
+        "MISSION_GET_SOFTWARE",
+        "MISSION_RESCUE_DOG",
+    ] {
+        let (mut w, b, mut initial) = trip(id);
+        if matches!(
+            id,
+            "MISSION_KILL_ZOMBIE_MOM" | "MISSION_GET_SOFTWARE" | "MISSION_RESCUE_DOG"
+        ) {
+            solve(&mut w);
+        }
+        let other = w
+            .npcs()
+            .find(|n| n.template == "bandit" && n.field_role.is_none())
+            .map(|n| n.id);
+        let mut bad = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let p = &mut bad["community"]["npcs"][0]["quest"]["evidence"]["field"]["progress"];
+        match id {
+            "MISSION_KILL_ZOMBIE_MOM" => p["hunt"]["slain"] = json!([99999]),
+            "MISSION_FREE_MERCHANTS_EVAC_2" => p["eliminate"]["npc"] = json!(other.unwrap()),
+            "MISSION_REFUGEE_Boris_CLEANUP" => p["dialogue"]["agreed"] = json!([1]),
+            "MISSION_GET_SOFTWARE" => p["terminal"]["download"]["file"] = json!("software_math"),
+            _ => p["rescue"]["slot"] = json!(99999),
+        }
+        let before = serde_json::to_vec(&initial.snapshot().unwrap()).unwrap();
+        assert!(
+            initial
+                .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| b.fresh(0))
+                .is_err(),
+            "{id}"
+        );
+        assert_eq!(
+            serde_json::to_vec(&initial.snapshot().unwrap()).unwrap(),
+            before
+        );
+    }
+}
+
+/// Only the physical drive written by the terminal is a valid hand-in.
+/// Dropping that unit removes readiness even if another empty USB is held.
+#[test]
+fn a_second_blank_drive_does_not_contain_the_download() {
+    let (mut w, b, initial) = trip("MISSION_GET_SOFTWARE");
+    solve(&mut w);
+    let Some(FieldProgress::Terminal {
+        download: Some(file),
+    }) = w.field_progress(1).cloned()
+    else {
+        panic!()
+    };
+    let other = w.near_free(w.player, 1).unwrap();
+    let blank = w.place_single_by_id(other, "usb_drive").unwrap();
+    assert!(matches!(
+        w.apply(Action::Pickup(blank)),
+        Outcome::PickedUp(_)
+    ));
+    assert!(w.quest_ready(1));
+    assert!(matches!(
+        w.apply(Action::Drop {
+            id: file.drive,
+            count: 1,
+            position: w.player
+        }),
+        Outcome::Dropped(_)
+    ));
+    let mut w = restore(&w, &b, &initial);
+    assert!(!w.quest_ready(1));
+    assert!(matches!(
+        w.apply(Action::Pickup(file.drive)),
+        Outcome::PickedUp(_)
+    ));
+    assert!(w.quest_ready(1));
+}

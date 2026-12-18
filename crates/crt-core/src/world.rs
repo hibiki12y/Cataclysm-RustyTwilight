@@ -896,6 +896,7 @@ impl<'a> World<'a> {
         }
         self.leave_corpse(index);
         let slain = self.zombies.remove(index);
+        self.record_field_kill(slain.spawn_index);
         self.record_quest_kill(slain.kind);
         self.kills += 1;
         true

@@ -475,7 +475,16 @@ impl Index {
             } else if ice
                 || projected
                     && record.locations.iter().all(|(id, _)| {
-                        matches!(id.as_str(), "island_sand" | "mi-go_camp1" | "mi-go_camp2")
+                        matches!(
+                            id.as_str(),
+                            "island_sand"
+                                | "mi-go_camp1"
+                                | "mi-go_camp2"
+                                | "loffice_tower_13"
+                                | "loffice_tower_14"
+                                | "loffice_tower_15"
+                                | "loffice_tower_16"
+                        )
                     })
             {
                 record.spec.clip = !ice;

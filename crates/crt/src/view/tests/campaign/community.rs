@@ -191,3 +191,28 @@ fn group_visit_and_named_contacts_use_concrete_goals() {
         assert_eq!(s.mission.world.elapsed_moves(), 0);
     }
 }
+
+/// Display the route, fan-out and required action in both locales through
+/// the real conversation menu, without accepting or paying for a mission.
+#[test]
+fn field_assignment_displays_the_original_hunt_and_eastern_site() {
+    let (data, maps) = populated_catalog();
+    let mut s = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            quest_giver: Some("isherwood_jesse"),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    s.replay("\"m").unwrap();
+    screens(&s, |lang, screen| {
+        for text in [lang.text("동쪽", "East"), "mon_wolf", "forest_thick"] {
+            assert!(screen.contains(text), "{text} missing in {screen}");
+        }
+    });
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+}

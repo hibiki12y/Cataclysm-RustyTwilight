@@ -20,15 +20,13 @@ const SIDES: [Direction; 4] = [
 pub(super) struct Roads<'a> {
     plan: &'a Frontier,
     maps: &'a MapLibrary,
-    gates: Option<[Option<Point>; 4]>,
+    gates: &'a dyn Fn(RegionCoord) -> Option<[Option<Point>; 4]>,
 }
 
 impl Roads<'_> {
     fn gate(&self, at: RegionCoord, map: &crate::Map, dir: Direction) -> Option<Point> {
-        if at == Building::REGION {
-            if let Some(gates) = self.gates {
-                return gates[SIDES.iter().position(|&d| d == dir)?];
-            }
+        if let Some(gates) = (self.gates)(at) {
+            return gates[SIDES.iter().position(|&d| d == dir)?];
         }
         self.plan.exit(at, map, dir)
     }
@@ -56,6 +54,22 @@ impl Frontier {
         building: Option<&Building>,
         action: VehicleAction,
     ) -> Result<VehicleReport> {
+        self.drive_with_gates(world, maps, action, |at| {
+            building
+                .filter(|_| at == Building::REGION)
+                .map(|b| SIDES.map(|d| b.gate(d)))
+        })
+    }
+
+    /// Reserve every hand-placed mission area. As for the starting
+    /// building, a vehicle can enter once the gate has been visited.
+    pub fn drive_with_gates(
+        &self,
+        world: &mut World<'_>,
+        maps: &MapLibrary,
+        action: VehicleAction,
+        gates: impl Fn(RegionCoord) -> Option<[Option<Point>; 4]>,
+    ) -> Result<VehicleReport> {
         ensure!(
             matches!(action, VehicleAction::Drive { .. } | VehicleAction::Brake),
             "expected driving input"
@@ -64,7 +78,7 @@ impl Frontier {
         let route = Roads {
             plan: self,
             maps,
-            gates: building.map(|b| SIDES.map(|d| b.gate(d))),
+            gates: &gates,
         };
         world.act_vehicle(id, action, Some(route))
     }
@@ -120,7 +134,7 @@ impl World<'_> {
         } else {
             ensure!(
                 to != RegionCoord::VALLEY
-                    && (to != Building::REGION || route.gates.is_none())
+                    && (route.gates)(to).is_none()
                     && self.visited_zones().count() < WorldSnapshot::MAX_ZONES,
                 "invalid destination or too many regions"
             );

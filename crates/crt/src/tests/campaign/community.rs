@@ -398,3 +398,89 @@ fn hostile_target_uses_one_permanent_resident_id() {
     assert!(s.mission.world.quest_ready(1));
     turn_in(&mut s, "MISSION_OLD_GUARD_REP_1", 50_000);
 }
+
+/// Use normal shelter, route and field controls for a complete mission.
+/// Saving beside the console must preserve the selected action and the
+/// follow-up at a different station must survive the return trip.
+#[test]
+fn field_terminal_commits_once_and_queues_the_next_station() {
+    let (data, maps) = checkout();
+    let id = "MISSION_OLD_GUARD_NEC_COMMO_2";
+    let mut s = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            quest_id: Some(id),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    s.replay("\"a.aeddvag").unwrap();
+    let gate = s.mission.region_exit(Direction::East).unwrap();
+    for _ in 0..96 {
+        if s.mission.world.player() == gate {
+            break;
+        }
+        s.key('>').unwrap();
+    }
+    s.key('d').unwrap();
+    let mut s = resume(&s);
+    assert_eq!(s.mission.region_name(), "shelter_2");
+    let (quest, console, _) = s.mission.world.field_target().unwrap();
+    assert_eq!(quest, id);
+    let before = s.mission.world.elapsed_moves();
+    s.replay("\"e").unwrap();
+    assert!(s.key('.').is_err());
+    assert_eq!(s.mission.world.elapsed_moves(), before);
+    s.key('"').unwrap();
+    for _ in 0..64 {
+        let w = &s.mission.world;
+        let route = Direction::ALL
+            .into_iter()
+            .filter_map(|d| console.neighbor(d))
+            .filter_map(|p| w.walking_route_avoiding(p, Some(console)))
+            .min_by_key(|r| r.moves)
+            .unwrap();
+        let Some(&step) = route.steps.first() else {
+            break;
+        };
+        s.key(crate::controls::step_key(step)).unwrap();
+    }
+    s.replay("\"e").unwrap();
+    let mut s = resume(&s);
+    assert!(s.community.field);
+    s.key('.').unwrap();
+    let mut s = resume(&s);
+    assert!(s.mission.world.quest_ready(1));
+    turn_in(&mut s, id, 150_000);
+    let w = &s.mission.world;
+    assert_eq!(w.npc_quest(1).unwrap().id, "MISSION_OLD_GUARD_NEC_COMMO_3");
+    let c = s.mission.campaign.as_ref().unwrap();
+    assert_eq!(c.field_route[&RegionCoord::new(2, 0)].id, "station_radio");
+    assert_eq!(c.field_route[&RegionCoord::new(3, 0)].id, "station_radio_1");
+}
+
+/// Resolve the original NPC template instead of silently substituting a
+/// random quest giver. A null objective cannot start a field campaign.
+#[test]
+fn field_assignment_requires_a_matching_giver_and_real_objective() {
+    let (data, maps) = checkout();
+    for (quest_id, quest_giver) in [
+        ("MISSION_NULL", None),
+        ("MISSION_UNKNOWN", None),
+        ("MISSION_FREE_MERCHANTS_EVAC_1", Some("isherwood_barry")),
+    ] {
+        assert!(Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            quest_id: Some(quest_id),
+            quest_giver,
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .is_err());
+    }
+}

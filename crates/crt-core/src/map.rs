@@ -83,6 +83,7 @@ pub struct Map<'a> {
     // buildings keep all sections on the corresponding Building floor.
     pub(crate) section: Option<crate::overmap::SiteSection>,
     pub(crate) section_seed: Option<u64>,
+    pub(crate) assignment: Option<std::sync::Arc<crate::community::FieldSite>>,
     // Regenerated with each building floor. Quest evidence is checked against
     // this layout rather than trusting the destination written in a save.
     pub(crate) floor_sections: std::sync::Arc<[crate::overmap::SiteSection]>,
@@ -105,6 +106,7 @@ impl<'a> Map<'a> {
             initial_fields: Vec::new(),
             section: None,
             section_seed: None,
+            assignment: None,
             floor_sections: Vec::new().into(),
             width,
             height,

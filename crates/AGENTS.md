@@ -13,6 +13,8 @@
   transparency are independent. An open cardboard door is passable and still blocks sight.
   For reach attacks, check the occupant of a passable square before testing whether its
   opacity hides the next square. Test both the destination and an intermediate door.
+- Match each new assignment to its original BN goal in `compare_bn`.
+  A named monster hunt and an NPC assassination use different predicates.
 - When updating BN, investigate changed counts and replay results before adjusting tests.
   Keep the baseline and any deliberate differences in `crates/README.md` up to date.
 - Read the cost of a strike before applying it. Stamina may change during the strike, so

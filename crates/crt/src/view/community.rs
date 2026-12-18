@@ -4,7 +4,7 @@ use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, RUST, W
 use crate::controls::{CommunityInput, CommunityMenu, Session};
 use crate::mission::Mission;
 use crt_core::{
-    community::{Duty, Goal, PersonGoal, QuestStatus},
+    community::{Duty, Goal, Objective, PersonGoal, QuestStatus},
     Point,
 };
 
@@ -83,6 +83,30 @@ impl Language {
                     .collect::<Vec<_>>()
                     .join(op)
             }
+            Goal::Assignment(a) => {
+                let text = match &a.action {
+                    Objective::Hunt { monster, all, .. } => format!(
+                        "{} {monster}",
+                        if *all {
+                            self.text("전부 처치", "Kill all")
+                        } else {
+                            self.text("처치", "Kill")
+                        }
+                    ),
+                    Objective::Rescue { monster, .. } => {
+                        format!("{} {monster}", self.text("E 구조", "E rescue"))
+                    }
+                    Objective::Terminal { .. } => self.text("E 단말 조작", "E computer").into(),
+                    Objective::Dialogue { required, .. } => {
+                        format!("{} ×{required}", self.text("I 대화", "I talk"))
+                    }
+                    Objective::Safety => self.text("안전지대", "Reach safety").into(),
+                    Objective::Eliminate { template } => {
+                        format!("{} {template}", self.text("처치", "Eliminate"))
+                    }
+                };
+                format!("{text} @ {}", a.map)
+            }
             Goal::Unsupported => self
                 .text("지원하지 않는 목표", "Unsupported objective")
                 .into(),
@@ -153,6 +177,27 @@ impl View {
                 line(tr("Y 허용   N 취소", "Y allow   N cancel")),
                 close,
             ];
+        }
+        if let Some((id, at, total)) = world.field_target() {
+            if menu.field || menu.selected(world).is_none() {
+                return vec![
+                    title,
+                    rule,
+                    line(id),
+                    line(&format!(
+                        "{} ({},{}) ×{total}",
+                        tr("위치", "Location"),
+                        at.x,
+                        at.y
+                    )),
+                    line(tr("E 현장 행동   . 확정", "E field action   . confirm")),
+                    line(tr(
+                        "단말, 구조 대상 또는 비적대 표적에 접근하세요.",
+                        "Approach the terminal, animal or peaceful target.",
+                    )),
+                    close,
+                ];
+            }
         }
         let Some(npc) = menu.selected(world) else {
             return vec![
@@ -240,11 +285,12 @@ impl View {
                     let goal = lang.mission_goal(&def.goal, q.kills, def.kills);
                     let prefix = if world.quest_ready(npc.id) {
                         tr("보고 가능  ", "Report ready  ")
-                    } else if matches!(def.goal, Goal::Visit(_) | Goal::Person { .. })
-                        && session.mission.campaign.as_ref().is_some_and(|c| {
-                            c.quest_site.is_some() && c.quest_giver.as_ref() == Some(&npc.template)
-                        })
-                    {
+                    } else if matches!(
+                        def.goal,
+                        Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_)
+                    ) && session.mission.campaign.as_ref().is_some_and(|c| {
+                        c.quest_site.is_some() && c.quest_giver.as_ref() == Some(&npc.template)
+                    }) {
                         tr("동쪽  ", "East  ")
                     } else {
                         ""

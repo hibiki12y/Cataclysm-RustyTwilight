@@ -13,6 +13,7 @@ impl World<'_> {
         let Some(saved) = saved else { return Ok(()) };
         let community = self.community.as_ref().expect("enabled");
         let data = &community.data;
+        saved.validate_rescues()?;
         // Permanent IDs are never recycled, even when a resident dies or
         // moves away. Original residents must survive as the same records.
         ensure!(
@@ -48,12 +49,21 @@ impl World<'_> {
                 n.id as usize == i + 1
                     && template.name == n.name
                     && n.faction == template.faction
-                    && n.hostile == (template.hostile || data.factions()[&n.faction].hostile)
+                    && n.hostile
+                        == (template.hostile
+                            || data.factions()[&n.faction].hostile
+                            || saved.challenged(n.id))
                     && (low..=high).contains(&n.strength)
                     && n.hp <= n.max_hp()
                     && n.moves <= 5_000_000,
                 "invalid NPC statistics"
             );
+            if let Some(mission) = &n.field_role {
+                ensure!(saved.npcs.iter().filter_map(|giver|giver.quest.as_ref()).any(|q|{
+                    q.id==*mission && matches!(&q.evidence,
+                        Some(super::QuestEvidence::Field{progress:super::FieldProgress::Eliminate{npc,..},..}) if *npc==n.id)
+                }),"invalid assignment target");
+            }
             n.needs.validate(n.hp)?;
             kills += u64::from(n.kills);
             let map = self.zone_map(&n.zone).context("unknown NPC zone")?;

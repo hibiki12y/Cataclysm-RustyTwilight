@@ -1,0 +1,355 @@
+//! Resolve only mission goals with a concrete target, location and action.
+//! The ordinary mission loader still owns rewards, followups and deadlines.
+use super::{coordinate, effects, optional_text, text, CommunityCatalog, Fingerprint, Goal, Rules};
+use crate::Point;
+use anyhow::{ensure, Context, Result};
+use serde::Serialize;
+use serde_json::Value;
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+pub struct Assignment {
+    pub giver: String,
+    pub map: String,
+    pub at: Point,
+    pub action: Objective,
+    pub(crate) updates: Vec<Value>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Objective {
+    Hunt {
+        monster: String,
+        pack: [u16; 2],
+        all: bool,
+        group: Option<String>,
+    },
+    Rescue {
+        monster: String,
+        tool: String,
+        pack: [u16; 2],
+    },
+    Terminal {
+        action: String,
+        item: Option<String>,
+    },
+    Dialogue {
+        variable: String,
+        contacts: Vec<String>,
+        required: u16,
+        item: Option<String>,
+    },
+    Eliminate {
+        template: String,
+    },
+    Safety,
+}
+
+fn issuer(id: &str, rules: &Rules) -> Option<String> {
+    // The three non-chain entries come from dialogue and the opening
+    // scenario. Choose the actual BN resident when one is named.
+    let giver = match id {
+        "MISSION_BEGGAR_2_PERMISSION" => "refugee_beggar2",
+        "MISSION_FREE_MERCHANTS_HUB_DELIVERY_1" => "evac_merchant",
+        _ => rules
+            .templates
+            .values()
+            .find_map(|t| {
+                let mut mission = t.mission.as_deref();
+                for _ in 0..=rules.missions.len() {
+                    let current = mission?;
+                    if current == id {
+                        return Some(t.id.as_str());
+                    }
+                    mission = rules.missions.get(current)?.followup.as_deref();
+                }
+                None
+            })
+            .unwrap_or("NPC_evac_shelter_survivor"),
+    };
+    rules
+        .templates
+        .contains_key(giver)
+        .then(|| giver.to_owned())
+}
+
+fn point(row: &Value) -> Option<Point> {
+    let x = coordinate(&row["x"])?;
+    let y = coordinate(&row["y"])?;
+    (x < 24 && y < 24).then_some(Point { x, y })
+}
+
+impl Assignment {
+    pub(super) fn read(id: &str, row: &Value, rules: &Rules) -> Option<Self> {
+        let giver = issuer(id, rules)?;
+        let start = &row["start"];
+        let goal = text(&row["goal"]);
+        let mut at = Point { x: 12, y: 12 };
+        let mut map =
+            optional_text(&start["assign_mission_target"]["om_terrain"]).unwrap_or_default();
+        let hunt = |name: &str| Objective::Hunt {
+            monster: name.to_owned(),
+            pack: [1, 1],
+            all: false,
+            group: None,
+        };
+        let terminal = |action: &str, item: Option<&str>| Objective::Terminal {
+            action: action.into(),
+            item: item.map(str::to_owned),
+        };
+        let action = match (goal, text(start)) {
+            ("MGOAL_KILL_MONSTER", "place_zombie_mom") => {
+                map = "house_01".into();
+                hunt("mon_zombie")
+            }
+            ("MGOAL_KILL_NEMESIS", "kill_nemesis") => {
+                map = "field".into();
+                hunt("mon_zombie_nemesis")
+            }
+            ("MGOAL_FIND_MONSTER", "place_dog") => {
+                map = "house_01".into();
+                Objective::Rescue {
+                    monster: "mon_dog".into(),
+                    tool: "dog_whistle".into(),
+                    pack: [1, 1],
+                }
+            }
+            ("MGOAL_KILL_MONSTER" | "MGOAL_KILL_MONSTERS" | "MGOAL_FIND_MONSTER", _) => {
+                let mut targets = effects(&start["update_mapgen"])
+                    .flat_map(|update| effects(&update["place_monster"]))
+                    .filter(|entry| entry["target"] == true);
+                let target = targets.next()?;
+                if targets.next().is_some() {
+                    return None;
+                }
+                at = point(target)?;
+                let monster = optional_text(&target["monster"])
+                    .or_else(|| optional_text(&target["group"]))?;
+                let pack = match target.get("pack_size") {
+                    None => [1, 1],
+                    Some(v) if v.is_number() => [u16::try_from(v.as_u64()?).ok()?; 2],
+                    Some(v) => serde_json::from_value(v.clone()).ok()?,
+                };
+                if !(1..=32).contains(&pack[0]) || !(pack[0]..=32).contains(&pack[1]) {
+                    return None;
+                }
+                if goal == "MGOAL_FIND_MONSTER" {
+                    let tool =
+                        effects(&start["effect"]).find_map(|e| optional_text(&e["u_buy_item"]))?;
+                    Objective::Rescue {
+                        monster,
+                        tool,
+                        pack,
+                    }
+                } else {
+                    let group = effects(&start["update_mapgen"])
+                        .flat_map(|update| effects(&update["place_monsters"]))
+                        .find(|e| e["target"] == true)
+                        .and_then(|e| optional_text(&e["monster"]));
+                    Objective::Hunt {
+                        monster,
+                        pack,
+                        all: goal == "MGOAL_KILL_MONSTERS",
+                        group,
+                    }
+                }
+            }
+            ("MGOAL_ASSASSINATE", _) => {
+                let (entry, target) = effects(&start["update_mapgen"]).find_map(|entry| {
+                    effects(&entry["place_npcs"])
+                        .find(|n| n["target"] == true)
+                        .map(|target| (entry, target))
+                })?;
+                let template = optional_text(&target["class"])?;
+                rules.templates.get(&template)?;
+                at = point(target)?;
+                if let Some(m) = optional_text(&entry["om_terrain"]) {
+                    map = m;
+                }
+                Objective::Eliminate { template }
+            }
+            ("MGOAL_GO_TO", "find_safety") => {
+                map = "field".into();
+                Objective::Safety
+            }
+            ("MGOAL_FIND_ANY_ITEM", "place_npc_software") => {
+                map = "house_01".into();
+                terminal("download_software", Some("software_useless"))
+            }
+            ("MGOAL_FIND_ANY_ITEM", s @ ("create_lab_console" | "create_ice_lab_console")) => {
+                map = if s == "create_lab_console" {
+                    "lab"
+                } else {
+                    "ice_lab"
+                }
+                .into();
+                terminal("download_software", Some(row["item"].as_str()?))
+            }
+            ("MGOAL_COMPUTER_TOGGLE", _) => match id {
+                "MISSION_OLD_GUARD_NEC_COMMO_2" => {
+                    map = "shelter_2".into();
+                    at = Point { x: 10, y: 9 };
+                    terminal("complete_disable_external_power", None)
+                }
+                "MISSION_OLD_GUARD_NEC_COMMO_3" | "MISSION_OLD_GUARD_NEC_COMMO_4" => {
+                    let first = id.ends_with("_3");
+                    map = if first {
+                        "station_radio"
+                    } else {
+                        "station_radio_1"
+                    }
+                    .into();
+                    at = Point {
+                        x: if first { 17 } else { 18 },
+                        y: 13,
+                    };
+                    terminal("repeater_mod", Some("radio_repeater_mod"))
+                }
+                _ => return None,
+            },
+            ("MGOAL_CONDITION", _) => {
+                let c = &row["goal_condition"];
+                let variable = optional_text(&c["u_has_var"])
+                    .or_else(|| optional_text(&c["u_compare_var"]))?;
+                let (contacts, required, item) = match variable.as_str() {
+                    "Dave_Permission" if c["value"] == "yes" && c["type"] == "mission" => {
+                        map = "evac_center_19".into();
+                        (vec!["evac_merchant"], 1, None)
+                    }
+                    "completed_free_merchants_hub_delivery_1"
+                        if c["context"] == "intercom" && c["value"] == "yes" =>
+                    {
+                        (vec!["robofac_intercom"], 1, Some("fema_data".to_owned()))
+                    }
+                    "Boris_mission_1" if c["context"] == "cleanup_promises" && c["op"] == ">=" => {
+                        map = "evac_center_19".into();
+                        (
+                            vec![
+                                "refugee_DanaNunez",
+                                "refugee_GarryVilleneuve",
+                                "refugee_GuneetSingh",
+                                "refugee_FatimaalJadir",
+                                "refugee_AleeshaSeward",
+                                "refugee_UyenTran",
+                            ],
+                            u16::try_from(c["value"].as_u64()?).ok()?,
+                            None,
+                        )
+                    }
+                    _ => return None,
+                };
+                if required == 0
+                    || usize::from(required) > contacts.len()
+                    || !contacts.iter().all(|id| rules.templates.contains_key(*id))
+                {
+                    return None;
+                }
+                Objective::Dialogue {
+                    variable,
+                    contacts: contacts.into_iter().map(str::to_owned).collect(),
+                    required,
+                    item,
+                }
+            }
+            _ => return None,
+        };
+        (!map.is_empty()).then_some(Self {
+            giver,
+            map,
+            at,
+            action,
+            updates: effects(&start["update_mapgen"])
+                .filter(|u| u.is_object())
+                .cloned()
+                .collect(),
+        })
+    }
+}
+
+impl CommunityCatalog {
+    /// Campaigns without an explicit assignment retain the v36 objective
+    /// table. Its fingerprint predates map-bound creatures and terminals.
+    pub fn standard(&self) -> Self {
+        let mut rules = self.0.as_ref().clone();
+        for m in rules.missions.values_mut() {
+            if matches!(m.goal, Goal::Assignment(_)) {
+                m.goal = Goal::Unsupported;
+            }
+        }
+        rules.hash = rules.standard_hash;
+        Self(Arc::new(rules))
+    }
+
+    /// Start at one named step without granting any previous step's credit.
+    /// A new catalog belongs exclusively to this campaign and its reloads.
+    pub fn with_assignment(&self, id: &str, giver: Option<&str>) -> Result<(Self, String)> {
+        let Goal::Assignment(task) = &self.missions().get(id).context("unknown mission")?.goal
+        else {
+            anyhow::bail!("mission has no field assignment")
+        };
+        let owner = giver.unwrap_or(&task.giver);
+        ensure!(
+            owner == task.giver || task.giver == "NPC_evac_shelter_survivor",
+            "incorrect mission giver"
+        );
+        let mut rules = self.0.as_ref().clone();
+        let npc = rules
+            .templates
+            .get_mut(owner)
+            .context("unknown mission giver")?;
+        ensure!(
+            !npc.hostile && !rules.factions[&npc.faction].hostile,
+            "hostile mission giver"
+        );
+        npc.mission = Some(id.into());
+        let class = npc.class.clone();
+        let mut current = Some(id.to_owned());
+        let mut enabled = std::collections::BTreeSet::new();
+        while let Some(key) = current.filter(|key| enabled.insert(key.clone())) {
+            let Some(def) = rules.missions.get_mut(&key) else {
+                break;
+            };
+            if let Goal::Assignment(a) = &mut def.goal {
+                let give = match &mut a.action {
+                    Objective::Rescue { tool, .. } => Some(tool.clone()),
+                    Objective::Terminal { action, item } if action == "download_software" => {
+                        if key == "MISSION_GET_SOFTWARE" {
+                            *item = Some(
+                                match class.as_str() {
+                                    "NC_HACKER" => "software_hacking",
+                                    "NC_DOCTOR" => "software_medical",
+                                    "NC_SCIENTIST" => "software_math",
+                                    _ => "software_useless",
+                                }
+                                .into(),
+                            );
+                        }
+                        Some("usb_drive".into())
+                    }
+                    Objective::Terminal { action, item } if action == "repeater_mod" => {
+                        item.clone()
+                    }
+                    _ => None,
+                };
+                if let Some(item) = give.filter(|it| !def.supplies.iter().any(|g| &g.item == it)) {
+                    def.supplies.push(super::Gift {
+                        item,
+                        count: 1,
+                        container: None,
+                    });
+                }
+            }
+            current = def.followup.clone();
+        }
+        for def in rules.missions.values_mut() {
+            if !enabled.contains(&def.id) && matches!(def.goal, Goal::Assignment(_)) {
+                def.goal = Goal::Unsupported;
+            }
+        }
+        let mut fp = Fingerprint::new();
+        fp.record(&(&rules, id, owner))?;
+        rules.hash = fp.finish();
+        Ok((Self(Arc::new(rules)), owner.into()))
+    }
+}

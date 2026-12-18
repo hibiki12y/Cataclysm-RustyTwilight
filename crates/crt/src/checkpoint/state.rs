@@ -161,8 +161,21 @@ impl MissionState {
                     && !npc.hostile
                     && report.moves > 0
                     && report.moves <= now
-                    && report.input!=CommunityInput::Mission
-                    && (report.input!=CommunityInput::Talk || game.world.npcs().any(|giver|matches!(giver.quest.as_ref().and_then(|q|q.evidence.as_ref()), Some(crt_core::community::QuestEvidence::Person{npc,spoken:true,..}) if *npc==report.id)))
+                    && report.input != CommunityInput::Mission
+                    && (report.input != CommunityInput::Talk
+                        || game.world.npcs().any(|giver| {
+                            use crt_core::community::{FieldProgress, QuestEvidence};
+                            match giver.quest.as_ref().and_then(|q| q.evidence.as_ref()) {
+                                Some(QuestEvidence::Person {
+                                    npc, spoken: true, ..
+                                }) => *npc == report.id,
+                                Some(QuestEvidence::Field {
+                                    progress: FieldProgress::Dialogue { agreed, .. },
+                                    ..
+                                }) => agreed.contains(&report.id),
+                                _ => false,
+                            }
+                        }))
                     && (report.completed.is_some() == done)
                     && report
                         .completed

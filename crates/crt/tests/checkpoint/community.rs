@@ -211,3 +211,51 @@ fn selected_quest_giver_pays_once_and_remembers_the_next_offer() {
         "",
     ]);
 }
+
+/// Starting at a named assignment must preserve its original giver and
+/// its physical supplies when a different process accepts the saved offer.
+#[test]
+fn field_assignment_resumes_before_accepting_and_after_receiving_the_drive() {
+    let crt = Sandbox::new("");
+    let mission = "MISSION_GET_SOFTWARE";
+    let start = crt.replay(&[
+        "--campaign",
+        "--quest-id",
+        mission,
+        "--replay",
+        "\"a",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(start["quest_id"], mission);
+    assert_eq!(start["quest_site"]["map"], "house_01");
+    assert_eq!(start["npcs"][0]["quest"]["status"], "offered");
+    let active = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(active["npcs"][0]["quest"]["status"], "active");
+    assert_eq!(active["community_report"]["received"], 1);
+    assert_eq!(
+        active["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|it| it["id"] == "usb_drive" && it["position"] == active["player"])
+            .count(),
+        1
+    );
+    assert_eq!(active, crt.replay(&["--load", SAVE, "--replay", ""]));
+    for invalid in [
+        &["--quest-id", mission, "--replay", ""][..],
+        &["--campaign", "--quest-id", "MISSION_NULL", "--replay", ""],
+        &[
+            "--campaign",
+            "--quest-id",
+            mission,
+            "--site",
+            "hospital",
+            "--replay",
+            "",
+        ],
+    ] {
+        crt.reject(invalid);
+    }
+}

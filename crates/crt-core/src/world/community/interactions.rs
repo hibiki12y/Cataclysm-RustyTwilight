@@ -42,7 +42,7 @@ pub struct NpcReport {
 }
 
 impl World<'_> {
-    fn can_talk(&self, id: u32) -> Result<()> {
+    pub(super) fn can_talk(&self, id: u32) -> Result<()> {
         let npc = self.npc(id).context("unknown NPC")?;
         ensure!(
             self.hp > 0
@@ -114,7 +114,7 @@ impl World<'_> {
         Some((raw / 100).max(1) as u32)
     }
 
-    fn earn_trust(&mut self, id: u32, points: i16) {
+    pub(super) fn earn_trust(&mut self, id: u32, points: i16) {
         let community = self.community.as_mut().expect("enabled");
         let faction = &community.state.npcs[id as usize - 1].faction;
         let r = community.state.factions.get_mut(faction).expect("faction");
@@ -277,6 +277,16 @@ impl World<'_> {
                     def.goal != Goal::Unsupported,
                     "unsupported mission objective"
                 );
+                if matches!(def.goal, Goal::Assignment(_)) {
+                    ensure!(
+                        !self.npcs().any(|other| other.id != id
+                            && (other.completed.contains(&quest.id)
+                                || other.quest.as_ref().is_some_and(
+                                    |q| q.id == quest.id && q.status != QuestStatus::Offered
+                                ))),
+                        "assignment already claimed"
+                    );
+                }
                 let now = self.elapsed_moves;
                 let deadline = def.deadline_days.map(|[low, high]| {
                     let seconds = u64::from(low) * 86400
@@ -297,6 +307,9 @@ impl World<'_> {
                 let kills = q.kills;
                 let def = self.npc_quest(id).context("unknown mission")?.clone();
                 self.fulfill(id, &def.goal, &skills, kills >= def.kills)?;
+                if matches!(def.goal, Goal::Assignment(_)) {
+                    self.finish_field(id)?;
+                }
                 self.pay_gifts(&def.rewards, report)?;
                 report.message = def.success;
                 report.completed = Some(def.id.clone());
@@ -353,7 +366,7 @@ impl World<'_> {
                 self.quest_days() >= u64::from(*days),
                 "not enough days have passed"
             ),
-            Goal::Visit(_) | Goal::Person { .. } => ensure!(
+            Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_) => ensure!(
                 self.objective_met(giver, goal),
                 "mission objective not reached"
             ),

@@ -52,10 +52,10 @@ impl World<'_> {
         for (slot, actor) in initial.zombies.iter_mut().enumerate() {
             // A lab reader removes its turrets without a kill or a corpse.
             // The settlement record was checked against this generated zone.
-            if self.is_retired(id, slot) {
+            if self.is_retired(id, slot) || self.rescued_slot(id) == Some(slot) {
                 ensure!(
                     !present.contains(&slot) && !z.changed.contains_key(&slot),
-                    "invalid history for a deactivated turret"
+                    "invalid history for an evacuated creature or deactivated turret"
                 );
                 continue;
             }
