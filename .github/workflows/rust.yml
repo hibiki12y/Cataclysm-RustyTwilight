@@ -34,3 +34,8 @@ jobs:
           cargo +stable clippy --locked --workspace --all-targets -- -D warnings
       - name: Test the engine and terminal client
         run: cargo +${{ matrix.rust }} test --locked --workspace
+      - name: Replay 1,024 valleys and generate every supported map
+        if: matrix.rust == 'stable'
+        run: |
+          cargo +stable test --locked --release --bin crt valley_seed_sweep -- --ignored
+          cargo +stable test --locked --release --test library mapgen_id_sweep -- --ignored
