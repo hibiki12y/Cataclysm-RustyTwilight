@@ -2,6 +2,8 @@
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "game.h"
+#include "itype.h"
+#include "iuse_actor.h"
 #include "json.h"
 #include "map/map.h"
 #include "map/mapbuffer.h"
@@ -23,6 +25,26 @@
 #include <string>
 
 namespace {
+
+/// Read the finalized item types and the actual heal action, before character skill modifiers.
+auto write_items(JsonOut& json) -> void {
+    const auto battery = itype_id("medium_battery_cell");
+    const auto bandages = itype_id("bandages");
+    REQUIRE(battery.is_valid());
+    REQUIRE(battery->magazine.get() != nullptr);
+    REQUIRE(bandages.is_valid());
+    REQUIRE(bandages->comestible.get() != nullptr);
+    const auto* use = bandages->get_use("heal");
+    REQUIRE(use != nullptr);
+    const auto* heal = dynamic_cast<const heal_actor*>(use->get_actor_ptr());
+    REQUIRE(heal != nullptr);
+    json.start_object();
+    json.member("medium_battery_cell.capacity", battery->magazine->capacity);
+    json.member("bandages.charges", bandages->charges_default());
+    json.member("bandages.use_action.bandages_power", heal->bandages_power);
+    json.member("bandages.use_action.move_cost", heal->move_cost);
+    json.end_object();
+}
 
 /// Read the finalized base type before any spawned monster receives individual modifiers.
 auto write_zombie(JsonOut& json) -> void {
@@ -174,6 +196,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_layer(json, furn_t::get_all());
     json.member("mon_zombie");
     write_zombie(json);
+    json.member("items");
+    write_items(json);
     json.member("lines");
     write_lines(json);
     json.member("steps");

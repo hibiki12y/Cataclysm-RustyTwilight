@@ -15,6 +15,8 @@ struct Reference {
     terrain: BTreeMap<String, Value>,
     furniture: BTreeMap<String, Value>,
     mon_zombie: BTreeMap<String, u16>,
+    // BN stores the heal actor's bandages_power as a float. Do not round it to a CRT integer.
+    items: BTreeMap<String, f64>,
     lines: Vec<Line>,
     steps: Vec<Step>,
     maps: BTreeMap<String, Vec<[String; 2]>>,
@@ -63,27 +65,49 @@ fn compare_layer<'a>(
     Ok(())
 }
 
-/// Compare the basic zombie's input stats independently of the combat simulation.
-fn compare_zombie(data: &Catalog, expected: &BTreeMap<String, u16>) -> Result<()> {
-    let zombie = data.zombie().context("Rust missing mon_zombie")?;
-    let fields = [
-        ("hp", zombie.hp),
-        ("speed", zombie.speed),
-        ("vision_night", zombie.vision_night),
-        ("melee_dice", u16::from(zombie.melee_dice)),
-        ("melee_dice_sides", u16::from(zombie.melee_dice_sides)),
-    ];
+/// Check the exact input fields independently of CRT's combat and treatment rules.
+fn compare_fields<T: PartialEq + std::fmt::Display, const N: usize>(
+    group: &str,
+    expected: &BTreeMap<String, T>,
+    fields: [(&str, T); N],
+) -> Result<()> {
     for (name, rust) in fields {
         let bn = expected
             .get(name)
-            .with_context(|| format!("BN missing mon_zombie {name}"))?;
-        ensure!(*bn == rust, "mon_zombie {name}: BN {bn}, Rust {rust}");
+            .with_context(|| format!("BN missing {group} {name}"))?;
+        ensure!(*bn == rust, "{group} {name}: BN {bn}, Rust {rust}");
     }
-    ensure!(
-        expected.len() == fields.len(),
-        "unexpected mon_zombie fields"
-    );
+    ensure!(expected.len() == N, "unexpected {group} fields");
     Ok(())
+}
+
+fn compare_stats(data: &Catalog, reference: &Reference) -> Result<()> {
+    let zombie = data.zombie().context("Rust missing mon_zombie")?;
+    compare_fields(
+        "mon_zombie",
+        &reference.mon_zombie,
+        [
+            ("hp", zombie.hp),
+            ("speed", zombie.speed),
+            ("vision_night", zombie.vision_night),
+            ("melee_dice", u16::from(zombie.melee_dice)),
+            ("melee_dice_sides", u16::from(zombie.melee_dice_sides)),
+        ],
+    )?;
+    let capacity = data
+        .battery_capacity()
+        .context("Rust missing medium_battery_cell")?;
+    let pack = data.bandage().context("Rust missing bandages")?;
+    compare_fields(
+        "items",
+        &reference.items,
+        [
+            ("medium_battery_cell.capacity", f64::from(capacity)),
+            ("bandages.charges", f64::from(pack.charges)),
+            ("bandages.use_action.bandages_power", f64::from(pack.power)),
+            ("bandages.use_action.move_cost", f64::from(pack.move_cost)),
+        ],
+    )
 }
 
 fn compare_step(data: &Catalog, step: &Step) -> Result<()> {
@@ -157,7 +181,7 @@ fn main() -> Result<()> {
     let (data, maps) = Catalog::load_with_maps(Path::new("data/json"))?;
     compare_layer(&reference.terrain, data.terrains(), "t_null")?;
     compare_layer(&reference.furniture, data.furnishings(), "f_null")?;
-    compare_zombie(&data, &reference.mon_zombie)?;
+    compare_stats(&data, &reference)?;
     ensure!(
         !reference.lines.is_empty() && !reference.steps.is_empty(),
         "missing BN samples"
@@ -175,10 +199,11 @@ fn main() -> Result<()> {
     }
     let squares = compare_maps(&data, &maps, &reference)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} lines, {} steps and {squares} map squares.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} lines, {} steps and {squares} map squares.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.mon_zombie.len(),
+        reference.items.len(),
         reference.lines.len(),
         reference.steps.len()
     );
