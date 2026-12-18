@@ -104,6 +104,8 @@ fn direction_for_key(key: char) -> Option<Direction> {
     })
 }
 
+const COMMAND_TAIL: usize = 128 * 1024;
+
 /// The terminal and headless replays share the same key-to-action mapping.
 pub struct Session<'a> {
     pub(crate) initial: Mission<'a>,
@@ -142,6 +144,35 @@ impl<'a> Session<'a> {
         &self.commands
     }
 
+    /// A direct save needs the last successful boundary so the next action
+    /// can replace failed feedback. Retain a bounded tail for diagnostics.
+    pub(crate) fn recent_commands(&self) -> (&str, usize) {
+        let offset = self.committed.saturating_sub(COMMAND_TAIL);
+        (&self.commands[offset..], self.committed - offset)
+    }
+
+    pub(crate) fn restore_commands(&mut self, commands: &str, committed: usize) -> Result<()> {
+        ensure!(
+            commands.is_ascii()
+                && committed <= commands.len()
+                && committed <= COMMAND_TAIL
+                && commands.len() - committed <= 1024,
+            "invalid saved command boundary"
+        );
+        self.commands = commands.to_owned();
+        self.committed = committed;
+        Ok(())
+    }
+
+    fn commit_commands(&mut self) {
+        // Older action-only files are limited to 1 MiB and must be compared
+        // verbatim on upgrade. Trim longer live histories in blocks.
+        if self.commands.len() > 1024 * 1024 {
+            self.commands.drain(..self.commands.len() - COMMAND_TAIL);
+        }
+        self.committed = self.commands.len();
+    }
+
     /// A crossing is a mission operation shared by two maps. On a rejected
     /// attempt keep the previous command and show the gate on the live HUD.
     fn travel(&mut self, key: char) -> Result<()> {
@@ -157,7 +188,7 @@ impl<'a> Session<'a> {
             self.legacy_pickup = None;
             self.commands.truncate(self.committed);
             self.commands.push(key);
-            self.committed = self.commands.len();
+            self.commit_commands();
         }
         Ok(())
     }
@@ -230,7 +261,7 @@ impl<'a> Session<'a> {
             } else if cost == 0 && !matches!(outcome, Outcome::Dropped(_)) {
                 return;
             }
-            self.committed = self.commands.len();
+            self.commit_commands();
         }
     }
 

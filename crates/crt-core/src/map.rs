@@ -1,4 +1,7 @@
 mod route;
+mod snapshot;
+
+pub(crate) use snapshot::MapDelta;
 
 pub use route::Route;
 
@@ -58,6 +61,8 @@ pub struct Map<'a> {
     width: u16,
     height: u16,
     cells: Vec<Cell<'a>>,
+    // Only changed cells need their initial value for the map fingerprint.
+    originals: std::collections::BTreeMap<usize, Cell<'a>>,
 }
 
 impl<'a> Map<'a> {
@@ -73,6 +78,7 @@ impl<'a> Map<'a> {
             width,
             height,
             cells,
+            originals: Default::default(),
         }
     }
 
@@ -180,6 +186,12 @@ impl<'a> Map<'a> {
         let Some(changed) = self.door_transition(self.cells[index], open) else {
             return false;
         };
+        let before = *self.originals.entry(index).or_insert(self.cells[index]);
+        if before.terrain.id == changed.terrain.id
+            && before.furniture.map(|f| &f.id) == changed.furniture.map(|f| &f.id)
+        {
+            self.originals.remove(&index);
+        }
         self.cells[index] = changed;
         true
     }

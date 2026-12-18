@@ -1,0 +1,38 @@
+{
+  "game": {
+    "format": "crt-save-v1",
+    "version": "0.18.0",
+    "seed": 42,
+    "sector": "cave",
+    "survival": true,
+    "survivor": {
+      "strength": 8,
+      "dexterity": 8,
+      "melee": 0,
+      "stamina": 10000
+    },
+    "shelter_item": "bat_metal_bolted",
+    "pickup": "automatic",
+    "weapon_wear": "normal",
+    "injury_start": {
+      "wound": null
+    },
+    "combat": true,
+    "ranged": true,
+    "ranged_kit": "glock_19",
+    "actions": ":>*+**.;14*1.<",
+    "menu": {
+      "sort": "id",
+      "filter": "",
+      "editing": false,
+      "id": null,
+      "typing_id": false,
+      "count": null,
+      "aiming": false
+    },
+    "mode": "move",
+    "guide": false,
+    "rules": 9759461027102704719
+  },
+  "checksum": 10016369009860897139
+}

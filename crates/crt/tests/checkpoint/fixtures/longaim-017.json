@@ -1,0 +1,43 @@
+{
+  "game": {
+    "format": "crt-save-v1",
+    "version": "0.17.0",
+    "seed": 42,
+    "survival": true,
+    "survivor": {
+      "strength": 8,
+      "dexterity": 8,
+      "melee": 0,
+      "stamina": 10000
+    },
+    "shelter_item": "bat_metal_bolted",
+    "pickup": "automatic",
+    "weapon_wear": "normal",
+    "injury_start": {
+      "wound": null
+    },
+    "combat": true,
+    "ranged": true,
+    "ranged_kit": "glock_19",
+    "aim": {
+      "target": {
+        "x": 105,
+        "y": 77
+      }
+    },
+    "actions": ":*666+*",
+    "menu": {
+      "sort": "id",
+      "filter": "",
+      "editing": false,
+      "id": null,
+      "typing_id": false,
+      "count": null,
+      "aiming": false
+    },
+    "mode": "aim",
+    "guide": false,
+    "rules": 2374094151865184724
+  },
+  "checksum": 4598361705608907673
+}

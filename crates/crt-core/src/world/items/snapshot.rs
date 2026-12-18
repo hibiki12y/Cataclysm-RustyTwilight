@@ -1,0 +1,438 @@
+//! Store physical batches, not the derived inventory counts, ground piles or
+//! load. Rebuild those indexes from checked disjoint ranges on restoration.
+
+use std::collections::BTreeMap;
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::{
+    ammunition::{Installed, Load},
+    Batch, Ground, Item, Items, LiquidStack, World,
+};
+use crate::{fingerprint::Fingerprint, Catalog, Map, Point, Side};
+
+const MAX_OBJECTS: u64 = 1 << 20;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct Inventory {
+    pub(in crate::world) last_id: u64,
+    carried: Vec<Record>,
+    weapon: Option<u64>,
+    worn: Vec<u64>,
+    shield_side: Option<Side>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Object {
+    id: u64,
+    kind: String,
+    count: u16,
+    position: Option<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    liquid: Option<(u64, String, u16)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    charges: Option<u32>,
+    damage: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct Record {
+    object: Object,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    magazine: Option<Object>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    load: Option<(String, u16)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    loose: Option<u16>,
+}
+
+/// Track ranges, never allocate by id. A long game may have very few live
+/// objects and large gaps left by spent items.
+#[derive(Default)]
+pub(in crate::world) struct Ids {
+    ranges: BTreeMap<u64, u64>,
+    live: u64,
+}
+
+impl Ids {
+    fn reserve(&mut self, first: u64, count: u16, last: u64) -> Result<()> {
+        ensure!(first > 0 && count > 0, "empty item range");
+        let end = first
+            .checked_add(u64::from(count) - 1)
+            .context("item id overflow")?;
+        ensure!(
+            end <= last
+                && self
+                    .ranges
+                    .range(..=end)
+                    .next_back()
+                    .map_or(true, |(_, &prior)| prior < first),
+            "overlapping or unallocated item id {first}"
+        );
+        self.live += u64::from(count);
+        ensure!(self.live <= MAX_OBJECTS, "too many live items");
+        self.ranges.insert(first, end);
+        Ok(())
+    }
+}
+
+pub(in crate::world) fn resolve(data: &Catalog, id: &str) -> Result<Item> {
+    // A terrain-only scenario can use the seven built-in ids without a
+    // corresponding catalog kind. Never reinterpret a missing dynamic id.
+    data.item_kind(id)
+        .or_else(|| Item::ALL.into_iter().find(|i| i.builtin_id() == Some(id)))
+        .with_context(|| format!("unknown saved item {id}"))
+}
+
+impl World<'_> {
+    /// Hash each live type once, in BN name order. Parked maps, installed
+    /// magazines and a monster's pre-rolled loot can introduce new types
+    /// after character creation. A catalog index may change between runs.
+    pub(in crate::world) fn item_rules(&self) -> Result<u64> {
+        let data = self.map.catalog();
+        let parked = self.zones.parked.values();
+        let mut kinds = BTreeMap::new();
+        let mut add = |kind| {
+            kinds.insert(data.item_id(kind), kind);
+        };
+        let mut count = 0u64;
+        for batch in self
+            .items
+            .batches
+            .values()
+            .chain(parked.clone().flat_map(|z| z.ground.batches.values()))
+            .chain(self.items.ammo.installed.values().map(|mag| &mag.batch))
+        {
+            add(batch.kind);
+            count += u64::from(batch.units());
+            if let Some(stack) = batch.contents {
+                add(stack.kind);
+                count += 1;
+            }
+            ensure!(count <= MAX_OBJECTS, "too many live items");
+        }
+        for load in self.items.ammo.loads.values() {
+            add(load.ammo);
+        }
+        for actor in self.zombies.iter().chain(parked.flat_map(|z| &z.monsters)) {
+            for &(kind, _) in actor.death_loot() {
+                add(kind);
+            }
+        }
+        for bomb in self.active_explosives() {
+            add(resolve(data, &bomb.item_id)?);
+        }
+        let mut hash = Fingerprint::new();
+        for (id, kind) in kinds {
+            let definition = self.item_definition(kind);
+            hash.record(&(
+                id,
+                definition,
+                self.weapon_stats(kind),
+                self.armor_stats(kind),
+            ))?;
+            if self.combat_enabled() {
+                hash.record(&(
+                    self.weapon_durability(kind),
+                    self.armor_profile(kind),
+                    definition.map(|d| d.conductive),
+                ))?;
+            }
+            if self.ranged_enabled() {
+                hash.record(&(
+                    data.gun_stats(kind),
+                    data.ammo_stats(kind),
+                    data.magazine_stats(kind),
+                    data.explosion_stats(kind),
+                    data.thrown_damage(kind),
+                ))?;
+            }
+        }
+        Ok(hash.finish())
+    }
+
+    fn save_object(&self, id: u64, batch: Batch) -> Object {
+        Object {
+            id,
+            kind: self.item_id(batch.kind).to_owned(),
+            count: batch.count,
+            position: batch.position,
+            charges: batch.battery_charges,
+            damage: batch.damage,
+            liquid: batch
+                .contents
+                .map(|l| (l.id, self.item_id(l.kind).to_owned(), l.charges)),
+        }
+    }
+
+    fn save_record(&self, (id, batch): (u64, Batch)) -> Record {
+        let ammo = &self.items.ammo;
+        let magazine = ammo
+            .installed
+            .get(&id)
+            .map(|mag| self.save_object(mag.id, mag.batch));
+        let holder = magazine.as_ref().map_or(id, |m| m.id);
+        Record {
+            object: self.save_object(id, batch),
+            magazine,
+            load: ammo
+                .loads
+                .get(&holder)
+                .map(|load| (self.item_id(load.ammo).to_owned(), load.rounds)),
+            loose: ammo.loose.get(&id).copied(),
+        }
+    }
+
+    pub(in crate::world) fn save_inventory(&self) -> Inventory {
+        Inventory {
+            last_id: self.items.last_id,
+            carried: self
+                .items
+                .batches()
+                .filter(|(_, b)| b.position.is_none())
+                .map(|it| self.save_record(it))
+                .collect(),
+            weapon: self.items.weapon,
+            worn: self.worn_armor_ids().collect(),
+            shield_side: self.shield_side(),
+        }
+    }
+
+    pub(in crate::world) fn save_ground(&self, parked: Option<&Ground>) -> Vec<Record> {
+        let batches = parked.map_or(&self.items.batches, |g| &g.batches);
+        batches
+            .iter()
+            .filter(|(_, b)| b.position.is_some())
+            .map(|(&id, &batch)| self.save_record((id, batch)))
+            .collect()
+    }
+
+    fn restore_object(&mut self, obj: &Object, ids: &mut Ids, installed: bool) -> Result<Batch> {
+        let data = self.map.catalog();
+        let kind = resolve(data, &obj.kind)?;
+        let def = self.item_definition(kind);
+        ensure!(
+            def.is_some() || kind == Item::Battery,
+            "missing item definition {}",
+            obj.kind
+        );
+        let mut batch = Batch {
+            kind,
+            position: obj.position,
+            count: obj.count,
+            contents: None,
+            battery_charges: obj.charges,
+            damage: obj.damage,
+        };
+        ids.reserve(obj.id, batch.units(), self.items.last_id)?;
+        ensure!(
+            obj.count > 0 && (!installed || (obj.count == 1 && obj.position.is_none())),
+            "invalid object count or installed magazine"
+        );
+        match (obj.charges, def.and_then(|d| d.battery)) {
+            (None, None) => {}
+            (Some(level), Some(cell)) if level <= cell.capacity => {}
+            _ => anyhow::bail!("invalid battery charge for {}", obj.kind),
+        }
+        if obj.damage > 0 {
+            let max = self
+                .weapon_durability(kind)
+                .map_or(0, |d| d.max_damage)
+                .max(self.armor_profile(kind).map_or(0, |p| p.max_damage));
+            ensure!(
+                obj.damage <= max && batch.units() == 1,
+                "invalid item damage"
+            );
+        }
+        if let Some((id, name, charges)) = &obj.liquid {
+            let host = def.context("missing container")?;
+            let slot = host.container.context("liquid without a container")?;
+            let liquid = resolve(data, name)?;
+            let content = self.item_definition(liquid).context("missing liquid")?;
+            ensure!(
+                !host.count_by_charges
+                    && batch.units() == 1
+                    && slot.seals
+                    && slot.watertight
+                    && content.liquid
+                    && content.count_by_charges
+                    && *charges > 0
+                    && content.volume_for(*charges) <= slot.capacity_ml,
+                "invalid container contents"
+            );
+            ids.reserve(*id, 1, self.items.last_id)?;
+            batch.contents = Some(LiquidStack {
+                id: *id,
+                kind: liquid,
+                charges: *charges,
+            });
+        }
+        let q = self.items.quantities.entry(kind).or_default();
+        q.total = q
+            .total
+            .checked_add(obj.count)
+            .context("saved quantity overflow")?;
+        if obj.position.is_none() && !installed {
+            q.carried += obj.count;
+        }
+        Ok(batch)
+    }
+
+    fn restore_record(&mut self, rec: &Record, ids: &mut Ids) -> Result<Batch> {
+        let batch = self.restore_object(&rec.object, ids, false)?;
+        let id = rec.object.id;
+        let data = self.map.catalog();
+        if rec.magazine.is_some() || rec.load.is_some() || rec.loose.is_some() {
+            ensure!(
+                self.ranged_enabled() && batch.units() == 1,
+                "unexpected ammunition state"
+            );
+        }
+        if let Some(rounds) = rec.loose {
+            ensure!(
+                rounds > 0
+                    && data.ammo_stats(batch.kind).is_some()
+                    && rec.magazine.is_none()
+                    && rec.load.is_none(),
+                "invalid loose ammunition"
+            );
+            self.items.ammo.loose.insert(id, rounds);
+        }
+        let gun = data.gun_stats(batch.kind);
+        let mut holder = id;
+        let mut magazine = None;
+        if let Some(mag) = &rec.magazine {
+            let gun = gun.context("magazine without gun")?;
+            let inserted = self.restore_object(mag, ids, true)?;
+            ensure!(
+                gun.accepts_magazine(&mag.kind) && data.magazine_stats(inserted.kind).is_some(),
+                "invalid installed magazine"
+            );
+            holder = mag.id;
+            magazine = Some(inserted.kind);
+            self.items.ammo.installed.insert(
+                id,
+                Installed {
+                    id: mag.id,
+                    batch: inserted,
+                },
+            );
+        }
+        if let Some((name, rounds)) = &rec.load {
+            let ammo = resolve(data, name)?;
+            let ammo_stats = data.ammo_stats(ammo).context("invalid ammunition")?;
+            let capacity = if let Some(gun) = gun {
+                ensure!(
+                    self.accepts_round(gun, magazine, ammo),
+                    "incompatible ammunition"
+                );
+                if let Some(mag) = magazine {
+                    data.magazine_stats(mag)
+                        .context("invalid magazine")?
+                        .capacity
+                } else if gun.reload_and_shoot {
+                    gun.clip_size.max(gun.ammo_to_fire)
+                } else {
+                    gun.clip_size
+                }
+            } else {
+                let mag = data
+                    .magazine_stats(batch.kind)
+                    .context("load without a magazine")?;
+                ensure!(mag.accepts_ammo(ammo_stats), "incompatible magazine load");
+                mag.capacity
+            };
+            ensure!(
+                *rounds > 0 && *rounds <= capacity,
+                "invalid loaded round count"
+            );
+            self.items.ammo.loads.insert(
+                holder,
+                Load {
+                    ammo,
+                    rounds: *rounds,
+                },
+            );
+        }
+        Ok(batch)
+    }
+
+    pub(in crate::world) fn restore_ground(
+        &mut self,
+        records: &[Record],
+        map: &Map<'_>,
+        ids: &mut Ids,
+    ) -> Result<Ground> {
+        let mut temp = Items::default();
+        for rec in records {
+            let position = rec.object.position.context("missing ground position")?;
+            ensure!(map.at(position).is_some(), "item outside zone");
+            let batch = self.restore_record(rec, ids)?;
+            temp.batches.insert(rec.object.id, batch);
+            temp.add_ground(position, batch.kind, batch.count);
+        }
+        Ok(Ground {
+            batches: temp.batches,
+            stacks: temp.ground,
+        })
+    }
+
+    pub(in crate::world) fn restore_inventory(
+        &mut self,
+        saved: &Inventory,
+        ids: &mut Ids,
+    ) -> Result<()> {
+        self.items = Items {
+            last_id: saved.last_id,
+            ..Default::default()
+        };
+        for rec in &saved.carried {
+            ensure!(
+                rec.object.position.is_none(),
+                "carried item has a ground position"
+            );
+            let batch = self.restore_record(rec, ids)?;
+            self.items.batches.insert(rec.object.id, batch);
+        }
+        for &id in saved.weapon.iter().chain(&saved.worn) {
+            let batch = self
+                .items
+                .batches
+                .get(&id)
+                .context("missing equipped item")?;
+            ensure!(
+                batch.units() == 1 && !self.items.equipped(id),
+                "item equipped twice or shared"
+            );
+            let kind = batch.kind;
+            if Some(id) == saved.weapon {
+                ensure!(self.weapon_stats(kind).is_some(), "invalid wielded weapon");
+                self.items.weapon = Some(id);
+            } else {
+                let stats = self.armor_stats(kind).context("invalid worn armor")?;
+                ensure!(self.free_armor_slot(kind, stats), "overlapping armor");
+                self.items.worn = self.wearing(id, stats);
+            }
+        }
+        ensure!(
+            self.worn_armor_ids().eq(saved.worn.iter().copied())
+                && self.shield_side().is_some() == saved.shield_side.is_some(),
+            "invalid clothing order or shield side"
+        );
+        if let Some(side) = saved.shield_side {
+            self.set_shield_side(self.shield_instance().context("missing shield")?, side);
+        }
+        ensure!(
+            !self.hands_restricted()
+                || !self
+                    .weapon_instance()
+                    .is_some_and(|id| self.is_two_handed(id)),
+            "invalid two-handed loadout"
+        );
+        Ok(())
+    }
+}

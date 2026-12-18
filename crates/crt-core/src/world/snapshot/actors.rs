@@ -1,0 +1,255 @@
+//! A monster's source slot fixes its kind, stats and pre-rolled death loot.
+//! Store only the live changes plus an identity check against regeneration.
+
+use std::collections::HashSet;
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use super::super::{items::snapshot::Record, zones::Zone, Monster, World};
+use crate::{
+    fingerprint::Fingerprint, map::MapDelta, Catalog, Cell, Point, ZombieKind, MOVES_PER_TURN,
+};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Kind {
+    id: String,
+    dynamic: bool,
+}
+
+impl Kind {
+    pub(super) fn save(kind: ZombieKind<'_>) -> Self {
+        Self {
+            id: kind.id().to_owned(),
+            dynamic: matches!(kind, ZombieKind::Dynamic(_)),
+        }
+    }
+
+    pub(super) fn resolve<'a>(&self, data: &'a Catalog) -> Result<ZombieKind<'a>> {
+        if self.dynamic {
+            return Ok(ZombieKind::Dynamic(
+                &data
+                    .monster_definition(&self.id)
+                    .context("unknown saved monster")?
+                    .id,
+            ));
+        }
+        ZombieKind::ALL
+            .into_iter()
+            .find(|k| k.id() == self.id)
+            .context("unknown fixed monster")
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Actor {
+    slot: usize,
+    kind: Kind,
+    rules: u64,
+    position: Point,
+    hp: u16,
+    bleeding: u16,
+    bleed_seconds: u32,
+    credit: u64,
+    last_seen: Option<(Point, u64)>,
+}
+
+fn fingerprint(actor: &Monster<'_>, data: &Catalog, combat: bool) -> Result<u64> {
+    let loot: Vec<_> = actor
+        .loot
+        .iter()
+        .map(|&(kind, count)| (data.item_id(kind), count))
+        .collect();
+    let mut hash = Fingerprint::new();
+    // Fixed valley actors only use their six base stats in the original
+    // mode. A changed dodge value must not invalidate shared-HP saves.
+    let def = if combat {
+        data.monster_definition(actor.kind.id())
+    } else {
+        actor.definition
+    };
+    let detailed = def.filter(|_| combat).map(|d| &d.combat);
+    hash.record(&(actor.stats, def, detailed, loot))?;
+    Ok(hash.finish())
+}
+
+impl Actor {
+    fn save(actor: &Monster<'_>, data: &Catalog, combat: bool) -> Result<Self> {
+        Ok(Self {
+            slot: actor.spawn_index,
+            kind: Kind::save(actor.kind),
+            rules: fingerprint(actor, data, combat)?,
+            position: actor.position,
+            hp: actor.hp,
+            bleeding: actor.bleeding,
+            bleed_seconds: actor.bleed_seconds,
+            credit: actor.credit,
+            last_seen: actor.last_seen,
+        })
+    }
+
+    fn restore<'a>(&self, initial: &World<'a>, now: u64, combat: bool) -> Result<Monster<'a>> {
+        let data = initial.map.catalog();
+        let source = initial
+            .zombies
+            .get(self.slot)
+            .context("unknown monster slot")?;
+        ensure!(
+            self.kind.resolve(data)? == source.kind
+                && fingerprint(source, data, combat)? == self.rules,
+            "monster rules changed"
+        );
+        let cell = initial
+            .map
+            .at(self.position)
+            .context("monster outside zone")?;
+        ensure!(
+            cell.move_cost().is_some()
+                && source
+                    .definition
+                    .map_or(true, |def| def.allows_water_depth(cell)),
+            "invalid monster position"
+        );
+        ensure!(
+            self.hp > 0 && self.hp <= source.stats.hp,
+            "invalid monster health"
+        );
+        let rule = data.injury_rules();
+        ensure!(
+            (self.bleeding == 0) == (self.bleed_seconds == 0)
+                && self.bleeding <= u16::from(rule.bleed_max_intensity)
+                && (rule.bleed_max_seconds == 0 || self.bleed_seconds <= rule.bleed_max_seconds),
+            "invalid monster bleeding"
+        );
+        // One step cannot cost more than a maximum-cost diagonal. Credit
+        // always falls below the cost of the next action after a live turn.
+        let max_credit = u64::from(u16::MAX) * 71 * u64::from(MOVES_PER_TURN);
+        ensure!(self.credit <= max_credit, "invalid monster move credit");
+        if let Some((point, until)) = self.last_seen {
+            ensure!(
+                initial.map.at(point).is_some()
+                    && until <= now.saturating_add(5 * u64::from(MOVES_PER_TURN)),
+                "invalid monster memory"
+            );
+        }
+        Ok(Monster {
+            position: self.position,
+            hp: self.hp,
+            bleeding: self.bleeding,
+            bleed_seconds: self.bleed_seconds,
+            credit: self.credit,
+            last_seen: self.last_seen,
+            ..source.clone()
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Area {
+    pub(super) id: String,
+    map: MapDelta,
+    player: Point,
+    charger: Option<Point>,
+    paused_at: u64,
+    unplaced: u64,
+    monsters: Vec<Actor>,
+    ground: Vec<Record>,
+}
+
+impl Area {
+    pub(super) fn save(w: &World<'_>, id: &str) -> Result<Self> {
+        let parked = w.zones.parked.get(id);
+        let (map, player, charger, paused_at, unplaced, monsters) = match parked {
+            Some(z) => (
+                &z.map,
+                z.player,
+                z.charger,
+                z.paused_at,
+                z.unplaced,
+                &z.monsters,
+            ),
+            None => (
+                &w.map,
+                w.player,
+                w.charger,
+                w.elapsed_moves,
+                w.unplaced_monsters,
+                &w.zombies,
+            ),
+        };
+        Ok(Self {
+            id: id.to_owned(),
+            map: map.delta(),
+            player,
+            charger,
+            paused_at,
+            unplaced,
+            monsters: monsters
+                .iter()
+                .map(|m| Actor::save(m, map.catalog(), w.combat_enabled()))
+                .collect::<Result<_>>()?,
+            ground: w.save_ground(parked.map(|z| &z.ground)),
+        })
+    }
+
+    pub(super) fn restore<'a>(
+        &self,
+        mut initial: World<'a>,
+        world: &mut World<'a>,
+        ids: &mut super::Ids,
+        active: bool,
+    ) -> Result<Zone<'a>> {
+        ensure!(
+            std::ptr::eq(initial.map.catalog(), world.map.catalog())
+                && initial.elapsed_moves == 0
+                && initial.zones.parked.is_empty(),
+            "expected an initial zone with the same catalog"
+        );
+        ensure!(
+            self.paused_at <= world.elapsed_moves
+                && (!active || self.paused_at == world.elapsed_moves),
+            "invalid zone clock"
+        );
+        initial.map.restore_delta(&self.map)?;
+        ensure!(
+            initial
+                .map
+                .at(self.player)
+                .and_then(Cell::move_cost)
+                .is_some(),
+            "invalid zone starting point"
+        );
+        ensure!(
+            self.charger == initial.charger && self.unplaced == initial.unplaced_monsters,
+            "zone setup changed"
+        );
+        ensure!(
+            self.monsters.len() <= initial.zombies.len(),
+            "too many monsters"
+        );
+        let mut previous = None;
+        let mut occupied = HashSet::from([self.player]);
+        let mut monsters = Vec::new();
+        for actor in &self.monsters {
+            ensure!(
+                previous.map_or(true, |slot| slot < actor.slot) && occupied.insert(actor.position),
+                "duplicate or unsorted monster"
+            );
+            monsters.push(actor.restore(&initial, self.paused_at, world.combat_enabled())?);
+            previous = Some(actor.slot);
+        }
+        let ground = world.restore_ground(&self.ground, &initial.map, ids)?;
+        Ok(Zone {
+            map: initial.map,
+            player: self.player,
+            ground,
+            monsters,
+            unplaced: self.unplaced,
+            charger: self.charger,
+            paused_at: self.paused_at,
+        })
+    }
+}

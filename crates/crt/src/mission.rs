@@ -21,7 +21,7 @@ struct Scenario {
     turn_limit: u32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     Exploring,

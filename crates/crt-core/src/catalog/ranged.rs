@@ -123,7 +123,8 @@ impl MagazineStats {
 }
 
 /// A blast and its optional second, longer-ranged fragment projectile.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExplosionStats {
     pub damage: u16,
     pub radius: u16,

@@ -14,19 +14,19 @@ use crate::{Map, Point};
 /// zones are immutable, so they can be shared until a copy actually enters one.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Zones<'a> {
-    active: Option<String>,
-    parked: BTreeMap<String, Arc<Zone<'a>>>,
+    pub(super) active: Option<String>,
+    pub(super) parked: BTreeMap<String, Arc<Zone<'a>>>,
 }
 
 #[derive(Clone, Debug)]
-struct Zone<'a> {
-    map: Map<'a>,
-    player: Point,
-    ground: Ground,
-    monsters: Vec<Monster<'a>>,
-    unplaced: u64,
-    charger: Option<Point>,
-    paused_at: u64,
+pub(super) struct Zone<'a> {
+    pub(super) map: Map<'a>,
+    pub(super) player: Point,
+    pub(super) ground: Ground,
+    pub(super) monsters: Vec<Monster<'a>>,
+    pub(super) unplaced: u64,
+    pub(super) charger: Option<Point>,
+    pub(super) paused_at: u64,
 }
 
 impl<'a> World<'a> {

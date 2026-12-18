@@ -16,14 +16,14 @@ pub struct CombatReport {
     pub armor_damage: Vec<ArmorDamage>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Combatant {
     Player,
     Monster(String),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HitResult {
     Miss,
@@ -32,7 +32,8 @@ pub enum HitResult {
     Critical,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DamageReport {
     pub kind: DamageType,
     /// Expected damage without armor, including any skill or critical multiplier.
@@ -42,9 +43,10 @@ pub struct DamageReport {
     pub dealt: u16,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum AttackSource {
+    #[default]
     Melee,
     Projectile,
     Blast,
@@ -56,9 +58,10 @@ impl AttackSource {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AttackReport {
-    #[serde(skip_serializing_if = "AttackSource::is_melee")]
+    #[serde(default, skip_serializing_if = "AttackSource::is_melee")]
     pub source: AttackSource,
     pub attacker: Combatant,
     pub defender: Combatant,
@@ -127,10 +130,10 @@ impl AttackReport {
 
 #[derive(Clone, Debug)]
 pub(super) struct CombatState {
-    rolls: Random,
-    armor: Random,
-    dodge_turn: u64,
-    dodges: u32,
+    pub(super) rolls: Random,
+    pub(super) armor: Random,
+    pub(super) dodge_turn: u64,
+    pub(super) dodges: u32,
     pub(super) report: Option<CombatReport>,
 }
 

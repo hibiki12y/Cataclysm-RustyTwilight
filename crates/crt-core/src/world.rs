@@ -9,6 +9,7 @@ mod injuries;
 mod items;
 mod movement;
 mod ranged;
+mod snapshot;
 mod survivor;
 mod wear;
 mod zones;
@@ -23,6 +24,7 @@ pub use items::{
     BatteryState, Item, ItemInstance, LiquidStack, RangedWeaponState, WeaponCondition,
 };
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
+pub use snapshot::WorldSnapshot;
 pub use survivor::Survivor;
 pub use wear::{WeaponWear, WeaponWearEvent};
 
@@ -85,8 +87,9 @@ pub enum Action {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Outcome {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome<I = Item> {
     Moved,
     Opened,
     Closed,
@@ -114,18 +117,18 @@ pub enum Outcome {
     Bandaged,
     FullHealth,
     NoBandage,
-    Wielded(Item),
-    Stowed(Item),
-    Worn(Item),
-    Removed(Item),
+    Wielded(I),
+    Stowed(I),
+    Worn(I),
+    Removed(I),
     ShieldSide(Side),
     HandsBusy,
-    MissingGear(Item),
-    PickedUp(Item),
-    Dropped(Item),
+    MissingGear(I),
+    PickedUp(I),
+    Dropped(I),
     TooHeavy,
     NeedsContainer,
-    Poured(Item),
+    Poured(I),
     NotContainer,
     EmptyContainer,
     ContainerFull,
@@ -141,9 +144,72 @@ pub enum Outcome {
     NoStorage,
 }
 
+impl<I> Outcome<I> {
+    /// Convert an item payload between a live catalog handle and a stable
+    /// BN id. No other feedback is allowed to change during a save.
+    pub fn try_map_item<T, E>(self, map: impl FnOnce(I) -> Result<T, E>) -> Result<Outcome<T>, E> {
+        Ok(match self {
+            Self::Moved => Outcome::Moved,
+            Self::Opened => Outcome::Opened,
+            Self::Closed => Outcome::Closed,
+            Self::Waited => Outcome::Waited,
+            Self::Running => Outcome::Running,
+            Self::Walking => Outcome::Walking,
+            Self::TooTired => Outcome::TooTired,
+            Self::Blocked => Outcome::Blocked,
+            Self::NoTarget => Outcome::NoTarget,
+            Self::Hit => Outcome::Hit,
+            Self::Missed => Outcome::Missed,
+            Self::Aimed => Outcome::Aimed,
+            Self::Fired => Outcome::Fired,
+            Self::Thrown => Outcome::Thrown,
+            Self::NoAmmo => Outcome::NoAmmo,
+            Self::OutOfRange => Outcome::OutOfRange,
+            Self::NoGun => Outcome::NoGun,
+            Self::CannotThrow => Outcome::CannotThrow,
+            Self::Reloaded => Outcome::Reloaded,
+            Self::Unloaded => Outcome::Unloaded,
+            Self::NoMagazine => Outcome::NoMagazine,
+            Self::MagazineFull => Outcome::MagazineFull,
+            Self::TooWeak => Outcome::TooWeak,
+            Self::Killed => Outcome::Killed,
+            Self::Bandaged => Outcome::Bandaged,
+            Self::FullHealth => Outcome::FullHealth,
+            Self::NoBandage => Outcome::NoBandage,
+            Self::Wielded(value) => Outcome::Wielded(map(value)?),
+            Self::Stowed(value) => Outcome::Stowed(map(value)?),
+            Self::Worn(value) => Outcome::Worn(map(value)?),
+            Self::Removed(value) => Outcome::Removed(map(value)?),
+            Self::ShieldSide(value) => Outcome::ShieldSide(value),
+            Self::HandsBusy => Outcome::HandsBusy,
+            Self::MissingGear(value) => Outcome::MissingGear(map(value)?),
+            Self::PickedUp(value) => Outcome::PickedUp(map(value)?),
+            Self::Dropped(value) => Outcome::Dropped(map(value)?),
+            Self::TooHeavy => Outcome::TooHeavy,
+            Self::NeedsContainer => Outcome::NeedsContainer,
+            Self::Poured(value) => Outcome::Poured(map(value)?),
+            Self::NotContainer => Outcome::NotContainer,
+            Self::EmptyContainer => Outcome::EmptyContainer,
+            Self::ContainerFull => Outcome::ContainerFull,
+            Self::IncompatibleLiquid => Outcome::IncompatibleLiquid,
+            Self::Charged(value) => Outcome::Charged(value),
+            Self::Discharged(value) => Outcome::Discharged(value),
+            Self::BatteryFull => Outcome::BatteryFull,
+            Self::BatteryEmpty => Outcome::BatteryEmpty,
+            Self::NotRechargeable => Outcome::NotRechargeable,
+            Self::NoCharger => Outcome::NoCharger,
+            Self::NotBattery => Outcome::NotBattery,
+            Self::CannotDrop => Outcome::CannotDrop,
+            Self::NoStorage => Outcome::NoStorage,
+        })
+    }
+}
+
 /// A live actor. Fixed valley encounters have no randomized death drops.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Monster<'a> {
+    /// Original index on this map. Dead monsters leave gaps.
+    spawn_index: usize,
     pub kind: ZombieKind<'a>,
     pub definition: Option<&'a crate::MonsterDefinition>,
     loot: Vec<(Item, u16)>,
@@ -360,6 +426,7 @@ impl<'a> World<'a> {
             "occupied zombie position {position:?}"
         );
         self.zombies.push(Monster {
+            spawn_index: self.zombies.last().map_or(0, |m| m.spawn_index + 1),
             kind,
             definition,
             loot,

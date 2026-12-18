@@ -101,3 +101,8 @@
   from a temporary working directory. Cargo can place the executable
   outside the checkout. Keep the standalone map sample separate from the
   expansion when counting areas where an encounter can start.
+- Bind snapshot fingerprints to the enabled rules. Change a zombie's dodge
+  and a garment material independently. A detailed combat save must reject
+  the changes, while a shared-HP mission can still finish.
+- When checking a resumed shot, read the inserted magazine number and rounds
+  from the gun. It becomes a separate inventory row only after unloading.

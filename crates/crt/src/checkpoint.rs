@@ -1,9 +1,14 @@
-//! Rebuild a mission or encounter from its actions. The simulation is the only authority for
-//! door changes, pickups, enemy credit, pursuit targets and the combat RNG stream.
+//! Save the active survivor and every visited area without replaying a long
+//! action history. Rebuild pre-snapshot releases with their original rules.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+mod slot;
+mod state;
+
+pub use slot::{Autosave, Slot};
+
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::Path;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
@@ -14,7 +19,8 @@ use serde::{Deserialize, Serialize};
 use crate::controls::{gear_for_key, AimCursor, ItemMenu, Mode, Session};
 use crate::mission::{InjuryStart, Mission, PickupMode, ShelterKit, Start};
 
-const FORMAT: &str = "crt-save-v1";
+const LEGACY_FORMAT: &str = "crt-save-v1";
+const FORMAT: &str = "crt-save-v2";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Each release is an explicit allowlist entry. An unknown release may
@@ -31,6 +37,7 @@ enum Revision {
     Combat,
     Ranged,
     Sectors,
+    Snapshot,
 }
 
 impl Revision {
@@ -46,13 +53,16 @@ impl Revision {
             "0.16.0" => Self::Combat,
             "0.17.0" => Self::Ranged,
             "0.18.0" => Self::Sectors,
+            "0.19.0" => Self::Snapshot,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
 }
 
-// Encounters have no deadline. Bound the full checkpoint, including the action history.
-const MAX_BYTES: u64 = 1024 * 1024;
+// World snapshots include parked maps, inventories and actors. Legacy
+// action-only saves retain the original 1 MiB limit before replay.
+const LEGACY_MAX_BYTES: u64 = 1024 * 1024;
+const MAX_BYTES: u64 = 32 * LEGACY_MAX_BYTES;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,6 +105,8 @@ pub(crate) struct Checkpoint {
     mode: Mode,
     guide: bool,
     rules: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<state::MissionState>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -304,8 +316,17 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         game,
         checksum: stored,
     } = serde_json::from_slice(bytes).context("invalid CRT save file")?;
-    ensure!(game.format == FORMAT, "unsupported save format");
     let revision = Revision::of(&game.version)?;
+    let direct = revision >= Revision::Snapshot;
+    ensure!(
+        game.format == if direct { FORMAT } else { LEGACY_FORMAT }
+            && game.state.is_some() == direct,
+        "unsupported save format"
+    );
+    ensure!(
+        direct || bytes.len() as u64 <= LEGACY_MAX_BYTES,
+        "legacy save file too large"
+    );
     ensure!(
         stored == checksum(&serde_json::to_vec(&game)?),
         "save checksum mismatch"
@@ -441,7 +462,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
 /// Decide which data to load from the verified file. A valley save may use
 /// a partial catalog without any mapgen groups.
 pub fn load(path: &Path) -> Result<Checkpoint> {
-    parse(&read(path)?)
+    slot::load(path)
 }
 
 /// When storage was full, neither gloves nor a shield could be picked up.
@@ -534,7 +555,11 @@ pub fn restore<'a>(
         "save data mismatch. Use the original BN data directory"
     );
     let mut session = Session::new(mission);
-    replay_actions(&mut session, &saved, revision)?;
+    if let Some(state) = &saved.state {
+        state.restore(&mut session, &saved, data)?;
+    } else {
+        replay_actions(&mut session, &saved, revision)?;
+    }
     ensure!(
         saved.mode != Mode::Treat || !session.mission.phase.finished(),
         "cannot treat after the mission has ended"
@@ -571,11 +596,7 @@ pub fn restore<'a>(
 }
 
 pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
-    // Reject an oversized history before copying it into the checkpoint and checksum buffer.
-    ensure!(
-        session.commands().len() as u64 <= MAX_BYTES,
-        "save file too large"
-    );
+    let (commands, committed) = session.recent_commands();
     let game = Checkpoint {
         format: FORMAT.to_owned(),
         version: VERSION.to_owned(),
@@ -607,12 +628,13 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .wielded_ranged()
             .map(|gun| data.item_id(gun.weapon).to_owned()),
         aim: session.aim,
-        actions: session.commands().to_owned(),
+        actions: commands.to_owned(),
         legacy_pickup: session.legacy_pickup,
         menu: session.menu.clone(),
         mode: session.mode,
         guide: session.guide,
         rules: rules(data, &session.initial, Revision::of(VERSION)?)?,
+        state: Some(state::MissionState::capture(session, committed)?),
     };
     let contents = FileContents {
         checksum: checksum(&serde_json::to_vec(&game)?),
@@ -623,77 +645,12 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub struct Slot<'a> {
-    pub path: &'a Path,
-    pub data_dir: &'a Path,
-    pub data: &'a Catalog,
-}
-
-impl Slot<'_> {
-    /// Probe an explicit autosave destination before starting an interactive mission.
-    pub fn check(&self) -> Result<()> {
-        let (tmp, file) = self.prepare()?;
-        drop(file);
-        fs::remove_file(tmp)?;
-        Ok(())
-    }
-
-    fn prepare(&self) -> Result<(PathBuf, File)> {
-        let path = self.path;
-        if Catalog::is_data_file(path) {
-            // The catalog scans nested directories too.
-            let parent = path
-                .parent()
-                .filter(|p| !p.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            ensure!(
-                !parent
-                    .canonicalize()?
-                    .starts_with(self.data_dir.canonicalize()?),
-                "choose a save path outside the BN data directory"
-            );
-        }
-        match fs::symlink_metadata(path) {
-            Ok(_) => {
-                parse(&read(path)?)
-                    .context("refusing to overwrite an unrelated or invalid save file")?;
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-        let mut name = path
-            .file_name()
-            .context("missing save file name")?
-            .to_owned();
-        name.push(format!(".{}.tmp", std::process::id()));
-        let tmp = path.with_file_name(name);
-        let file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-        Ok((tmp, file))
-    }
-
-    /// Write a sibling file first so a failed write cannot truncate the previous checkpoint.
-    pub fn save(&self, session: &Session) -> Result<()> {
-        let bytes = encode(self.data, session)?;
-        let (tmp, mut file) = self.prepare()?;
-        let result = (|| -> io::Result<()> {
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&tmp, self.path)
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(tmp);
-        }
-        Ok(result?)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// Kill the prisoner, collect the loot and wait past the former 64 KiB limit.
-    /// Replaying the checkpoint must preserve the elapsed time, actors and physical ids.
+    /// Restoring the snapshot must preserve elapsed time, actors and physical ids.
     #[test]
     fn long_encounter_history_survives_a_round_trip() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
@@ -720,5 +677,45 @@ mod tests {
             crate::report(&session.mission)
         );
         assert_eq!(restored.commands(), session.commands());
+    }
+
+    /// Walk away from a defeated prisoner and wait longer than the entire
+    /// v1 file limit. Compare the next turn across a bounded v2 checkpoint.
+    #[test]
+    #[ignore = "more than one million turns in the same live encounter"]
+    fn million_turn_checkpoint_keeps_the_world_and_only_a_recent_tail() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (data, maps) = Catalog::load_with_maps(&root).unwrap();
+        let mut run = Session::new(
+            Mission::build_encounter(
+                &data,
+                &maps,
+                "prison_1_b_9_hidden",
+                42,
+                Survivor::new(&data),
+                PickupMode::Automatic,
+                WeaponWear::Normal,
+            )
+            .unwrap(),
+        );
+        run.replay("ssss").unwrap();
+        let start = run.mission.world.elapsed_moves();
+        let waits = 1_048_577;
+        run.replay(&".".repeat(waits)).unwrap();
+        assert!(run.commands().len() < 256 * 1024);
+        assert_eq!(
+            run.mission.world.elapsed_moves(),
+            start + waits as u64 * 100
+        );
+        let bytes = encode(&data, &run).unwrap();
+        assert!(bytes.len() < 256 * 1024);
+        let mut other = restore(parse(&bytes).unwrap(), &data, Some(&maps)).unwrap();
+        assert_eq!(other.commands().len(), 128 * 1024);
+        assert_eq!(crate::report(&other.mission), crate::report(&run.mission));
+        for keys in ["d", "a", "."] {
+            run.replay(keys).unwrap();
+            other.replay(keys).unwrap();
+            assert_eq!(crate::report(&other.mission), crate::report(&run.mission));
+        }
     }
 }

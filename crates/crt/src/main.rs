@@ -29,7 +29,7 @@ const HELP: &str =
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
-    [--weapon-wear normal|always|off] [--load PATH] [--save PATH]
+    [--weapon-wear normal|always|off] [--load PATH] [--save PATH] [--autosave PATH]
     [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
      --list-maps [--expanded] |
      --mapgen ID [--spawns map|json] |
@@ -79,6 +79,9 @@ const HELP: &str =
   --dangerous-pickups  With --survival --manual-pickup, allow up to 4x safe weight.
   --load PATH      Resume a CRT checkpoint, including its seed and mode
   --save PATH      Save on exit or after replay. Also sets the manual save path.
+  --autosave PATH  Save every 60 game seconds in live play, on crossing a map,
+                   on clean exit and after a successful replay. A previous valid
+                   save is kept at PATH.bak. Loading can recover a damaged file.
   --overmap        Print the regional map (default seed 0, or 42 with --survival)
   --route          Print a winning sequence for --replay
   --check-data     Validate tiles, palettes, supported maps, spawns and the mission
@@ -133,7 +136,7 @@ Select gear to equip or switch it. Select it again to put it away. Press f to ba
 These keys also work from the inventory. Gear changes cost 1 s at normal speed.
 Below 25% stamina, attacks take longer. Wait to recover. Check costs with i.
 Press p in live play to save to --save, --load or crt-save.json, in that order.
-Use --load and --save only with play or --replay. Loading restores seed, mode and stats.
+Use --load, --save and --autosave only with play or --replay. Loading restores seed, mode and stats.
 Wait with . or 5, restart with r, quit with q. Replay spaces are ignored outside searches.";
 
 enum Command {
@@ -233,6 +236,7 @@ fn main() -> Result<()> {
     let mut data_dir = None;
     let mut load_path = None;
     let mut save_path = None;
+    let mut autosave_path = None;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
         let selected = match arg.to_str() {
@@ -250,11 +254,11 @@ fn main() -> Result<()> {
                 ));
                 continue;
             }
-            Some(flag @ ("--load" | "--save")) => {
-                let target = if flag == "--load" {
-                    &mut load_path
-                } else {
-                    &mut save_path
+            Some(flag @ ("--load" | "--save" | "--autosave")) => {
+                let target = match flag {
+                    "--load" => &mut load_path,
+                    "--autosave" => &mut autosave_path,
+                    _ => &mut save_path,
                 };
                 ensure!(target.is_none(), "{flag} can only be used once");
                 let path = args
@@ -557,9 +561,9 @@ fn main() -> Result<()> {
         "--strength, --dexterity, --melee and --stamina require --survival"
     );
     ensure!(
-        (save_path.is_none() && load_path.is_none())
+        (save_path.is_none() && load_path.is_none() && autosave_path.is_none())
             || matches!(command, Command::Play | Command::Replay(_)),
-        "--save and --load are only available for play or --replay"
+        "--save and --load are only available for play or --replay, as is --autosave"
     );
     let data_dir = data_dir.unwrap_or_else(default_data_dir);
     if survival {
@@ -883,13 +887,19 @@ fn main() -> Result<()> {
                 data_dir: &data_dir,
                 data: &data,
             };
+            let mut autosave = checkpoint::Autosave::new(
+                &slot,
+                autosave_path.as_deref(),
+                load_path.as_deref(),
+                &session,
+            )?;
             if interactive {
                 if save_path.is_some() {
                     slot.check()
                         .with_context(|| format!("checking save path {}", slot.path.display()))?;
                 }
                 let color = env::var_os("NO_COLOR").is_none();
-                terminal::play(&mut session, View { language, color }, &slot)?;
+                terminal::play(&mut session, View { language, color }, &slot, &mut autosave)?;
             } else if let Command::Replay(keys) = &command {
                 session.replay(keys)?;
             } else if matches!(command, Command::Overmap) {
@@ -905,6 +915,7 @@ fn main() -> Result<()> {
                 slot.save(&session)
                     .with_context(|| format!("saving {}", slot.path.display()))?;
             }
+            autosave.save(&session)?;
             if matches!(command, Command::Replay(_)) {
                 let mut state = report(&session.mission);
                 if let Some(aim) = session.aim {

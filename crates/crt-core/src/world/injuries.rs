@@ -25,7 +25,8 @@ pub enum InjuryKind {
     Bite,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct PartHealth {
     pub hp: u16,
     pub max_hp: u16,
@@ -209,7 +210,8 @@ fn rounded(rolls: &mut Random, value: u64, divisor: u64) -> u16 {
     u16::try_from(whole).unwrap_or(u16::MAX)
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Injuries {
     parts: [PartHealth; BodyPart::MAIN.len()],
     pain: u16,
@@ -576,5 +578,49 @@ impl World<'_> {
             self.reset_aim();
         }
         self.sync_injuries();
+    }
+}
+
+impl Injuries {
+    /// Dressing strength is derived locally, never trusted from a save.
+    pub(super) fn restore_health(&mut self, strength: u8, rules: &InjuryRules) -> Result<u16> {
+        for (part, state) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {
+            ensure!(
+                state.max_hp == rules.max_hp(part, strength) && state.hp <= state.max_hp,
+                "invalid body part health"
+            );
+            ensure!(
+                (!state.fractured || (!part.is_vital() && state.hp < state.max_hp))
+                    && (state.hp > 0 || part.is_vital() || state.fractured),
+                "invalid fracture"
+            );
+            ensure!(
+                (state.bleeding == 0) == (state.bleed_seconds == 0)
+                    && state.bleeding <= u16::from(rules.bleed_max_intensity)
+                    && (rules.bleed_max_seconds == 0
+                        || state.bleed_seconds <= rules.bleed_max_seconds),
+                "invalid bleeding"
+            );
+            ensure!(
+                !(state.bitten && state.infected)
+                    && (state.bitten || state.infected) == (state.wound_seconds > 0),
+                "invalid wound"
+            );
+            ensure!(
+                state.bandaged == (state.bandage_seconds > 0),
+                "invalid dressing"
+            );
+            if state.bandaged {
+                let treatment = rules
+                    .treatment()
+                    .context("dressing without treatment rules")?;
+                ensure!(
+                    state.bandage_seconds <= treatment.duration_seconds,
+                    "invalid dressing duration"
+                );
+                state.set_dressing(state.bandage_seconds, treatment);
+            }
+        }
+        Ok(self.vital_health())
     }
 }

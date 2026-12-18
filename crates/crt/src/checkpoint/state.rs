@@ -1,0 +1,174 @@
+//! Mission-specific data outside the reusable simulation snapshot.
+
+use anyhow::{ensure, Context, Result};
+use crt_core::{Catalog, Item, Outcome, Point, WorldSnapshot};
+use serde::{Deserialize, Serialize};
+
+use super::{Checkpoint, Session};
+use crate::mission::Phase;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MissionState {
+    world: WorldSnapshot,
+    phase: Phase,
+    battery: Point,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sector_battery: Option<Point>,
+    last: Option<(Outcome<String>, u64)>,
+    committed: usize,
+}
+
+impl MissionState {
+    pub(super) fn capture(session: &Session, committed: usize) -> Result<Self> {
+        let game = &session.mission;
+        let last = game
+            .last
+            .map(|(action, cost)| -> Result<_> {
+                let event = action.try_map_item(|item| -> Result<String> {
+                    Ok(game.world.item_id(item).to_owned())
+                })?;
+                Ok((event, cost))
+            })
+            .transpose()?;
+        Ok(Self {
+            world: game.world.snapshot()?,
+            phase: game.phase,
+            battery: game.battery,
+            sector_battery: game.sector_battery,
+            last,
+            committed,
+        })
+    }
+
+    pub(super) fn restore<'a>(
+        &self,
+        session: &mut Session<'a>,
+        saved: &Checkpoint,
+        data: &'a Catalog,
+    ) -> Result<()> {
+        let initial = &session.initial;
+        let sector = initial.sector.as_ref();
+        ensure!(
+            initial.world.map().at(self.battery).is_some(),
+            "invalid saved battery coordinates"
+        );
+        if let Some(position) = self.sector_battery {
+            ensure!(
+                sector.is_some_and(|s| s.world.map().at(position).is_some())
+                    && self
+                        .world
+                        .visited_zones()
+                        .any(|id| Some(id) == initial.sector_id()),
+                "invalid saved sector battery"
+            );
+        }
+        let game = &mut session.mission;
+        game.world.restore_snapshot(&self.world, |id| {
+            ensure!(initial.sector_id() == Some(id), "unknown saved zone {id}");
+            Ok(sector.context("missing linked sector")?.world.clone())
+        })?;
+        let now = game.world.elapsed_moves();
+        let valid = if game.world.hp() == 0 {
+            self.phase == Phase::Dead
+        } else if game.encounter.is_some() {
+            self.phase == Phase::Exploring
+        } else if self.phase == Phase::Transmitted {
+            !game.in_sector() && game.world.player() == game.relay && now <= game.limit
+        } else if now >= game.limit {
+            self.phase == Phase::TimedOut
+        } else if game.world.count(Item::Battery) > 0 {
+            self.phase == Phase::ReachRelay
+        } else {
+            self.phase == Phase::FindBattery
+        };
+        ensure!(valid, "saved mission phase is inconsistent with the world");
+        game.battery = self.battery;
+        game.sector_battery = self.sector_battery;
+        game.phase = self.phase;
+        game.last = self
+            .last
+            .clone()
+            .map(|(action, cost)| -> Result<_> {
+                ensure!(cost <= now, "invalid saved action duration");
+                let outcome = action.try_map_item(|id| {
+                    data.item_kind(&id)
+                        .or_else(|| {
+                            Item::ALL
+                                .into_iter()
+                                .find(|kind| kind.builtin_id() == Some(id.as_str()))
+                        })
+                        .with_context(|| format!("unknown saved action item {id}"))
+                })?;
+                Ok((outcome, cost))
+            })
+            .transpose()?;
+        if let Some(id) = saved.legacy_pickup {
+            ensure!(
+                game.last == Some((Outcome::NoStorage, 0))
+                    && !game.phase.finished()
+                    && super::was_unwearable(session, id),
+                "invalid legacy pickup"
+            );
+        }
+        session.legacy_pickup = saved.legacy_pickup;
+        session.restore_commands(&saved.actions, self.committed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        checkpoint::{self, checksum, FileContents},
+        tests::catalog,
+    };
+
+    fn save() -> FileContents {
+        let mut session = Session::new(crate::mission::Mission::new(catalog()).unwrap());
+        session.replay("..").unwrap();
+        serde_json::from_slice(&checkpoint::encode(catalog(), &session).unwrap()).unwrap()
+    }
+
+    fn restore(mut file: FileContents) -> Result<Session<'static>> {
+        file.checksum = checksum(&serde_json::to_vec(&file.game)?);
+        checkpoint::decode(&serde_json::to_vec(&file)?, catalog())
+    }
+
+    /// Recompute the checksum after each edit so an invalid phase, clock,
+    /// objective or feedback boundary reaches the actual consistency checks.
+    #[test]
+    fn invalid_metadata_with_a_valid_checksum_is_rejected() {
+        for change in [
+            (|s: &mut MissionState| s.phase = Phase::Transmitted) as fn(&mut MissionState),
+            |s| s.phase = Phase::TimedOut,
+            |s| s.phase = Phase::Exploring,
+            |s| s.phase = Phase::Dead,
+            |s| s.battery.x = u16::MAX,
+            |s| s.sector_battery = Some(s.battery),
+            |s| s.last.as_mut().unwrap().1 = 201,
+            |s| s.committed = 3,
+            |s| s.last = Some((Outcome::PickedUp("unknown_test_item".to_owned()), 1)),
+        ] {
+            let mut file = save();
+            change(file.game.state.as_mut().unwrap());
+            assert!(restore(file).is_err());
+        }
+    }
+
+    /// Clear the optional command tail while keeping the live state intact.
+    /// A restore must not simulate the missing turns or lose the last cost.
+    #[test]
+    fn state_does_not_depend_on_replaying_the_command_tail() {
+        let mut file = save();
+        file.game.actions.clear();
+        file.game.state.as_mut().unwrap().committed = 0;
+        let mut resumed = restore(file).unwrap();
+        assert_eq!(resumed.commands(), "");
+        assert_eq!(resumed.mission.world.elapsed_moves(), 200);
+        assert_eq!(resumed.mission.last, Some((Outcome::Waited, 100)));
+        resumed.replay(".").unwrap();
+        assert_eq!(resumed.mission.world.elapsed_moves(), 300);
+        assert_eq!(resumed.commands(), ".");
+    }
+}

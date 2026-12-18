@@ -1,5 +1,10 @@
 //! Each test runs the real client across processes, with a private directory for save files.
 
+#[path = "checkpoint/autosave.rs"]
+mod autosave;
+#[path = "checkpoint/direct.rs"]
+mod direct;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

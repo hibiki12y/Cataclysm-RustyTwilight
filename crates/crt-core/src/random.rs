@@ -1,6 +1,6 @@
 //! Platform-independent SplitMix64 streams for reproducible map generation.
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Random(pub u64);
 
 impl Random {

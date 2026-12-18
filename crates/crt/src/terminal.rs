@@ -9,7 +9,7 @@ use crossterm::terminal::{
 };
 use crossterm::{execute, queue};
 
-use crate::checkpoint::Slot;
+use crate::checkpoint::{Autosave, Slot};
 use crate::controls::{Mode, Notice, Session};
 use crate::view::{View, MIN_COLS, MIN_ROWS};
 
@@ -28,7 +28,12 @@ impl Drop for Screen {
     }
 }
 
-pub fn play(session: &mut Session, view: View, slot: &Slot) -> io::Result<()> {
+pub fn play(
+    session: &mut Session,
+    view: View,
+    slot: &Slot,
+    autosave: &mut Autosave,
+) -> io::Result<()> {
     terminal::enable_raw_mode()?;
     let _screen = Screen;
     let mut out = io::stdout().lock();
@@ -86,7 +91,9 @@ pub fn play(session: &mut Session, view: View, slot: &Slot) -> io::Result<()> {
         };
         if !small {
             // Ignore unmapped keys in live play. Replays report them as input errors.
-            let _ = session.key(ch);
+            if session.key(ch).is_ok() && autosave.after_input(session).is_err() {
+                session.notice = Some(Notice::SaveFailed);
+            }
         }
     }
     Ok(())

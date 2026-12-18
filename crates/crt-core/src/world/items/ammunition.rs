@@ -20,23 +20,23 @@ pub struct RangedWeaponState {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Load {
-    ammo: Item,
-    rounds: u16,
+pub(super) struct Load {
+    pub(super) ammo: Item,
+    pub(super) rounds: u16,
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Installed {
-    id: u64,
-    batch: Batch,
+pub(super) struct Installed {
+    pub(super) id: u64,
+    pub(super) batch: Batch,
 }
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Ammunition {
     /// Unopened packs in a consecutive placement need no extra allocation.
-    loose: BTreeMap<u64, u16>,
-    loads: BTreeMap<u64, Load>,
-    installed: BTreeMap<u64, Installed>,
+    pub(super) loose: BTreeMap<u64, u16>,
+    pub(super) loads: BTreeMap<u64, Load>,
+    pub(super) installed: BTreeMap<u64, Installed>,
 }
 
 impl Ammunition {
@@ -154,7 +154,12 @@ impl World<'_> {
         (weight, volume)
     }
 
-    fn accepts_round(&self, gun: &GunStats, magazine: Option<Item>, round: Item) -> bool {
+    pub(super) fn accepts_round(
+        &self,
+        gun: &GunStats,
+        magazine: Option<Item>,
+        round: Item,
+    ) -> bool {
         let catalog = self.map.catalog();
         let Some(stats) = catalog.ammo_stats(round) else {
             return false;

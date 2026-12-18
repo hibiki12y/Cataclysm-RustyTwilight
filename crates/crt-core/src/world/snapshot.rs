@@ -1,0 +1,325 @@
+//! A bounded description of the live simulation. Restore against freshly
+//! generated maps and a resolved catalog, then replace the world atomically.
+
+mod actors;
+mod combat;
+
+use std::sync::Arc;
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+use self::{
+    actors::{Area, Kind},
+    combat::Combat,
+};
+use super::{
+    items::snapshot::{resolve, Ids, Inventory},
+    ranged::RangedState,
+    Injuries, Survivor, WeaponWear, WeaponWearEvent, World, PLAYER_MAX_HP,
+};
+use crate::{random::Random, BodyPart, Distance};
+
+const MAX_ZONES: usize = 4096;
+const MAX_TILES: usize = 1 << 22;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Feedback {
+    damage_taken: u16,
+    blocked_damage: u16,
+    damage_dealt: u16,
+    last_hit: Option<(BodyPart, u16)>,
+    target: Option<Kind>,
+    pickups: Vec<(String, u16)>,
+    wear: Option<(u64, String, bool)>,
+    healed: u16,
+    treated: Option<BodyPart>,
+    stopped_running: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Streams {
+    combat: Random,
+    drops: Random,
+    hits: Random,
+    wear: Random,
+    shields: Random,
+    injuries: Random,
+}
+
+/// A catalog-independent save. The snapshot does not include the command
+/// history or map templates and must be restored against the original setup.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorldSnapshot {
+    active: String,
+    zones: Vec<Area>,
+    elapsed_moves: u64,
+    inventory: Inventory,
+    item_rules: u64,
+    survivor: Option<Survivor>,
+    hp: u16,
+    injuries: Option<Injuries>,
+    running: bool,
+    square_distance: bool,
+    manual_pickup: bool,
+    dangerous_pickups: bool,
+    weapon_wear: WeaponWear,
+    kills: u32,
+    streams: Streams,
+    combat: Option<Combat>,
+    ranged: Option<RangedState>,
+    feedback: Feedback,
+}
+
+impl WorldSnapshot {
+    pub fn active_zone(&self) -> &str {
+        &self.active
+    }
+    pub fn visited_zones(&self) -> impl Iterator<Item = &str> {
+        self.zones.iter().map(|area| area.id.as_str())
+    }
+
+    pub fn elapsed_moves(&self) -> u64 {
+        self.elapsed_moves
+    }
+
+    fn check_zones(&self) -> Result<()> {
+        ensure!(
+            !self.zones.is_empty() && self.zones.len() <= MAX_ZONES,
+            "invalid zone count"
+        );
+        ensure!(
+            self.visited_zones().any(|id| id == "valley")
+                && self.visited_zones().any(|id| id == self.active),
+            "missing active or starting zone"
+        );
+        ensure!(
+            self.visited_zones().all(|id| !id.trim().is_empty())
+                && self.zones.windows(2).all(|p| p[0].id < p[1].id),
+            "unsorted or duplicate zone"
+        );
+        Ok(())
+    }
+}
+
+impl<'a> World<'a> {
+    /// Capture current state without drawing randomness or taking a turn.
+    pub fn snapshot(&self) -> Result<WorldSnapshot> {
+        let tiles = std::iter::once(&self.map)
+            .chain(self.zones.parked.values().map(|z| &z.map))
+            .try_fold(0usize, |total, map| {
+                total.checked_add(usize::from(map.width()) * usize::from(map.height()))
+            })
+            .context("zone area overflow")?;
+        ensure!(tiles <= MAX_TILES, "too many loaded tiles");
+        let s = WorldSnapshot {
+            active: self.active_zone().to_owned(),
+            zones: self
+                .visited_zones()
+                .map(|id| Area::save(self, id))
+                .collect::<Result<_>>()?,
+            elapsed_moves: self.elapsed_moves,
+            inventory: self.save_inventory(),
+            item_rules: self.item_rules()?,
+            survivor: self.survivor,
+            hp: self.hp,
+            injuries: self.injuries.clone(),
+            running: self.running,
+            square_distance: self.distance == Distance::Square,
+            manual_pickup: self.manual_pickup,
+            dangerous_pickups: self.dangerous_pickups,
+            weapon_wear: self.weapon_wear,
+            kills: self.kills,
+            streams: Streams {
+                combat: self.combat,
+                drops: self.drop_rolls,
+                hits: self.hit_rolls,
+                wear: self.wear_rolls,
+                shields: self.shield_rolls,
+                injuries: self.injury_rolls,
+            },
+            combat: self.combat_rules.as_ref().map(Combat::save),
+            ranged: self.ranged.clone(),
+            feedback: Feedback {
+                damage_taken: self.damage_taken,
+                blocked_damage: self.blocked_damage,
+                damage_dealt: self.damage_dealt,
+                last_hit: self.last_hit,
+                target: self.last_target.map(Kind::save),
+                pickups: self
+                    .last_pickups
+                    .iter()
+                    .map(|&(kind, n)| (self.item_id(kind).to_owned(), n))
+                    .collect(),
+                wear: self
+                    .last_weapon_wear
+                    .map(|e| (e.id, self.item_id(e.kind).to_owned(), e.destroyed)),
+                healed: self.healed,
+                treated: self.last_treated,
+                stopped_running: self.stopped_running,
+            },
+        };
+        s.check_zones()?;
+        Ok(s)
+    }
+
+    /// The caller supplies a fresh initial world and a generator for other
+    /// visited zones. A failed load leaves this world completely unchanged.
+    pub fn restore_snapshot(
+        &mut self,
+        s: &WorldSnapshot,
+        mut load_zone: impl FnMut(&str) -> Result<Self>,
+    ) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0 && self.zones.parked.is_empty(),
+            "restore requires a fresh initial world"
+        );
+        s.check_zones()?;
+        let mut next = self.clone();
+        next.restore_player(s)?;
+        let mut ids = Ids::default();
+        next.restore_inventory(&s.inventory, &mut ids)?;
+        let mut tiles = 0usize;
+        let mut generated = 0usize;
+        let mut alive = 0usize;
+        for area in &s.zones {
+            let initial = if area.id == "valley" {
+                self.clone()
+            } else {
+                load_zone(&area.id)?
+            };
+            tiles = tiles
+                .checked_add(usize::from(initial.map.width()) * usize::from(initial.map.height()))
+                .context("zone area overflow")?;
+            ensure!(tiles <= MAX_TILES, "too many loaded tiles");
+            generated += initial.zombies.len();
+            let active = area.id == s.active;
+            let zone = area
+                .restore(initial, &mut next, &mut ids, active)
+                .with_context(|| format!("restoring zone {}", area.id))?;
+            alive += zone.monsters.len();
+            if active {
+                next.zones.active = Some(area.id.clone());
+                next.map = zone.map;
+                next.player = zone.player;
+                next.zombies = zone.monsters;
+                next.unplaced_monsters = zone.unplaced;
+                next.charger = zone.charger;
+                next.items.change_ground(zone.ground);
+            } else {
+                next.zones.parked.insert(area.id.clone(), Arc::new(zone));
+            }
+        }
+        ensure!(
+            generated.checked_sub(alive) == Some(s.kills as usize),
+            "invalid kill count"
+        );
+        next.kills = s.kills;
+        next.restore_feedback(s)?;
+        ensure!(
+            next.item_rules()? == s.item_rules,
+            "saved item rules changed"
+        );
+        *self = next;
+        Ok(())
+    }
+
+    fn restore_player(&mut self, s: &WorldSnapshot) -> Result<()> {
+        let data = self.map.catalog();
+        ensure!(
+            s.survivor.is_some() == self.survivor.is_some()
+                && s.injuries.is_some() == self.injuries.is_some()
+                && s.combat.is_some() == self.combat_enabled()
+                && s.ranged.is_some() == self.ranged_enabled()
+                && s.square_distance == (self.distance == Distance::Square)
+                && s.manual_pickup == self.manual_pickup
+                && s.dangerous_pickups == self.dangerous_pickups
+                && s.weapon_wear == self.weapon_wear,
+            "saved simulation rules do not match"
+        );
+        if let Some(profile) = s.survivor {
+            profile.validate(data)?;
+            let original = self.survivor.context("missing original survivor")?;
+            ensure!(
+                (profile.strength, profile.dexterity, profile.melee)
+                    == (original.strength, original.dexterity, original.melee),
+                "changed survivor abilities"
+            );
+        }
+        self.survivor = s.survivor;
+        self.injuries = s.injuries.clone();
+        if let Some(health) = &mut self.injuries {
+            let strength = self.survivor.context("missing injured survivor")?.strength;
+            ensure!(
+                health.restore_health(strength, data.injury_rules())? == s.hp,
+                "invalid vital health"
+            );
+        }
+        ensure!(
+            s.hp <= PLAYER_MAX_HP
+                && (!s.running
+                    || (self.survivor.is_some()
+                        && self.injuries.as_ref().map_or(true, Injuries::can_run))),
+            "invalid survivor state"
+        );
+        self.hp = s.hp;
+        self.running = s.running;
+        self.elapsed_moves = s.elapsed_moves;
+        self.combat = s.streams.combat;
+        self.drop_rolls = s.streams.drops;
+        self.hit_rolls = s.streams.hits;
+        self.wear_rolls = s.streams.wear;
+        self.shield_rolls = s.streams.shields;
+        self.injury_rolls = s.streams.injuries;
+        Ok(())
+    }
+
+    fn restore_feedback(&mut self, s: &WorldSnapshot) -> Result<()> {
+        let data = self.map.catalog();
+        let last = s.inventory.last_id;
+        self.combat_rules = s
+            .combat
+            .as_ref()
+            .map(|c| c.restore(data, s.elapsed_moves, last))
+            .transpose()?;
+        self.ranged = s.ranged.clone();
+        if let Some(state) = &self.ranged {
+            combat::validate_ranged(self, state, last)?;
+        }
+        let f = &s.feedback;
+        self.last_treated = f.treated;
+        self.last_hit = f.last_hit;
+        self.healed = f.healed;
+        self.stopped_running = f.stopped_running;
+        self.damage_dealt = f.damage_dealt;
+        self.damage_taken = f.damage_taken;
+        self.blocked_damage = f.blocked_damage;
+        self.last_target = f
+            .target
+            .as_ref()
+            .map(|kind| kind.resolve(data))
+            .transpose()?;
+        self.last_pickups = f
+            .pickups
+            .iter()
+            .map(|(id, n)| {
+                ensure!(*n > 0, "empty pickup record");
+                Ok((resolve(data, id)?, *n))
+            })
+            .collect::<Result<_>>()?;
+        self.last_weapon_wear = if let Some((id, name, destroyed)) = &f.wear {
+            ensure!(*id > 0 && *id <= last, "invalid weapon wear record");
+            Some(WeaponWearEvent {
+                id: *id,
+                kind: resolve(data, name)?,
+                destroyed: *destroyed,
+            })
+        } else {
+            None
+        };
+        Ok(())
+    }
+}

@@ -26,7 +26,8 @@ pub struct RangedPreview {
     pub blocked_at: Option<Point>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RangedReport {
     pub target: Point,
     pub impact: Point,
@@ -38,7 +39,8 @@ pub struct RangedReport {
     pub thrown: Option<u64>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ActiveExplosive {
     pub item_id: String,
     pub position: Point,
@@ -47,12 +49,14 @@ pub struct ActiveExplosive {
     pub stats: ExplosionStats,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct RangedState {
-    rolls: Random,
-    aim: Option<Point>,
-    recoil: f64,
-    explosives: Vec<ActiveExplosive>,
+    pub(super) rolls: Random,
+    pub(super) aim: Option<Point>,
+    #[serde(with = "recoil_bits")]
+    pub(super) recoil: f64,
+    pub(super) explosives: Vec<ActiveExplosive>,
     pub(super) report: Option<RangedReport>,
 }
 
@@ -411,5 +415,19 @@ impl World<'_> {
             Action::Throw { id, target } => Ok((Outcome::Thrown, self.throw_item(id, target)?)),
             _ => Err(Outcome::Blocked),
         }
+    }
+}
+
+/// The next sight step depends on the full binary fraction. Keep it exact
+/// even with JSON readers that round long floating point literals.
+mod recoil_bits {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(value.to_bits())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+        Ok(f64::from_bits(u64::deserialize(deserializer)?))
     }
 }

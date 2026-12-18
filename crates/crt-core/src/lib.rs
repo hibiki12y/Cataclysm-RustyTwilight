@@ -2,6 +2,7 @@
 
 mod attitude;
 mod catalog;
+mod fingerprint;
 mod geometry;
 mod map;
 mod mapgen;
@@ -23,8 +24,8 @@ pub use world::{
     Action, ActiveExplosive, ArmorDamage, AttackReport, AttackSource, BatteryState, CombatReport,
     Combatant, DamageReport, HitResult, Injuries, InjuryKind, Item, ItemInstance, LiquidStack,
     Load, Monster, Outcome, PartHealth, RangedPreview, RangedReport, RangedWeaponState, Survivor,
-    WeaponCondition, WeaponWear, WeaponWearEvent, World, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE,
-    PLAYER_MAX_HP,
+    WeaponCondition, WeaponWear, WeaponWearEvent, World, WorldSnapshot, Zombie, MOVES_PER_TURN,
+    PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

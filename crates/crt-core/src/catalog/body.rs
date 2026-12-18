@@ -8,7 +8,7 @@ use super::{positive, string_set};
 use crate::{Item, ItemDefinition};
 
 /// A shield can move between sides. A glove can be fixed to one hand.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Side {
     Left,

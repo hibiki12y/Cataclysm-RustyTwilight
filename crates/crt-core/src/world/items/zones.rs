@@ -10,8 +10,8 @@ use crate::Point;
 
 #[derive(Clone, Debug)]
 pub(in crate::world) struct Ground {
-    batches: BTreeMap<u64, Batch>,
-    stacks: HashMap<Point, Vec<(Item, u16)>>,
+    pub(super) batches: BTreeMap<u64, Batch>,
+    pub(super) stacks: HashMap<Point, Vec<(Item, u16)>>,
 }
 
 impl Items {

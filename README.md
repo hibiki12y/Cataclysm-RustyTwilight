@@ -3,7 +3,8 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.18.0**, you can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
+**v0.19.0** [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
 In survival mode, you can [wear gloves and switch your shield between arms](#wear-gloves-and-a-shield).
@@ -500,8 +501,22 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-CRT v0.18.0 can load saves from v0.13.0 through v0.17.0 with the original BN data. Saving again upgrades the file.
-The entire save file, including your action history, can be up to 1 MiB.
+Use `--autosave PATH` for a second slot. In the terminal it saves when an action takes you to another map
+or at least 60 game seconds have passed since loading or the last autosave. It also saves on a clean exit or a successful replay.
+For example, these commands save inside a cave, return to the valley and load the previous cave visit.
+
+```sh
+cargo run --quiet --locked -- --survival --sector cave --replay '>' --autosave trip.json
+cargo run --quiet --locked -- --load trip.json --replay '<' --autosave trip.json
+cargo run --quiet --locked -- --load trip.json.bak --replay ''
+```
+
+Each slot keeps the previous distinct save at `PATH.bak`. If the main file is missing or damaged, loading can recover the backup
+and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
+An unsupported CRT version or changed BN rules stop the load.
+
+CRT v0.19.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
 start a new one with a separate save path.
@@ -521,15 +536,13 @@ The first command saves with one bolted bat equipped and the inventory open. The
 inventory and stows the bat. Both bats keep their individual IDs, the count stays at two and your damage
 returns from 73 to 40. Omitting `--save` on the second command leaves `demo-v013.json` unchanged.
 
-`--load` and `--save` work only with regular play or `--replay`. Loading restores the seed, mode,
+`--load`, `--save` and `--autosave` work only with regular play or `--replay`. Loading restores the seed, mode,
 survivor stats, stamina, movement and pickup modes, and each item's number, location, count and equipped state.
 Loading also restores the shield's side, the weapon wear setting, each weapon's condition, container contents and each battery's charge.
 You can resume while choosing where to pour or entering an amount to charge or discharge.
 **R** restarts at a walk with your original stamina.
 Omit `--seed`, `--survival`, `--encounter`, `--sector`, `--ranged`, `--ranged-kit`, `--combat`, `--injuries`, `--wound`, `--shelter-item`, `--water-kit`, `--armor-kit`, `--weapon-wear`, both pickup options and the four survivor options when loading.
-Use `--save` to save a replay.
-Resume with the same BN data you used to save. CRT checks the file for corruption
-before replaying your actions. It only replaces existing files that pass its save file checks.
+Resume with the same BN data you used to save. CRT checks the file for corruption before restoring the world. It only replaces existing files that pass its save file checks.
 Choose an existing folder outside the BN data directory for JSON saves.
 
 ## Try another valley or play in peace

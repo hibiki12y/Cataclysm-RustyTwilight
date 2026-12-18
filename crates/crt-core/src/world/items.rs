@@ -5,6 +5,7 @@ mod armor;
 mod batteries;
 mod durability;
 mod liquids;
+pub(super) mod snapshot;
 mod zones;
 
 pub use ammunition::RangedWeaponState;
