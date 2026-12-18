@@ -23,6 +23,17 @@
 - Save BN item ids and resolved weapon eligibility, including inherited fields. Catalog
   indexes can shift when another id is added. A missing volume and an explicit 1 ml
   volume can display identically but produce different equipment rules.
+- Record successful zero-cost drops in checkpoints. Verify by dropping a wielded item,
+  waiting and resuming in a different process. Preserve spaces inside inventory searches.
+- Select a partial stack on the first row and sort again before dropping it. The chosen
+  quantity must stay with its physical id, even after reloading.
+- Check loose `NO_DROP` items in manual survival as well as automatic pickup. Without
+  a container, `bio_laser_gun` can permanently occupy the jacket's entire storage.
+- Test pickup, drop, movement and explicit open separately. In BN a locked safe
+  (`f_safe_l`) stays locked, while `f_safe_c` allows explicit opening and ignores bumps.
+  After a battery drop, check the guide, overmap and legend both before and after recovery.
+- Check raw action cost against elapsed time with a heavy load. The anvil lowers speed
+  to 95 at strength 8. Apply speed once for time and use raw moves for stamina.
 - Keep large objects such as `broken_uafv_xm246e1` collectible. Its bashing value is
   positive but its swing exceeds the move limit. Only legacy weapon fixtures may omit
   both dimensions and still be wielded.

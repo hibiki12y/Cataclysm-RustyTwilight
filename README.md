@@ -3,9 +3,10 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.12.0** you can inspect 6,167 BN item types and [choose what to place in the shelter](#choose-a-shelter-item).
-In survival mode, type `w=` to step north, pick up two bolted bats and wield one of them.
-You can also [preview loot and monster groups on BN maps](#preview-bn-maps).
+In **v0.13.0** you can [pick up individual items, split bandages and manage your load](#pick-up-and-drop-items).
+Start survival mode with `--manual-pickup` and type `,13.` to take just the second bolted bat one square north.
+You can also [inspect 6,167 BN item types and choose a shelter item](#choose-a-shelter-item)
+and [preview loot and monster groups on BN maps](#preview-bn-maps).
 
 In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
 then cross the river to send a rescue signal from the radio tower `>`. Five regular zombies `Z`
@@ -40,9 +41,52 @@ cargo run --quiet --locked -- --survival --replay "aa t dddd x aa sssssss"
 
 You collect four pieces of gear and kill the zombie in **16.64 seconds** with **95 HP**.
 
+### Pick up and drop items
+
+By default, stepping onto a square collects all accessible items there. Add `--manual-pickup` to choose what to take.
+You can reach your own square and the eight around it, including racks and lockers.
+To open an unlocked safe, press **O** and a direction. Items inside a locked safe are out of reach.
+
+```sh
+cargo run --locked -- --survival --manual-pickup --lang en
+cargo run --quiet --locked -- --survival --manual-pickup --replay ',2. ,5. ,10. ;10*1. ,14.'
+```
+
+On seed 42 the replay picks up the bat (2), leather jacket (5) and bandages (10) without moving.
+It then drops one bandage at your feet and picks it up again.
+Pack 10 keeps two uses. The separated bandage gets its own number, 14.
+
+| Keys                            | Action                                                                           |
+| ------------------------------- | -------------------------------------------------------------------------------- |
+| `,` / `;`                       | Open nearby items / carried items. Press the same key or Esc to cancel for free. |
+| W / S, ↑ / ↓ or a number        | Select an item by moving through the list or typing its number.                  |
+| Enter or `.`                    | Pick up the selection or drop it at your feet.                                   |
+| `*` then a number, or `+` / `-` | Choose how many bandage uses to drop.                                            |
+| D then a direction              | Drop on an adjacent square.                                                      |
+| E                               | In survival mode, equip or stow an item from the carried list.                   |
+| `/` then text and `.`           | Search by BN ID or English name.                                                 |
+| T                               | Cycle through number, name, weight and volume order.                             |
+
+In manual survival mode, you start with no storage. Your first weapon can go straight into your hands
+and you can put on the jacket as you take it. The jacket provides **1,000 ml** of storage.
+Worn and wielded gear adds weight but takes no space in your pockets. The battery needs **500 ml**.
+If you drop it, the objective moves to its new location.
+
+At strength 8 you can safely carry **45 kg**. Add `--dangerous-pickups` to `--survival --manual-pickup`
+to allow up to four times that weight. Storage limits still apply. Extra weight increases stamina use and
+can slow you down. At normal speed, picking up one item takes a second and dropping one bandage takes 1.01 seconds.
+
+Try taking a 54 kg anvil and walking one step east on seed 42.
+
+```sh
+cargo run --quiet --locked -- --survival --manual-pickup --dangerous-pickups --shelter-item anvil --replay ',12.d'
+```
+
+The anvil lowers your speed from 100 to 95. The pickup and step take **2.06 seconds** in total.
+
 ### Choose a shelter item
 
-Start a new survival mission and press **W** to pick up both bolted bats (`bat_metal_bolted`) one square north.
+Start a survival mission with the default settings and press **W** to pick up both bolted bats (`bat_metal_bolted`) one square north.
 Press `=` to wield one. Open the inventory with **I** and you will still see two bats. Press `=` again to stow it.
 At the default stats without armor, each swing deals **73 damage** and costs **0.87 seconds** and **103 stamina**.
 
@@ -63,8 +107,8 @@ open the south door and strike twice with `/s`. On seed 42 you kill the first zo
 
 Use `--shelter-item ID` only when starting a survival mission. Abstract templates and the mission battery at the depot
 are unavailable as shelter items. Press `=` for a wieldable `GENERIC` weapon from this square. The original gear and
-bandages keep their usual keys. You can pick up and carry other items. CRT does not yet simulate their special
-actions, crafting, cutting damage or hit rolls.
+bandages keep their usual keys. With manual pickup, items marked `NO_DROP`, such as digital files, need a container.
+CRT does not yet simulate special actions for these extra items, crafting, cutting damage or hit rolls.
 
 ### Walk or run
 
@@ -73,8 +117,8 @@ Switching takes no time. You need **more than 10% stamina** to start running.
 If a step leaves you at 10% or less, you switch back to walking before that turn's recovery.
 Press `!` again when you have recovered enough.
 
-At full stamina, a straight step across the shelter floor costs 1 second and 15 stamina
-walking, or 0.50 seconds and 105 stamina running, before recovery. Running speeds up steps.
+With full stamina and a load within the safe weight limit, a straight step across the shelter floor
+costs 1 second and 15 stamina walking, or 0.50 seconds and 105 stamina running, before recovery.
 Opening a door, changing gear and swinging a weapon still take their usual time.
 
 Try the opening fight at a run. Single quotes keep the shell from interpreting `!`.
@@ -102,16 +146,19 @@ Closed doors, windows and other barriers stop the swing. If there is no valid ta
 
 ### Find supplies and send the signal
 
-A bandage restores up to 20 missing HP, then three seconds pass. Zombies can attack during that time.
+A bandage restores up to 20 HP immediately. Treatment takes three seconds at normal speed.
+Zombies can attack during that time.
 Each of the three cabins also has three bandages. The cabin closest to your starting square
 by Manhattan distance has a spare weapon or piece of armor with them. Look for `&` on the overmap.
-On seed 42, step onto `&` inside the C4 cabin to pick up all three bandages and a bat at once.
+On seed 42, stepping onto `&` inside the C4 cabin picks up three bandages and a bat by default.
+With manual pickup, press `,` nearby to choose what to take.
 
 Press **M** to find the depot in B4 and the tower in E2. Press **M** again, then **G** to
 mark a route to the next objective. The estimate follows the walking route at your current pace,
-including doors and any automatic return to walking (`Run→Walk`). Allow extra time for gear changes,
-fighting and healing.
-Stepping onto `*` picks up the battery. Reaching `>` installs it in the relay and sends the signal.
+including time to open doors, slower travel under a heavy load and any automatic return to walking
+(`Run→Walk`). Allow extra time for manual pickups, gear changes, fighting and healing.
+Stepping onto `*` picks up the battery by default. With manual pickup, use `,` to collect it.
+Reaching `>` with the battery installs it in the relay and sends the signal.
 
 ### Survivor stats and stamina
 
@@ -137,8 +184,8 @@ cargo run --quiet --locked -- --survival --strength 12 --dexterity 14 --melee 6 
 You finish at **13.13 seconds** with **1,174 stamina**. The next swing costs 136 stamina and takes 1.11 seconds.
 
 Press **I** to compare weapons with your current stats and armor.
-At the default stats with at least 25% stamina, each cell below shows **seconds / stamina spent**
-per hit, before recovery. The leather jacket protects your arms, but it also makes swinging more tiring.
+The table shows **seconds / stamina spent** per hit before recovery, assuming default stats,
+normal speed and at least 25% stamina. The leather jacket protects your arms but makes swinging more tiring.
 
 | Weapon       | Damage | No armor   | Leather jacket | Kevlar vest |
 | ------------ | ------ | ---------- | -------------- | ----------- |
@@ -159,6 +206,7 @@ per hit, before recovery. The leather jacket protects your arms, but it also mak
 | O or C, then a direction    | Open or close a door. Esc cancels.                                  |
 | M / G                       | Toggle the overmap / route guidance in Dusk Valley                  |
 | I                           | Open or close the inventory. Time pauses. Esc closes it.            |
+| `,` / `;`                   | Choose a nearby item to pick up / a carried item to drop or equip.  |
 | E                           | Wield or stow the bat `/`                                           |
 | T                           | Wield or stow the cudgel `)`                                        |
 | Z                           | Wield or stow the flail `}`                                         |
@@ -168,13 +216,13 @@ per hit, before recovery. The leather jacket protects your arms, but it also mak
 | X                           | Wear or remove the vest `]`. It covers 85% of the torso.            |
 | F                           | Use a bandage                                                       |
 | P                           | Save the current mission                                            |
-| . or 5                      | Wait one turn                                                       |
+| . or 5                      | Wait for 100 moves (one second at normal speed)                     |
 | R / Q                       | Restart with the same map / quit                                    |
 
 In survival mode, **E**, **T**, **Z**, `=`, **V**, **X** and **F** also work from the inventory. You can
 equip one weapon and one piece of armor at a time. For example, with the bat equipped and the
 cudgel in your bag, press **T** to switch to the cudgel. Press **T** again to stow it.
-Each change takes one second. Trying to equip a missing item costs no time and leaves your gear in place.
+At normal speed, each change takes one second. Trying to equip a missing item costs no time and leaves your gear in place.
 
 Each incoming hit lands on the torso, head, eyes, left or right arm, or left or right leg.
 The game checks coverage on each hit. The jacket has a 90% chance to block up to 3 damage on
@@ -214,7 +262,8 @@ Both runs finish with 53 HP.
 
 ## Save and resume a mission
 
-Press **P** during play to save to `crt-save.json` in the current directory. Quit with **Q**, then run this command to resume.
+If you're typing an item search, press `.` first so **P** and **Q** work as commands.
+Press **P** to save to `crt-save.json` in the current directory. Quit with **Q**, then run this command to resume.
 
 ```sh
 cargo run --locked -- --load crt-save.json --lang en
@@ -224,28 +273,29 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-**CRT v0.12.0 cannot load or overwrite saves from v0.11 or earlier.**
+**CRT v0.13.0 cannot load or overwrite saves from v0.12 or earlier.**
 If `crt-save.json` holds an older mission, start a new one with a separate save path.
 
 ```sh
-cargo run --locked -- --survival --save crt-v012.json --lang en
+cargo run --locked -- --survival --save crt-v013.json --lang en
 ```
 
 To try saving and resuming without an interactive terminal, run these two commands.
 
 ```sh
-cargo run --quiet --locked -- --survival --replay "w=i" --save demo-v012.json
-cargo run --quiet --locked -- --load demo-v012.json --replay "="
+cargo run --quiet --locked -- --survival --replay "w=i" --save demo-v013.json
+cargo run --quiet --locked -- --load demo-v013.json --replay "="
 ```
 
 The first command saves with one bolted bat equipped and the inventory open. The second resumes in the
 inventory and stows the bat. Both bats keep their individual IDs, the count stays at two and your damage
-returns from 73 to 40. Omitting `--save` on the second command leaves `demo-v012.json` unchanged.
+returns from 73 to 40. Omitting `--save` on the second command leaves `demo-v013.json` unchanged.
 
 `--load` and `--save` work only with regular play or `--replay`. Loading restores the seed, mode,
-survivor stats, stamina, movement mode and each item's location and equipped state.
+survivor stats, stamina, movement and pickup modes, and each item's number, location, count and equipped state.
 **R** restarts at a walk with your original stamina.
-Omit `--seed`, `--survival`, `--shelter-item` and the four survivor options when loading. The replay input cannot contain `p`.
+Omit `--seed`, `--survival`, `--shelter-item`, both pickup options and the four survivor options when loading.
+Use `--save` to save a replay.
 Resume with the same CRT version and BN data you used to save. CRT checks the file for corruption
 before replaying your actions. It only replaces existing files that pass its save file checks.
 Choose an existing folder outside the BN data directory for JSON saves.
@@ -286,8 +336,11 @@ final frame of a winning run. `--route` prints a walking solution, including gea
 attacks, and reports the seed and mode on standard error. On seed 42 this route sends the signal
 in **202.85 seconds** with **59 HP**, two kills and three bandages left at the default stats.
 
-Pass the keys to `--replay` with the same mode, seed, shelter item and starting stats to get the final state as JSON.
+Add `--manual-pickup` to `--route` or `--demo` to include the required pickups in the solution.
+On seed 42 the manual route takes **199.85 seconds** and ends with **49 HP** and two kills.
+Pass the keys to `--replay` with the same mode, pickup options, seed, shelter item and starting stats to get the final state as JSON.
 In survival mode, `survivor` shows strength, dexterity, melee skill, `stamina` and `stamina_max`.
+`load` reports carried weight and capacity in milligrams, stored volume and storage capacity in milliliters, and speed.
 `movement.mode` is `walk` or `run`. `movement.can_run` reports whether you have enough stamina to start running.
 `movement.auto_stopped` records an automatic return to walking on the last action.
 For example, `--survival --stamina 1116 --replay '!ad'` leaves you walking with 1,020 stamina.
@@ -301,7 +354,7 @@ If you were hit during the last action, `last_hit.part` identifies the last body
 reports `arm_l` and `3`. One more `s` kills the zombie without a counterattack, so `last_hit` is absent.
 Each entry in `zombies` gives a surviving enemy's BN ID, position and HP. When you carry items, `inventory`
 lists counts by BN ID, including equipped gear.
-In survival mode, `item_instances` reports each item's unique number (`instance`), BN type (`id`),
+In survival mode or with manual pickup, `item_instances` reports each item's unique number (`instance`), BN type (`id`),
 `position`, `count` and `equipped` status. Carried items have a `null` position. For a pack of bandages,
 `count` gives the remaining uses.
 
@@ -335,7 +388,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **8,941 checks** include
+run `just crt-compare` to compare Rust results with the C++ engine. The **9,034 checks** include
+93 checks of item access, pickup and drop times, carrying capacity and overburden,
 72 checks of inherited fields and weapon stats across eight item types,
 attack time and stamina cost across 96 combinations of survivor stats, armor and weapons,
 walking and running costs, stamina recovery, the automatic switch to walking, weapon damage and reach,
