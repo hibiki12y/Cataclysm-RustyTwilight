@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.42.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.43.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -521,6 +521,22 @@ cargo run --quiet --locked -- --campaign --surgery-kit --replay 'w0f3*2.'
 [연료](crt-core/src/world/bionics/fuel.rs)는 같은 병의 액체나 충전기에서 실제 사용한 양만 뺍니다. 수동 수술, 보조 인력, 재멸균과 원자로는 지원 범위에 들지 않습니다.
 
 
+
+## Lua 훈련 로봇과 이발 도구
+
+`--lua-training`을 지정하면 대피소 옆에 훈련 로봇 두 대가 나타납니다.
+첫 명령에서 한 턴을 보내고, 저장한 뒤 한 턴 더 기다려 공격 간격을 확인하세요. 두 로봇이 각자의 재사용 시간을 기억합니다. 이전 실행의 Lua 메시지는 다시 출력되지 않습니다.
+
+```sh
+cargo run --quiet --locked --features lua -- --campaign --lua-mods lua_special_attack_demo --lua-training --replay '.' --save robots-v043.json
+cargo run --quiet --locked --features lua -- --load robots-v043.json --lua-mods lua_special_attack_demo --replay '.'
+```
+
+`change_hairstyle`을 승인하고 `survivor_hairtrimmer`나 `elec_hairtrimmer`를 휴대하면 **0 H**에서 도구를 선택할 수 있습니다.
+**1**은 머리 모양, **2**는 색상입니다. 후보 번호를 고르고 **.**으로 확정하세요. 작업 도중 공격을 받아도 이미 바뀐 외형은 남습니다.
+
+[로봇의 공격과 대기](crt-core/tests/lua_ai.rs)는 원본 스크립트를 호출해 각각 결정합니다. 새 캠페인에서 명시적으로 훈련을 선택해야 로봇이 생깁니다.
+외형 변경은 능력 효과가 없고 정화되지 않는 머리 모양과 색상만 허용합니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -1100,7 +1116,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.42.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.41.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.43.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.42.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

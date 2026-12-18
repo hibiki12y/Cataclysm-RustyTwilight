@@ -79,6 +79,9 @@ pub struct PowersReport {
 #[serde(default, deny_unknown_fields)]
 pub struct PowersMenu {
     pub page: PowersPage,
+    #[cfg(feature = "lua")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hair: Option<HairMenu>,
     pub index: usize,
     pub target: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,6 +92,43 @@ pub struct PowersMenu {
     pub blocked: bool,
 }
 
+#[cfg(feature = "lua")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HairMenu {
+    tool: Option<u64>,
+    pub kind: Option<i32>,
+}
+#[cfg(feature = "lua")]
+impl HairMenu {
+    pub fn rows(self, w: &World) -> Result<(String, Vec<String>)> {
+        ensure!(w.has_lua_haircut(), "Lua haircut unavailable");
+        if let Some(id) = self.tool {
+            let menu = w.lua_hair_menu(id, self.kind)?;
+            return Ok((
+                menu.title,
+                menu.options.into_values().map(|(s, _)| s).collect(),
+            ));
+        }
+        ensure!(self.kind.is_none(), "invalid saved haircut menu");
+        let rows = w
+            .lua_hair_tools()
+            .iter()
+            .map(|it| {
+                let mut label = format!("#{}  {}", it.id, w.item_id(it.kind));
+                if let Some(n) = w
+                    .item_definition(it.kind)
+                    .map(|d| d.charges_per_use)
+                    .filter(|n| *n > 0)
+                {
+                    label.push_str(&format!("  -{n} kJ"));
+                }
+                label
+            })
+            .collect();
+        Ok(("Haircut tool".into(), rows))
+    }
+}
 impl PowersReport {
     pub(crate) fn valid(self, world: &World) -> bool {
         use PowersPage::*;
@@ -109,6 +149,8 @@ impl PowersReport {
                 None => self.action != Fuel || !world.surgery_enabled(),
             }
             && match self.action {
+                #[cfg(feature = "lua")]
+                Mutations if world.has_lua_haircut() => plain && self.units == 1 && self.moves > 0,
                 Mutations => false,
                 Implants => plain && self.complete && self.moves == 0 && self.units <= 1,
                 Install | Remove if world.surgery_enabled() => {
@@ -208,6 +250,10 @@ impl PowersMenu {
     }
 
     pub fn len(self, world: &World) -> usize {
+        #[cfg(feature = "lua")]
+        if let Some(h) = self.hair {
+            return h.rows(world).map_or(0, |(_, rows)| rows.len());
+        }
         use PowersPage::*;
         match self.page {
             Mutations => world.mutations().count(),
@@ -224,6 +270,12 @@ impl PowersMenu {
             return *self == Self::default();
         }
         let w = &game.world;
+        #[cfg(feature = "lua")]
+        if let Some(h) = self.hair {
+            if self.page != PowersPage::Mutations || h.rows(w).is_err() {
+                return false;
+            }
+        }
         let count = self.len(w);
         game.campaign.is_some()
             && !game.phase.finished()
@@ -380,7 +432,78 @@ impl Session<'_> {
         self.mode = Mode::Powers;
         Ok(())
     }
+    #[cfg(feature = "lua")]
+    fn haircut_key(&mut self, mut h: HairMenu) -> Result<()> {
+        let w = &self.mission.world;
+        let tools = w.lua_hair_tools();
+        let row = self.powers.index + 1;
+        if let (Some(tool), Some(kind)) = (h.tool, h.kind) {
+            let which = tools
+                .iter()
+                .position(|it| it.id == tool)
+                .context("missing haircut tool")?
+                + 1;
+            let start = w.elapsed_moves();
+            if let Some(complete) =
+                self.mission
+                    .world
+                    .lua_haircut(tool, kind, i32::try_from(row)?)?
+            {
+                let game = &mut self.mission;
+                game.last = None;
+                game.clear_work_reports();
+                if game.world.hp() == 0 {
+                    game.phase = Phase::Dead;
+                }
+                game.campaign.as_mut().expect("powers").powers_report = Some(PowersReport {
+                    action: PowersPage::Mutations,
+                    complete,
+                    moves: game.world.elapsed_moves() - start,
+                    units: 1,
+                    hits: 0,
+                    experience: None,
+                    self_damage: None,
+                    fuel_j: None,
+                    healed: 0,
+                });
+                self.legacy_pickup = None;
+                self.commands.truncate(self.committed);
+                self.commands.push_str(&format!("0h{which}.{kind}.{row}."));
+                self.commit_commands();
+            }
+            self.cancel();
+            return Ok(());
+        }
+        if h.tool.is_none() {
+            h.tool = Some(tools.get(row - 1).context("no haircut tool")?.id);
+        } else {
+            h.kind = Some(i32::try_from(row)?);
+        }
+        h.rows(w)?;
+        self.powers = PowersMenu {
+            hair: Some(h),
+            ..Default::default()
+        };
+        Ok(())
+    }
     pub(super) fn powers_key(&mut self, key: char) -> Result<()> {
+        #[cfg(feature = "lua")]
+        if key == 'h'
+            && self.powers.page == PowersPage::Mutations
+            && self.mission.world.has_lua_haircut()
+        {
+            self.powers = PowersMenu {
+                hair: Some(HairMenu::default()),
+                ..Default::default()
+            };
+            return Ok(());
+        }
+        #[cfg(feature = "lua")]
+        if let ('.', Some(h)) = (key, self.powers.hair) {
+            let result = self.haircut_key(h);
+            self.powers.blocked = result.is_err();
+            return result;
+        }
         let menu = &mut self.powers;
         menu.blocked = false;
         let tabs = PowersPage::available(&self.mission.world);
@@ -407,6 +530,8 @@ impl Session<'_> {
                 let index = (menu.index + if key == 'k' { count - 1 } else { 1 }) % count;
                 *menu = PowersMenu {
                     page: menu.page,
+                    #[cfg(feature = "lua")]
+                    hair: menu.hair,
                     index,
                     ..Default::default()
                 };
@@ -491,6 +616,14 @@ impl PowersMenu {
         use PowersPage::*;
         let mut menu = json!(self);
         menu["matches"] = json!(self.len(world));
+        #[cfg(feature = "lua")]
+        if let Some(h) = self.hair {
+            if let Ok((title, rows)) = h.rows(world) {
+                menu["title"] = json!(title);
+                menu["options"] = json!(rows);
+            }
+            return menu;
+        }
         match self.page {
             Mutations => menu["id"] = json!(world.mutations().nth(self.index).map(|m| &m.id)),
             Grid => menu["limit_kj"] = json!(world.implant_grid_limit()),

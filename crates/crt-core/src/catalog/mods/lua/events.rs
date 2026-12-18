@@ -1,6 +1,12 @@
 //! Recreate script closures from trusted source for each event. Only a small,
 //! typed projection of mod_storage lives across turns, saves and world clones.
+mod ai;
 mod bindings;
+pub(super) use ai::{install_ai, validate_ai};
+pub(crate) use ai::{AiDefinition, AiState, AiTurn};
+mod item_use;
+pub(crate) use item_use::HAIRCUT;
+pub(super) use item_use::{appearance, item_actions, Appearance};
 mod dialogue;
 pub use dialogue::{LuaConversation, LuaMenu};
 mod skills;
@@ -79,6 +85,7 @@ pub(crate) struct Session {
     pub(crate) skills: Arc<[String]>,
     pub(crate) no_practice: bool,
     menu: Option<LuaMenu>,
+    appearance: Arc<[Appearance]>,
 }
 
 impl Session {
@@ -91,12 +98,15 @@ impl Session {
             if p.hooks.contains("on_weather_updated") {
                 weather.push(p.clone());
             }
-            if !p.hooks.iter().any(|h| {
-                !matches!(
-                    h.as_str(),
-                    "on_character_reset_stats" | "on_weather_updated"
-                )
-            }) {
+            if p.ai.is_empty()
+                && p.iuse.is_empty()
+                && !p.hooks.iter().any(|h| {
+                    !matches!(
+                        h.as_str(),
+                        "on_character_reset_stats" | "on_weather_updated"
+                    )
+                })
+            {
                 continue;
             }
             let lua = p.start()?;
@@ -113,6 +123,7 @@ impl Session {
         }
         Ok((!programs.is_empty() || !weather.is_empty()).then(|| Self {
             menu,
+            appearance: runtime.appearance.clone(),
             weather: weather.into(),
             skills: runtime.skills.clone(),
             no_practice: runtime.no_practice,
@@ -120,6 +131,9 @@ impl Session {
             storage,
             messages: VecDeque::new(),
         }))
+    }
+    pub(crate) fn has_haircut(&self) -> bool {
+        !self.appearance.is_empty()
     }
     pub(crate) fn has_storage(&self) -> bool {
         !self.programs.is_empty()

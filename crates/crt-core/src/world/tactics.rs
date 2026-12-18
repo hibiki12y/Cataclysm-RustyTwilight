@@ -17,12 +17,19 @@ fn distance(a: Point, b: Point) -> u16 {
 pub(super) struct Timers {
     ready: BTreeMap<SpecialAttack, u64>,
     holding_until: u64,
+    #[cfg(feature = "lua")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) lua: Option<Box<crate::mods::AiState>>,
 }
 impl Timers {
     pub(super) fn release_grip(&mut self) {
         self.holding_until = 0;
     }
     pub(super) fn empty(&self) -> bool {
+        #[cfg(feature = "lua")]
+        if self.lua.is_some() {
+            return false;
+        }
         self.ready.is_empty() && self.holding_until == 0
     }
     pub(super) fn validate(
@@ -31,7 +38,7 @@ impl Timers {
         now: u64,
         enabled: bool,
     ) -> Result<()> {
-        if self.empty() {
+        if self.ready.is_empty() && self.holding_until == 0 {
             return Ok(());
         }
         ensure!(enabled, "unexpected monster tactics");

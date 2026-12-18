@@ -5,7 +5,7 @@ mod load;
 mod lua;
 pub use load::ModAudit;
 #[cfg(feature = "lua")]
-pub(crate) use lua::events::{Event, Session, Storage};
+pub(crate) use lua::events::{AiDefinition, AiState, AiTurn, Event, Session, Storage, HAIRCUT};
 #[cfg(feature = "lua")]
 pub use lua::events::{LuaConversation, LuaMenu, SkillDisplay};
 #[cfg(feature = "lua")]

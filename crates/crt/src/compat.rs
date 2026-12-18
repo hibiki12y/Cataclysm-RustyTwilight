@@ -22,6 +22,7 @@ pub(crate) struct Options {
     pub lua: Option<Vec<String>>,
     pub root: Option<PathBuf>,
     pub obsolete: bool,
+    pub lua_training: bool,
     pub import: Option<PathBuf>,
 }
 
@@ -39,6 +40,8 @@ struct Selection {
     hash: u64,
     lua_ids: Vec<String>,
     lua_hash: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    lua_training: bool,
 }
 
 #[cfg(feature = "graphics")]
@@ -198,6 +201,7 @@ impl Options {
                 hash: data.mod_hash().context("missing mod fingerprint")?,
                 lua_ids: self.lua.clone().unwrap_or_default(),
                 lua_hash: None,
+                lua_training: self.lua_training,
             })
         } else {
             None
@@ -245,6 +249,8 @@ impl Compatibility {
             ensure!(
                 !m.ids.is_empty()
                     && m.lua_ids.is_empty() == m.lua_hash.is_none()
+                    && (!m.lua_training
+                        || m.lua_ids.iter().any(|id| id == "lua_special_attack_demo"))
                     && m.lua_ids.iter().all(|id| m.ids.contains(id)),
                 "invalid saved mod selection"
             );
@@ -306,6 +312,13 @@ pub fn activate(
                 )?;
             }
             game.world.enable_lua(&runtime)?;
+            if selection.lua_training {
+                ensure!(
+                    game.campaign.is_some() && ids.contains(&"lua_special_attack_demo"),
+                    "Lua training requires a campaign and the approved demonstration mod"
+                );
+                game.world.add_lua_training_pair()?;
+            }
             selection.lua_hash = Some(runtime.hash());
         }
     }

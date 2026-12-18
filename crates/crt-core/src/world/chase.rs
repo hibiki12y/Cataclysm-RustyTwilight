@@ -82,6 +82,10 @@ impl World<'_> {
             .get(index)
             .is_some_and(|m| m.spawn_index == slot)
         {
+            #[cfg(feature = "lua")]
+            if self.lua_ai_turn(index, now) {
+                return;
+            }
             if let Some(id) = self.npc_melee_target(index) {
                 let stats = self.zombies[index].stats;
                 if !self.zombies[index].spend(u32::from(stats.attack_cost)) {

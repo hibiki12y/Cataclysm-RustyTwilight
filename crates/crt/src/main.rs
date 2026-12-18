@@ -61,6 +61,10 @@ const HELP: &str =
                    and Enter, . or Y to confirm the displayed XP cost.
                    A Lua startup menu accepts option numbers or 0 to cancel.
                    Answer NPC interaction questions with Y or N.
+                   With change_hairstyle, 0H opens carried haircut tools. Choose
+                   the tool, category and appearance with J/K or a number and .
+  --lua-training   Place the two stationary demonstration robots next to you in
+                   a new valley --campaign with --lua-mods lua_special_attack_demo.
   --lang ko|en     Display language (Korean by default)
                    In the terminal press F1 for actions. Browse with arrows,
                    choose with Enter and close with Esc.
@@ -457,6 +461,14 @@ fn main() -> Result<()> {
                 *target = Some(compat::ids(flag, args.next())?);
                 continue;
             }
+            Some("--lua-training") => {
+                ensure!(
+                    !compatibility.lua_training,
+                    "--lua-training can only be used once"
+                );
+                compatibility.lua_training = true;
+                continue;
+            }
             Some("--include-obsolete") => {
                 ensure!(
                     !compatibility.obsolete,
@@ -814,6 +826,19 @@ fn main() -> Result<()> {
         command = selected;
     }
 
+    ensure!(
+        !compatibility.lua_training
+            || (campaign
+                && site.is_none()
+                && creation.is_empty()
+                && load_path.is_none()
+                && compatibility.import.is_none()
+                && compatibility
+                    .lua
+                    .as_ref()
+                    .is_some_and(|ids| ids.iter().any(|id| id == "lua_special_attack_demo"))),
+        "--lua-training requires a new valley --campaign with --lua-mods lua_special_attack_demo"
+    );
     if compatibility.import.is_some() {
         let preview = matches!(command, Command::Character(creation::Query::Profile));
         ensure!(

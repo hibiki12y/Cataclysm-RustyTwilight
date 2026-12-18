@@ -19,6 +19,8 @@ const MAX_SPEED_BONUS: i16 = 1000;
 #[derive(Clone, Debug)]
 struct Program {
     hooks: BTreeSet<String>,
+    iuse: BTreeSet<String>,
+    ai: BTreeSet<String>,
     id: String,
     scripts: Vec<(&'static str, String)>,
 }
@@ -32,6 +34,7 @@ pub struct LuaRuntime {
     programs: Vec<Program>,
     startup_log: Vec<String>,
     skills: std::sync::Arc<[String]>,
+    appearance: std::sync::Arc<[events::Appearance]>,
     no_practice: bool,
 }
 
@@ -75,8 +78,11 @@ impl Catalog {
             "Lua source fingerprint mismatch"
         );
         let mut startup_log = vec![];
+        let mut claimed = BTreeSet::new();
         for program in &mut programs {
             let lua = program.start()?;
+            program.iuse = events::item_actions(&lua)?;
+            program.ai = events::validate_ai(&lua, self, &mut claimed)?;
             for &name in events::HOOKS {
                 let hooks: Table = checked(lua.named_registry_value(name))?;
                 if hooks.raw_len() != 0 {
@@ -110,7 +116,9 @@ impl Catalog {
         } else {
             vec![]
         };
+        let appearance = events::appearance(self, &programs)?;
         Ok(LuaRuntime {
+            appearance: appearance.into(),
             no_practice: self.no_practice && !skills.is_empty(),
             skills: skills.into(),
             catalog,
@@ -156,6 +164,8 @@ impl Program {
         Ok(Self {
             id: info.id.clone(),
             hooks: BTreeSet::new(),
+            iuse: BTreeSet::new(),
+            ai: BTreeSet::new(),
             scripts,
         })
     }
@@ -164,6 +174,7 @@ impl Program {
         for (name, text) in &self.scripts {
             if *name == "main.lua" {
                 checked(events::prepare_ui(&lua))?;
+                events::item_actions(&lua)?;
             }
             checked(
                 lua.load(text)
@@ -319,6 +330,10 @@ fn sandbox(id: &str) -> mlua::Result<Lua> {
         globals.raw_set("gdebug", debug)?;
         let game = lua.create_table()?;
         game.raw_set("current_mod", id)?;
+        events::install_ai(&lua, &game)?;
+        let actions = lua.create_table()?;
+        lua.set_named_registry_value("crt.iuse", actions.clone())?;
+        game.raw_set("iuse_functions", actions)?;
         for key in ["mod_runtime", "mod_storage"] {
             let table = lua.create_table()?;
             let entry = lua.create_table()?;

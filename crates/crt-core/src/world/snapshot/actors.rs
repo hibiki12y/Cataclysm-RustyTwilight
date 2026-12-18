@@ -256,12 +256,30 @@ impl Area {
                 "duplicate or unsorted monster"
             );
             world.validate_spell_effects(&actor.spell_effects, false)?;
-            monsters.push(actor.restore(
+            let restored = actor.restore(
                 &initial,
                 self.paused_at,
                 world.combat_enabled(),
                 world.monster_tactics_enabled(),
-            )?);
+            )?;
+            #[cfg(feature = "lua")]
+            {
+                let scripted = restored.definition.filter(|def| {
+                    world
+                        .lua_session
+                        .as_ref()
+                        .is_some_and(|s| s.handles_ai(def))
+                });
+                ensure!(
+                    scripted.is_none() || restored.credit < 10_000,
+                    "invalid Lua action credit"
+                );
+                if let Some(state) = &restored.timers.lua {
+                    let def = scripted.context("unexpected Lua actor state")?;
+                    state.validate(&def.lua_ai, self.paused_at)?;
+                }
+            }
+            monsters.push(restored);
             previous = Some(actor.slot);
         }
         let ground = world.restore_ground(&self.ground, &initial.map, ids)?;

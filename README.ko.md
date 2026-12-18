@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.42.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.43.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -426,6 +426,19 @@ cargo run --quiet --locked -- --campaign --surgery-kit --replay 'w0f3*2.'
 
 첫 예제에서 손전등 모듈의 무사고 확률은 20%입니다. 재개해 수술하면 마취제 84회분을 쓰고 전력 관련 부작용이 생깁니다.
 마지막 예제는 **0 F**에서 에탄올 두 회분을 써 24,000 J를 채웁니다. 전력망 충전기 옆에서 케이블 모듈을 쓰려면 **0 G**를 누르세요.
+
+## Lua 훈련 로봇과 이발 도구
+
+`--lua-training`을 지정하면 대피소 옆에 훈련 로봇 두 대가 나타납니다.
+첫 명령에서 한 턴을 보내고, 저장한 뒤 한 턴 더 기다려 공격 간격을 확인하세요. 두 로봇이 각자의 재사용 시간을 기억합니다. 이전 실행의 Lua 메시지는 다시 출력되지 않습니다.
+
+```sh
+cargo run --quiet --locked --features lua -- --campaign --lua-mods lua_special_attack_demo --lua-training --replay '.' --save robots-v043.json
+cargo run --quiet --locked --features lua -- --load robots-v043.json --lua-mods lua_special_attack_demo --replay '.'
+```
+
+`change_hairstyle`을 승인하고 `survivor_hairtrimmer`나 `elec_hairtrimmer`를 휴대하면 **0 H**에서 도구를 선택할 수 있습니다.
+**1**은 머리 모양, **2**는 색상입니다. 후보 번호를 고르고 **.**으로 확정하세요. 작업 도중 공격을 받아도 이미 바뀐 외형은 남습니다.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -903,7 +916,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.42.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.43.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

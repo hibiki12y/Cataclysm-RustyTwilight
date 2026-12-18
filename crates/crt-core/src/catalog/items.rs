@@ -85,6 +85,12 @@ pub struct ItemDefinition {
     pub firestarter_moves: Option<u32>,
     #[serde(skip)]
     pub charges_per_use: u32,
+    #[cfg(feature = "lua")]
+    #[serde(skip)]
+    pub(crate) use_actions: BTreeSet<String>,
+    #[cfg(feature = "lua")]
+    #[serde(skip)]
+    pub(crate) tool_cells: BTreeSet<String>,
     /// Number of charges represented by volume_ml, one for discrete objects.
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
@@ -749,7 +755,28 @@ impl Loaded {
             def.default_container = (container != "null").then(|| container.to_owned());
         }
         if matches!(kind, "TOOL" | "TOOL_ARMOR") {
+            #[cfg(feature = "lua")]
+            if let Some(mags) = record.get("magazines").and_then(Value::as_array) {
+                def.tool_cells = mags
+                    .iter()
+                    .filter(|m| m[0] == "battery")
+                    .filter_map(|m| m[1].as_array())
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+            }
             if let Some(actions) = record.get("use_action") {
+                #[cfg(feature = "lua")]
+                {
+                    def.use_actions = actions
+                        .as_array()
+                        .map_or_else(|| std::slice::from_ref(actions), Vec::as_slice)
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect();
+                }
                 def.firestarter_moves = actions
                     .as_array()
                     .map_or_else(|| std::slice::from_ref(actions), Vec::as_slice)

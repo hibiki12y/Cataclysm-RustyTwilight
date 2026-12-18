@@ -256,6 +256,12 @@ impl Language {
                     ('i', tr("설치", "Install")),
                     ('f', tr("충전", "Fuel")),
                 ];
+                #[cfg(feature = "lua")]
+                if game.powers.page == crate::controls::PowersPage::Mutations
+                    && world.has_lua_haircut()
+                {
+                    tabs.push(('h', tr("이발 도구", "Haircut")));
+                }
                 if world.surgery_enabled() {
                     tabs.extend([('x', tr("제거", "Remove")), ('g', tr("전력망", "Grid"))]);
                 }

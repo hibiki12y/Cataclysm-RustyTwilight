@@ -85,6 +85,10 @@ impl View {
                 r.units
             ),
             Books => tr("주문 습득", "Spell learned").into(),
+            #[cfg(feature = "lua")]
+            Mutations if game.world.has_lua_haircut() => {
+                tr("외형 변경 완료", "Appearance updated").into()
+            }
             Mutations => return None,
         };
         let mut message = text;
@@ -163,7 +167,32 @@ impl View {
         let mut entries = Vec::new();
         let mut details = Vec::new();
         let help = match menu.page {
+            #[cfg(feature = "lua")]
+            Mutations if menu.hair.is_some() => {
+                let hair = menu.hair.expect("checked");
+                if let Ok((title, rows)) = hair.rows(w) {
+                    lines[1] = line(&title);
+                    entries = rows;
+                }
+                if hair.kind.is_some() {
+                    details.push(format!(
+                        "{} {}s",
+                        tr("소요 시간", "Duration"),
+                        seconds(w.elapsed_cost(18_000).into())
+                    ));
+                    tr(". 외형 변경 · 0 취소", ". change appearance · 0 cancel")
+                } else {
+                    tr(
+                        ". 도구 또는 항목 선택 · 0 취소",
+                        ". select tool or category · 0 cancel",
+                    )
+                }
+            }
             Mutations => {
+                #[cfg(feature = "lua")]
+                if w.has_lua_haircut() {
+                    details.push(tr("H 이발 도구 사용", "H use haircut tool").into());
+                }
                 for m in w.mutations() {
                     let kind = if m.supported() {
                         tr("효과 적용", "Effective")

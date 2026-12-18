@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.42.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.43.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -432,6 +432,19 @@ cargo run --quiet --locked -- --campaign --surgery-kit --replay 'w0f3*2.'
 
 The first example gives the flashlight implant a 20% chance of an uncomplicated operation. Resuming uses 84 doses of anesthetic and leaves a power-related fault.
 The last example uses **0 F** to convert two units of ethanol to 24,000 J. With a cable implant, press **0 G** near a powered grid charger.
+
+## Train against Lua robots and use hair trimmers
+
+Add `--lua-training` to place two training robots beside the shelter.
+Wait one turn, save and then wait again. Each robot keeps its own attack cooldown. Lua messages from your previous session are not printed again.
+
+```sh
+cargo run --quiet --locked --features lua -- --campaign --lua-mods lua_special_attack_demo --lua-training --replay '.' --save robots-v043.json
+cargo run --quiet --locked --features lua -- --load robots-v043.json --lua-mods lua_special_attack_demo --replay '.'
+```
+
+Approve `change_hairstyle` and carry a `survivor_hairtrimmer` or `elec_hairtrimmer`. Press **0 H** to select the tool,
+then **1** for a hairstyle or **2** for a color. Select a numbered option and confirm with **.**. An attack can interrupt the work after the new appearance takes effect.
 
 ## Take a side trip
 
@@ -924,7 +937,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.42.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.43.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

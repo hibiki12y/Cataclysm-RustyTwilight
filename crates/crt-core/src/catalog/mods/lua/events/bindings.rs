@@ -21,7 +21,12 @@ pub(in crate::catalog::mods::lua) fn install(lua: &Lua) -> Result<()> {
     let api = lua.create_table()?;
     api.raw_set(
         "add_msg",
-        lua.create_function(|lua, (kind, text): (String, String)| {
+        lua.create_function(|lua, (kind, text): (String, Option<String>)| {
+            let (kind, text) = if let Some(text) = text {
+                (kind, text)
+            } else {
+                ("info".into(), kind)
+            };
             if !matches!(kind.as_str(), "mixed" | "info" | "warning" | "good" | "bad")
                 || text.len() > 512
                 || text.chars().any(char::is_control)

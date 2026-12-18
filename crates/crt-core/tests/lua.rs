@@ -556,3 +556,49 @@ fn a_failed_weather_hook_cannot_partially_change_storage() {
         .lua_messages()
         .any(|s| s.contains("bionic power out of range")));
 }
+
+/// Registration must fail when an item action or AI cannot be represented.
+/// A faulty permitted callback must lose both its private and actor edits.
+#[test]
+fn registration_and_turn_errors_cannot_install_inert_or_partial_actor_effects() {
+    let files = Fixture::new();
+    let entry = files.0.join("test/actor.json");
+    let mut actor = json!({"type":"MONSTER","id":"mon_fixture","name":"test robot",
+       "flags":["IMMOBILE"],"symbol":"L","vision_night":5,"speed":100,"hp":30,"melee_dice":0,
+       "lua_ai":"local_actor","special_attacks":[{"id":"tap","type":"melee","cooldown":3,
+       "move_cost":100,"damage_max_instance":[{"damage_type":"bash","amount":1}],"no_dmg_msg_u":"tap"}]});
+    fs::write(&entry, actor.to_string()).unwrap();
+    for script in [
+        "game.iuse_functions.unknown = function() return 0 end",
+        "game.monster_ai_functions.orphan = function() return false end",
+        "game.monster_attitude_functions.orphan = function() return false end",
+        "game.monster_ai_functions.local_actor = function() return false end",
+    ] {
+        files.script(script);
+        assert!(files.data().start_lua(&["test"]).is_err(), "{script}");
+    }
+    actor["special_attacks"][0]["damage_max_instance"][0]["amount"] = json!(0);
+    fs::write(&entry, actor.to_string()).unwrap();
+    files.script(
+        r#"
+      game.monster_ai_functions.local_actor = function(mon)
+        game.mod_storage[game.current_mod].partial = true
+        mon:set_value("bad", "partial")
+        mon:mod_moves(999)
+        return true
+      end
+    "#,
+    );
+    let data = files.data();
+    let mut w = world(&data, 8);
+    w.spawn_monster(Point { x: 2, y: 0 }, "mon_fixture")
+        .unwrap();
+    w.enable_lua(&data.start_lua(&["test"]).unwrap()).unwrap();
+    w.advance_time(100).unwrap();
+    assert!(w
+        .lua_messages()
+        .any(|s| s.contains("invalid training move cost")));
+    assert_eq!(w.monsters()[0].lua_value("bad"), None);
+    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert_eq!(saved["lua_storage"]["test"], json!({}));
+}

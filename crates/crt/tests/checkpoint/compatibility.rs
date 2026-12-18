@@ -487,3 +487,72 @@ fn npc_script_must_allow_the_interaction_before_trade() {
     let restored = crt.replay(&["--load", "talk.json", "--lua-mods", id, "--replay", ""]);
     assert_eq!(chat["community"], restored["community"]);
 }
+
+/// Import a real inventory id, resume the original Lua menu in a second
+/// process, then verify the cosmetic trait and item after a third launch.
+#[cfg(feature = "lua")]
+#[test]
+fn haircut_menu_resumes_on_the_same_tool_and_color() {
+    let crt = Sandbox::new("");
+    let source = write_survivor(&crt, "hair.sav");
+    let mut data: Value = serde_json::from_str(source.split_once('\n').unwrap().1).unwrap();
+    data["player"]["inv"] = json!([{"typeid":"survivor_hairtrimmer"}]);
+    fs::write(crt.dir.join("hair.sav"), format!("# version 30\n{data}")).unwrap();
+    let id = "change_hairstyle";
+    let opened = crt.replay(&[
+        "--import-bn",
+        "hair.sav",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0h1.2.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(opened["powers_menu"]["title"], "Select Color:");
+    assert_eq!(opened["powers_menu"]["matches"], 8);
+    assert_eq!(opened["elapsed_moves"], 0);
+    let load = ["--load", SAVE, "--lua-mods", id, "--replay"];
+    assert_eq!(opened, crt.replay(&[&load[..], &[""]].concat()));
+    let cancel = crt.replay(&[&load[..], &["0"]].concat());
+    assert_eq!(cancel["elapsed_moves"], 0);
+    let done = crt.replay(&[&load[..], &["1.", "--save", "changed.json"]].concat());
+    assert_eq!(done["inventory"]["survivor_hairtrimmer"], 1);
+    assert!(done["powers"]["mutations"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("hair_black")));
+    assert!(done["elapsed_moves"].as_u64().unwrap() > 0);
+    let next = crt.replay(&["--load", "changed.json", "--lua-mods", id, "--replay", ""]);
+    assert_eq!(done["powers"], next["powers"]);
+    crt.reject(&["--load", "changed.json", "--replay", ""]);
+}
+
+/// Real robots must stay opt-in and use their own saved attack clocks.
+/// Compare a resumed turn with a fresh campaign at the same turn.
+#[cfg(feature = "lua")]
+#[test]
+fn explicit_training_robots_resume_their_separate_cooldowns() {
+    let crt = Sandbox::new("");
+    let id = "lua_special_attack_demo";
+    let setup = ["--campaign", "--lua-mods", id, "--lua-training", "--replay"];
+    crt.reject(&["--campaign", "--mods", id, "--lua-training", "--replay", ""]);
+    let inert = crt.replay(&["--campaign", "--lua-mods", id, "--replay", "."]);
+    assert_eq!(inert["lua_messages"], json!([]));
+    let started = crt.replay(&[&setup[..], &[".", "--save", SAVE]].concat());
+    assert_eq!(
+        started["monsters"].as_array().unwrap().len(),
+        inert["monsters"].as_array().unwrap().len() + 2
+    );
+    let messages = started["lua_messages"].to_string();
+    assert!(
+        messages.contains("#1] USED") && messages.contains("OPENING"),
+        "{messages}"
+    );
+    let next = crt.replay(&["--load", SAVE, "--lua-mods", id, "--replay", "."]);
+    assert!(next["lua_messages"].to_string().contains("#2] WAIT"));
+    let both = crt.replay(&[&setup[..], &[".."]].concat());
+    assert_eq!(next["monsters"], both["monsters"]);
+    assert_eq!(next["elapsed_moves"], both["elapsed_moves"]);
+    crt.reject(&["--load", SAVE, "--replay", ""]);
+}

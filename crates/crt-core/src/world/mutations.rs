@@ -13,6 +13,9 @@ pub(super) struct Mutations {
     rules: u64,
     base: BTreeSet<String>,
     acquired: Vec<String>,
+    #[cfg(feature = "lua")]
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    appearance: std::collections::BTreeMap<String, String>,
     rolls: Random,
     #[serde(skip)]
     active: BTreeSet<String>,
@@ -56,6 +59,22 @@ impl Mutations {
             let m = data.mutation(&id).context("unknown acquired trait")?;
             ensure!(self.eligible(data, m), "invalid mutation chain at {id}");
             self.acquire(data, m);
+        }
+        #[cfg(feature = "lua")]
+        for (kind, id) in &self.appearance {
+            let def = data.mutation(id).context("missing appearance trait")?;
+            ensure!(
+                matches!(kind.as_str(), "hair_color" | "hair_style")
+                    && def.types.len() == 1
+                    && def.types.contains(kind)
+                    && !def.valid
+                    && !def.purifiable
+                    && !def.supported(),
+                "invalid appearance trait"
+            );
+            self.active
+                .retain(|old| !data.mutation(old).expect("known").types.contains(kind));
+            self.active.insert(id.clone());
         }
         self.update(data);
         Ok(())
@@ -150,6 +169,8 @@ impl<'a> World<'a> {
             rules: data.mutation_hash()?,
             base,
             acquired: Vec::new(),
+            #[cfg(feature = "lua")]
+            appearance: Default::default(),
             rolls: Random(self.combat.0 ^ 0x6d75_7461_6765_6e73),
             active: BTreeSet::new(),
             effects: MutationEffects::default(),
@@ -193,6 +214,12 @@ impl<'a> World<'a> {
             self.invalidate_visibility();
         }
     }
+    #[cfg(feature = "lua")]
+    pub(super) fn update_appearance(&mut self, kind: String, id: String) -> Result<()> {
+        let state = self.mutations.as_mut().context("mutations disabled")?;
+        state.appearance.insert(kind, id);
+        state.rebuild(self.map.catalog())
+    }
     pub(super) fn restore_mutations(&mut self, saved: Option<&Mutations>) -> Result<()> {
         let Some(saved) = saved else {
             ensure!(self.mutations.is_none(), "missing mutation rules");
@@ -208,6 +235,11 @@ impl<'a> World<'a> {
                 && saved.acquired.len() <= self.map.catalog().mutations().len()
                 && (saved.acquired.len() as u64) <= self.elapsed_moves,
             "changed mutation rules"
+        );
+        #[cfg(feature = "lua")]
+        ensure!(
+            saved.appearance.is_empty() || (self.has_lua_haircut() && self.elapsed_moves > 0),
+            "unauthorized appearance change"
         );
         let mut next = saved.clone();
         next.rebuild(self.map.catalog())?;

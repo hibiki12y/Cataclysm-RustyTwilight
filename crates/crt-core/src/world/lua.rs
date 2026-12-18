@@ -1,5 +1,7 @@
 //! Bind Lua only to successful world transitions. Generated vehicles are
 //! replaced on a candidate fleet and validated by the normal placement code.
+mod ai;
+mod appearance;
 use super::World;
 use crate::mods::{Event, LuaRuntime, Session, Storage};
 use anyhow::{ensure, Result};
@@ -36,6 +38,10 @@ impl World<'_> {
         ensure!(
             !session.has_dialogue() || self.community_enabled(),
             "Lua dialogue requires a campaign with NPCs"
+        );
+        ensure!(
+            !session.has_haircut() || self.mutations_enabled(),
+            "Lua haircut tools require a campaign with mutations"
         );
         let mut next = self.clone();
         next.lua_session = Some(session);

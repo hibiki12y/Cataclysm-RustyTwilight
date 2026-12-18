@@ -33,6 +33,9 @@ pub struct MonsterDefinition {
     pub vision_day: u16,
     #[serde(skip)]
     pub tactics: super::Tactics,
+    #[cfg(feature = "lua")]
+    #[serde(skip)]
+    pub(crate) lua_ai: super::mods::AiDefinition,
     #[serde(skip)]
     pub life: super::LifeCycle,
     pub melee_dice: u8,
@@ -81,6 +84,8 @@ impl MonsterDefinition {
             vision_night: 1,
             vision_day: 40,
             tactics: super::Tactics::default(),
+            #[cfg(feature = "lua")]
+            lua_ai: Default::default(),
             life: super::LifeCycle::default(),
             melee_dice: 0,
             melee_dice_sides: 0,
@@ -137,6 +142,8 @@ impl MonsterDefinition {
         }
         number(record, "diff", &mut self.difficulty_base)?;
         self.tactics.apply(record)?;
+        #[cfg(feature = "lua")]
+        self.lua_ai.apply(record);
         self.life.apply(record)?;
         number(record, "speed", &mut self.speed)?;
         number(record, "vision_night", &mut self.vision_night)?;
