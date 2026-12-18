@@ -255,13 +255,19 @@ fn checkpoints_preserve_free_actions_and_pending_doors() {
     );
 }
 
-/// Carried gear can be toggled from paused inventory. Restart restores both items to the floor.
+/// Failed selections cost nothing. A carried item can be toggled from the paused inventory.
 #[test]
 fn shelter_gear_can_be_removed_re_equipped_and_reset() {
     use crt_core::Outcome;
     let mut run = survival(42);
     let initial = crate::report(&run.mission);
-    for (key, outcome) in [('E', Outcome::NoBat), ('V', Outcome::NoJacket)] {
+    for (key, item) in [
+        ('E', Item::Bat),
+        ('T', Item::Cudgel),
+        ('V', Item::Jacket),
+        ('X', Item::Kevlar),
+    ] {
+        let outcome = Outcome::MissingGear(item);
         run.key('i').unwrap();
         run.key(key).unwrap();
         assert_eq!(run.mode, Mode::Move);
@@ -302,7 +308,7 @@ fn shelter_gear_can_be_removed_re_equipped_and_reset() {
 #[test]
 fn gear_commands_require_survival() {
     for mut run in [Session::new(Mission::new(catalog()).unwrap()), valley(42)] {
-        for key in ['e', 'v'] {
+        for key in ['e', 't', 'v', 'x'] {
             assert!(run.key(key).is_err());
             run.key('i').unwrap();
             assert!(run.key(key).is_err());
@@ -315,15 +321,34 @@ fn gear_commands_require_survival() {
     }
 }
 
+/// Opening the overmap must pause combat even when the selected gear is in the bag.
+#[test]
+fn overmap_blocks_equipment_changes() {
+    let mut run = survival(42);
+    run.replay("aa dddd aa e v m").unwrap();
+    let before = crate::report(&run.mission);
+    for key in ['e', 't', 'v', 'x'] {
+        assert!(run.key(key).is_err());
+        assert_eq!(run.mode, Mode::Overmap);
+        assert_eq!(crate::report(&run.mission), before);
+    }
+}
+
 /// Each valley has three cabins. The closest supply square has one seeded spare in survival,
 /// and all other cabin squares keep just the original bandages.
 #[test]
-fn cabin_cache_follows_the_shelter_and_uses_both_gear_choices() {
+fn cabin_cache_follows_the_shelter_and_uses_all_gear_choices() {
     use crt_core::overmap::{Landscape, Site, REGION_SIZE};
     use crt_core::Point;
 
     assert!(valley(42).mission.valley.unwrap().cache.is_none());
-    for (seed, gear) in [(0, Item::Bat), (1, Item::Jacket), (42, Item::Bat)] {
+    for (seed, gear) in [
+        (0, Item::Bat),
+        (1, Item::Jacket),
+        (4, Item::Kevlar),
+        (7, Item::Cudgel),
+        (42, Item::Bat),
+    ] {
         let game = survival(seed).mission;
         let valley = game.valley.as_ref().unwrap();
         let cache = valley.cache.unwrap();
@@ -393,7 +418,7 @@ fn cabin_loot_is_restored_on_reload_and_restart() {
         assert_eq!((world.count(Item::Bandage), world.count(Item::Bat)), (6, 2));
         assert!(world.bat_equipped() && world.jacket_equipped());
         assert_eq!((world.attack_damage(), world.protection()), (66, 3));
-        assert_eq!((world.hp(), world.elapsed_moves()), (93, 6568));
+        assert_eq!((world.hp(), world.elapsed_moves()), (93, 6590));
     }
     resumed = reload(&resumed);
     for (cols, rows) in [(56, 21), (80, 24)] {
@@ -421,8 +446,8 @@ fn survival_route_through_sustained_attacks() {
     let mut run = survival(2_608_802_322_797_945_366);
     run.replay(&run.solution()).unwrap();
     assert_eq!(run.mission.phase, Phase::Transmitted);
-    assert_eq!(run.mission.world.hp(), 51);
-    assert_eq!(run.mission.world.elapsed_moves(), 22_534);
+    assert_eq!(run.mission.world.hp(), 45);
+    assert_eq!(run.mission.world.elapsed_moves(), 22_556);
 }
 
 /// Interrupt every seed at a different point and compare the resumed run with uninterrupted play.
@@ -431,6 +456,15 @@ fn survival_route_through_sustained_attacks() {
 fn survival_seed_sweep() {
     for seed in 0..1024 {
         let mut run = survival(seed);
+        // Rotating the shelter must leave both pairs within reach of the start.
+        let start = run.mission.world.player();
+        run.replay("aa t dddd x aa").unwrap();
+        let world = &run.mission.world;
+        assert_eq!(world.player(), start, "seed {seed}");
+        assert_eq!(world.weapon(), Some(Item::Cudgel), "seed {seed}");
+        assert_eq!(world.armor(), Some(Item::Kevlar), "seed {seed}");
+        assert_eq!(world.elapsed_moves(), 1000, "seed {seed}");
+        run.key('r').unwrap();
         for kind in ZombieKind::ALL {
             assert!(
                 run.mission.world.zombies().iter().any(|z| z.kind == kind),

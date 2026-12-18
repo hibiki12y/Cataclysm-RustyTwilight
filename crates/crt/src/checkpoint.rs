@@ -6,10 +6,10 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
-use crt_core::{Catalog, Point, ZombieKind};
+use crt_core::{Catalog, Item, Point, ZombieKind};
 use serde::{Deserialize, Serialize};
 
-use crate::controls::{Mode, Session};
+use crate::controls::{gear_for_key, Mode, Session};
 use crate::mission::Mission;
 
 const FORMAT: &str = "crt-save-v1";
@@ -52,8 +52,8 @@ fn rules(data: &Catalog, initial: &Mission) -> Result<u64> {
         data.furnishings().collect::<Vec<_>>(),
         data.battery_capacity(),
         data.bandage(),
-        data.bat_damage(),
-        data.jacket_protection(),
+        Item::WEAPONS.map(|item| (item.id(), data.weapon_stats(item))),
+        Item::ARMORS.map(|item| (item.id(), data.armor_protection(item))),
         ZombieKind::ALL.map(|kind| (kind.id(), data.zombie_stats(kind))),
         map.width(),
         map.height(),
@@ -113,8 +113,9 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     // In particular, reject restart commands before replaying any untrusted input.
     ensure!(
         game.actions
-            .bytes()
-            .all(|b| b"123456789wasdhjklyubnoc.fev".contains(&b)),
+            .chars()
+            .all(|key| "123456789wasdhjklyubnoc.".contains(key)
+                || (game.survival && (key == 'f' || gear_for_key(key).is_some()))),
         "invalid saved action"
     );
     Ok(game)

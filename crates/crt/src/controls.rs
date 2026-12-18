@@ -1,5 +1,5 @@
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, Direction};
+use crt_core::{Action, Direction, Item};
 
 use crate::mission::Mission;
 
@@ -21,6 +21,27 @@ pub enum Mode {
 pub enum Notice {
     Saved,
     SaveFailed,
+}
+
+/// Keep live input, generated routes and serialized actions on the same bindings.
+const GEAR_KEYS: [(char, Item); 4] = [
+    ('e', Item::Bat),
+    ('t', Item::Cudgel),
+    ('v', Item::Jacket),
+    ('x', Item::Kevlar),
+];
+
+pub(crate) fn gear_for_key(key: char) -> Option<Item> {
+    GEAR_KEYS
+        .into_iter()
+        .find_map(|(k, item)| (key == k).then_some(item))
+}
+
+pub(crate) fn gear_key(item: Item) -> char {
+    GEAR_KEYS
+        .into_iter()
+        .find_map(|(key, i)| (i == item).then_some(key))
+        .expect("equipment requires a control key")
 }
 
 fn step_key(direction: Direction) -> char {
@@ -103,8 +124,7 @@ impl<'a> Session<'a> {
                 }
                 Action::Wait => '5',
                 Action::Bandage => 'f',
-                Action::ToggleBat => 'e',
-                Action::ToggleJacket => 'v',
+                Action::ToggleGear(item) => gear_key(item),
             };
             keys.push(key);
         }
@@ -118,7 +138,13 @@ impl<'a> Session<'a> {
         if self.mode == Mode::Overmap && !matches!(key, 'm' | 'r') {
             bail!("close the overmap with m first");
         }
-        if self.mode == Mode::Inventory && !matches!(key, 'i' | 'f' | 'e' | 'v' | 'r') {
+        if self.mission.survival {
+            if let Some(item) = gear_for_key(key) {
+                self.act(key, Action::ToggleGear(item));
+                return Ok(());
+            }
+        }
+        if self.mode == Mode::Inventory && !matches!(key, 'i' | 'f' | 'r') {
             bail!("close the inventory with i first");
         }
         let direction = match key {
@@ -128,14 +154,6 @@ impl<'a> Session<'a> {
                 } else {
                     Mode::Inventory
                 };
-                return Ok(());
-            }
-            'e' if self.mission.survival => {
-                self.act(key, Action::ToggleBat);
-                return Ok(());
-            }
-            'v' if self.mission.survival => {
-                self.act(key, Action::ToggleJacket);
                 return Ok(());
             }
             'f' if self.mission.survival => {

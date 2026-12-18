@@ -9,12 +9,12 @@ mod valley;
 use std::fmt::Display;
 
 pub use preview::{preview, SpawnFormat};
-use valley::Guide;
+use valley::{Guide, SIDEBAR_COLS};
 
 use crt_core::{Cell, Direction, Item, Outcome, Point, ZombieKind, MOVES_PER_TURN};
 use unicode_width::UnicodeWidthStr;
 
-use crate::controls::{Mode, Notice, Session};
+use crate::controls::{gear_key, Mode, Notice, Session};
 use crate::mission::{Mission, Phase};
 
 const RUST: u8 = 209;
@@ -68,6 +68,37 @@ impl View {
         }
     }
 
+    /// Map, pickup report and equipment shortcuts share the same glyphs.
+    fn item(&self, item: Item) -> (char, &'static str) {
+        match item {
+            Item::Battery => ('*', self.language.text("배터리", "Battery")),
+            Item::Bandage => ('!', self.language.text("붕대", "Bandages")),
+            Item::Bat => ('/', self.language.text("방망이", "Bat")),
+            Item::Cudgel => (')', self.language.text("곤봉", "Cudgel")),
+            Item::Jacket => ('[', self.language.text("재킷", "Jacket")),
+            Item::Kevlar => (']', self.language.text("조끼", "Kevlar")),
+        }
+    }
+
+    /// A check mark identifies each occupied slot even when colors are disabled.
+    fn gear_keys(&self, game: &Mission) -> String {
+        let world = &game.world;
+        let mut keys = String::new();
+        for item in Item::WEAPONS.into_iter().chain(Item::ARMORS) {
+            let (symbol, name) = self.item(item);
+            let key = gear_key(item).to_ascii_uppercase();
+            let (mark, color) = if world.weapon() == Some(item) || world.armor() == Some(item) {
+                ('✓', MINT)
+            } else if world.count(item) > 0 {
+                (' ', WATER)
+            } else {
+                (' ', DIM)
+            };
+            keys.push_str(&self.paint(color, format!("  {mark}{key} {symbol} {name}")));
+        }
+        keys
+    }
+
     fn paint(&self, color: u8, text: impl Display) -> String {
         if self.color {
             format!("\x1b[38;5;{color}m{text}\x1b[0m")
@@ -90,8 +121,7 @@ impl View {
             [(Item::Battery, _), ..] => return self.paint(AMBER, '*'),
             [_, _, ..] if visible => return self.paint(MINT, '&'),
             [(Item::Bandage, _)] if visible => return self.paint(MINT, '!'),
-            [(Item::Bat, _)] if visible => return self.paint(WATER, '/'),
-            [(Item::Jacket, _)] if visible => return self.paint(WATER, '['),
+            [(item, _)] if visible => return self.paint(WATER, self.item(*item).0),
             _ => {}
         }
         let symbol = match cell.furniture {
@@ -229,12 +259,7 @@ impl View {
         let mut names = String::new();
         let mut icons = String::new();
         for &(item, count) in stacks {
-            let (symbol, name) = match item {
-                Item::Battery => ('*', self.language.text("배터리", "Battery")),
-                Item::Bandage => ('!', self.language.text("붕대", "Bandages")),
-                Item::Bat => ('/', self.language.text("방망이", "Bat")),
-                Item::Jacket => ('[', self.language.text("재킷", "Jacket")),
-            };
+            let (symbol, name) = self.item(item);
             names.push_str(&format!("  {symbol} {name} × {count}"));
             icons.push_str(&format!("  {symbol}×{count}"));
         }
@@ -246,24 +271,37 @@ impl View {
         self.paint(MINT, line)
     }
 
-    fn message(&self, session: &Session) -> String {
+    fn message(&self, session: &Session, cols: u16) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         let taken = game.world.damage_taken();
         let mut wound = if taken > 0 {
-            self.paint(DANGER, format!("  {} -{taken} HP", tr("피격", "You")))
+            format!("  {} -{taken} HP", tr("피격", "You"))
         } else {
             String::new()
         };
         let blocked = game.world.blocked_damage();
-        if blocked > 0 {
-            wound.push_str(&self.paint(WATER, format!("  {} {blocked}", tr("막음", "Block"))));
-        }
+        let guard = if blocked > 0 {
+            format!("  {} {blocked}", tr("막음", "Block"))
+        } else {
+            String::new()
+        };
+        let wounds = |hit: &str| {
+            let mut result = String::new();
+            if !hit.is_empty() {
+                result.push_str(&self.paint(DANGER, hit));
+            }
+            if !guard.is_empty() {
+                result.push_str(&self.paint(WATER, &guard));
+            }
+            result
+        };
         if game.phase.finished() {
             return format!(
-                "{}  {} s{wound}",
+                "{}  {} s{}",
                 tr("소요 시간", "Elapsed"),
-                seconds(game.world.elapsed_moves())
+                seconds(game.world.elapsed_moves()),
+                wounds(&wound)
             );
         }
         match session.mode {
@@ -309,7 +347,9 @@ impl View {
                 Some(Item::Battery) => tr("배터리 획득", "Picked up the battery."),
                 Some(Item::Bandage) => tr("붕대 획득", "Picked up bandages."),
                 Some(Item::Bat) => tr("야구 방망이 획득", "Picked up a bat."),
+                Some(Item::Cudgel) => tr("곤봉 획득", "Picked up a cudgel."),
                 Some(Item::Jacket) => tr("가죽 재킷 획득", "Picked up a jacket."),
+                Some(Item::Kevlar) => tr("케블라 조끼 획득", "Picked up a Kevlar vest."),
                 None => tr("이동", "Moved"),
             },
             Outcome::Opened => tr("문을 열었습니다.", "Opened the door."),
@@ -321,23 +361,49 @@ impl View {
             Outcome::Bandaged => tr("붕대 사용", "Bandaged"),
             Outcome::FullHealth => tr("체력이 가득 찼습니다.", "Already at full health."),
             Outcome::NoBandage => tr("붕대가 없습니다.", "No bandages left."),
-            Outcome::Wielded => tr("방망이를 들었습니다.", "Wielding the bat."),
-            Outcome::Stowed => tr("방망이를 넣었습니다.", "Stowed the bat."),
-            Outcome::Worn => tr("재킷을 입었습니다.", "Put on the jacket."),
-            Outcome::Removed => tr("재킷을 벗었습니다.", "Took off the jacket."),
-            Outcome::NoBat => tr("방망이가 없습니다.", "No bat in inventory."),
-            Outcome::NoJacket => tr("재킷이 없습니다.", "No jacket in inventory."),
+            Outcome::Wielded(Item::Bat) => tr("방망이를 들었습니다.", "Wielding the bat."),
+            Outcome::Wielded(Item::Cudgel) => tr("곤봉을 들었습니다.", "Wielding the cudgel."),
+            Outcome::Stowed(Item::Bat) => tr("방망이를 넣었습니다.", "Stowed the bat."),
+            Outcome::Stowed(Item::Cudgel) => tr("곤봉을 넣었습니다.", "Stowed the cudgel."),
+            Outcome::Worn(Item::Jacket) => tr("재킷을 입었습니다.", "Put on the jacket."),
+            Outcome::Worn(Item::Kevlar) => tr("조끼를 입었습니다.", "Put on the Kevlar vest."),
+            Outcome::Removed(Item::Jacket) => tr("재킷을 벗었습니다.", "Took off the jacket."),
+            Outcome::Removed(Item::Kevlar) => tr("조끼를 벗었습니다.", "Took off the vest."),
+            Outcome::MissingGear(Item::Bat) => tr("방망이가 없습니다.", "No bat in inventory."),
+            Outcome::MissingGear(Item::Cudgel) => tr("곤봉이 없습니다.", "No cudgel in inventory."),
+            Outcome::MissingGear(Item::Jacket) => tr("재킷이 없습니다.", "No jacket in inventory."),
+            Outcome::MissingGear(Item::Kevlar) => tr("조끼가 없습니다.", "No vest in inventory."),
+            Outcome::Wielded(_)
+            | Outcome::Stowed(_)
+            | Outcome::Worn(_)
+            | Outcome::Removed(_)
+            | Outcome::MissingGear(_) => unreachable!("incompatible equipment and outcome"),
         };
-        let effect = if let Some(kind) = game.world.last_target() {
+        let (color, effect) = if let Some(kind) = game.world.last_target() {
             let (symbol, _, _) = self.enemy(kind);
             let dealt = game.world.damage_dealt();
-            self.paint(AMBER, format!("  {symbol} -{dealt} HP"))
+            (AMBER, format!("  {symbol} -{dealt} HP"))
         } else if game.world.healed() > 0 {
-            self.paint(MINT, format!("  +{} HP", game.world.healed()))
+            (MINT, format!("  +{} HP", game.world.healed()))
         } else {
-            String::new()
+            (PALE, String::new())
         };
-        format!("{text}{effect}{wound}  {} s", seconds(cost))
+        // Measure before adding ANSI escapes. A long strike can accumulate many blocked hits.
+        let mut time = format!("  {} s", seconds(cost));
+        let width =
+            1 + text.width() + effect.width() + wound.width() + guard.width() + time.width();
+        if width > usize::from(cols) {
+            if taken > 0 {
+                wound = format!("  @-{taken}");
+            }
+            time = format!(" {}s", seconds(cost));
+        }
+        let effect = if effect.is_empty() {
+            effect
+        } else {
+            self.paint(color, effect)
+        };
+        format!("{text}{effect}{}{time}", wounds(&wound))
     }
 
     fn local_map(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
@@ -346,7 +412,9 @@ impl View {
         let guide = session.guide.then(|| Guide::plan(game)).flatten();
         // Preserve the original relay view. Follow the player on larger maps and clamp at edges.
         let wide = cols >= 76;
-        let width = (cols.saturating_sub(28) / if wide { 2 } else { 1 }).min(map.width());
+        // Four columns separate the map from the left edge and the sidebar.
+        let width =
+            (cols.saturating_sub(SIDEBAR_COLS + 4) / if wide { 2 } else { 1 }).min(map.width());
         let height = rows.saturating_sub(7).min(map.height());
         let player = game.world.player();
         let left = player.x.saturating_sub(width / 2).min(map.width() - width);
@@ -426,6 +494,12 @@ impl View {
                         " Save failed. Check the path and permissions.",
                     ),
                 ),
+                None if game.survival
+                    && !game.phase.finished()
+                    && matches!(session.mode, Mode::Move | Mode::Open | Mode::Close) =>
+                {
+                    self.gear_keys(game)
+                }
                 None => String::new(),
             },
         ];
@@ -462,7 +536,10 @@ impl View {
             } else {
                 String::new()
             });
-            lines.push(format!(" {}", self.paint(PALE, self.message(session))));
+            lines.push(format!(
+                " {}",
+                self.paint(PALE, self.message(session, cols))
+            ));
             if game.survival {
                 lines.push(
                     tr(
@@ -473,8 +550,8 @@ impl View {
                 );
                 lines.push(
                     tr(
-                        " F 붕대  E 방망이  V 재킷    P 저장  R 재시작  Q 종료",
-                        " F bandage  E bat  V jacket  P save  R restart  Q quit",
+                        " E/T 무기  V/X 방어구  F 붕대  P 저장  R 재시작  Q 종료",
+                        " E/T weapon  V/X armor  F heal  P save  R reset  Q quit",
                     )
                     .into(),
                 );

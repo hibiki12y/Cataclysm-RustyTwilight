@@ -1,9 +1,10 @@
 //! The inventory is a paused view of the current mission, including supplies still needed.
 
-use crt_core::{Item, MOVES_PER_TURN, PLAYER_MAX_HP};
+use crt_core::{Item, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP};
 use unicode_width::UnicodeWidthStr;
 
 use super::{seconds, View, AMBER, DIM, MINT, PALE, RUST, WATER};
+use crate::controls::gear_key;
 use crate::mission::{Mission, Phase};
 
 impl View {
@@ -26,12 +27,14 @@ impl View {
             .battery_capacity()
             .map(|value| format!("{} {value}", tr("용량", "Capacity")))
             .unwrap_or_default();
-        let mut lines = vec![
-            self.paint(
-                RUST,
-                row(tr("소지품", "INVENTORY"), tr("일시 정지", "PAUSED")),
-            ),
-            rule.clone(),
+        let mut lines = vec![self.paint(
+            RUST,
+            row(tr("소지품", "INVENTORY"), tr("일시 정지", "PAUSED")),
+        )];
+        if !game.survival {
+            lines.push(rule.clone());
+        }
+        lines.extend([
             row(
                 &format!("@  ({}, {})", pos.x, pos.y),
                 &format!(
@@ -45,7 +48,6 @@ impl View {
             } else {
                 String::new()
             },
-            String::new(),
             self.paint(
                 AMBER,
                 row(
@@ -72,8 +74,7 @@ impl View {
                 ),
             }
             .into(),
-            String::new(),
-        ];
+        ]);
         if let Some(stats) = world.bandage_stats().filter(|_| game.survival) {
             let count = world.count(Item::Bandage);
             let gain = stats.healing().min(PLAYER_MAX_HP - world.hp());
@@ -89,58 +90,60 @@ impl View {
                     ),
                 ),
             ));
-            let hint = if game.phase.finished() {
-                tr("     임무 종료", "     Mission ended")
+            let action = tr("F  붕대 사용", "F  Apply a bandage");
+            let treatment = if game.phase.finished() {
+                row("", tr("임무 종료", "Mission ended"))
             } else if count == 0 {
-                tr(
-                    "     ! 칸으로 이동하면 자동으로 줍습니다.",
-                    "     Step onto ! to pick up bandages.",
+                row(
+                    action,
+                    tr("! 칸에서 줍기", "Step onto ! to pick up bandages."),
                 )
             } else if gain == 0 {
-                tr("     체력이 가득 찼습니다.", "     Already at full health.")
+                row(
+                    action,
+                    tr("체력이 가득 찼습니다.", "Already at full health."),
+                )
             } else {
-                tr(
-                    "     치료 중에도 좀비가 움직입니다.",
-                    "     Zombies can attack while you heal.",
+                row(
+                    &format!("{action}   +{gain} HP"),
+                    tr("치료 중 피격 가능", "Zombies can attack."),
                 )
             };
-            lines.push(hint.into());
-            if !game.phase.finished() {
-                let action = tr("  F  붕대 사용", "  F  Apply a bandage");
-                lines.push(if count > 0 && gain > 0 {
-                    self.paint(PALE, format!("{action}   +{gain} HP"))
-                } else {
-                    self.paint(DIM, action)
-                });
-            }
+            let usable = !game.phase.finished() && count > 0 && gain > 0;
+            lines.push(self.paint(if usable { PALE } else { DIM }, treatment));
         }
         if game.survival {
-            lines.push(String::new());
-            let gear = [
-                (
-                    Item::Bat,
-                    tr("/  야구 방망이", "/  Baseball bat"),
-                    world
-                        .bat_damage()
-                        .map(|v| format!("{} +{v}", tr("공격", "ATK"))),
-                    world.bat_equipped(),
-                    tr("E  들기", "E  Wield"),
-                    tr("E  넣기", "E  Stow"),
-                ),
-                (
-                    Item::Jacket,
-                    tr("[  가죽 재킷", "[  Leather jacket"),
-                    world
-                        .jacket_protection()
-                        .map(|v| format!("{} +{v}", tr("방어", "Armor"))),
-                    world.jacket_equipped(),
-                    tr("V  입기", "V  Wear"),
-                    tr("V  벗기", "V  Take off"),
-                ),
-            ];
-            for (item, name, bonus, equipped, put_on, take_off) in gear {
-                let Some(bonus) = bonus else { continue };
+            lines.push(rule.clone());
+            for item in Item::WEAPONS.into_iter().chain(Item::ARMORS) {
+                let (symbol, short_name) = self.item(item);
+                let name = match item {
+                    Item::Bat => tr("야구 방망이", "Baseball bat"),
+                    Item::Jacket => tr("가죽 재킷", "Leather jacket"),
+                    Item::Kevlar => tr("케블라 조끼", "Kevlar vest"),
+                    _ => short_name,
+                };
+                let (slot, stats, put_on, take_off) = if let Some(weapon) = world.weapon_stats(item)
+                {
+                    let damage = PLAYER_DAMAGE.saturating_add(weapon.bashing);
+                    let duration = seconds(u64::from(weapon.attack_cost));
+                    (
+                        world.weapon(),
+                        format!("{} {damage} / {duration} s", tr("공격", "ATK")),
+                        tr("들기", "Wield"),
+                        tr("넣기", "Stow"),
+                    )
+                } else if let Some(armor) = world.armor_protection(item) {
+                    (
+                        world.armor(),
+                        format!("{} {armor}", tr("방어", "Armor")),
+                        tr("입기", "Wear"),
+                        tr("벗기", "Take off"),
+                    )
+                } else {
+                    continue;
+                };
                 let count = world.count(item);
+                let equipped = slot == Some(item);
                 let status = if equipped && count > 1 {
                     tr("1개 장착 중", "1 equipped")
                 } else if equipped {
@@ -150,15 +153,32 @@ impl View {
                 } else {
                     tr("미보유", "Not carried")
                 };
+                let key = gear_key(item).to_ascii_uppercase();
                 let action = if game.phase.finished() {
                     String::new()
                 } else if count == 0 {
-                    format!("   {put_on}")
+                    format!("   {key}  {put_on}")
                 } else {
-                    let key = if equipped { take_off } else { put_on };
-                    format!("   {key}  /  {} s", seconds(u64::from(MOVES_PER_TURN)))
+                    let verb = if equipped {
+                        take_off
+                    } else if slot.is_some() {
+                        tr("교체", "Swap")
+                    } else {
+                        put_on
+                    };
+                    format!(
+                        "   {key}  {verb}  /  {} s",
+                        seconds(u64::from(MOVES_PER_TURN))
+                    )
                 };
-                lines.push(self.paint(WATER, row(&format!("{name} × {count}"), &bonus)));
+                let color = if equipped {
+                    MINT
+                } else if count > 0 {
+                    WATER
+                } else {
+                    DIM
+                };
+                lines.push(self.paint(color, row(&format!("{symbol}  {name} × {count}"), &stats)));
                 lines.push(self.paint(if count == 0 { DIM } else { PALE }, row(&action, status)));
             }
         } else {

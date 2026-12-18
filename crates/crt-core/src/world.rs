@@ -20,8 +20,7 @@ pub enum Action {
     Close(Direction),
     Wait,
     Bandage,
-    ToggleBat,
-    ToggleJacket,
+    ToggleGear(Item),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -36,12 +35,11 @@ pub enum Outcome {
     Bandaged,
     FullHealth,
     NoBandage,
-    Wielded,
-    Stowed,
-    Worn,
-    Removed,
-    NoBat,
-    NoJacket,
+    Wielded(Item),
+    Stowed(Item),
+    Worn(Item),
+    Removed(Item),
+    MissingGear(Item),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -124,7 +122,7 @@ impl<'a> World<'a> {
         self.damage_taken
     }
 
-    /// Damage stopped by the jacket across all hits during the last action.
+    /// Damage stopped by armor across all hits during the last action.
     pub fn blocked_damage(&self) -> u16 {
         self.blocked_damage
     }
@@ -205,26 +203,31 @@ impl<'a> World<'a> {
         let mut cost = MOVES_PER_TURN;
         let result = match action {
             Action::Wait => Outcome::Waited,
-            Action::ToggleBat => {
-                if self.count(Item::Bat) == 0 {
-                    return Outcome::NoBat;
+            Action::ToggleGear(item) => {
+                let count = self.count(item);
+                let (slot, equip, unequip) = match item {
+                    Item::Bat | Item::Cudgel => (
+                        &mut self.items.weapon,
+                        Outcome::Wielded(item),
+                        Outcome::Stowed(item),
+                    ),
+                    Item::Jacket | Item::Kevlar => (
+                        &mut self.items.armor,
+                        Outcome::Worn(item),
+                        Outcome::Removed(item),
+                    ),
+                    Item::Battery | Item::Bandage => return Outcome::Blocked,
+                };
+                if count == 0 {
+                    return Outcome::MissingGear(item);
                 }
-                self.items.bat_equipped = !self.items.bat_equipped;
-                if self.bat_equipped() {
-                    Outcome::Wielded
+                if *slot == Some(item) {
+                    *slot = None;
+                    unequip
                 } else {
-                    Outcome::Stowed
-                }
-            }
-            Action::ToggleJacket => {
-                if self.count(Item::Jacket) == 0 {
-                    return Outcome::NoJacket;
-                }
-                self.items.jacket_equipped = !self.items.jacket_equipped;
-                if self.jacket_equipped() {
-                    Outcome::Worn
-                } else {
-                    Outcome::Removed
+                    // Selecting a different item replaces the slot before retaliation.
+                    *slot = Some(item);
+                    equip
                 }
             }
             Action::Bandage => {
@@ -251,6 +254,7 @@ impl<'a> World<'a> {
                     if !matches!(action, Action::Step(_)) {
                         return Outcome::Blocked;
                     }
+                    cost = self.attack_cost();
                     self.strike(index)
                 } else {
                     let step = self.map.step_cost(self.player, target, self.distance);

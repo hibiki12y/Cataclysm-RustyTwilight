@@ -23,7 +23,9 @@ fn arena(enemy_x: u16, door: bool, supplies: Option<Point>) -> Session<'static> 
                 {"type":"terrain","id":"open","copy-from":"floor","symbol":"'","close":"closed"},
                 {"type":"MAGAZINE","id":"medium_battery_cell","capacity":425},
                 {"type":"GENERIC","id":"bat","bashing":19},
+                {"type":"GENERIC","id":"cudgel","bashing":11,"weight":"600 g","volume":"500 ml"},
                 {"type":"ARMOR","id":"jacket_leather","material_thickness":2},
+                {"type":"ARMOR","id":"kevlar","material_thickness":4},
                 {"type":"MONSTER","id":"mon_zombie_rot","hp":55,"speed":70,
                  "vision_night":3,"melee_dice":3,"melee_dice_sides":2},
                 {"type":"MONSTER","id":"mon_zombie_tough","hp":100,"speed":85,
@@ -34,6 +36,15 @@ fn arena(enemy_x: u16, door: bool, supplies: Option<Point>) -> Session<'static> 
         )
         .unwrap()
     });
+    arena_with_data(data, enemy_x, door, supplies)
+}
+
+fn arena_with_data(
+    data: &Catalog,
+    enemy_x: u16,
+    door: bool,
+    supplies: Option<Point>,
+) -> Session<'_> {
     let mut rows = vec![".".repeat(40); 14];
     if door {
         rows[0].replace_range(1..2, "+");
@@ -78,15 +89,19 @@ fn arena(enemy_x: u16, door: bool, supplies: Option<Point>) -> Session<'static> 
 }
 
 fn frame(session: &Session, language: Language) -> String {
+    sized_frame(session, language, MIN_COLS, MIN_ROWS)
+}
+
+fn sized_frame(session: &Session, language: Language, cols: u16, rows: u16) -> String {
     let view = View {
         language,
         color: false,
     };
-    let result = view.frame(session, MIN_COLS, MIN_ROWS);
-    assert!(result.lines().count() <= MIN_ROWS.into());
+    let result = view.frame(session, cols, rows);
+    assert!(result.lines().count() <= rows.into(), "{result}");
     assert!(!result.contains('\x1b'));
     for line in result.lines() {
-        assert!(line.width() <= MIN_COLS.into(), "{line:?}");
+        assert!(line.width() <= cols.into(), "{line:?}");
     }
     result
 }
@@ -204,18 +219,12 @@ fn mixed_supplies_respect_sight_and_report_each_stack() {
             "I bag",
         ),
     ] {
-        let view = View {
-            language,
-            color: false,
-        };
         for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
-            let picked = view.frame(&session, cols, rows);
+            let picked = sized_frame(&session, language, cols, rows);
             assert!(
                 picked.contains(items) && picked.contains(message) && picked.contains(key),
                 "{picked}"
             );
-            assert!(picked.lines().all(|line| line.width() <= usize::from(cols)));
-            assert!(picked.lines().count() <= usize::from(rows));
         }
     }
     session.replay("ei").unwrap();
@@ -229,7 +238,7 @@ fn mixed_supplies_respect_sight_and_report_each_stack() {
     assert!(frame.contains("* Battery × 1  [ Jacket × 1") && frame.contains("Battery secured."));
 }
 
-/// Even maximum counts on all four stacks must leave room for damage and the key hints.
+/// Even maximum counts on all six stacks must leave room for damage and the key hints.
 #[test]
 fn compact_mixed_pickup_preserves_the_combat_log() {
     let mut session = encounter(1, false);
@@ -244,7 +253,7 @@ fn compact_mixed_pickup_preserves_the_combat_log() {
     session.key('s').unwrap();
     for language in [Language::Ko, Language::En] {
         let screen = frame(&session, language);
-        assert!(screen.contains("*×65534  !×65535  /×65535  [×65535"));
+        assert!(screen.contains("*×65534  !×65535  /×65535  )×65535  [×65535  ]×65535"));
         assert!(screen.contains("-5 HP") && screen.contains("1.00 s"));
         assert!(screen.contains(language.text("Q 종료", "Q quit")));
     }
@@ -307,7 +316,12 @@ fn visible_zombie_covers_supplies() {
 #[test]
 fn equipment_pickups_and_toggles_update_both_views() {
     let mut session = encounter(34, true);
-    for (x, item) in [(2, Item::Bat), (3, Item::Jacket)] {
+    for (x, item) in [
+        (2, Item::Bat),
+        (3, Item::Jacket),
+        (4, Item::Cudgel),
+        (5, Item::Kevlar),
+    ] {
         session
             .mission
             .world
@@ -315,10 +329,13 @@ fn equipment_pickups_and_toggles_update_both_views() {
             .unwrap();
     }
     let start = frame(&session, Language::Ko);
-    assert!(start.contains("@+....*") && start.contains("/ 방망이  [ 재킷"));
-    assert!(frame(&session, Language::En).contains("/ Bat  [ Jacket"));
+    assert!(
+        start.contains("@+....*") && start.contains("E / 방망이") && start.contains("V [ 재킷")
+    );
+    let hints = frame(&session, Language::En);
+    assert!(hints.contains("T ) Cudgel") && hints.contains("X ] Kevlar"));
     session.replay("dg").unwrap();
-    assert!(frame(&session, Language::Ko).contains("@•/[••*"));
+    assert!(frame(&session, Language::Ko).contains("@•/[)]*"));
     session.replay("dd").unwrap();
     assert!(frame(&session, Language::Ko).contains("야구 방망이 획득"));
     session.key('d').unwrap();
@@ -326,16 +343,16 @@ fn equipment_pickups_and_toggles_update_both_views() {
 
     session.key('i').unwrap();
     let bag = frame(&session, Language::En);
-    assert!(bag.contains("/  Baseball bat × 1") && bag.contains("ATK +19"));
-    assert!(bag.contains("[  Leather jacket × 1") && bag.contains("Armor +2"));
+    assert!(bag.contains("/  Baseball bat × 1") && bag.contains("ATK 59 / 1.00 s"));
+    assert!(bag.contains("[  Leather jacket × 1") && bag.contains("Armor 2"));
     assert!(bag.contains("E  Wield  /  1.00 s") && bag.contains("V  Wear  /  1.00 s"));
     assert_eq!(bag.matches("In bag").count(), 2);
     session.key('e').unwrap();
     let armed = frame(&session, Language::En);
-    assert!(armed.contains("Wielding the bat.") && armed.contains("ATK 59  Armor 0"));
+    assert!(armed.contains("Wielding the bat.") && armed.contains("ATK 59/1.00s  Armor 0"));
     session.replay("iv").unwrap();
     let armored = frame(&session, Language::Ko);
-    assert!(armored.contains("재킷을 입었습니다.") && armored.contains("공격 59  방어 2"));
+    assert!(armored.contains("재킷을 입었습니다.") && armored.contains("공격 59/1.00s  방어 2"));
     session.key('i').unwrap();
     let equipped = frame(&session, Language::Ko);
     assert!(equipped.contains("야구 방망이 × 1") && equipped.contains("가죽 재킷 × 1"));
@@ -343,7 +360,130 @@ fn equipment_pickups_and_toggles_update_both_views() {
     assert_eq!(equipped.matches("장착 중").count(), 2);
     session.replay("ev").unwrap();
     let unarmed = frame(&session, Language::En);
-    assert!(unarmed.contains("Took off the jacket.") && unarmed.contains("ATK 40  Armor 0"));
+    assert!(unarmed.contains("Took off the jacket.") && unarmed.contains("ATK 40/1.00s  Armor 0"));
+    session.key('d').unwrap();
+    assert!(frame(&session, Language::Ko).contains("곤봉 획득"));
+    session.key('d').unwrap();
+    assert!(frame(&session, Language::En).contains("Picked up a Kevlar vest."));
+}
+
+/// Switching both slots in the bag must update the map's markers and use the new strike time.
+#[test]
+fn swapping_gear_updates_the_keys_and_attack_cost() {
+    let mut session = encounter(2, false);
+    for item in Item::WEAPONS.into_iter().chain(Item::ARMORS) {
+        session
+            .mission
+            .world
+            .place_item(Point { x: 1, y: 0 }, item, 1)
+            .unwrap();
+    }
+    session.replay("devi").unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let bag = sized_frame(&session, language, cols, rows);
+            for label in [
+                language.text(")  곤봉 × 1", ")  Cudgel × 1"),
+                language.text("공격 51 / 0.83 s", "ATK 51 / 0.83 s"),
+                language.text("]  케블라 조끼 × 1", "]  Kevlar vest × 1"),
+                language.text("방어 4", "Armor 4"),
+                language.text("T  교체  /  1.00 s", "T  Swap  /  1.00 s"),
+                language.text("X  교체  /  1.00 s", "X  Swap  /  1.00 s"),
+                language.text("I / Esc 닫기", "I / Esc back"),
+            ] {
+                assert!(bag.contains(label), "{label}\n{bag}");
+            }
+        }
+    }
+    session.key('T').unwrap();
+    let armed = frame(&session, Language::En);
+    assert!(armed.contains("Wielding the cudgel.") && armed.contains("ATK 51/0.83s  Armor 2"));
+    session.replay("iX").unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let map = sized_frame(&session, language, cols, rows);
+            assert!(map.contains(language.text("공격 51/0.83s  방어 4", "ATK 51/0.83s  Armor 4")));
+            assert!(map.contains("✓T )") && map.contains("✓X ]") && map.matches('✓').count() == 2);
+            assert!(map.contains(language.text("조끼를 입었습니다.", "Put on the Kevlar vest.")));
+            assert!(map.contains(language.text("막음 4", "Block 4")) && map.contains("1.00 s"));
+        }
+    }
+    session.key('d').unwrap();
+    assert!(frame(&session, Language::En).contains("Hit zombie  Z -51 HP  0.83 s"));
+    session.key('i').unwrap();
+    let bag = frame(&session, Language::En);
+    assert!(bag.contains("E  Swap") && bag.contains("V  Swap"));
+    assert!(bag.contains("T  Stow") && bag.contains("X  Take off"));
+    session.key('t').unwrap();
+    assert!(frame(&session, Language::En).contains("Stowed the cudgel."));
+    session.key('x').unwrap();
+    let map = frame(&session, Language::Ko);
+    assert!(map.contains("조끼를 벗었습니다.") && !map.contains('✓'));
+}
+
+/// Extreme equipment and a long strike must leave all five digits visible in both layouts.
+#[test]
+fn large_combat_stats_fit_the_sidebar_and_inventory() {
+    let data = Catalog::from_json(r#"[
+        {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+        {"type":"terrain","id":"closed","copy-from":"floor"},
+        {"type":"GENERIC","id":"bat","bashing":65535,"weight":"3928200 g","volume":"1 ml"},
+        {"type":"ARMOR","id":"jacket_leather","material_thickness":200},
+        {"type":"ARMOR","id":"kevlar","material_thickness":65535}
+    ]"#).unwrap();
+    let mut session = arena_with_data(&data, 34, false, None);
+    session.mission.limit = 100_000;
+    let world = &mut session.mission.world;
+    for item in [Item::Bat, Item::Jacket, Item::Kevlar] {
+        world.place_item(Point { x: 1, y: 0 }, item, 1).unwrap();
+    }
+    let zombie = ZombieStats {
+        hp: u16::MAX,
+        speed: 100,
+        vision_night: 1,
+        melee_dice: 201,
+        melee_dice_sides: 1,
+        attack_cost: 1000,
+    };
+    world.spawn_zombie(Point { x: 11, y: 10 }, zombie).unwrap();
+    session.replay("dx").unwrap();
+    for language in [Language::Ko, Language::En] {
+        let map = frame(&session, language);
+        assert!(map.contains(language.text("방65535", "DF65535")) && map.contains("HP 65535"));
+    }
+    session.key('e').unwrap();
+    for key in [None, Some('i')] {
+        if let Some(key) = key {
+            session.key(key).unwrap();
+        }
+        for language in [Language::Ko, Language::En] {
+            for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                let screen = sized_frame(&session, language, cols, rows);
+                assert!(screen.contains(
+                    language.text("공65535/655.35s  방65535", "AT65535/655.35s  DF65535")
+                ));
+                if key.is_some() {
+                    assert!(screen.contains("65535 / 655.35 s"));
+                    assert!(screen.contains(language.text("방어 65535", "Armor 65535")));
+                }
+            }
+        }
+    }
+    session.key('v').unwrap();
+    let world = &mut session.mission.world;
+    world.spawn_zombie(Point { x: 2, y: 0 }, zombie).unwrap();
+    world.spawn_zombie(Point { x: 1, y: 1 }, zombie).unwrap();
+    session.key('d').unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&session, language, cols, rows);
+            let log = screen
+                .lines()
+                .find(|line| line.contains("Z -65535"))
+                .unwrap();
+            assert!(log.contains("-65") && log.contains("13000") && log.contains("655.35"));
+        }
+    }
 }
 
 /// Empty slots explain why toggling gear from the map or inventory spends no time.
@@ -355,11 +495,15 @@ fn missing_equipment_is_visible_and_costs_nothing() {
     session.key('i').unwrap();
     assert_eq!(
         frame(&session, Language::En).matches("Not carried").count(),
-        2
+        4
     );
     session.key('v').unwrap();
     let map = frame(&session, Language::En);
     assert!(map.contains("No jacket in inventory.") && map.contains("0.00 s"));
+    session.key('t').unwrap();
+    assert!(frame(&session, Language::Ko).contains("곤봉이 없습니다."));
+    session.replay("ix").unwrap();
+    assert!(frame(&session, Language::En).contains("No vest in inventory."));
     assert_eq!(session.mission.world.elapsed_moves(), 0);
 }
 

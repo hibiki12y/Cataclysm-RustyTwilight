@@ -9,6 +9,8 @@ use unicode_width::UnicodeWidthStr;
 use super::{seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
 use crate::mission::{Mission, Phase};
 
+pub(super) const SIDEBAR_COLS: u16 = 24;
+
 pub(super) struct Guide {
     pub path: HashSet<Point>,
     first: Direction,
@@ -82,13 +84,24 @@ impl View {
     pub(super) fn combat_stats(&self, game: &Mission) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &game.world;
-        format!(
-            "{} {}  {} {}",
+        let damage = world.attack_damage();
+        let duration = seconds(u64::from(world.attack_cost()));
+        let armor = world.protection();
+        let stats = format!(
+            "{} {damage}/{duration}s  {} {armor}",
             tr("공격", "ATK"),
-            world.attack_damage(),
-            tr("방어", "Armor"),
-            world.protection(),
-        )
+            tr("방어", "Armor")
+        );
+        if stats.width() <= usize::from(SIDEBAR_COLS) {
+            stats
+        } else {
+            // Five-digit damage and armor plus a 655.35 s swing fit without rounding.
+            format!(
+                "{}{damage}/{duration}s  {}{armor}",
+                tr("공", "AT"),
+                tr("방", "DF")
+            )
+        }
     }
 
     pub(super) fn health(&self, game: &Mission) -> String {
@@ -197,23 +210,19 @@ impl View {
                 if let Some(zombie) = visible.iter().min_by_key(|z| distance(z.position)) {
                     let (symbol, color, name) = self.enemy(zombie.kind);
                     labels.push(self.paint(color, name));
-                    labels.push(self.paint(
-                        color,
-                        format!(
-                            "{symbol}  {}  HP {}",
-                            offset(self.language, here, zombie.position),
-                            zombie.hp
-                        ),
-                    ));
+                    let direction = offset(self.language, here, zombie.position);
+                    let status = format!("{symbol}  {direction}  HP {}", zombie.hp);
+                    let status = if status.width() > usize::from(SIDEBAR_COLS) {
+                        format!("{symbol} {direction} HP {}", zombie.hp)
+                    } else {
+                        status
+                    };
+                    labels.push(self.paint(color, status));
                 } else {
                     labels.push(self.paint(DIM, tr("보이는 좀비 없음", "No zombies in view")));
                 }
             }
-            // At 21 rows the shelter has room for the equipment key or the enemy legend.
-            labels.push(self.paint(
-                WATER,
-                tr("/ 방망이  [ 재킷  & 묶음", "/ Bat  [ Jacket  & Pile"),
-            ));
+            labels.push(self.paint(MINT, tr("& 묶음  ! 붕대", "& Pile  ! Bandages")));
             if visible.is_empty() && !game.phase.finished() {
                 labels.push(tr("Z 일반  z 부패  B 강인", "Z Basic  z Rot  B Tough").into());
             }

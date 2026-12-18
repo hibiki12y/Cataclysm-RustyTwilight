@@ -96,6 +96,7 @@ fn survival_resume_preserves_combat_and_supplies() {
         json!({"bat":1, "jacket_leather":1, "bandages":3})
     );
     assert_eq!(wounded["hp"], 97);
+    assert_eq!(wounded["elapsed_moves"], 1211);
     assert_eq!(wounded["equipment"]["weapon"], "bat");
     assert_eq!(wounded["equipment"]["armor"], "jacket_leather");
     assert!(wounded["zombies"].as_array().unwrap().contains(&json!({
@@ -109,7 +110,7 @@ fn survival_resume_preserves_combat_and_supplies() {
     );
     assert_eq!(healed["hp"], 100);
     assert_eq!(healed["kills"], 1);
-    assert_eq!(healed["elapsed_moves"], 1600);
+    assert_eq!(healed["elapsed_moves"], 1622);
     assert_eq!(healed["equipment"], wounded["equipment"]);
     let resumed = crt.replay(&["--load", SAVE, "--replay", remaining]);
     let direct = crt.replay(&[
@@ -122,6 +123,36 @@ fn survival_resume_preserves_combat_and_supplies() {
     assert_eq!(
         resumed["inventory"],
         json!({"bat":1, "jacket_leather":1, "bandages":2})
+    );
+}
+
+/// Resume with the bag open, switch both slots and save between strikes. Switching back
+/// beside a live guard must reproduce the damage and timing of an uninterrupted fight.
+#[test]
+fn swaps_across_checkpoints_preserve_spare_gear_and_attack_timing() {
+    let crt = Sandbox::new("");
+    let ready = crt.replay(&["--survival", "--replay", "aa dddd aa e v i", "--save", SAVE]);
+    assert_eq!(ready["elapsed_moves"], 1000);
+    let first = crt.replay(&["--load", SAVE, "--replay", "T iX ssssss", "--save", SAVE]);
+    assert_eq!(
+        first["inventory"],
+        json!({"bat":1, "cudgel":1, "jacket_leather":1, "kevlar":1, "bandages":3})
+    );
+    assert_eq!(
+        first["equipment"],
+        json!({"weapon":"cudgel", "armor":"kevlar", "attack_damage":48, "attack_cost":80, "protection":6})
+    );
+    assert_eq!(first["elapsed_moves"], 1780);
+    assert_eq!(first["hp"], 100);
+    let resumed = crt.replay(&["--load", SAVE, "--replay", "ie iv s"]);
+    assert_eq!(resumed["equipment"], ready["equipment"]);
+    assert_eq!(resumed["inventory"], first["inventory"]);
+    assert_eq!(resumed["elapsed_moves"], 2091);
+    assert_eq!(resumed["hp"], 96);
+    assert_eq!(resumed["kills"], 1);
+    assert_eq!(
+        resumed,
+        crt.replay(&["--survival", "--replay", "aa dddd aa ev tx ssssss ev s"])
     );
 }
 
@@ -281,7 +312,7 @@ fn previous_versions_are_neither_loaded_nor_overwritten() {
     crt.success(&["--save", SAVE]);
     let path = crt.dir.join(SAVE);
     let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    for version in ["0.4.0", "0.5.0", "0.6.0"] {
+    for version in ["0.4.0", "0.5.0", "0.6.0", "0.7.0"] {
         saved["game"]["version"] = json!(version);
         let old = serde_json::to_vec(&saved).unwrap();
         fs::write(&path, &old).unwrap();
@@ -301,29 +332,41 @@ fn combat_data_changes_invalidate_saves() {
     let crt = Sandbox::with_local_tiles();
     let path = crt.data.join("combat.json");
     let records = json!([
-        {"type":"GENERIC", "id":"bat", "bashing":26},
+        {"type":"GENERIC", "id":"bat", "bashing":26, "weight":"1133 g", "volume":"1750 ml"},
         {"type":"ARMOR", "id":"jacket_leather", "material_thickness":3},
         {"type":"MONSTER", "id":"mon_zombie_rot", "hp":55, "speed":70,
          "vision_night":3, "melee_dice":3, "melee_dice_sides":2},
         {"type":"MONSTER", "id":"mon_zombie_tough", "hp":100, "speed":85,
-         "vision_night":3, "melee_dice":4, "melee_dice_sides":3, "attack_cost":115}
+         "vision_night":3, "melee_dice":4, "melee_dice_sides":3, "attack_cost":115},
+        {"type":"GENERIC", "id":"cudgel", "bashing":8, "weight":"400 g", "volume":"600 ml"},
+        {"type":"ARMOR", "id":"kevlar", "material_thickness":6}
     ]);
     fs::write(&path, records.to_string()).unwrap();
     crt.success(&["--save", SAVE]);
     for (index, field) in [
         (0, "bashing"),
+        (0, "weight"),
+        (0, "volume"),
         (1, "material_thickness"),
         (2, "hp"),
         (3, "attack_cost"),
+        (4, "bashing"),
+        (4, "weight"),
+        (4, "volume"),
+        (5, "material_thickness"),
     ] {
         let mut changed = records.clone();
-        changed[index][field] = json!(7);
+        changed[index][field] = match field {
+            "weight" => json!("1200 g"),
+            "volume" => json!("2000 ml"),
+            _ => json!(7),
+        };
         fs::write(&path, changed.to_string()).unwrap();
         let out = crt.run(&["--load", SAVE]);
         assert!(!out.status.success() && out.stdout.is_empty());
         assert!(
             String::from_utf8_lossy(&out.stderr).contains("data mismatch"),
-            "{field}"
+            "record {index}, {field}"
         );
     }
     fs::write(&path, records.to_string()).unwrap();

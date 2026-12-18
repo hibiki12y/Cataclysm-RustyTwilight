@@ -1,6 +1,8 @@
 //! Projection of the base game's JSON onto the fields used by the simulation.
 //! See src/map/mapdata.cpp and src/utils/assign.h in the BN checkout.
 
+mod weapon;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -11,10 +13,13 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+pub use weapon::WeaponStats;
+
 use crate::mapgen::{
     validate_palettes, ItemGroups, MapLibrary, MonsterGroups, NamedPalette, Palette, Region,
     RegionSettings,
 };
+use crate::Item;
 
 /// Number of applications in a pack and the fields of its BN heal action.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -136,8 +141,8 @@ pub struct Catalog {
     item_ids: BTreeSet<String>,
     monster_ids: BTreeSet<String>,
     zombies: BTreeMap<ZombieKind, ZombieStats>,
-    bat_damage: Option<u16>,
-    jacket_protection: Option<u16>,
+    weapons: BTreeMap<Item, WeaponStats>,
+    armor: BTreeMap<Item, u16>,
     bandage: Option<BandageStats>,
     battery_capacity: Option<u16>,
     pub(crate) groups: MonsterGroups,
@@ -253,14 +258,24 @@ impl Catalog {
         self.zombies.get(&kind).copied()
     }
 
+    /// Base damage and attack time of one supported weapon.
+    pub fn weapon_stats(&self, item: Item) -> Option<WeaponStats> {
+        self.weapons.get(&item).copied()
+    }
+
+    /// CRT uses the material thickness of the worn item as flat protection.
+    pub fn armor_protection(&self, item: Item) -> Option<u16> {
+        self.armor.get(&item).copied()
+    }
+
     /// Base bashing damage of a baseball bat.
     pub fn bat_damage(&self) -> Option<u16> {
-        self.bat_damage
+        self.weapon_stats(Item::Bat).map(|stats| stats.bashing)
     }
 
     /// CRT uses the leather jacket's material thickness as flat protection.
     pub fn jacket_protection(&self) -> Option<u16> {
-        self.jacket_protection
+        self.armor_protection(Item::Jacket)
     }
 
     pub fn bandage(&self) -> Option<BandageStats> {
@@ -388,8 +403,8 @@ struct Sources {
     item_ids: BTreeSet<String>,
     monster_ids: BTreeSet<String>,
     zombies: BTreeMap<ZombieKind, ZombieStats>,
-    bat_damage: Option<u16>,
-    jacket_protection: Option<u16>,
+    weapons: BTreeMap<Item, WeaponStats>,
+    armor: BTreeMap<Item, u16>,
     bandage: Option<BandageStats>,
     battery_capacity: Option<u16>,
     groups: MonsterGroups,
@@ -496,7 +511,7 @@ impl Sources {
         } else {
             self.item_ids.insert(id.to_owned());
         }
-        let (slot, field) = match (kind, id) {
+        match (kind, id) {
             ("MONSTER", _) => {
                 if let Some(zombie) = ZombieKind::ALL.into_iter().find(|k| k.id() == id) {
                     ensure!(
@@ -507,21 +522,37 @@ impl Sources {
                         ZombieStats::read(&serde_json::from_str(text)?).context(zombie.id())?;
                     self.zombies.insert(zombie, stats);
                 }
-                return Ok(());
             }
             ("COMESTIBLE", "bandages") => {
                 ensure!(self.bandage.is_none(), "duplicate COMESTIBLE bandages");
                 self.bandage =
                     Some(BandageStats::read(&serde_json::from_str(text)?).context("bandages")?);
-                return Ok(());
             }
-            ("MAGAZINE", "medium_battery_cell") => (&mut self.battery_capacity, "capacity"),
-            ("GENERIC", "bat") => (&mut self.bat_damage, "bashing"),
-            ("ARMOR", "jacket_leather") => (&mut self.jacket_protection, "material_thickness"),
-            _ => return Ok(()),
-        };
-        ensure!(slot.is_none(), "duplicate {kind} {id}");
-        *slot = Some(positive(&serde_json::from_str(text)?, field).with_context(|| id.to_owned())?);
+            ("MAGAZINE", "medium_battery_cell") => {
+                ensure!(self.battery_capacity.is_none(), "duplicate {kind} {id}");
+                self.battery_capacity = Some(
+                    positive(&serde_json::from_str(text)?, "capacity")
+                        .context("medium_battery_cell")?,
+                );
+            }
+            ("GENERIC", _) => {
+                if let Some(item) = Item::WEAPONS.into_iter().find(|item| item.id() == id) {
+                    ensure!(!self.weapons.contains_key(&item), "duplicate {kind} {id}");
+                    let stats =
+                        WeaponStats::read(&serde_json::from_str(text)?).context(item.id())?;
+                    self.weapons.insert(item, stats);
+                }
+            }
+            ("ARMOR", _) => {
+                if let Some(item) = Item::ARMORS.into_iter().find(|item| item.id() == id) {
+                    ensure!(!self.armor.contains_key(&item), "duplicate {kind} {id}");
+                    let thickness = positive(&serde_json::from_str(text)?, "material_thickness")
+                        .context(item.id())?;
+                    self.armor.insert(item, thickness);
+                }
+            }
+            _ => {}
+        }
         Ok(())
     }
 
@@ -538,8 +569,8 @@ impl Sources {
             monster_ids: self.monster_ids,
             item_ids: self.item_ids,
             zombies: self.zombies,
-            bat_damage: self.bat_damage,
-            jacket_protection: self.jacket_protection,
+            weapons: self.weapons,
+            armor: self.armor,
             bandage: self.bandage,
             battery_capacity: self.battery_capacity,
             palettes: self.palettes,

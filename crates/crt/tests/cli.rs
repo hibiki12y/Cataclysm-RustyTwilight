@@ -44,6 +44,17 @@ fn checks_game_data() {
         ),
         "{stats}"
     );
+    let survival = success(&["--check-data", "--survival"]);
+    for stat in [
+        "bat_damage=26",
+        "bat_attack_cost=111",
+        "cudgel_damage=8",
+        "cudgel_attack_cost=80",
+        "jacket_protection=3",
+        "kevlar_protection=6",
+    ] {
+        assert!(survival.split_whitespace().any(|s| s == stat), "{survival}");
+    }
 }
 
 /// A script can read one supported id per line without duplicates or blank grid sections.
@@ -290,6 +301,7 @@ fn invalid_arguments_return_failure() {
     assert!(help.contains("Cataclysm: Rusty Twilight"));
     assert!(help.contains("--mapgen ID [--spawns map|json]"));
     assert!(help.contains("place_loot") && help.contains("& mixed supplies"));
+    assert!(help.contains("e for the bat, t for the cudgel, v for the jacket or x for the vest"));
 }
 
 /// Redirecting the default command should yield one Korean frame without control sequences.
@@ -374,7 +386,7 @@ fn survival_opening_and_death() {
     assert_eq!(
         wounded["equipment"],
         json!({
-            "weapon":null, "armor":null, "attack_damage":40, "protection":0
+            "weapon":null, "armor":null, "attack_damage":40, "attack_cost":100, "protection":0
         })
     );
     let kill = state("sssssss");
@@ -386,6 +398,26 @@ fn survival_opening_and_death() {
     assert_eq!(dead["hp"], 0);
     assert_eq!(dead["elapsed_moves"], 2900);
     assert_eq!(dead["kills"], 0);
+}
+
+/// Collect all four items before either fight so the clock differs only by the swing cost.
+#[test]
+fn weapons_set_the_cost_and_damage_of_the_first_strike() {
+    for (keys, cost, enemy_hp) in [("EV", 111, 14), ("TX", 80, 32)] {
+        let state: Value = serde_json::from_str(&success(&[
+            "--survival",
+            "--replay",
+            &format!("aa dddd aa {keys} ssssss"),
+        ]))
+        .unwrap();
+        assert_eq!(state["elapsed_moves"], 1500 + cost);
+        assert_eq!(state["equipment"]["attack_cost"], cost);
+        assert_eq!(state["equipment"]["attack_damage"], 80 - enemy_hp);
+        assert_eq!(state["player"], json!([101, 81]));
+        assert!(state["zombies"].as_array().unwrap().contains(&json!({
+            "id":"mon_zombie", "position":[101,82], "hp":enemy_hp
+        })));
+    }
 }
 
 /// The same solution wins after a fatal encounter and restart. Replay output stays valid JSON.
@@ -415,7 +447,8 @@ fn survival_restart_restores_combat_and_replay() {
     assert_eq!(
         won["equipment"],
         json!({
-            "weapon":"bat", "armor":"jacket_leather", "attack_damage":66, "protection":3
+            "weapon":"bat", "armor":"jacket_leather", "attack_damage":66, "attack_cost":111,
+            "protection":3
         })
     );
     assert_eq!(
@@ -424,9 +457,9 @@ fn survival_restart_restores_combat_and_replay() {
     );
     assert_eq!(won["phase"], "transmitted");
     assert_eq!(won["player"], json!([114, 29]));
-    assert_eq!(won["elapsed_moves"], 20306);
-    assert_eq!(won["remaining_moves"], 8194);
-    assert_eq!(won["hp"], 65);
+    assert_eq!(won["elapsed_moves"], 20350);
+    assert_eq!(won["remaining_moves"], 8150);
+    assert_eq!(won["hp"], 58);
     assert_eq!(won["kills"], 2);
     assert_eq!(won["zombies"].as_array().unwrap().len(), 6);
 }

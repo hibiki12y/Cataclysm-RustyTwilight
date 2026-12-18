@@ -122,10 +122,10 @@ impl<'a> Mission<'a> {
             use Direction::{East, West};
             for action in [
                 Action::Step(West),
-                Action::ToggleBat,
+                Action::ToggleGear(Item::Bat),
                 Action::Step(East),
                 Action::Step(East),
-                Action::ToggleJacket,
+                Action::ToggleGear(Item::Jacket),
                 Action::Step(West),
             ] {
                 trial.apply(action);
@@ -152,7 +152,7 @@ impl<'a> Mission<'a> {
                     if !matches!(outcome, Outcome::Hit | Outcome::Killed) {
                         break;
                     }
-                    expected += u64::from(MOVES_PER_TURN);
+                    expected += u64::from(trial.attack_cost());
                 }
             }
             ensure!(
@@ -224,15 +224,16 @@ fn populate(region: &Overmap, world: &mut World, catalog: &Catalog) -> Result<Po
         .bandage()
         .context("survival requires the BN bandages definition")?;
     world.seed_combat(region.seed());
-    for (direction, item) in [
-        (Direction::West, Item::Bat),
-        (Direction::East, Item::Jacket),
+    // Both sides of the shelter's center row are clear in all four orientations.
+    for (direction, gear) in [
+        (Direction::West, Item::WEAPONS.as_slice()),
+        (Direction::East, Item::ARMORS.as_slice()),
     ] {
-        let pos = world
-            .player()
-            .neighbor(direction)
-            .context("missing shelter floor")?;
-        world.place_item(pos, item, 1)?;
+        let mut pos = world.player();
+        for &item in gear {
+            pos = pos.neighbor(direction).context("missing shelter floor")?;
+            world.place_item(pos, item, 1)?;
+        }
     }
     let mut cabins = Vec::new();
     for y in 0..REGION_SIZE {
@@ -282,8 +283,9 @@ fn populate(region: &Overmap, world: &mut World, catalog: &Catalog) -> Result<Po
     let [(id, 1)] = loot.as_slice() else {
         anyhow::bail!("expected one spare piece of cabin equipment");
     };
-    let item = [Item::Bat, Item::Jacket]
+    let item = Item::WEAPONS
         .into_iter()
+        .chain(Item::ARMORS)
         .find(|item| item.id() == id)
         .with_context(|| format!("unsupported cabin equipment {id}"))?;
     world.place_item(cache, item, 1)?;

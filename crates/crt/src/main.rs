@@ -55,7 +55,10 @@ In the valley, m toggles the overmap and g toggles guidance to the next goal.
 Step on * batteries, ! bandages or & mixed supplies to collect everything.
 Press i for inventory.
 In survival, step into Z (zombie), z (decayed) or B (tough) to strike.
-Press e to wield/stow the bat (/), v to wear/remove the jacket ([), f to bandage.
+Walk left for the bat and cudgel, right for the leather jacket and Kevlar vest.
+Press e for the bat, t for the cudgel, v for the jacket or x for the vest.
+Select gear to equip or switch it. Select it again to put it away. Press f to bandage.
+These keys also work from the inventory. Each gear change costs 1 s.
 Press p in live play to save to --save, --load or crt-save.json, in that order.
 Use --load and --save only with play or --replay. Omit --seed and --survival on load.
 Wait with . or 5, restart with r, quit with q. Spaces in a replay are ignored.";
@@ -239,11 +242,18 @@ fn main() -> Result<()> {
             let label = if seed.is_some() { "valley" } else { "relay" };
             let mut suffix = seed.map(|n| format!(" seed={n}")).unwrap_or_default();
             if survival {
+                let bat = data.weapon_stats(Item::Bat).context("missing bat")?;
+                let cudgel = data.weapon_stats(Item::Cudgel).context("missing cudgel")?;
                 suffix.push_str(&format!(
-                    " survival=true zombies={} bat_damage={} jacket_protection={}",
+                    " survival=true zombies={} bat_damage={} jacket_protection={} \
+                     bat_attack_cost={} cudgel_damage={} cudgel_attack_cost={} kevlar_protection={}",
                     mission.world.zombies().len(),
-                    data.bat_damage().context("missing bat")?,
-                    data.jacket_protection().context("missing jacket")?
+                    bat.bashing,
+                    data.armor_protection(Item::Jacket).context("missing jacket")?,
+                    bat.attack_cost,
+                    cudgel.bashing,
+                    cudgel.attack_cost,
+                    data.armor_protection(Item::Kevlar).context("missing kevlar")?,
                 ));
             }
             println!(
@@ -341,9 +351,10 @@ fn report(game: &Mission) -> serde_json::Value {
         result["hp"] = game.world.hp().into();
         result["kills"] = game.world.kills().into();
         result["equipment"] = json!({
-            "weapon": game.world.bat_equipped().then_some(Item::Bat.id()),
-            "armor": game.world.jacket_equipped().then_some(Item::Jacket.id()),
+            "weapon": game.world.weapon().map(Item::id),
+            "armor": game.world.armor().map(Item::id),
             "attack_damage": game.world.attack_damage(),
+            "attack_cost": game.world.attack_cost(),
             "protection": game.world.protection(),
         });
         result["zombies"] = game

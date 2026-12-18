@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use anyhow::{ensure, Result};
 
-use super::{World, PLAYER_DAMAGE};
-use crate::{BandageStats, Cell, Point};
+use super::{World, MOVES_PER_TURN, PLAYER_DAMAGE};
+use crate::{BandageStats, Cell, Point, WeaponStats};
 
 /// The objective has priority, followed by medicine and then gear.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -13,11 +13,22 @@ pub enum Item {
     Battery,
     Bandage,
     Bat,
+    Cudgel,
     Jacket,
+    Kevlar,
 }
 
 impl Item {
-    pub const ALL: [Self; 4] = [Self::Battery, Self::Bandage, Self::Bat, Self::Jacket];
+    pub const WEAPONS: [Self; 2] = [Self::Bat, Self::Cudgel];
+    pub const ARMORS: [Self; 2] = [Self::Jacket, Self::Kevlar];
+    pub const ALL: [Self; 6] = [
+        Self::Battery,
+        Self::Bandage,
+        Self::Bat,
+        Self::Cudgel,
+        Self::Jacket,
+        Self::Kevlar,
+    ];
 
     /// The same ids identify playable items in BN data, loot tables and replays.
     pub fn id(self) -> &'static str {
@@ -25,7 +36,9 @@ impl Item {
             Self::Battery => "medium_battery_cell",
             Self::Bandage => "bandages",
             Self::Bat => "bat",
+            Self::Cudgel => "cudgel",
             Self::Jacket => "jacket_leather",
+            Self::Kevlar => "kevlar",
         }
     }
 }
@@ -34,8 +47,8 @@ impl Item {
 pub(super) struct Items {
     ground: HashMap<Point, Vec<(Item, u16)>>,
     carried: HashMap<Item, u16>,
-    pub(super) bat_equipped: bool,
-    pub(super) jacket_equipped: bool,
+    pub(super) weapon: Option<Item>,
+    pub(super) armor: Option<Item>,
 }
 
 impl Items {
@@ -63,10 +76,15 @@ impl World<'_> {
                 self.bandage_stats().is_some(),
                 "missing bandages definition"
             ),
-            Item::Bat => ensure!(self.bat_damage().is_some(), "missing bat definition"),
-            Item::Jacket => ensure!(
-                self.jacket_protection().is_some(),
-                "missing jacket_leather definition"
+            Item::Bat | Item::Cudgel => ensure!(
+                self.weapon_stats(item).is_some(),
+                "missing {} definition",
+                item.id()
+            ),
+            Item::Jacket | Item::Kevlar => ensure!(
+                self.armor_protection(item).is_some(),
+                "missing {} definition",
+                item.id()
             ),
         }
         let mut room = u16::MAX - self.count(item);
@@ -101,11 +119,7 @@ impl World<'_> {
 
     /// Remove one unequipped unit, for example when installing a battery at the relay.
     pub fn consume(&mut self, item: Item) -> bool {
-        let equipped = match item {
-            Item::Bat => self.bat_equipped(),
-            Item::Jacket => self.jacket_equipped(),
-            Item::Battery | Item::Bandage => false,
-        };
+        let equipped = self.weapon() == Some(item) || self.armor() == Some(item);
         let Some(count) = self.items.carried.get_mut(&item) else {
             return false;
         };
@@ -139,12 +153,28 @@ impl World<'_> {
         self.map.catalog().battery_capacity()
     }
 
+    pub fn weapon(&self) -> Option<Item> {
+        self.items.weapon
+    }
+
+    pub fn armor(&self) -> Option<Item> {
+        self.items.armor
+    }
+
+    pub fn weapon_stats(&self, item: Item) -> Option<WeaponStats> {
+        self.map.catalog().weapon_stats(item)
+    }
+
+    pub fn armor_protection(&self, item: Item) -> Option<u16> {
+        self.map.catalog().armor_protection(item)
+    }
+
     pub fn bat_equipped(&self) -> bool {
-        self.items.bat_equipped
+        self.weapon() == Some(Item::Bat)
     }
 
     pub fn jacket_equipped(&self) -> bool {
-        self.items.jacket_equipped
+        self.armor() == Some(Item::Jacket)
     }
 
     pub fn bat_damage(&self) -> Option<u16> {
@@ -155,22 +185,32 @@ impl World<'_> {
         self.map.catalog().jacket_protection()
     }
 
+    fn equipped_weapon_stats(&self) -> Option<WeaponStats> {
+        self.weapon().map(|item| {
+            self.weapon_stats(item)
+                .expect("placed weapon requires stats")
+        })
+    }
+
     /// Damage per strike before limiting the hit to the target's remaining HP.
     pub fn attack_damage(&self) -> u16 {
-        if self.bat_equipped() {
-            PLAYER_DAMAGE.saturating_add(self.bat_damage().expect("placed bat requires stats"))
-        } else {
-            PLAYER_DAMAGE
-        }
+        let bonus = self
+            .equipped_weapon_stats()
+            .map_or(0, |stats| stats.bashing);
+        PLAYER_DAMAGE.saturating_add(bonus)
+    }
+
+    /// One unarmed turn or the equipped weapon's BN base cost in movement points.
+    pub fn attack_cost(&self) -> u32 {
+        self.equipped_weapon_stats()
+            .map_or(MOVES_PER_TURN, |stats| stats.attack_cost)
     }
 
     /// Damage prevented per hit, applied separately to each enemy attack.
     pub fn protection(&self) -> u16 {
-        if self.jacket_equipped() {
-            self.jacket_protection()
-                .expect("placed jacket requires stats")
-        } else {
-            0
-        }
+        self.armor().map_or(0, |item| {
+            self.armor_protection(item)
+                .expect("placed armor requires stats")
+        })
     }
 }

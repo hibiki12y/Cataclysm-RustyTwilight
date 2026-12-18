@@ -1,4 +1,4 @@
 {
   "subtype": "distribution",
-  "entries": [ { "item": "bat" }, { "item": "jacket_leather" } ]
+  "entries": [ { "item": "bat" }, { "item": "jacket_leather" }, { "item": "cudgel" }, { "item": "kevlar" } ]
 }
