@@ -29,6 +29,20 @@ impl Sandbox {
         Self { dir, data }
     }
 
+    fn with_local_tiles() -> Self {
+        let mut crt = Sandbox::new("furniture_and_terrain");
+        let root = crt.dir.join("tiles");
+        fs::create_dir(&root).unwrap();
+        for entry in fs::read_dir(&crt.data).unwrap() {
+            let entry = entry.unwrap();
+            if entry.file_type().unwrap().is_file() {
+                fs::copy(entry.path(), root.join(entry.file_name())).unwrap();
+            }
+        }
+        crt.data = root;
+        crt
+    }
+
     fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_crt"))
             .current_dir(&self.dir)
@@ -177,16 +191,8 @@ fn invalid_commands_leave_the_checkpoint_untouched() {
 /// The data loader reads nested JSON files. A save under its root would break the next launch.
 #[test]
 fn saves_cannot_pollute_the_catalog() {
-    let mut crt = Sandbox::new("furniture_and_terrain");
-    let root = crt.dir.join("tiles");
-    fs::create_dir_all(root.join("nested")).unwrap();
-    for entry in fs::read_dir(&crt.data).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_type().unwrap().is_file() {
-            fs::copy(entry.path(), root.join(entry.file_name())).unwrap();
-        }
-    }
-    crt.data = root;
+    let crt = Sandbox::with_local_tiles();
+    fs::create_dir(crt.data.join("nested")).unwrap();
     crt.reject(&["--save", "tiles/nested/slot.json"]);
     assert!(!crt.data.join("nested/slot.json").exists());
     crt.success(&["--save", "tiles/../slot.json"]);
@@ -214,6 +220,59 @@ fn damaged_and_foreign_files_are_protected() {
         crt.reject(&["--save", SAVE]);
         assert_eq!(fs::read(&path).unwrap(), bytes);
     }
+}
+
+/// Replaying actions under a different combat version could produce a different mission.
+#[test]
+fn previous_versions_are_neither_loaded_nor_overwritten() {
+    let crt = Sandbox::new("furniture_and_terrain");
+    crt.success(&["--save", SAVE]);
+    let path = crt.dir.join(SAVE);
+    let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    saved["game"]["version"] = json!("0.4.0");
+    let old = serde_json::to_vec(&saved).unwrap();
+    fs::write(&path, &old).unwrap();
+    for flag in ["--load", "--save"] {
+        let out = crt.run(&[flag, SAVE]);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("save requires CRT 0.4.0"));
+        assert_eq!(fs::read(&path).unwrap(), old);
+    }
+}
+
+/// Hold the map and time limit fixed to isolate changes to the equipment and enemy rules.
+#[test]
+fn combat_data_changes_invalidate_saves() {
+    let crt = Sandbox::with_local_tiles();
+    let path = crt.data.join("combat.json");
+    let records = json!([
+        {"type":"GENERIC", "id":"bat", "bashing":26},
+        {"type":"ARMOR", "id":"jacket_leather", "material_thickness":3},
+        {"type":"MONSTER", "id":"mon_zombie_rot", "hp":55, "speed":70,
+         "vision_night":3, "melee_dice":3, "melee_dice_sides":2},
+        {"type":"MONSTER", "id":"mon_zombie_tough", "hp":100, "speed":85,
+         "vision_night":3, "melee_dice":4, "melee_dice_sides":3, "attack_cost":115}
+    ]);
+    fs::write(&path, records.to_string()).unwrap();
+    crt.success(&["--save", SAVE]);
+    for (index, field) in [
+        (0, "bashing"),
+        (1, "material_thickness"),
+        (2, "hp"),
+        (3, "attack_cost"),
+    ] {
+        let mut changed = records.clone();
+        changed[index][field] = json!(7);
+        fs::write(&path, changed.to_string()).unwrap();
+        let out = crt.run(&["--load", SAVE]);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("data mismatch"),
+            "{field}"
+        );
+    }
+    fs::write(&path, records.to_string()).unwrap();
+    crt.success(&["--load", SAVE]);
 }
 
 /// Both catalogs can build the relay. A save still requires the catalog it was made with.
