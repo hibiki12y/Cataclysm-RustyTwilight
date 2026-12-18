@@ -1,5 +1,6 @@
 //! Seeded terrain and furniture from a single-level JSON mapgen object.
 
+mod library;
 mod palette;
 mod region;
 mod weights;
@@ -11,6 +12,7 @@ use serde::Deserialize;
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{random::Random, Catalog, Map};
+pub use library::MapLibrary;
 pub(crate) use palette::{validate_palettes, NamedPalette, Palette};
 pub(crate) use region::{Region, RegionSettings};
 
@@ -54,32 +56,12 @@ pub struct MapSpec {
 }
 
 impl MapSpec {
-    /// Do not silently certify objects needing unsupported placement or transformation rules.
-    pub(crate) fn standalone(record: &str) -> Result<Option<Self>> {
-        let mut entry: serde_json::Value = serde_json::from_str(record)?;
-        if entry["method"] != "json" || entry["om_terrain"].is_null() {
-            return Ok(None);
-        }
-        let Some(object) = entry["object"].as_object() else {
-            return Ok(None);
-        };
-        if !object.contains_key("rows")
-            || object.keys().any(|key| {
-                !matches!(
-                    key.as_str(),
-                    "rows"
-                        | "fill_ter"
-                        | "palettes"
-                        | "parameters"
-                        | "terrain"
-                        | "furniture"
-                        | "mapping"
-                )
-            })
-        {
-            return Ok(None);
-        }
-        Ok(Some(serde_json::from_value(entry["object"].take())?))
+    fn dimensions(&self) -> Result<(u16, u16)> {
+        let height = u16::try_from(self.rows.len()).context("map too tall")?;
+        let first = self.rows.first().context("map has no rows")?;
+        let width = u16::try_from(first.graphemes(true).count()).context("map too wide")?;
+        ensure!(width > 0, "empty map row");
+        Ok((width, height))
     }
 
     /// Fixed maps and the original relay mission do not require a seed.
@@ -89,10 +71,7 @@ impl MapSpec {
 
     pub fn build_seeded<'a>(&self, catalog: &'a Catalog, seed: u64) -> Result<Map<'a>> {
         let mut rng = Random(seed);
-        let height = u16::try_from(self.rows.len()).context("map too tall")?;
-        let first = self.rows.first().context("map has no rows")?;
-        let width = u16::try_from(first.graphemes(true).count()).context("map too wide")?;
-        ensure!(width > 0, "empty map row");
+        let (width, height) = self.dimensions()?;
         let fill = self
             .fill_ter
             .as_deref()

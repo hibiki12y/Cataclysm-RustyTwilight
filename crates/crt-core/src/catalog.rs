@@ -10,7 +10,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::mapgen::{validate_palettes, MapSpec, NamedPalette, Palette, Region, RegionSettings};
+use crate::mapgen::{validate_palettes, MapLibrary, NamedPalette, Palette, Region, RegionSettings};
 
 /// A concrete terrain or furniture definition after inheritance and reference checks.
 #[derive(Debug)]
@@ -55,18 +55,24 @@ impl Catalog {
         Self::read(root, false).map(|(catalog, _)| catalog)
     }
 
-    /// Additionally build the terrain/furniture layers of every supported standalone row map.
-    /// This is an opt-in data audit, so checking hundreds of unused maps never delays gameplay.
-    pub fn check(root: &Path) -> Result<(Self, usize)> {
+    /// Index supported standalone JSON maps only for previews and data audits.
+    pub fn load_with_maps(root: &Path) -> Result<(Self, MapLibrary)> {
         Self::read(root, true)
     }
 
-    fn read(root: &Path, check_maps: bool) -> Result<(Self, usize)> {
+    /// Build both map layers of every supported record, including all weighted variants.
+    pub fn check(root: &Path) -> Result<(Self, usize)> {
+        let (catalog, maps) = Self::load_with_maps(root)?;
+        maps.validate(&catalog)?;
+        Ok((catalog, maps.record_count()))
+    }
+
+    fn read(root: &Path, load_maps: bool) -> Result<(Self, MapLibrary)> {
         let mut files = Vec::new();
         collect_files(root, &mut files)?;
         files.sort();
         let mut sources = Sources {
-            maps: check_maps.then(Vec::new),
+            maps: load_maps.then(MapLibrary::default),
             ..Sources::default()
         };
         for file in files {
@@ -79,11 +85,7 @@ impl Catalog {
         let catalog = sources
             .resolve()
             .with_context(|| format!("loading {}", root.display()))?;
-        for (file, index, spec) in &maps {
-            spec.build(&catalog)
-                .with_context(|| format!("{}: mapgen entry {index}", file.display()))?;
-        }
-        Ok((catalog, maps.len()))
+        Ok((catalog, maps))
     }
 
     /// Load a single JSON object or array, useful for tools and small test worlds.
@@ -194,7 +196,7 @@ struct Sources {
     furniture: Table,
     palettes: BTreeMap<String, Palette>,
     region: Option<RegionSettings>,
-    maps: Option<Vec<(PathBuf, usize, MapSpec)>>,
+    maps: Option<MapLibrary>,
 }
 
 impl Sources {
@@ -224,9 +226,7 @@ impl Sources {
             }
             "mapgen" => {
                 if let Some(maps) = &mut self.maps {
-                    if let Some(spec) = MapSpec::standalone(text)? {
-                        maps.push((file.to_owned(), index, spec));
-                    }
+                    maps.add(text, file, index)?;
                 }
                 return Ok(());
             }
