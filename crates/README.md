@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.11.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.12.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
 두 임무 모두 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -33,6 +33,8 @@ cargo run --quiet --locked -- --survival --replay "$keys"
 마지막 행동 중 피격이 있었다면 `last_hit.part`와 `last_hit.blocked`에 가장 최근에 맞은 부위와 그 한 번에 막은 피해량이 기록됩니다.
 피해를 모두 막았어도 기록하며, 적이 한 번도 때리지 않았으면 `last_hit`을 생략합니다.
 모든 임무에서 소지품이 있으면 `inventory`에 아이템 ID별 수량을 기록합니다. 수량이 0인 아이템은 제외하고 소지품이 비면 `inventory` 자체를 생략합니다.
+생존 모드에서는 `item_instances`로 개별 물건의 번호(`instance`), BN 종류 ID(`id`), 위치(`position`), 수량(`count`), 장착 여부(`equipped`)를 확인할 수 있습니다.
+바닥 물건의 위치는 `[x, y]`이고, 생존자가 소지하거나 장착하면 `null`입니다. 붕대는 한 묶음에 번호 하나가 붙고 수량은 남은 사용 횟수입니다.
 시간 단위는 이동 점수이며 100점이 게임 시간 1초입니다.
 
 | 시드 42의 기본 설정 완주 경로 | 제한 시간 | 소요 시간 | 남은 시간 | 최종 상태 |
@@ -118,6 +120,7 @@ cargo run --quiet --locked -- --survival --strength 12 --dexterity 14 --melee 6 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 맨손 | 40 | 0.56초 | 50 | 2회 | 2회 | 3회 |
 | 야구 방망이 | 66 | 0.90초 | 120 | 2회 | 1회 | 2회 |
+| 볼트 방망이 | 73 | 0.87초 | 103 | 2회 | 1회 | 2회 |
 | 곤봉 | 48 | 0.72초 | 75 | 2회 | 2회 | 3회 |
 | 목제 도리깨 | 70 | 0.99초 | 150 | 2회 | 1회 | 2회 |
 
@@ -128,6 +131,7 @@ cargo run --quiet --locked -- --survival --strength 12 --dexterity 14 --melee 6 
 
 ```sh
 cargo run --quiet --locked -- --survival --replay "sssssss"
+cargo run --quiet --locked -- --survival --replay "w=s sssssss"
 cargo run --quiet --locked -- --survival --replay "aeddva sssssss"
 cargo run --quiet --locked -- --survival --replay "aa t dddd x aa sssssss"
 cargo run --quiet --locked -- --survival --replay "aaa z ddd ssss /s /s"
@@ -136,6 +140,7 @@ cargo run --quiet --locked -- --survival --replay "aaa z ddd ssss /s /s"
 | 시드 42의 첫 전투 | 출발부터 처치까지 | 남은 체력 | 처치한 위치 |
 | --- | ---: | ---: | --- |
 | 맨손 | 6.12초 | 95 | 문턱 `[101, 81]` |
+| 볼트 방망이 | 9.74초 | 91 | 문턱 `[101, 81]` |
 | 방망이와 재킷 | 13.06초 | 94 | 문턱 `[101, 81]` |
 | 곤봉과 조끼 | 16.64초 | 95 | 문턱 `[101, 81]` |
 | 목제 도리깨 | 12.98초 | 100 | 대피소 안 `[101, 80]` |
@@ -179,8 +184,9 @@ cargo run --quiet --locked -- --survival --replay "aaa z ddd ssss /s /s"
 
 ### 아이템과 소지품
 
-[월드의 아이템](crt-core/src/world/items.rs)은 바닥에 놓인 묶음과 생존자가 가진 수량으로 구분합니다.
-같은 칸의 같은 종류는 수량을 합칩니다. 칸에 들어서면 그곳의 모든 아이템을 한 번에 줍습니다. 이동 외에 추가 시간은 들지 않습니다.
+[월드](crt-core/src/world/items.rs)는 물건마다 배치 순서대로 번호를 붙입니다. 같은 칸에 같은 종류의 장비가 여럿 있으면 수량을 합쳐 보여 주고 번호는 유지합니다.
+칸에 들어서면 그곳의 모든 아이템을 한 번에 줍습니다. 이동 외에 추가 시간은 들지 않습니다. 같은 종류의 장비를 여러 개 가졌다면 번호가 가장 작은 물건을 장착합니다.
+이미 장착한 뒤 더 작은 번호의 물건을 주워도 장착한 물건은 바뀌지 않습니다. 소모한 물건의 번호는 다시 쓰지 않습니다.
 여러 종류를 주우면 화면 아래에 종류별 획득 수량이 표시됩니다.
 **I**를 눌러 [소지품 화면](crt/src/view/inventory.rs)을 열면 시간이 멈춥니다. **I**나 **Esc**로 닫습니다.
 
@@ -189,10 +195,32 @@ cargo run --quiet --locked -- --survival --replay "aaa z ddd ssss /s /s"
 | `*` 중형 배터리 | [`medium_battery_cell`](../data/json/items/battery.json), 용량 500 | 모든 임무에서 하나를 줍고, 제한 시간 안에 중계기에 도착하면 자동으로 장착해 송신합니다. |
 | `!` 붕대 | [`bandages`](../data/json/items/comestibles/med.json), 한 묶음 3개 | 생존 모드에서 대피소 한 곳과 오두막 세 곳에 한 묶음씩 놓입니다. 지도에서 보이는 붕대는 경로 안내를 켜도 표시됩니다. |
 | `/` 야구 방망이 | [`bat`](../data/json/items/melee/bludgeons.json), `bashing` 26 | 출발 지점 서쪽 한 칸에 있습니다. **E**로 들거나 넣습니다. |
+| `/` 볼트 방망이 | [`bat_metal_bolted`](../data/json/items/melee/bludgeons.json), `bashing` 33 | 생존 모드에서 출발 지점 북쪽 한 칸에 두 개가 있습니다. `=`로 하나를 들거나 넣습니다. |
 | `)` 곤봉 | [`cudgel`](../data/json/items/melee/bludgeons.json), `bashing` 8 | 출발 지점 서쪽 두 칸에 있습니다. **T**로 들거나 넣습니다. |
 | `}` 목제 도리깨 | [`2h_flail_wood`](../data/json/items/melee/bludgeons.json), `bashing` 30 | 출발 지점 서쪽 세 칸에 있습니다. **Z**로 들거나 넣습니다. |
 | `[` 가죽 재킷 | [`jacket_leather`](../data/json/items/armor/coats.json), `material_thickness` 3 | 출발 지점 동쪽 한 칸에 있습니다. **V**로 입거나 벗습니다. |
 | `]` 케블라 조끼 | [`kevlar`](../data/json/items/armor/ballistic_armor.json), `material_thickness` 6 | 출발 지점 동쪽 두 칸에 있습니다. **X**로 입거나 벗습니다. |
+
+#### 대피소에 다른 아이템 놓기
+
+`--list-items`로 생성 가능한 ID를 찾고 `--item-info ID`로 상속을 마친 속성을 조회합니다. 두 명령은 아이템 정의만 있는 데이터 폴더에서도 작동합니다.
+`--shelter-item ID`는 새 생존 임무에서 북쪽 한 칸에 놓을 두 물건의 종류를 정합니다. 창고에서 가져와야 하는 배터리와 상속 전용 정의는 지정할 수 없습니다.
+기본값은 볼트 방망이입니다. 간이 데이터에 기본 아이템이 없으면 이 배치를 생략합니다. 직접 지정한 ID가 없으면 오류가 납니다.
+
+```sh
+cargo run --quiet --locked -- --list-items
+cargo run --quiet --locked -- --item-info bat_metal_bolted
+cargo run --quiet --locked -- --survival --replay "w="
+cargo run --quiet --locked -- --survival --shelter-item bullwhip_razor --replay "w=s ssss /s /s"
+```
+
+시드 42에서 `w=`를 입력하면 `[101, 76]`으로 이동해 12번과 13번 방망이를 줍고 12번을 듭니다. 총 2초가 걸립니다.
+두 물건 모두 소지품에 남고 `equipped`가 `true`인 물건은 12번뿐입니다. 마지막 명령은 채찍 두 개를 줍고 하나로 문 안에서 두 번 공격합니다. 8.76초에 체력 100으로 첫 좀비를 처치합니다.
+
+기존 장비와 붕대는 원래 키를 씁니다. `weapon`이 있는 추가 무기는 `=`로 장착하고 사거리가 길면 `/`와 방향키로 공격합니다.
+그 밖의 추가 아이템은 소지할 수 있습니다. 사용 효과, 제작, 일반 방어구 착용과 용기·충전량은 아직 이식하지 않았습니다.
+
+#### 오두막 전리품과 장비
 
 **M**으로 지역 지도를 열면 보급품이 남아 있는 오두막 한 곳에 `&`가 보입니다.
 출발 지점에서 보급품까지 가로 거리와 세로 거리의 합이 가장 작은 오두막입니다. 거리가 같으면 위쪽부터, 같은 줄에서는 왼쪽부터 고릅니다.
@@ -208,9 +236,9 @@ cargo run --quiet --locked -- --survival --replay "aeddva 222221 44444 1 4444444
 65.70초에 붕대 세 개와 방망이 한 개를 함께 줍습니다. 대피소에서 챙긴 것까지 합해 붕대 6개, 방망이 2개, 재킷 1개입니다.
 체력은 90이고 장착한 방망이와 재킷의 효과는 공격력 66, 방어력 3으로 유지됩니다.
 
-생존 모드에서는 이동 화면과 소지품 화면에서 **E**, **T**, **Z**, **V**, **X**, **F**를 쓸 수 있습니다.
+생존 모드에서는 이동 화면과 소지품 화면에서 **E**, **T**, **Z**, `=`, **V**, **X**, **F**를 쓸 수 있습니다.
 주운 장비는 가방에 들어갑니다. 무기와 방어구를 하나씩 장착할 수 있고, 현재 장비는 이동 화면에서 ✓로 표시됩니다.
-예를 들어 `aaa ddddd aa`로 장비 다섯 개를 모두 모으고 `ev`로 방망이와 재킷을 장착합니다.
+예를 들어 `aaa ddddd aa`로 동서쪽 장비 다섯 개를 모으고 `ev`로 방망이와 재킷을 장착합니다.
 이때 **I**를 누르면 공격력과 공격 시간, 사거리, 방어력과 피복률을 비교할 수 있습니다. **T**를 누르면 곤봉으로 교체하고 이동 화면으로 돌아옵니다.
 **T**를 다시 누르면 곤봉을 가방에 넣고 맨손으로 돌아갑니다.
 
@@ -228,11 +256,11 @@ CRT는 `bandages_power` 4에 5를 곱해 최대 20 HP를 먼저 회복한 뒤 `m
 플레이 중 **P**를 누르면 시간을 쓰지 않고 저장합니다. 소지품과 지역 지도 화면, `/`를 누르고 방향을 고르는 중에도 저장할 수 있습니다.
 **P**는 `--save 경로`, `--load 경로`, 현재 폴더의 `crt-save.json` 순서로 저장할 파일을 정합니다.
 **R**은 불러온 시점과 관계없이 임무 시작 시점의 지형, 소지품, 장비, 적, 체력, 생존자의 능력치와 시작 지구력, 전투 난수 상태를 복원하고 걷기로 시작합니다.
-v0.11.0은 이전 버전의 저장 파일을 불러오거나 덮어쓸 수 없습니다. 예전 `crt-save.json`이 있다면 `--save crt-v011.json`으로 새 임무를 저장하세요.
+v0.12.0은 이전 버전의 저장 파일을 불러오거나 덮어쓸 수 없습니다. 예전 `crt-save.json`이 있다면 `--save crt-v012.json`으로 새 임무를 저장하세요.
 
 ```sh
-cargo run --quiet --locked -- --survival --replay "aeddva ssssss" --save demo-v011.json
-cargo run --quiet --locked -- --load demo-v011.json --replay sif
+cargo run --quiet --locked -- --survival --replay "aeddva ssssss" --save demo-v012.json
+cargo run --quiet --locked -- --load demo-v012.json --replay sif
 cargo run --quiet --locked -- --survival --replay "aeddva sssssssif"
 ```
 
@@ -243,9 +271,10 @@ cargo run --quiet --locked -- --survival --replay "aeddva sssssssif"
 - `--save`를 지정하면 정상 종료 후 자동 저장합니다. 대화형 터미널이 없으면 화면에 표시한 상태를 저장하고,
   `--replay`와 함께 쓰면 지정한 키를 모두 재생한 뒤 저장합니다. 리플레이 키에는 `p`를 넣을 수 없습니다.
 - `--load`와 `--save`는 일반 플레이나 `--replay`에서만 사용합니다. `--load`는 시드, 모드와 생존자 설정을 복원하므로
-  `--seed`, `--survival`, `--strength`, `--dexterity`, `--melee`, `--stamina`와 함께 지정할 수 없습니다. `--load`만 쓰면 **P**를 누르기 전까지 원본 파일을 유지합니다.
+  `--seed`, `--survival`, `--shelter-item`, `--strength`, `--dexterity`, `--melee`, `--stamina`와 함께 지정할 수 없습니다. `--load`만 쓰면 **P**를 누르기 전까지 원본 파일을 유지합니다.
 - [CRT 저장 파일](crt/src/checkpoint.rs)은 시작 지구력부터 행동 기록을 재생해 이동 방식과 현재 지구력, 다음 회복까지 남은 시간, 문, 소지품과 장착 상태, 좀비의 위치와 남은 이동 점수, 전투 난수 상태를 복구합니다.
-  같은 CRT 버전과 BN 데이터를 사용해야 합니다. 체크섬으로 손상 여부를 검사하고 지도, 초기 보급품의 좌표·종류·수량, 최소 이동 비용과 지구력 설정, 무기별 무게·양손 전용 여부·타격·공격 비용·사거리, 방어구 두께·보호 부위·피복률·부담, 부위별 피격 가중치, 좀비 능력치 등 규칙 데이터가 달라지면 불러오기를 중단합니다.
+  같은 CRT 버전과 BN 데이터를 사용해야 합니다. 체크섬으로 손상 여부를 검사하고 지도, 초기 보급품의 배치 순서·좌표·종류·수량과 상속된 속성, 최소 이동 비용과 지구력 설정, 무기별 무게·양손 전용 여부·타격·공격 비용·사거리, 방어구 두께·보호 부위·피복률·부담, 부위별 피격 가중치, 좀비 능력치 등 규칙 데이터가 달라지면 불러오기를 중단합니다.
+  대피소 아이템은 BN 문자열 ID로 저장합니다. 다른 아이템이 추가되어 내부 색인만 바뀌면 계속할 수 있고, 상속 결과나 무기 장착 가능 여부가 달라지면 불러오기를 거부합니다.
   기존 파일은 유효한 CRT 저장 파일인 경우에만 교체합니다. BN 저장 파일은 호환되지 않습니다.
 - 대화형 플레이에서는 시작 전에 `--save` 경로에 임시 파일을 쓸 수 있는지 확인합니다. 카탈로그가 읽는 BN 데이터 폴더 안에는 `.json`이나 `.jsonc` 저장 파일을 만들 수 없습니다.
 
@@ -315,6 +344,7 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 | 지형 / 가구 | 815 / 495종 | 배치 가능한 정의만 셉니다. 지형 별칭 58개와 가구 별칭 1개도 인식합니다. |
 | 이름 있는 팔레트 | 207개 | 포함 순서, 지형·가구·아이템·몬스터 참조, 가중치, 매개변수와 순환 참조 |
 | 기본 지역 치환 | 19개 | 지형 15개, 가구 4개의 가중치 표 |
+| 아이템 | 6,167종 | 18개 타입의 실제 ID를 중복 없이 셉니다. 상속용 `abstract` 91개는 제외합니다. |
 | 이름 있는 아이템 그룹 | 2,828개 | 정의 2,847건을 같은 ID별로 처리합니다. 내장 빈 그룹 `EMPTY_GROUP`은 제외합니다. |
 | 지원하는 `mapgen` 레코드 | 1,281개 | 각 레코드의 지형·가구와 지원하는 아이템·몬스터 배치를 시드 0으로 생성 |
 | 미리보기 ID | 2,261개 | 중복과 빈 구역 `null`을 뺀 24×24 구역 목록 |
@@ -326,14 +356,29 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 [BN의 지형·가구 정의](../src/map/mapdata.cpp)에서 `copy-from`은 파일 순서에 관계없이 해석합니다.
 [플래그 규칙](../src/utils/assign.h)에 따라 `flags`는 교체하고 `extend.flags`를 추가한 뒤 `delete.flags`를 제거합니다. 가구의 `abstract` 9개는 상속에만 사용합니다.
 생존 모드에서 쓰는 `MONSTER` 세 종류는 체력, 속도, 야간 시야, 공격 주사위 수와 면수가 모두 양의 정수로 직접 지정되어야 합니다.
-공격 비용 `attack_cost`가 생략된 경우 BN의 기본값 100을 사용합니다. 미리보기는 파생된 몬스터와 아이템의 ID도 인식합니다. 전투와 장비 수치의 `copy-from` 상속은 아직 지원하지 않습니다.
+공격 비용 `attack_cost`가 생략된 경우 BN의 기본값 100을 사용합니다. 미리보기에서는 파생된 몬스터의 ID도 인식하지만 몬스터 전투 수치의 `copy-from` 상속은 아직 지원하지 않습니다.
+
+### 아이템 상속과 무기 판정
+
+[아이템 로더](crt-core/src/catalog/items.rs)는 [BN의 정의 처리](../src/item_factory.cpp) 순서에 맞춰 `copy-from`의 부모를 일반 ID, 상속 전용 ID 순으로 찾습니다.
+부모가 아직 없으면 나중에 다시 시도하고, 진전이 없을 때 누락과 순환을 구분해 보고합니다. 타입이 다른 경우에도 공통 속성을 상속합니다.
+예를 들어 `disinrag`는 `COMESTIBLE`이면서 `GENERIC` 템플릿 `rag_abstract`에서 무게 80g과 부피 250ml를 물려받습니다.
+`cable_instrument`처럼 같은 ID가 다시 등장하면 이후의 참조부터 새 정의를 사용합니다. 기존 임무용 7종은 중복 정의를 계속 오류로 처리합니다.
+
+- 수치 필드마다 `relative`, `proportional`, 직접 지정, 상속 순서로 하나를 적용합니다. 무게와 부피는 각각 mg와 ml로 환산합니다.
+  `flags`와 `techniques`는 직접 지정하면 교체하고, 상속한 경우 `extend`로 추가한 뒤 `delete`로 뺍니다.
+- `bat_metal_bolted`는 `bat_metal`을 통해 `bat`의 부피 1,750ml를 물려받습니다. 무게는 850g으로 바꾸고 타격에 7을 더해 33, 명중 보정에서 1을 빼서 2가 됩니다.
+  `--item-info`는 명중 보정과 절단 수치도 출력합니다. 현재 피해 계산에는 타격만 사용합니다.
+- `--item-info`의 `weapon`은 CRT에서 휘두를 수 있는 무기의 기본 수치입니다. 지원하지 않으면 `null`입니다.
+  새 무기는 `GENERIC` 중 타격치·무게·부피가 양수이고 무게와 공격 비용을 표현할 수 있는 경우에 한합니다.
+  기준 데이터에서 기존 무기 3종과 추가 714종이 이 조건을 충족합니다. 45톤짜리 잔해 `broken_uafv_xm246e1`처럼 한도를 넘는 물건도 소지는 가능합니다.
 
 [`WeaponStats`](crt-core/src/catalog/weapon.rs)는 [BN의 `item::attack_cost()`](../src/item.cpp)와 같은 방식으로 무기 한 개의 기본 공격 비용을 계산합니다.
 무게를 mg, 부피를 ml로 환산하면 `65 + floor(무게 / 60000) + floor(부피 × 2 / 125)`점입니다.
 방망이는 1,133g·1,750ml로 111점, 곤봉은 400g·600ml로 80점, 도리깨는 1,600g·1,850ml로 120점입니다.
 `REACH_ATTACK` 플래그가 있으면 사거리는 2칸이고 `REACH3`도 있으면 3칸입니다. 나머지는 1칸입니다.
 `--check-data --survival`에서 무기별 기본 비용과 무게(mg), 타격 수치, 사거리, 방어구 두께와 피복률, 부담, 지구력 설정을 확인할 수 있습니다.
-간이 데이터에 무게와 부피가 모두 없으면 100점을 사용합니다. 한쪽만 있거나 값이 양수가 아니거나 계산 결과가 65,535점을 넘으면 로딩 오류입니다.
+기존 무기 3종의 간이 정의에 무게와 부피가 모두 없으면 100점을 사용합니다. 한쪽만 있거나 값이 양수가 아니거나 계산 결과가 65,535점을 넘으면 로딩 오류입니다.
 
 [생존자](crt-core/src/world/survivor.rs)는 [BN의 근접 공격 계산](../src/melee.cpp)을 양팔을 쓸 수 있는 중간 크기 사람에게 적용합니다.
 아래에서 `B`는 무기의 기본 공격 비용을 2로 나눠 소수부를 버린 값입니다. 맨손의 기본 비용은 65점이므로 `B`는 32입니다.
@@ -380,7 +425,8 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 - [아이템 그룹](crt-core/src/mapgen/item_groups.rs)은 기존 형식과 `distribution`에서 가중치로 항목 하나를 선택합니다.
   `collection`은 항목마다 독립적으로 확률을 검사하므로 여러 종류가 함께 나오거나 아무것도 나오지 않을 수 있습니다.
   `prob`가 0 이하인 항목은 BN처럼 참조 검사 전에 제외합니다. `count`는 개별 아이템의 수량이나 하위 그룹을 다시 뽑는 횟수입니다.
-  동일 ID의 정의를 이어 읽을 때 `purge`와 `delete`를 반영합니다.
+  동일 ID의 정의를 이어 읽을 때 `purge`와 `delete`를 반영합니다. 개별 아이템의 `count`는 2,147,483,647까지 한 건으로 보존하고 하위 그룹 반복은 65,535회로 제한합니다.
+  `World::place_spawn`은 미리보기의 지역 좌표와 수량을 받아 통행 가능한 칸에 놓습니다. 몬스터 배치와 같은 종류의 전체 수량이 65,535개를 넘는 배치는 거부합니다.
 - [그룹과 전리품 배치](crt-core/src/mapgen/loot.rs)에서 `items`와 `place_items`는 이름 있는 그룹이나 인라인 배열·객체를 받습니다.
   문자열은 그룹을 먼저 찾고 없으면 같은 이름의 아이템을 찾습니다. `place_loot`는 두 ID를 명시적으로 구분합니다.
   아이템과 종류별 생성률은 1.0입니다. `repeat`를 범위로 지정하면 좌표형 `place_item`과 `place_items`는 위치와 아이템에서 각각 뽑은 횟수 중 큰 쪽을 사용합니다.
@@ -446,6 +492,9 @@ cargo test --locked --release --test library mapgen_id_sweep -- --ignored
 - [전투 테스트](crt-core/tests/combat.rs)는 공격과 반격 순서, 속도별 행동 횟수, 추적과 문으로 가린 시야를 검사합니다.
   [좀비 데이터 테스트](crt-core/tests/monsters.rs)는 원본 수치와 잘못된 입력 처리를 확인합니다.
 - [아이템 테스트](crt-core/tests/items.rs)는 습득과 소모, 치료와 피격 순서를 확인합니다.
+  [아이템 정의 테스트](crt-core/tests/item_definitions.rs)는 상속 순서와 중복 정의, 필드별 보정과 오류를 검사합니다.
+  [개별 아이템 테스트](crt-core/tests/instances.rs)는 전체 6,167종을 주워 장착 가능 여부와 수량을 확인합니다.
+  [CLI 미리보기 테스트](crt/tests/item_preview.rs)는 같은 칸의 중복 배치와 몬스터를 구분하고 65,536개가 한 건으로 출력되는지 검사합니다.
   [전리품 테스트](crt-core/tests/loot.rs)는 기본 확률, 반복, 한 칸에 놓이는 그룹과 규칙별 난수 분리를 확인합니다.
   이름 있는 아이템 그룹 2,828개는 각각 시드 0과 42로 추첨해 결과의 ID와 수량을 검사합니다.
   [장비 테스트](crt-core/tests/gear.rs)는 장비 교체와 해제, 무기별 공격 시간과 피해, 방어구에 따른 피해 경감, 적의 잔여 행동 점수를 확인합니다.
@@ -454,7 +503,7 @@ cargo test --locked --release --test library mapgen_id_sweep -- --ignored
   [달리기 테스트](crt-core/tests/running.rs)는 전환 조건과 자동 정지, 문과 제자리 공격, 대각선 비용, 적의 행동 시간과 경로 예측을 검사합니다.
   [저장과 재개 테스트](crt/tests/checkpoint.rs)는 별도 프로세스에서 재개한 결과를 중단 없이 진행한 결과와 대조하고 손상된 파일을 보호하는지 확인합니다.
 - [`valley_seed_sweep`과 `survival_seed_sweep`](crt/src/tests.rs)은 평화 모드와 생존 모드에서 각각 시드 0부터 1023까지 1,024개의 완주 입력을 재생합니다.
-  생존 모드에서는 다섯 장비를 모두 주울 수 있는지 확인한 뒤 다시 시작합니다. 각 시드의 경로 중간에 저장 데이터를 만들고 다시 읽어 장비 상태와 좀비의 종류·추적 상태·행동 점수, 완주 결과를 연속 플레이와 비교합니다.
+  생존 모드에서는 동서쪽 장비 다섯 개와 북쪽 방망이 두 개를 주워 한 개만 장착하는지 확인한 뒤 다시 시작합니다. 각 시드의 경로 중간에 저장 데이터를 만들고 다시 읽어 장비 상태와 좀비의 종류·추적 상태·행동 점수, 완주 결과를 연속 플레이와 비교합니다.
   [`mapgen_id_sweep`](crt-core/tests/library.rs)은 시드 42로 모든 미리보기 ID의 크기, 지역 치환 결과와 배치의 좌표·ID·수량을 확인합니다.
   이 시드에서 아이템 배치는 781개 구역의 31,254건, 몬스터 배치는 581개 구역의 4,072건입니다. 한 번에 여러 개를 놓아도 배치 한 건으로 셉니다.
 - 고정 임무 [황혼 중계소](crt/data/relay.json)의 기존 입력도 유지합니다. 아래 경로는 3,800점 중 3,300점을 쓰고 송신에 성공합니다.
@@ -473,12 +522,14 @@ cargo run --quiet --locked -- --replay "dd wwwww wwwww dddddd dddddd dddddd"
 just crt-compare
 ```
 
-[Rust 비교 프로그램](crt-core/examples/compare_bn.rs)은 기준 커밋에서 총 8,869건을 대조합니다.
+[Rust 비교 프로그램](crt-core/examples/compare_bn.rs)은 기준 커밋에서 총 8,941건을 대조합니다.
 지형 815종과 가구 495종의 비용·기호·문 전환·플래그, 49×49 영역의 선분 2,401개, 이동 196가지,
-지도 8개 구역의 4,608칸, 좀비 세 종류의 수치 18개, 아이템 수치 35개, 생존자 수치 202개, 걷기·달리기 수치 60개, 피격 부위별 가중치 7개와 고정 배치 32건이 대상입니다. 각 칸의 지형과 가구 ID를 모두 확인하며, 차이가 있으면 첫 불일치를 출력하고 실패합니다.
+지도 8개 구역의 4,608칸, 좀비 세 종류의 수치 18개, 기존 아이템 수치 35개, 추가 아이템 수치 72개, 생존자 수치 202개, 걷기·달리기 수치 60개, 피격 부위별 가중치 7개와 고정 배치 32건이 대상입니다. 각 칸의 지형과 가구 ID를 모두 확인하며, 차이가 있으면 첫 불일치를 출력하고 실패합니다.
 좀비 비교 범위는 `hp`, `speed`, `vision_night`, `melee_dice`, `melee_dice_sides`, `attack_cost`입니다.
 아이템은 중형 배터리의 `capacity`, 붕대의 `charges`, 치료 행동의 `bandages_power`와 `move_cost`,
 방망이와 곤봉, 도리깨의 무게·양손 전용 여부·`bashing`·`attack_cost()`·`reach_range()`, 가죽 재킷과 케블라 조끼의 `material_thickness`와 일곱 부위별 피복률을 대조합니다.
+추가 아이템은 `bat_metal_bolted`, `battleaxe_fake`, `bullwhip_razor`, `DEBUG_hammer`, `bat_nerf`, `disinrag`, `cable_instrument`, `digital_urbex_map`입니다.
+8종의 기호·무게·부피·타격·절단·명중 보정·플래그·기술 목록 64건과 앞 네 무기의 기본 공격 비용·사거리 8건을 대조합니다.
 생존자 수치는 지구력 최대치·회복량·두 가지 보행 소모량 4건과 두 방어구의 몸통·왼팔·오른팔 부담 6건,
 생존자 설정 8가지와 방어구 3가지(미착용 포함), 공격 방법 4가지(맨손 포함)를 조합한 96가지 상황의 공격 시간과 지구력 소모량 192건입니다.
 이동 관련 60건은 최소 이동 비용 1건, 달리기 시작 조건 5건, 직선·대각선 비용 8가지와 이동 방식 2가지에 따른 이동 점수와 두 지구력 수준의 소모량 48건,
@@ -502,9 +553,9 @@ cargo run --locked -p crt-core --example compare_bn -- test_user_dir_crt/crt-ref
 
 ## 다음 이식 단위
 
-[v0.12 계획](../todo.md)에서는 BN 아이템의 종류와 개별 물건을 구분합니다.
-먼저 [아이템 정의](../src/item_factory.cpp)의 `abstract`, `copy-from`과 속성 보정을 읽어 `bat → bat_metal → bat_metal_bolted`의 상속 결과를 대조합니다.
-이어서 같은 종류의 물건을 두 개 주워 하나만 장착한 상태로 저장하고, 재개 후 각 물건의 위치와 장착 상태가 유지되는지 확인합니다.
+[v0.13 계획](../todo.md)은 선택 습득과 버리기, 묶음 분할, 무게와 수납 한도를 다룹니다.
+같은 종류의 무기 중 하나만 골라 내려놓고, 붕대를 일부 나눈 뒤에도 장착한 물건의 번호와 총수량이 보존되는지 확인합니다.
+보행 가능 여부와 가구에 놓인 물건을 꺼낼 수 있는 조건도 구분해야 합니다.
 
 원본을 갱신할 때는 `git fetch upstream` 후 기준 커밋과 새 `upstream/main` 사이의
 `src/map`, `src/mapgen`, `src/regional_settings.cpp`, `src/math`, `data/json` 변경을 확인합니다.

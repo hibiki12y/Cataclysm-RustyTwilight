@@ -3,8 +3,8 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.11.0** press `!` to [switch between walking and running](#walk-or-run) in survival mode.
-Press **G** to see your travel time and whether you will need to walk part of the route.
+In **v0.12.0** you can inspect 6,167 BN item types and [choose what to place in the shelter](#choose-a-shelter-item).
+In survival mode, type `w=` to step north, pick up two bolted bats and wield one of them.
 You can also [preview loot and monster groups on BN maps](#preview-bn-maps).
 
 In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
@@ -39,6 +39,32 @@ cargo run --quiet --locked -- --survival --replay "aa t dddd x aa sssssss"
 ```
 
 You collect four pieces of gear and kill the zombie in **16.64 seconds** with **95 HP**.
+
+### Choose a shelter item
+
+Start a new survival mission and press **W** to pick up both bolted bats (`bat_metal_bolted`) one square north.
+Press `=` to wield one. Open the inventory with **I** and you will still see two bats. Press `=` again to stow it.
+At the default stats without armor, each swing deals **73 damage** and costs **0.87 seconds** and **103 stamina**.
+
+`--list-items` prints the sorted list of concrete BN item IDs, one per line. `--item-info ID` shows an item after
+`copy-from` inheritance and adjustments. The bolted bat inherits its 1,750 ml volume from `bat` through `bat_metal`.
+It weighs 850 g and has 33 bashing damage and a +2 hit bonus. The `weapon` field gives the base stats for weapons
+you can wield in CRT and is `null` for other items. The bolted bat has a base attack cost of 107 moves. An unarmored survivor
+with the default stats can swing it one-handed in 87 moves.
+
+```sh
+cargo run --quiet --locked -- --list-items
+cargo run --quiet --locked -- --item-info bat_metal_bolted
+cargo run --quiet --locked -- --survival --shelter-item bullwhip_razor --replay "w=s ssss /s /s"
+```
+
+The last command places two scourges (`bullwhip_razor`) on the same square. You wield one, return to the start,
+open the south door and strike twice with `/s`. On seed 42 you kill the first zombie in **8.76 seconds** with **100 HP**.
+
+Use `--shelter-item ID` only when starting a survival mission. Abstract templates and the mission battery at the depot
+are unavailable as shelter items. Press `=` for a wieldable `GENERIC` weapon from this square. The original gear and
+bandages keep their usual keys. You can pick up and carry other items. CRT does not yet simulate their special
+actions, crafting, cutting damage or hit rolls.
 
 ### Walk or run
 
@@ -118,6 +144,7 @@ per hit, before recovery. The leather jacket protects your arms, but it also mak
 | ------------ | ------ | ---------- | -------------- | ----------- |
 | Bare hands   | 40     | 0.56 / 50  | 0.71 / 110     | 0.66 / 50   |
 | Baseball bat | 66     | 0.90 / 120 | 1.03 / 180     | 0.99 / 120  |
+| Bolted bat   | 73     | 0.87 / 103 | 1.00 / 163     | 0.96 / 103  |
 | Cudgel       | 48     | 0.72 / 75  | 0.87 / 135     | 0.82 / 75   |
 | Wooden flail | 70     | 0.99 / 150 | 1.12 / 210     | 1.08 / 150  |
 
@@ -135,7 +162,8 @@ per hit, before recovery. The leather jacket protects your arms, but it also mak
 | E                           | Wield or stow the bat `/`                                           |
 | T                           | Wield or stow the cudgel `)`                                        |
 | Z                           | Wield or stow the flail `}`                                         |
-| `/` then a direction        | Strike up to two squares away with the flail. Esc cancels.          |
+| `=`                         | Wield or stow the extra melee weapon north of the start             |
+| `/` then a direction        | Strike with a reach weapon. Esc cancels.                            |
 | V                           | Wear or remove the jacket `[`. It covers 90% of the torso and arms. |
 | X                           | Wear or remove the vest `]`. It covers 85% of the torso.            |
 | F                           | Use a bandage                                                       |
@@ -143,7 +171,7 @@ per hit, before recovery. The leather jacket protects your arms, but it also mak
 | . or 5                      | Wait one turn                                                       |
 | R / Q                       | Restart with the same map / quit                                    |
 
-In survival mode, **E**, **T**, **Z**, **V**, **X** and **F** also work from the inventory. You can
+In survival mode, **E**, **T**, **Z**, `=`, **V**, **X** and **F** also work from the inventory. You can
 equip one weapon and one piece of armor at a time. For example, with the bat equipped and the
 cudgel in your bag, press **T** to switch to the cudgel. Press **T** again to stow it.
 Each change takes one second. Trying to equip a missing item costs no time and leaves your gear in place.
@@ -196,28 +224,28 @@ After loading, **P** writes to the loaded file. Use `--save PATH` to direct **P*
 save automatically on normal exit. With `--save`, non-interactive play saves the displayed state and
 `--replay` saves the state after the last input.
 
-**CRT v0.11.0 cannot load or overwrite saves from v0.10 or earlier.**
+**CRT v0.12.0 cannot load or overwrite saves from v0.11 or earlier.**
 If `crt-save.json` holds an older mission, start a new one with a separate save path.
 
 ```sh
-cargo run --locked -- --survival --save crt-v011.json --lang en
+cargo run --locked -- --survival --save crt-v012.json --lang en
 ```
 
 To try saving and resuming without an interactive terminal, run these two commands.
 
 ```sh
-cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v011.json
-cargo run --quiet --locked -- --load demo-v011.json --replay if
+cargo run --quiet --locked -- --survival --replay "w=i" --save demo-v012.json
+cargo run --quiet --locked -- --load demo-v012.json --replay "="
 ```
 
-The first command saves just after the first kill with both items equipped. The second opens your
-inventory, uses a bandage and prints the result as JSON. You have 100 HP and two bandages.
-Omitting `--save` leaves `demo-v011.json` unchanged.
+The first command saves with one bolted bat equipped and the inventory open. The second resumes in the
+inventory and stows the bat. Both bats keep their individual IDs, the count stays at two and your damage
+returns from 73 to 40. Omitting `--save` on the second command leaves `demo-v012.json` unchanged.
 
 `--load` and `--save` work only with regular play or `--replay`. Loading restores the seed, mode,
-survivor stats, stamina and movement mode. **R** restarts at a walk with your original stamina.
-Omit `--seed`, `--survival` and the four survivor options
-when loading. The replay input cannot contain `p`.
+survivor stats, stamina, movement mode and each item's location and equipped state.
+**R** restarts at a walk with your original stamina.
+Omit `--seed`, `--survival`, `--shelter-item` and the four survivor options when loading. The replay input cannot contain `p`.
 Resume with the same CRT version and BN data you used to save. CRT checks the file for corruption
 before replaying your actions. It only replaces existing files that pass its save file checks.
 Choose an existing folder outside the BN data directory for JSON saves.
@@ -258,7 +286,7 @@ final frame of a winning run. `--route` prints a walking solution, including gea
 attacks, and reports the seed and mode on standard error. On seed 42 this route sends the signal
 in **202.85 seconds** with **59 HP**, two kills and three bandages left at the default stats.
 
-Pass the keys to `--replay` with the same mode, seed and starting stats to get the final state as JSON.
+Pass the keys to `--replay` with the same mode, seed, shelter item and starting stats to get the final state as JSON.
 In survival mode, `survivor` shows strength, dexterity, melee skill, `stamina` and `stamina_max`.
 `movement.mode` is `walk` or `run`. `movement.can_run` reports whether you have enough stamina to start running.
 `movement.auto_stopped` records an automatic return to walking on the last action.
@@ -273,6 +301,9 @@ If you were hit during the last action, `last_hit.part` identifies the last body
 reports `arm_l` and `3`. One more `s` kills the zombie without a counterattack, so `last_hit` is absent.
 Each entry in `zombies` gives a surviving enemy's BN ID, position and HP. When you carry items, `inventory`
 lists counts by BN ID, including equipped gear.
+In survival mode, `item_instances` reports each item's unique number (`instance`), BN type (`id`),
+`position`, `count` and `equipped` status. Carried items have a `null` position. For a pack of bandages,
+`count` gives the remaining uses.
 
 ## Preview BN maps
 
@@ -304,7 +335,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **8,869 checks** include
+run `just crt-compare` to compare Rust results with the C++ engine. The **8,941 checks** include
+72 checks of inherited fields and weapon stats across eight item types,
 attack time and stamina cost across 96 combinations of survivor stats, armor and weapons,
 walking and running costs, stamina recovery, the automatic switch to walking, weapon damage and reach,
 hit location weights, armor thickness and coverage,

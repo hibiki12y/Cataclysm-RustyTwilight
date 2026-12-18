@@ -20,6 +20,12 @@
 - `Map::step_cost` gives the raw terrain cost. Use `World::walking_route` for player paths.
   A floor diagonal costs 142 on the map, 141 walking and 70 running in survival mode.
   Check for an automatic return to walking after charging a step and before turn recovery.
+- Save BN item ids and resolved weapon eligibility, including inherited fields. Catalog
+  indexes can shift when another id is added. A missing volume and an explicit 1 ml
+  volume can display identically but produce different equipment rules.
+- Keep large objects such as `broken_uafv_xm246e1` collectible. Its bashing value is
+  positive but its swing exceeds the move limit. Only legacy weapon fixtures may omit
+  both dimensions and still be wielded.
 - For C++ mapgen comparisons, set `disable_mapgen = false` after `clear_all_state()` with
   `restore_on_out_of_scope`. Otherwise the Catch runner substitutes a grass field for every id.
 - Check mapgen ranges against both `jmapgen_int` constructors. A one-element coordinate array
