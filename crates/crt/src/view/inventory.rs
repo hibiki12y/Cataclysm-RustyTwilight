@@ -1,6 +1,6 @@
 //! The inventory is a paused view of the current mission, including supplies still needed.
 
-use crt_core::{ArmorStats, BodyPart, Item, Outcome, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP};
+use crt_core::{ArmorStats, BodyPart, Item, Outcome, MOVES_PER_TURN, PLAYER_MAX_HP};
 use unicode_width::UnicodeWidthStr;
 
 use super::{battery_level, fit_name, grams, seconds, View, AMBER, DIM, MINT, PALE, RUST, WATER};
@@ -284,7 +284,7 @@ impl View {
                 let (slot, stats, compact, detail, put_on, take_off) = if let Some(weapon) =
                     world.weapon_stats(item)
                 {
-                    let damage = PLAYER_DAMAGE.saturating_add(weapon.bashing);
+                    let damage = world.attack_damage_for(Some(item));
                     let duration = action_time(world.attack_cost_for(Some(item)));
                     let mut stats = format!("{} {damage} / {duration} s", tr("공격", "ATK"));
                     let cost = world.stamina_cost_for(Some(item));

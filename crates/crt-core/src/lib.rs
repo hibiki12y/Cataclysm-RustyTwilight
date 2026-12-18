@@ -10,14 +10,15 @@ mod world;
 
 pub use catalog::{
     ArmorStats, BandageStats, BatteryStats, BodyPart, Catalog, ContainerStats, Definition,
-    ItemDefinition, StaminaRules, WeaponStats, ZombieKind, ZombieStats,
+    DurabilityStats, ItemDefinition, StaminaRules, WeaponStats, ZombieKind, ZombieStats,
 };
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, Map, Route};
 pub use mapgen::{GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
 pub use world::{
-    Action, BatteryState, Item, ItemInstance, LiquidStack, Load, Outcome, Survivor, World, Zombie,
-    MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
+    Action, BatteryState, Item, ItemInstance, LiquidStack, Load, Outcome, Survivor,
+    WeaponCondition, WeaponWear, WeaponWearEvent, World, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE,
+    PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

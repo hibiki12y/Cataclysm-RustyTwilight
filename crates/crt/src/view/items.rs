@@ -271,6 +271,13 @@ impl View {
             String::new()
         };
         lines.push(self.paint(WATER, line(&detail)));
+        // The last spare row keeps the weapon state visible alongside the
+        // contents of a wieldable container without moving the selection.
+        if let Some(status) =
+            selected.and_then(|it| self.weapon_status(&session.mission, it.id, cols))
+        {
+            lines.push(status);
+        }
         if show_details {
             let mut contents = selected
                 .and_then(|it| self.liquid_label(&session.mission, it.id))

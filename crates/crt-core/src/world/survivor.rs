@@ -3,7 +3,7 @@
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{Item, Load, Outcome, World, MOVES_PER_TURN};
+use super::{Item, Load, Outcome, World, MOVES_PER_TURN, PLAYER_DAMAGE};
 use crate::{ArmorStats, BodyPart, Catalog, WeaponStats};
 
 /// Validate deserialized profiles against the active catalog before calculating costs.
@@ -120,21 +120,31 @@ impl World<'_> {
         self.stamina_cost_for(self.weapon())
     }
 
-    /// Preview the specific copy in hand or the one the shortcut would wield.
+    /// A shortcut selects a physical copy. Show its actual damage, or the
+    /// catalog value for an item the survivor has not collected yet.
+    pub fn attack_damage_for(&self, weapon: Option<Item>) -> u16 {
+        let Some(item) = weapon else {
+            return PLAYER_DAMAGE;
+        };
+        let bonus = self
+            .preferred_gear_id(item)
+            .and_then(|id| self.weapon_condition(id))
+            .map(|condition| condition.bashing)
+            .or_else(|| self.weapon_bashing(self.item_definition(item)?, 0))
+            .unwrap_or(0);
+        PLAYER_DAMAGE.saturating_add(bonus)
+    }
+
     /// The catalog describes the empty shell, independent of its current liquid.
     fn swing_stats(&self, item: Item) -> Option<WeaponStats> {
         let base = self.weapon_stats(item)?;
         if self.item_definition(item)?.container.is_none() {
             return Some(base);
         }
-        // A final combat report can still show the weapon after death,
-        // when the equipment shortcut no longer accepts input.
-        let id = if self.weapon() == Some(item) {
-            self.weapon_instance()
-        } else {
-            self.shortcut_id(item).ok()
-        };
-        let Some(id) = id.filter(|&id| self.contents(id).is_some()) else {
+        let Some(id) = self
+            .preferred_gear_id(item)
+            .filter(|&id| self.contents(id).is_some())
+        else {
             return Some(base);
         };
         let (weight, volume) = self.dimensions(self.instance(id)?);

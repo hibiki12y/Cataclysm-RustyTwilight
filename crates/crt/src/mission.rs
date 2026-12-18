@@ -3,8 +3,8 @@
 use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{Landscape, Overmap, Site, REGION_SIZE, SECTOR_SIZE};
 use crt_core::{
-    Action, Catalog, Cell, Direction, Item, ItemSource, MapSpec, Outcome, Point, Survivor, World,
-    ZombieKind, MOVES_PER_TURN,
+    Action, Catalog, Cell, Direction, Item, ItemSource, MapSpec, Outcome, Point, Survivor,
+    WeaponWear, World, ZombieKind, MOVES_PER_TURN,
 };
 use serde::Deserialize;
 
@@ -125,6 +125,7 @@ impl<'a> Mission<'a> {
         })
     }
 
+    #[cfg(test)]
     pub fn valley(
         catalog: &'a Catalog,
         seed: u64,
@@ -132,17 +133,34 @@ impl<'a> Mission<'a> {
         requested_item: Option<&str>,
         pickup: PickupMode,
     ) -> Result<Self> {
-        Self::build_valley(catalog, seed, survivor, requested_item, pickup, false)
+        Self::build_valley(
+            catalog,
+            seed,
+            survivor,
+            requested_item,
+            pickup,
+            false,
+            WeaponWear::Normal,
+        )
     }
 
     /// Replace the optional northern pair. Standard starts and their ids stay unchanged.
+    #[cfg(test)]
     pub fn water_kit(
         catalog: &'a Catalog,
         seed: u64,
         survivor: Survivor,
         pickup: PickupMode,
     ) -> Result<Self> {
-        Self::build_valley(catalog, seed, Some(survivor), None, pickup, true)
+        Self::build_valley(
+            catalog,
+            seed,
+            Some(survivor),
+            None,
+            pickup,
+            true,
+            WeaponWear::Normal,
+        )
     }
 
     pub fn has_water_kit(&self) -> bool {
@@ -150,14 +168,19 @@ impl<'a> Mission<'a> {
     }
 
     /// Test both legs on one copy. Door, monster and RNG state carry over to the second leg.
-    fn build_valley(
+    pub(crate) fn build_valley(
         catalog: &'a Catalog,
         seed: u64,
         survivor: Option<Survivor>,
         requested_item: Option<&str>,
         pickup: PickupMode,
         water_kit: bool,
+        weapon_wear: WeaponWear,
     ) -> Result<Self> {
+        ensure!(
+            !water_kit || (survivor.is_some() && requested_item.is_none()),
+            "water kit requires survival without a shelter item"
+        );
         let region = Overmap::new(seed);
         let start = region.landmark(Site::Shelter).context("no shelter")?;
         let battery = region.landmark(Site::Depot).context("no depot")?;
@@ -172,6 +195,7 @@ impl<'a> Mission<'a> {
         let (cache, shelter_item) = if let Some(player) = survivor {
             world.set_survivor(player)?;
             world.set_charger(start)?;
+            world.set_weapon_wear(weapon_wear);
             let cache = populate(&region, &mut world, catalog)?;
             let extra = stock_shelter(&mut world, catalog, requested_item, water_kit)?;
             (Some(cache), extra)
@@ -325,7 +349,7 @@ fn walk_to_relay(
             .walking_route_avoiding(target, avoid)
             .with_context(|| format!("seed {seed} has no route to {target:?}"))?;
         let mut expected = trial.elapsed_moves() + route.moves;
-        for step in route.steps {
+        for (index, &step) in route.steps.iter().enumerate() {
             // A strike replaces this step. Retry the original direction once the way clears.
             loop {
                 // A hit can change stamina and therefore the cost of the next swing.
@@ -340,6 +364,18 @@ fn walk_to_relay(
                     break;
                 }
                 expected += u64::from(swing);
+                // Losing a weapon can end an overburden penalty. Price the
+                // unwalked steps from the new load, including this blocked step.
+                if trial
+                    .last_weapon_wear()
+                    .is_some_and(|event| event.destroyed)
+                {
+                    let mut rest = trial.navigation_copy();
+                    for &step in &route.steps[index..] {
+                        rest.apply(Action::Step(step));
+                    }
+                    expected = rest.elapsed_moves();
+                }
             }
         }
         ensure!(

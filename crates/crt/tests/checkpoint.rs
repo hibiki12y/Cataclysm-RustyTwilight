@@ -1061,3 +1061,223 @@ fn incompatible_data_cannot_resume_a_checkpoint() {
     assert!(!out.status.success() && out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("data mismatch"));
 }
+
+/// Save the second bat at its limit. Its next hit breaks it and must leave
+/// the other copy untouched, even after another save and process restart.
+#[test]
+fn the_breaking_blow_preserves_the_spare_across_reloads() {
+    let crt = Sandbox::new("");
+    let opts = [
+        "--survival",
+        "--seed",
+        "46",
+        "--shelter-item",
+        "bat",
+        "--weapon-wear",
+        "always",
+    ];
+    let route = crt.success(&[&opts[..], &["--route"]].concat());
+    let keys = route.trim().replacen("4e66v4", ",12.,13.;13e6v4", 1);
+    // The last guard is nine inputs from the relay on this route.
+    let (before, last) = keys.split_at(keys.len() - 9);
+    let damaged = crt.replay(&[&opts[..], &["--replay", before, "--save", SAVE]].concat());
+    assert_eq!(damaged["weapon_wear"], "always");
+    assert_eq!(damaged["equipment"]["attack_damage"], 55);
+    assert_eq!(instance(&damaged, 13)["equipped"], true);
+    assert_eq!(
+        instance(&damaged, 13)["weapon_condition"],
+        json!({"damage":4,"level":4,"max_damage":4,"bashing":15})
+    );
+    assert_eq!(instance(&damaged, 12)["weapon_condition"]["damage"], 0);
+    assert_eq!(instance(&damaged, 12)["wear_one_in"], 1);
+    let (hit, finish) = last.split_at(1);
+    let broken = crt.replay(&["--load", SAVE, "--replay", hit, "--save", SAVE]);
+    assert_eq!(
+        broken,
+        crt.replay(&[&opts[..], &["--replay", &format!("{before}{hit}")]].concat())
+    );
+    assert_eq!(
+        broken["last_weapon_wear"],
+        json!({"id":"bat","instance":13,"destroyed":true})
+    );
+    assert_eq!(broken["equipment"]["weapon"], Value::Null);
+    assert_eq!(broken["equipment"]["attack_damage"], 40);
+    assert_eq!(broken["elapsed_moves"], 20_661);
+    assert_eq!(broken["survivor"]["stamina"], 9679);
+    assert_eq!(broken["inventory"]["bat"], 1);
+    assert!(broken["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["instance"] != 13));
+    assert_eq!(instance(&broken, 12), instance(&damaged, 12));
+    assert_eq!(broken, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let rearmed = crt.replay(&["--load", SAVE, "--replay", ";12e"]);
+    assert_eq!(rearmed["equipment"]["attack_damage"], 66);
+    assert_eq!(instance(&rearmed, 12)["equipped"], true);
+    assert!(rearmed.get("last_weapon_wear").is_none());
+    let won = crt.replay(&["--load", SAVE, "--replay", finish]);
+    assert_eq!(won["phase"], "transmitted");
+    assert_eq!(won, crt.replay(&[&opts[..], &["--replay", &keys]].concat()));
+}
+
+/// Replay a real v0.13.2 fight where new wear rules would damage the bat.
+/// A pending battery discharge from that version must also resume and upgrade.
+#[test]
+fn legacy_missions_keep_wear_off_and_restore_battery_input() {
+    let crt = Sandbox::new("");
+    let mut game = json!({
+        "format":"crt-save-v1","version":"0.13.2","seed":46,"survival":true,
+        "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+        "shelter_item":"bat","pickup":"automatic",
+        "actions":",12.,13.;13e6v488888966666666966666666666666666666666666666669966666",
+        "menu":{"sort":"id","filter":"","editing":false,"id":null,"typing_id":false,"count":null,"aiming":false},
+        "mode":"move","guide":false,"rules":8090377008415838048_u64
+    });
+    let old = json!({"game":game,"checksum":9510565080462880994_u64});
+    fs::write(crt.dir.join(SAVE), old.to_string()).unwrap();
+    let kept = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(kept["weapon_wear"], "off");
+    assert_eq!(kept["equipment"]["attack_damage"], 66);
+    assert_eq!(kept["elapsed_moves"], 6070);
+    assert_eq!(kept, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let actions = game["actions"].as_str().unwrap();
+    let current = crt.replay(&[
+        "--survival",
+        "--seed",
+        "46",
+        "--shelter-item",
+        "bat",
+        "--replay",
+        actions,
+    ]);
+    assert_eq!(current["equipment"]["attack_damage"], 63);
+    assert_eq!(instance(&current, 13)["wear_one_in"], 480);
+    assert_eq!(current["last_weapon_wear"]["instance"], 13);
+    let (start, end) = actions.split_at(actions.len() - 1);
+    let first = crt.replay(&[
+        "--survival",
+        "--seed",
+        "46",
+        "--shelter-item",
+        "bat",
+        "--replay",
+        start,
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(first["equipment"]["attack_damage"], 66);
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", end]), current);
+
+    game["seed"] = json!(42);
+    game["shelter_item"] = json!("light_battery_cell");
+    game["actions"] = json!("w;12c.");
+    game["menu"]["id"] = json!(12);
+    game["menu"]["power"] = json!("discharge");
+    game["menu"]["amount"] = json!(4);
+    game["mode"] = json!("carried");
+    game["rules"] = json!(13411422174518496975_u64);
+    let old = json!({"game":game,"checksum":15502308805644365796_u64});
+    fs::write(crt.dir.join(SAVE), old.to_string()).unwrap();
+    let state = crt.replay(&["--load", SAVE, "--replay", "0.", "--save", SAVE]);
+    assert_eq!(instance(&state, 12)["battery"]["charges"], 60);
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), state);
+}
+
+/// The material's chip resistance and the parent weapon's damage range
+/// affect every future hit. Reject either change without replacing the save.
+#[test]
+fn saves_check_inherited_weapon_limits_and_materials() {
+    let crt = Sandbox::with_local_tiles();
+    let path = crt.data.join("weapon.json");
+    let mut data = survival_records();
+    let records = data.as_array_mut().unwrap();
+    let parent = records
+        .iter()
+        .position(|v| v["abstract"] == "base")
+        .unwrap();
+    records[parent]["material"] = json!("wood");
+    records[parent]["damage_states"] = json!([-1, 2]);
+    let material = records.len();
+    records.push(json!({"type":"material","id":"wood","chip_resist":10}));
+    fs::write(&path, data.to_string()).unwrap();
+    let state = crt.replay(&[
+        "--survival",
+        "--shelter-item",
+        "my_club",
+        "--replay",
+        "w=",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(instance(&state, 12)["weapon_condition"]["max_damage"], 2);
+    assert_eq!(instance(&state, 12)["wear_one_in"], 120);
+    let original = fs::read(crt.dir.join(SAVE)).unwrap();
+    for (index, key, value) in [
+        (parent, "damage_states", json!([-1, 3])),
+        (material, "chip_resist", json!(12)),
+    ] {
+        let mut changed = data.clone();
+        changed[index][key] = value;
+        fs::write(&path, changed.to_string()).unwrap();
+        let out = crt.run(&["--load", SAVE, "--replay", "=", "--save", SAVE]);
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("save data mismatch")
+        );
+        assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
+    }
+}
+
+/// A v0.13.2 club used its full 17 bash to kill a 55 HP guard in one hit.
+/// Upgrading and reopening that save must preserve the kill. A new game with
+/// wear disabled still applies REDUCED_BASHING, leaving the guard alive.
+#[test]
+fn legacy_club_keeps_raw_bashing_after_upgrading_the_save() {
+    let crt = Sandbox::with_local_tiles();
+    let mut data = survival_records();
+    for item in data.as_array_mut().unwrap() {
+        if item["id"] == "my_club" {
+            item["flags"] = json!(["REDUCED_BASHING"]);
+        } else if item["id"] == "mon_zombie" {
+            item["hp"] = json!(55);
+        }
+    }
+    fs::write(crt.data.join("club.json"), data.to_string()).unwrap();
+    let actions = "w=sssssss";
+    let old = json!({
+        "game": {
+            "format":"crt-save-v1","version":"0.13.2","seed":42,"survival":true,
+            "survivor":{"strength":8,"dexterity":8,"melee":0,"stamina":10000},
+            "shelter_item":"my_club","pickup":"automatic","actions":actions,
+            "menu":{"sort":"id","filter":"","editing":false,"id":null,"typing_id":false,"count":null,"aiming":false},
+            "mode":"move","guide":false,"rules":5171172763778637087_u64
+        },
+        "checksum":1066767773056818726_u64
+    });
+    fs::write(crt.dir.join(SAVE), old.to_string()).unwrap();
+    let kept = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(kept["weapon_wear"], "off");
+    assert_eq!(kept["equipment"]["attack_damage"], 57);
+    assert_eq!(instance(&kept, 12)["weapon_condition"]["bashing"], 17);
+    assert_eq!(kept["kills"], 1);
+    let upgraded: Value = serde_json::from_slice(&fs::read(crt.dir.join(SAVE)).unwrap()).unwrap();
+    assert_eq!(upgraded["game"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), kept);
+
+    let fresh = crt.replay(&[
+        "--survival",
+        "--shelter-item",
+        "my_club",
+        "--weapon-wear",
+        "off",
+        "--replay",
+        actions,
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(fresh["equipment"]["attack_damage"], 48);
+    assert_eq!(instance(&fresh, 12)["weapon_condition"]["bashing"], 8);
+    assert_eq!(fresh["kills"], 0);
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), fresh);
+}

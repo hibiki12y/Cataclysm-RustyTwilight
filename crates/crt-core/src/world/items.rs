@@ -1,16 +1,18 @@
 //! Stable item identities and their aggregate views on the ground and in inventory.
 
 mod batteries;
+mod durability;
 mod liquids;
 
 pub use batteries::BatteryState;
+pub use durability::WeaponCondition;
 pub use liquids::LiquidStack;
 
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{ensure, Context, Result};
 
-use super::{Outcome, World, PLAYER_DAMAGE};
+use super::{Outcome, World};
 use crate::{ArmorStats, BandageStats, Cell, ItemDefinition, Point, Spawn, SpawnKind, WeaponStats};
 
 /// The objective has priority, followed by medicine and then gear.
@@ -80,6 +82,8 @@ pub(super) struct Batch {
     pub(super) contents: Option<LiquidStack>,
     /// All untouched copies share the initial charge until one is isolated.
     battery_charges: Option<u32>,
+    /// Number of whole BN damage increments. Worn weapons are isolated.
+    damage: u32,
 }
 
 impl Batch {
@@ -200,6 +204,19 @@ impl Items {
     fn equipped(&self, id: u64) -> bool {
         self.weapon == Some(id) || self.armor == Some(id)
     }
+
+    /// Remove one carried unit from a batch. Isolate a specific physical
+    /// object first if the caller needs to preserve the other ids.
+    fn consume_one(&mut self, first: u64) {
+        let batch = self.batches.get_mut(&first).expect("carried batch");
+        let quantities = self.quantities.get_mut(&batch.kind).expect("carried item");
+        quantities.carried -= 1;
+        quantities.total -= 1;
+        batch.count -= 1;
+        if batch.count == 0 {
+            self.batches.remove(&first);
+        }
+    }
 }
 
 fn has_flag(cell: Cell<'_>, flag: &str) -> bool {
@@ -283,6 +300,7 @@ impl World<'_> {
                 .item_definition(item)
                 .and_then(|def| def.battery)
                 .map(|b| b.initial),
+            damage: 0,
         };
         let last = self
             .items
@@ -373,14 +391,7 @@ impl World<'_> {
         else {
             return false;
         };
-        let batch = self.items.batches.get_mut(&first).expect("selected item");
-        let quantities = self.items.quantities.get_mut(&item).expect("carried item");
-        quantities.carried -= 1;
-        quantities.total -= 1;
-        batch.count -= 1;
-        if batch.count == 0 {
-            self.items.batches.remove(&first);
-        }
+        self.items.consume_one(first);
         true
     }
 
@@ -497,6 +508,7 @@ impl World<'_> {
                     count,
                     contents: None,
                     battery_charges: None,
+                    damage: 0,
                 },
             );
         } else {
@@ -517,27 +529,31 @@ impl World<'_> {
         Outcome::Dropped(kind)
     }
 
-    /// Prefer the active id even when an earlier copy has since been picked up.
-    pub(super) fn shortcut_id(&self, item: Item) -> Result<u64, Outcome> {
+    fn shortcut_id(&self, item: Item) -> Result<u64, Outcome> {
         if self.hp == 0
             || matches!(item, Item::Battery | Item::Bandage)
             || (matches!(item, Item::Dynamic(_)) && self.weapon_stats(item).is_none())
         {
             return Err(Outcome::Blocked);
         }
+        self.preferred_gear_id(item)
+            .ok_or(Outcome::MissingGear(item))
+    }
+
+    /// Inspection still works after death. Prefer the active copy, then
+    /// the first one carried, independent of whether an action is legal.
+    pub(super) fn preferred_gear_id(&self, item: Item) -> Option<u64> {
         let active = [self.items.weapon, self.items.armor]
             .into_iter()
             .flatten()
             .find(|id| self.items.batches[id].kind == item);
-        active
-            .or_else(|| {
-                self.items
-                    .batches
-                    .iter()
-                    .find(|(_, batch)| batch.carried(item))
-                    .map(|(&id, _)| id)
-            })
-            .ok_or(Outcome::MissingGear(item))
+        active.or_else(|| {
+            self.items
+                .batches
+                .iter()
+                .find(|(_, batch)| batch.carried(item))
+                .map(|(&id, _)| id)
+        })
     }
 
     /// Preview the shortcut for this kind without changing equipment or time.
@@ -685,10 +701,7 @@ impl World<'_> {
 
     /// Damage per strike before limiting the hit to the target's remaining HP.
     pub fn attack_damage(&self) -> u16 {
-        let bonus = self
-            .equipped_weapon_stats()
-            .map_or(0, |stats| stats.bashing);
-        PLAYER_DAMAGE.saturating_add(bonus)
+        self.attack_damage_for(self.weapon())
     }
 
     /// Maximum number of squares along a straight melee attack.

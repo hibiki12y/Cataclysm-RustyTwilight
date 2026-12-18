@@ -5,10 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{bail, ensure, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{positive, string_set, weapon, ArmorStats, BandageStats, Catalog, WeaponStats};
+use super::{
+    positive, string_set, weapon, ArmorStats, BandageStats, Catalog, DurabilityStats, WeaponStats,
+};
 use crate::Item;
 
 /// A discrete BN magazine that accepts battery charges. Some vehicle and
@@ -73,6 +75,9 @@ pub struct ItemDefinition {
     /// Stored power is independent of the number of physical cells.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery: Option<BatteryStats>,
+    /// Present only for the concrete weapons supported by this catalog.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub durability: Option<DurabilityStats>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub liquid: bool,
     pub bashing: i32,
@@ -167,6 +172,8 @@ struct Loaded {
     rigid: Option<bool>,
     // Omitted ammo_type inherits the parent, an explicit list replaces it.
     battery_ammo: Option<bool>,
+    materials: BTreeSet<String>,
+    max_damage: Option<u32>,
     // Armor, medicine and magazine fields resolved before final validation.
     slot: Value,
     location: String,
@@ -174,6 +181,7 @@ struct Loaded {
 
 #[derive(Default)]
 pub(super) struct Sources {
+    pub(super) materials: weapon::Materials,
     concrete: BTreeMap<String, Loaded>,
     templates: BTreeMap<String, Loaded>,
     deferred: Vec<Source>,
@@ -290,6 +298,7 @@ impl Sources {
             }
         }
         let mut catalog = ItemCatalog::default();
+        let materials = self.materials.resolve()?;
         let mut next = 0_u32;
         for (id, mut loaded) in self.concrete {
             let item = if let Some(item) = builtin(&id) {
@@ -313,6 +322,23 @@ impl Sources {
             // still contributes zero to a child's relative volume.
             loaded.definition.volume_ml = loaded.definition.volume_ml.max(1);
             let def = &mut loaded.definition;
+            if catalog.weapons.contains_key(&item) {
+                // item::chip_resistance(false) uses the best material. An
+                // abbreviated catalog may supply no material definitions.
+                let best = loaded
+                    .materials
+                    .iter()
+                    .filter_map(|id| materials.get(id))
+                    .copied()
+                    .max();
+                def.durability = Some(DurabilityStats {
+                    max_damage: loaded.max_damage.unwrap_or(4),
+                    chip_resistance: match best {
+                        None | Some(i32::MIN | i32::MAX) => 2,
+                        Some(n) => n.max(0) as u32,
+                    },
+                });
+            }
             if let Some(container) = &mut def.container {
                 container.rigid = loaded.rigid.unwrap_or(true);
                 ensure!(
@@ -443,6 +469,23 @@ impl Loaded {
         }
         if let Some(value) = record.get("rigid") {
             self.rigid = Some(value.as_bool().context("invalid rigid")?);
+        }
+        if let Some(material) = record.get("material") {
+            self.materials = string_set(material).context("invalid material")?;
+        }
+        if let Some(states) = record.get("damage_states") {
+            // BN stores damage in thousandths. CRT only applies whole inc_damage
+            // steps and never reinforces a weapon below its pristine state.
+            let [low, high] = <[i32; 2]>::deserialize(states)
+                .context("expected two integers in damage_states")?;
+            ensure!(
+                low <= 0
+                    && high >= 0
+                    && low.checked_mul(1000).is_some()
+                    && high.checked_mul(1000).is_some(),
+                "invalid damage_states range"
+            );
+            self.max_damage = Some(high as u32);
         }
         // Item_factory loads CONTAINER's own slot first, then container_data
         // for any item type. Both edit the same inherited slot.

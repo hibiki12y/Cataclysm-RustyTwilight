@@ -785,3 +785,73 @@ fn new_collectible_is_carried_without_a_weapon_action() {
 mod batteries;
 mod pickup;
 mod pouring;
+mod weapon_wear;
+
+/// Replace the route's starting bat with the second of two numbered spares.
+/// Replay every route with forced wear and restore right before the breaking
+/// blow or after the first hit if the weapon never reaches its damage limit.
+#[test]
+#[ignore = "extended release check for 1024 worn-weapon missions"]
+fn weapon_wear_seed_sweep() {
+    let data = catalog();
+    let mut destroyed = 0;
+    let mut worn = 0;
+    for seed in 0..1024 {
+        let game = Mission::build_valley(
+            data,
+            seed,
+            Some(Survivor::new(data)),
+            Some("bat"),
+            Default::default(),
+            false,
+            crt_core::WeaponWear::Always,
+        )
+        .unwrap();
+        let mut run = Session::new(game);
+        let route = run.solution();
+        let path = route.strip_prefix("4e66v4").unwrap();
+        run.replay(",12.,13.;13e6v4").unwrap();
+        assert_eq!(run.mission.world.weapon_instance(), Some(13), "seed {seed}");
+        let mut hits = 0;
+        let mut checkpoint_at = None;
+        for (index, key) in path.char_indices() {
+            run.key(key).unwrap();
+            let world = &run.mission.world;
+            if let Some(event) = world.last_weapon_wear() {
+                hits += 1;
+                assert_eq!((event.id, event.destroyed), (13, hits == 5), "seed {seed}");
+                if hits < 5 {
+                    assert_eq!(world.weapon_condition(13).unwrap().damage, hits);
+                    if hits == 1 || hits == 4 {
+                        checkpoint_at = Some((index + 1, checkpoint::encode(data, &run).unwrap()));
+                    }
+                } else {
+                    assert!(world.instance(13).is_none());
+                    assert_eq!(world.weapon_instance(), None);
+                    destroyed += 1;
+                }
+            }
+        }
+        assert_eq!(run.mission.phase, Phase::Transmitted, "seed {seed}");
+        assert_eq!(run.mission.world.weapon_condition(12).unwrap().damage, 0);
+        if let Some((index, bytes)) = checkpoint_at {
+            worn += 1;
+            let mut resumed = checkpoint::decode(&bytes, data).unwrap();
+            resumed.replay(&path[index..]).unwrap();
+            assert_eq!(
+                crate::report(&run.mission),
+                crate::report(&resumed.mission),
+                "seed {seed}"
+            );
+            resumed.replay("r").unwrap();
+            assert_eq!(
+                resumed.mission.world.weapon_condition(13).unwrap().damage,
+                0
+            );
+            assert_eq!(resumed.mission.world.weapon_instance(), None);
+            resumed.replay(&route).unwrap();
+            assert_eq!(resumed.mission.phase, Phase::Transmitted, "seed {seed}");
+        }
+    }
+    assert_eq!((worn, destroyed), (1022, 605));
+}

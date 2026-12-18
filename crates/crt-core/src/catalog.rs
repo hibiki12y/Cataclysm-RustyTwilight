@@ -19,7 +19,7 @@ use serde_json::value::RawValue;
 pub use body::{ArmorStats, BodyPart};
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub use stamina::StaminaRules;
-pub use weapon::WeaponStats;
+pub use weapon::{DurabilityStats, WeaponStats};
 
 use crate::mapgen::{
     validate_palettes, ItemGroups, MapLibrary, MonsterGroups, NamedPalette, Palette, Region,
@@ -455,6 +455,7 @@ impl Sources {
         let table = match header.kind.as_ref() {
             // Item types registered by DynamicDataLoader in src/init.cpp.
             "MONSTER" => return self.add_monster(text),
+            "material" => return self.items.materials.add(&serde_json::from_str(text)?),
             "MAGAZINE" | "COMESTIBLE" | "GENERIC" | "ARMOR" | "AMMO" | "GUN" | "PET_ARMOR"
             | "TOOL" | "TOOLMOD" | "TOOL_ARMOR" | "BOOK" | "CONTAINER" | "ENGINE" | "WHEEL"
             | "FUEL" | "GUNMOD" | "BATTERY" | "BIONIC_ITEM" => {

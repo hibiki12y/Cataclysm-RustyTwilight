@@ -15,7 +15,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{BodyPart, Catalog, Item, Survivor};
+use crt_core::{BodyPart, Catalog, Item, Survivor, WeaponWear};
 
 use controls::{Mode, Session};
 use mission::{Mission, Phase, PickupMode};
@@ -27,7 +27,7 @@ const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select d
 const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival]
     [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--shelter-item ID | --water-kit] [--manual-pickup [--dangerous-pickups]]
-    [--load PATH] [--save PATH]
+    [--weapon-wear normal|always|off] [--load PATH] [--save PATH]
     [--check-data | --list-items | --item-info ID | --list-maps |
      --mapgen ID [--spawns map|json] |
      --overmap | --route | --demo | --replay KEYS]
@@ -44,6 +44,9 @@ const HELP: &str = "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--su
                      (default bat_metal_bolted if present in the BN data)
   --water-kit      Start survival with a bottle of clean water and an empty IV bag
                    in place of the two bats north of the shelter start.
+  --weapon-wear normal|always|off
+                   Survival melee wear per hit. Normal uses material and skill,
+                   always damages breakable weapons on every hit, off disables wear.
   --manual-pickup  Select nearby items with , instead of collecting them on a step.
                    In survival, check weight and storage. First gear can go straight on.
   --dangerous-pickups  With --survival --manual-pickup, allow up to 4x safe weight.
@@ -82,6 +85,8 @@ Enter an amount and press Enter or . to confirm. Omit the amount for all.
 Try --survival --shelter-item light_battery_cell --replay 'w;12c.;12u40.'.
 Esc or the menu key cancels. Try --survival --replay \",12. ;12e ;12d6\".
 In survival, step into Z (zombie), z (decayed) or B (tough) to strike.
+Inspect weapon condition with ; or i. A broken weapon leaves your hands empty.
+Try --survival --weapon-wear always --shelter-item bat --replay 'w;13esssssss'.
 Press ! in movement mode to toggle running for free. Running needs over 10%
 stamina to start. Dropping to 10% or less on a step switches you back to walking.
 G estimates travel time at your current pace, including any switch back to walking.
@@ -180,6 +185,7 @@ fn main() -> Result<()> {
     let mut stats = SurvivorOptions::default();
     let mut shelter_item = None;
     let mut water_kit = false;
+    let mut weapon_wear = None;
     let mut data_dir = None;
     let mut load_path = None;
     let mut save_path = None;
@@ -235,6 +241,16 @@ fn main() -> Result<()> {
             Some("--survival") => {
                 ensure!(!survival, "--survival can only be used once");
                 survival = true;
+                continue;
+            }
+            Some("--weapon-wear") => {
+                ensure!(weapon_wear.is_none(), "--weapon-wear can only be used once");
+                weapon_wear = Some(match args.next().as_deref().and_then(|v| v.to_str()) {
+                    Some("normal") => WeaponWear::Normal,
+                    Some("always") => WeaponWear::Always,
+                    Some("off") => WeaponWear::Off,
+                    _ => bail!("--weapon-wear requires normal, always or off"),
+                });
                 continue;
             }
             Some("--water-kit") => {
@@ -325,9 +341,14 @@ fn main() -> Result<()> {
     );
     let custom_stats = stats != SurvivorOptions::default();
     ensure!(
-        load_path.is_none() || (seed.is_none() && !survival && !custom_stats && shelter_item.is_none() && !water_kit && !manual && !dangerous),
-        "--load restores its own seed, mode and survivor. Omit --seed, --survival, --shelter-item, --water-kit, pickup and survivor options"
+        load_path.is_none() || (seed.is_none() && !survival && !custom_stats && shelter_item.is_none() && !water_kit && weapon_wear.is_none() && !manual && !dangerous),
+        "--load restores its own seed, mode and survivor. Omit --seed, --survival, --shelter-item, --water-kit, --weapon-wear, pickup and survivor options"
     );
+    ensure!(
+        weapon_wear.is_none() || survival,
+        "--weapon-wear requires --survival"
+    );
+    let weapon_wear = weapon_wear.unwrap_or_default();
     ensure!(!water_kit || survival, "--water-kit requires --survival");
     ensure!(
         !water_kit || shelter_item.is_none(),
@@ -419,6 +440,7 @@ fn main() -> Result<()> {
                 shelter_item,
                 pickup,
                 water_kit,
+                weapon_wear,
             )?;
             let map = mission.world.map();
             let label = if seed.is_some() { "valley" } else { "relay" };
@@ -478,6 +500,7 @@ fn main() -> Result<()> {
                 shelter_item,
                 pickup,
                 water_kit,
+                weapon_wear,
             )?);
             if let Some(seed) = seed {
                 match profile {
@@ -494,6 +517,11 @@ fn main() -> Result<()> {
             }
             if water_kit {
                 eprintln!("water_kit=true");
+            }
+            match weapon_wear {
+                WeaponWear::Always => eprintln!("weapon_wear=always"),
+                WeaponWear::Off | WeaponWear::Legacy => eprintln!("weapon_wear=off"),
+                WeaponWear::Normal => {}
             }
             if manual {
                 eprintln!("manual_pickup=true dangerous_pickups={dangerous}");
@@ -512,6 +540,7 @@ fn main() -> Result<()> {
                     shelter_item,
                     pickup,
                     water_kit,
+                    weapon_wear,
                 )?),
             };
             let interactive = matches!(command, Command::Play)
@@ -586,6 +615,17 @@ fn report(game: &Mission) -> serde_json::Value {
         result["water_kit"] = true.into();
     }
     if let Some(survivor) = game.world.survivor() {
+        result["weapon_wear"] = json!(match game.world.weapon_wear() {
+            WeaponWear::Legacy => WeaponWear::Off,
+            mode => mode,
+        });
+        if let Some(wear) = game.world.last_weapon_wear() {
+            result["last_weapon_wear"] = json!({
+                "id": game.world.item_id(wear.kind),
+                "instance": wear.id,
+                "destroyed": wear.destroyed,
+            });
+        }
         let load = game.world.load();
         result["load"] = json!({
             "weight_mg": load.weight_mg, "capacity_mg": load.capacity_mg,
@@ -647,6 +687,10 @@ fn report(game: &Mission) -> serde_json::Value {
                     "count": it.count,
                     "equipped": it.equipped,
                 });
+                if let Some(condition) = game.world.weapon_condition(it.id) {
+                    instance["weapon_condition"] = json!(condition);
+                    instance["wear_one_in"] = json!(game.world.wear_chance(it.kind));
+                }
                 if let Some(cell) = game.world.battery(it.id) {
                     instance["battery"] = json!(cell);
                 }
@@ -691,17 +735,19 @@ fn load_mission<'a>(
     shelter_item: Option<&str>,
     pickup: PickupMode,
     water_kit: bool,
+    weapon_wear: WeaponWear,
 ) -> Result<Mission<'a>> {
     match seed {
-        Some(n) if water_kit => Mission::water_kit(
+        Some(n) => Mission::build_valley(
             data,
             n,
-            survivor.context("water kit requires survival")?,
+            survivor,
+            shelter_item,
             pickup,
+            water_kit,
+            weapon_wear,
         )
-        .with_context(|| format!("generating water kit on valley seed {n}")),
-        Some(n) => Mission::valley(data, n, survivor, shelter_item, pickup)
-            .with_context(|| format!("generating valley seed {n}")),
+        .with_context(|| format!("generating valley seed {n}")),
         None => {
             let mut mission = Mission::new(data)?;
             pickup.configure(&mut mission.world);

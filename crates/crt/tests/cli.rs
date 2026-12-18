@@ -89,6 +89,10 @@ fn item_queries_expose_playable_stats() {
     let weapon = item("bat_metal_bolted");
     assert_eq!(weapon["weapon"]["attack_cost"], 107);
     assert_eq!(weapon["weapon"]["bashing"], 33);
+    assert_eq!(
+        item("bat")["durability"],
+        json!({"max_damage":4,"chip_resistance":10})
+    );
     assert_eq!(item("digital_urbex_map")["weapon"], Value::Null);
     assert_eq!(item("water_clean")["liquid"], true);
     assert_eq!(
@@ -418,6 +422,26 @@ fn invalid_arguments_return_failure() {
         (&["--seed", "42", "--seed", "43"], "only be used once"),
         (&["--overmap", "--route"], "choose one"),
         (&["--survival", "--survival"], "only be used once"),
+        (&["--weapon-wear", "always"], "requires --survival"),
+        (&["--survival", "--weapon-wear"], "normal, always or off"),
+        (
+            &["--survival", "--weapon-wear", "fast"],
+            "normal, always or off",
+        ),
+        (
+            &["--load", "unused", "--weapon-wear", "off"],
+            "--load restores",
+        ),
+        (
+            &[
+                "--survival",
+                "--weapon-wear",
+                "normal",
+                "--weapon-wear",
+                "always",
+            ],
+            "only be used once",
+        ),
         (&["--manual-pickup", "--manual-pickup"], "only be used once"),
         (
             &["--dangerous-pickups", "--dangerous-pickups"],
@@ -547,6 +571,7 @@ fn invalid_arguments_return_failure() {
     }
     let help = success(&["--data-dir", "missing-dir", "--help"]);
     assert!(help.contains("Cataclysm: Rusty Twilight"));
+    assert!(help.contains("--weapon-wear normal|always|off") && help.contains("w;13esssssss"));
     assert!(help.contains("--list-items") && help.contains("--shelter-item ID"));
     assert!(help.contains("--manual-pickup") && help.contains("--dangerous-pickups"));
     assert!(help.contains("--water-kit") && help.contains(",12f13.") && help.contains(";12f13."));
@@ -889,6 +914,43 @@ fn relay_route_avoids_heavy_shelter_cells_but_direct_pickup_still_works() {
             let cell = items.iter().find(|it| it["instance"] == id).unwrap();
             assert_eq!(cell["position"], Value::Null);
             assert_eq!(cell["battery"]["charges"], charges);
+        }
+    }
+}
+
+/// Force wear with the manual water loadout. The generated path must
+/// predict the extra unarmed blow and finish with no bat left in the bag.
+#[test]
+fn generated_path_obeys_wear_with_water_kit_and_manual_pickup() {
+    let base = [
+        "--survival",
+        "--seed",
+        "1434",
+        "--water-kit",
+        "--manual-pickup",
+    ];
+    for mode in ["normal", "always", "off"] {
+        let opts = [&base[..], &["--weapon-wear", mode]].concat();
+        let route = success(&[&opts[..], &["--route"]].concat());
+        let final_state: Value =
+            serde_json::from_str(&success(&[&opts[..], &["--replay", route.trim()]].concat()))
+                .unwrap();
+        assert_eq!(final_state["phase"], "transmitted");
+        assert_eq!(final_state["weapon_wear"], mode);
+        assert_eq!(final_state["water_kit"], true);
+        assert_eq!(final_state["manual_pickup"], true);
+        let bat = final_state["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["instance"] == 2);
+        match mode {
+            "always" => {
+                assert!(bat.is_none());
+                assert_eq!(final_state["equipment"]["attack_damage"], 40);
+            }
+            "normal" => assert_eq!(bat.unwrap()["weapon_condition"]["damage"], 1),
+            _ => assert_eq!(bat.unwrap()["weapon_condition"]["damage"], 0),
         }
     }
 }

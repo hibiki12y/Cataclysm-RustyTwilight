@@ -5,11 +5,13 @@ mod chase;
 mod items;
 mod movement;
 mod survivor;
+mod wear;
 
 use anyhow::{ensure, Context, Result};
 pub use carry::Load;
-pub use items::{BatteryState, Item, ItemInstance, LiquidStack};
+pub use items::{BatteryState, Item, ItemInstance, LiquidStack, WeaponCondition};
 pub use survivor::Survivor;
+pub use wear::{WeaponWear, WeaponWearEvent};
 
 use crate::{
     random::Random, BodyPart, Cell, Direction, Distance, Map, Point, ZombieKind, ZombieStats,
@@ -22,6 +24,7 @@ pub const PLAYER_DAMAGE: u16 = 40;
 
 // Hit location and coverage must not change the sequence of damage dice.
 const HIT_SEED: u64 = 0x6869_745f_7061_7274;
+const WEAR_SEED: u64 = 0x7765_6172_5f72_6e67;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
@@ -134,6 +137,9 @@ pub struct World<'a> {
     healed: u16,
     combat: Random,
     hit_rolls: Random,
+    wear_rolls: Random,
+    weapon_wear: WeaponWear,
+    last_weapon_wear: Option<WeaponWearEvent>,
 }
 
 impl<'a> World<'a> {
@@ -166,6 +172,9 @@ impl<'a> World<'a> {
             healed: 0,
             combat: Random(0),
             hit_rolls: Random(HIT_SEED),
+            wear_rolls: Random(WEAR_SEED),
+            weapon_wear: WeaponWear::default(),
+            last_weapon_wear: None,
         })
     }
 
@@ -228,6 +237,7 @@ impl<'a> World<'a> {
     pub fn seed_combat(&mut self, seed: u64) {
         self.combat = Random(seed);
         self.hit_rolls = Random(seed ^ HIT_SEED);
+        self.wear_rolls = Random(seed ^ WEAR_SEED);
     }
 
     pub fn spawn_zombie(&mut self, position: Point, stats: ZombieStats) -> Result<()> {
@@ -295,6 +305,7 @@ impl<'a> World<'a> {
         if self.hp == 0 {
             return Outcome::Blocked;
         }
+        self.last_weapon_wear = None;
         self.damage_dealt = 0;
         self.last_target = None;
         self.damage_taken = 0;
@@ -408,6 +419,11 @@ impl<'a> World<'a> {
         self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(elapsed));
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
         self.advance_stamina(result, cost, turns, load);
+        // The breaking blow still uses the weapon's original damage, time,
+        // weight and stamina cost. Only later attacks are made bare-handed.
+        if matches!(result, Outcome::Hit | Outcome::Killed) {
+            self.wear_after_strike();
+        }
         if !self.zombies.is_empty() {
             self.advance_zombies(elapsed);
         }

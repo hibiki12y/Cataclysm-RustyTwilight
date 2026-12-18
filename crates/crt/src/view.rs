@@ -22,6 +22,7 @@ const RUST: u8 = 209;
 const AMBER: u8 = 221;
 const MINT: u8 = 115;
 const WATER: u8 = 81;
+const PINK: u8 = 211;
 const PALE: u8 = 252;
 const DIM: u8 = 243;
 const DANGER: u8 = 203;
@@ -382,8 +383,73 @@ impl View {
         labels
     }
 
-    /// Keep picked-up items visible when the combat log reports a forced stop.
+    /// Show the physical copy in hand or under the cursor, even when its
+    /// type also has an undamaged copy elsewhere in the inventory.
+    fn weapon_status(&self, game: &Mission, id: u64, cols: u16) -> Option<String> {
+        let world = &game.world;
+        let condition = world.weapon_condition(id)?;
+        let kind = world.instance(id)?.kind;
+        let tr = |ko, en| self.language.text(ko, en);
+        let slot = if world.weapon_instance() == Some(id) {
+            tr("들고 있음", "In hand")
+        } else {
+            tr("미장착", "Not equipped")
+        };
+        let (color, note) = match world.wear_chance(kind) {
+            None => (WATER, tr("마모 없음", "No wear").to_owned()),
+            Some(_) if condition.damage == condition.max_damage => {
+                (DANGER, tr("파괴 직전", "At limit").to_owned())
+            }
+            Some(chance) => (
+                if condition.level > 0 { PINK } else { MINT },
+                format!("{} 1/{chance}", tr("마모 확률", "Wear risk")),
+            ),
+        };
+        let status = format!(
+            "  #{id}  {slot}  {} {}/{}  {} {}  {note}",
+            tr("손상", "Wear"),
+            condition.damage,
+            condition.max_damage,
+            tr("타격", "Bash"),
+            condition.bashing,
+        );
+        Some(self.paint(color, fit_name(&status, usize::from(cols))))
+    }
+
+    /// Wear and pickup are mutually exclusive. Use this row for either
+    /// event so the hit, retaliation and elapsed time keep their own line.
     fn pickup_line(&self, game: &Mission, cols: u16) -> String {
+        if let Some(event) = game.world.last_weapon_wear() {
+            let tr = |ko, en| self.language.text(ko, en);
+            let action = if event.destroyed {
+                tr("무기 파괴", "Weapon broken")
+            } else {
+                tr("무기 손상", "Weapon damaged")
+            };
+            let mut status = format!("  #{}  {action}", event.id);
+            let color = if let Some(condition) = game.world.weapon_condition(event.id) {
+                status.push_str(&format!(
+                    " {}/{}  {} {}",
+                    condition.damage,
+                    condition.max_damage,
+                    tr("타격", "Bash"),
+                    condition.bashing,
+                ));
+                if condition.damage == condition.max_damage {
+                    status.push_str(tr("  파괴 직전", "  At limit"));
+                    DANGER
+                } else {
+                    PINK
+                }
+            } else {
+                DANGER
+            };
+            let (_, name) = self.item(game, event.kind);
+            return self.paint(
+                color,
+                fit_name(&format!("{status}   {name}"), usize::from(cols)),
+            );
+        }
         let stacks = game.world.last_pickups();
         if stacks.is_empty()
             || (stacks.len() == 1
@@ -755,6 +821,11 @@ impl View {
                         " Save failed. Check the path and permissions.",
                     ),
                 ),
+                None if session.mode == Mode::Inventory => game
+                    .world
+                    .weapon_instance()
+                    .and_then(|id| self.weapon_status(game, id, cols))
+                    .unwrap_or_default(),
                 None if game.survival
                     && !game.phase.finished()
                     && matches!(

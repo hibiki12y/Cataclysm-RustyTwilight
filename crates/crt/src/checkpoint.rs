@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
-use crt_core::{BodyPart, Catalog, Item, Point, Survivor, ZombieKind};
+use crt_core::{BodyPart, Catalog, Item, Point, Survivor, WeaponWear, ZombieKind};
 use serde::{Deserialize, Serialize};
 
 use crate::controls::{gear_for_key, ItemMenu, Mode, Session};
@@ -16,6 +16,7 @@ const FORMAT: &str = "crt-save-v1";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BEFORE_LIQUIDS: &str = "0.13.0";
 const BEFORE_BATTERIES: &str = "0.13.1";
+const BEFORE_WEAR: &str = "0.13.2";
 const MAX_BYTES: u64 = 64 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -31,6 +32,8 @@ struct Checkpoint {
     water_kit: bool,
     #[serde(default)]
     pickup: PickupMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weapon_wear: Option<WeaponWear>,
     actions: String,
     #[serde(default)]
     menu: ItemMenu,
@@ -90,10 +93,13 @@ fn rules(data: &Catalog, initial: &Mission, version: &str) -> Result<u64> {
         // Verify the fields that were serialized when the checkpoint was written.
         let mut legacy;
         let mut definition = data.item_definition(id);
-        if matches!(version, BEFORE_LIQUIDS | BEFORE_BATTERIES) {
+        if version != VERSION {
             legacy = definition.cloned();
             if let Some(def) = &mut legacy {
-                def.battery = None;
+                def.durability = None;
+                if matches!(version, BEFORE_LIQUIDS | BEFORE_BATTERIES) {
+                    def.battery = None;
+                }
                 if version == BEFORE_LIQUIDS {
                     def.container = None;
                     def.liquid = false;
@@ -151,7 +157,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     ensure!(
         matches!(
             game.version.as_str(),
-            VERSION | BEFORE_LIQUIDS | BEFORE_BATTERIES
+            VERSION | BEFORE_LIQUIDS | BEFORE_BATTERIES | BEFORE_WEAR
         ),
         "save requires CRT {}",
         game.version
@@ -180,7 +186,12 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         "invalid saved water kit"
     );
     ensure!(
-        game.menu.power.is_none() || (game.survival && game.version == VERSION),
+        game.weapon_wear.is_some() == (game.survival && game.version == VERSION),
+        "invalid saved weapon wear mode"
+    );
+    ensure!(
+        game.menu.power.is_none()
+            || (game.survival && matches!(game.version.as_str(), BEFORE_WEAR | VERSION)),
         "invalid saved battery selection"
     );
     ensure!(
@@ -217,6 +228,9 @@ pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
         saved.shelter_item.as_deref(),
         saved.pickup,
         saved.water_kit,
+        // Do not roll new wear during combat that already happened. Keep the
+        // same rule for the generated solution and for subsequent saves.
+        saved.weapon_wear.unwrap_or(WeaponWear::Legacy),
     )?;
     ensure!(
         rules(data, &mission, &saved.version)? == saved.rules,
@@ -261,6 +275,10 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .map(|item| data.item_id(item).to_owned()),
         pickup: PickupMode::of(&session.initial.world),
         water_kit: session.initial.has_water_kit(),
+        weapon_wear: session
+            .initial
+            .survival
+            .then(|| session.initial.world.weapon_wear()),
         actions: session.commands().to_owned(),
         menu: session.menu.clone(),
         mode: session.mode,

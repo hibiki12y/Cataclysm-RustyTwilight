@@ -1,11 +1,117 @@
-//! Base melee stats for an undamaged, unmodified weapon, before character modifiers.
+//! Base melee stats and the material resistance used when a weapon takes wear.
 
-use anyhow::{ensure, Context, Result};
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 
 use super::ItemDefinition;
 use crate::MOVES_PER_TURN;
+
+/// The maximum number of damage increments a weapon survives and the
+/// resistance of its toughest material, as used by Character::handle_melee_wear.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct DurabilityStats {
+    pub max_damage: u32,
+    pub chip_resistance: u32,
+}
+
+impl ItemDefinition {
+    /// item::damage_melee truncates the remaining damage, then halves it
+    /// for REDUCED_BASHING. Only supported weapons have bounded base damage.
+    pub(crate) fn bashing_at_level(&self, level: u8) -> u16 {
+        let mut bashing = self.bashing as u32 * u32::from(10 - level) / 10;
+        if self.flags.contains("REDUCED_BASHING") {
+            bashing /= 2;
+        }
+        bashing as u16
+    }
+}
+
+/// Material definitions can appear after the items referencing them. The
+/// mandatory chip_resist field can also be inherited from a material template.
+#[derive(Default)]
+pub(super) struct Materials {
+    values: BTreeMap<String, i32>,
+    deferred: Vec<MaterialCopy>,
+}
+
+struct MaterialCopy {
+    id: String,
+    parent: String,
+    chips: Option<i32>,
+}
+
+impl Materials {
+    pub(super) fn add(&mut self, record: &Value) -> Result<()> {
+        let id = match (record.get("id"), record.get("abstract")) {
+            (Some(id), None) | (None, Some(id)) => id,
+            _ => bail!("expected exactly one material id or abstract"),
+        }
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .context("invalid material id")?;
+        let chips = record
+            .get("chip_resist")
+            .map(|chips| {
+                chips
+                    .as_i64()
+                    .and_then(|n| i32::try_from(n).ok())
+                    .with_context(|| format!("invalid chip_resist for material {id}"))
+            })
+            .transpose()?;
+        if let Some(parent) = record.get("copy-from") {
+            let parent = parent
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .with_context(|| format!("invalid copy-from for material {id}"))?;
+            self.copy(MaterialCopy {
+                id: id.to_owned(),
+                parent: parent.to_owned(),
+                chips,
+            });
+        } else {
+            let chips = chips.with_context(|| format!("missing chip_resist for material {id}"))?;
+            self.values.insert(id.to_owned(), chips);
+        }
+        Ok(())
+    }
+
+    // A material inherits the parent's value at load time. Later overrides
+    // must not retroactively change children already loaded.
+    fn copy(&mut self, source: MaterialCopy) {
+        if let Some(&parent) = self.values.get(&source.parent) {
+            self.values
+                .insert(source.id, source.chips.unwrap_or(parent));
+        } else {
+            self.deferred.push(source);
+        }
+    }
+
+    pub(super) fn resolve(mut self) -> Result<BTreeMap<String, i32>> {
+        while !self.deferred.is_empty() {
+            let pending = std::mem::take(&mut self.deferred);
+            let count = pending.len();
+            for source in pending {
+                self.copy(source);
+            }
+            if self.deferred.len() == count {
+                let ids: BTreeSet<_> = self.deferred.iter().map(|s| &s.id).collect();
+                for source in &self.deferred {
+                    ensure!(
+                        ids.contains(&source.parent),
+                        "material {} missing parent {}",
+                        source.id,
+                        source.parent
+                    );
+                }
+                bail!("material inheritance cycle among {ids:?}");
+            }
+        }
+        Ok(self.values)
+    }
+}
 
 /// Base bashing damage, movement points and maximum reach in squares.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
