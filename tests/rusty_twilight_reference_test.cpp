@@ -32,6 +32,7 @@
 #include "sounds.h"
 #include "state_helpers.h"
 #include "type_id.h"
+#include "units.h"
 #include "units_mass.h"
 #include "utils/path_info.h"
 #include "utils/string_formatter.h"
@@ -43,6 +44,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -99,6 +101,42 @@ auto write_items(JsonOut& json) -> void {
         const auto armor = item::spawn(id);
         for (const auto& part : hit_parts()) {
             json.member(id.str() + ".coverage." + part.id().str(), armor->get_coverage(part));
+        }
+    }
+    json.end_object();
+}
+
+/// Sample inherited BN definitions after loading. Some ids are interned, so compare
+/// flag and technique names in lexical order regardless of their registration order.
+auto write_item_definitions(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    const auto names = [](const auto& ids) {
+        namespace ranges = std::ranges;
+        using namespace std::views;
+        return ids | transform([](const auto& id) { return id.str(); })
+             | ranges::to<std::set<std::string>>();
+    };
+    json.start_object();
+    for (const auto* name :
+         {"bat_metal_bolted", "battleaxe_fake", "bullwhip_razor", "DEBUG_hammer", "bat_nerf",
+          "disinrag", "cable_instrument", "digital_urbex_map"}) {
+        CAPTURE(name);
+        const auto id = itype_id(name);
+        REQUIRE(id.is_valid());
+        const auto prefix = id.str() + ".";
+        json.member(prefix + "symbol", id->sym);
+        json.member(prefix + "weight_mg", units::to_milligram(id->weight));
+        json.member(prefix + "volume_ml", units::to_milliliter(id->volume));
+        json.member(prefix + "bashing", id->melee[DT_BASH]);
+        json.member(prefix + "cutting", id->melee[DT_CUT]);
+        json.member(prefix + "to_hit", id->m_to_hit);
+        json.member(prefix + "flags", names(id->item_tags));
+        json.member(prefix + "techniques", names(id->techniques));
+        if (id->melee[DT_BASH] > 0) {
+            const auto weapon = item::spawn(id);
+            REQUIRE(weapon->count() == 1);
+            json.member(prefix + "attack_cost", weapon->attack_cost());
+            json.member(prefix + "reach", weapon->reach_range(get_avatar()));
         }
     }
     json.end_object();
@@ -512,6 +550,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_zombies(json);
     json.member("items");
     write_items(json);
+    json.member("item_definitions");
+    write_item_definitions(json);
     json.member("hit_weights");
     json.start_object();
     for (const auto& part : hit_parts()) {

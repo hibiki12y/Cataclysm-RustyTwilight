@@ -20,6 +20,7 @@ struct Reference {
     zombies: BTreeMap<String, BTreeMap<String, u16>>,
     // BN stores the heal actor's bandages_power as a float. Do not round it to a CRT integer.
     items: BTreeMap<String, f64>,
+    item_definitions: BTreeMap<String, Value>,
     survivor: BTreeMap<String, u32>,
     movement: BTreeMap<String, u32>,
     hit_weights: BTreeMap<String, u16>,
@@ -194,6 +195,47 @@ fn compare_stats(data: &Catalog, reference: &Reference) -> Result<()> {
         }
     }
     compare_fields("items", &reference.items, fields)
+}
+
+/// Check inheritance independently of the seven built-in items. Keep the sample list
+/// on both sides so a missing item or field in the C++ export also fails the check.
+fn compare_item_definitions(data: &Catalog, expected: &BTreeMap<String, Value>) -> Result<()> {
+    let mut fields = Vec::new();
+    for id in [
+        "bat_metal_bolted",
+        "battleaxe_fake",
+        "bullwhip_razor",
+        "DEBUG_hammer",
+        "bat_nerf",
+        "disinrag",
+        "cable_instrument",
+        "digital_urbex_map",
+    ] {
+        let def = data
+            .item_definition(id)
+            .with_context(|| format!("Rust missing {id}"))?;
+        for (key, value) in [
+            ("symbol", json!(def.symbol)),
+            ("weight_mg", json!(def.weight_mg)),
+            ("volume_ml", json!(def.volume_ml)),
+            ("bashing", json!(def.bashing)),
+            ("cutting", json!(def.cutting)),
+            ("to_hit", json!(def.to_hit)),
+            ("flags", json!(def.flags)),
+            ("techniques", json!(def.techniques)),
+        ] {
+            fields.push((format!("{id}.{key}"), value));
+        }
+        if def.bashing > 0 {
+            let stats = data
+                .item_kind(id)
+                .and_then(|item| data.weapon_stats(item))
+                .with_context(|| format!("Rust missing weapon stats for {id}"))?;
+            fields.push((format!("{id}.attack_cost"), json!(stats.attack_cost)));
+            fields.push((format!("{id}.reach"), json!(stats.reach)));
+        }
+    }
+    compare_fields("item_definitions", expected, fields)
 }
 
 /// Generate all equipment and stat combinations independently so a missing BN case fails too.
@@ -456,6 +498,7 @@ fn main() -> Result<()> {
     compare_layer(&reference.terrain, data.terrains(), "t_null")?;
     compare_layer(&reference.furniture, data.furnishings(), "f_null")?;
     compare_stats(&data, &reference)?;
+    compare_item_definitions(&data, &reference.item_definitions)?;
     compare_survivor(&data, &reference.survivor)?;
     compare_movement(&data, &reference.movement)?;
     ensure!(
@@ -476,11 +519,12 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} survivor stats, {} movement stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
         reference.items.len(),
+        reference.item_definitions.len(),
         reference.survivor.len(),
         reference.movement.len(),
         reference.hit_weights.len(),
