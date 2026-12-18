@@ -1,4 +1,5 @@
 #include "cached_options.h"
+#include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
 #include "game.h"
@@ -11,6 +12,7 @@
 #include "map/mapbuffer.h"
 #include "map/mapdata.h"
 #include "map/submap.h"
+#include "mapgen/mapgen.h"
 #include "mapgen/mapgen_constructor.h"
 #include "mapgen/mapgen_functions.h"
 #include "mapgen/mapgendata.h"
@@ -26,6 +28,8 @@
 #include <array>
 #include <fstream>
 #include <memory>
+#include <optional>
+#include <sstream>
 #include <string>
 
 namespace {
@@ -197,6 +201,12 @@ auto write_maps(JsonOut& json) -> void {
     json.end_object();
 }
 
+struct placement_sample {
+    std::string id;
+    bool items = false;
+    std::optional<std::string> update = std::nullopt;
+};
+
 /// Read the generated map before monster spawn points turn into mobile creatures.
 /// These sections have deterministic placements on the selected layer, even when
 /// their other layer or terrain uses a different random stream in each engine.
@@ -208,13 +218,39 @@ auto write_placements(JsonOut& json) -> void {
     const auto item_rate = override_option("ITEM_SPAWNRATE", "1");
     const auto wood_rate = override_option("SPAWN_RATE_scrap_wood", "1");
     const auto rock_rate = override_option("SPAWN_RATE_rocks", "1");
+    const auto book_rate = override_option("SPAWN_RATE_books", "1");
+    const auto electronics_rate = override_option("SPAWN_RATE_scrap_electronics", "1");
     const auto origin = tripoint_abs_omt::zero();
     const auto offsets = point_range<point_omt_sm>(point_omt_sm::zero(), point_omt_sm(1, 1));
+    // Use the same update JSON in both engines to isolate guaranteed placements from
+    // the random ones on stock maps. Duplicate entries on a square must survive.
+    const auto samples = std::array{
+        placement_sample{.id = "state_park_0_1", .items = true},
+        placement_sample{.id = "debug_ramps"},
+        placement_sample{.id = "mil_barracks_roof_2"},
+        placement_sample{.id = "fungal_tower"},
+        placement_sample{.id = "lab_escape_cells"},
+        placement_sample{.id = "aircraft_carrier_2a_3"},
+        placement_sample{.id = "item_groups", .items = true, .update = R"({
+            "place_items": [
+                { "item": "book_motel", "x": 2, "y": 3, "chance": 100, "repeat": 2 },
+                { "item": "a_television", "x": 15, "y": 6, "chance": 100 },
+                { "item": "stepladder", "x": 0, "y": 23, "chance": 100 }
+            ],
+            "place_loot": [
+                { "group": "book_motel", "x": 19, "y": 21 },
+                { "item": "stereo", "x": 11, "y": 12, "repeat": 2 }
+            ]
+        })"},
+        placement_sample{.id = "monster_groups", .update = R"({
+            "place_monster": [
+                { "group": "GROUP_BEE", "x": 3, "y": 13, "pack_size": 3 },
+                { "group": "GROUP_DERMATIK", "x": 23, "y": 0, "repeat": 2 }
+            ]
+        })"}};
     json.start_object();
-    for (const auto& id : std::array<std::string, 6>{
-             "state_park_0_1", "debug_ramps", "mil_barracks_roof_2", "fungal_tower",
-             "lab_escape_cells", "aircraft_carrier_2a_3"}) {
-        CAPTURE(id);
+    for (const auto& sample : samples) {
+        CAPTURE(sample.id);
         // Keep the four submaps in a private buffer so their pending spawns are observable.
         auto buffer = mapbuffer();
         for (const auto& offset : offsets) {
@@ -228,11 +264,24 @@ auto write_placements(JsonOut& json) -> void {
         auto local = mapgen_constructor(buffer);
         REQUIRE(local.bind_omt_for_hook(origin));
         auto settings = mapgendata(local, mapgendata::dummy_settings);
-        REQUIRE(run_mapgen_func(id, settings));
-        const auto items = id == "state_park_0_1";
-        json.member(id);
+        json.member(sample.id);
         json.start_object();
-        json.member("layer", items ? "item" : "monster");
+        if (sample.update) {
+            // Catch resets the clock to turn zero, before ordinary group entries unlock.
+            // Match CRT's default start eight hours after the cataclysm.
+            const auto restore_turn = restore_on_out_of_scope<time_point>(calendar::turn);
+            calendar::turn = calendar::start_of_cataclysm + 8_hours;
+            auto input = std::istringstream(*sample.update);
+            auto reader = JsonIn(input);
+            auto update = update_mapgen_function_json(json_source_location{});
+            REQUIRE(update.setup_update(reader.get_object()));
+            update.finalize_parameters();
+            REQUIRE(update.update_map(settings));
+            json.member("update", *sample.update);
+        } else {
+            REQUIRE(run_mapgen_func(sample.id, settings));
+        }
+        json.member("layer", sample.items ? "item" : "monster");
         json.member("placements");
         json.start_array();
         auto written = 0;
@@ -244,7 +293,7 @@ auto write_placements(JsonOut& json) -> void {
             json.end_object();
             ++written;
         };
-        if (items) {
+        if (sample.items) {
             for (const auto& pos : local.points_on_zlevel()) {
                 for (const auto* it : local.i_at(pos)) { emit(pos, it->typeId(), it->count()); }
             }

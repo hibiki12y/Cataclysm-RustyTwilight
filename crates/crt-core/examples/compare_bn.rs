@@ -26,6 +26,7 @@ struct Reference {
 #[derive(Deserialize)]
 struct SpawnSample {
     layer: SpawnKind,
+    update: Option<String>,
     placements: Vec<Placement>,
 }
 
@@ -212,15 +213,23 @@ fn compare_spawns(
     maps: &MapLibrary,
     samples: BTreeMap<String, SpawnSample>,
 ) -> Result<usize> {
-    ensure!(samples.len() == 6, "expected six BN placement samples");
+    ensure!(samples.len() == 8, "expected eight BN placement samples");
     let mut total = 0;
     for (id, mut sample) in samples {
         ensure!(
             !sample.placements.is_empty(),
             "{id}: empty BN placement sample"
         );
-        let mut actual: Vec<_> = maps
-            .build_populated(data, &id, 0)?
+        let generated = if let Some(update) = sample.update {
+            // BN applies the exported placement rules to an empty, dirt-filled OMT.
+            let mut spec: Value = serde_json::from_str(&update)?;
+            spec["rows"] = json!(vec![".".repeat(24); 24]);
+            spec["fill_ter"] = json!("t_dirt");
+            serde_json::from_value::<MapSpec>(spec)?.build_populated(data, 0)?
+        } else {
+            maps.build_populated(data, &id, 0)?
+        };
+        let mut actual: Vec<_> = generated
             .spawns
             .into_iter()
             .filter(|spawn| spawn.kind == sample.layer)
