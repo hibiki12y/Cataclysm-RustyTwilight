@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.6.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.7.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
 두 임무 모두 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -62,7 +62,8 @@ cargo run --quiet --locked -- --survival --replay "$keys"
 ### 아이템과 소지품
 
 [월드의 아이템](crt-core/src/world/items.rs)은 바닥에 놓인 묶음과 생존자가 가진 수량으로 구분합니다.
-아이템 칸에 들어서면 그 묶음을 한 번에 줍습니다. 이동 외에 추가 시간은 들지 않습니다.
+같은 칸의 같은 종류는 수량을 합칩니다. 칸에 들어서면 그곳의 모든 아이템을 한 번에 줍습니다. 이동 외에 추가 시간은 들지 않습니다.
+여러 종류를 주우면 화면 아래에 종류별 획득 수량이 표시됩니다.
 **I**를 눌러 [소지품 화면](crt/src/view/inventory.rs)을 열면 시간이 멈춥니다. **I**나 **Esc**로 닫습니다.
 
 | 표시 | BN 정의 | CRT에서 하는 일 |
@@ -71,6 +72,20 @@ cargo run --quiet --locked -- --survival --replay "$keys"
 | `!` 붕대 | [`bandages`](../data/json/items/comestibles/med.json), 한 묶음 3개 | 생존 모드에서 대피소 한 곳과 오두막 세 곳에 한 묶음씩 놓입니다. 지도에서 보이는 붕대는 경로 안내를 켜도 표시됩니다. |
 | `/` 야구 방망이 | [`bat`](../data/json/items/melee/bludgeons.json), `bashing` 26 | 출발 지점 서쪽 한 칸에 있습니다. **E**로 들거나 넣습니다. |
 | `[` 가죽 재킷 | [`jacket_leather`](../data/json/items/armor/coats.json), `material_thickness` 3 | 출발 지점 동쪽 한 칸에 있습니다. **V**로 입거나 벗습니다. |
+
+**M**으로 지역 지도를 열면 보급품이 남아 있는 오두막 한 곳에 `&`가 보입니다.
+출발 지점에서 보급품까지 가로 거리와 세로 거리의 합이 가장 작은 오두막입니다. 거리가 같으면 위쪽부터, 같은 줄에서는 왼쪽부터 고릅니다.
+이곳에는 붕대와 함께 [장비 후보](crt/data/cabin_loot.json)에서 같은 확률로 뽑은 방망이나 재킷 한 개가 놓입니다.
+이미 장착한 물건과 같은 장비를 주워도 공격력이나 방어력이 늘어나지 않습니다.
+
+아래 입력으로 시드 42의 C4 오두막 `[53, 78]`에 들러 볼 수 있습니다. 공백은 무시합니다.
+
+```sh
+cargo run --quiet --locked -- --survival --replay "aeddva 222221 44444 1 444444444444 444444444444 444444444444 7 44444 7 888"
+```
+
+65.68초에 붕대 세 개와 방망이 한 개를 함께 줍습니다. 대피소에서 챙긴 것까지 합해 붕대 6개, 방망이 2개, 재킷 1개입니다.
+체력은 93이고 장착한 방망이와 재킷의 효과는 공격력 66, 방어력 3으로 유지됩니다.
 
 생존 모드에서는 이동 화면과 소지품 화면에서 **E**, **V**, **F**를 쓸 수 있습니다.
 장비를 줍기만 하면 가방에 들어갑니다. 장착하거나 해제하면 1초가 지나고 적도 행동합니다.
@@ -88,11 +103,11 @@ CRT는 `bandages_power` 4에 5를 곱해 최대 20 HP를 먼저 회복한 뒤 `m
 플레이 중 **P**를 누르면 시간을 쓰지 않고 저장합니다. 소지품과 지역 지도 화면에서도 저장할 수 있습니다.
 **P**는 `--save 경로`, `--load 경로`, 현재 폴더의 `crt-save.json` 순서로 저장할 파일을 정합니다.
 **R**은 불러온 시점과 관계없이 임무 시작 시점의 지형, 소지품, 장비, 적, 체력, 전투 난수 상태를 복원합니다.
-v0.6.0은 이전 버전의 저장 파일을 불러오거나 덮어쓸 수 없습니다. 예전 `crt-save.json`이 있다면 `--save crt-v06.json`으로 새 임무를 저장하세요.
+v0.7.0은 이전 버전의 저장 파일을 불러오거나 덮어쓸 수 없습니다. 예전 `crt-save.json`이 있다면 `--save crt-v07.json`으로 새 임무를 저장하세요.
 
 ```sh
-cargo run --quiet --locked -- --survival --replay "aeddva ssssss" --save demo-v06.json
-cargo run --quiet --locked -- --load demo-v06.json --replay sif
+cargo run --quiet --locked -- --survival --replay "aeddva ssssss" --save demo-v07.json
+cargo run --quiet --locked -- --load demo-v07.json --replay sif
 cargo run --quiet --locked -- --survival --replay "aeddva sssssssif"
 ```
 
@@ -105,7 +120,7 @@ cargo run --quiet --locked -- --survival --replay "aeddva sssssssif"
 - `--load`와 `--save`는 일반 플레이나 `--replay`에서만 사용합니다. `--load`는 저장된 시드와 모드를 복원하므로
   `--seed`와 `--survival`을 함께 지정할 수 없습니다. `--load`만 쓰면 **P**를 누르기 전까지 원본 파일을 유지합니다.
 - [CRT 저장 파일](crt/src/checkpoint.rs)은 행동 기록을 재생해 문, 소지품과 장착 상태, 좀비의 위치와 남은 이동 점수, 전투 난수 상태를 복구합니다.
-  같은 CRT 버전과 BN 데이터를 사용해야 합니다. 체크섬으로 손상 여부를 검사하고 지도, 장비 수치, 좀비 능력치 등 규칙 데이터가 달라지면 불러오기를 중단합니다.
+  같은 CRT 버전과 BN 데이터를 사용해야 합니다. 체크섬으로 손상 여부를 검사하고 지도, 초기 보급품의 좌표·종류·수량, 장비 수치, 좀비 능력치 등 규칙 데이터가 달라지면 불러오기를 중단합니다.
   기존 파일은 유효한 CRT 저장 파일인 경우에만 교체합니다. BN 저장 파일은 호환되지 않습니다.
 - 대화형 플레이에서는 시작 전에 `--save` 경로에 임시 파일을 쓸 수 있는지 확인합니다. 카탈로그가 읽는 BN 데이터 폴더 안에는 `.json`이나 `.jsonc` 저장 파일을 만들 수 없습니다.
 
@@ -123,7 +138,7 @@ cargo run --quiet --locked -- --survival --replay "aeddva sssssssif"
    `M`으로 지역 지도를 보거나 `G`로 경로를 확인해도 게임 시간은 흐르지 않습니다.
    [도보 안내](crt/src/view/valley.rs)는 이동과 문 열기에 걸리는 시간을 표시합니다. 장비 교체, 전투와 치료에 걸리는 시간은 별도로 고려해야 합니다.
 
-[SplitMix64](crt-core/src/random.rs)를 사용하며 지도 생성과 전투의 난수열을 분리합니다.
+[SplitMix64](crt-core/src/random.rs)를 사용하며 지도 생성, 오두막 장비 추첨, 전투의 난수열을 분리합니다.
 같은 CRT 빌드와 데이터에서 같은 모드와 시드로 시작하면 입력을 재현할 수 있습니다. 시드는 부호 없는 64비트 정수입니다.
 `--seed random`으로 시작했다면 화면의 시드 번호를 기록하세요. BN이나 다른 CRT 버전과의 시드 호환은 보장하지 않습니다.
 
@@ -136,6 +151,7 @@ cargo run --quiet --locked -- --survival --replay "aeddva sssssssif"
 ```sh
 cargo run --locked -- --check-data
 cargo run --locked -- --list-maps
+cargo run --locked -- --mapgen shipwreck_river_3 --seed 42 --spawns map
 cargo run --locked -- --mapgen stadium_1_2 --seed 42 --spawns map
 cargo run --locked -- --mapgen lab_escape_cells --spawns json
 cargo run --locked -- --mapgen radio_tower --seed 42
@@ -143,6 +159,7 @@ cargo run --locked -- --mapgen dairy_farm_NW --seed 42
 cargo run --locked -- --mapgen dairy_farm_NE --seed 42
 ```
 
+[난파선](../data/json/mapgen/river_shipwreck.json) 예시에서 (12, 9)에는 `razorclaw_roe` 5개와 `mon_razorclaw` 한 마리가 함께 있어 `&`로 표시됩니다.
 경기장 예시에서 `&`는 여섯 번의 몬스터 배치가 겹친 (11, 12)이고 `!`는 스파이크화 한 켤레가 놓인 (16, 17)입니다.
 시드를 0으로 바꾸면 같은 자리에 강인한 좀비 한 마리만 나와 `M`으로 표시됩니다.
 [배치 화면](crt/src/view/preview.rs)에서는 같은 기호를 쓰는 빈 가구나 지형을 `·`로 바꿉니다.
@@ -169,8 +186,9 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 | 지형 / 가구 | 815 / 495종 | 배치 가능한 정의만 셉니다. 지형 별칭 58개와 가구 별칭 1개도 인식합니다. |
 | 이름 있는 팔레트 | 207개 | 포함 순서, 지형·가구·아이템·몬스터 참조, 가중치, 매개변수와 순환 참조 |
 | 기본 지역 치환 | 19개 | 지형 15개, 가구 4개의 가중치 표 |
-| 지원하는 `mapgen` 레코드 | 731개 | 각 레코드의 지형·가구와 지원하는 아이템·몬스터 배치를 시드 0으로 생성 |
-| 미리보기 ID | 1,307개 | 중복과 빈 구역 `null`을 뺀 24×24 구역 목록 |
+| 이름 있는 아이템 그룹 | 2,828개 | 정의 2,847건을 같은 ID별로 처리합니다. 내장 빈 그룹 `EMPTY_GROUP`은 제외합니다. |
+| 지원하는 `mapgen` 레코드 | 1,281개 | 각 레코드의 지형·가구와 지원하는 아이템·몬스터 배치를 시드 0으로 생성 |
+| 미리보기 ID | 2,261개 | 중복과 빈 구역 `null`을 뺀 24×24 구역 목록 |
 
 [카탈로그](crt-core/src/catalog.rs)는 현재 디렉터리와 실행 파일의 상위 경로에서 `data/json`을 찾습니다.
 `--data-dir 경로`를 지정하면 해당 폴더만 읽습니다. `.json`과 `.jsonc`에서 최상위 객체 또는 배열을 읽습니다.
@@ -181,7 +199,9 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 생존 모드에서 쓰는 `MONSTER` 세 종류는 체력, 속도, 야간 시야, 공격 주사위 수와 면수가 모두 양의 정수로 직접 지정되어야 합니다.
 공격 비용 `attack_cost`가 생략된 경우 BN의 기본값 100을 사용합니다. 미리보기는 파생된 몬스터와 아이템의 ID도 인식합니다. 전투와 장비 수치의 `copy-from` 상속은 아직 지원하지 않습니다.
 
-[지도 색인](crt-core/src/mapgen/library.rs)은 미리보기와 데이터 검사 때만 구성합니다.
+임무를 플레이할 때는 `Catalog::load_for_mission`으로 BN 팔레트의 지형과 가구를 읽고 임무에 정의된 보급품과 적을 배치합니다.
+따라서 고정 임무는 지형·가구 폴더만 있어도 실행할 수 있습니다. 이 폴더에 채굴 전리품의 정의는 있지만 재료 아이템의 정의는 없습니다.
+[지도 색인](crt-core/src/mapgen/library.rs)을 사용하는 미리보기와 `--check-data`에는 그룹 참조를 모두 확인할 수 있도록 전체 데이터 폴더를 지정하세요.
 [BN의 `om_terrain`](../docs/en/mod/json/map/mapgen.md)은 단일 ID, 같은 지도를 공유하는 ID 목록, 구역별 ID 행렬을 허용합니다.
 여러 구역에 걸친 지도는 먼저 전체를 생성하고 요청한 구역을 잘라냅니다. 위의 두 농장 구역처럼 같은 지도를 나눠 가진 구역에는
 같은 시드를 사용해야 울타리 재료가 이어집니다. 한 ID에 지원되는 변형이 여러 개라면 `weight`로 하나를 선택합니다.
@@ -194,25 +214,40 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 
 ### 아이템과 몬스터 배치
 
-[배치 규칙](crt-core/src/mapgen/spawn.rs)은 [BN의 지도 생성 코드](../src/mapgen/mapgen.cpp)를 기준으로 합니다.
+[BN 지도 생성기](../src/mapgen/mapgen.cpp)의 기호형 규칙은 이름 있는 팔레트, 지도 자체의 `mapping`과 기호별 사전에서 읽습니다.
+한 기호에 객체 배열이 있으면 각 규칙을 차례로 적용합니다. 좌표형은 `x`, `y`를 지정하며 범위의 양 끝을 포함합니다.
 
-- `item`과 `monster`는 지도에 적힌 기호를 따라 배치합니다. 이름 있는 팔레트와 지도 자체의 `mapping`에도 쓸 수 있습니다.
-  한 기호에 객체 배열을 지정하면 각 규칙을 차례로 적용합니다. 실험실의 `l` 한 칸에서 세 종류의 아이템이 나오는 이유입니다.
-- `place_item`과 `place_monster`는 `x`, `y`로 위치를 지정합니다. 여러 구역에 걸친 지도에서는 전체 좌표로 생성한 뒤
-  요청한 구역 안의 배치만 남기고 구역의 시작 좌표를 뺍니다. 예를 들어 `urban_13_6`의 TV는 전체 좌표 `[24, 19]`에서 구역 좌표 `[0, 19]`가 됩니다.
-  좌표 범위 하나가 24칸 경계를 가로지르는 입력은 거부합니다.
-- 아이템 생성률과 몬스터 밀도는 1.0입니다. `chance`는 퍼센트이고 기본값은 100입니다.
-  `repeat`는 반복 횟수, `amount`는 아이템 수, `pack_size`는 몬스터 수입니다. 두 값으로 된 범위는 양 끝을 포함합니다.
-  좌표형 아이템은 BN에서 위치와 아이템이 각각 `repeat`를 읽으므로 두 번 뽑은 값 중 큰 쪽을 적용합니다.
-  기호형 아이템과 좌표형 몬스터는 최소 한 번, 기호형 몬스터는 한 번만 시도합니다.
-- 몬스터는 직접 지정한 ID, 가중치가 있는 후보 목록 또는 `group`에서 선택합니다.
-  [몬스터 그룹](crt-core/src/mapgen/groups.rs)은 BN 기본 시작 시점인 봄 08시와 진화 속도 계수 2.0을 기준으로 시간과 계절 조건을 검사합니다.
-  단수형 `group`은 그룹에서 종류를 뽑고 지도 규칙의 `pack_size`를 사용합니다. 시간 경과에 따른 진화와 그룹 교체, 하위 그룹 복수 추첨은 지원하지 않습니다.
-- 지형·가구와 배치에는 별도의 난수열을 사용합니다. 배치 규칙을 추가해도 같은 시드에서 지형·가구의 추첨 결과가 바뀌지 않습니다.
-  정의되지 않은 ID는 당첨 확률이 0이어도 오류입니다. CRT는 레코드당 배치 시도와 팔레트 확장에 각각 65,535개의 상한을 둡니다.
-- `items`, `monsters`, `place_items`, `place_monsters`, `place_loot`, `nested`, 회전 등 미지원 필드가 지도 객체의 최상위에 있으면 색인에서 제외합니다.
-  팔레트나 `mapping` 안에서는 지원하는 규칙만 읽습니다. 예를 들어 실험실의 침대에 지정된 복수형 `items`는 미리보기에 나오지 않습니다.
-  아이템을 용기에 담거나 바닥의 물건을 합치는 처리, 몬스터가 실제로 출현할 빈칸을 찾는 처리도 포함하지 않습니다.
+| 기호형 | 좌표형 | `chance` 기본값 | 한 번 성공할 때의 결과 |
+| --- | --- | --- | --- |
+| `item` | `place_item` | 100% | 직접 지정하거나 선택한 한 종류의 아이템을 `amount`개 배치 |
+| `monster` | `place_monster` | 100% | ID나 `group`에서 고른 한 종류의 몬스터를 지도 규칙의 `pack_size`만큼 배치 |
+| `items` | `place_items` | 1% | `item`이 가리키는 그룹을 한 번 추첨하고 결과를 한 칸에 함께 배치 |
+| `monsters` | `place_monsters` | 1 (항상) | `monster`가 가리키는 그룹에서 밀도에 따라 여러 무리를 배치 |
+| — | `place_loot` | 100% | `item` 또는 `group` 중 하나를 지정해 아이템이나 그룹의 전리품을 한 칸에 배치 |
+
+- [아이템 그룹](crt-core/src/mapgen/item_groups.rs)은 기존 형식과 `distribution`에서 가중치로 항목 하나를 선택합니다.
+  `collection`은 항목마다 독립적으로 확률을 검사하므로 여러 종류가 함께 나오거나 아무것도 나오지 않을 수 있습니다.
+  `prob`가 0 이하인 항목은 BN처럼 참조 검사 전에 제외합니다. `count`는 개별 아이템의 수량이나 하위 그룹을 다시 뽑는 횟수입니다.
+  동일 ID의 정의를 이어 읽을 때 `purge`와 `delete`를 반영합니다.
+- [그룹과 전리품 배치](crt-core/src/mapgen/loot.rs)에서 `items`와 `place_items`는 이름 있는 그룹이나 인라인 배열·객체를 받습니다.
+  문자열은 그룹을 먼저 찾고 없으면 같은 이름의 아이템을 찾습니다. `place_loot`는 두 ID를 명시적으로 구분합니다.
+  아이템과 종류별 생성률은 1.0입니다. `repeat`를 범위로 지정하면 좌표형 `place_item`과 `place_items`는 위치와 아이템에서 각각 뽑은 횟수 중 큰 쪽을 사용합니다.
+- [몬스터 그룹](crt-core/src/mapgen/groups.rs)은 봄 08시와 진화 속도 계수 2.0을 기준으로 시간과 계절 조건을 검사합니다.
+  [복수형 배치](crt-core/src/mapgen/monster_placement.rs)의 `chance`는 무리 전체에 적용하는 1/N 확률입니다. 0과 1이면 항상 시도합니다.
+  독립 미리보기에서는 주변 구역의 밀도 정보가 없어 `density`를 생략하거나 -1로 두면 1.0을 씁니다. 월드의 생성 배율도 1.0입니다.
+  10에서 50 사이의 난수에 밀도를 곱하고 소수부를 올림할 확률로 사용해 초기 예산을 정합니다. 예를 들어 3.2라면 20% 확률로 4, 나머지 80% 확률로 3이 됩니다.
+  무리마다 `pack_size × cost_multiplier`만큼 최소 1씩 차감하며, 마지막 무리는 예산을 넘겨도 줄이지 않습니다.
+  복수형 규칙에서는 하위 그룹도 여러 번 추첨할 수 있습니다.
+- 몬스터 무리를 놓을 위치는 [BN의 배치 코드](../src/mapgen/mapgen_constructor.cpp)처럼 지역 지형·가구를 치환하기 전에 검사합니다.
+  지정한 범위에서 막힌 칸이 나오면 다시 뽑고, 열 번째에도 막혀 있으면 그 칸을 사용합니다. 실제 몬스터가 활동을 시작할 때의 위치 조정은 생략합니다.
+  전체 지도 밖에서 시작하는 `place_monsters` 규칙은 무시합니다. 그 밖의 좌표 오류나 24칸 구역 경계를 가로지르는 범위는 거부합니다.
+- 여러 구역에 걸친 지도에서는 전체 좌표로 생성한 뒤 요청한 구역의 시작 좌표를 뺍니다.
+  예를 들어 `urban_13_6`의 TV는 전체 좌표 `[24, 19]`에서 구역 좌표 `[0, 19]`가 됩니다.
+  지형·가구, [개별 배치](crt-core/src/mapgen/spawn.rs), 아이템 그룹·전리품, 몬스터 그룹은 독립적인 난수열을 사용합니다.
+  한 레코드에서 배치 시도와 팔레트 확장은 각각 65,535회로 제한하며 그룹 탐색에는 별도의 1,048,576회 한도를 둡니다.
+- 미리보기는 기본 ID와 수량을 기록합니다. 탄약·용기·내용물의 참조는 검사하지만 포장, 충전량, 손상, 바닥의 수량 합치기와 넘친 물건의 이동은 재현하지 않습니다.
+  몬스터의 시간 경과에 따른 진화와 그룹 교체도 지원하지 않습니다.
+  `nested`, 회전, 차량 등 미지원 필드가 지도 객체의 최상위에 있으면 색인에서 제외합니다. 팔레트와 `mapping`에서는 지원하는 규칙만 읽습니다.
 
 ## 이동과 시야
 
@@ -247,12 +282,14 @@ cargo test --locked --release --test library mapgen_id_sweep -- --ignored
 - [전투 테스트](crt-core/tests/combat.rs)는 공격과 반격 순서, 속도별 행동 횟수, 추적과 문으로 가린 시야를 검사합니다.
   [좀비 데이터 테스트](crt-core/tests/monsters.rs)는 원본 수치와 잘못된 입력 처리를 확인합니다.
 - [아이템 테스트](crt-core/tests/items.rs)는 습득과 소모, 치료와 피격 순서를 확인합니다.
+  [전리품 테스트](crt-core/tests/loot.rs)는 기본 확률, 반복, 한 칸에 놓이는 그룹과 규칙별 난수 분리를 확인합니다.
+  이름 있는 아이템 그룹 2,828개는 각각 시드 0과 42로 추첨해 결과의 ID와 수량을 검사합니다.
   [장비 테스트](crt-core/tests/gear.rs)는 착용과 해제, 타격과 피해 경감, 적의 공격 비용과 잔여 점수를 확인합니다.
   [저장과 재개 테스트](crt/tests/checkpoint.rs)는 별도 프로세스에서 재개한 결과를 중단 없이 진행한 결과와 대조하고 손상된 파일을 보호하는지 확인합니다.
 - [`valley_seed_sweep`과 `survival_seed_sweep`](crt/src/tests.rs)은 평화 모드와 생존 모드에서 각각 시드 0부터 1023까지 1,024개의 완주 입력을 재생합니다.
   생존 모드에서는 각 시드의 경로 중간에 저장 데이터를 만들고 다시 읽어 장비 상태와 좀비의 종류·추적 상태·행동 점수, 완주 결과를 연속 플레이와 비교합니다.
   [`mapgen_id_sweep`](crt-core/tests/library.rs)은 시드 42로 모든 미리보기 ID의 크기, 지역 치환 결과와 배치의 좌표·ID·수량을 확인합니다.
-  이 시드에서 아이템 배치는 21개 구역의 57건, 몬스터 배치는 108개 구역의 355건입니다. 한 번에 여러 개를 놓아도 배치 한 건으로 셉니다.
+  이 시드에서 아이템 배치는 781개 구역의 31,254건, 몬스터 배치는 581개 구역의 4,072건입니다. 한 번에 여러 개를 놓아도 배치 한 건으로 셉니다.
 - 고정 임무 [황혼 중계소](crt/data/relay.json)의 기존 입력도 유지합니다. 아래 경로는 3,800점 중 3,300점을 쓰고 송신에 성공합니다.
 
 ```sh
@@ -269,18 +306,22 @@ cargo run --quiet --locked -- --replay "dd wwwww wwwww dddddd dddddd dddddd"
 just crt-compare
 ```
 
-[Rust 비교 프로그램](crt-core/examples/compare_bn.rs)은 기준 커밋에서 총 8,558건을 대조합니다.
+[Rust 비교 프로그램](crt-core/examples/compare_bn.rs)은 기준 커밋에서 총 8,571건을 대조합니다.
 지형 815종과 가구 495종의 비용·기호·문 전환·플래그, 49×49 영역의 선분 2,401개, 이동 196가지,
-지도 8개 구역의 4,608칸, 좀비 세 종류의 수치 18개, 아이템 수치 6개와 고정 배치 19건이 대상입니다. 각 칸의 지형과 가구 ID를 모두 확인하며, 차이가 있으면 첫 불일치를 출력하고 실패합니다.
+지도 8개 구역의 4,608칸, 좀비 세 종류의 수치 18개, 아이템 수치 6개와 고정 배치 32건이 대상입니다. 각 칸의 지형과 가구 ID를 모두 확인하며, 차이가 있으면 첫 불일치를 출력하고 실패합니다.
 좀비 비교 범위는 `hp`, `speed`, `vision_night`, `melee_dice`, `melee_dice_sides`, `attack_cost`입니다.
 아이템은 중형 배터리의 `capacity`, 붕대의 `charges`, 치료 행동의 `bandages_power`와 `move_cost`,
 방망이의 `bashing`과 가죽 재킷의 `material_thickness`를 대조합니다.
 이 검사는 BN이 읽은 수치를 확인합니다. 실제 전투와 치료 결과에는 CRT의 규칙을 적용합니다.
 지도 표본에는 큰 지도의 일부인 `urban_20_2`와 `lumbermill_1_1_roof`도 포함됩니다.
 
-고정 배치는 `state_park_0_1`의 아이템 5건과 `debug_ramps`, `mil_barracks_roof_2`, `fungal_tower`,
-`lab_escape_cells`, `aircraft_carrier_2a_3`의 몬스터 14건입니다. BN과 CRT가 칸을 순회하는 순서가 달라
-종류별로 좌표·ID·수량을 정렬해 대조합니다. 중복 횟수까지 확인합니다. 두 엔진의 난수열이 달라 무작위 배치는 이 비교에서 제외합니다.
+원본 지도 여섯 곳의 고정 배치는 `state_park_0_1`의 아이템 5건과 `debug_ramps`, `mil_barracks_roof_2`, `fungal_tower`,
+`lab_escape_cells`, `aircraft_carrier_2a_3`의 몬스터 14건입니다.
+두 임시 지도에는 양쪽 엔진이 같은 규칙을 읽도록 기준 파일에 `update` JSON 문자열을 함께 저장합니다.
+첫 지도에서는 `book_motel` 등 `place_items`와 `place_loot`의 결과 10건을, 두 번째 지도에서는 `place_monster`가
+`GROUP_BEE`와 `GROUP_DERMATIK`에서 뽑은 무리 3건을 대조합니다.
+칸을 순회하는 순서가 달라 종류별로 좌표·ID·수량을 정렬해 중복 횟수까지 확인합니다.
+두 엔진은 난수열이 달라 무작위 배치와 `place_monsters`의 밀도별 수량은 Rust 테스트에서 별도로 검사합니다.
 
 원본 엔진과 기준 데이터가 그대로라면 기존 파일로 다시 비교할 수 있습니다.
 
@@ -290,9 +331,8 @@ cargo run --locked -p crt-core --example compare_bn -- test_user_dir_crt/crt-ref
 
 ## 다음 이식 단위
 
-1. 복수형 아이템·몬스터 그룹 배치와 전리품 생성 규칙을 이식하고, 한 칸에 놓인 여러 아이템을 월드에서 다룰 수 있도록 확장합니다.
-2. 한 종류씩 지원하는 현재 장비 칸을 확장해 여러 무기와 방어구 중에서 골라 장착할 수 있게 합니다.
-3. 무기별 공격 범위와 행동 비용, 방어구 부위에 따른 피해 판정을 검증합니다.
+1. 한 종류씩 지원하는 현재 장비 칸을 확장해 여러 무기와 방어구 중에서 골라 장착할 수 있게 합니다.
+2. 무기별 공격 범위와 행동 비용, 방어구 부위에 따른 피해 판정을 검증합니다.
 
 원본을 갱신할 때는 `git fetch upstream` 후 기준 커밋과 새 `upstream/main` 사이의
 `src/map`, `src/mapgen`, `src/regional_settings.cpp`, `src/math`, `data/json` 변경을 확인합니다.

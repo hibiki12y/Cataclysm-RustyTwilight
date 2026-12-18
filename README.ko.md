@@ -3,8 +3,8 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.6.0**에서는 [BN 지도에서 아이템과 몬스터의 위치를 미리 보거나](#bn-지도-미리보기)
-배치 정보를 JSON으로 출력할 수 있습니다.
+**v0.7.0**에서는 한 칸에 놓인 여러 종류의 보급품을 한 번에 줍고
+[BN 지도에서 전리품과 몬스터 무리의 위치를 미리 볼 수 있습니다](#bn-지도-미리보기).
 
 **황혼 계곡 생존 모드**에서 생존자 `@`를 움직여 창고의 배터리 `*`를 챙기고 강 건너 중계탑 `>`에서 구조 신호를 보내세요.
 대피소와 창고, 오두막에는 일반 좀비 `Z` 다섯 마리, 다리에는 부패한 좀비 `z` 두 마리,
@@ -28,6 +28,8 @@ cargo run --locked -- --survival
 3. **I**로 소지품을 열고 **F**를 누르면 붕대 한 개로 **체력을 100**까지 회복합니다.
 
 붕대는 한 번에 최대 20을 회복하고, 그 뒤 3초 동안 좀비도 움직입니다. 오두막 세 채에도 붕대가 각각 세 개씩 있습니다.
+출발 지점에서 맨해튼 거리가 가장 짧은 오두막에는 붕대와 함께 여분의 방망이나 재킷이 있습니다.
+지역 지도에서 `&`를 찾으세요. 시드 42에서는 C4 오두막 안의 `&` 칸에 들어서면 붕대 세 개와 방망이를 한 번에 줍습니다.
 
 **M**으로 지역 지도를 열고 B4 창고와 E2 중계탑을 찾으세요. **M**으로 지도를 닫고 **G**를 누르면
 다음 목표까지의 도보 경로가 표시됩니다. 장비 교체, 전투, 치료에 걸리는 시간은 따로 계산하세요.
@@ -92,22 +94,22 @@ cargo run --locked -- --load crt-save.json
 불러온 뒤 **P**를 누르면 같은 파일에 저장합니다. `--save 경로`를 지정하면 **P**도 그 경로를 쓰고,
 정상 종료할 때 자동으로 저장합니다. 대화형 터미널이 없을 때는 출력한 화면의 상태를, `--replay`에서는 마지막 입력까지 진행한 상태를 저장합니다.
 
-**이전 버전의 저장 파일은 보호됩니다.** CRT v0.6.0은 다른 버전에서 저장한 파일을 불러오거나 덮어쓰지 않습니다.
+**이전 버전의 저장 파일은 보호됩니다.** CRT v0.7.0은 다른 버전에서 저장한 파일을 불러오거나 덮어쓰지 않습니다.
 기존 `crt-save.json`에 이전 버전의 임무가 있다면 새 경로를 지정해 시작하세요.
 
 ```sh
-cargo run --locked -- --survival --save crt-v06.json
+cargo run --locked -- --survival --save crt-v07.json
 ```
 
 대화형 터미널 없이 저장과 불러오기를 시험하려면 다음 두 명령을 실행하세요.
 
 ```sh
-cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v06.json
-cargo run --quiet --locked -- --load demo-v06.json --replay if
+cargo run --quiet --locked -- --survival --replay "aeddva sssssss" --save demo-v07.json
+cargo run --quiet --locked -- --load demo-v07.json --replay if
 ```
 
 첫 명령은 장비를 갖추고 첫 좀비를 처치한 시점에 저장합니다. 두 번째는 그 상태에서 소지품을 열고 붕대를 써서
-체력 100, 붕대 2개의 결과를 JSON으로 출력합니다. `--save`를 생략했으므로 `demo-v06.json`은 그대로입니다.
+체력 100, 붕대 2개의 결과를 JSON으로 출력합니다. `--save`를 생략했으므로 `demo-v07.json`은 그대로입니다.
 
 `--load`와 `--save`는 일반 플레이와 `--replay`에서만 사용할 수 있습니다. `--load`는 시드와 모드도 복원하므로
 `--seed`나 `--survival`을 함께 지정할 수 없습니다. 리플레이 입력에는 `p`를 넣을 수 없습니다.
@@ -157,22 +159,24 @@ BN ID와 위치, 체력이 표시됩니다. 소지품이 있으면 `inventory`�
 ## BN 지도 미리보기
 
 `--list-maps`에서 ID를 골라 `--mapgen`에 넘기면 24×24 구역의 지형과 가구를 볼 수 있습니다.
-이 저장소의 BN 데이터 기준으로 **지도 생성 레코드 731개**와 **ID 1,307개**를 지원합니다. 기본 시드는 0입니다.
+이 저장소의 BN 데이터에서 **이름 있는 아이템 그룹 2,828개**와 **지도 생성 레코드 1,281개**를 읽습니다.
+미리 볼 수 있는 **지도 ID는 2,261개**입니다. 기본 시드는 0입니다.
 
 ```sh
 cargo run --locked -- --list-maps
 cargo run --locked -- --mapgen radio_tower --seed 42
-cargo run --locked -- --mapgen stadium_1_2 --seed 42 --spawns map
+cargo run --locked -- --mapgen shipwreck_river_3 --seed 42 --spawns map
 cargo run --locked -- --mapgen lab_escape_cells --spawns json
 ```
 
-BN의 단수형 배치 규칙(`item`, `monster`, `place_item`, `place_monster`)을 읽습니다.
-이 규칙은 미리보기에만 적용됩니다. 실제 임무에서는 기존 아이템과 적 배치를 유지합니다.
+BN의 개별 배치(`item`, `monster`, `place_item`, `place_monster`)와 그룹 배치(`items`, `monsters`, `place_items`, `place_monsters`),
+전리품 배치(`place_loot`)를 읽습니다. 이 지도는 미리보기와 배치 정보 출력에만 사용합니다. 플레이할 때는 각 임무의 지도를 사용합니다.
 
 - `--spawns map`은 지도에 아이템과 몬스터를 표시하고 지도 아래에 각 배치의 상세 정보를 보여 줍니다.
-  경기장 예시에서는 (11, 12)에 좀비들이 모여 있고 (16, 17)에 스파이크화(`cleats`)가 있습니다.
+  난파선 예시에서 (12, 9)의 `&`는 `razorclaw_roe × 5`와 `mon_razorclaw × 1`이 한 칸에 겹쳐 있다는 뜻입니다.
 - `--spawns json`은 `spawns` 배열에 각 배치의 종류, BN ID, 위치, 수량을 기록합니다.
   왼쪽 위가 `[0, 0]`이며 오른쪽으로 갈수록 x가, 아래로 갈수록 y가 커집니다.
+  아이템의 용기, 충전량, 손상 상태는 표시하지 않습니다.
 
 ```sh
 cargo run --locked -- --check-data
@@ -182,7 +186,7 @@ cargo test --workspace --locked
 `--data-dir 경로`로 다른 BN `data/json` 폴더를 지정할 수 있습니다.
 [BN 빌드 환경](docs/en/dev/building/cmake.md)과 [just](https://just.systems/)가 있으면
 `just crt-compare`로 C++ 엔진과 Rust 구현의 결과를 대조할 수 있습니다.
-**전체 8,558건** 중 새로 추가한 19건은 지도 6곳의 고정 아이템·몬스터 배치입니다.
+**전체 8,571건**에는 BN 지도 6개와 JSON으로 만든 임시 지도 2개의 고정 아이템·몬스터 배치 32건이 포함됩니다.
 
 현재는 단일 층에서 이동, 문 여닫기, 좀비 추적과 근접 전투, 장비 장착, 배터리와 붕대 사용을 지원합니다.
 BN 전체 월드 생성, 원본의 세부 전투 규칙, 모드와 BN 저장 파일 호환은 이후 이식 범위입니다.

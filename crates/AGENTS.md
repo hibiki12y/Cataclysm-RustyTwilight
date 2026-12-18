@@ -19,3 +19,9 @@
   is fixed, while a one-element array for a defaulted field retains its default upper endpoint.
 - Check placement markers against the underlying furniture and terrain glyphs. For example,
   `lab_escape_cells` uses `&` for furniture as well as for overlapping placements in the overlay.
+- Mission data sets may contain mining loot in terrain files without the referenced items.
+  Use `Catalog::load_for_mission` for play. Keep all group checks in previews and data audits.
+- Check `chance` against the relevant BN class. It defaults to 1% for `items`, 100% for
+  `place_loot`, and one in N for `monsters`. Probe monster passability before regional replacement.
+- Catch resets the clock to turn zero. For deterministic monster group comparisons, restore the
+  clock on scope exit and set it to eight hours after the cataclysm for the sample.
