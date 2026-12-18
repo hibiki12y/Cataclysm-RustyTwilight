@@ -1,0 +1,303 @@
+//! Profession items, choices and trait-based substitutions from profession.cpp.
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::{CharacterCatalog, Profession};
+use crate::{catalog::optional, random::Random, Catalog};
+
+/// Counts describe physical copies. Explicit charges belong to each copy.
+/// A holster or other outer container is distinct from the item it holds.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartingItem {
+    pub id: String,
+    pub count: u32,
+    pub charges: Option<u32>,
+    pub ammo: Option<String>,
+    pub container: Option<String>,
+    pub contents: Vec<StartingItem>,
+    pub flags: BTreeSet<String>,
+}
+
+/// BN keeps the old simple lists and newer inline groups in different
+/// fields. A child supplying a list can still inherit an inline group.
+pub(super) fn normalize(row: &mut Value) -> Result<()> {
+    if let Some(value) = row.get_mut("items") {
+        let items = value.as_object_mut().context("invalid profession items")?;
+        for key in ["both", "male", "female"] {
+            if items.get(key).is_some_and(Value::is_array) {
+                let list = items.remove(key).expect("present");
+                items.insert(format!("legacy_{key}"), list);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
+    if let (Some(p), Some(c)) = (parent.get("items"), child.get_mut("items")) {
+        optional::fill_missing(p, c)?;
+    }
+    optional::fill_missing(parent, child)
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Condition {
+    #[serde(default)]
+    present: BTreeSet<String>,
+    #[serde(default)]
+    absent: BTreeSet<String>,
+}
+
+impl Condition {
+    fn matches(&self, traits: &BTreeSet<String>) -> bool {
+        self.present.is_subset(traits) && self.absent.is_disjoint(traits)
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Substitutions {
+    bonuses: Vec<(Condition, Value)>,
+    rules: BTreeMap<String, Vec<Replacement>>,
+}
+
+#[derive(Debug)]
+struct Replacement {
+    condition: Condition,
+    items: Vec<(String, f64)>,
+}
+
+impl Substitutions {
+    pub(super) fn add(&mut self, row: &Value) -> Result<()> {
+        let item = row["item"].as_str();
+        if let Some(bonus) = row.get("bonus") {
+            let source = if let Some(id) = item {
+                serde_json::json!({"items":[id]})
+            } else {
+                row.get("item_group")
+                    .context("missing bonus source")?
+                    .clone()
+            };
+            self.bonuses
+                .push((serde_json::from_value(bonus.clone())?, source));
+        }
+        for entry in row["sub"].as_array().into_iter().flatten() {
+            let old = item
+                .or_else(|| entry["item"].as_str())
+                .context("missing substitution target")?;
+            let mut condition: Condition = serde_json::from_value(entry.clone())?;
+            if let Some(id) = row["trait"].as_str() {
+                condition.present.insert(id.into());
+            }
+            let mut items = Vec::new();
+            for value in entry["new"]
+                .as_array()
+                .context("missing substitution items")?
+            {
+                let id = value
+                    .as_str()
+                    .or_else(|| value["item"].as_str())
+                    .context("missing replacement id")?;
+                let ratio = if value.is_string() {
+                    1.0
+                } else {
+                    value["ratio"]
+                        .as_f64()
+                        .context("missing replacement ratio")?
+                };
+                ensure!(ratio > 0.0, "invalid substitution ratio");
+                items.push((id.into(), ratio));
+            }
+            ensure!(!items.is_empty(), "empty substitution for {old}");
+            self.rules
+                .entry(old.into())
+                .or_default()
+                .push(Replacement { condition, items });
+        }
+        Ok(())
+    }
+}
+
+struct Outfit<'a> {
+    catalog: &'a CharacterCatalog,
+    data: &'a Catalog,
+    traits: &'a BTreeSet<String>,
+    rng: &'a mut Random,
+    remaining: usize,
+}
+
+impl Outfit<'_> {
+    fn range(&mut self, value: &Value) -> Result<u32> {
+        if let Some(pair) = value.as_array() {
+            let [lo, hi]: [u32; 2] = serde_json::from_value(Value::Array(pair.clone()))?;
+            ensure!(hi >= lo, "invalid charge range");
+            Ok(lo + self.rng.below(u64::from(hi - lo) + 1) as u32)
+        } else {
+            Ok(serde_json::from_value(value.clone())?)
+        }
+    }
+
+    fn groups(&mut self, source: &Value, depth: u8) -> Result<Vec<StartingItem>> {
+        ensure!(depth < 32, "outfit contents nesting too deep");
+        let mut result = Vec::new();
+        for (id, count, entry) in
+            self.catalog
+                .groups
+                .outfit(source, self.rng, &mut self.remaining)?
+        {
+            let mut item = StartingItem {
+                id,
+                count,
+                ..Default::default()
+            };
+            if let Some(value) = entry.get("charges") {
+                item.charges = Some(self.range(value)?);
+            }
+            for (key, slot) in [
+                ("ammo-item", &mut item.ammo),
+                ("container-item", &mut item.container),
+            ] {
+                if let Some(value) = entry.get(key) {
+                    let name = value.as_str().context("invalid starting gear modifier")?;
+                    ensure!(self.data.has_item(name), "unknown {key} {name}");
+                    *slot = Some(name.to_owned());
+                }
+            }
+            if let Some(value) = entry.get("custom-flags") {
+                item.flags = serde_json::from_value(value.clone())?;
+            }
+            for key in ["contents-item", "contents-group"] {
+                if let Some(value) = entry.get(key) {
+                    for inner in value
+                        .as_array()
+                        .map_or(std::slice::from_ref(value), Vec::as_slice)
+                    {
+                        if key == "contents-item" {
+                            let name = inner.as_str().context("invalid contents-item")?;
+                            self.push(
+                                StartingItem {
+                                    id: name.to_owned(),
+                                    count: 1,
+                                    ..Default::default()
+                                },
+                                &mut item.contents,
+                                depth + 1,
+                            )?;
+                        } else {
+                            item.contents.extend(self.groups(inner, depth + 1)?);
+                        }
+                    }
+                }
+            }
+            self.push(item, &mut result, depth)?;
+        }
+        Ok(result)
+    }
+
+    fn push(&mut self, item: StartingItem, out: &mut Vec<StartingItem>, depth: u8) -> Result<()> {
+        ensure!(depth < 32, "outfit substitution cycle at {}", item.id);
+        self.remaining = self.remaining.checked_sub(1).context("outfit too large")?;
+        let def = self
+            .data
+            .item_definition(&item.id)
+            .with_context(|| format!("unknown starting item {}", item.id))?;
+        let replacement = self
+            .catalog
+            .substitutions
+            .rules
+            .get(&item.id)
+            .and_then(|rules| rules.iter().find(|r| r.condition.matches(self.traits)));
+        if let Some(rule) = replacement {
+            let amount = if def.count_by_charges {
+                item.charges
+                    .unwrap_or(u32::from(def.default_charges))
+                    .max(1)
+            } else {
+                1
+            };
+            for (id, ratio) in &rule.items {
+                let target = self
+                    .data
+                    .item_definition(id)
+                    .with_context(|| format!("unknown replacement {id}"))?;
+                let units = (ratio * f64::from(amount)).round().max(1.0);
+                ensure!(units <= f64::from(u32::MAX), "substitution amount overflow");
+                let mut next = StartingItem {
+                    id: id.clone(),
+                    count: item.count,
+                    ..Default::default()
+                };
+                if target.count_by_charges {
+                    next.charges = Some(units as u32);
+                } else {
+                    next.count = item
+                        .count
+                        .checked_mul(units as u32)
+                        .context("substitution count overflow")?;
+                }
+                self.push(next, out, depth + 1)?;
+            }
+        } else {
+            out.push(item);
+        }
+        Ok(())
+    }
+}
+
+impl CharacterCatalog {
+    pub(super) fn starting_items(
+        &self,
+        data: &Catalog,
+        job: &Profession,
+        female: bool,
+        traits: &BTreeSet<String>,
+        rng: &mut Random,
+    ) -> Result<Vec<StartingItem>> {
+        let mut outfit = Outfit {
+            catalog: self,
+            data,
+            traits,
+            rng,
+            remaining: usize::from(u16::MAX),
+        };
+        let mut result = Vec::new();
+        let sex = if female { "female" } else { "male" };
+        for key in ["both", sex] {
+            if let Some(list) = job.items.get(&format!("legacy_{key}")) {
+                for entry in list.as_array().context("expected legacy items")? {
+                    let name = entry
+                        .as_str()
+                        .or_else(|| entry[0].as_str())
+                        .context("invalid legacy item")?;
+                    outfit.push(
+                        StartingItem {
+                            id: name.into(),
+                            count: 1,
+                            ..Default::default()
+                        },
+                        &mut result,
+                        0,
+                    )?;
+                }
+            }
+        }
+        for key in ["both", sex] {
+            if let Some(source) = job.items.get(key) {
+                result.extend(outfit.groups(source, 0)?);
+            }
+        }
+        for (condition, source) in &self.substitutions.bonuses {
+            if condition.matches(traits)
+                && !source["items"][0]
+                    .as_str()
+                    .is_some_and(|id| job.no_bonus.contains(id))
+            {
+                result.extend(outfit.groups(source, 0)?);
+            }
+        }
+        Ok(result)
+    }
+}

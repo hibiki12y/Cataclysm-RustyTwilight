@@ -140,6 +140,7 @@ pub struct InjuryStart {
 pub struct Start<'s> {
     pub campaign: bool,
     pub campaign_rules: CampaignRules,
+    pub character: Option<&'s crt_core::character::CharacterOptions>,
     pub clock: ClockStart,
     pub seed: Option<u64>,
     pub encounter: Option<&'s str>,
@@ -156,21 +157,73 @@ pub struct Start<'s> {
 }
 
 impl Start<'_> {
-    pub fn build<'a>(self, data: &'a Catalog, maps: Option<&'a MapLibrary>) -> Result<Mission<'a>> {
+    pub fn build<'a>(
+        mut self,
+        data: &'a Catalog,
+        maps: Option<&'a MapLibrary>,
+    ) -> Result<Mission<'a>> {
+        ensure!(
+            self.character.is_none()
+                || self.campaign && self.campaign_rules >= CampaignRules::Character,
+            "a character needs a new campaign"
+        );
         if self.campaign {
             ensure!(
                 self.sector.is_none() && self.encounter.is_none() && self.survivor.is_some(),
                 "invalid campaign settings"
             );
             let seed = self.seed.context("missing campaign seed")?;
+            let mut start_maps = Vec::new();
+            let profile = if let Some(options) = self.character {
+                let characters = crt_core::character::CharacterCatalog::load(
+                    data.source()
+                        .context("character data directory is missing")?,
+                )?;
+                let profile = characters.create(data, options, seed)?;
+                start_maps = characters
+                    .start_maps(&profile.location, maps.context("missing campaign maps")?);
+                let player = self
+                    .survivor
+                    .as_mut()
+                    .context("missing campaign survivor")?;
+                *player = Survivor {
+                    stamina: player.stamina,
+                    ..profile.survivor(data)
+                };
+                self.clock.day.get_or_insert(profile.start_day);
+                Some(profile)
+            } else if self.campaign_rules >= CampaignRules::Character {
+                Some(crt_core::character::CharacterProfile::valley(
+                    self.survivor.context("missing campaign survivor")?,
+                    self.clock.day.unwrap_or(15),
+                ))
+            } else {
+                None
+            };
             let mut game = Mission::prepare_valley(
                 data,
                 seed,
                 Start {
                     ranged: true,
+                    ranged_kit: None,
                     ..self
                 },
             )?;
+            let alternate = profile
+                .as_ref()
+                .filter(|p| self.character.is_some() && p.location != "sloc_shelter");
+            let start_site = if let Some(profile) = alternate {
+                // Provisions belong to the shelter, even for a distant start.
+                campaign::stock_provisions(&mut game.world)?;
+                Some(game.world.start_in_valley(
+                    &game.valley.as_ref().context("no valley")?.region,
+                    maps.context("missing campaign maps")?,
+                    &profile.location,
+                    &start_maps,
+                )?)
+            } else {
+                None
+            };
             game.campaign = Some(Campaign::new(
                 seed,
                 maps.context("missing campaign maps")?,
@@ -178,9 +231,25 @@ impl Start<'_> {
                 self.clock,
                 self.campaign_rules,
             )?);
+            let campaign = game.campaign.as_mut().expect("new campaign");
+            campaign.start_site = start_site;
+            if let Some(profile) = profile {
+                if self.character.is_some() {
+                    game.world.equip_profile(&profile)?;
+                }
+                game.world.enable_training(&profile)?;
+                campaign.character = Some(profile.into());
+                campaign.options = self.character.cloned();
+            }
+            if let Some(id) = self.ranged_kit {
+                ranged::equip_kit(&mut game.world, data, id)?;
+                campaign.ranged_kit = Some(id.to_owned());
+            }
             if self.campaign_rules >= CampaignRules::Provisions {
                 game.world.enable_needs()?;
-                campaign::stock_provisions(&mut game.world)?;
+                if campaign.start_site.is_none() {
+                    campaign::stock_provisions(&mut game.world)?;
+                }
             }
             if self.campaign_rules >= CampaignRules::Senses {
                 game.world.enable_senses(self.clock.resolve()?)?;

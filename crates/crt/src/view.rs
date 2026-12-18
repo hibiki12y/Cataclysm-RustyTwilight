@@ -1,6 +1,7 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
 mod campaign;
+mod character;
 mod combat;
 mod encounter;
 mod hands;
@@ -167,6 +168,7 @@ impl View {
                     "bottle_plastic" => self.language.text("플라스틱 병", &def.name),
                     "bag_iv" => self.language.text("수액 주머니", &def.name),
                     "canteen" => self.language.text("수통", &def.name),
+                    "lighter" => self.language.text("라이터", &def.name),
                     "apple" => self.language.text("사과", &def.name),
                     "crackers" => self.language.text("크래커", &def.name),
                     "water_clean" => self.language.text("깨끗한 물", &def.name),
@@ -712,6 +714,7 @@ impl View {
             | Mode::Carried
             | Mode::Treat
             | Mode::Rest
+            | Mode::Character
             | Mode::Combat
             | Mode::Aim => {}
         }
@@ -1209,12 +1212,16 @@ impl View {
                     self.sector_hint(game, cols)
                 }
                 None if session.mode == Mode::Combat => self.combat_totals(game, cols),
-                None if matches!(session.mode, Mode::Move | Mode::Aim | Mode::Rest)
-                    && !game.world.active_explosives().is_empty() =>
+                None if matches!(
+                    session.mode,
+                    Mode::Move | Mode::Aim | Mode::Rest | Mode::Character
+                ) && !game.world.active_explosives().is_empty() =>
                 {
                     self.explosive_warning(game, cols)
                 }
-                None if matches!(session.mode, Mode::Treat | Mode::Rest) => self.paused_clock(game),
+                None if matches!(session.mode, Mode::Treat | Mode::Rest | Mode::Character) => {
+                    self.paused_clock(game)
+                }
                 None if game.world.injuries().is_some()
                     && matches!(
                         session.mode,
@@ -1250,6 +1257,8 @@ impl View {
         ];
         if session.mode == Mode::Combat {
             lines.extend(self.combat_panel(session, cols));
+        } else if session.mode == Mode::Character {
+            lines.extend(self.character_panel(session, cols, rows));
         } else if session.mode == Mode::Rest {
             lines.extend(self.rest_panel(session, cols));
         } else if session.mode == Mode::Treat {

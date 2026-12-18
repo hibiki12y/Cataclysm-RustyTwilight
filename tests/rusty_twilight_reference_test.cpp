@@ -6,6 +6,7 @@
 #include "calendar.h"
 #include "cata_utility.h"
 #include "catch/catch.hpp"
+#include "character_effects.h"
 #include "effect.h"
 #include "flag.h"
 #include "game.h"
@@ -34,6 +35,7 @@
 #include "mondefense.h"
 #include "monster.h"
 #include "monstergenerator.h"
+#include "morale_types.h"
 #include "mtype.h"
 #include "options.h"
 #include "options_helpers.h"
@@ -1597,6 +1599,44 @@ auto write_placements(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Measure morale and fatigue through the same character used by BN's UI.
+/// Also sample both sides of each skill threshold, including overflow.
+auto write_training(JsonOut& json) -> void {
+    auto& you = get_avatar();
+    clear_character(you, false);
+    json.start_array();
+    for (const auto fatigue : {0, 190, 191, 382, 383, 574, 575, 999, 1000}) {
+        you.set_fatigue(fatigue);
+        for (const auto mood :
+             {-200, -100, -99, -1, 0, 1, 49, 50, 51, 149, 150, 151, 350, 750, 3150}) {
+            you.clear_morale();
+            you.add_morale(MORALE_FEELING_GOOD, mood, mood);
+            json.start_object();
+            json.member("morale", you.get_morale_level());
+            json.member("fatigue", you.get_fatigue());
+            json.member("cap", character_effects::calc_morale_fatigue_cap(you.get_fatigue()));
+            json.member("focus", character_effects::calc_focus_equilibrium(you));
+            json.end_object();
+        }
+    }
+    for (auto level = 0; level < 10; ++level) {
+        const auto threshold = 100 * (level + 1) * (level + 1);
+        for (const auto amount : {threshold - 1, threshold, threshold + 1}) {
+            auto skill = SkillLevel{};
+            skill.level(level);
+            skill.train(amount, true);
+            json.start_object();
+            json.member("level", level);
+            json.member("amount", amount);
+            json.member("next", skill.level());
+            json.member("exercise", skill.exercise(true));
+            json.end_object();
+        }
+    }
+    json.end_array();
+    clear_character(you, false);
+}
+
 /// Read finalized human food and drink slots. Keep the template energy
 /// separate from the raw food adjustment and from nutrition calculated from
 /// recipe components. Read the bad_food probability by disease id.
@@ -1768,6 +1808,8 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_calendar(json);
     json.member("food");
     write_food(json);
+    json.member("training");
+    write_training(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

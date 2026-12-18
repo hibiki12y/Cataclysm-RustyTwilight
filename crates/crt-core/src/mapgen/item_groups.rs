@@ -37,6 +37,8 @@ enum Target {
 struct Entry {
     target: Target,
     modifiers: Box<[Target]>,
+    // Only the optional character loader retains packaging, ammo and charges.
+    outfit: Option<Box<Value>>,
     probability: u32,
     count: [i32; 2],
 }
@@ -103,7 +105,7 @@ impl Entry {
         Ok(refs.into_boxed_slice())
     }
 
-    fn parse(value: &Value, field: &str) -> Result<Option<Self>> {
+    fn parse(value: &Value, field: &str, outfit: bool) -> Result<Option<Self>> {
         // Only items/groups accept shorthand strings and [id, weight] pairs.
         let (target, probability) = if let Value::Object(obj) = value {
             if !obj.is_empty() && obj.keys().all(|key| key.starts_with("//")) {
@@ -124,10 +126,10 @@ impl Entry {
                 (Some(item), None, None, None) => Target::Item(id(item)?.into()),
                 (None, Some(group), None, None) => Target::Group(id(group)?.into()),
                 (None, None, Some(_), None) => {
-                    Target::Inline(Group::nested(list(value, "collection")?, true)?)
+                    Target::Inline(Group::nested(list(value, "collection")?, true, outfit)?)
                 }
                 (None, None, None, Some(_)) => {
-                    Target::Inline(Group::nested(list(value, "distribution")?, false)?)
+                    Target::Inline(Group::nested(list(value, "distribution")?, false, outfit)?)
                 }
                 _ => bail!("expected exactly one item, group, collection or distribution"),
             };
@@ -173,9 +175,12 @@ impl Entry {
                 );
             }
         }
+        let details = (outfit && matches!(target, Target::Item(_)) && value.is_object())
+            .then(|| Box::new(value.clone()));
         Ok(Some(Self {
             target,
             modifiers: Self::modifiers(value)?,
+            outfit: details,
             probability: probability as u32,
             count,
         }))
@@ -194,19 +199,19 @@ impl Entry {
 }
 
 impl Group {
-    fn nested(values: &[Value], collection: bool) -> Result<Self> {
+    fn nested(values: &[Value], collection: bool, outfit: bool) -> Result<Self> {
         let mut group = Self {
             collection,
             ..Self::default()
         };
-        group.extend(values, "entries")?;
+        group.extend(values, "entries", outfit)?;
         Ok(group)
     }
 
-    fn extend(&mut self, values: &[Value], field: &str) -> Result<()> {
+    fn extend(&mut self, values: &[Value], field: &str, outfit: bool) -> Result<()> {
         for (i, value) in values.iter().enumerate() {
-            if let Some(mut entry) =
-                Entry::parse(value, field).with_context(|| format!("{field} entry {}", i + 1))?
+            if let Some(mut entry) = Entry::parse(value, field, outfit)
+                .with_context(|| format!("{field} entry {}", i + 1))?
             {
                 if self.collection {
                     entry.probability = entry.probability.min(100);
@@ -218,7 +223,7 @@ impl Group {
         Ok(())
     }
 
-    fn load(value: &Value, default: &str, previous: Option<Self>) -> Result<Self> {
+    fn load(value: &Value, default: &str, previous: Option<Self>, outfit: bool) -> Result<Self> {
         let object = value.as_object().context("expected an item group object")?;
         for key in object.keys() {
             ensure!(
@@ -263,11 +268,11 @@ impl Group {
             "item group type changed without purge"
         );
         if subtype == "old" {
-            group.extend(list(value, "items")?, "old")?;
+            group.extend(list(value, "items")?, "old", outfit)?;
             return Ok(group);
         }
         for key in ["entries", "items", "groups"] {
-            group.extend(list(value, key)?, key)?;
+            group.extend(list(value, key)?, key, outfit)?;
         }
         // BN's remove_specific_* methods delete just the first direct match.
         for deletion in list(value, "delete")? {
@@ -321,11 +326,35 @@ impl Group {
 impl ItemGroups {
     pub(crate) fn add(&mut self, text: &str) -> Result<()> {
         let value: Value = serde_json::from_str(text)?;
+        self.insert(&value, false)
+    }
+
+    pub(crate) fn insert(&mut self, value: &Value, outfit: bool) -> Result<()> {
         let name = id(&value["id"])?;
-        let group = Group::load(&value, "old", self.0.remove(name))
+        let group = Group::load(value, "old", self.0.remove(name), outfit)
             .with_context(|| format!("item group {name}"))?;
         self.0.insert(name.into(), group);
         Ok(())
+    }
+
+    /// Use mapgen's distribution and collection rules while retaining the
+    /// selected item's original metadata for character creation.
+    pub(crate) fn outfit(
+        &self,
+        source: &Value,
+        rng: &mut Random,
+        remaining: &mut usize,
+    ) -> Result<Vec<(String, u32, Value)>> {
+        let mut draw = Draw::new(self, rng, remaining);
+        let mut selected = Vec::new();
+        draw.outfit = Some(&mut selected);
+        if let Some(name) = source.as_str() {
+            draw.named(name, 0)?;
+        } else {
+            let group = Group::load(source, "collection", None, true)?;
+            draw.group(&group, 0)?;
+        }
+        Ok(selected)
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -379,8 +408,8 @@ impl Catalog {
                     draw.named(name, 0)?;
                     continue;
                 }
-                Value::Array(entries) => Group::nested(entries, false)?,
-                _ => Group::load(value, "distribution", None)?,
+                Value::Array(entries) => Group::nested(entries, false, false)?,
+                _ => Group::load(value, "distribution", None, false)?,
             };
             group.validate(self, &self.item_groups, &mut Vec::new())?;
             draw.group(&group, 0)?;
@@ -395,8 +424,8 @@ impl TryFrom<Value> for ItemSource {
     fn try_from(value: Value) -> Result<Self> {
         Ok(Self(match &value {
             Value::String(_) => Source::Named(id(&value)?.into()),
-            Value::Array(entries) => Source::Inline(Group::nested(entries, true)?),
-            _ => Source::Inline(Group::load(&value, "collection", None)?),
+            Value::Array(entries) => Source::Inline(Group::nested(entries, true, false)?),
+            _ => Source::Inline(Group::load(&value, "collection", None, false)?),
         }))
     }
 }
@@ -448,6 +477,7 @@ struct Draw<'a> {
     rng: &'a mut Random,
     remaining: &'a mut usize,
     items: Vec<(String, u32)>,
+    outfit: Option<&'a mut Vec<(String, u32, Value)>>,
 }
 
 impl<'a> Draw<'a> {
@@ -457,6 +487,7 @@ impl<'a> Draw<'a> {
             rng,
             remaining,
             items: Vec::new(),
+            outfit: None,
         }
     }
 
@@ -496,7 +527,15 @@ impl<'a> Draw<'a> {
             let count = entry.count(self.rng);
             match &entry.target {
                 Target::Item(name) if count > 0 && name != "null" => {
-                    self.items.push((name.clone(), count))
+                    if let Some(outfit) = self.outfit.as_mut() {
+                        outfit.push((
+                            name.clone(),
+                            count,
+                            entry.outfit.as_deref().cloned().unwrap_or_default(),
+                        ));
+                    } else {
+                        self.items.push((name.clone(), count));
+                    }
                 }
                 Target::Item(_) => {}
                 Target::Group(name) => {

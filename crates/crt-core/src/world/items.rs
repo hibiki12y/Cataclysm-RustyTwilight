@@ -6,6 +6,7 @@ mod batteries;
 mod durability;
 mod food;
 mod liquids;
+mod profile;
 pub(super) mod snapshot;
 mod zones;
 
@@ -89,8 +90,8 @@ pub(super) struct Batch {
     pub(super) count: u16,
     /// A filled vessel always occupies a batch of its own.
     pub(super) contents: Option<LiquidStack>,
-    /// All untouched copies share the initial charge until one is isolated.
-    battery_charges: Option<u32>,
+    /// Batteries and tools with explicit charge levels keep them across drops.
+    stored_charges: Option<u32>,
     /// World clock when perishable food, including a vessel's contents, was created.
     born_at: u64,
     /// Number of whole BN damage increments. Worn weapons are isolated.
@@ -327,7 +328,7 @@ impl World<'_> {
             },
             count,
             contents: None,
-            battery_charges: self
+            stored_charges: self
                 .item_definition(item)
                 .and_then(|def| def.battery)
                 .map(|b| b.initial),
@@ -493,6 +494,13 @@ impl World<'_> {
             failure => return failure,
         }
         let item = self.instance(id).expect("validated pickup");
+        self.collect(item);
+        self.last_pickups.push((item.kind, item.count));
+        Outcome::PickedUp(item.kind)
+    }
+
+    fn collect(&mut self, item: ItemInstance) {
+        let id = item.id;
         let pos = item.position.expect("item on the ground");
         let ItemInstance { kind, count, .. } = item;
         self.items.isolate(id).position = None;
@@ -502,8 +510,6 @@ impl World<'_> {
             .get_mut(&kind)
             .expect("placed item")
             .carried += count;
-        self.last_pickups.push((kind, count));
-        Outcome::PickedUp(kind)
     }
 
     /// Preview the selected quantity before choosing a destination.
@@ -560,7 +566,7 @@ impl World<'_> {
                     position: Some(position),
                     count,
                     contents: None,
-                    battery_charges: None,
+                    stored_charges: None,
                     born_at: 0,
                     damage: 0,
                 },

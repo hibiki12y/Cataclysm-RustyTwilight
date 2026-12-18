@@ -42,6 +42,7 @@ enum Revision {
     Calendar,
     Provisions,
     Senses,
+    Character,
 }
 
 impl Revision {
@@ -62,6 +63,7 @@ impl Revision {
             "0.21.0" => Self::Calendar,
             "0.22.0" => Self::Provisions,
             "0.23.0" => Self::Senses,
+            "0.24.0" => Self::Character,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -84,6 +86,12 @@ pub(crate) struct Checkpoint {
     campaign_rules: Option<crate::mission::CampaignRules>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     sleeping: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    character: Option<crt_core::character::CharacterOptions>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    character_page: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    character_offset: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     clock: Option<crate::mission::ClockStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -308,6 +316,9 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
             )?;
         }
     }
+    if let Some(profile) = initial.character() {
+        serde_json::to_writer(&mut bytes, &("character", profile))?;
+    }
     if let Some(sector) = &initial.sector {
         // Include every original sector placement and potential death drop,
         // even if the current survivor has already consumed it or returned home.
@@ -367,12 +378,28 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Original => Revision::Campaign,
             CampaignRules::Provisions => Revision::Provisions,
             CampaignRules::Senses => Revision::Senses,
+            CampaignRules::Character => Revision::Character,
         };
         ensure!(
             introduced <= revision,
             "campaign rules are newer than the save"
         );
     }
+    let has_character = game
+        .campaign_rules
+        .is_some_and(|r| r >= crate::mission::CampaignRules::Character);
+    ensure!(
+        game.character.is_none() || has_character,
+        "invalid character setup"
+    );
+    ensure!(
+        if game.mode == Mode::Character {
+            has_character && game.character_page < 3
+        } else {
+            game.character_page == 0 && game.character_offset == 0
+        },
+        "invalid character panel"
+    );
     ensure!(
         !game.sleeping
             || game.mode == Mode::Rest
@@ -613,6 +640,7 @@ pub fn restore<'a>(
     let mission = Start {
         seed: saved.seed,
         campaign: saved.campaign,
+        character: saved.character.as_ref(),
         campaign_rules: saved
             .campaign_rules
             .unwrap_or(crate::mission::CampaignRules::Original),
@@ -676,6 +704,12 @@ pub fn restore<'a>(
     );
     session.aim = saved.aim;
     session.combat_page = saved.combat_page;
+    ensure!(
+        saved.character_offset <= session.character_last_offset(saved.character_page),
+        "invalid character scroll position"
+    );
+    session.character_page = saved.character_page;
+    session.character_offset = saved.character_offset;
     session.mode = saved.mode;
     session.menu = saved.menu;
     session.guide = saved.guide;
@@ -693,6 +727,13 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         campaign: session.initial.campaign.is_some(),
         campaign_rules: session.initial.campaign.as_ref().map(|c| c.rules),
         sleeping: session.sleeping,
+        character: session
+            .initial
+            .campaign
+            .as_ref()
+            .and_then(|c| c.options.clone()),
+        character_page: session.character_page,
+        character_offset: session.character_offset,
         clock: session.initial.campaign.as_ref().map(|c| c.clock_start),
         guide_exit: session.guide_exit,
         encounter: session.initial.encounter.as_ref().map(|e| e.id.clone()),
@@ -716,11 +757,15 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         combat: session.initial.world.combat_enabled(),
         combat_page: session.combat_page,
         ranged: session.initial.world.ranged_enabled(),
-        ranged_kit: session
-            .initial
-            .world
-            .wielded_ranged()
-            .map(|gun| data.item_id(gun.weapon).to_owned()),
+        ranged_kit: if let Some(campaign) = &session.initial.campaign {
+            campaign.ranged_kit.clone()
+        } else {
+            session
+                .initial
+                .world
+                .wielded_ranged()
+                .map(|gun| data.item_id(gun.weapon).to_owned())
+        },
         aim: session.aim,
         actions: commands.to_owned(),
         legacy_pickup: session.legacy_pickup,

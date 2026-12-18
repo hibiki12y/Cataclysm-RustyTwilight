@@ -30,6 +30,7 @@ struct Reference {
     combat: BTreeMap<String, Value>,
     ranged: BTreeMap<String, Value>,
     calendar: Vec<Value>,
+    training: Vec<Value>,
     food: BTreeMap<String, Value>,
     item_access: BTreeMap<String, bool>,
     carry: BTreeMap<String, Value>,
@@ -1812,6 +1813,35 @@ fn compare_food(data: &Catalog, reference: &BTreeMap<String, Value>) -> Result<(
     Ok(())
 }
 
+fn compare_training(data: &Catalog, rows: &[Value]) -> Result<()> {
+    use crt_core::character::{equilibrium, fatigue_cap, CharacterProfile, Training};
+    ensure!(rows.len() == 165, "incomplete BN training samples");
+    for row in rows {
+        if let Some(morale) = row["morale"].as_i64() {
+            let fatigue = row["fatigue"].as_i64().context("missing fatigue")? as i32;
+            ensure!(
+                row["cap"] == fatigue_cap(fatigue)
+                    && row["focus"] == equilibrium(morale as i32, fatigue),
+                "focus mismatch: {row}"
+            );
+        } else {
+            let mut profile = CharacterProfile::valley(Survivor::new(data), 15);
+            profile.skills.insert(
+                "melee".to_owned(),
+                serde_json::from_value(row["level"].clone())?,
+            );
+            let mut progress = Training::new(&profile, 0);
+            progress.gain("melee", serde_json::from_value(row["amount"].clone())?, 10);
+            ensure!(
+                row["next"] == progress.level("melee")
+                    && row["exercise"] == progress.practice["melee"],
+                "skill mismatch: {row}"
+            );
+        }
+    }
+    Ok(())
+}
+
 fn compare_calendar(samples: &[Value]) -> Result<()> {
     let calendar = Calendar::default();
     let turn = u64::from(crt_core::MOVES_PER_TURN);
@@ -1876,6 +1906,7 @@ fn main() -> Result<()> {
     compare_layer(&reference.furniture, data.furnishings(), "f_null")?;
     compare_stats(&data, &reference)?;
     compare_food(&data, &reference.food)?;
+    compare_training(&data, &reference.training)?;
     compare_monsters(&data, &reference)?;
     compare_item_definitions(&data, &reference.item_definitions)?;
     compare_survivor(&data, &reference.survivor)?;
@@ -1908,7 +1939,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} calendar readings, {} food and drink definitions, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} calendar readings, {} food and drink definitions, {} skill and focus checks, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
@@ -1923,6 +1954,7 @@ fn main() -> Result<()> {
         reference.ranged.len(),
         reference.calendar.len(),
         reference.food.len(),
+        reference.training.len(),
         reference.item_access.len(),
         reference.carry.len(),
         reference.containers.len(),

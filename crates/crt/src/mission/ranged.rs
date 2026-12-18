@@ -114,7 +114,7 @@ pub(super) fn equip_kit(world: &mut World, data: &Catalog, id: &str) -> Result<(
     {
         issued.give_starting_item(grenade)?;
     }
-    issued.wield_starting_item(weapon)?;
+    issued.replace_starting_weapon(weapon)?;
     *world = issued;
     Ok(())
 }

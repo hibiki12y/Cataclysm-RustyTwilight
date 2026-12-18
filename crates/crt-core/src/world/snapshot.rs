@@ -61,6 +61,8 @@ pub struct WorldSnapshot {
     item_rules: u64,
     survivor: Option<Survivor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    training: Option<crate::character::Training>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     needs: Option<super::Needs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     senses: Option<super::senses::SenseSave>,
@@ -129,6 +131,7 @@ impl<'a> World<'a> {
             inventory: self.save_inventory(),
             item_rules: self.item_rules()?,
             survivor: self.survivor,
+            training: self.training.clone(),
             needs: self.needs.clone(),
             senses: self.save_senses()?,
             hp: self.hp,
@@ -238,6 +241,7 @@ impl<'a> World<'a> {
         let data = self.map.catalog();
         ensure!(
             s.survivor.is_some() == self.survivor.is_some()
+                && s.training.is_some() == self.training.is_some()
                 && s.needs.is_some() == self.needs.is_some()
                 && s.senses.is_some() == self.senses.is_some()
                 && s.injuries.is_some() == self.injuries.is_some()
@@ -251,7 +255,11 @@ impl<'a> World<'a> {
         );
         if let Some(profile) = s.survivor {
             profile.validate(data)?;
-            let original = self.survivor.context("missing original survivor")?;
+            let mut original = self.survivor.context("missing original survivor")?;
+            if let Some(learned) = &s.training {
+                learned.validate(self.training.as_ref().context("training disabled")?)?;
+                original.melee = learned.level("melee");
+            }
             ensure!(
                 (profile.strength, profile.dexterity, profile.melee)
                     == (original.strength, original.dexterity, original.melee),
@@ -262,6 +270,7 @@ impl<'a> World<'a> {
             needs.validate(s.hp)?;
         }
         self.needs = s.needs.clone();
+        self.training = s.training.clone();
         self.survivor = s.survivor;
         self.injuries = s.injuries.clone();
         if let Some(health) = &mut self.injuries {

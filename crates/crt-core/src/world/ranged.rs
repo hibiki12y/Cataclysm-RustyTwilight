@@ -280,13 +280,16 @@ impl World<'_> {
             self.aim_steps(target, start_recoil, stats.sight_dispersion, current.weapon);
         let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
         let weapon = f64::from(stats.dispersion);
-        // Zero marksmanship and weapon skills, neutral stance and perception 8.
+        // The zero-skill baseline keeps the legacy dispersion. Perception
+        // affects the sight penalty and practice reduces the skill penalty.
+        let aim = f64::from(self.skill(&gun.skill) + self.skill("gun")) / 20.0;
+        let perception = 8.0 - f64::from(self.perception());
         let dispersion = Dispersion {
             weapon,
             linear: [
                 f64::from((20 - profile.dexterity) / 2),
                 f64::from(arms) / 5.0,
-                30.0 + 5.0 * weapon,
+                ((30.0 + 5.0 * weapon) * (1.0 - aim) + perception * 2.0).max(0.0),
                 start_recoil,
             ],
             multiplier: if gun.str_draw

@@ -195,6 +195,8 @@ impl Session<'_> {
         self.mode = Mode::Move;
         self.sleeping = false;
         self.combat_page = 0;
+        self.character_page = 0;
+        self.character_offset = 0;
         self.aim = None;
         self.menu = ItemMenu::default();
         self.notice = None;

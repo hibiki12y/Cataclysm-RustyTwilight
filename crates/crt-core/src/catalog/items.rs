@@ -66,6 +66,15 @@ pub struct ItemDefinition {
     pub count_by_charges: bool,
     /// Initial charges for a charged item, zero for a discrete object.
     pub default_charges: u16,
+    /// BN packaging is used at creation. Existing physical objects already
+    /// have their own container and do not depend on this default.
+    #[serde(skip)]
+    pub default_container: Option<String>,
+    /// Integrated tools keep a charge level independent of their mass.
+    #[serde(skip)]
+    pub tool_capacity: u32,
+    #[serde(skip)]
+    pub tool_initial: u32,
     /// Number of charges represented by volume_ml, one for discrete objects.
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
@@ -563,6 +572,19 @@ impl Loaded {
             if let Some(data) = record.get("container_data") {
                 ensure!(data.is_object(), "invalid container_data object");
                 slot.apply(data).context("container_data")?;
+            }
+        }
+        if let Some(container) = record.get("container").and_then(Value::as_str) {
+            def.default_container = (container != "null").then(|| container.to_owned());
+        }
+        if matches!(kind, "TOOL" | "TOOL_ARMOR") {
+            for (key, target) in [
+                ("max_charges", &mut def.tool_capacity),
+                ("initial_charges", &mut def.tool_initial),
+            ] {
+                if let Some(n) = assigned(record, key, i64::from(*target), Value::as_i64)? {
+                    *target = u32::try_from(n).with_context(|| format!("invalid {key}"))?;
+                }
             }
         }
         if let Some(stackable) = record.get("stackable") {

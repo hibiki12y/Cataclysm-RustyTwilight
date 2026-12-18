@@ -10,17 +10,17 @@ fn hit_roll(rolls: &mut Random, accuracy: f32) -> f32 {
     accuracy * 5.0 + rolls.normal_offset(25.0) as f32
 }
 
-/// Character::crit_chance for the current survivor profile. Perception is
-/// the human default of eight and specialist weapon skills start at zero.
+/// Character::crit_chance with the active survivor's perception.
 fn critical(
     rolls: &mut Random,
     survivor: Survivor,
+    perception: u8,
     to_hit: i32,
     accuracy: f32,
     dodge: i32,
 ) -> bool {
     let weapon = (0.5 + 0.1 * f64::from(to_hit)).clamp(0.0, 1.0);
-    let stat = 0.25 + 0.01 * f64::from(survivor.dexterity) + 0.02 * 8.0;
+    let stat = 0.25 + 0.01 * f64::from(survivor.dexterity) + 0.02 * f64::from(perception);
     let skill = 0.25 + 0.025 * (f64::from(survivor.melee) / 2.5).floor();
     let triple = weapon * stat * skill;
     let extra = if hit_roll(rolls, accuracy) > dodge as f32 * 1.5 {
@@ -183,7 +183,14 @@ impl World<'_> {
             dodge,
         );
         let outcome = if report.result == HitResult::Hit {
-            let crit = critical(&mut rolls, survivor, weapon.to_hit, accuracy, dodge);
+            let crit = critical(
+                &mut rolls,
+                survivor,
+                self.perception(),
+                weapon.to_hit,
+                accuracy,
+                dodge,
+            );
             if crit {
                 report.result = HitResult::Critical;
             }
@@ -272,7 +279,7 @@ impl World<'_> {
         let def = self.monster_definition(kind);
         let accuracy = def.map_or(0.0, |d| f32::from(d.combat.melee_skill));
         let survivor = self.survivor.expect("combat survivor");
-        let agility = f32::from(survivor.dexterity) / 4.0
+        let agility = (f32::from(survivor.dexterity) / 4.0 + f32::from(self.skill("dodge")))
             * (survivor.stamina_ratio(self.stamina_max()) * 2.0).min(1.0);
         let state = self.combat_state();
         let turn = now / u64::from(MOVES_PER_TURN);

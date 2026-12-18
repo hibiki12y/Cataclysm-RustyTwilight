@@ -1,0 +1,202 @@
+//! Create real profiles, gain skill and restore in another client process.
+use super::*;
+
+/// Compare the selected occupation with the independent creation preview.
+/// A loaded service rifle must not cause a second kit to appear on restart.
+#[test]
+fn a_rifleman_keeps_his_issued_magazine_and_scrolled_skill_sheet() {
+    let crt = Sandbox::new("");
+    let preview = crt.replay(&["--character-info", "--profession", "soldier"]);
+    let open = crt.replay(&[
+        "--campaign",
+        "--profession",
+        "soldier",
+        "--replay",
+        "%]j",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(open["character"], preview);
+    assert_eq!(open["character_page"], 2);
+    assert_eq!(open["character_offset"], 1);
+    assert_eq!(open["training"]["skills"]["rifle"], 4);
+    let gun = &open["equipment"]["ranged"];
+    assert_eq!(gun["weapon"], "m4a1");
+    assert_eq!(gun["rounds"], 30);
+    assert_eq!(open, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let fired = crt.replay(&["--load", SAVE, "--replay", "%*d+.", "--save", SAVE]);
+    assert_eq!(
+        fired["equipment"]["ranged"]["magazine_instance"],
+        gun["magazine_instance"]
+    );
+    assert_eq!(fired["equipment"]["ranged"]["rounds"], 29);
+    assert_eq!(fired["training"]["practice"]["rifle"], 10);
+    assert_eq!(fired["training"]["focus"], 98);
+    assert_eq!(
+        fired,
+        crt.replay(&["--campaign", "--profession", "soldier", "--replay", "*d+."])
+    );
+    assert_eq!(open, crt.replay(&["--load", SAVE, "--replay", "r%]j"]));
+}
+
+/// Split a run before the first level-up and compare ammunition, recoil,
+/// focus and total experience after the rest of the magazine is fired.
+#[test]
+fn skill_gain_changes_the_next_shot_across_processes() {
+    let crt = Sandbox::new("");
+    let sequence = |n| format!(":{}", "*d.".repeat(n));
+    let mid = crt.replay(&[
+        "--campaign",
+        "--ranged-kit",
+        "glock_19",
+        "--replay",
+        &sequence(7),
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(mid["training"]["skills"]["pistol"], 0);
+    assert!(mid["training"]["practice"]["pistol"].as_u64().unwrap() > 0);
+    let after = crt.replay(&["--load", SAVE, "--replay", &"*d.".repeat(8), "--save", SAVE]);
+    assert_eq!(after["training"]["skills"]["pistol"], 1);
+    assert!(after["training"]["focus"].as_u64() < mid["training"]["focus"].as_u64());
+    assert_eq!(
+        after,
+        crt.replay(&[
+            "--campaign",
+            "--ranged-kit",
+            "glock_19",
+            "--replay",
+            &sequence(15)
+        ])
+    );
+    assert_eq!(after, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// A field medic and a resident must begin in the selected landscape.
+/// Saving there retains the map, nearby loot, occupation and calendar.
+#[test]
+fn scenarios_place_real_starts_and_preserve_their_layout() {
+    let crt = Sandbox::new("");
+    for (scenario, job, location) in [
+        ("last_flight", "medic_pilot", "sloc_field"),
+        ("missed", "neighborhood_watch", "sloc_house"),
+    ] {
+        let here = crt.replay(&[
+            "--campaign",
+            "--scenario",
+            scenario,
+            "--profession",
+            job,
+            "--replay",
+            "%",
+            "--save",
+            SAVE,
+        ]);
+        assert_eq!(here["character"]["location"], location);
+        assert_eq!(
+            here["start_site"]["position"],
+            json!({"x":here["player"][0],"y":here["player"][1]})
+        );
+        assert_eq!(here["start_site"]["fallback"], false);
+        assert_ne!(here["player"], json!([101, 77]));
+        assert_eq!(here, crt.replay(&["--load", SAVE, "--replay", ""]));
+        let moved = crt.replay(&["--load", SAVE, "--replay", "%.", "--save", SAVE]);
+        assert_eq!(moved, crt.replay(&["--load", SAVE, "--replay", ""]));
+    }
+}
+
+/// The holder of a v0.23 lamp did not have skills or character pages.
+/// A restored light panel must continue to use those earlier rules.
+#[test]
+fn old_lamp_and_wait_survive_a_character_upgrade() {
+    let crt = Sandbox::new("");
+    fs::write(
+        crt.dir.join(SAVE),
+        include_bytes!("fixtures/light-023.json"),
+    )
+    .unwrap();
+    let before = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
+    assert_eq!(before["waiting"], true);
+    assert!(before.get("training").is_none());
+    let after = crt.replay(&["--load", SAVE, "--replay", "1^", "--save", SAVE]);
+    assert_eq!(after["senses"]["lamp_seconds"], 9938);
+    assert!(after.get("character").is_none());
+    crt.reject(&["--load", SAVE, "--replay", "%"]);
+}
+
+/// Check the real command line lists and reject unbuyable levels, repeated
+/// filters, incompatible combinations and over-budget builds before saving.
+#[test]
+fn character_queries_apply_the_same_constraints_as_play() {
+    let crt = Sandbox::new("");
+    for (flag, n) in [
+        ("--list-scenarios", 40),
+        ("--list-professions", 274),
+        ("--list-skills", 28),
+        ("--list-traits", 200),
+    ] {
+        assert_eq!(crt.success(&[flag]).lines().count(), n);
+    }
+    let jobs = crt.success(&["--list-professions", "--scenario", "evacuee"]);
+    assert_eq!(jobs.lines().count(), 199);
+    assert!(jobs.lines().any(|id| id == "soldier"));
+    let hero = crt.replay(&[
+        "--character-info",
+        "--profession",
+        "firefighter",
+        "--intelligence",
+        "10",
+        "--skill",
+        "melee:3",
+    ]);
+    assert_eq!(hero["skills"]["melee"], 7);
+    assert_eq!(hero["stats"]["intelligence"], 10);
+    for flags in [
+        vec!["--profession", "medic_pilot"],
+        vec!["--age", "255"],
+        vec!["--skill", "melee:1"],
+        vec!["--skill", "dodge:2", "--skill", "dodge:2"],
+        vec!["--trait", "FASTLEARNER", "--trait", "SLOWLEARNER"],
+        vec!["--trait", "FASTLEARNER", "--trait", "FASTLEARNER"],
+        vec!["--intelligence", "21", "--freeform"],
+        vec!["--perception", "20"],
+        vec!["--start-location", "sloc_house"],
+        vec!["--profession", "doctor", "--profession", "soldier"],
+    ] {
+        crt.reject(&[&["--campaign", "--replay", "", "--save", SAVE][..], &flags].concat());
+        assert!(!crt.dir.join(SAVE).exists());
+    }
+    crt.reject(&["--survival", "--profession", "soldier", "--replay", ""]);
+}
+
+/// Combining two loaded starting guns must stow the issued rifle with
+/// its magazine. After a pistol shot, swap guns across two file rewrites.
+#[test]
+fn explicit_sidearm_preserves_both_magazines() {
+    let crt = Sandbox::new("");
+    let fired = crt.replay(&[
+        "--campaign",
+        "--profession",
+        "soldier",
+        "--ranged-kit",
+        "glock_19",
+        "--replay",
+        ":*d+.",
+        "--save",
+        SAVE,
+    ]);
+    let swapped = crt.replay(&["--load", SAVE, "--replay", ";29e", "--save", SAVE]);
+    for (state, rifle) in [(&fired, false), (&swapped, true)] {
+        let primary = instance(state, 29);
+        let pistol = instance(state, 45);
+        assert_eq!(primary["equipped"], rifle);
+        assert_eq!(pistol["equipped"], !rifle);
+        assert_eq!(primary["id"], "m4a1");
+        assert_eq!(primary["gun"]["magazine_instance"], 30);
+        assert_eq!(primary["gun"]["rounds"], 30);
+        assert_eq!(pistol["id"], "glock_19");
+        assert_eq!(pistol["gun"]["magazine_instance"], 46);
+        assert_eq!(pistol["gun"]["rounds"], 14);
+    }
+    assert_eq!(swapped, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

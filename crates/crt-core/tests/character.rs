@@ -1,0 +1,582 @@
+use std::path::Path;
+use std::sync::OnceLock;
+
+use crt_core::{
+    character::{Attributes, CharacterCatalog, CharacterOptions, CharacterProfile, Points},
+    Action, Catalog, MapSpec, Outcome, Point, Season, World,
+};
+use serde_json::json;
+
+fn checkout() -> &'static (Catalog, CharacterCatalog) {
+    static DATA: OnceLock<(Catalog, CharacterCatalog)> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        (
+            Catalog::load_for_mission(&root).unwrap(),
+            CharacterCatalog::load(&root).unwrap(),
+        )
+    })
+}
+
+fn start(options: CharacterOptions) -> anyhow::Result<CharacterProfile> {
+    let (data, characters) = checkout();
+    characters.create(data, &options, 42)
+}
+
+fn options(scene: &str, job: &str) -> CharacterOptions {
+    CharacterOptions {
+        scenario: scene.to_owned(),
+        profession: job.to_owned(),
+        ..Default::default()
+    }
+}
+
+/// Compare the entire BN profession and scenario table, including a legacy
+/// ident, a single-skill object and an inherited scenario-only occupation.
+#[test]
+fn real_character_catalog_and_scenario_filters() {
+    let (_, data) = checkout();
+    assert_eq!(
+        (
+            data.professions.len(),
+            data.scenarios.len(),
+            data.traits.len(),
+            data.skills.len()
+        ),
+        (274, 40, 765, 28)
+    );
+    assert_eq!(
+        data.traits.values().filter(|t| t.starting_trait).count(),
+        200
+    );
+    assert_eq!(data.professions["waste_ranger"].skills["fabrication"], 5);
+    assert_eq!(data.professions["urban_samurai"].skills["melee"], 2);
+    assert!(!data.permits("evacuee", "neighborhood_watch"));
+    assert!(data.permits("missed", "neighborhood_watch"));
+    assert!(data.permits("missed", "unemployed"));
+    assert!(!data.permits("lakesurface", "unemployed"));
+    assert!(data.permits("lakesurface", "fisher"));
+    assert!(!data.permits("evacuee", "medic_pilot"));
+    assert!(data.permits("last_flight", "medic_pilot"));
+    assert_eq!(
+        data.professions
+            .keys()
+            .filter(|job| data.permits("evacuee", job))
+            .count(),
+        199
+    );
+}
+
+/// Pick a female survivor with two traits, then replay the same seed. Ensure
+/// the original gendered list, explicit charges and bonus items all survive.
+#[test]
+fn deterministic_start_and_trait_gear() {
+    let choices = CharacterOptions {
+        female: true,
+        traits: vec!["MYOPIC".into(), "ASTHMA".into()],
+        ..Default::default()
+    };
+    let p = start(choices.clone()).unwrap();
+    assert_eq!(p, start(choices).unwrap());
+    assert_eq!(
+        p,
+        serde_json::from_value(serde_json::to_value(&p).unwrap()).unwrap()
+    );
+    assert_eq!(p.location, "sloc_shelter");
+    assert_eq!(p.title, "Survivor");
+    assert!(p.traits.contains("hair_long"));
+    for id in [
+        "bra",
+        "panties",
+        "glasses_eye",
+        "inhaler",
+        "water_clean",
+        "smart_phone",
+    ] {
+        assert!(p.items.iter().any(|i| i.id == id), "{id}");
+    }
+    assert!(!p.items.iter().any(|i| i.id == "boxer_shorts"));
+    assert_eq!(
+        p.items.iter().find(|i| i.id == "lighter").unwrap().charges,
+        Some(25)
+    );
+    assert_eq!(p.calendar().at(0).day, 16);
+    let mut maid = options("evacuee", "maid");
+    assert_eq!(start(maid.clone()).unwrap().title, "Butler");
+    maid.female = true;
+    assert_eq!(start(maid).unwrap().title, "Maid");
+}
+
+/// Named item groups can carry ammo, attachments and loaded magazines.
+/// Check the parent item association and the explicit no-auto-equip flag.
+#[test]
+fn rifleman_retains_magazines_and_their_contents() {
+    let p = start(options("evacuee", "soldier")).unwrap();
+    assert!(p.traits.contains("PROF_MILITARY"));
+    let gear = |id: &str| p.items.iter().find(|i| i.id == id).unwrap();
+    let gun = gear("m4a1");
+    assert_eq!(gun.ammo.as_deref(), Some("556"));
+    assert_eq!(gun.charges, Some(30));
+    assert_eq!(
+        gun.contents
+            .iter()
+            .map(|i| i.id.as_str())
+            .collect::<Vec<_>>(),
+        ["shoulder_strap", "holo_sight"]
+    );
+    let vest = gear("ballistic_vest_esapi");
+    assert_eq!(vest.contents.len(), 2);
+    assert!(vest
+        .contents
+        .iter()
+        .all(|m| m.id == "stanag30" && m.ammo.as_deref() == Some("556") && m.charges == Some(30)));
+    assert_eq!(gear("knife_combat").container.as_deref(), Some("sheath"));
+    assert!(gear("ear_plugs").flags.contains("no_auto_equip"));
+    assert_eq!(gear("light_disposable_cell").charges, Some(300));
+    assert_eq!(p.skills["rifle"], 4);
+    assert_eq!(p.survivor(&checkout().0).melee, 2);
+}
+
+/// Professions can override skills without losing a parent's traits or kit.
+/// The scenario independently controls the year and season of the start.
+#[test]
+fn inheritance_locks_age_and_calendar_follow_bn_data() {
+    let p = start(options("last_flight", "medic_pilot")).unwrap();
+    assert_eq!(p.skills["driving"], 7);
+    assert_eq!(p.skills["firstaid"], 4);
+    assert!(p.items.iter().any(|i| i.id == "stethoscope"));
+    assert!(p.traits.contains("PROF_MED"));
+    assert!((25..=33).contains(&p.age));
+    let mut school = options("evacuee", "student");
+    school.age = Some(19);
+    assert!(start(school.clone()).is_err());
+    school.age = Some(18);
+    let school = start(school).unwrap();
+    assert_eq!(school.known_books.len(), 5);
+    assert!(school.known_books.contains("textbook_speech"));
+    let advanced = start(options("summer_advanced_start", "unemployed")).unwrap();
+    let t = advanced.calendar().at(0);
+    assert_eq!((t.year, t.season, t.day), (2, Season::Summer, 1));
+    let patient = start(options("patient", "unemployed")).unwrap();
+    assert!(patient.traits.contains("FLIMSY2"));
+}
+
+/// Check exclusive traits, profession and scenario prohibitions and the
+/// special permission to select a mutation only in a laboratory start.
+#[test]
+fn conflicts_and_dependencies_are_checked_before_sampling_gear() {
+    for (scene, job, ids) in [
+        ("evacuee", "student", vec!["CARRY_PERMIT"]),
+        ("evacuee", "unemployed", vec!["MYOPIC", "HYPEROPIC"]),
+        ("evacuee", "unemployed", vec!["FASTHEALER", "SLOWHEALER"]),
+        ("evacuee", "unemployed", vec!["QUICK", "QUICK"]),
+        ("evacuee", "unemployed", vec!["NIGHTVISION2"]),
+        ("patient", "unemployed", vec!["TOUGH"]),
+        ("patient", "unemployed", vec!["CARRY_PERMIT"]),
+    ] {
+        let mut c = options(scene, job);
+        c.traits = ids.into_iter().map(str::to_owned).collect();
+        assert!(start(c.clone()).is_err(), "{c:?}");
+    }
+    let mut c = options("lab_chal", "unemployed");
+    c.traits = vec!["NIGHTVISION2".into(), "TAIL_SNAKE".into()];
+    let p = start(c).unwrap();
+    assert!(p.items.iter().any(|i| i.id == "loincloth"));
+    assert!(!p.items.iter().any(|i| i.id == "boxer_shorts"));
+}
+
+/// BN charges one point to learn the first two levels and adds profession
+/// skills afterwards. Unspent skill points alone cannot fund extra strength.
+#[test]
+fn points_and_purchased_skills_use_separate_pools() {
+    let mut choices = options("evacuee", "firefighter");
+    choices.skills.insert("melee".into(), 3);
+    choices.stats.intelligence = 10;
+    let p = start(choices.clone()).unwrap();
+    assert_eq!(p.skills["melee"], 7);
+    assert_eq!(
+        p.points,
+        Points {
+            stats: 2,
+            traits: 2,
+            skills: 2
+        }
+    );
+    choices.skills.insert("melee".into(), 1);
+    assert!(start(choices).is_err());
+    let mut over = CharacterOptions {
+        stats: Attributes {
+            strength: 15,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    assert!(start(over.clone()).is_err());
+    over.freeform = true;
+    assert_eq!(start(over).unwrap().points.stats, -2);
+}
+
+/// Prove forward references and blacklists with a tiny data set. Reject
+/// cyclic copies and loops in the outfit replacement rules without panics.
+#[test]
+fn custom_creation_data_rejects_cycles() {
+    let mut rows = json!([
+        {"type":"terrain","id":"t","name":"floor","symbol":".","move_cost":2},
+        {"type":"GENERIC","id":"a"},{"type":"GENERIC","id":"b"},
+        {"type":"scenario","id":"evacuee","name":"Start","points":0,"allowed_locs":["house"],"blacklist_professions":true,"professions":["other"]},
+        {"type":"profession","id":"unemployed","copy-from":"other","name":"Child"},
+        {"type":"profession","id":"other","name":"Parent","points":1,"items":{"both":["a"]}},
+        {"type":"profession_item_substitutions","item":"a","sub":[{"new":[{"item":"b","ratio":2}]}]}
+    ]);
+    let parse = |rows: &serde_json::Value| CharacterCatalog::from_json(&rows.to_string());
+    let data = Catalog::from_json(&rows.to_string()).unwrap();
+    let catalog = parse(&rows).unwrap();
+    assert!(!catalog.permits("evacuee", "other"));
+    let p = catalog
+        .create(&data, &CharacterOptions::default(), 0)
+        .unwrap();
+    assert_eq!((p.items[0].id.as_str(), p.items[0].count), ("b", 2));
+    rows.as_array_mut()
+        .unwrap()
+        .push(json!({"type":"profession_item_substitutions","item":"b","sub":[{"new":["a"]}]}));
+    assert!(parse(&rows)
+        .unwrap()
+        .create(&data, &CharacterOptions::default(), 0)
+        .is_err());
+    rows[5]["copy-from"] = json!("unemployed");
+    assert!(parse(&rows).is_err());
+}
+
+/// Check every valid scenario and profession pair twice against the real item
+/// catalog. Freeform mode isolates definitions from the point budget.
+#[test]
+#[ignore = "extended BN starting equipment sweep"]
+fn every_permitted_profession_resolves_real_starting_items() {
+    let (data, catalog) = checkout();
+    let mut n = 0;
+    for scene in catalog.scenarios.keys() {
+        for job in catalog
+            .professions
+            .keys()
+            .filter(|id| catalog.permits(scene, id))
+        {
+            for female in [false, true] {
+                let c = CharacterOptions {
+                    female,
+                    freeform: true,
+                    ..options(scene, job)
+                };
+                let p = catalog
+                    .create(data, &c, 42)
+                    .unwrap_or_else(|e| panic!("{scene} {job} {e:#}"));
+                assert!(p.items.iter().all(|i| i.count > 0 && data.has_item(&i.id)));
+                p.survivor(data).validate(data).unwrap();
+                let mut w = fresh();
+                let gear = w
+                    .equip_profile(&p)
+                    .unwrap_or_else(|e| panic!("{scene} {job} {e:#}"));
+                assert_eq!(
+                    w.instances().count(),
+                    gear.worn.len()
+                        + gear.carried.len()
+                        + gear.ground.len()
+                        + usize::from(gear.wielded.is_some())
+                );
+                assert!(gear
+                    .ground
+                    .iter()
+                    .all(|&id| w.pickup_preview(id) != Outcome::NeedsContainer));
+                assert!(w.load().volume_ml <= w.load().storage_ml);
+                n += 1;
+            }
+        }
+    }
+    assert_eq!(n, 6_246);
+}
+
+fn fresh() -> World<'static> {
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["........"],"fill_ter":"t_floor"})).unwrap();
+    let mut world = World::new(spec.build(&checkout().0).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    world.set_manual_pickup(true);
+    world
+}
+
+fn gear_id(w: &World<'_>, name: &str) -> u64 {
+    w.instances()
+        .find(|it| w.item_id(it.kind) == name)
+        .expect("missing equipment")
+        .id
+}
+
+fn bytes(w: &World<'_>) -> Vec<u8> {
+    serde_json::to_vec(&w.snapshot().unwrap()).unwrap()
+}
+
+/// Equip a real soldier and fire a round. Saving and reloading must preserve
+/// the fitted magazine's number and the distinct spare magazines in the vest.
+#[test]
+fn issued_rifle_and_spares_have_independent_loads() {
+    let p = start(options("evacuee", "soldier")).unwrap();
+    let mut w = fresh();
+    let loot = w.place_single_by_id(Point { x: 1, y: 0 }, "m4a1").unwrap();
+    let kit = w.equip_profile(&p).unwrap();
+    assert_eq!(w.survivor(), Some(p.survivor(&checkout().0)));
+    assert_eq!(w.weapon_instance(), kit.wielded);
+    assert_ne!(w.weapon_instance(), Some(loot));
+    assert_eq!(w.worn_armor_ids().collect::<Vec<_>>(), kit.worn);
+    assert!(kit.worn.contains(&gear_id(&w, "molle_pack")));
+    assert!(!w.instance(gear_id(&w, "ear_plugs")).unwrap().equipped);
+    assert_eq!(
+        w.battery(gear_id(&w, "light_disposable_cell"))
+            .unwrap()
+            .charges,
+        300
+    );
+    let gun = w.wielded_ranged().unwrap();
+    assert_eq!(w.item_id(gun.weapon), "m4a1");
+    assert_eq!((gun.rounds, gun.capacity), (30, 30));
+    assert_eq!(kit.installed, [gun.magazine_id.unwrap()]);
+    assert_eq!(w.item_id(gun.ammo.unwrap()), "556");
+    let spare: Vec<_> = kit
+        .carried
+        .iter()
+        .filter_map(|&id| w.magazine_load(id))
+        .collect();
+    assert_eq!(spare, [(gun.ammo.unwrap(), 30); 2]);
+    assert_eq!(w.elapsed_moves(), 0);
+    assert!(w.last_pickups().is_empty());
+    let mut resumed = w.clone();
+    assert_eq!(w.apply(Action::Shoot(Point { x: 5, y: 0 })), Outcome::Fired);
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 29);
+    resumed
+        .restore_snapshot(
+            &serde_json::from_slice(&bytes(&w)).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap();
+    assert_eq!(bytes(&resumed), bytes(&w));
+    assert_eq!(resumed.apply(Action::Unload), Outcome::Unloaded);
+    assert_eq!(
+        resumed.magazine_load(kit.installed[0]),
+        Some((gun.ammo.unwrap(), 29))
+    );
+}
+
+/// Issue the default water in a real bottle, drink it and keep the original
+/// empty vessel. The lighter's explicit charges must survive a checkpoint.
+#[test]
+fn starting_water_and_tool_charges_remain_usable() {
+    let p = start(CharacterOptions::default()).unwrap();
+    let mut w = fresh();
+    let kit = w.equip_profile(&p).unwrap();
+    w.enable_needs().unwrap();
+    let bottle = gear_id(&w, "bottle_plastic");
+    let water = w.contents(bottle).unwrap();
+    assert_eq!(kit.liquids, [water.id]);
+    assert_eq!(w.item_id(water.kind), "water_clean");
+    assert_eq!(w.food(bottle).unwrap().portions, 1);
+    let lighter = gear_id(&w, "lighter");
+    assert_eq!(w.tool_charges(lighter), Some(25));
+    let mut resumed = w.clone();
+    assert!(matches!(
+        w.apply(Action::Consume(bottle)),
+        Outcome::Consumed(_)
+    ));
+    assert!(w.contents(bottle).is_none());
+    assert!(w.instance(bottle).is_some());
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(resumed.tool_charges(lighter), Some(25));
+    assert_eq!(bytes(&w), bytes(&resumed));
+}
+
+/// A late invalid id must leave every counter and the original health
+/// settings unchanged. A second issue must not duplicate a valid outfit.
+#[test]
+fn starting_gear_is_atomic_and_inventory_limits_apply() {
+    let mut p = start(CharacterOptions::default()).unwrap();
+    let mut w = fresh();
+    let snapshot = bytes(&w);
+    let last = p.items.last_mut().unwrap();
+    last.contents.push(crt_core::character::StartingItem {
+        id: "invalid".into(),
+        count: 1,
+        ..Default::default()
+    });
+    assert!(w.equip_profile(&p).is_err());
+    assert_eq!(bytes(&w), snapshot);
+    let mut p = start(CharacterOptions::default()).unwrap();
+    p.items.retain(|i| i.id == "pockknife" || i.id == "lighter");
+    let kit = w.equip_profile(&p).unwrap();
+    let lighter = gear_id(&w, "lighter");
+    assert_eq!(kit.ground, [lighter]);
+    assert_eq!(w.instance(lighter).unwrap().position, Some(w.player()));
+    assert_eq!(w.pickup_preview(lighter), Outcome::NoStorage);
+    let snapshot = bytes(&w);
+    assert!(w.equip_profile(&p).is_err());
+    assert_eq!(bytes(&w), snapshot);
+    w.set_manual_pickup(false);
+    assert!(matches!(
+        w.apply(Action::Pickup(lighter)),
+        Outcome::PickedUp(_)
+    ));
+    assert_eq!(w.instance(lighter).unwrap().position, None);
+    assert_eq!(w.tool_charges(lighter), Some(25));
+    assert!(w.equip_profile(&p).is_err());
+}
+
+/// Training a new skill costs focus. Crossing a threshold changes the
+/// actual attack time, and restoring keeps the new level and exercise RNG.
+#[test]
+fn learning_changes_live_costs_and_rejects_unearned_levels() {
+    let profile = start(CharacterOptions::default()).unwrap();
+    let setup = || {
+        let mut w = fresh();
+        w.equip_profile(&profile).unwrap();
+        w.enable_needs().unwrap();
+        w.enable_training(&profile).unwrap();
+        w
+    };
+    let mut w = setup();
+    let cost = w.attack_cost();
+    assert_eq!(w.practice("melee", 100, 10), 100);
+    assert_eq!(w.survivor().unwrap().melee, 1);
+    assert!(w.attack_cost() < cost);
+    assert_eq!(w.training().unwrap().focus, 99);
+    assert_eq!(w.practice("melee", 200, 0), 0);
+    let checkpoint = w.snapshot().unwrap();
+    let mut restored = setup();
+    restored
+        .restore_snapshot(&checkpoint, |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&restored), bytes(&w));
+    for actor in [&mut w, &mut restored] {
+        actor.adjust_morale(60);
+        actor.advance_time(120_000).unwrap();
+        actor.practice("firstaid", 30, 10);
+    }
+    assert!(w.training().unwrap().focus > 100);
+    assert_eq!(bytes(&restored), bytes(&w));
+    for (path, value) in [
+        ("/training/focus", json!(401)),
+        ("/training/experience", json!(99)),
+        ("/training/skills/melee", json!(2)),
+        ("/training/practice/melee", json!(400)),
+        ("/training/stats/intelligence", json!(20)),
+        ("/survivor/melee", json!(0)),
+    ] {
+        let mut invalid = serde_json::to_value(&checkpoint).unwrap();
+        *invalid.pointer_mut(path).unwrap() = value;
+        let invalid = serde_json::from_value(invalid).unwrap();
+        assert!(
+            setup()
+                .restore_snapshot(&invalid, |_| unreachable!())
+                .is_err(),
+            "{path}"
+        );
+    }
+}
+
+/// Exercise both learning traits against an ordinary survivor. Check that
+/// fatigue limits focus even at high morale, including each BN boundary.
+#[test]
+fn traits_intelligence_and_fatigue_affect_learning() {
+    use crt_core::character::{equilibrium, Training};
+    for (id, intelligence, expected) in [("FASTLEARNER", 12, 135), ("SLOWLEARNER", 6, 75)] {
+        let profile = start(CharacterOptions {
+            traits: vec![id.into()],
+            stats: Attributes {
+                intelligence,
+                ..Attributes::default()
+            },
+            freeform: true,
+            ..CharacterOptions::default()
+        })
+        .unwrap();
+        let mut learning = Training::new(&profile, 42);
+        assert_eq!(learning.effective_focus(), expected);
+        assert_eq!(learning.gain("fabrication", 100, 10), u32::from(expected));
+        assert_eq!(learning.level("fabrication"), u8::from(expected >= 100));
+    }
+    for (fatigue, target) in [(190, 250), (191, 80), (383, 60), (575, 40), (1000, 20)] {
+        assert_eq!(equilibrium(350, fatigue), target);
+    }
+    assert_eq!(equilibrium(-200, 0), 1);
+    assert_eq!(equilibrium(3150, 0), 400);
+}
+
+/// Resolve the actual BN start location records. Inheritance retains the
+/// house pool and PREFIX requires a separator after the complete base.
+#[test]
+fn start_location_variants_resolve_supported_map_ids() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let (_, maps) = Catalog::load_with_maps(&root).unwrap();
+    let (_, characters) = checkout();
+    let houses = characters.start_maps("sloc_house", &maps);
+    assert!(houses.contains(&"house_01".to_owned()));
+    assert_eq!(houses, characters.start_maps("sloc_house_boarded", &maps));
+    let sites = characters.start_maps("sloc_cemetery", &maps);
+    assert!(sites.contains(&"cemetery_4square_00".to_owned()));
+    assert!(sites.contains(&"Cemetery_1b".to_owned()));
+    assert!(!sites.contains(&"cemetery_small".to_owned()));
+    assert!(characters.start_maps("sloc_hospital", &maps).is_empty());
+}
+
+/// Install every scenario site on several valley layouts. An unsupported
+/// site must leave a playable route home and all four exits intact.
+#[test]
+#[ignore = "extended scenario start and travel sweep"]
+fn all_scenario_locations_leave_a_route_out_of_the_valley() {
+    use crt_core::{
+        overmap::{Frontier, Overmap, RegionCoord, Site},
+        Direction::*,
+        Distance,
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let (data, maps) = Catalog::load_with_maps(&root).unwrap();
+    let (_, characters) = checkout();
+    let sites: Vec<_> = characters
+        .start_locations()
+        .map(|loc| (loc, characters.start_maps(loc, &maps)))
+        .collect();
+    let supported = sites.iter().filter(|(_, ids)| !ids.is_empty()).count();
+    eprintln!(
+        "{} locations, {supported} with matching map ids",
+        sites.len()
+    );
+    for seed in [0, 42, 12345, u64::MAX] {
+        let valley = Overmap::new(seed);
+        let home = valley.landmark(Site::Shelter).unwrap();
+        let fresh = World::new(valley.generate(&data).unwrap(), home).unwrap();
+        let plan = Frontier::new(seed);
+        let mut fallback = Vec::new();
+        for (loc, ids) in &sites {
+            let mut w = fresh.clone();
+            let start = w.start_in_valley(&valley, &maps, loc, ids).unwrap();
+            if start.fallback {
+                fallback.push(*loc);
+            }
+            assert_eq!(start.position, w.player());
+            assert!(
+                w.map()
+                    .route(start.position, home, Distance::Circular)
+                    .is_some(),
+                "{loc} {seed}"
+            );
+            for dir in [North, East, South, West] {
+                assert!(
+                    plan.exit(RegionCoord::VALLEY, w.map(), dir).is_some(),
+                    "{loc} {seed} {dir:?}"
+                );
+            }
+            let mut restored = w.clone();
+            restored
+                .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+                .unwrap();
+            assert_eq!(bytes(&restored), bytes(&w), "{loc} {seed}");
+        }
+        eprintln!("seed {seed}, {} alternate starts", fallback.len());
+    }
+}

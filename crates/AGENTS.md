@@ -122,3 +122,9 @@
 - Register new input in both the live controls and the saved action
   allowlist. Reopen the slot in another process and save to the same path
   again. A first write alone does not exercise the overwrite check.
+- A starting profession can already wield a loaded rifle. With an explicit
+  ranged kit, verify both guns, the original magazine id and the exact
+  remaining rounds after reload. Record only the explicitly selected kit.
+- Verify location matchers against the available map ids. For PREFIX,
+  `cemetery_4square` matches `cemetery_4square_00`, while `cemetery_small`
+  alone cannot match the identical token. Some starts use hardcoded mapgen.

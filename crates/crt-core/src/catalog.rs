@@ -7,6 +7,7 @@ mod food;
 mod injury;
 mod items;
 mod monsters;
+pub(crate) mod optional;
 mod protection;
 mod ranged;
 mod stamina;
@@ -157,6 +158,7 @@ pub struct Definition {
 /// Base-game definitions indexed separately, as in BN's two generic factories.
 #[derive(Debug)]
 pub struct Catalog {
+    source: Option<PathBuf>,
     terrain: Definitions,
     furniture: Definitions,
     items: items::ItemCatalog,
@@ -239,9 +241,10 @@ impl Catalog {
                 .with_context(|| file.display().to_string())?;
         }
         let mut maps = sources.maps.take().unwrap_or_default();
-        let catalog = sources
+        let mut catalog = sources
             .resolve()
             .with_context(|| format!("loading {}", root.display()))?;
+        catalog.source = Some(root.to_owned());
         maps.finish(&catalog);
         Ok((catalog, maps))
     }
@@ -251,6 +254,12 @@ impl Catalog {
         let mut sources = Sources::default();
         sources.add(text, Path::new("<memory>"))?;
         sources.resolve()
+    }
+
+    /// Optional data sets such as professions use the same root as the
+    /// active mission, even when a save is loaded from another directory.
+    pub fn source(&self) -> Option<&Path> {
+        self.source.as_deref()
     }
 
     pub fn terrain(&self, id: &str) -> Option<&Definition> {
@@ -604,6 +613,7 @@ impl Sources {
             "no terrain, furniture, concrete item or monster definitions"
         );
         let mut catalog = Catalog {
+            source: None,
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             groups: self.groups,

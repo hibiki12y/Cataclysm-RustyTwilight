@@ -88,6 +88,17 @@ impl<'a> Map<'a> {
             .apply(self.catalog, &mut self.cells, rng);
     }
 
+    /// Bake a scenario site into the initial terrain. A subsequent save
+    /// verifies the composed map before applying any player-made changes.
+    pub(crate) fn install_site(&mut self, origin: Point, site: &Self) {
+        for y in 0..site.height {
+            let row = usize::from(origin.y + y) * usize::from(self.width) + usize::from(origin.x);
+            let first = usize::from(y) * usize::from(site.width);
+            let length = usize::from(site.width);
+            self.cells[row..row + length].copy_from_slice(&site.cells[first..first + length]);
+        }
+    }
+
     pub fn width(&self) -> u16 {
         self.width
     }

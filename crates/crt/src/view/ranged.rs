@@ -120,14 +120,18 @@ impl View {
                 " WASD O/C door / reach . wait M map G path I bag F treat",
             )
         };
-        [
-            first.into(),
+        let second = if game.character().is_some() {
+            tr(
+                " * 조준 : 장전 - 해제 ? 전투 % 인물 P 저장 R 리셋 Q 종료",
+                " * aim : load - unload ? log % bio P save R reset Q quit",
+            )
+        } else {
             tr(
                 " * 조준 : 장전 - 빼기 ? 전투 P 저장 R 재시작 Q 종료",
                 " * aim : load - unload ? log P save R reset Q quit",
             )
-            .into(),
-        ]
+        };
+        [first.into(), second.into()]
     }
 
     pub(super) fn impact_line(&self, game: &Mission, cols: u16) -> Option<String> {

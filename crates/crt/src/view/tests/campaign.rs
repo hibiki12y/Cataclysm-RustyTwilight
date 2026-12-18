@@ -1,5 +1,6 @@
 //! Exercise the campaign through ordinary keys and rendered terminal frames.
 
+mod character;
 mod needs;
 mod senses;
 

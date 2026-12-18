@@ -1,0 +1,731 @@
+{
+  "game": {
+    "format": "crt-save-v2",
+    "version": "0.23.0",
+    "seed": 42,
+    "campaign": true,
+    "campaign_rules": "senses",
+    "clock": {
+      "day": null,
+      "hour": 0,
+      "season_days": null
+    },
+    "survival": true,
+    "survivor": {
+      "strength": 8,
+      "dexterity": 8,
+      "melee": 0,
+      "stamina": 10000
+    },
+    "shelter_item": "bat_metal_bolted",
+    "pickup": "automatic",
+    "weapon_wear": "normal",
+    "injury_start": {
+      "wound": null
+    },
+    "combat": true,
+    "ranged": true,
+    "actions": "^&",
+    "menu": {
+      "sort": "id",
+      "filter": "",
+      "editing": false,
+      "id": null,
+      "typing_id": false,
+      "count": null,
+      "aiming": false
+    },
+    "mode": "rest",
+    "guide": false,
+    "rules": 13509263018986722997,
+    "state": {
+      "world": {
+        "active": "valley",
+        "zones": [
+          {
+            "id": "valley",
+            "map": {
+              "width": 120,
+              "height": 120,
+              "initial": 3117290470330440776,
+              "changes": []
+            },
+            "player": {
+              "x": 101,
+              "y": 77
+            },
+            "charger": {
+              "x": 101,
+              "y": 77
+            },
+            "paused_at": 200,
+            "unplaced": 0,
+            "monsters": [
+              {
+                "slot": 0,
+                "kind": {
+                  "id": "mon_zombie",
+                  "dynamic": false
+                },
+                "rules": 7078117450037034601,
+                "position": {
+                  "x": 66,
+                  "y": 10
+                },
+                "hp": 80,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 1,
+                "kind": {
+                  "id": "mon_zombie",
+                  "dynamic": false
+                },
+                "rules": 7078117450037034601,
+                "position": {
+                  "x": 5,
+                  "y": 34
+                },
+                "hp": 80,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 2,
+                "kind": {
+                  "id": "mon_zombie_tough",
+                  "dynamic": false
+                },
+                "rules": 2847560461451205207,
+                "position": {
+                  "x": 114,
+                  "y": 34
+                },
+                "hp": 100,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 3,
+                "kind": {
+                  "id": "mon_zombie_rot",
+                  "dynamic": false
+                },
+                "rules": 6651725931696180569,
+                "position": {
+                  "x": 36,
+                  "y": 60
+                },
+                "hp": 55,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 4,
+                "kind": {
+                  "id": "mon_zombie_rot",
+                  "dynamic": false
+                },
+                "rules": 6651725931696180569,
+                "position": {
+                  "x": 108,
+                  "y": 60
+                },
+                "hp": 55,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 5,
+                "kind": {
+                  "id": "mon_zombie",
+                  "dynamic": false
+                },
+                "rules": 7078117450037034601,
+                "position": {
+                  "x": 42,
+                  "y": 82
+                },
+                "hp": 80,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 6,
+                "kind": {
+                  "id": "mon_zombie",
+                  "dynamic": false
+                },
+                "rules": 7078117450037034601,
+                "position": {
+                  "x": 53,
+                  "y": 82
+                },
+                "hp": 80,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": null
+              },
+              {
+                "slot": 7,
+                "kind": {
+                  "id": "mon_zombie",
+                  "dynamic": false
+                },
+                "rules": 7078117450037034601,
+                "position": {
+                  "x": 101,
+                  "y": 82
+                },
+                "hp": 80,
+                "bleeding": 0,
+                "bleed_seconds": 0,
+                "credit": 0,
+                "last_seen": [
+                  {
+                    "x": 101,
+                    "y": 77
+                  },
+                  700
+                ]
+              }
+            ],
+            "ground": [
+              {
+                "object": {
+                  "id": 1,
+                  "kind": "medium_battery_cell",
+                  "count": 1,
+                  "position": {
+                    "x": 42,
+                    "y": 77
+                  },
+                  "charges": 0,
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 2,
+                  "kind": "bat",
+                  "count": 1,
+                  "position": {
+                    "x": 100,
+                    "y": 77
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 3,
+                  "kind": "cudgel",
+                  "count": 1,
+                  "position": {
+                    "x": 99,
+                    "y": 77
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 4,
+                  "kind": "2h_flail_wood",
+                  "count": 1,
+                  "position": {
+                    "x": 98,
+                    "y": 77
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 5,
+                  "kind": "jacket_leather",
+                  "count": 1,
+                  "position": {
+                    "x": 102,
+                    "y": 77
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 6,
+                  "kind": "kevlar",
+                  "count": 1,
+                  "position": {
+                    "x": 103,
+                    "y": 77
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 7,
+                  "kind": "bandages",
+                  "count": 3,
+                  "position": {
+                    "x": 66,
+                    "y": 6
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 8,
+                  "kind": "bandages",
+                  "count": 3,
+                  "position": {
+                    "x": 5,
+                    "y": 30
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 9,
+                  "kind": "bandages",
+                  "count": 3,
+                  "position": {
+                    "x": 53,
+                    "y": 78
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 10,
+                  "kind": "bandages",
+                  "count": 3,
+                  "position": {
+                    "x": 101,
+                    "y": 78
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 11,
+                  "kind": "bat",
+                  "count": 1,
+                  "position": {
+                    "x": 53,
+                    "y": 78
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 12,
+                  "kind": "bat_metal_bolted",
+                  "count": 1,
+                  "position": {
+                    "x": 101,
+                    "y": 76
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 13,
+                  "kind": "bat_metal_bolted",
+                  "count": 1,
+                  "position": {
+                    "x": 101,
+                    "y": 76
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 14,
+                  "kind": "canteen",
+                  "count": 1,
+                  "position": {
+                    "x": 101,
+                    "y": 76
+                  },
+                  "liquid": [
+                    15,
+                    "water_clean",
+                    6
+                  ],
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 16,
+                  "kind": "apple",
+                  "count": 1,
+                  "position": {
+                    "x": 101,
+                    "y": 76
+                  },
+                  "damage": 0
+                }
+              },
+              {
+                "object": {
+                  "id": 17,
+                  "kind": "crackers",
+                  "count": 1,
+                  "position": {
+                    "x": 101,
+                    "y": 76
+                  },
+                  "damage": 0
+                }
+              }
+            ]
+          }
+        ],
+        "elapsed_moves": 200,
+        "inventory": {
+          "last_id": 17,
+          "carried": [],
+          "weapon": null,
+          "worn": [],
+          "shield_side": null
+        },
+        "item_rules": 18135974245044886213,
+        "survivor": {
+          "strength": 8,
+          "dexterity": 8,
+          "melee": 0,
+          "stamina": 10000
+        },
+        "needs": {
+          "stored_kcal": 17400,
+          "healthy_kcal": 17500,
+          "stomach_kcal": 0,
+          "hunger": 100,
+          "thirst": 0,
+          "fatigue": 0,
+          "sleep_deprivation": 0,
+          "health": 0,
+          "stimulant": 0,
+          "sickness_seconds": 0,
+          "bloated_seconds": 0,
+          "parasites": false,
+          "death": null,
+          "rolls": 7954875798926619204
+        },
+        "senses": {
+          "rules": 11526822392287425704,
+          "light_on": true,
+          "battery_moves": 999800,
+          "zones": {
+            "valley": {
+              "memory": {
+                "8255": ".",
+                "8256": ".",
+                "8257": ".",
+                "8258": ".",
+                "8259": ".",
+                "8260": ".",
+                "8376": ".",
+                "8377": ".",
+                "8378": ".",
+                "8379": ".",
+                "8380": ".",
+                "8497": ".",
+                "8498": ".",
+                "8499": ".",
+                "8500": ".",
+                "8617": ".",
+                "8618": ".",
+                "8619": ".",
+                "8620": ".",
+                "8630": ".",
+                "8738": ".",
+                "8739": ".",
+                "8740": ".",
+                "8749": ".",
+                "8750": "7",
+                "8857": "┌",
+                "8858": "─",
+                "8859": "\"",
+                "8860": "\"",
+                "8861": "─",
+                "8867": ".",
+                "8868": ".",
+                "8869": ".",
+                "8870": "7",
+                "8977": "│",
+                "8978": "#",
+                "8979": "#",
+                "8980": ".",
+                "8981": ".",
+                "8985": "│",
+                "8986": ".",
+                "8987": ".",
+                "8988": ".",
+                "8989": ".",
+                "9097": "│",
+                "9098": "#",
+                "9099": "#",
+                "9100": ".",
+                "9101": ".",
+                "9102": "│",
+                "9104": ".",
+                "9105": "\"",
+                "9106": ".",
+                "9217": "│",
+                "9218": ".",
+                "9219": ".",
+                "9220": ".",
+                "9221": ".",
+                "9222": "+",
+                "9223": ".",
+                "9224": ".",
+                "9225": "│",
+                "9332": ",",
+                "9333": "#",
+                "9334": "#",
+                "9335": ".",
+                "9336": ".",
+                "9337": "\"",
+                "9338": ".",
+                "9339": ".",
+                "9340": ".",
+                "9341": ".",
+                "9342": ".",
+                "9343": ".",
+                "9344": ".",
+                "9345": "│",
+                "9452": ".",
+                "9453": ",",
+                "9454": ",",
+                "9455": "#",
+                "9456": ".",
+                "9457": "\"",
+                "9458": ".",
+                "9459": "#",
+                "9460": ".",
+                "9461": ".",
+                "9462": "#",
+                "9463": "#",
+                "9464": ".",
+                "9465": "\"",
+                "9466": ".",
+                "9467": ".",
+                "9468": ".",
+                "9469": ".",
+                "9470": ".",
+                "9575": "7",
+                "9577": "│",
+                "9578": ".",
+                "9579": "H",
+                "9580": ".",
+                "9581": ".",
+                "9582": ".",
+                "9583": ".",
+                "9584": ".",
+                "9585": "\"",
+                "9586": ".",
+                "9587": ".",
+                "9588": ".",
+                "9589": "7",
+                "9697": "│",
+                "9698": "{",
+                "9699": "{",
+                "9700": ".",
+                "9701": ".",
+                "9702": ".",
+                "9703": "#",
+                "9704": "#",
+                "9705": "│",
+                "9706": ".",
+                "9707": ".",
+                "9708": ":",
+                "9709": ".",
+                "9710": ".",
+                "9819": "─",
+                "9820": "─",
+                "9821": "+",
+                "9822": "─",
+                "9823": "─",
+                "9824": "─",
+                "9825": "┘",
+                "9827": ".",
+                "9828": ".",
+                "9829": "#",
+                "9830": ",",
+                "9949": "#",
+                "9950": "7",
+                "10070": "7"
+              },
+              "trail": {},
+              "sounds": [
+                {
+                  "position": {
+                    "x": 101,
+                    "y": 77
+                  },
+                  "volume": 81,
+                  "at": 100
+                }
+              ]
+            }
+          }
+        },
+        "hp": 100,
+        "injuries": {
+          "parts": [
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            }
+          ],
+          "pain": 0
+        },
+        "running": false,
+        "square_distance": false,
+        "manual_pickup": false,
+        "dangerous_pickups": false,
+        "weapon_wear": "normal",
+        "kills": 0,
+        "streams": {
+          "combat": 42,
+          "drops": 42,
+          "hits": 7523672605755273822,
+          "wear": 8603389807016701517,
+          "shields": 8316012596270756420,
+          "injuries": 7597126674084885060
+        },
+        "combat": {
+          "rolls": 7882825905530171972,
+          "armor": 7021795094451679812,
+          "dodge_turn": 0,
+          "dodges": 0,
+          "report": null
+        },
+        "ranged": {
+          "rolls": 8241990183426486852,
+          "aim": null,
+          "recoil": 4658815484840378368,
+          "explosives": [],
+          "report": null
+        },
+        "feedback": {
+          "damage_taken": 0,
+          "blocked_damage": 0,
+          "damage_dealt": 0,
+          "last_hit": null,
+          "target": null,
+          "pickups": [],
+          "wear": null,
+          "healed": 0,
+          "treated": null,
+          "stopped_running": false
+        }
+      },
+      "phase": "exploring",
+      "battery": {
+        "x": 42,
+        "y": 77
+      },
+      "last": [
+        "shouted",
+        100
+      ],
+      "committed": 2
+    }
+  },
+  "checksum": 13396025202140485394
+}

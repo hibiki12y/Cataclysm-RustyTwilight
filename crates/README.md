@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.23.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.24.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. Cargo는 Rust 코드만 빌드합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -99,6 +99,35 @@ cargo run --quiet --locked -- --load light-v023.json --replay '1^'
 각 적의 시력·청각·후각과 추적 규칙에 따라 표적을 결정합니다. 현재는 한 층 안에서 계산하며 BN의 모든 조명·소음 보정을 재현하지 않습니다.
 `--replay`는 디버깅을 위해 숨은 적과 물건도 포함하고 `visible`로 구분합니다. `senses.known_tiles`는 현재 지역에서 한 번이라도 본 칸 수입니다.
 v0.22.0부터 이어 온 캠페인은 음식과 수면을 유지하고 감각 규칙은 추가하지 않습니다.
+
+## 생존자 만들기와 기술 훈련
+
+`--list-scenarios`로 시나리오를 찾고 `--list-professions --scenario ID`로 그곳에서 선택할 수 있는 직업을 확인하세요.
+`--list-traits`와 `--list-skills`는 특성과 기술 ID를 보여 줍니다. `--character-info`로 시작 장비와 점수를 먼저 확인할 수 있습니다.
+새 캠페인에서 **%**로 캐릭터 화면을 여닫습니다. **[**와 **]**로 능력치·기술·특성을 전환하고 **J**와 **K**로 목록을 스크롤합니다.
+
+```sh
+cargo run --quiet --locked -- --character-info --profession firefighter --intelligence 10 --skill melee:3
+cargo run --quiet --locked -- --campaign --scenario missed --profession neighborhood_watch --replay '%'
+cargo run --quiet --locked -- --campaign --profession soldier --replay '%]j' --save skills-v024.json
+cargo run --quiet --locked -- --load skills-v024.json --replay '%*d+.'
+```
+
+소방관의 근접 기술은 구매한 3레벨을 합쳐 7이 됩니다. 군인은 지급 소총을 장전한 채 시작합니다.
+기술 화면을 저장하고 다시 불러와 동쪽으로 한 발 쏘면 29발이 남고 소총 숙련도가 10 오릅니다.
+
+`--female`, `--age N`, `--start-location ID`로 배경을 조정하고 `--strength`, `--dexterity`, `--intelligence`, `--perception`으로 능력치를 정합니다.
+`--trait ID`와 `--skill ID:레벨`은 서로 다른 항목에 반복할 수 있습니다. `--freeform`은 점수 제한을 해제합니다.
+별도 캐릭터 설정이 없으면 기존 계곡의 장비와 위치로 시작합니다.
+
+[캐릭터 생성](crt-core/src/character/mod.rs)은 직업 274종·시나리오 40종·특성 765종·기술 28종을 읽습니다.
+시작 특성은 200종이며 허용되는 직업과 시나리오 조합은 3,123개입니다. 능력치는 4~20, 구매 기술은 2~10레벨입니다.
+[시작 위치](crt-core/src/world/start_site.rs)는 계곡의 자연 구역 한 곳에 해당 지도를 배치하고 대피소까지 갈 수 있는 칸을 고릅니다.
+하드코딩된 지도나 특수 배치가 필요한 장소를 생성하지 못하면 들판이나 숲, 대피소로 대체하고 `start_site.fallback`에 표시합니다.
+대피소의 식량은 원래 위치에 남습니다. `--ranged-kit`을 추가하면 지급 무기는 수납하거나 바닥에 놓고 추가 무기를 듭니다.
+[성장 규칙](crt-core/src/character/training.rs)은 기술별로 `100 × (현재 레벨 + 1)²`만큼 연습하면 레벨을 올리고 초과분을 버립니다.
+지능·특성·사기·통증·피로가 학습에 영향을 줍니다. 행동별 숙련도와 사기 변화량은 CRT 규칙입니다. 모든 특성의 개별 효과를 구현한 단계는 아닙니다.
+이전 캠페인은 원래 규칙으로 이어갑니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -678,7 +707,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.23.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.22.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.24.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.23.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.
@@ -1041,7 +1070,7 @@ cargo run --quiet --locked -- --replay "dd wwwww wwwww dddddd dddddd dddddd"
 just crt-compare
 ```
 
-[Rust 비교 프로그램](crt-core/examples/compare_bn.rs)은 기준 커밋에서 총 64,283건을 대조합니다.
+[Rust 비교 프로그램](crt-core/examples/compare_bn.rs)은 기준 커밋에서 총 64,448건을 대조합니다. 그중 165건은 사기·피로에 따른 집중력과 기술 성장 경계값입니다.
 음식과 음료 992종 각각의 열량, 갈증 변화, 분량, 보존 시간 등 12개 값을 비교합니다.
 기본 1년 동안 자정, 일출, 정오와 일몰 부근의 시각 2,285개를 골라 날짜와 낮·밤 전환, 달의 위상과 두 종류의 광량, 1분·7분·1시간·하루 주기 경계를 확인합니다.
 지형 815종과 가구 495종의 비용·기호·문 전환·플래그, 49×49 영역의 선분 2,401개, 이동 196가지,
@@ -1089,7 +1118,7 @@ cargo run --locked -p crt-core --example compare_bn -- test_user_dir_crt/crt-ref
 
 ## 다음 이식 단위
 
-[다음 이식 계획](../todo.md)은 월드 상태의 직접 저장과 복구, 주변 지역 탐험과 장기 생존을 다룹니다.
+[이식 계획](../todo.md)에서 각 버전의 검증 결과와 다음 이식 대상을 확인할 수 있습니다.
 
 원본을 갱신할 때는 `git fetch upstream` 후 기준 커밋과 새 `upstream/main` 사이의
 `src/map`, `src/mapgen`, `src/regional_settings.cpp`, `src/math`, `data/json` 변경을 확인합니다.

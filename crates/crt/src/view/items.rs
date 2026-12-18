@@ -23,6 +23,15 @@ impl View {
                 return format!("{rounds}{}", self.language.text("발", " rd"));
             }
         }
+        if game.character().is_some() {
+            if let Some(charges) = world.tool_charges(it.id) {
+                let capacity = world
+                    .item_definition(it.kind)
+                    .expect("tool definition")
+                    .tool_capacity;
+                return format!("{charges}/{capacity}");
+            }
+        }
         battery_level(game, it.id).unwrap_or_else(|| format!("×{}", it.count))
     }
 

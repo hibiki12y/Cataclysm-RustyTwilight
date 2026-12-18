@@ -34,8 +34,9 @@ pub(crate) const SIDES: [Direction; 4] = [
 pub enum CampaignRules {
     Original,
     Provisions,
-    #[default]
     Senses,
+    #[default]
+    Character,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -62,6 +63,10 @@ pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
 #[derive(Clone)]
 pub struct Campaign<'a> {
     pub(crate) rules: CampaignRules,
+    pub(crate) start_site: Option<crt_core::StartSite>,
+    pub(crate) character: Option<std::sync::Arc<crt_core::character::CharacterProfile>>,
+    pub(crate) options: Option<crt_core::character::CharacterOptions>,
+    pub(crate) ranged_kit: Option<String>,
     pub(crate) calendar: crt_core::Calendar,
     pub(crate) clock_start: super::ClockStart,
     maps: &'a MapLibrary,
@@ -87,6 +92,10 @@ impl<'a> Campaign<'a> {
         }
         Ok(Self {
             rules,
+            character: None,
+            start_site: None,
+            options: None,
+            ranged_kit: None,
             calendar: clock_start.resolve()?,
             clock_start,
             maps,
@@ -150,6 +159,14 @@ impl<'a> Campaign<'a> {
 }
 
 impl Mission<'_> {
+    pub fn character(&self) -> Option<&crt_core::character::CharacterProfile> {
+        self.campaign.as_ref()?.character.as_deref()
+    }
+
+    pub fn training(&self) -> Option<&crt_core::character::Training> {
+        self.world.training()
+    }
+
     pub fn region_coord(&self) -> RegionCoord {
         RegionCoord::from_zone_id(self.world.active_zone()).unwrap_or(RegionCoord::VALLEY)
     }

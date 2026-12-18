@@ -28,7 +28,7 @@ impl World<'_> {
     /// Query an individual cell, including a discharged one lying on the ground.
     pub fn battery(&self, id: u64) -> Option<BatteryState> {
         let (_, batch) = self.items.batch(id)?;
-        let charges = batch.battery_charges?;
+        let charges = batch.stored_charges?;
         let stats = self.item_definition(batch.kind)?.battery?;
         Some(BatteryState {
             capacity: stats.capacity,
@@ -86,7 +86,7 @@ impl World<'_> {
         charge: bool,
     ) -> Result<Outcome, Outcome> {
         let (level, outcome) = self.plan_battery(id, amount, charge)?;
-        self.items.isolate(id).battery_charges = Some(level);
+        self.items.isolate(id).stored_charges = Some(level);
         Ok(outcome)
     }
 }

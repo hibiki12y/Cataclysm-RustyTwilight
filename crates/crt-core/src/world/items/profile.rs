@@ -1,0 +1,352 @@
+//! Materialize character creation choices through the normal inventory indexes.
+use std::cmp::Reverse;
+
+use anyhow::{ensure, Context, Result};
+
+use super::{ammunition::Load, Item, ItemInstance, World};
+use crate::{
+    character::{CharacterProfile, StartingEquipment, StartingItem},
+    Direction, Point,
+};
+
+struct Candidate {
+    item: ItemInstance,
+    wear: bool,
+    wield: bool,
+    prefer: bool,
+}
+
+struct Outfit {
+    origin: Point,
+    candidates: Vec<Candidate>,
+    issued: StartingEquipment,
+}
+
+impl World<'_> {
+    /// Install a starting profile before play. Validate on a copy so a bad id,
+    /// impossible quantity or late nested error cannot partly dress a survivor.
+    /// Existing floor loot and all simulation clocks are preserved.
+    pub fn equip_profile(&mut self, profile: &CharacterProfile) -> Result<StartingEquipment> {
+        ensure!(
+            self.elapsed_moves == 0 && self.hp > 0 && self.inventory().next().is_none(),
+            "starting equipment requires a new survivor with empty inventory"
+        );
+        let mut next = self.clone();
+        let survivor = profile.survivor(self.map.catalog());
+        if self.injuries.is_none() {
+            next.set_survivor(survivor)?;
+            next.enable_injuries()?;
+        } else {
+            ensure!(
+                self.survivor.is_some_and(|active| active
+                    == crate::Survivor {
+                        stamina: active.stamina,
+                        ..survivor
+                    }),
+                "starting survivor mismatch"
+            );
+        }
+        if !self.combat_enabled() {
+            next.enable_combat()?;
+        }
+        if !self.ranged_enabled() {
+            next.enable_ranged()?;
+        }
+        let origin = std::iter::once(self.player)
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| self.player.neighbor(d)),
+            )
+            .find(|&pos| self.can_drop_at(pos))
+            .context("no accessible square for starting equipment")?;
+        let mut outfit = Outfit {
+            origin,
+            candidates: Vec::new(),
+            issued: StartingEquipment::default(),
+        };
+        for item in &profile.items {
+            outfit.place(&mut next, item, 0)?;
+        }
+        let issued = outfit.equip(&mut next);
+        *self = next;
+        Ok(issued)
+    }
+
+    /// Remaining fuel of an integral tool. An empty tool is still a physical object.
+    pub fn tool_charges(&self, id: u64) -> Option<u32> {
+        let (_, batch) = self.items.batch(id)?;
+        let def = self.item_definition(batch.kind)?;
+        (def.tool_capacity > 0).then(|| {
+            batch
+                .stored_charges
+                .unwrap_or(def.tool_initial.min(def.tool_capacity))
+        })
+    }
+
+    /// Resolve the exact holder before allocating a detachable magazine.
+    fn starting_load(&mut self, id: u64, ammo: Item, quantity: Option<u16>) -> Result<Option<u64>> {
+        let data = self.map.catalog();
+        let kind = self.instance(id).expect("new item").kind;
+        let Some(round) = data.ammo_stats(ammo) else {
+            return Ok(None);
+        };
+        if quantity == Some(0) {
+            return Ok(None);
+        }
+        let required = quantity.unwrap_or(1);
+        let (holder, capacity) = if let Some(gun) = data.gun_stats(kind) {
+            if self.accepts_round(gun, None, ammo) {
+                (
+                    id,
+                    gun.clip_size.max(if gun.reload_and_shoot {
+                        gun.ammo_to_fire
+                    } else {
+                        0
+                    }),
+                )
+            } else {
+                let selection = gun
+                    .magazines
+                    .get(&round.ammo_type)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|name| {
+                        let mag = data.item_kind(name)?;
+                        let cap = data.magazine_stats(mag)?.capacity;
+                        (cap >= required && self.accepts_round(gun, Some(mag), ammo))
+                            .then_some((cap, name, mag))
+                    })
+                    .min();
+                let Some((cap, _, mag)) = selection else {
+                    return Ok(None);
+                };
+                let magazine = self.insert_items(mag, 1, None)?;
+                self.install_magazine(id, magazine);
+                (magazine, cap)
+            }
+        } else if let Some(mag) = data.magazine_stats(kind).filter(|m| m.accepts_ammo(round)) {
+            (id, mag.capacity)
+        } else {
+            return Ok(None);
+        };
+        let rounds = quantity.unwrap_or(capacity);
+        if rounds == 0 || rounds > capacity {
+            return Ok(None);
+        }
+        self.items.ammo.loads.insert(holder, Load { ammo, rounds });
+        Ok(Some(holder))
+    }
+}
+
+impl Outfit {
+    fn insert(
+        &mut self,
+        world: &mut World<'_>,
+        kind: Item,
+        count: u16,
+        gear: &StartingItem,
+        equip: bool,
+    ) -> Result<u64> {
+        ensure!(
+            self.candidates.len() < usize::from(u16::MAX),
+            "too many starting items"
+        );
+        let id = world.insert_items(kind, count, Some(self.origin))?;
+        let item = world.instance(id).expect("new starting item");
+        let auto = equip && !gear.flags.contains("no_auto_equip");
+        let prefer = gear.flags.contains("auto_wield");
+        self.candidates.push(Candidate {
+            item,
+            wear: auto && !prefer,
+            wield: auto,
+            prefer,
+        });
+        Ok(id)
+    }
+
+    fn place(&mut self, world: &mut World<'_>, gear: &StartingItem, depth: u8) -> Result<()> {
+        ensure!(
+            depth < 32 && (1..=u32::from(u16::MAX)).contains(&gear.count),
+            "invalid starting quantity or depth"
+        );
+        let data = world.map.catalog();
+        let resolve = |id: &str| {
+            data.item_kind(id)
+                .with_context(|| format!("unknown starting item {id}"))
+        };
+        let kind = resolve(&gear.id)?;
+        let def = data
+            .definition_for_item(kind)
+            .context("missing starting item definition")?;
+        let ammo = gear.ammo.as_deref().map(resolve).transpose()?;
+        let package = gear.container.as_deref().or(if def.liquid {
+            def.default_container.as_deref()
+        } else {
+            None
+        });
+        let vessel = package.map(resolve).transpose()?;
+        for _ in 0..gear.count {
+            let outer = vessel
+                .map(|v| self.insert(world, v, 1, gear, true))
+                .transpose()?;
+            let uses = gear
+                .charges
+                .unwrap_or(u32::from(def.default_charges.max(1)));
+            if def.liquid && def.count_by_charges {
+                if let Some(host) = outer {
+                    let capacity = world.remaining_charges(host, kind);
+                    if capacity > 0 {
+                        let mut remaining = u16::try_from(uses)?;
+                        ensure!(remaining > 0, "empty starting liquid");
+                        let mut host = host;
+                        loop {
+                            let n = remaining.min(capacity);
+                            self.issued.liquids.push(world.place_liquid(host, kind, n)?);
+                            remaining -= n;
+                            if remaining == 0 {
+                                break;
+                            }
+                            host =
+                                self.insert(world, vessel.expect("outer vessel"), 1, gear, true)?;
+                        }
+                        for child in &gear.contents {
+                            self.place(world, child, depth + 1)?;
+                        }
+                        continue;
+                    }
+                }
+            }
+            let count = if kind == Item::Bandage {
+                u16::try_from(uses)?
+            } else {
+                1
+            };
+            ensure!(count > 0, "empty starting pack");
+            let id = self.insert(world, kind, count, gear, outer.is_none())?;
+            if let Some(cell) = def.battery {
+                if let Some(level) = gear.charges {
+                    world.items.isolate(id).stored_charges = Some(level.min(cell.capacity));
+                }
+            } else if def.tool_capacity > 0 {
+                if let Some(level) = gear.charges {
+                    world.items.isolate(id).stored_charges = Some(level.min(def.tool_capacity));
+                }
+            } else if kind != Item::Bandage && def.count_by_charges {
+                let mut left = u16::try_from(uses)?;
+                ensure!(left > 0, "empty starting pack");
+                let mut pack = id;
+                let max = if data.ammo_stats(kind).is_some() {
+                    u16::MAX
+                } else {
+                    def.default_charges
+                };
+                while left > 0 {
+                    let n = left.min(max);
+                    if n != def.default_charges {
+                        world.items.portions.insert(pack, n);
+                    }
+                    left -= n;
+                    if left > 0 {
+                        pack = self.insert(world, kind, 1, gear, false)?;
+                    }
+                }
+            } else if let Some(round) = ammo {
+                let n = gear.charges.map(u16::try_from).transpose()?;
+                match world.starting_load(id, round, n)? {
+                    Some(holder) if holder != id => self.issued.installed.push(holder),
+                    Some(_) => {}
+                    None if n != Some(0) => {
+                        let loose = StartingItem {
+                            id: world.item_id(round).to_owned(),
+                            count: 1,
+                            charges: gear.charges,
+                            ..Default::default()
+                        };
+                        self.place(world, &loose, depth + 1)?;
+                    }
+                    None => {}
+                }
+            }
+            // The inventory models liquid and magazines as nested items. A
+            // sleeve, belt, attachment or other solid remains usable separately.
+            for child in &gear.contents {
+                self.place(world, child, depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn equip(mut self, world: &mut World<'_>) -> StartingEquipment {
+        // Prefer storage when several garments compete for one clothing layer.
+        let mut armor: Vec<_> = self
+            .candidates
+            .iter()
+            .filter(|c| c.wear)
+            .filter_map(|c| Some((c.item, world.armor_stats(c.item.kind)?)))
+            .collect();
+        armor.sort_by_key(|(it, _)| {
+            Reverse(world.item_definition(it.kind).expect("gear").storage_ml)
+        });
+        let mut load = world.load();
+        for (it, stats) in armor {
+            let weight = world.dimensions(it).0;
+            if world.free_armor_slot(it.kind, stats)
+                && !world.needs_container(it.kind)
+                && !world.incompatible_gear(it)
+                && load.can_lift(weight, false)
+            {
+                world.collect(it);
+                world.items.worn = world.wearing(it.id, stats);
+                load.weight_mg += weight;
+            }
+        }
+        self.issued.worn = world.worn_armor_ids().collect();
+        load = world.load();
+        let weapon = self
+            .candidates
+            .iter()
+            .filter(|c| c.wield)
+            .filter(|c| {
+                !world.items.equipped(c.item.id)
+                    && world.weapon_stats(c.item.kind).is_some()
+                    && !world.needs_container(c.item.kind)
+                    && !world.incompatible_gear(c.item)
+                    && load.can_lift(world.dimensions(c.item).0, false)
+            })
+            .min_by_key(|c| {
+                (
+                    !c.prefer,
+                    !world
+                        .ranged_weapon(c.item.id)
+                        .is_some_and(|gun| gun.rounds > 0),
+                    Reverse(
+                        world
+                            .item_definition(c.item.kind)
+                            .map_or(0, |d| i64::from(d.bashing) + i64::from(d.cutting)),
+                    ),
+                )
+            });
+        if let Some(c) = weapon {
+            world.collect(c.item);
+            world.items.weapon = Some(c.item.id);
+            self.issued.wielded = Some(c.item.id);
+            load.weight_mg += world.dimensions(c.item).0;
+        }
+        for Candidate { item, .. } in self.candidates {
+            if world.items.equipped(item.id) {
+                continue;
+            }
+            let (weight, volume) = world.dimensions(item);
+            if !world.needs_container(item.kind) && load.can_store(weight, volume, false) {
+                world.collect(item);
+                load.weight_mg += weight;
+                load.volume_ml += volume;
+                self.issued.carried.push(item.id);
+            } else {
+                self.issued.ground.push(item.id);
+            }
+        }
+        self.issued
+    }
+}

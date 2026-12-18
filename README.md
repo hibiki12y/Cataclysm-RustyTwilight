@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-**v0.23.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
+**v0.24.0** lets you [explore beyond the valley](#explore-beyond-the-valley). CRT [saves the state of every visited area](#save-and-resume-a-mission) and can keep a separate autosave.
 You can [enter a BN sector from the shelter](#take-a-side-trip) and [aim, shoot or throw an item](#aim-and-fire).
 You can [treat injuries to individual body parts](#treat-a-wound).
 You can also [explore a BN map, fight its monsters and collect their loot](#explore-a-bn-map).
@@ -96,6 +96,27 @@ cargo run --quiet --locked -- --load light-v023.json --replay '1^'
 
 On seed 42 you start at midnight, switch on the lamp, shout and save with the time panel open.
 Wait a minute and switch off the lamp. The shout has faded, the lamp has 9,938 seconds left and you remember the ground you saw.
+
+## Create a survivor and train skills
+
+Use `--list-scenarios`, then `--list-professions --scenario ID` to see the available occupations.
+Look up trait and skill IDs with `--list-traits` and `--list-skills`. Preview your starting gear and points with `--character-info`.
+In a new campaign, press **%** to open or close your character sheet. Use **[** and **]** to switch between attributes, skills and traits.
+Scroll with **J** and **K**.
+
+```sh
+cargo run --quiet --locked -- --character-info --profession firefighter --intelligence 10 --skill melee:3
+cargo run --quiet --locked -- --campaign --scenario missed --profession neighborhood_watch --replay '%'
+cargo run --quiet --locked -- --campaign --profession soldier --replay '%]j' --save skills-v024.json
+cargo run --quiet --locked -- --load skills-v024.json --replay '%*d+.'
+```
+
+The firefighter starts with melee 7 after buying three levels. The soldier starts with a loaded service rifle.
+Resume from the skill sheet and shoot east. You have 29 rounds left and gain 10 points of rifle practice.
+
+Use `--female`, `--age N` and `--start-location ID` to set your background. Set attributes with
+`--strength`, `--dexterity`, `--intelligence` and `--perception`. Repeat `--trait ID` or `--skill ID:LEVEL` for distinct choices.
+Use `--freeform` to waive the point budget. A campaign without character options keeps the original valley equipment and starting position.
 
 ## Take a side trip
 
@@ -588,7 +609,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.23.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.24.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
@@ -737,8 +758,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **64,283 checks** include
-992 food and drink definitions, 2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 38,082 checks of melee and armor rules, 1,186 ranged checks,
+run `just crt-compare` to compare Rust results with the C++ engine. The **64,448 checks** include
+165 focus and skill checks, 992 food and drink definitions, 2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 38,082 checks of melee and armor rules, 1,186 ranged checks,
 220 checks of body health, injured movement, bleeding and bandages,
 10,096 checks of monster stats, species, flags, factions and initial reactions across 631 types,
 seven checks of death drop groups and guaranteed prisoner clothing,

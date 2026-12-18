@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 
 use super::{has_flag, Batch, Item, Outcome, Quantities, World};
 use crate::{GunStats, Point, Side};
@@ -75,6 +75,33 @@ impl World<'_> {
             "starting item requires a container"
         );
         self.insert_items(kind, 1, None)
+    }
+
+    /// An explicit starter kit takes priority over a profession's weapon.
+    /// Keep the issued weapon and inserted magazine together. If the
+    /// remaining pockets are full it is left on a reachable square.
+    pub fn replace_starting_weapon(&mut self, id: u64) -> Result<()> {
+        let Some(previous) = self.weapon_instance() else {
+            return self.wield_starting_item(id);
+        };
+        let mut next = self.clone();
+        if !matches!(next.toggle_instance(previous), Outcome::Stowed(_)) {
+            let floor = std::iter::once(next.player)
+                .chain(
+                    crate::Direction::ALL
+                        .into_iter()
+                        .filter_map(|d| next.player.neighbor(d)),
+                )
+                .find(|&p| next.can_drop_at(p))
+                .context("no room for the issued weapon")?;
+            ensure!(
+                matches!(next.drop_item(previous, 1, floor), Outcome::Dropped(_)),
+                "cannot put down the issued weapon"
+            );
+        }
+        next.wield_starting_item(id)?;
+        *self = next;
+        Ok(())
     }
 
     pub fn wield_starting_item(&mut self, id: u64) -> Result<()> {
@@ -418,6 +445,20 @@ impl World<'_> {
         }
     }
 
+    pub(super) fn install_magazine(&mut self, weapon: u64, id: u64) {
+        let batch = *self.items.isolate(id);
+        self.items.batches.remove(&id);
+        self.items
+            .quantities
+            .get_mut(&batch.kind)
+            .expect("carried magazine")
+            .carried -= 1;
+        self.items
+            .ammo
+            .installed
+            .insert(weapon, Installed { id, batch });
+    }
+
     pub(in crate::world) fn reload(&mut self) -> Result<u32, Outcome> {
         let Reload {
             weapon,
@@ -427,17 +468,7 @@ impl World<'_> {
             cost,
         } = self.plan_reload()?;
         if let Some(id) = insert {
-            let batch = *self.items.isolate(id);
-            self.items.batches.remove(&id);
-            self.items
-                .quantities
-                .get_mut(&batch.kind)
-                .expect("carried magazine")
-                .carried -= 1;
-            self.items
-                .ammo
-                .installed
-                .insert(weapon, Installed { id, batch });
+            self.install_magazine(weapon, id);
         }
         if let Some(id) = source {
             self.spend_loose(id, load.rounds);

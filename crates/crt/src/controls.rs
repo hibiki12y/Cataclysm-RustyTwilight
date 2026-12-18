@@ -23,6 +23,7 @@ pub enum Mode {
     #[default]
     Move,
     Rest,
+    Character,
     Open,
     Close,
     Reach,
@@ -115,6 +116,8 @@ pub struct Session<'a> {
     pub mission: Mission<'a>,
     pub mode: Mode,
     pub combat_page: usize,
+    pub character_page: usize,
+    pub character_offset: usize,
     pub aim: Option<AimCursor>,
     pub menu: ItemMenu,
     pub guide: bool,
@@ -135,6 +138,8 @@ impl<'a> Session<'a> {
             mission,
             mode: Mode::Move,
             combat_page: 0,
+            character_page: 0,
+            character_offset: 0,
             aim: None,
             menu: ItemMenu::default(),
             guide: false,
@@ -352,6 +357,32 @@ impl<'a> Session<'a> {
         keys
     }
 
+    pub fn character_last_offset(&self, page: usize) -> usize {
+        match page {
+            1 => self.mission.training().map_or(0, |t| t.skills.len()),
+            2 => self.mission.character().map_or(0, |p| p.traits.len()),
+            _ => 0,
+        }
+        .saturating_sub(1)
+    }
+
+    fn character_key(&mut self, key: char) -> Result<()> {
+        match key {
+            '%' => self.cancel(),
+            '[' | ']' => {
+                self.character_page = (self.character_page + if key == ']' { 1 } else { 2 }) % 3;
+                self.character_offset = 0;
+            }
+            'k' | 'w' => self.character_offset = self.character_offset.saturating_sub(1),
+            'j' | 's' => {
+                self.character_offset =
+                    (self.character_offset + 1).min(self.character_last_offset(self.character_page))
+            }
+            _ => bail!("use [ or ] to change page, j or k to scroll, and % to close"),
+        }
+        Ok(())
+    }
+
     pub fn key(&mut self, key: char) -> Result<()> {
         let key = key.to_ascii_lowercase();
         self.notice = None;
@@ -360,6 +391,13 @@ impl<'a> Session<'a> {
         }
         if self.mode == Mode::Aim && key != 'r' {
             return self.aim_key(key);
+        }
+        if self.mode == Mode::Character && key != 'r' {
+            return self.character_key(key);
+        }
+        if self.mode == Mode::Move && key == '%' && self.mission.character().is_some() {
+            self.mode = Mode::Character;
+            return Ok(());
         }
         if self.mode == Mode::Rest && key != 'r' {
             return self.rest_key(key);
@@ -545,6 +583,7 @@ impl<'a> Session<'a> {
             Mode::Close => Action::Close(direction),
             Mode::Overmap
             | Mode::Rest
+            | Mode::Character
             | Mode::Inventory
             | Mode::Reach
             | Mode::Treat

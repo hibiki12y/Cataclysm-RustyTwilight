@@ -12,7 +12,9 @@ mod needs;
 mod ranged;
 mod senses;
 mod snapshot;
+mod start_site;
 mod survivor;
+mod training;
 mod wear;
 mod zones;
 
@@ -30,6 +32,7 @@ pub use needs::{NeedDeath, Needs};
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
 pub use senses::Visibility;
 pub use snapshot::WorldSnapshot;
+pub use start_site::StartSite;
 pub use survivor::Survivor;
 pub use wear::{WeaponWear, WeaponWearEvent};
 
@@ -259,6 +262,7 @@ pub struct World<'a> {
     player: Point,
     elapsed_moves: u64,
     survivor: Option<Survivor>,
+    training: Option<crate::character::Training>,
     needs: Option<Needs>,
     senses: Option<senses::Senses>,
     running: bool,
@@ -305,6 +309,7 @@ impl<'a> World<'a> {
             player,
             elapsed_moves: 0,
             survivor: None,
+            training: None,
             needs: None,
             senses: None,
             running: false,
@@ -717,6 +722,7 @@ impl<'a> World<'a> {
         }
         self.spend_lamp_power(elapsed);
         self.advance_needs(start);
+        self.advance_training(start, result);
         self.observe();
     }
 

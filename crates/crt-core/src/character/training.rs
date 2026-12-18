@@ -1,0 +1,245 @@
+//! SkillLevel::train and the morale/fatigue curve from character_effects.cpp.
+//! Practice has a separate random stream so studying cannot reroll a hit.
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+
+use super::{Attributes, CharacterProfile, Points};
+use crate::{random::Random, Survivor};
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Training {
+    pub skills: BTreeMap<String, u8>,
+    pub practice: BTreeMap<String, u32>,
+    pub experience: u64,
+    pub focus: u16,
+    pub morale: i16,
+    pub(crate) stats: Attributes,
+    traits: BTreeSet<String>,
+    rolls: Random,
+    next_decay: u8,
+}
+
+/// The normal valley start uses its existing starter pile. Choosing a BN
+/// profession instead materializes all the items from its resolved profile.
+impl CharacterProfile {
+    pub fn valley(survivor: Survivor, day: u16) -> Self {
+        let stats = Attributes {
+            strength: survivor.strength,
+            dexterity: survivor.dexterity,
+            ..Attributes::default()
+        };
+        Self {
+            scenario: "evacuee".into(),
+            profession: "unemployed".into(),
+            title: "Survivor".into(),
+            female: false,
+            age: 25,
+            cash: 0,
+            start_day: day,
+            location: "shelter".into(),
+            stats,
+            skills: BTreeMap::from([("melee".into(), survivor.melee)]),
+            traits: BTreeSet::new(),
+            items: Vec::new(),
+            known_books: BTreeSet::new(),
+            points: Points {
+                stats: 0,
+                traits: 0,
+                skills: 0,
+            },
+        }
+    }
+}
+
+/// BN imposes an upper bound on focus as the character gets tired.
+pub fn fatigue_cap(fatigue: i32) -> u16 {
+    match fatigue {
+        1000.. => 20,
+        575.. => 40,
+        383.. => 60,
+        191.. => 80,
+        _ => 0,
+    }
+}
+
+pub fn equilibrium(morale: i32, fatigue: i32) -> u16 {
+    let mut target = 100;
+    let mut left = morale.max(-99);
+    let mut multiplier = 1;
+    while left > 50 * multiplier && target < 400 {
+        left -= 50 * multiplier;
+        multiplier *= 2;
+        target += 50;
+    }
+    let value = (target + left / multiplier).clamp(1, 400) as u16;
+    let cap = fatigue_cap(fatigue);
+    if cap == 0 {
+        value
+    } else {
+        value.min(cap)
+    }
+}
+
+impl Training {
+    pub fn new(profile: &CharacterProfile, seed: u64) -> Self {
+        let mut state = Self {
+            skills: profile.skills.clone(),
+            practice: BTreeMap::new(),
+            stats: profile.stats,
+            traits: profile.traits.clone(),
+            experience: 0,
+            focus: 100,
+            morale: 0,
+            rolls: Random(seed ^ 0x6c65_6172_6e69_6e67),
+            next_decay: 10,
+        };
+        for level in state.skills.values_mut() {
+            *level = (*level).min(10);
+        }
+        state.morale = state.baseline();
+        state
+    }
+
+    pub fn level(&self, id: &str) -> u8 {
+        self.skills.get(id).copied().unwrap_or_default()
+    }
+
+    pub fn required(&self, id: &str) -> u32 {
+        100 * (u32::from(self.level(id)) + 1).pow(2)
+    }
+
+    pub fn has_trait(&self, id: &str) -> bool {
+        self.traits.contains(id)
+    }
+
+    fn baseline(&self) -> i16 {
+        9 * (i16::from(self.has_trait("OPTIMISTIC")) - i16::from(self.has_trait("BADTEMPER")))
+    }
+
+    pub fn effective_focus(&self) -> u16 {
+        let learner =
+            i32::from(self.has_trait("FASTLEARNER")) - i32::from(self.has_trait("SLOWLEARNER"));
+        (i32::from(self.focus) + 15 * learner + (i32::from(self.stats.intelligence) - 8) * 5).max(0)
+            as u16
+    }
+
+    pub fn adjust_morale(&mut self, amount: i16) {
+        self.morale = self.morale.saturating_add(amount).clamp(-200, 400);
+    }
+
+    pub(crate) fn minute(&mut self, fatigue: i32, pain: u16) {
+        let penalty = if self.has_trait("CENOBITE") {
+            0
+        } else {
+            i32::from(pain)
+        };
+        let target = equilibrium(i32::from(self.morale) - penalty, fatigue);
+        let gap = i32::from(target) - i32::from(self.focus);
+        if gap != 0 {
+            let magnitude = gap.unsigned_abs();
+            let roll = self.rolls.below(100) < u64::from(magnitude % 100);
+            self.focus = (i32::from(self.focus)
+                + gap.signum() * (magnitude as i32 / 10 + i32::from(roll)))
+            .clamp(1, 400) as u16;
+        }
+        self.next_decay -= 1;
+        if self.next_decay == 0 {
+            self.morale += (self.baseline() - self.morale).signum();
+            self.next_decay = 10;
+        }
+    }
+
+    /// One award can grant one level. BN resets the exercise counter on
+    /// level-up, without carrying leftover exercise into the next level.
+    pub fn gain(&mut self, skill: &str, amount: u32, cap: u8) -> u32 {
+        let level = self.level(skill);
+        if level >= 10 || level > cap || amount == 0 || skill.is_empty() || skill.len() > 128 {
+            return 0;
+        }
+        let scaled = u64::from(amount) * u64::from(self.effective_focus());
+        let mut earned = (scaled / 100 + u64::from(self.rolls.below(100) < scaled % 100))
+            .min(u64::from(u32::MAX)) as u32;
+        if self.has_trait("PACIFIST")
+            && matches!(
+                skill,
+                "melee"
+                    | "unarmed"
+                    | "bashing"
+                    | "cutting"
+                    | "stabbing"
+                    | "gun"
+                    | "pistol"
+                    | "rifle"
+                    | "archery"
+                    | "shotgun"
+                    | "smg"
+                    | "throw"
+                    | "launcher"
+            )
+            && self.rolls.below(3) != 0
+        {
+            return 0;
+        }
+        if self.has_trait("SAVANT") {
+            let best = self
+                .skills
+                .iter()
+                .min_by_key(|(id, level)| (std::cmp::Reverse(**level), *id));
+            if best.is_some_and(|(id, _)| id != skill) {
+                earned /= 2;
+            }
+        }
+        if earned == 0 {
+            return 0;
+        }
+        self.experience = self.experience.saturating_add(u64::from(earned));
+        let needed = self.required(skill);
+        let progress = self.practice.entry(skill.to_owned()).or_default();
+        *progress = progress.saturating_add(earned);
+        let rank = self.skills.entry(skill.to_owned()).or_default();
+        if *progress >= needed {
+            *rank += 1;
+            *progress = 0;
+        }
+        let drain =
+            self.focus / 100 + u16::from(self.rolls.below(100) < u64::from(self.focus % 100));
+        self.focus = self.focus.saturating_sub(drain).max(1);
+        earned
+    }
+
+    pub(crate) fn validate(&self, initial: &Self) -> Result<()> {
+        ensure!(
+            self.stats == initial.stats
+                && self.traits == initial.traits
+                && (1..=400).contains(&self.focus)
+                && (-200..=400).contains(&self.morale)
+                && (1..=10).contains(&self.next_decay)
+                && self.skills.len() <= 4096
+                && initial
+                    .skills
+                    .iter()
+                    .all(|(id, &level)| self.level(id) >= level && self.skills.contains_key(id))
+                && self
+                    .skills
+                    .iter()
+                    .all(|(id, &level)| !id.is_empty() && id.len() <= 128 && level <= 10)
+                && self
+                    .practice
+                    .iter()
+                    .all(|(id, &xp)| self.skills.contains_key(id) && xp < self.required(id)),
+            "invalid saved skill or focus"
+        );
+        let mut minimum = 0u64;
+        for (id, &level) in &self.skills {
+            for earned in initial.level(id)..level {
+                minimum += 100 * (1 + u64::from(earned)).pow(2);
+            }
+            minimum += u64::from(self.practice.get(id).copied().unwrap_or(0));
+        }
+        ensure!(minimum <= self.experience, "unearned skill levels");
+        Ok(())
+    }
+}

@@ -2,6 +2,7 @@
 
 mod checkpoint;
 mod controls;
+mod creation;
 mod mission;
 mod terminal;
 #[cfg(test)]
@@ -26,6 +27,8 @@ const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select d
 
 const HELP: &str =
     "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--campaign] [--encounter MAP_ID]
+    [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
+    [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
     [--start-day N] [--start-hour N] [--season-days N]
     [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
@@ -53,6 +56,16 @@ const HELP: &str =
                    Use ~ for the calendar and longer waits. Choose 1 for a minute,
                    2 for five minutes, 3 for an hour, 4 sunrise, 5 sunset, 6 midnight,
                    7 for a day or 8 for eight hours. Press ~ again to cancel.
+  --character-info Resolve a character and equipment as JSON (default seed 42).
+  --list-scenarios List BN scenario IDs. --list-professions accepts --scenario ID.
+  --list-traits    List starting traits. --list-skills lists skill IDs.
+  --profession ID  Choose an occupation for a new --campaign or --character-info.
+                   Add --scenario ID, --start-location ID, --age N or --female.
+                   Use --trait ID and --skill ID:LEVEL repeatedly for different IDs.
+                   Buy levels 2-10 before profession bonuses. --freeform skips point limits.
+                   Set strength, dexterity, intelligence and perception from 4 to 20.
+                   Try --campaign --profession soldier --replay '%]'. Use % to open
+                   or close the character sheet, [ ] to change page and j/k to scroll.
   --start-day N    Campaign day offset from the first spring (0-65535, default 15)
   --start-hour N   Campaign starting hour (0-23, default 8)
   --season-days N  Campaign days per season (14-127, default 30)
@@ -159,6 +172,7 @@ Wait with . or 5, restart with r, quit with q. Replay spaces are ignored outside
 enum Command {
     Play,
     CheckData,
+    Character(creation::Query),
     ListItems,
     ListMonsters,
     MonsterInfo(String),
@@ -249,6 +263,7 @@ fn main() -> Result<()> {
     let mut manual = false;
     let mut dangerous = false;
     let mut stats = SurvivorOptions::default();
+    let mut creation = creation::Creation::default();
     let mut shelter_item = None;
     let mut kit = ShelterKit::Standard;
     let mut weapon_wear = None;
@@ -362,6 +377,22 @@ fn main() -> Result<()> {
                         .is_some(),
                 };
                 ensure!(!duplicate, "{flag} can only be used once");
+                continue;
+            }
+            Some("--character-info") => Command::Character(creation::Query::Profile),
+            Some("--list-professions") => Command::Character(creation::Query::Professions),
+            Some("--list-scenarios") => Command::Character(creation::Query::Scenarios),
+            Some("--list-traits") => Command::Character(creation::Query::Traits),
+            Some("--list-skills") => Command::Character(creation::Query::Skills),
+            Some(
+                flag @ ("--scenario" | "--profession" | "--age" | "--start-location" | "--trait"
+                | "--skill" | "--intelligence" | "--perception"),
+            ) => {
+                creation.parse(flag, args.next())?;
+                continue;
+            }
+            Some(flag @ ("--female" | "--freeform")) => {
+                creation.parse(flag, None)?;
                 continue;
             }
             Some("--campaign") => {
@@ -564,6 +595,16 @@ fn main() -> Result<()> {
     );
     let injury_start =
         (injuries || wound.is_some() || (combat && survival)).then_some(InjuryStart { wound });
+    let query = if let Command::Character(query) = command {
+        Some(query)
+    } else {
+        None
+    };
+    let character = creation.finish(&stats, campaign, query)?;
+    ensure!(
+        query.is_none() || (!survival && !manual && stats.stamina.is_none()),
+        "character queries do not start a mission or set stamina"
+    );
     let custom_stats = stats != SurvivorOptions::default();
     ensure!(
         load_path.is_none() || (seed.is_none() && !survival && !combat && injury_start.is_none() && !custom_stats && shelter_item.is_none() && kit == ShelterKit::Standard && weapon_wear.is_none() && !manual && !dangerous),
@@ -620,7 +661,7 @@ fn main() -> Result<()> {
         "--shelter-item requires --survival"
     );
     ensure!(
-        survival || !custom_stats,
+        survival || !custom_stats || query == Some(creation::Query::Profile),
         "--strength, --dexterity, --melee and --stamina require --survival"
     );
     ensure!(
@@ -651,6 +692,7 @@ fn main() -> Result<()> {
     let start = |data: &Catalog| Start {
         campaign,
         campaign_rules: mission::CampaignRules::default(),
+        character: character.as_ref(),
         clock,
         seed,
         encounter: encounter.as_deref(),
@@ -666,6 +708,7 @@ fn main() -> Result<()> {
         ranged_kit: ranged_kit.as_deref(),
     };
     match command {
+        Command::Character(query) => query.run(&data_dir, character.as_ref(), seed)?,
         Command::ListMonsters => {
             ensure!(seed.is_none(), "--list-monsters does not take a seed");
             print_ids(load()?.monster_definitions().map(|def| def.id.as_str()))?;
@@ -991,6 +1034,10 @@ fn main() -> Result<()> {
                 let mut state = report(&session.mission);
                 if session.mission.campaign.is_some() {
                     state["guide_exit"] = serde_json::to_value(session.guide_exit)?;
+                    if session.mode == Mode::Character {
+                        state["character_page"] = (session.character_page + 1).into();
+                        state["character_offset"] = session.character_offset.into();
+                    }
                     if session.mode == Mode::Rest {
                         state["waiting"] = true.into();
                         if session.sleeping {
@@ -1123,6 +1170,17 @@ fn report(game: &Mission) -> serde_json::Value {
     if game.campaign.is_some() {
         result["campaign"] = true.into();
         result["clock"] = json!(game.clock());
+        if let (Some(profile), Some(training)) = (game.character(), game.training()) {
+            result["character"] = json!(profile);
+            if let Some(site) = game.campaign.as_ref().and_then(|c| c.start_site.as_ref()) {
+                result["start_site"] = json!(site);
+            }
+            result["training"] = json!({
+                "skills": training.skills, "practice": training.practice,
+                "experience": training.experience, "focus": training.focus,
+                "effective_focus":training.effective_focus(), "morale": training.morale,
+            });
+        }
         if game.world.senses_enabled() {
             let world = &game.world;
             result["senses"] = json!({
@@ -1362,6 +1420,11 @@ fn report(game: &Mission) -> serde_json::Value {
                 if game.world.senses_enabled() {
                     instance["visible"] =
                         it.position.map_or(true, |p| game.world.can_see(p)).into();
+                }
+                if game.training().is_some() {
+                    if let Some(charges) = game.world.tool_charges(it.id) {
+                        instance["tool_charges"] = charges.into();
+                    }
                 }
                 if let Some(food) = game.world.food(it.id) {
                     let mut value = json!(food);

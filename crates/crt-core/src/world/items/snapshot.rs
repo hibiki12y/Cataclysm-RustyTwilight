@@ -138,6 +138,11 @@ impl World<'_> {
         }
         for (id, kind) in kinds {
             let definition = self.item_definition(kind);
+            if self.training.is_some() {
+                hash.record(
+                    &definition.map(|d| (d.tool_capacity, d.tool_initial, &d.default_container)),
+                )?;
+            }
             hash.record(&(
                 id,
                 definition,
@@ -173,7 +178,7 @@ impl World<'_> {
             kind: self.item_id(batch.kind).to_owned(),
             count: batch.count,
             position: batch.position,
-            charges: batch.battery_charges,
+            charges: batch.stored_charges,
             damage: batch.damage,
             born_at: batch.born_at,
             liquid: batch
@@ -246,7 +251,7 @@ impl World<'_> {
             position: obj.position,
             count: obj.count,
             contents: None,
-            battery_charges: obj.charges,
+            stored_charges: obj.charges,
             damage: obj.damage,
         };
         ids.reserve(obj.id, batch.units(), self.items.last_id)?;
@@ -257,7 +262,10 @@ impl World<'_> {
         match (obj.charges, def.and_then(|d| d.battery)) {
             (None, None) => {}
             (Some(level), Some(cell)) if level <= cell.capacity => {}
-            _ => anyhow::bail!("invalid battery charge for {}", obj.kind),
+            (Some(level), None)
+                if batch.units() == 1
+                    && def.is_some_and(|d| d.tool_capacity > 0 && level <= d.tool_capacity) => {}
+            _ => anyhow::bail!("invalid stored charge for {}", obj.kind),
         }
         if obj.damage > 0 {
             let max = self
@@ -321,7 +329,12 @@ impl World<'_> {
                         || (self.needs.is_some()
                             && data
                                 .food_stats(batch.kind)
-                                .is_some_and(|stats| rounds <= stats.portions)))
+                                .is_some_and(|s| rounds <= s.portions))
+                        || (batch.kind != Item::Bandage
+                            && data.ammo_stats(batch.kind).is_none()
+                            && data.definition_for_item(batch.kind).is_some_and(|d| d
+                                .count_by_charges
+                                && rounds <= d.default_charges)))
                     && rec.magazine.is_none()
                     && rec.load.is_none(),
                 "invalid remaining charges"
