@@ -1,8 +1,10 @@
-//! Seeded terrain and furniture from a single-level JSON mapgen object.
+//! Seeded tiles, loose items and monster spawns from a single-level JSON mapgen object.
 
+mod groups;
 mod library;
 mod palette;
 mod region;
+mod spawn;
 mod weights;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,10 +13,13 @@ use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::{random::Random, Catalog, Map};
+use crate::{random::Random, Catalog, Map, Point};
+pub(crate) use groups::MonsterGroups;
 pub use library::MapLibrary;
 pub(crate) use palette::{validate_palettes, NamedPalette, Palette};
 pub(crate) use region::{Region, RegionSettings};
+use spawn::SpawnRule;
+pub use spawn::{Spawn, SpawnKind};
 
 /// Check every alternative before sampling, even one with a very small weight.
 /// The caller verifies terminal ids. They need no outgoing edges here.
@@ -46,11 +51,22 @@ where
     Ok(())
 }
 
+/// A map and the placements requested by its mapgen record, before gameplay begins.
+#[derive(Debug)]
+pub struct GeneratedMap<'a> {
+    pub map: Map<'a>,
+    pub spawns: Vec<Spawn>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MapSpec {
     pub rows: Vec<String>,
     pub fill_ter: Option<String>,
+    #[serde(default)]
+    place_item: Vec<SpawnRule>,
+    #[serde(default)]
+    place_monster: Vec<SpawnRule>,
     #[serde(flatten)]
     palette: Palette,
 }
@@ -70,8 +86,28 @@ impl MapSpec {
     }
 
     pub fn build_seeded<'a>(&self, catalog: &'a Catalog, seed: u64) -> Result<Map<'a>> {
+        Ok(self.build_populated(catalog, seed)?.map)
+    }
+
+    /// Use an independent stream so adding a spawn cannot change a terrain or furniture roll.
+    pub fn build_populated<'a>(&self, catalog: &'a Catalog, seed: u64) -> Result<GeneratedMap<'a>> {
         let mut rng = Random(seed);
+        let mut spawn_rng = Random(seed ^ 0x7370_6177_6e73_0001);
+        let mut rolls = spawn::SpawnRolls::default();
         let (width, height) = self.dimensions()?;
+        let coordinates = self
+            .place_item
+            .iter()
+            .map(|rule| (SpawnKind::Item, rule))
+            .chain(
+                self.place_monster
+                    .iter()
+                    .map(|rule| (SpawnKind::Monster, rule)),
+            );
+        for (kind, rule) in coordinates.clone() {
+            rule.validate(kind, Some((width, height)), catalog)
+                .with_context(|| format!("invalid {kind:?} placement"))?;
+        }
         let fill = self
             .fill_ter
             .as_deref()
@@ -87,6 +123,13 @@ impl MapSpec {
             let start = cells.len();
             for (x, key) in row.graphemes(true).enumerate() {
                 palette::check_key(key)?;
+                let pos = Point {
+                    x: u16::try_from(x).context("map too wide")?,
+                    y: y as u16,
+                };
+                placements
+                    .spawn(catalog, key, pos, &mut spawn_rng, &mut rolls)
+                    .with_context(|| format!("spawn key {key:?} at ({x}, {y})"))?;
                 cells.push(
                     placements
                         .cell(catalog, key, fill, &mut rng)
@@ -99,6 +142,12 @@ impl MapSpec {
             );
         }
         catalog.region.apply(catalog, &mut cells, &mut rng);
-        Ok(Map::from_cells(catalog, width, height, cells))
+        for (_, rule) in coordinates {
+            rule.roll(None, catalog, &mut spawn_rng, &mut rolls)?;
+        }
+        Ok(GeneratedMap {
+            map: Map::from_cells(catalog, width, height, cells),
+            spawns: rolls.spawns,
+        })
     }
 }

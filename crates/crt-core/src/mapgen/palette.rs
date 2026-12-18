@@ -1,4 +1,4 @@
-//! The terrain and furniture projection of a BN palette.
+//! BN palette layers for terrain, furniture and direct item and monster placements.
 //! Palettes are layered in declaration order. A null placement is a no-op.
 
 use std::collections::BTreeMap;
@@ -9,7 +9,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::weights::{Selection, Weighted};
-use crate::{random::Random, Catalog, Cell, Definition};
+use super::{spawn::SpawnRolls, SpawnKind, SpawnRule};
+use crate::{random::Random, Catalog, Cell, Definition, Point};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Layer {
@@ -171,13 +172,34 @@ impl Rule {
     }
 }
 
+/// Multiple pieces on one key run in order. An array here is not a weighted choice.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Pieces {
+    One(SpawnRule),
+    Many(Vec<SpawnRule>),
+}
+
+impl Pieces {
+    fn rules(&self) -> &[SpawnRule] {
+        match self {
+            Self::One(rule) => std::slice::from_ref(rule),
+            Self::Many(rules) => rules,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Mapping {
     terrain: Option<Rule>,
     furniture: Option<Rule>,
+    #[serde(default, deserialize_with = "crate::present")]
+    item: Option<Pieces>,
+    #[serde(default, deserialize_with = "crate::present")]
+    monster: Option<Pieces>,
 }
 
-/// Non-map layers (items, monsters, traps, etc.) are outside this projection.
+/// Only singular item/monster rules are projected. Plural group layers are separate in BN.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct Palette {
@@ -186,6 +208,8 @@ pub(crate) struct Palette {
     terrain: BTreeMap<String, Rule>,
     furniture: BTreeMap<String, Rule>,
     mapping: BTreeMap<String, Mapping>,
+    item: BTreeMap<String, Pieces>,
+    monster: BTreeMap<String, Pieces>,
 }
 
 #[derive(Deserialize)]
@@ -228,7 +252,32 @@ impl Palette {
             )
     }
 
+    fn spawn_rules(&self) -> impl Iterator<Item = (&str, SpawnKind, &Pieces)> {
+        [
+            (SpawnKind::Item, &self.item),
+            (SpawnKind::Monster, &self.monster),
+        ]
+        .into_iter()
+        .flat_map(|(kind, pieces)| {
+            let mapped = self.mapping.iter().filter_map(move |(key, entry)| {
+                let piece = match kind {
+                    SpawnKind::Item => entry.item.as_ref(),
+                    SpawnKind::Monster => entry.monster.as_ref(),
+                }?;
+                Some((key.as_str(), kind, piece))
+            });
+            mapped.chain(pieces.iter().map(move |(k, v)| (k.as_str(), kind, v)))
+        })
+    }
+
     fn validate(&self, catalog: &Catalog) -> Result<()> {
+        for (key, kind, pieces) in self.spawn_rules() {
+            check_key(key)?;
+            for rule in pieces.rules() {
+                rule.validate(kind, None, catalog)
+                    .with_context(|| format!("{kind:?} key {key:?}"))?;
+            }
+        }
         for (name, param) in &self.parameters {
             if let Some(layer) = param.layer() {
                 for id in param.default.values() {
@@ -268,6 +317,7 @@ pub(crate) fn validate_palettes(catalog: &Catalog) -> Result<()> {
 struct Layers<'a> {
     terrain: Vec<&'a Rule>,
     furniture: Vec<&'a Rule>,
+    spawns: Vec<&'a SpawnRule>,
 }
 
 #[derive(Default)]
@@ -286,8 +336,18 @@ impl Palette {
         self.validate(catalog)?;
         let mut out = Placements::default();
         let mut pending = vec![(self, false)];
+        // Acyclic palettes can still double the amount of work at each level by including
+        // the same child twice. Bound both the pending stack and the flattened rules.
+        let mut remaining = usize::from(u16::MAX);
+        let mut reserve = |n| -> Result<()> {
+            remaining = remaining
+                .checked_sub(n)
+                .context("palette expansion too large")?;
+            Ok(())
+        };
         while let Some((palette, exit)) = pending.pop() {
             if !exit {
+                reserve(palette.palettes.len())?;
                 pending.push((palette, true));
                 let start = pending.len();
                 for selection in &palette.palettes {
@@ -297,11 +357,21 @@ impl Palette {
                 pending[start..].reverse();
                 continue;
             }
+            reserve(palette.parameters.len())?;
             for (name, param) in &palette.parameters {
                 out.args
                     .insert(name, (param.default.pick(rng), param.layer()));
             }
+            for (key, _, pieces) in palette.spawn_rules() {
+                reserve(pieces.rules().len())?;
+                out.keys
+                    .entry(key)
+                    .or_default()
+                    .spawns
+                    .extend(pieces.rules());
+            }
             for (key, layer, rule) in palette.rules() {
+                reserve(1)?;
                 let layers = out.keys.entry(key).or_default();
                 match layer {
                     Layer::Terrain => layers.terrain.push(rule),
@@ -314,6 +384,22 @@ impl Palette {
 }
 
 impl Placements<'_> {
+    pub(super) fn spawn(
+        &self,
+        catalog: &Catalog,
+        key: &str,
+        pos: Point,
+        rng: &mut Random,
+        out: &mut SpawnRolls,
+    ) -> Result<()> {
+        if let Some(layers) = self.keys.get(key) {
+            for rule in &layers.spawns {
+                rule.roll(Some(pos), catalog, rng, out)?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn cell<'a>(
         &self,
         catalog: &'a Catalog,

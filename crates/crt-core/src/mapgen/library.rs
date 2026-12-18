@@ -7,7 +7,7 @@ use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{weights::Weighted, MapSpec};
+use super::{weights::Weighted, GeneratedMap, MapSpec};
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
 
 #[derive(Deserialize)]
@@ -26,9 +26,9 @@ struct Record {
 }
 
 impl Record {
-    fn build<'a>(&self, catalog: &'a Catalog, seed: u64) -> Result<Map<'a>> {
+    fn build<'a>(&self, catalog: &'a Catalog, seed: u64) -> Result<GeneratedMap<'a>> {
         self.spec
-            .build_seeded(catalog, seed)
+            .build_populated(catalog, seed)
             .with_context(|| format!("{}: mapgen entry {}", self.file.display(), self.index))
     }
 }
@@ -64,9 +64,19 @@ impl MapLibrary {
         Ok(())
     }
 
-    /// Generate the full record before taking a section, so siblings with the same seed
-    /// share the same palette and parameter rolls on both sides of a seam.
+    /// Return the terrain and furniture projection used by the plain preview.
     pub fn build<'a>(&self, catalog: &'a Catalog, id: &str, seed: u64) -> Result<Map<'a>> {
+        Ok(self.build_populated(catalog, id, seed)?.map)
+    }
+
+    /// Generate one record before cropping. Sibling sections share the same terrain, palette
+    /// and spawn rolls. Return placement coordinates relative to the requested section.
+    pub fn build_populated<'a>(
+        &self,
+        catalog: &'a Catalog,
+        id: &str,
+        seed: u64,
+    ) -> Result<GeneratedMap<'a>> {
         let variants = self
             .sections
             .get(id)
@@ -75,9 +85,10 @@ impl MapLibrary {
             Weighted::from_counts(variants.iter().copied()).map_err(anyhow::Error::msg)?;
         // Variant selection must not consume the first tile roll of the map itself.
         let section = choices.pick(&mut Random(!seed));
-        let map = self.records[section.record].build(catalog, seed)?;
+        let mut result = self.records[section.record].build(catalog, seed)?;
+        let map = &result.map;
         if map.width() == SECTOR_SIZE && map.height() == SECTOR_SIZE {
-            return Ok(map);
+            return Ok(result);
         }
         let mut cells = Vec::with_capacity(usize::from(SECTOR_SIZE).pow(2));
         for y in 0..SECTOR_SIZE {
@@ -89,7 +100,19 @@ impl MapLibrary {
                 cells.push(map.at(p).context("section outside mapgen rows")?);
             }
         }
-        Ok(Map::from_cells(catalog, SECTOR_SIZE, SECTOR_SIZE, cells))
+        result.map = Map::from_cells(catalog, SECTOR_SIZE, SECTOR_SIZE, cells);
+        result.spawns.retain_mut(|spawn| {
+            let point = &mut spawn.position;
+            if point.x / SECTOR_SIZE != section.origin.x / SECTOR_SIZE
+                || point.y / SECTOR_SIZE != section.origin.y / SECTOR_SIZE
+            {
+                return false;
+            }
+            point.x -= section.origin.x;
+            point.y -= section.origin.y;
+            true
+        });
+        Ok(result)
     }
 
     pub(crate) fn add(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
@@ -112,6 +135,10 @@ impl MapLibrary {
                         | "terrain"
                         | "furniture"
                         | "mapping"
+                        | "item"
+                        | "monster"
+                        | "place_item"
+                        | "place_monster"
                 )
             })
         {

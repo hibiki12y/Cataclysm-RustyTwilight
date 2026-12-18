@@ -174,8 +174,8 @@ impl Slot<'_> {
 
     fn prepare(&self) -> Result<(PathBuf, File)> {
         let path = self.path;
-        if path.extension().is_some_and(|ext| ext == "json") {
-            // The BN catalog reads every JSON file below its root, including nested directories.
+        if Catalog::is_data_file(path) {
+            // The catalog scans nested directories too.
             let parent = path
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())

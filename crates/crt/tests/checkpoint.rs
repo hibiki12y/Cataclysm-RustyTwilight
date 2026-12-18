@@ -195,6 +195,8 @@ fn saves_cannot_pollute_the_catalog() {
     fs::create_dir(crt.data.join("nested")).unwrap();
     crt.reject(&["--save", "tiles/nested/slot.json"]);
     assert!(!crt.data.join("nested/slot.json").exists());
+    crt.reject(&["--save", "tiles/nested/slot.jsonc"]);
+    assert!(!crt.data.join("nested/slot.jsonc").exists());
     crt.success(&["--save", "tiles/../slot.json"]);
     crt.success(&["--load", "slot.json"]);
 }
@@ -222,21 +224,24 @@ fn damaged_and_foreign_files_are_protected() {
     }
 }
 
-/// Replaying actions under a different combat version could produce a different mission.
+/// Older rules can change replay results. Reject old checkpoints before loading or replacing them.
 #[test]
 fn previous_versions_are_neither_loaded_nor_overwritten() {
     let crt = Sandbox::new("furniture_and_terrain");
     crt.success(&["--save", SAVE]);
     let path = crt.dir.join(SAVE);
     let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    saved["game"]["version"] = json!("0.4.0");
-    let old = serde_json::to_vec(&saved).unwrap();
-    fs::write(&path, &old).unwrap();
-    for flag in ["--load", "--save"] {
-        let out = crt.run(&[flag, SAVE]);
-        assert!(!out.status.success());
-        assert!(String::from_utf8_lossy(&out.stderr).contains("save requires CRT 0.4.0"));
-        assert_eq!(fs::read(&path).unwrap(), old);
+    for version in ["0.4.0", "0.5.0"] {
+        saved["game"]["version"] = json!(version);
+        let old = serde_json::to_vec(&saved).unwrap();
+        fs::write(&path, &old).unwrap();
+        for flag in ["--load", "--save"] {
+            let out = crt.run(&[flag, SAVE]);
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr)
+                .contains(&format!("save requires CRT {version}")));
+            assert_eq!(fs::read(&path).unwrap(), old);
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 //! Tiny data sets pin the supported mapgen rules independently of gameplay balance.
 
-use crt_core::{Catalog, MapSpec, Point};
+use crt_core::{Catalog, MapSpec, Point, SpawnKind};
 use serde_json::{json, Value};
 
 fn catalog(extra: Vec<Value>) -> anyhow::Result<Catalog> {
@@ -34,6 +34,140 @@ fn ordered_layers_keep_earlier_non_null_placements() {
     assert_eq!(at(1).terrain.id, "a");
     assert_eq!(at(0).furniture.unwrap().id, "bench");
     assert!(at(2).furniture.is_none());
+}
+
+/// A symbol accumulates all inherited and local pieces. A coordinate rule can add another
+/// placement to that square, and plural groups in the palette remain outside this projection.
+#[test]
+fn symbol_and_coordinate_spawns_stack_in_order() {
+    let data = catalog(vec![
+        json!({"type":"palette","id":"child","palettes":["base"],
+            "monster":{"x":{"group":"G","pack_size":2}}}),
+        json!({"type":"palette","id":"base","item":{"x":{"item":"wood"}},
+            "items":{"x":{"item":"unprojected"}}}),
+        json!({"type":"GENERIC","id":"wood"}),
+        json!({"type":"MONSTER","id":"mon_demo"}),
+        json!({"type":"monstergroup","name":"G","default":"mon_demo"}),
+    ])
+    .unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":[".x"], "fill_ter":"a", "palettes":["child"],
+        "mapping":{"x":{"item":[{"item":"wood","amount":2},{"item":"wood","amount":3}],
+            "monsters":{"monster":"ignored"}}},
+        "item":{"x":{"item":"wood","amount":4}},
+        "monster":{"x":{"monster":["mon_demo"],"pack_size":5}},
+        "place_item":[{"item":"wood","x":1,"y":0,"amount":6}],
+        "place_monster":[{"monster":"mon_demo","x":1,"y":0,"pack_size":7}]
+    }))
+    .unwrap();
+    let generated = spec.build_populated(&data, 42).unwrap();
+    assert!(generated
+        .spawns
+        .iter()
+        .all(|s| s.position == Point { x: 1, y: 0 }));
+    let actual: Vec<_> = generated
+        .spawns
+        .iter()
+        .map(|s| (s.kind, s.id.as_str(), s.count))
+        .collect();
+    use SpawnKind::{Item, Monster};
+    assert_eq!(
+        actual,
+        [
+            (Item, "wood", 1),
+            (Monster, "mon_demo", 2),
+            (Item, "wood", 2),
+            (Item, "wood", 3),
+            (Item, "wood", 4),
+            (Monster, "mon_demo", 5),
+            (Item, "wood", 6),
+            (Monster, "mon_demo", 7)
+        ]
+    );
+}
+
+/// Vary the number of draws per square without changing a single terrain or furniture roll.
+#[test]
+fn placement_rng_is_independent_of_tiles() {
+    let data = catalog(vec![json!({"type":"GENERIC","id":"wood"})]).unwrap();
+    let mut object = json!({
+        "rows":["xxxxxxxx"],"terrain":{"x":["a","b"]},"furniture":{"x":["bench","f_null"]}
+    });
+    let plain: MapSpec = serde_json::from_value(object.clone()).unwrap();
+    object["item"] = json!({"x":{"item":{"distribution":["wood",["null",2]]},
+        "chance":[40,99],"repeat":[1,3],"amount":[1,10]}});
+    let loaded: MapSpec = serde_json::from_value(object).unwrap();
+    for seed in [0, 42, u64::MAX] {
+        let before = plain.build_seeded(&data, seed).unwrap();
+        let after = loaded.build_populated(&data, seed).unwrap();
+        let repeated = loaded.build_populated(&data, seed).unwrap();
+        assert_eq!(after.spawns, repeated.spawns);
+        assert!(!after.spawns.is_empty());
+        for x in 0..8 {
+            let p = Point { x, y: 0 };
+            let a = before.at(p).unwrap();
+            let b = after.map.at(p).unwrap();
+            assert_eq!(a.terrain.id, b.terrain.id);
+            assert_eq!(a.furniture.map(|f| &f.id), b.furniture.map(|f| &f.id));
+        }
+    }
+}
+
+/// A missing reference in a never-used key or zero-chance alternative must still be diagnosed.
+#[test]
+fn unused_placement_references_are_checked() {
+    let data = catalog(vec![json!({"type":"GENERIC","id":"wood"})]).unwrap();
+    for (field, value) in [
+        (
+            "item",
+            json!({"?":{"item":{"distribution":[["wood",999],"missing"]}}}),
+        ),
+        (
+            "mapping",
+            json!({"?":{"monster":{"group":"missing","chance":0}}}),
+        ),
+        (
+            "place_item",
+            json!([{"x":0,"y":0,"item":"missing","chance":0}]),
+        ),
+        (
+            "place_monster",
+            json!([{"x":0,"y":0,"monster":"missing","repeat":0}]),
+        ),
+    ] {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows":["."],"fill_ter":"a",(field):value
+        }))
+        .unwrap();
+        let err = spec.build(&data).unwrap_err();
+        assert!(format!("{err:#}").contains("missing"), "{field}: {err:#}");
+    }
+    for field in ["item", "monster"] {
+        assert!(serde_json::from_value::<MapSpec>(json!({
+            "rows":["."],"fill_ter":"a","mapping":{".":{(field):null}}
+        }))
+        .is_err());
+    }
+}
+
+/// Repeated inclusions are legal but their expansion can be exponential even without cycles.
+#[test]
+fn nested_palette_expansion_is_bounded() {
+    let mut palettes = vec![json!({"type":"palette","id":"p0"})];
+    for n in 1..=16 {
+        let child = format!("p{}", n - 1);
+        palettes.push(json!({"type":"palette","id":format!("p{n}"),"palettes":[child,child]}));
+    }
+    let data = catalog(palettes).unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":["."],"fill_ter":"a","palettes":["p16"]
+    }))
+    .unwrap();
+    assert!(spec
+        .build(&data)
+        .unwrap_err()
+        .to_string()
+        .contains("palette expansion"));
 }
 
 /// A palette distribution is sampled once for the whole map, not on each occurrence.

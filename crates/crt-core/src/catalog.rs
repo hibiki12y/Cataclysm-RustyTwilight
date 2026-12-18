@@ -4,13 +4,16 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::mapgen::{validate_palettes, MapLibrary, NamedPalette, Palette, Region, RegionSettings};
+use crate::mapgen::{
+    validate_palettes, MapLibrary, MonsterGroups, NamedPalette, Palette, Region, RegionSettings,
+};
 
 /// Number of applications in a pack and the fields of its BN heal action.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -129,11 +132,14 @@ pub struct Definition {
 pub struct Catalog {
     terrain: Definitions,
     furniture: Definitions,
+    item_ids: BTreeSet<String>,
+    monster_ids: BTreeSet<String>,
     zombies: BTreeMap<ZombieKind, ZombieStats>,
     bat_damage: Option<u16>,
     jacket_protection: Option<u16>,
     bandage: Option<BandageStats>,
     battery_capacity: Option<u16>,
+    pub(crate) groups: MonsterGroups,
     pub(crate) palettes: BTreeMap<String, Palette>,
     pub(crate) region: Region,
 }
@@ -153,7 +159,13 @@ impl Definitions {
 }
 
 impl Catalog {
-    /// Read regular .json files recursively. Symlinks and non-JSON files are skipped.
+    /// Also used by the client to keep checkpoint files out of the catalog.
+    pub fn is_data_file(path: &Path) -> bool {
+        path.extension()
+            .is_some_and(|ext| ext == "json" || ext == "jsonc")
+    }
+
+    /// Read regular .json and .jsonc files recursively. Symlinks and non-JSON files are skipped.
     pub fn load(root: &Path) -> Result<Self> {
         Self::read(root, false).map(|(catalog, _)| catalog)
     }
@@ -163,7 +175,7 @@ impl Catalog {
         Self::read(root, true)
     }
 
-    /// Build both map layers of every supported record, including all weighted variants.
+    /// Build tiles and spawns for every supported record, including all weighted variants.
     pub fn check(root: &Path) -> Result<(Self, usize)> {
         let (catalog, maps) = Self::load_with_maps(root)?;
         maps.validate(&catalog)?;
@@ -179,7 +191,7 @@ impl Catalog {
             ..Sources::default()
         };
         for file in files {
-            let text = fs::read_to_string(&file).with_context(|| file.display().to_string())?;
+            let text = read_data_file(&file).with_context(|| file.display().to_string())?;
             sources
                 .add(&text, &file)
                 .with_context(|| file.display().to_string())?;
@@ -204,6 +216,15 @@ impl Catalog {
 
     pub fn furniture(&self, id: &str) -> Option<&Definition> {
         self.furniture.get(id)
+    }
+
+    /// Mapgen references many more concrete ids than CRT can simulate in combat.
+    pub fn has_item(&self, id: &str) -> bool {
+        self.item_ids.contains(id)
+    }
+
+    pub fn has_monster(&self, id: &str) -> bool {
+        self.monster_ids.contains(id)
     }
 
     /// Terrain-only data sets can still be used for missions without enemies.
@@ -251,13 +272,30 @@ impl Catalog {
     }
 }
 
+fn read_data_file(path: &Path) -> Result<String> {
+    let text = fs::read_to_string(path)?;
+    if !path.extension().is_some_and(|ext| ext == "jsonc") {
+        return Ok(text);
+    }
+    // Only the streaming adapter checks for unterminated block comments at EOF.
+    // BN also permits trailing commas, which require the in-place pass.
+    let settings = json_strip_comments::CommentSettings::c_style();
+    let mut stripped = String::with_capacity(text.len());
+    settings
+        .strip_comments(text.as_bytes())
+        .read_to_string(&mut stripped)
+        .context("invalid JSONC comment or string")?;
+    json_strip_comments::strip_comments_in_place(&mut stripped, settings, true)?;
+    Ok(stripped)
+}
+
 fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     for entry in fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
         let entry = entry?;
         let ty = entry.file_type()?;
         if ty.is_dir() {
             collect_files(&entry.path(), files)?;
-        } else if ty.is_file() && entry.path().extension().is_some_and(|ext| ext == "json") {
+        } else if ty.is_file() && Catalog::is_data_file(&entry.path()) {
             files.push(entry.path());
         }
     }
@@ -324,11 +362,14 @@ type Table = BTreeMap<String, Source>;
 struct Sources {
     terrain: Table,
     furniture: Table,
+    item_ids: BTreeSet<String>,
+    monster_ids: BTreeSet<String>,
     zombies: BTreeMap<ZombieKind, ZombieStats>,
     bat_damage: Option<u16>,
     jacket_protection: Option<u16>,
     bandage: Option<BandageStats>,
     battery_capacity: Option<u16>,
+    groups: MonsterGroups,
     palettes: BTreeMap<String, Palette>,
     region: Option<RegionSettings>,
     maps: Option<MapLibrary>,
@@ -352,9 +393,14 @@ impl Sources {
     fn add_record(&mut self, text: &str, file: &Path, index: usize) -> Result<()> {
         let header: Header = serde_json::from_str(text)?;
         let table = match header.kind.as_ref() {
-            kind @ ("MONSTER" | "MAGAZINE" | "COMESTIBLE" | "GENERIC" | "ARMOR") => {
+            // Item types registered by DynamicDataLoader in src/init.cpp.
+            kind @ ("MONSTER" | "MAGAZINE" | "COMESTIBLE" | "GENERIC" | "ARMOR" | "AMMO"
+            | "GUN" | "PET_ARMOR" | "TOOL" | "TOOLMOD" | "TOOL_ARMOR" | "BOOK"
+            | "CONTAINER" | "ENGINE" | "WHEEL" | "FUEL" | "GUNMOD" | "BATTERY"
+            | "BIONIC_ITEM") => {
                 return self.add_stats(kind, text);
             }
+            "monstergroup" => return self.groups.add(text),
             "region_settings" => {
                 if let Some(settings) = RegionSettings::read(text)? {
                     ensure!(self.region.is_none(), "duplicate default region");
@@ -401,17 +447,26 @@ impl Sources {
         Ok(())
     }
 
-    /// Only decode fields for the standalone definitions used by CRT.
+    /// Index concrete ids for mapgen. Only decode stats for the definitions used in missions.
     fn add_stats(&mut self, kind: &str, text: &str) -> Result<()> {
         #[derive(Deserialize)]
         struct RecordId {
-            #[serde(default)]
-            id: serde_json::Value,
+            #[serde(default, deserialize_with = "crate::present")]
+            id: Option<String>,
         }
         let record = serde_json::from_str::<RecordId>(text)?;
-        let Some(id) = record.id.as_str() else {
+        let Some(id) = record.id.as_deref() else {
             return Ok(());
         };
+        ensure!(
+            !id.is_empty() && !id.chars().any(char::is_control),
+            "invalid {kind} id {id:?}"
+        );
+        if kind == "MONSTER" {
+            self.monster_ids.insert(id.to_owned());
+        } else {
+            self.item_ids.insert(id.to_owned());
+        }
         let (slot, field) = match (kind, id) {
             ("MONSTER", _) => {
                 if let Some(zombie) = ZombieKind::ALL.into_iter().find(|k| k.id() == id) {
@@ -449,6 +504,9 @@ impl Sources {
         let mut catalog = Catalog {
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
+            groups: self.groups,
+            monster_ids: self.monster_ids,
+            item_ids: self.item_ids,
             zombies: self.zombies,
             bat_damage: self.bat_damage,
             jacket_protection: self.jacket_protection,
@@ -460,6 +518,7 @@ impl Sources {
         if let Some(settings) = self.region {
             catalog.region = settings.compile(&catalog).context("default region")?;
         }
+        catalog.groups.validate(&catalog)?;
         validate_palettes(&catalog)?;
         Ok(catalog)
     }

@@ -40,7 +40,7 @@ fn checks_game_data() {
     let stats = success(&["--check-data"]);
     assert!(
         stats.contains(
-            "terrain=815 furniture=495 relay=24x14 palettes=207 row_maps=634 regional_templates=19"
+            "terrain=815 furniture=495 relay=24x14 palettes=207 row_maps=731 regional_templates=19"
         ),
         "{stats}"
     );
@@ -51,12 +51,13 @@ fn checks_game_data() {
 fn map_list_is_sorted_and_unique() {
     let output = success(&["--list-maps"]);
     let ids: Vec<_> = output.lines().collect();
-    assert_eq!(ids.len(), 1168);
+    assert_eq!(ids.len(), 1307);
     assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
     assert!(ids
         .iter()
         .all(|id| !id.is_empty() && id.trim() == *id && *id != "null"));
     assert!(ids.contains(&"cabin_3") && ids.contains(&"dairy_farm_NE"));
+    assert!(ids.contains(&"state_park_0_1") && ids.contains(&"stadium_1_2"));
 }
 
 /// Two known seeds change the yard while the cabin retains its walls and sofa.
