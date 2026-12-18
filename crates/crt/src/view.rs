@@ -84,6 +84,12 @@ fn grams(mg: u64) -> String {
         .to_owned()
 }
 
+/// Standalone encounters and connected sectors use the same BN map,
+/// creature and inventory presentation. Only the sector has a deadline.
+fn mapgen_area(game: &Mission) -> bool {
+    game.encounter.is_some() || game.in_sector()
+}
+
 fn battery_level(game: &Mission, id: u64) -> Option<String> {
     let battery = game.world.battery(id)?;
     Some(format!("{}/{}", battery.charges, battery.capacity))
@@ -214,13 +220,19 @@ impl View {
         if pos == player {
             return self.paint(AMBER, '@');
         }
-        if game.encounter.is_none() && pos == game.relay {
+        let populated = mapgen_area(game);
+        if !populated && pos == game.relay {
             return self.paint(MINT, '>');
         }
         // The battery is a known objective. Other supplies are revealed by line of sight.
         let visible = game.world.map().sees(player, pos);
         match game.world.items_at(pos) {
-            [(Item::Battery, _), ..] if game.encounter.is_none() => return self.paint(AMBER, '*'),
+            [(Item::Battery, _), ..] if !populated || game.sector_battery == Some(pos) => {
+                return self.paint(AMBER, '*')
+            }
+            _ if game.sector_gate() == Some(pos) => {
+                return self.paint(MINT, if game.in_sector() { '<' } else { 'H' })
+            }
             [_, _, ..] if visible => return self.paint(MINT, '&'),
             [(Item::Bandage, _)] if visible => return self.paint(MINT, '!'),
             [(item, _)] if visible => return self.paint(WATER, self.item(game, *item).0),
@@ -229,7 +241,7 @@ impl View {
         let symbol = match cell.furniture {
             Some(f) => match f.id.as_str() {
                 // BN mannequins and shooting targets use the survivor's glyph.
-                _ if game.encounter.is_some() && f.symbol == '@' => '†',
+                _ if populated && f.symbol == '@' => '†',
                 "f_bench" if game.valley.is_none() => '=',
                 "f_bench" => 'h',
                 "f_counter" | "f_table" => 'T',
@@ -280,6 +292,18 @@ impl View {
         let compact = show_toggle && cols < 64;
         let location;
         let (color, text) = match phase {
+            Phase::FindBattery | Phase::ReachRelay if game.in_sector() => {
+                let id = game.sector_id().expect("active sector");
+                location = format!("{}  {id}", tr("구역", "Sector"));
+                (WATER, location.as_str())
+            }
+            Phase::FindBattery if game.sector_battery.is_some() => (
+                AMBER,
+                tr(
+                    "구역에 둔 배터리를 회수하세요.",
+                    "Recover the battery in the sector.",
+                ),
+            ),
             Phase::Exploring => {
                 let id = &game.encounter.as_ref().expect("exploration map").id;
                 location = format!("{}  {id}", tr("탐색", "Explore"));
@@ -514,7 +538,7 @@ impl View {
             } else {
                 self.language.text("자동", "Auto")
             };
-            if game.encounter.is_some() && game.world.injuries().is_none() {
+            if mapgen_area(game) && game.world.injuries().is_none() {
                 let carried = game
                     .world
                     .instances()
@@ -548,7 +572,7 @@ impl View {
             let (symbol, name) = self.item(game, item);
             let name = fit_name(name, usize::from(cols).saturating_sub(13));
             let entry = format!("  {symbol} {name} × {count}");
-            if game.encounter.is_some() {
+            if mapgen_area(game) {
                 // Several pieces of clothing can share one glyph. Keep the first
                 // names and count the remaining stacks instead of repeating it.
                 let left = stacks.len() - index;
@@ -580,7 +604,7 @@ impl View {
                 "충전할 수 없는 배터리입니다.",
                 "This battery is not rechargeable.",
             ),
-            Outcome::NoCharger if game.encounter.is_some() => {
+            Outcome::NoCharger if mapgen_area(game) => {
                 tr("이곳에는 충전기가 없습니다.", "No charger on this map.")
             }
             Outcome::NoCharger => tr(
@@ -789,6 +813,12 @@ impl View {
                 "지구력이 10%를 넘어야 달릴 수 있습니다.",
                 "Need over 10% stamina to run. Wait with 5.",
             ),
+            Outcome::Moved if session.commands().ends_with('>') && game.in_sector() => {
+                tr("구역에 들어왔습니다.", "Entered the sector.")
+            }
+            Outcome::Moved if session.commands().ends_with('<') && !game.in_sector() => {
+                tr("대피소로 돌아왔습니다.", "Returned to the shelter.")
+            }
             Outcome::Moved if game.world.stopped_running() && leg_injury => {
                 tr("다리 부상으로 걷기로 전환", "Leg injury. Now walking.")
             }
@@ -827,7 +857,7 @@ impl View {
                 &description
             }
             Outcome::Missed => tr("빗나갔습니다.", "Missed."),
-            Outcome::Hit | Outcome::Killed if game.encounter.is_some() => {
+            Outcome::Hit | Outcome::Killed if mapgen_area(game) => {
                 let kind = game.world.last_target().expect("hit target");
                 let (_, _, name) = self.enemy(game, kind);
                 description = match (self.language, outcome) {
@@ -1007,10 +1037,10 @@ impl View {
             .collect();
         let panel = match (sight, &game.valley) {
             (Some(sight), _) => self.aim_sidebar(game, sight),
+            (_, _) if mapgen_area(game) => self.encounter_sidebar(game, &visible, guide.as_ref()),
             (_, Some(valley)) => {
                 self.valley_sidebar(game, &valley.region, guide.as_ref(), &visible)
             }
-            (_, None) if game.encounter.is_some() => self.encounter_sidebar(game, &visible),
             (_, None) => self.sidebar(game),
         };
         let mut lines = Vec::new();
@@ -1084,6 +1114,21 @@ impl View {
                         " Save failed. Check the path and permissions.",
                     ),
                 ),
+                Some(Notice::SectorGate) if !game.world.active_explosives().is_empty() => self
+                    .paint(
+                        DANGER,
+                        tr(
+                            " 폭발 전에는 구역을 이동할 수 없습니다.",
+                            " You cannot change maps until the blast.",
+                        ),
+                    ),
+                Some(Notice::SectorGate) => self.sector_hint(game, cols),
+                None if session.mode == Mode::Overmap
+                    && game.sector_id().is_some()
+                    && !game.phase.finished() =>
+                {
+                    self.sector_hint(game, cols)
+                }
                 None if session.mode == Mode::Combat => self.combat_totals(game, cols),
                 None if session.mode == Mode::Treat => self.paused_clock(game),
                 None if matches!(session.mode, Mode::Move | Mode::Aim)
@@ -1115,7 +1160,7 @@ impl View {
                         Mode::Move | Mode::Open | Mode::Close | Mode::Reach
                     ) =>
                 {
-                    if game.encounter.is_some() {
+                    if mapgen_area(game) {
                         self.encounter_gear(game, cols)
                     } else {
                         self.gear_keys(game, cols)
@@ -1142,7 +1187,9 @@ impl View {
             lines.push(String::new());
             lines.push(
                 if game.phase == Phase::FindBattery
-                    && valley.region.landmark(crt_core::overmap::Site::Depot) != Some(game.battery)
+                    && (game.sector_battery.is_some()
+                        || valley.region.landmark(crt_core::overmap::Site::Depot)
+                            != Some(game.battery))
                 {
                     tr(
                         " @ 현재 구역   * 배터리   D 창고   > 중계탑",
@@ -1186,6 +1233,28 @@ impl View {
             ));
             if let Some(cursor) = session.aim {
                 lines.extend(self.aim_keys(cursor));
+            } else if game.phase.finished() && game.in_sector() {
+                lines.push(
+                    tr(
+                        " M 지역 지도   I 소지품   [;] 상세 정보",
+                        " M overmap   I inventory   [;] Item details",
+                    )
+                    .into(),
+                );
+                lines.push(
+                    if game.world.combat_enabled() {
+                        tr(
+                            " ? 전투 기록   P 저장   R 재시작   Q 종료",
+                            " ? combat log   P save   R restart   Q quit",
+                        )
+                    } else {
+                        tr(
+                            " P 저장   R 재시작   Q 종료",
+                            " P save   R restart   Q quit",
+                        )
+                    }
+                    .into(),
+                );
             } else if game.phase.finished() && game.world.injuries().is_some() {
                 lines.push(format!(
                     " {}  {} s   {}",
@@ -1209,12 +1278,19 @@ impl View {
                 );
             } else if game.world.ranged_enabled() {
                 lines.extend(self.ranged_keys(game));
-            } else if game.encounter.is_some() {
+            } else if mapgen_area(game) {
                 lines.push(
-                    tr(
-                        " WASD/방향키 이동·공격  O/C 문  / 사거리 공격  . 대기",
-                        " WASD/arrows move or hit   O/C door   / reach   . wait",
-                    )
+                    if game.in_sector() {
+                        tr(
+                            " WASD 이동·공격 O/C 문 / 공격 . 대기 M 지도 G 경로",
+                            " WASD move/hit O/C door / reach . wait M map G path",
+                        )
+                    } else {
+                        tr(
+                            " WASD/방향키 이동·공격  O/C 문  / 사거리 공격  . 대기",
+                            " WASD/arrows move or hit   O/C door   / reach   . wait",
+                        )
+                    }
                     .into(),
                 );
                 lines.push(

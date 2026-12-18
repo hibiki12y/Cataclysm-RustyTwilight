@@ -5,6 +5,8 @@ mod item_groups;
 mod library;
 mod loot;
 mod monster_placement;
+mod nested;
+mod paint;
 mod palette;
 mod region;
 mod spawn;
@@ -125,6 +127,16 @@ struct Streams {
     monsters: Random,
 }
 
+impl Streams {
+    fn new(seed: u64) -> Self {
+        Self {
+            direct: Random(seed ^ 0x7370_6177_6e73_0001),
+            items: Random(seed ^ 0x6974_656d_7300_0001),
+            monsters: Random(seed ^ 0x7061_636b_7300_0001),
+        }
+    }
+}
+
 impl MapSpec {
     fn coordinate_rules(&self) -> impl Iterator<Item = Piece<'_>> {
         self.place_item
@@ -160,11 +172,7 @@ impl MapSpec {
     /// Use an independent stream so adding a spawn cannot change a terrain or furniture roll.
     pub fn build_populated<'a>(&self, catalog: &'a Catalog, seed: u64) -> Result<GeneratedMap<'a>> {
         let mut rng = Random(seed);
-        let mut streams = Streams {
-            direct: Random(seed ^ 0x7370_6177_6e73_0001),
-            items: Random(seed ^ 0x6974_656d_7300_0001),
-            monsters: Random(seed ^ 0x7061_636b_7300_0001),
-        };
+        let mut streams = Streams::new(seed);
         let (width, height) = self.dimensions()?;
         for (i, rule) in self.coordinate_rules().enumerate() {
             rule.validate(Some((width, height)), catalog)

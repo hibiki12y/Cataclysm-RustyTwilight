@@ -26,12 +26,12 @@ const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select d
 
 const HELP: &str =
     "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--encounter MAP_ID]
-    [--strength N] [--dexterity N] [--melee N] [--stamina N]
+    [--sector MAP_ID] [--strength N] [--dexterity N] [--melee N] [--stamina N]
     [--ranged] [--ranged-kit ID] [--combat] [--injuries] [--wound PART:TYPE:DAMAGE]
     [--shelter-item ID | --water-kit | --armor-kit] [--manual-pickup [--dangerous-pickups]]
     [--weapon-wear normal|always|off] [--load PATH] [--save PATH]
     [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
-     --list-maps |
+     --list-maps [--expanded] |
      --mapgen ID [--spawns map|json] |
      --overmap | --route | --demo | --replay KEYS]
 
@@ -39,6 +39,9 @@ const HELP: &str =
   --lang ko|en     Display language (Korean by default)
   --seed N|random  Choose a valley, map preview or encounter seed (u64)
   --survival       Start the valley with gear and three zombie types (default seed 42).
+  --sector MAP_ID  Connect a BN sector to the survival shelter. Press > at the
+                   shelter to enter, < at the arrival tile to return. G marks the exit.
+                   The relay clock keeps running. Try --survival --sector cave --replay '><'
   --encounter MAP_ID  Explore a populated BN sector without a relay or time limit.
                       Uses survival rules and seed 42 by default. Try
                       --encounter prison_1_b_9_hidden --replay ssss
@@ -83,7 +86,9 @@ const HELP: &str =
   --item-info ID   Print the resolved BN fields and CRT equipment stats as JSON
   --list-monsters   List concrete BN monster ids with resolved stats
   --monster-info ID Print a monster's inherited stats and initial attitude as JSON
-  --list-maps      List available BN mapgen ids, one per line
+  --list-maps      List original standalone BN mapgen ids, one per line.
+  --expanded       Include supported nested and rotated maps with --list-maps.
+                   All supported ids work with --mapgen, --encounter or --sector.
   --mapgen ID      Preview one 24x24 terrain and furniture map (default seed 0)
   --spawns map|json  With --mapgen, overlay placements or print JSON.
                      Includes item and monster groups and place_loot.
@@ -217,6 +222,8 @@ fn main() -> Result<()> {
     let mut ranged_kit = None;
     let mut wound = None;
     let mut encounter = None;
+    let mut sector = None;
+    let mut expanded = false;
     let mut manual = false;
     let mut dangerous = false;
     let mut stats = SurvivorOptions::default();
@@ -387,7 +394,12 @@ fn main() -> Result<()> {
             }
             Some("--list-items") => Command::ListItems,
             Some("--list-monsters") => Command::ListMonsters,
-            Some(flag @ ("--monster-info" | "--encounter")) => {
+            Some("--expanded") => {
+                ensure!(!expanded, "--expanded can only be used once");
+                expanded = true;
+                continue;
+            }
+            Some(flag @ ("--monster-info" | "--encounter" | "--sector")) => {
                 let id = args
                     .next()
                     .and_then(|v| v.into_string().ok())
@@ -395,6 +407,11 @@ fn main() -> Result<()> {
                         !id.is_empty() && !id.starts_with("--") && !id.chars().any(char::is_control)
                     })
                     .with_context(|| format!("{flag} requires an id"))?;
+                if flag == "--sector" {
+                    ensure!(sector.is_none(), "--sector can only be used once");
+                    sector = Some(id);
+                    continue;
+                }
                 if flag == "--encounter" {
                     ensure!(encounter.is_none(), "--encounter can only be used once");
                     encounter = Some(id);
@@ -440,6 +457,17 @@ fn main() -> Result<()> {
         spawns.is_none() || matches!(command, Command::Mapgen(_)),
         "--spawns requires --mapgen ID"
     );
+    ensure!(
+        !expanded || matches!(command, Command::ListMaps),
+        "--expanded requires --list-maps"
+    );
+    if sector.is_some() {
+        ensure!(load_path.is_none(), "--load restores its own sector");
+        ensure!(
+            survival && encounter.is_none(),
+            "--sector requires --survival without --encounter"
+        );
+    }
     if encounter.is_some() {
         ensure!(load_path.is_none(), "--load restores its own encounter");
         ensure!(
@@ -556,6 +584,7 @@ fn main() -> Result<()> {
     let start = |data: &Catalog| Start {
         seed,
         encounter: encounter.as_deref(),
+        sector: sector.as_deref(),
         survivor: survival.then(|| stats.resolve(data)),
         shelter_item,
         pickup,
@@ -643,7 +672,15 @@ fn main() -> Result<()> {
         Command::ListMaps => {
             ensure!(seed.is_none(), "--list-maps does not take a seed");
             let (_, maps) = load_maps()?;
-            print_ids(maps.ids())?;
+            if expanded {
+                let ids = maps
+                    .ids()
+                    .chain(maps.additional_ids())
+                    .collect::<std::collections::BTreeSet<_>>();
+                print_ids(ids.into_iter())?;
+            } else {
+                print_ids(maps.ids())?;
+            }
         }
         Command::Mapgen(id) => {
             let seed = seed.unwrap_or(0);
@@ -654,11 +691,21 @@ fn main() -> Result<()> {
             println!("{}", view::preview(&generated, &id, seed, language, spawns));
         }
         Command::CheckData => {
-            let (data, checked) = Catalog::check(&data_dir).context(DATA_HINT)?;
-            let mission = start(&data).build(&data, None)?;
+            let (data, maps) = load_maps()?;
+            maps.validate(&data).context(DATA_HINT)?;
+            let checked = maps.record_count();
+            let mission = start(&data).build(&data, Some(&maps))?;
             let map = mission.world.map();
             let label = if seed.is_some() { "valley" } else { "relay" };
             let mut suffix = seed.map(|n| format!(" seed={n}")).unwrap_or_default();
+            suffix.push_str(&format!(
+                " additional_maps={} additional_ids={}",
+                maps.additional_record_count(),
+                maps.additional_ids().len()
+            ));
+            if let Some(id) = mission.sector_id() {
+                suffix.push_str(&format!(" sector={id}"));
+            }
             if survival {
                 suffix.push_str(&format!(
                     " survival=true zombies={}",
@@ -736,10 +783,18 @@ fn main() -> Result<()> {
             );
         }
         Command::Route => {
-            let data = load()?;
+            let (data, maps) = if sector.is_some() {
+                let (data, maps) = load_maps()?;
+                (data, Some(maps))
+            } else {
+                (load()?, None)
+            };
             let options = start(&data);
             let profile = options.survivor;
-            let session = Session::new(options.build(&data, None)?);
+            let session = Session::new(options.build(&data, maps.as_ref())?);
+            if let Some(id) = &sector {
+                eprintln!("sector={id}");
+            }
             if let Some(seed) = seed {
                 match profile {
                     Some(p) if custom_stats => eprintln!(
@@ -795,13 +850,17 @@ fn main() -> Result<()> {
                     checkpoint::load(path).with_context(|| format!("loading {}", path.display()))
                 })
                 .transpose()?;
-            let (data, maps) =
-                if encounter.is_some() || saved.as_ref().is_some_and(|s| s.encounter.is_some()) {
-                    let (catalog, maps) = load_maps()?;
-                    (catalog, Some(maps))
-                } else {
-                    (load()?, None)
-                };
+            let (data, maps) = if sector.is_some()
+                || encounter.is_some()
+                || saved
+                    .as_ref()
+                    .is_some_and(|s| s.encounter.is_some() || s.sector.is_some())
+            {
+                let (catalog, maps) = load_maps()?;
+                (catalog, Some(maps))
+            } else {
+                (load()?, None)
+            };
             let mut session = match saved {
                 Some(saved) => {
                     checkpoint::restore(saved, &data, maps.as_ref()).with_context(|| {
@@ -968,6 +1027,20 @@ fn report(game: &Mission) -> serde_json::Value {
             result["battery"] = json!([game.battery.x, game.battery.y]);
         }
     }
+    if let Some(id) = game.sector_id() {
+        result["sector"] = id.into();
+        result["active_zone"] = game.world.active_zone().into();
+        result["visited_zones"] = json!(game.world.visited_zones().collect::<Vec<_>>());
+        result["gate"] = json!(game.sector_gate().map(|p| [p.x, p.y]));
+        result["target"] = json!(game.target().map(|p| [p.x, p.y]));
+        if let Some(p) = game.sector_battery {
+            result["battery"] = json!([p.x, p.y]);
+            result["battery_zone"] = id.into();
+        }
+        if game.in_sector() {
+            result["unplaced_monsters"] = game.world.unplaced_monsters().into();
+        }
+    }
     if let Some(encounter) = &game.encounter {
         result["encounter"] = json!(encounter.id);
         result["seed"] = encounter.seed.into();
@@ -1093,7 +1166,7 @@ fn report(game: &Mission) -> serde_json::Value {
                 "blocked": game.world.last_hit_blocked(),
             });
         }
-        let actors = if game.encounter.is_some() {
+        let actors = if game.encounter.is_some() || game.in_sector() {
             "monsters"
         } else {
             "zombies"
@@ -1105,7 +1178,7 @@ fn report(game: &Mission) -> serde_json::Value {
                 let mut actor = json!({
                     "id": m.kind.id(), "position": [m.position.x,m.position.y], "hp": m.hp,
                 });
-                if game.encounter.is_some() {
+                if game.encounter.is_some() || game.in_sector() {
                     actor["attitude"] = json!(m.attitude(point));
                 }
                 if world.combat_enabled() {

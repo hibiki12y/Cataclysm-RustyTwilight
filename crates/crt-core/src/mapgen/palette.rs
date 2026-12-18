@@ -1,19 +1,22 @@
 //! BN palette layers for terrain, furniture and item and monster placements.
 //! Palettes are layered in declaration order. A null placement is a no-op.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
+use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use super::nested::Nest;
 use super::weights::{Selection, Weighted};
 use super::{ItemPlacement, MonsterPlacement, Piece, SpawnKind, SpawnRule};
 use crate::{random::Random, Catalog, Cell, Definition};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Layer {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Layer {
     Terrain,
     Furniture,
 }
@@ -201,6 +204,8 @@ struct Mapping {
     items: Option<Pieces<ItemPlacement>>,
     #[serde(default, deserialize_with = "crate::present")]
     monsters: Option<Pieces<MonsterPlacement>>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 
 /// BN has separate layers for direct placements and group draws.
@@ -216,6 +221,10 @@ pub(crate) struct Palette {
     monster: BTreeMap<String, Pieces<SpawnRule>>,
     items: BTreeMap<String, Pieces<ItemPlacement>>,
     monsters: BTreeMap<String, Pieces<MonsterPlacement>>,
+    /// Only the extended map index interprets these symbols. None marks an
+    /// unsupported layer (e.g. a vehicle) on a key that may never be used.
+    #[serde(skip)]
+    overlays: BTreeMap<String, Option<Vec<Nest>>>,
 }
 
 #[derive(Deserialize)]
@@ -223,6 +232,15 @@ pub(crate) struct NamedPalette {
     pub id: String,
     #[serde(flatten)]
     pub palette: Palette,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
+}
+
+impl NamedPalette {
+    pub(crate) fn into_parts(mut self) -> (String, Palette) {
+        self.palette.overlays(self.extra);
+        (self.id, self.palette)
+    }
 }
 
 pub(super) fn check_key(key: &str) -> Result<()> {
@@ -234,6 +252,70 @@ pub(super) fn check_key(key: &str) -> Result<()> {
 }
 
 impl Palette {
+    /// Preserve unknown named layers per key. A map can safely use the other
+    /// letters of a palette that also contains unsupported pieces.
+    pub(super) fn overlays(&mut self, extra: BTreeMap<String, Value>) {
+        let mut add = |key: String, kind: &str, value: Value| {
+            if kind.starts_with("//") {
+                return;
+            }
+            let slot = self.overlays.entry(key).or_insert_with(|| Some(Vec::new()));
+            if let Some(list) = slot {
+                if kind == "nested" {
+                    if let Ok(pieces) = serde_json::from_value::<Pieces<Nest>>(value) {
+                        match pieces {
+                            Pieces::One(nest) => list.push(nest),
+                            Pieces::Many(nests) => list.extend(nests),
+                        }
+                        return;
+                    }
+                }
+                *slot = None;
+            }
+        };
+        for (key, mapping) in &mut self.mapping {
+            for (kind, value) in std::mem::take(&mut mapping.extra) {
+                add(key.clone(), &kind, value);
+            }
+        }
+        for (kind, values) in extra {
+            if let Value::Object(keys) = values {
+                for (key, value) in keys {
+                    add(key, &kind, value);
+                }
+            }
+        }
+    }
+
+    /// Check all included palettes before admitting a map, even alternatives
+    /// that the first preview seed would miss.
+    pub(super) fn all_overlays<'a>(
+        &'a self,
+        catalog: &'a Catalog,
+    ) -> Option<BTreeMap<&'a str, Option<Vec<&'a Nest>>>> {
+        let mut keys = BTreeMap::new();
+        let mut pending = vec![self];
+        let mut seen = BTreeSet::new();
+        while let Some(palette) = pending.pop() {
+            for id in palette.palettes.iter().flat_map(Selection::values) {
+                if seen.insert(id) {
+                    pending.push(catalog.palettes.get(id)?);
+                }
+            }
+            for (key, rules) in &palette.overlays {
+                let slot = keys.entry(key.as_str()).or_insert_with(|| Some(Vec::new()));
+                if let Some(rules) = rules {
+                    if let Some(out) = slot {
+                        out.extend(rules);
+                    }
+                } else {
+                    *slot = None;
+                }
+            }
+        }
+        Some(keys)
+    }
+
     /// CRT missions take only terrain and furniture from named BN palettes.
     pub(crate) fn clear_spawns(&mut self) {
         self.item.clear();
@@ -300,7 +382,7 @@ impl Palette {
         items.chain(monsters).chain(item).chain(monster)
     }
 
-    fn validate(&self, catalog: &Catalog) -> Result<()> {
+    pub(super) fn validate(&self, catalog: &Catalog) -> Result<()> {
         for (key, piece) in self.spawn_rules() {
             check_key(key)?;
             piece
@@ -347,6 +429,7 @@ struct Layers<'a> {
     terrain: Vec<&'a Rule>,
     furniture: Vec<&'a Rule>,
     spawns: Vec<Piece<'a>>,
+    nests: Vec<&'a Nest>,
 }
 
 #[derive(Default)]
@@ -361,6 +444,15 @@ impl Palette {
         &'a self,
         catalog: &'a Catalog,
         rng: &mut Random,
+    ) -> Result<Placements<'a>> {
+        self.prepare_layers(catalog, rng, false)
+    }
+
+    pub(super) fn prepare_layers<'a>(
+        &'a self,
+        catalog: &'a Catalog,
+        rng: &mut Random,
+        extended: bool,
     ) -> Result<Placements<'a>> {
         self.validate(catalog)?;
         let mut out = Placements::default();
@@ -391,6 +483,14 @@ impl Palette {
                 out.args
                     .insert(name, (param.default.pick(rng), param.layer()));
             }
+            if extended {
+                for (key, nests) in &palette.overlays {
+                    if let Some(nests) = nests {
+                        reserve(nests.len())?;
+                        out.keys.entry(key).or_default().nests.extend(nests);
+                    }
+                }
+            }
             for (key, piece) in palette.spawn_rules() {
                 reserve(1)?;
                 out.keys.entry(key).or_default().spawns.push(piece);
@@ -409,6 +509,12 @@ impl Palette {
 }
 
 impl Placements<'_> {
+    pub(super) fn nests(&self, key: &str) -> &[&Nest] {
+        self.keys
+            .get(key)
+            .map_or(&[], |layers| layers.nests.as_slice())
+    }
+
     pub(super) fn pieces(&self, key: &str) -> &[Piece<'_>] {
         self.keys
             .get(key)
@@ -424,19 +530,50 @@ impl Placements<'_> {
     ) -> Result<Cell<'a>> {
         let mut terrain = fill;
         let mut furniture = None;
-        if let Some(layers) = self.keys.get(key) {
-            for rule in &layers.terrain {
-                let id = rule.pick(rng).id(&self.args, Layer::Terrain)?;
-                terrain = Layer::Terrain.lookup(catalog, id)?.or(terrain);
-            }
-            for rule in &layers.furniture {
-                let id = rule.pick(rng).id(&self.args, Layer::Furniture)?;
-                furniture = Layer::Furniture.lookup(catalog, id)?.or(furniture);
-            }
-        }
+        self.paint_terrain(catalog, key, &mut terrain, &mut furniture, rng)?;
+        self.paint_furniture(catalog, key, &mut furniture, rng)?;
         let Some(terrain) = terrain else {
             bail!("undefined terrain for {key:?}")
         };
         Ok(Cell { terrain, furniture })
+    }
+
+    /// An omitted or null layer leaves the underlying square intact.
+    pub(super) fn paint_terrain<'a>(
+        &self,
+        catalog: &'a Catalog,
+        key: &str,
+        terrain: &mut Option<&'a Definition>,
+        furniture: &mut Option<&'a Definition>,
+        rng: &mut Random,
+    ) -> Result<()> {
+        if let Some(layers) = self.keys.get(key) {
+            for rule in &layers.terrain {
+                let id = rule.pick(rng).id(&self.args, Layer::Terrain)?;
+                if let Some(tile) = Layer::Terrain.lookup(catalog, id)? {
+                    if tile.flags.contains("WALL") {
+                        *furniture = None;
+                    }
+                    *terrain = Some(tile);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn paint_furniture<'a>(
+        &self,
+        catalog: &'a Catalog,
+        key: &str,
+        furniture: &mut Option<&'a Definition>,
+        rng: &mut Random,
+    ) -> Result<()> {
+        if let Some(layers) = self.keys.get(key) {
+            for rule in &layers.furniture {
+                let id = rule.pick(rng).id(&self.args, Layer::Furniture)?;
+                *furniture = Layer::Furniture.lookup(catalog, id)?.or(*furniture);
+            }
+        }
+        Ok(())
     }
 }

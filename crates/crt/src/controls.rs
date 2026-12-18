@@ -47,6 +47,7 @@ impl Mode {
 pub enum Notice {
     Saved,
     SaveFailed,
+    SectorGate,
 }
 
 /// Keep live input, generated routes and serialized actions on the same bindings.
@@ -139,6 +140,26 @@ impl<'a> Session<'a> {
 
     pub fn commands(&self) -> &str {
         &self.commands
+    }
+
+    /// A crossing is a mission operation shared by two maps. On a rejected
+    /// attempt keep the previous command and show the gate on the live HUD.
+    fn travel(&mut self, key: char) -> Result<()> {
+        if self.mission.phase.finished() {
+            return Ok(());
+        }
+        let before = self.mission.world.elapsed_moves();
+        if let Err(error) = self.mission.travel(key == '>') {
+            self.notice = Some(Notice::SectorGate);
+            return Err(error);
+        }
+        if self.mission.world.elapsed_moves() > before {
+            self.legacy_pickup = None;
+            self.commands.truncate(self.committed);
+            self.commands.push(key);
+            self.committed = self.commands.len();
+        }
+        Ok(())
     }
 
     fn act(&mut self, key: char, action: Action) {
@@ -292,6 +313,10 @@ impl<'a> Session<'a> {
         }
         if self.mode == Mode::Aim && key != 'r' {
             return self.aim_key(key);
+        }
+        if self.mode == Mode::Move && matches!(key, '>' | '<') && self.mission.sector_id().is_some()
+        {
+            return self.travel(key);
         }
         if self.mode == Mode::Move && self.mission.world.ranged_enabled() {
             match key {

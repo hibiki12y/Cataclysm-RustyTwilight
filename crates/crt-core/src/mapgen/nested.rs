@@ -1,0 +1,469 @@
+//! BN overlay maps. Only admit a chunk after every weighted variant and every
+//! used palette key can be resolved. Cyclic or context-dependent chunks never
+//! enter the table and therefore cannot be selected by a lucky seed.
+
+use std::collections::BTreeMap;
+
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::Value;
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::paint::{index, points, rotate, Canvas, Paint, Size, Tile};
+use super::spawn::{defaulted, Range, SpawnRolls};
+use super::weights::{weighted_ids, Weighted};
+use super::{palette, GeneratedMap, MapSpec, Streams};
+use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
+
+const MAX_DEPTH: usize = 16;
+type Chunks = BTreeMap<String, Weighted<Template>>;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Nest {
+    #[serde(deserialize_with = "weighted_ids")]
+    chunks: Weighted<String>,
+    x: Option<Range>,
+    y: Option<Range>,
+    rotation: Option<Range>,
+    #[serde(default, deserialize_with = "defaulted::<_, 1>")]
+    repeat: Option<Range>,
+    #[serde(rename = "//")]
+    _comment: Option<String>,
+}
+
+impl Nest {
+    fn position(&self, at: Option<Point>) -> Option<(Range, Range)> {
+        match (at, self.x, self.y) {
+            (Some(p), None, None) => Some((Range::Fixed(p.x), Range::Fixed(p.y))),
+            (None, Some(x), Some(y)) => Some((x, y)),
+            _ => None,
+        }
+    }
+
+    fn fits(&self, at: Option<Point>, size: Size, chunks: &Chunks) -> bool {
+        let Some((x, y)) = self.position(at) else {
+            return false;
+        };
+        if x.check_axis("x", size.0).is_err() || y.check_axis("y", size.1).is_err() {
+            return false;
+        }
+        let valid = |axis: Range, length, limit| {
+            let end = axis.bounds().1;
+            end.checked_add(length).is_some_and(|v| v <= limit)
+                && end % SECTOR_SIZE + length <= SECTOR_SIZE
+        };
+        let (min, max) = self.rotation.unwrap_or(Range::Fixed(0)).bounds();
+        max <= 4
+            && self.chunks.values().all(|id| {
+                id == "null"
+                    || chunks.get(id).is_some_and(|variants| {
+                        variants.values().all(|v| {
+                            (min..=max).all(|rotation| {
+                                let (w, h) = v.size;
+                                let (w, h) = if rotation % 2 == 0 { (w, h) } else { (h, w) };
+                                valid(x, w, size.0) && valid(y, h, size.1)
+                            })
+                        })
+                    })
+            })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Operations {
+    rotation: Option<Range>,
+    #[serde(default)]
+    place_nested: Vec<Nest>,
+    #[serde(flatten)]
+    paint: Paint,
+}
+
+#[derive(Debug)]
+pub(super) struct Template {
+    size: Size,
+    spec: MapSpec,
+    ops: Operations,
+}
+
+impl Template {
+    /// Extract the extra layers before decoding the ordinary MapSpec. Keeping
+    /// them separate preserves the strict standalone format used in missions.
+    pub(super) fn read(mut value: Value, root_size: Option<Size>) -> Option<Self> {
+        let object = value.as_object_mut()?;
+        object.remove("//");
+        let declared = object.remove("mapgensize");
+        if root_size.is_some() != declared.is_none()
+            || root_size.is_none() && object.contains_key("fill_ter")
+        {
+            return None;
+        }
+        let mut extras = BTreeMap::new();
+        if let Some(symbols) = object.remove("nested") {
+            if !symbols.is_object() {
+                return None;
+            }
+            extras.insert("nested".to_owned(), symbols);
+        }
+        let mut ops = serde_json::Map::new();
+        for name in [
+            "rotation",
+            "set",
+            "place_terrain",
+            "place_furniture",
+            "place_nested",
+        ] {
+            if let Some(layer) = object.remove(name) {
+                ops.insert(name.to_owned(), layer);
+            }
+        }
+        let ops: Operations = serde_json::from_value(Value::Object(ops)).ok()?;
+        if ops.rotation.is_some_and(|r| r.bounds().1 > 4) {
+            return None;
+        }
+        let has_rows = object.contains_key("rows");
+        object
+            .entry("rows")
+            .or_insert_with(|| Value::Array(Vec::new()));
+        let mut spec: MapSpec = serde_json::from_value(value).ok()?;
+        spec.palette.overlays(extras);
+        let size = if let Some(dimensions) = declared {
+            let size: Size = serde_json::from_value(dimensions).ok()?;
+            if size.0 == 0 || size.1 == 0 || size.0 > SECTOR_SIZE || size.1 > SECTOR_SIZE {
+                return None;
+            }
+            size
+        } else if has_rows {
+            spec.dimensions().ok()?
+        } else {
+            spec.fill_ter.as_ref()?;
+            root_size?
+        };
+        if has_rows
+            && (usize::from(size.1) != spec.rows.len()
+                || spec
+                    .rows
+                    .iter()
+                    .any(|row| row.graphemes(true).count() != usize::from(size.0)))
+        {
+            return None;
+        }
+        Some(Self { size, spec, ops })
+    }
+
+    pub(super) fn size(&self) -> Size {
+        self.size
+    }
+
+    /// Preflight all alternatives, including the ones on a zero-chance spawn.
+    fn supported(&self, catalog: &Catalog, chunks: &Chunks) -> bool {
+        let Some(keys) = self.spec.palette.all_overlays(catalog) else {
+            return false;
+        };
+        if self.ops.paint.check(self.size, catalog).is_err()
+            || self.spec.palette.validate(catalog).is_err()
+            || self
+                .spec
+                .fill_ter
+                .as_ref()
+                .is_some_and(|id| catalog.terrain(id).is_none())
+            || self
+                .spec
+                .coordinate_rules()
+                .any(|piece| piece.validate(Some(self.size), catalog).is_err())
+            || !self
+                .ops
+                .place_nested
+                .iter()
+                .all(|nest| nest.fits(None, self.size, chunks))
+        {
+            return false;
+        }
+        for (y, row) in self.spec.rows.iter().enumerate() {
+            for (x, key) in row.graphemes(true).enumerate() {
+                if palette::check_key(key).is_err() {
+                    return false;
+                }
+                if let Some(rules) = keys.get(key) {
+                    let at = Point {
+                        x: x as u16,
+                        y: y as u16,
+                    };
+                    if !rules.as_ref().is_some_and(|rules| {
+                        rules
+                            .iter()
+                            .all(|rule| rule.fits(Some(at), self.size, chunks))
+                    }) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+#[derive(Default, Debug)]
+pub(super) struct Library {
+    pending: BTreeMap<String, Option<Vec<(Template, u32)>>>,
+    chunks: Chunks,
+}
+
+impl Library {
+    pub(super) fn add(&mut self, id: &str, value: Value, weight: u32) {
+        let slot = self
+            .pending
+            .entry(id.to_owned())
+            .or_insert_with(|| Some(Vec::new()));
+        if let Some(variants) = slot {
+            if let Some(template) = Template::read(value, None) {
+                variants.push((template, weight));
+            } else {
+                // Do not change the distribution by dropping just one variant.
+                *slot = None;
+            }
+        }
+    }
+
+    pub(super) fn finish(&mut self, catalog: &Catalog) {
+        let mut pending = std::mem::take(&mut self.pending)
+            .into_iter()
+            .filter_map(|(id, variants)| Some((id, variants?)))
+            .collect::<Vec<_>>();
+        for _ in 0..MAX_DEPTH {
+            let mut next = Vec::new();
+            let mut ready = Vec::new();
+            for (id, variants) in pending {
+                if variants
+                    .iter()
+                    .all(|(t, _)| t.supported(catalog, &self.chunks))
+                {
+                    ready.push((
+                        id,
+                        Weighted::from_counts(variants).expect("positive chunk weights"),
+                    ));
+                } else {
+                    next.push((id, variants));
+                }
+            }
+            if ready.is_empty() {
+                break;
+            }
+            self.chunks.extend(ready);
+            pending = next;
+        }
+    }
+
+    pub(super) fn supports(&self, catalog: &Catalog, root: &Template) -> bool {
+        root.supported(catalog, &self.chunks)
+    }
+
+    pub(super) fn generate<'a>(
+        &self,
+        root: &Template,
+        catalog: &'a Catalog,
+        seed: u64,
+    ) -> Result<(GeneratedMap<'a>, u16)> {
+        let (width, height) = root.size;
+        let area = usize::from(width) * usize::from(height);
+        let mut run = Run {
+            chunks: &self.chunks,
+            rng: Random(seed),
+            streams: Streams::new(seed),
+            rolls: SpawnRolls::default(),
+            budget: 1 << 20,
+        };
+        run.reserve(area)?;
+        let mut canvas = Canvas {
+            catalog,
+            size: root.size,
+            tiles: vec![
+                Tile {
+                    terrain: root
+                        .spec
+                        .fill_ter
+                        .as_deref()
+                        .and_then(|id| catalog.terrain(id)),
+                    furniture: None
+                };
+                area
+            ],
+        };
+        run.apply(root, &mut canvas)?;
+        let cells = canvas
+            .tiles
+            .into_iter()
+            .map(Tile::cell)
+            .collect::<Result<_>>()?;
+        let mut map = Map::from_cells(catalog, width, height, cells);
+        map.resolve_region(&mut run.rng);
+        let turns = root
+            .ops
+            .rotation
+            .unwrap_or(Range::Fixed(0))
+            .pick(&mut run.rng);
+        Ok((
+            GeneratedMap {
+                map,
+                spawns: run.rolls.spawns,
+            },
+            turns,
+        ))
+    }
+}
+
+struct Run<'a> {
+    chunks: &'a Chunks,
+    rng: Random,
+    streams: Streams,
+    rolls: SpawnRolls,
+    budget: usize,
+}
+
+impl Run<'_> {
+    fn reserve(&mut self, n: usize) -> Result<()> {
+        self.budget = self
+            .budget
+            .checked_sub(n)
+            .context("nested mapgen expansion too large")?;
+        Ok(())
+    }
+
+    fn apply(&mut self, template: &Template, canvas: &mut Canvas) -> Result<()> {
+        let catalog = canvas.catalog;
+        let spec = &template.spec;
+        let (width, height) = canvas.size;
+        let palette = spec.palette.prepare_layers(catalog, &mut self.rng, true)?;
+        template
+            .ops
+            .paint
+            .background(canvas, &mut self.rng, &mut self.budget)?;
+        // BN sorts all objects by phase. Even explicit terrain must precede
+        // the furniture from a row when a wall replaces the old furniture.
+        for (at, key) in
+            points(canvas.size).zip(spec.rows.iter().flat_map(|row| row.graphemes(true)))
+        {
+            let tile = &mut canvas.tiles[index(at, width)];
+            palette.paint_terrain(
+                catalog,
+                key,
+                &mut tile.terrain,
+                &mut tile.furniture,
+                &mut self.rng,
+            )?;
+        }
+        template
+            .ops
+            .paint
+            .terrain(canvas, &mut self.rng, &mut self.budget)?;
+        let mut pieces = Vec::new();
+        let mut nests = Vec::new();
+        for (at, key) in
+            points(canvas.size).zip(spec.rows.iter().flat_map(|row| row.graphemes(true)))
+        {
+            let tile = &mut canvas.tiles[index(at, width)];
+            palette.paint_furniture(catalog, key, &mut tile.furniture, &mut self.rng)?;
+            self.reserve(palette.pieces(key).len() + palette.nests(key).len())?;
+            for &piece in palette.pieces(key) {
+                pieces.push((Some(at), piece));
+            }
+            for &nest in palette.nests(key) {
+                nests.push((Some(at), nest));
+            }
+        }
+        template
+            .ops
+            .paint
+            .furniture(canvas, &mut self.rng, &mut self.budget)?;
+        pieces.extend(spec.coordinate_rules().map(|rule| (None, rule)));
+        if !pieces.is_empty() {
+            // Monster groups probe the local, unrotated footprint before the
+            // nested phase. All children share the same placement budgets.
+            let cells = canvas
+                .tiles
+                .iter()
+                .copied()
+                .map(Tile::cell)
+                .collect::<Result<_>>()?;
+            let map = Map::from_cells(catalog, width, height, cells);
+            for (at, piece) in pieces {
+                piece.roll(at, &map, &mut self.streams, &mut self.rolls)?;
+            }
+        }
+        nests.extend(template.ops.place_nested.iter().map(|n| (None, n)));
+        for (at, rule) in nests {
+            let (x, y) = rule.position(at).context("invalid nested location")?;
+            let repeat = rule
+                .repeat
+                .unwrap_or(Range::Fixed(1))
+                .pick(&mut self.rng)
+                .max(1);
+            self.reserve(usize::from(repeat))?;
+            for _ in 0..repeat {
+                let id = rule.chunks.pick(&mut self.rng);
+                if id == "null" {
+                    continue;
+                }
+                let template = self.chunks[id].pick(&mut self.rng);
+                let origin = Point {
+                    x: x.pick(&mut self.rng),
+                    y: y.pick(&mut self.rng),
+                };
+                // BN's nest() takes the rotation of the calling piece. The
+                // rotation on a nested definition is not an extra turn.
+                let turns = rule.rotation.unwrap_or(Range::Fixed(0)).pick(&mut self.rng);
+                let size = template.size;
+                let transform = |at| {
+                    let p = rotate(at, size, turns);
+                    Point {
+                        x: origin.x + p.x,
+                        y: origin.y + p.y,
+                    }
+                };
+                self.reserve(usize::from(size.0) * usize::from(size.1))?;
+                let mut child = Canvas {
+                    catalog,
+                    size,
+                    tiles: points(size)
+                        .map(|p| canvas.tiles[index(transform(p), width)])
+                        .collect(),
+                };
+                let start = self.rolls.spawns.len();
+                self.apply(template, &mut child)
+                    .with_context(|| format!("nested map {id} at {origin:?}"))?;
+                for (p, tile) in points(size).zip(child.tiles) {
+                    canvas.tiles[index(transform(p), width)] = tile;
+                }
+                for spawn in &mut self.rolls.spawns[start..] {
+                    spawn.position = transform(spawn.position);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// BN rotates the generated OMT, not the source grid of sibling sections.
+pub(super) fn rotate_section(result: &mut GeneratedMap, turns: u16) -> Result<()> {
+    if turns % 4 == 0 {
+        return Ok(());
+    }
+    let size = (SECTOR_SIZE, SECTOR_SIZE);
+    ensure!(
+        (result.map.width(), result.map.height()) == size,
+        "rotation requires a complete section"
+    );
+    let cells = points(size)
+        .map(|p| {
+            result
+                .map
+                .at(rotate(p, size, 4 - turns % 4))
+                .context("invalid rotation")
+        })
+        .collect::<Result<_>>()?;
+    result.map = Map::from_cells(result.map.catalog(), size.0, size.1, cells);
+    for spawn in &mut result.spawns {
+        spawn.position = rotate(spawn.position, size, turns);
+    }
+    Ok(())
+}

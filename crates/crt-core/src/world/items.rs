@@ -5,12 +5,14 @@ mod armor;
 mod batteries;
 mod durability;
 mod liquids;
+mod zones;
 
 pub use ammunition::RangedWeaponState;
 pub(super) use armor::Worn;
 pub use batteries::BatteryState;
 pub use durability::WeaponCondition;
 pub use liquids::LiquidStack;
+pub(super) use zones::Ground;
 
 use std::collections::{BTreeMap, HashMap};
 

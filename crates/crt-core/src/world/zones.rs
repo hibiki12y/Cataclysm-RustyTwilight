@@ -1,0 +1,117 @@
+//! The survivor, global clock and random streams stay live while another
+//! local map is active. Parked maps resume at their last player position.
+
+use std::collections::BTreeMap;
+use std::mem::replace;
+use std::sync::Arc;
+
+use anyhow::{ensure, Context, Result};
+
+use super::{items::Ground, Monster, World};
+use crate::{Map, Point};
+
+/// Navigation and replay previews clone the live world frequently. Parked
+/// zones are immutable, so they can be shared until a copy actually enters one.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Zones<'a> {
+    active: Option<String>,
+    parked: BTreeMap<String, Arc<Zone<'a>>>,
+}
+
+#[derive(Clone, Debug)]
+struct Zone<'a> {
+    map: Map<'a>,
+    player: Point,
+    ground: Ground,
+    monsters: Vec<Monster<'a>>,
+    unplaced: u64,
+    charger: Option<Point>,
+    paused_at: u64,
+}
+
+impl<'a> World<'a> {
+    pub fn active_zone(&self) -> &str {
+        self.zones.active.as_deref().unwrap_or("valley")
+    }
+
+    /// Every visited zone, including the active map, in lexical id order.
+    pub fn visited_zones(&self) -> impl Iterator<Item = &str> {
+        let mut ids: Vec<_> = self.zones.parked.keys().map(String::as_str).collect();
+        let current = self.active_zone();
+        ids.insert(ids.partition_point(|&id| id < current), current);
+        ids.into_iter()
+    }
+
+    /// Enter a newly generated map with Some(world), or resume a parked
+    /// map with None. This swap is free. The client prices travel separately.
+    /// A rejected transition never changes the clock, inventory or map.
+    pub fn enter_zone(&mut self, id: &str, destination: Option<Self>) -> Result<()> {
+        ensure!(self.hp > 0, "the survivor is dead");
+        ensure!(!id.trim().is_empty(), "empty zone id");
+        ensure!(id != self.active_zone(), "already in zone {id}");
+        ensure!(
+            self.active_explosives().is_empty(),
+            "cannot leave an active explosive"
+        );
+        let mut next = if let Some(new) = destination {
+            ensure!(
+                !self.zones.parked.contains_key(id),
+                "zone {id} has already been visited"
+            );
+            ensure!(
+                std::ptr::eq(self.map.catalog(), new.map.catalog()),
+                "zone {id} belongs to another catalog"
+            );
+            ensure!(
+                new.elapsed_moves == 0
+                    && new.hp > 0
+                    && new.zones.parked.is_empty()
+                    && new.active_explosives().is_empty(),
+                "expected a fresh map for zone {id}"
+            );
+            Zone {
+                ground: self.items.register_ground(new.items)?,
+                map: new.map,
+                player: new.player,
+                monsters: new.zombies,
+                unplaced: new.unplaced_monsters,
+                charger: new.charger,
+                paused_at: self.elapsed_moves,
+            }
+        } else {
+            let zone = self
+                .zones
+                .parked
+                .remove(id)
+                .with_context(|| format!("zone {id} has not been visited"))?;
+            Arc::try_unwrap(zone).unwrap_or_else(|shared| (*shared).clone())
+        };
+
+        // Pursuit deadlines are absolute. Time spent in another zone does
+        // not consume the remaining memory of a suspended monster.
+        let away = self.elapsed_moves.saturating_sub(next.paused_at);
+        for actor in &mut next.monsters {
+            if let Some((_, deadline)) = &mut actor.last_seen {
+                *deadline = deadline.saturating_add(away);
+            }
+        }
+        let previous = Zone {
+            map: replace(&mut self.map, next.map),
+            player: replace(&mut self.player, next.player),
+            ground: self.items.change_ground(next.ground),
+            monsters: replace(&mut self.zombies, next.monsters),
+            unplaced: replace(&mut self.unplaced_monsters, next.unplaced),
+            charger: replace(&mut self.charger, next.charger),
+            paused_at: self.elapsed_moves,
+        };
+        let old = self
+            .zones
+            .active
+            .replace(id.to_owned())
+            .unwrap_or_else(|| "valley".to_owned());
+        self.zones.parked.insert(old, Arc::new(previous));
+        self.clear_action_feedback();
+        self.reset_aim();
+        Ok(())
+    }
+}

@@ -230,10 +230,11 @@ impl Catalog {
                 .add(&text, &file)
                 .with_context(|| file.display().to_string())?;
         }
-        let maps = sources.maps.take().unwrap_or_default();
+        let mut maps = sources.maps.take().unwrap_or_default();
         let catalog = sources
             .resolve()
             .with_context(|| format!("loading {}", root.display()))?;
+        maps.finish(&catalog);
         Ok((catalog, maps))
     }
 
@@ -540,7 +541,7 @@ impl Sources {
                 return Ok(());
             }
             "palette" => {
-                let NamedPalette { id, mut palette } = serde_json::from_str(text)?;
+                let (id, mut palette) = serde_json::from_str::<NamedPalette>(text)?.into_parts();
                 if self.mission_only {
                     palette.clear_spawns();
                 }

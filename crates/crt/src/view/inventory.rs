@@ -91,7 +91,7 @@ impl View {
     }
 
     pub(super) fn inventory(&self, game: &Mission, cols: u16, rows: u16) -> Vec<String> {
-        if game.encounter.is_some() {
+        if super::mapgen_area(game) {
             return self.encounter_inventory(game, cols, rows);
         }
         let tr = |ko, en| self.language.text(ko, en);

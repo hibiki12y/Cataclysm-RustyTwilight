@@ -1,6 +1,7 @@
 //! Relay missions have a time budget. Mapgen encounters allow free exploration.
 
 mod ranged;
+mod sector;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::overmap::{Landscape, Overmap, Site, REGION_SIZE, SECTOR_SIZE};
@@ -133,6 +134,7 @@ pub struct InjuryStart {
 pub struct Start<'s> {
     pub seed: Option<u64>,
     pub encounter: Option<&'s str>,
+    pub sector: Option<&'s str>,
     pub survivor: Option<Survivor>,
     pub shelter_item: Option<&'s str>,
     pub pickup: PickupMode,
@@ -146,6 +148,11 @@ pub struct Start<'s> {
 
 impl Start<'_> {
     pub fn build<'a>(self, data: &'a Catalog, maps: Option<&MapLibrary>) -> Result<Mission<'a>> {
+        ensure!(
+            self.sector.is_none()
+                || (self.encounter.is_none() && self.survivor.is_some() && self.seed.is_some()),
+            "a sector requires a survival valley"
+        );
         if let Some(id) = self.encounter {
             return Mission::build_encounter(
                 data,
@@ -159,8 +166,14 @@ impl Start<'_> {
             .with_rules(self);
         }
         if let Some(seed) = self.seed {
-            return Mission::prepare_valley(data, seed, self)
-                .with_context(|| format!("generating valley seed {seed}"));
+            let mut mission = Mission::prepare_valley(data, seed, self)
+                .with_context(|| format!("generating valley seed {seed}"))?;
+            if let Some(id) = self.sector {
+                mission
+                    .link_sector(maps.context("missing sector maps")?, id, self)
+                    .with_context(|| format!("connecting sector {id} on seed {seed}"))?;
+            }
+            return Ok(mission);
         }
         let mut mission = Mission::new(data)?;
         self.pickup.configure(&mut mission.world);
@@ -180,6 +193,8 @@ pub struct Mission<'a> {
     pub injury_start: Option<InjuryStart>,
     pub valley: Option<Valley>,
     pub encounter: Option<Encounter>,
+    pub sector: Option<std::sync::Arc<Mission<'a>>>,
+    pub sector_battery: Option<Point>,
     pub survival: bool,
     pub battery: Point,
     pub relay: Point,
@@ -218,6 +233,8 @@ impl<'a> Mission<'a> {
         world.place_item(battery, Item::Battery, 1)?;
         Ok(Self {
             injury_start: None,
+            sector: None,
+            sector_battery: None,
             world,
             valley: None,
             encounter: None,
@@ -340,6 +357,8 @@ impl<'a> Mission<'a> {
         let game = Self {
             world,
             injury_start: None,
+            sector: None,
+            sector_battery: None,
             battery,
             relay,
             limit: 0,
@@ -568,13 +587,26 @@ impl<'a> Mission<'a> {
         weapon_wear: WeaponWear,
     ) -> Result<Self> {
         let generated = maps.build_populated(data, id, seed)?;
-        let mut world = World::from_encounter(generated, seed)
+        let world = World::from_encounter(generated, seed)
             .with_context(|| format!("starting encounter {id} on seed {seed}"))?;
+        Self::from_local_world(world, id, seed, survivor, pickup, weapon_wear)
+    }
+
+    fn from_local_world(
+        mut world: World<'a>,
+        id: &str,
+        seed: u64,
+        survivor: Survivor,
+        pickup: PickupMode,
+        weapon_wear: WeaponWear,
+    ) -> Result<Self> {
         world.set_survivor(survivor)?;
         world.set_weapon_wear(weapon_wear);
         pickup.configure(&mut world);
         Ok(Self {
             injury_start: None,
+            sector: None,
+            sector_battery: None,
             encounter: Some(Encounter {
                 id: id.to_owned(),
                 seed,
@@ -606,6 +638,15 @@ impl<'a> Mission<'a> {
     }
 
     pub fn target(&self) -> Option<Point> {
+        if self.phase.finished() {
+            return None;
+        }
+        if self.in_sector() {
+            return self.sector_battery.or_else(|| self.sector_gate());
+        }
+        if self.phase == Phase::FindBattery && self.sector_battery.is_some() {
+            return self.sector_gate();
+        }
         match self.phase {
             Phase::FindBattery => Some(self.battery),
             Phase::ReachRelay => Some(self.relay),
@@ -641,18 +682,33 @@ impl<'a> Mission<'a> {
             _ => None,
         };
         if let Some(position) = moved_battery {
-            self.battery = position;
+            if self.in_sector() {
+                self.sector_battery = Some(position);
+            } else {
+                self.sector_battery = None;
+                self.battery = position;
+            }
             self.phase = Phase::FindBattery;
         }
+        self.update_valley();
+    }
+
+    fn update_valley(&mut self) {
+        let now = self.world.elapsed_moves();
         let player = self.world.player();
         // A transmission that finishes on the last move still counts.
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
-        } else if now <= self.limit && player == self.relay && self.world.consume(Item::Battery) {
+        } else if !self.in_sector()
+            && now <= self.limit
+            && player == self.relay
+            && self.world.consume(Item::Battery)
+        {
             self.phase = Phase::Transmitted;
         } else if now >= self.limit {
             self.phase = Phase::TimedOut;
         } else if self.world.count(Item::Battery) > 0 {
+            self.sector_battery = None;
             self.phase = Phase::ReachRelay;
         }
     }

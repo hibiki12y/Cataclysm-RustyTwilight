@@ -11,6 +11,7 @@ mod movement;
 mod ranged;
 mod survivor;
 mod wear;
+mod zones;
 
 use anyhow::{ensure, Context, Result};
 pub use carry::Load;
@@ -162,6 +163,7 @@ pub use Monster as Zombie;
 #[derive(Clone, Debug)]
 pub struct World<'a> {
     map: Map<'a>,
+    zones: zones::Zones<'a>,
     player: Point,
     elapsed_moves: u64,
     survivor: Option<Survivor>,
@@ -205,6 +207,7 @@ impl<'a> World<'a> {
         );
         Ok(Self {
             map,
+            zones: zones::Zones::default(),
             player,
             elapsed_moves: 0,
             survivor: None,

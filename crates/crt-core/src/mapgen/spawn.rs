@@ -1,7 +1,7 @@
 //! Single-item and single-monster placements at BN's default spawn rates.
 
 use anyhow::{bail, ensure, Context, Result};
-use serde::{de::Error, Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::weights::{Selection, Weighted};
 use crate::{overmap::SECTOR_SIZE, present, random::Random, Catalog, Point};
@@ -114,29 +114,14 @@ pub(super) fn defaulted<'de, D: Deserializer<'de>, const DEFAULT: u16>(
 fn monster<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Selection>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
-    enum Entry {
-        Id(String),
-        Weighted(String, u32),
-    }
-
-    #[derive(Deserialize)]
-    #[serde(untagged)]
     enum Source {
         Id(Selection),
-        List(Vec<Entry>),
+        List(#[serde(deserialize_with = "super::weights::weighted_ids")] Weighted<String>),
     }
 
     Ok(Some(match Source::deserialize(de)? {
         Source::Id(id) => id,
-        Source::List(entries) => {
-            let distribution =
-                Weighted::from_counts(entries.into_iter().map(|entry| match entry {
-                    Entry::Id(id) => (id, 100),
-                    Entry::Weighted(id, weight) => (id, weight),
-                }))
-                .map_err(D::Error::custom)?;
-            Selection::Choice { distribution }
-        }
+        Source::List(distribution) => Selection::Choice { distribution },
     }))
 }
 

@@ -30,6 +30,7 @@ enum Revision {
     Injuries,
     Combat,
     Ranged,
+    Sectors,
 }
 
 impl Revision {
@@ -44,6 +45,7 @@ impl Revision {
             "0.15.0" => Self::Injuries,
             "0.16.0" => Self::Combat,
             "0.17.0" => Self::Ranged,
+            "0.18.0" => Self::Sectors,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -60,6 +62,8 @@ pub(crate) struct Checkpoint {
     seed: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) encounter: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sector: Option<String>,
     survival: bool,
     survivor: Option<Survivor>,
     shelter_item: Option<String>,
@@ -274,6 +278,11 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
             )?;
         }
     }
+    if let Some(sector) = &initial.sector {
+        // Include every original sector placement and potential death drop,
+        // even if the current survivor has already consumed it or returned home.
+        serde_json::to_writer(&mut bytes, &("sector", rules(data, sector, revision)?))?;
+    }
     Ok(checksum(&bytes))
 }
 
@@ -301,6 +310,19 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         stored == checksum(&serde_json::to_vec(&game)?),
         "save checksum mismatch"
     );
+    if let Some(id) = &game.sector {
+        ensure!(
+            revision >= Revision::Sectors
+                && game.survival
+                && game.seed.is_some()
+                && game.encounter.is_none()
+                && !id.is_empty()
+                && id != "valley"
+                && !id.chars().any(char::is_control)
+                && game.legacy_pickup.is_none(),
+            "invalid saved sector"
+        );
+    }
     if let Some(id) = &game.encounter {
         ensure!(
             revision >= Revision::Encounters
@@ -405,6 +427,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         game.actions
             .chars()
             .all(|key| "0123456789wasdhjklyubnoc.,;*".contains(key)
+                || (game.sector.is_some() && matches!(key, '>' | '<'))
                 || (game.ranged && matches!(key, '@' | ':' | '+' | '-'))
                 || (game.survival
                     && (matches!(key, 'f' | '/' | '!' | '=')
@@ -487,6 +510,7 @@ pub fn restore<'a>(
     let mission = Start {
         seed: saved.seed,
         encounter: saved.encounter.as_deref(),
+        sector: saved.sector.as_deref(),
         survivor: saved.survivor,
         shelter_item: saved.shelter_item.as_deref(),
         pickup: saved.pickup,
@@ -557,6 +581,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         version: VERSION.to_owned(),
         seed: session.initial.seed(),
         encounter: session.initial.encounter.as_ref().map(|e| e.id.clone()),
+        sector: session.initial.sector_id().map(str::to_owned),
         survival: session.initial.survival,
         survivor: session.initial.world.survivor(),
         shelter_item: session

@@ -97,3 +97,7 @@
 - For an overloaded shooter, compare reload and shot previews with
   `elapsed_cost` before the action. At strength 20 even the ATGM launcher
   and its ammunition can exceed the normal carrying limit.
+- Give cross-process tests a manifest-relative `--data-dir` when running
+  from a temporary working directory. Cargo can place the executable
+  outside the checkout. Keep the standalone map sample separate from the
+  expansion when counting areas where an encounter can start.

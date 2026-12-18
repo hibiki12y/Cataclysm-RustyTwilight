@@ -29,6 +29,25 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Weighted<T> {
     }
 }
 
+/// Both bare monsters and nested chunks have a default weight of 100.
+pub(super) fn weighted_ids<'de, D: Deserializer<'de>>(de: D) -> Result<Weighted<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        Id(String),
+        Weighted(String, u32),
+    }
+    Weighted::from_counts(
+        Vec::<Entry>::deserialize(de)?
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Id(id) => (id, 100),
+                Entry::Weighted(id, weight) => (id, weight),
+            }),
+    )
+    .map_err(D::Error::custom)
+}
+
 impl<T> Weighted<T> {
     pub fn from_counts(entries: impl IntoIterator<Item = (T, u32)>) -> Result<Self, &'static str> {
         let mut total = 0_u64;

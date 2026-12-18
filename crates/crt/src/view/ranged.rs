@@ -108,7 +108,7 @@ impl View {
             )
         } else {
             tr(
-                " WASD O/C 문 / 공격 . 대기 M 지도 G 길 I 가방 F 치료",
+                " WASD O/C 문 / 공격 . 대기 M 지도 G 경로 I 가방 F 치료",
                 " WASD O/C door / reach . wait M map G path I bag F treat",
             )
         };

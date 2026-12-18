@@ -1448,7 +1448,8 @@ auto write_steps(JsonOut& json) -> void {
     json.end_array();
 }
 
-/// Use unrotated single-variant BN maps so comparison does not depend on a shared RNG algorithm.
+/// Select deterministic tile layers, including a fixed half-turn, a sparse terrain
+/// placement and a roof with three nested chunks. Random loot does not affect these tiles.
 /// Each scratch constructor owns the generated submaps and never writes to the player's world.
 auto write_maps(JsonOut& json) -> void {
     const auto restore_mapgen = restore_on_out_of_scope(disable_mapgen);
@@ -1457,7 +1458,8 @@ auto write_maps(JsonOut& json) -> void {
     json.start_object();
     for (const auto* id :
          {"mil_barracks_roof", "craft_shop_upper_roof", "water_tower_-1zl", "water_tower_4zl",
-          "Bastion_Fort_roof_SW", "urban_20_1", "urban_20_2", "lumbermill_1_1_roof"}) {
+          "Bastion_Fort_roof_SW", "urban_20_1", "urban_20_2", "lumbermill_1_1_roof",
+          "pwr_sub_s_roof", "office_tower_open_air_corner", "s_jewelry_roof"}) {
         CAPTURE(id);
         auto buffer = mapbuffer();
         auto local = mapgen_constructor(buffer);

@@ -1,12 +1,12 @@
-//! Mapgen encounters have no relay, marked supplies, or deadline.
+//! Populated BN maps can be explored alone or entered from the timed valley.
 use crt_core::{Item, Monster, MonsterAttitude, ZombieKind};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{
-    fit_name, grams, seconds, valley::offset, View, AMBER, DANGER, DIM, MINT, PALE, RUST,
+    fit_name, grams, seconds, valley::offset, Guide, View, AMBER, DANGER, DIM, MINT, PALE, RUST,
     SIDEBAR_COLS, WATER,
 };
-use crate::mission::Mission;
+use crate::mission::{Mission, Phase};
 
 impl View {
     /// A target's definition outlives its map occupant, including on the killing blow.
@@ -84,14 +84,58 @@ impl View {
         format!("{}{}", self.paint(PALE, keys), self.paint(WATER, weapon))
     }
 
-    pub(super) fn encounter_sidebar(&self, game: &Mission, visible: &[&Monster]) -> Vec<String> {
+    pub(super) fn encounter_sidebar(
+        &self,
+        game: &Mission,
+        visible: &[&Monster],
+        guide: Option<&Guide>,
+    ) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &game.world;
         let here = world.player();
-        let elapsed = seconds(world.elapsed_moves());
-        let mut labels = vec![
-            self.paint(RUST, format!("{}  {elapsed} s", tr("경과", "Elapsed"))),
-            format!("@ {}  ({}, {})", tr("생존자", "You"), here.x, here.y),
+        let mut labels = if game.in_sector() {
+            let gate = game.sector_gate().expect("active sector");
+            let mut labels = self.clock(
+                game,
+                &format!("< {}  ({},{})", tr("귀환점", "Exit"), gate.x, gate.y),
+            );
+            let battery = if let Some(p) = game.sector_battery {
+                format!("{} ({},{})", tr("전지", "Cell"), p.x, p.y)
+            } else {
+                format!(
+                    "{} ×{}",
+                    tr("배터리", "Battery"),
+                    world.count(Item::Battery)
+                )
+            };
+            labels.push(format!("@ {},{}  * {battery}", here.x, here.y));
+            if !game.phase.finished() {
+                labels.push(
+                    if game
+                        .sector_battery
+                        .is_some_and(|p| world.can_access_items(p))
+                    {
+                        self.paint(AMBER, tr("[,] 배터리 줍기", "[,] Pick up battery"))
+                    } else if here == gate && game.sector_battery.is_none() {
+                        self.paint(MINT, tr("< 대피소로 귀환", "< Return to shelter"))
+                    } else if let Some(plan) = guide {
+                        self.paint(MINT, plan.hint(game, self.language))
+                    } else if game.sector_battery.is_some() {
+                        tr("G  배터리 경로", "G  Route to battery").into()
+                    } else {
+                        tr("G  귀환 경로", "G  Route to exit").into()
+                    },
+                );
+            }
+            labels
+        } else {
+            let elapsed = seconds(world.elapsed_moves());
+            vec![
+                self.paint(RUST, format!("{}  {elapsed} s", tr("경과", "Elapsed"))),
+                format!("@ {}  ({}, {})", tr("생존자", "You"), here.x, here.y),
+            ]
+        };
+        labels.extend([
             self.health(game),
             self.stamina(game, world.survivor().expect("encounter survivor")),
             self.paint(WATER, self.combat_stats(game)),
@@ -110,7 +154,7 @@ impl View {
                 world.count(Item::Bandage),
                 tr("& 묶음", "& Pile")
             ),
-        ];
+        ]);
         if let Some(part) = world.last_hit_part() {
             let part = self.language.body_part(part);
             let blocked = world.last_hit_blocked();
@@ -122,10 +166,12 @@ impl View {
                     tr("막음", "Block")
                 ),
             ));
-        } else {
+        } else if !game.in_sector() {
             labels.push(String::new());
         }
-        if game.phase.finished() {
+        if game.phase == Phase::TimedOut {
+            labels.push(self.paint(DANGER, tr("시간 초과  R 재시작", "Time up  R restart")));
+        } else if game.phase.finished() {
             labels.push(self.paint(DANGER, tr("사망  R 재시작", "Dead  R restart")));
         } else if let Some(monster) = visible.iter().min_by_key(|m| {
             let pos = m.position;
@@ -135,8 +181,10 @@ impl View {
             let (color, mood) = self.reaction(monster.attitude(here));
             let direction = offset(self.language, here, monster.position);
             let name = fit_name(name, usize::from(SIDEBAR_COLS) - 2);
+            if !game.in_sector() {
+                labels.push(self.paint(DIM, tr("가까운 몬스터", "Nearest in view")));
+            }
             labels.extend([
-                self.paint(DIM, tr("가까운 몬스터", "Nearest in view")),
                 self.paint(color, format!("{glyph} {name}")),
                 self.paint(color, format!("{mood}   HP {}", monster.hp)),
                 format!(
@@ -173,8 +221,16 @@ impl View {
                     tr("소지품", "INVENTORY"),
                     pos.x,
                     pos.y,
-                    tr("경과", "Elapsed"),
-                    seconds(world.elapsed_moves()),
+                    if game.in_sector() {
+                        tr("남은 시간", "Time left")
+                    } else {
+                        tr("경과", "Elapsed")
+                    },
+                    seconds(if game.in_sector() {
+                        game.remaining()
+                    } else {
+                        world.elapsed_moves()
+                    }),
                     tr("일시 정지", "PAUSED")
                 )),
             ),

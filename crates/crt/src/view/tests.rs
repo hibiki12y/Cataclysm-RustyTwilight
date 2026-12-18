@@ -2,6 +2,7 @@
 
 mod combat;
 mod ranged;
+mod sector;
 mod wounds;
 
 use std::sync::OnceLock;
@@ -79,6 +80,8 @@ fn arena_with_data(
         .unwrap();
     Session::new(Mission {
         injury_start: None,
+        sector: None,
+        sector_battery: None,
         world,
         encounter: None,
         valley: Some(Valley {
@@ -1050,13 +1053,17 @@ fn heavy_pour_target_shows_the_shield_conflict() {
     assert!(run.mission.world.is_two_handed(2));
 }
 
-fn prison() -> Session<'static> {
+fn populated_catalog() -> &'static (Catalog, crt_core::MapLibrary) {
     use std::path::Path;
     static BN: OnceLock<(Catalog, crt_core::MapLibrary)> = OnceLock::new();
-    let (data, maps) = BN.get_or_init(|| {
+    BN.get_or_init(|| {
         Catalog::load_with_maps(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
             .unwrap()
-    });
+    })
+}
+
+fn prison() -> Session<'static> {
+    let (data, maps) = populated_catalog();
     Session::new(
         Mission::build_encounter(
             data,
@@ -1238,6 +1245,8 @@ fn crowded_encounter_fits_the_shortfall_and_unicode_labels() {
     world.set_survivor(Survivor::new(&data)).unwrap();
     let mut session = Session::new(Mission {
         injury_start: None,
+        sector: None,
+        sector_battery: None,
         encounter: Some(crate::mission::Encounter {
             id: "붐비는 광장".repeat(10),
             seed: u64::MAX,

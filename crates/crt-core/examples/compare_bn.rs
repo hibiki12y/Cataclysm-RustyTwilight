@@ -1697,10 +1697,21 @@ fn compare_step(data: &Catalog, step: &Step) -> Result<()> {
 
 /// Compare both layers, including placements inherited from a palette and null furniture.
 fn compare_maps(data: &Catalog, maps: &MapLibrary, reference: &Reference) -> Result<usize> {
+    let extra = [
+        "pwr_sub_s_roof",
+        "office_tower_open_air_corner",
+        "s_jewelry_roof",
+    ];
     ensure!(
-        reference.maps.len() == 8,
-        "expected eight BN reference maps"
+        reference.maps.len() == 8 + extra.len(),
+        "unexpected BN reference map count"
     );
+    for id in extra {
+        ensure!(
+            reference.maps.contains_key(id) && maps.additional_ids().any(|key| key == id),
+            "missing extended BN map {id}"
+        );
+    }
     let mut squares = 0;
     for (id, cells) in &reference.maps {
         let map = maps.build(data, id, 0)?;

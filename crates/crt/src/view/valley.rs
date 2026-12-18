@@ -22,18 +22,24 @@ impl Guide {
     pub fn plan(game: &Mission) -> Option<Self> {
         let world = &game.world;
         let target = game.target()?;
-        let avoid = game.valley.as_ref().and_then(|v| {
-            v.avoid_pickup.filter(|&pos| {
-                pos != target
-                    && world
-                        .items_at(pos)
-                        .iter()
-                        .any(|&(kind, _)| Some(kind) == v.shelter_item)
-            })
-        });
+        let avoid = game
+            .valley
+            .as_ref()
+            .filter(|_| !game.in_sector())
+            .and_then(|v| {
+                v.avoid_pickup.filter(|&pos| {
+                    pos != target
+                        && world
+                            .items_at(pos)
+                            .iter()
+                            .any(|&(kind, _)| Some(kind) == v.shelter_item)
+                })
+            });
         let route = world.walking_route_avoiding(target, avoid).or_else(|| {
             // Dropped batteries can sit on a rack. Guide to the closest reachable side.
-            if game.phase != Phase::FindBattery {
+            if (game.in_sector() && game.sector_battery.is_none())
+                || game.phase != Phase::FindBattery
+            {
                 return None;
             }
             Direction::ALL
@@ -60,6 +66,26 @@ impl Guide {
             moves: trial.elapsed_moves() - world.elapsed_moves(),
             walks_after_run,
         })
+    }
+
+    pub(super) fn hint(&self, game: &Mission, language: Language) -> String {
+        let tr = |ko, en| language.text(ko, en);
+        let label = if !game.survival {
+            tr("경로", "Route")
+        } else if self.walks_after_run {
+            tr("달리기→걷기", "Run→Walk")
+        } else if game.world.is_running() {
+            tr("달리기", "Run")
+        } else {
+            tr("도보", "Walk")
+        };
+        let dir = arrow(self.first);
+        let time = seconds(self.moves);
+        let mut text = format!("{dir}  {label}  {time} s");
+        if text.width() > usize::from(SIDEBAR_COLS) {
+            text = format!("{dir} {label} {time}s");
+        }
+        text
     }
 }
 
@@ -105,6 +131,21 @@ fn arrow(direction: Direction) -> char {
 }
 
 impl View {
+    /// The gate belongs to the active map. Keep its coordinates before the
+    /// BN id so a long map name cannot hide how to reach the crossing.
+    pub(super) fn sector_hint(&self, game: &Mission, cols: u16) -> String {
+        let id = game.sector_id().expect("sector destination");
+        let gate = game.sector_gate().expect("connected gate");
+        let key = if game.in_sector() {
+            self.language.text("< 대피소로 귀환", "< Return to shelter")
+        } else {
+            self.language
+                .text("> 대피소에서 진입", "> Enter at shelter")
+        };
+        let text = format!("  {key} ({},{})   {id}", gate.x, gate.y);
+        self.paint(AMBER, super::fit_name(&text, usize::from(cols)))
+    }
+
     pub(super) fn combat_stats(&self, game: &Mission) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let world = &game.world;
@@ -221,7 +262,17 @@ impl View {
     ) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let here = game.world.player();
-        let title = if game.survival {
+        let destination;
+        let title = if let Some(id) = game.sector_id().filter(|_| !game.phase.finished()) {
+            let gate = game.sector_gate().expect("connected valley");
+            let text = if here == gate {
+                format!("> {}  {id}", tr("진입", "Enter"))
+            } else {
+                format!("H {} ({},{})", tr("대피소", "Shelter"), gate.x, gate.y)
+            };
+            destination = super::fit_name(&text, usize::from(SIDEBAR_COLS));
+            destination.as_str()
+        } else if game.survival {
             tr("황혼 계곡  /  생존", "DUSK VALLEY  /  SURVIVAL")
         } else {
             tr("황혼 계곡", "DUSK VALLEY")
@@ -284,7 +335,9 @@ impl View {
             ));
         }
         if let Some(target) = game.target() {
-            let (marker, label, color) = if game.phase == Phase::FindBattery {
+            let (marker, label, color) = if game.sector_battery.is_some() {
+                ('*', tr("구역", "Sector"), AMBER)
+            } else if game.phase == Phase::FindBattery {
                 let name = if region.landmark(Site::Depot) == Some(target) {
                     tr("창고", "Depot")
                 } else {
@@ -304,7 +357,11 @@ impl View {
             }
             labels.push(format!("   {}", offset(self.language, here, target)));
             labels.push(match guide {
+                _ if game.sector_battery.is_some() && here == target => {
+                    self.paint(AMBER, tr("> 배터리 회수", "> Retrieve battery"))
+                }
                 _ if game.phase == Phase::FindBattery
+                    && game.sector_battery.is_none()
                     && game.world.can_access_items(target)
                     && (game.world.manual_pickup()
                         || here == target
@@ -317,24 +374,7 @@ impl View {
                 {
                     self.paint(AMBER, tr("[,] 배터리 줍기", "[,] Pick up battery"))
                 }
-                Some(plan) => {
-                    let label = if !game.survival {
-                        tr("경로", "Route")
-                    } else if plan.walks_after_run {
-                        tr("달리기→걷기", "Run→Walk")
-                    } else if game.world.is_running() {
-                        tr("달리기", "Run")
-                    } else {
-                        tr("도보", "Walk")
-                    };
-                    let dir = arrow(plan.first);
-                    let time = seconds(plan.moves);
-                    let mut text = format!("{dir}  {label}  {time} s");
-                    if text.width() > usize::from(SIDEBAR_COLS) {
-                        text = format!("{dir} {label} {time}s");
-                    }
-                    self.paint(MINT, text)
-                }
+                Some(plan) => self.paint(MINT, plan.hint(game, self.language)),
                 None => tr("G  경로 표시", "G  Show route").into(),
             });
         } else {
@@ -421,10 +461,18 @@ impl View {
 
     pub(super) fn overmap(&self, game: &Mission, region: &Overmap) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
-        let here = game.world.player();
+        // A sector uses its own local coordinates. Its connection remains
+        // at the valley shelter, even when the survivor walks away from it.
+        let here = if game.in_sector() {
+            region.landmark(Site::Shelter).expect("valley shelter")
+        } else {
+            game.world.player()
+        };
         let location = Overmap::sector_of(here);
         let depot = region.landmark(Site::Depot).unwrap_or(game.battery);
-        let marker = if game.phase == Phase::FindBattery {
+        let marker = if game.sector_battery.is_some() {
+            region.landmark(Site::Shelter).expect("connected shelter")
+        } else if game.phase == Phase::FindBattery {
             game.battery
         } else {
             depot
@@ -432,6 +480,7 @@ impl View {
         let cache = game
             .valley
             .as_ref()
+            .filter(|_| !game.in_sector())
             .and_then(|v| v.cache)
             .filter(|&p| !game.world.items_at(p).is_empty());
         let label = |s: &str| format!("  {s}{}", " ".repeat(24usize.saturating_sub(s.width())));
@@ -451,8 +500,7 @@ impl View {
                 let sector = region.sector(p).unwrap();
                 let icon = if p == location {
                     self.paint(AMBER, '@')
-                } else if game.phase == Phase::FindBattery && p == Overmap::sector_of(game.battery)
-                {
+                } else if game.phase == Phase::FindBattery && p == Overmap::sector_of(marker) {
                     self.paint(AMBER, '*')
                 } else if game.phase == Phase::FindBattery
                     && sector.landscape == Landscape::Building(Site::Depot)
@@ -485,21 +533,32 @@ impl View {
         ]);
         let labels = [
             self.paint(PALE, self.location(region, here)),
-            format!("@  ({}, {})", here.x, here.y),
+            if game.in_sector() {
+                let p = game.world.player();
+                format!("@ {} ({},{})", tr("구역 내부", "In sector"), p.x, p.y)
+            } else {
+                format!("@  ({}, {})", here.x, here.y)
+            },
             self.health(game),
             self.paint(
                 AMBER,
                 format!(
                     "*  {}  {}",
                     address(marker),
-                    if marker == depot {
+                    if game.sector_battery.is_some() {
+                        tr("구역 배터리", "Sector battery")
+                    } else if marker == depot {
                         tr("창고", "Depot")
                     } else {
                         tr("배터리", "Battery")
                     }
                 ),
             ),
-            format!("   ({}, {})", marker.x, marker.y),
+            if let Some(pos) = game.sector_battery {
+                format!("   {} ({}, {})", tr("내부", "Inside"), pos.x, pos.y)
+            } else {
+                format!("   ({}, {})", marker.x, marker.y)
+            },
             self.paint(
                 MINT,
                 format!(
