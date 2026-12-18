@@ -549,6 +549,45 @@ impl Session<'_> {
                     ..Default::default()
                 };
             }
+            '<' | '>' if matches!(menu.input, Install | Extend) => {
+                // Offer reachable base items. The regular work command still
+                // checks support, tools, skills and charges on confirmation.
+                let available: std::collections::BTreeSet<_> = world
+                    .instances()
+                    .filter(|it| {
+                        !it.equipped && it.position.map_or(true, |at| world.can_access_items(at))
+                    })
+                    .map(|it| world.item_id(it.kind))
+                    .collect();
+                let choices: Vec<_> = world
+                    .map()
+                    .catalog()
+                    .vehicle_catalog()?
+                    .parts()
+                    .iter()
+                    .filter(|(id, part)| {
+                        id.len() <= 80
+                            && id.chars().all(part_char)
+                            && available.contains(part.item.as_str())
+                            && part
+                                .requirements
+                                .get("install")
+                                .is_some_and(|r| r.is_object())
+                            && (menu.input == Extend) == (part.location == "structure")
+                    })
+                    .map(|(id, _)| id)
+                    .collect();
+                ensure!(!choices.is_empty(), "no suitable part in reach");
+                let n = choices.len();
+                let current = choices.iter().position(|&id| *id == menu.part);
+                let index = if key == '>' {
+                    current.map_or(0, |i| (i + 1) % n)
+                } else {
+                    current.map_or(n - 1, |i| (i + n - 1) % n)
+                };
+                menu.part = choices[index].clone();
+                menu.typing = false;
+            }
             '/' if matches!(menu.input, Install | Extend) => {
                 menu.part.clear();
                 menu.editing = true;

@@ -7,6 +7,8 @@ mod draw;
 mod settings;
 mod slots;
 mod terrain;
+mod travel;
+use travel::Walk;
 pub(crate) mod title;
 
 /// The three alternate slots have their own primary and backup paths.
@@ -49,6 +51,11 @@ use settings::{key_char, Settings, TILESETS, ZOOMS};
 enum Command {
     Key(char),
     Open(char),
+    Inspect(char, u64),
+    Preview(Point),
+    Walk,
+    Stop,
+    Stride,
     Back,
     Save,
     Load,
@@ -110,7 +117,8 @@ struct Client {
     cursor: (i32, i32),
     settings: bool,
     slots: Slots,
-    extra: bool,
+    page: usize,
+    walk: Option<Walk>,
     binding: Option<usize>,
     audio: Option<Audio>,
     error: Option<String>,
@@ -134,7 +142,8 @@ impl Client {
             cursor: (-1, -1),
             settings: false,
             slots: Slots::new(manual),
-            extra: false,
+            page: 0,
+            walk: None,
             binding: None,
             audio,
             error: None,
@@ -158,10 +167,24 @@ impl Client {
         if key == Keycode::ESCAPE {
             return Some(Back);
         }
+        if self.walk.is_some()
+            && matches!(key, Keycode::RETURN | Keycode::KP_ENTER | Keycode::SPACE)
+        {
+            return Some(Walk);
+        }
         if let Some(index) = self.binding {
-            if self.prefs.bind(index, key_char(key, modifiers)?) {
+            if key.into_i32() < 128
+                && key_char(key, modifiers).is_some_and(|ch| self.prefs.bind(index, ch))
+            {
                 self.binding = None;
+                self.error = None;
                 self.persist();
+            } else {
+                self.error = Some(
+                    self.language
+                        .text("이 키는 지정할 수 없습니다.", "This key is reserved.")
+                        .into(),
+                );
             }
             return None;
         }
@@ -228,7 +251,10 @@ impl Client {
         match ch {
             'p' => Some(Save),
             'q' => Some(Quit),
-            _ if session.mode == Mode::Move && key.into_i32() < 128 => {
+            _ if session.mode == Mode::Move
+                && !session.start_menu_visible()
+                && key.into_i32() < 128 =>
+            {
                 Some(Key(self.prefs.mapping(ch)))
             }
             _ => Some(Key(ch)),
@@ -245,14 +271,79 @@ impl Client {
         self.error = None;
         let prior = self.prefs.clone();
         let mode = game.mode;
+        let vehicle_tab = game.vehicle.input;
+        let editing = game.editing();
+        if self.walk.is_some() && !matches!(cmd, Command::Walk | Command::Stride | Command::Zoom(_))
+        {
+            self.walk = None;
+            if cmd == Command::Back {
+                return true;
+            }
+        }
         match cmd {
             Command::Quit => return false,
+            Command::Stop => {}
+            Command::Preview(target) => {
+                self.walk = Walk::plan(game, target);
+                if self.walk.is_none() {
+                    self.error = Some(
+                        self.language
+                            .text(
+                                "아는 지형에 이동 가능한 칸을 선택하세요.",
+                                "Choose a reachable tile on known terrain.",
+                            )
+                            .into(),
+                    );
+                    valid = false;
+                }
+            }
+            Command::Walk => {
+                if let Some(walk) = &mut self.walk {
+                    if walk.due.is_some() {
+                        self.walk = None;
+                    } else {
+                        walk.due = Some(Instant::now());
+                    }
+                }
+            }
+            Command::Stride => {
+                if let Some(mut walk) = self.walk.take() {
+                    if let Some(key) = walk.next(game) {
+                        self.command(Command::Key(key), game, storage);
+                        if self.error.is_none()
+                            && game.notice != Some(Notice::SaveFailed)
+                            && walk.advance(game)
+                        {
+                            self.walk = Some(walk);
+                        }
+                    } else {
+                        self.error = Some(
+                            self.language
+                                .text(
+                                    "이동 중지. 앞쪽 상황을 확인하세요.",
+                                    "Walk stopped. Check the way ahead.",
+                                )
+                                .into(),
+                        );
+                    }
+                }
+                return true;
+            }
+            Command::Inspect(key, id) => {
+                if let Err(err) = travel::inspect(game, key, id) {
+                    self.error = Some(err.to_string());
+                    valid = false;
+                }
+            }
             Command::Back if self.slots.selected.is_some() => self.slots.select(None),
             Command::Slots => self.slots.select(Some(self.slots.active)),
             Command::Select(i) => self.slots.select(Some(i)),
             Command::Cycle(delta) => self.slots.change(delta),
             Command::Back if self.binding.is_some() => self.binding = None,
             Command::Back if self.settings => self.settings = false,
+            Command::Back if game.start_menu_visible() => {
+                return self.command(Command::Key('0'), game, storage);
+            }
             Command::Back if game.mode == Mode::Move => return false,
             Command::Back => game.cancel(),
             Command::Settings => {
@@ -298,7 +389,7 @@ impl Client {
                     }
                 }
             }
-            Command::Actions => self.extra = !self.extra,
+            Command::Actions => self.page = self.page.wrapping_add(1),
             Command::Scroll(delta) => {
                 // Scrolling a list never confirms an action. Reuse the same
                 // free cursor moves as replay, including its physical IDs.
@@ -331,8 +422,12 @@ impl Client {
                 }
             }
         }
-        if mode != game.mode || matches!(cmd, Command::Load) {
-            self.extra = false;
+        if mode != game.mode
+            || vehicle_tab != game.vehicle.input
+            || editing != game.editing()
+            || matches!(cmd, Command::Load)
+        {
+            self.page = 0;
         }
         if prior != self.prefs {
             self.persist();
@@ -353,7 +448,7 @@ impl Client {
         {
             return Some(cmd);
         }
-        if self.settings || self.slots.selected.is_some() || !draw::map_mode(game.mode) {
+        if self.settings || self.slots.selected.is_some() || !draw::map_mode(game) {
             return None;
         }
         let pos = self.map_tile(game)?;
@@ -371,6 +466,17 @@ impl Client {
                 (1, 0) => Some(Command::Key('d')),
                 _ => None,
             };
+        }
+        if game.mode == Mode::Move && !game.mission.phase.finished() {
+            if self.walk.as_ref().is_some_and(|walk| walk.target == pos) {
+                return Some(Command::Walk);
+            }
+            if let Some(action) = travel::interaction(&game.mission.world, pos, false) {
+                return Some(action);
+            }
+            if dx.abs().max(dy.abs()) > 1 {
+                return Some(Command::Preview(pos));
+            }
         }
         if dx == 0 && dy == 0 {
             return Some(Command::Key('.'));
@@ -414,7 +520,7 @@ impl Client {
             Event::MouseWheel { y, .. } if self.slots.selected.is_some() => {
                 Some(Command::Cycle(-y.signum()))
             }
-            Event::MouseWheel { y, .. } if !self.settings && draw::map_mode(session.mode) => {
+            Event::MouseWheel { y, .. } if !self.settings && draw::map_mode(session) => {
                 Some(Command::Zoom(y))
             }
             Event::MouseWheel { y, .. }
@@ -430,21 +536,40 @@ impl Client {
             } => self.mouse((x, y), session, display),
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Right,
+                x,
+                y,
                 ..
-            } => Some(
-                if !self.settings && self.slots.selected.is_none() && session.mode == Mode::Move {
-                    Command::Center
-                } else {
-                    Command::Back
-                },
-            ),
+            } => {
+                self.cursor = (x, y);
+                if self.walk.is_some() {
+                    return Some(Command::Stop);
+                }
+                if self.settings || self.slots.selected.is_some() || session.mode != Mode::Move {
+                    return Some(Command::Back);
+                }
+                if !session.mission.phase.finished()
+                    && session.mission.world.boarded_vehicle().is_none()
+                {
+                    if let Some(action) = self
+                        .map_tile(session)
+                        .and_then(|pos| travel::interaction(&session.mission.world, pos, true))
+                    {
+                        return Some(action);
+                    }
+                }
+                Some(Command::Center)
+            }
+            Event::Window {
+                win_event: WindowEvent::FocusLost | WindowEvent::Minimized,
+                ..
+            } if self.walk.is_some() => Some(Command::Stop),
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Middle,
                 x,
                 y,
                 ..
             } => {
-                if !self.settings && self.slots.selected.is_none() && draw::map_mode(session.mode) {
+                if !self.settings && self.slots.selected.is_none() && draw::map_mode(session) {
                     self.camera.drag = Some((x, y));
                 }
                 None
@@ -569,11 +694,18 @@ impl Window<'_, '_, '_> {
                 }
             }
             display.draw(session, client, &panel)?;
+            let walking = client.walk.as_ref().and_then(|walk| walk.due);
             let event = if let Some((started, _, _)) = client.camera.motion {
                 if started.elapsed() >= Duration::from_millis(135) {
                     client.camera.motion = None;
                 }
                 events.wait_event_timeout(12)
+            } else if let Some(due) = walking {
+                events.wait_event_timeout(
+                    due.saturating_duration_since(Instant::now())
+                        .as_millis()
+                        .clamp(1, 165) as u32,
+                )
             } else {
                 Some(events.wait_event())
             };
@@ -588,6 +720,7 @@ impl Window<'_, '_, '_> {
                         Command::Scroll(_)
                             | Command::Key(_)
                             | Command::Open(_)
+                            | Command::Inspect(_, _)
                             | Command::Back
                             | Command::Load
                             | Command::Save
@@ -596,6 +729,15 @@ impl Window<'_, '_, '_> {
                         panel = Panel::new(session, client.language);
                     }
                 }
+            }
+            if client
+                .walk
+                .as_ref()
+                .and_then(|walk| walk.due)
+                .is_some_and(|due| Instant::now() >= due)
+            {
+                client.command(Command::Stride, session, storage);
+                panel = Panel::new(session, client.language);
             }
         }
         Ok(())

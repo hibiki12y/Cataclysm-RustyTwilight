@@ -60,6 +60,7 @@ enum Revision {
     Spellcraft,
     Assembly,
     Surgery,
+    Actions,
 }
 
 impl Revision {
@@ -98,6 +99,7 @@ impl Revision {
             "0.39.0" => Self::Spellcraft,
             "0.40.0" => Self::Assembly,
             "0.41.0" => Self::Surgery,
+            "0.42.0" => Self::Actions,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -479,6 +481,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Spellcraft => Revision::Spellcraft,
             CampaignRules::Assembly => Revision::Assembly,
             CampaignRules::Surgery => Revision::Surgery,
+            CampaignRules::Actions => Revision::Actions,
         };
         ensure!(
             introduced <= revision,

@@ -1,0 +1,396 @@
+//! The terminal chooser and graphical sidebar send the same keys as replay.
+use super::{Language, Mode, Session};
+
+impl Language {
+    pub(crate) fn actions(self, game: &Session) -> (bool, Vec<(char, &'static str)>) {
+        let tr = |ko, en| self.text(ko, en);
+        let mission = &game.mission;
+        let world = &mission.world;
+        #[cfg(feature = "lua")]
+        if let Some(menu) = world.lua_start_menu() {
+            let mut actions: Vec<_> = menu
+                .options
+                .keys()
+                .filter_map(|&n| {
+                    char::from_digit(u32::try_from(n).ok()?, 10)
+                        .map(|key| (key, tr("선택", "Choose")))
+                })
+                .collect();
+            actions.push(('0', tr("취소", "Cancel")));
+            return (true, actions);
+        }
+        if game.conversation_prompt() {
+            return (
+                true,
+                vec![('y', tr("예", "Yes")), ('n', tr("아니요", "No"))],
+            );
+        }
+        let mut items = vec![
+            ('i', tr("소지품", "Inventory")),
+            (';', tr("장비", "Gear")),
+            (',', tr("주변", "Nearby")),
+        ];
+        if mission.character().is_some() {
+            items.push(('%', tr("캐릭터", "Character")));
+        }
+        if mission.recipes().is_some() {
+            items.push(('+', tr("제작", "Craft")));
+        }
+        if mission.campaign.is_some() {
+            items.push(('~', tr("휴식", "Rest")));
+        }
+        if mission.valley.is_some() {
+            items.push(('m', tr("지역 지도", "Overmap")));
+        }
+        if world.combat_enabled() {
+            items.push(('?', tr("전투 기록", "Combat")));
+        }
+        if world.ranged_enabled() {
+            items.push(('*', tr("조준", "Aim")));
+        }
+        if mission.valley.is_some() {
+            items.push(('g', tr("경로", "Route")));
+        }
+        if world.weather().is_some() {
+            items.push(('#', tr("날씨", "Weather")));
+        }
+        if world.settlement_enabled() && mission.recipes().is_some() && !mission.phase.finished() {
+            items.push(('|', tr("거점", "Homestead")));
+        }
+        if world.injuries().is_some() && !mission.phase.finished() {
+            items.push(('f', tr("치료", "Treat")));
+        }
+
+        if !mission.phase.finished() {
+            if world.community_enabled() {
+                items.push(('"', tr("이웃", "Community")));
+            }
+            if world.mobility_enabled() {
+                items.push(('_', tr("이동 방식", "Mobility")));
+            }
+            if world.vehicles_enabled() {
+                items.push(('$', tr("차량", "Vehicle")));
+            }
+            if world.monster_tactics_enabled() {
+                items.push(('@', tr("전술", "Tactics")));
+            }
+            if world.mutations_enabled() && world.bionics_enabled() {
+                items.push(('0', tr("능력", "Powers")));
+            }
+        }
+
+        if mission.can_travel_vertical(crt_core::overmap::Vertical::Down) {
+            items.push(('[', tr("아래층", "Descend")));
+        }
+        if mission.can_travel_vertical(crt_core::overmap::Vertical::Up) {
+            items.push((']', tr("위층", "Ascend")));
+        }
+
+        if !mission.phase.finished() {
+            items.extend([
+                ('o', tr("문 열기", "Open door")),
+                ('c', tr("문 닫기", "Close door")),
+                ('.', tr("한 턴 대기", "Wait")),
+            ]);
+            if mission.survival {
+                items.extend([
+                    ('!', tr("달리기", "Run / walk")),
+                    ('/', tr("긴 무기 공격", "Reach")),
+                ]);
+            }
+            if mission.campaign.is_some() && world.senses_enabled() {
+                items.extend([
+                    ('^', tr("손전등", "Flashlight")),
+                    ('&', tr("외치기", "Shout")),
+                ]);
+            }
+        }
+        let directions = || {
+            vec![
+                ('7', tr("북서쪽", "Northwest")),
+                ('8', tr("북쪽", "North")),
+                ('9', tr("북동쪽", "Northeast")),
+                ('4', tr("서쪽", "West")),
+                ('6', tr("동쪽", "East")),
+                ('1', tr("남서쪽", "Southwest")),
+                ('2', tr("남쪽", "South")),
+                ('3', tr("남동쪽", "Southeast")),
+            ]
+        };
+        let digits = || {
+            ('0'..='9')
+                .map(|ch| (ch, tr("수량", "Amount")))
+                .chain([
+                    ('\u{8}', tr("지우기", "Erase")),
+                    ('.', tr("확인", "Confirm")),
+                ])
+                .collect::<Vec<_>>()
+        };
+        let context = match game.mode {
+            _ if game.editing() => vec![
+                ('.', tr("입력 완료", "Finish")),
+                ('\u{8}', tr("지우기", "Erase")),
+            ],
+            Mode::Open | Mode::Close | Mode::Reach => directions(),
+            Mode::Aim => {
+                let mut actions = vec![
+                    ('[', tr("이전 대상", "Prev target")),
+                    (']', tr("다음 대상", "Next target")),
+                ];
+                if game.aim.is_some_and(|aim| aim.thrown.is_some()) {
+                    actions.push(('.', tr("던지기", "Throw")));
+                } else {
+                    actions.extend([
+                        ('+', tr("정밀 조준", "Aim")),
+                        ('.', tr("발사", "Fire")),
+                        (':', tr("장전", "Reload")),
+                        ('-', tr("탄약 빼기", "Unload")),
+                    ]);
+                }
+                actions
+            }
+            Mode::Inventory => vec![
+                (';', tr("소지품 상세", "Item list")),
+                (',', tr("주변 물품", "Nearby")),
+                ('i', tr("닫기", "Close")),
+            ],
+            Mode::Carried if game.menu.aiming => directions(),
+            Mode::Carried if game.menu.power.is_some() => digits(),
+            Mode::Carried | Mode::Nearby if game.menu.pour_from.is_some() => vec![
+                ('.', tr("따르기", "Pour")),
+                ('t', tr("정렬", "Sort")),
+                ('/', tr("검색", "Search")),
+            ],
+            Mode::Carried | Mode::Nearby => {
+                let carried = game.mode == Mode::Carried;
+                let mut actions = if carried {
+                    vec![
+                        ('e', tr("착용·해제", "Equip")),
+                        ('.', tr("내려놓기", "Drop")),
+                        ('d', tr("옆 칸에 놓기", "Drop nearby")),
+                    ]
+                } else {
+                    vec![('.', tr("줍기", "Pick up"))]
+                };
+                if world.needs().is_some() {
+                    actions.push(('!', tr("먹기·마시기", "Consume")));
+                }
+                if mission.survival {
+                    actions.push(('f', tr("따르기", "Pour")));
+                }
+                actions.extend([('t', tr("정렬", "Sort")), ('/', tr("검색", "Search"))]);
+                if carried && world.ranged_enabled() {
+                    actions.push(('@', tr("던지기", "Throw")));
+                }
+                if mission.recipes().is_some() {
+                    actions.extend([
+                        ('b', tr("읽기", "Read")),
+                        ('m', tr("수선", "Mend")),
+                        ('z', tr("분해", "Salvage")),
+                    ]);
+                }
+                if carried {
+                    actions.extend([
+                        ('+', tr("수량 증가", "More")),
+                        ('-', tr("수량 감소", "Less")),
+                    ]);
+                    if game.battery_controls_enabled() {
+                        actions
+                            .extend([('c', tr("충전", "Charge")), ('u', tr("방전", "Discharge"))]);
+                    }
+                }
+                actions
+            }
+            Mode::Crafting if world.current_craft().is_some() => vec![
+                ('>', tr("계속 제작", "Resume")),
+                ('x', tr("포기", "Abandon")),
+                ('a', tr("이전 조건", "Prev need")),
+                ('d', tr("다음 조건", "Next need")),
+            ],
+            Mode::Crafting => vec![
+                ('/', tr("검색", "Search")),
+                ('.', tr("제작 시작", "Craft")),
+                ('[', tr("수량 감소", "Batch −")),
+                (']', tr("수량 증가", "Batch +")),
+                ('a', tr("이전 조건", "Prev need")),
+                ('d', tr("다음 조건", "Next need")),
+            ],
+            Mode::Move if world.boarded_vehicle().is_some() && !mission.phase.finished() => vec![
+                ('w', tr("가속", "Accelerate")),
+                ('s', tr("감속·후진", "Reverse")),
+                ('a', tr("좌회전", "Turn left")),
+                ('d', tr("우회전", "Turn right")),
+                ('5', tr("제동", "Brake")),
+                ('.', tr("관성 주행", "Coast")),
+                ('$', tr("차량", "Vehicle")),
+                ('m', tr("지역 지도", "Overmap")),
+                ('i', tr("소지품", "Inventory")),
+                ('#', tr("날씨", "Weather")),
+            ],
+            Mode::Homestead => vec![
+                ('i', tr("살펴보기", "Inspect")),
+                ('b', tr("건설", "Build")),
+                ('t', tr("경작", "Till")),
+                ('s', tr("파종", "Sow")),
+                ('h', tr("수확", "Harvest")),
+                ('v', tr("전원 전환", "Switch")),
+                ('m', tr("이동", "Move")),
+                ('x', tr("강타", "Bash")),
+                ('l', tr("점화", "Ignite")),
+                ('e', tr("소화", "Douse")),
+                ('f', tr("물 긷기", "Fill")),
+            ],
+            Mode::Rest if world.needs().is_some() => vec![('z', tr("수면 전환", "Sleep"))],
+
+            #[cfg(feature = "lua")]
+            Mode::Character if game.lua_skill_selection().is_some() => vec![
+                ('y', tr("기술 향상", "Buy level")),
+                ('j', tr("다음 기술", "Next skill")),
+                ('k', tr("이전 기술", "Prev skill")),
+            ],
+            Mode::Powers => {
+                let mut tabs = vec![
+                    ('v', tr("변이", "Traits")),
+                    ('d', tr("투약", "Doses")),
+                    ('b', tr("이식 장치", "Implants")),
+                    ('i', tr("설치", "Install")),
+                    ('f', tr("충전", "Fuel")),
+                ];
+                if world.surgery_enabled() {
+                    tabs.extend([('x', tr("제거", "Remove")), ('g', tr("전력망", "Grid"))]);
+                }
+                if world.magic_enabled() {
+                    tabs.extend([
+                        ('s', tr("주문", "Spells")),
+                        ('m', tr("마법서", "Books")),
+                        (',', tr("이전 대상", "Prev target")),
+                        (';', tr("다음 대상", "Next target")),
+                    ]);
+                    if game.powers.page == crate::controls::PowersPage::Spells
+                        && world.spell_progression()
+                    {
+                        tabs.extend([
+                            ('u', tr("북쪽 조준", "Aim north")),
+                            ('n', tr("남쪽 조준", "Aim south")),
+                            ('h', tr("서쪽 조준", "Aim west")),
+                            ('l', tr("동쪽 조준", "Aim east")),
+                        ]);
+                    }
+                }
+                tabs
+            }
+            Mode::Tactics => vec![
+                ('v', tr("위협", "Threats")),
+                ('c', tr("시체", "Corpses")),
+                ('s', tr("유파", "Styles")),
+                ('t', tr("기술", "Techniques")),
+                ('m', tr("교본", "Manuals")),
+                ('g', tr("탈출", "Break free")),
+                ('x', tr("시체 파괴", "Pulp")),
+                ('b', tr("도축", "Butcher")),
+            ],
+            Mode::Community => vec![
+                ('i', tr("대화", "Talk")),
+                ('m', tr("의뢰", "Mission")),
+                ('f', tr("동행", "Follow")),
+                ('g', tr("경비", "Guard")),
+                ('t', tr("정착", "Settle")),
+                ('v', tr("채집", "Forage")),
+                ('a', tr("수락", "Accept")),
+                ('c', tr("완료", "Complete")),
+                ('x', tr("포기", "Abandon")),
+                ('b', tr("구매", "Buy")),
+                ('s', tr("판매", "Sell")),
+                ('d', tr("기부", "Donate")),
+            ],
+            Mode::Vehicle if game.vehicle.amount.is_some() => digits(),
+            Mode::Vehicle if game.vehicle.input.targeted() => {
+                let mut buttons = vec![
+                    ('w', tr("북쪽", "North")),
+                    ('s', tr("남쪽", "South")),
+                    ('a', tr("서쪽", "West")),
+                    ('d', tr("동쪽", "East")),
+                    ('k', tr("이전", "Previous")),
+                    ('j', tr("다음", "Next")),
+                    ('.', tr("실행", "Confirm")),
+                    ('g', tr("운전", "Drive")),
+                ];
+                if game.vehicle.input == crate::controls::VehicleInput::Extend {
+                    buttons.extend([
+                        ('>', tr("다음 부품", "Next part")),
+                        ('/', tr("부품 ID", "Part ID")),
+                    ]);
+                }
+                buttons
+            }
+            Mode::Vehicle if game.vehicle.input != crate::controls::VehicleInput::Drive => {
+                let mut actions = vec![
+                    ('.', tr("실행", "Confirm")),
+                    ('g', tr("운전 메뉴", "Controls")),
+                ];
+                if game.vehicle.input == crate::controls::VehicleInput::Install {
+                    actions.extend([
+                        ('<', tr("이전 부품", "Prev part")),
+                        ('>', tr("다음 부품", "Next part")),
+                        ('/', tr("부품 ID", "Part ID")),
+                    ]);
+                }
+                if game.vehicle.input.transfer() {
+                    actions.push(('*', tr("수량 선택", "Amount")));
+                }
+                actions
+            }
+            Mode::Vehicle => {
+                let mut tabs = vec![
+                    ('g', tr("운전", "Drive")),
+                    ('b', tr("승하차", "Board")),
+                    ('e', tr("엔진", "Engine")),
+                    ('l', tr("조명", "Lights")),
+                    ('o', tr("적재", "Store")),
+                    ('t', tr("하역", "Take")),
+                    ('f', tr("주유", "Refuel")),
+                    ('c', tr("충전", "Charge")),
+                    ('u', tr("방전", "Discharge")),
+                    ('m', tr("수리", "Repair")),
+                    ('i', tr("장착", "Install")),
+                    ('x', tr("제거", "Remove")),
+                ];
+                if world.vehicle_assembly_enabled() && world.boarded_vehicle().is_none() {
+                    if crate::controls::VehicleMenu::nearby(world).is_empty() {
+                        return (
+                            true,
+                            vec![
+                                ('n', tr("새 차체", "New frame")),
+                                ('v', tr("펼치기", "Unfold")),
+                            ],
+                        );
+                    }
+                    tabs.extend([
+                        ('n', tr("새 차체", "New frame")),
+                        ('h', tr("연장", "Extend")),
+                        ('z', tr("접기", "Fold")),
+                        ('v', tr("펼치기", "Unfold")),
+                    ]);
+                }
+                tabs
+            }
+            Mode::Mobility => vec![
+                ('u', tr("서기", "Stand")),
+                ('c', tr("웅크리기", "Crouch")),
+                ('l', tr("엎드리기", "Prone")),
+                ('s', tr("수면 위로", "Surface")),
+                ('g', tr("오르기", "Climb")),
+                ('v', tr("넘기", "Vault")),
+                ('f', tr("밀기", "Push")),
+                ('b', tr("당기기", "Pull")),
+            ],
+
+            _ => Vec::new(),
+        };
+        let contextual = !context.is_empty();
+        if contextual {
+            items = context;
+        }
+        (contextual, items)
+    }
+}

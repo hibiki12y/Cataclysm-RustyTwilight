@@ -1,5 +1,6 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
+mod actions;
 mod campaign;
 mod character;
 mod combat;
@@ -1299,6 +1300,15 @@ impl View {
         } else {
             subtitle
         };
+        let action_hint = tr("   F1 행동", "   F1 Menu");
+        let hint_in_header = draw_map
+            && " CATACLYSM  RUSTY TWILIGHT    ".len() + subtitle.width() + action_hint.width()
+                <= usize::from(cols);
+        let subtitle = if hint_in_header {
+            format!("{subtitle}{action_hint}")
+        } else {
+            subtitle
+        };
         let mut lines = vec![
             format!(
                 " {}  {}    {}",
@@ -1496,10 +1506,14 @@ impl View {
             } else {
                 String::new()
             });
-            lines.push(format!(
-                " {}",
-                self.paint(PALE, self.message(session, cols))
-            ));
+            let mut message = self.message(session, cols);
+            if draw_map
+                && !hint_in_header
+                && message.width() + action_hint.width() < usize::from(cols)
+            {
+                message.push_str(action_hint);
+            }
+            lines.push(format!(" {}", self.paint(PALE, message)));
             if let Some(cursor) = session.aim {
                 lines.extend(self.aim_keys(cursor));
             } else if game.phase.finished() && (game.in_sector() || game.campaign.is_some()) {

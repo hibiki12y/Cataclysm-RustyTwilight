@@ -464,6 +464,33 @@ impl<'a> Session<'a> {
         self.menu.editing || self.crafting.editing || self.homestead.editing || self.vehicle.editing
     }
 
+    pub(crate) fn start_menu_visible(&self) -> bool {
+        #[cfg(feature = "lua")]
+        {
+            self.mission.world.lua_start_menu().is_some()
+        }
+        #[cfg(not(feature = "lua"))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn conversation_prompt(&self) -> bool {
+        #[cfg(feature = "lua")]
+        {
+            self.mode == Mode::Community
+                && self
+                    .community
+                    .lua
+                    .as_ref()
+                    .is_some_and(|m| m.question.is_some())
+        }
+        #[cfg(not(feature = "lua"))]
+        {
+            false
+        }
+    }
+
     pub fn key(&mut self, key: char) -> Result<()> {
         let key = key.to_ascii_lowercase();
         self.notice = None;

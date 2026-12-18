@@ -11,6 +11,14 @@ use serde::{Deserialize, Serialize};
 
 pub(super) const ZOOMS: [u32; 7] = [20, 24, 32, 40, 48, 56, 64];
 pub(super) const KEYS: [char; 4] = ['w', 'a', 's', 'd'];
+const COMMANDS: [char; 8] = [';', ',', '+', '"', '$', 'm', 'i', '~'];
+const BINDINGS: usize = KEYS.len() + COMMANDS.len();
+fn defaults() -> impl Iterator<Item = char> {
+    KEYS.into_iter().chain(COMMANDS)
+}
+fn assignable(ch: char) -> bool {
+    (ch.is_ascii_lowercase() || ch.is_ascii_punctuation()) && !matches!(ch, 'p' | 'q' | 'r' | '.')
+}
 pub(super) const TILESETS: [&str; 3] =
     ["UltimateCataclysm", "RetroDaysTileset", "RetroDays+Tileset"];
 
@@ -20,6 +28,7 @@ pub(super) struct Settings {
     pub zoom: usize,
     pub tiles: usize,
     pub keys: [char; 4],
+    actions: [char; 8],
     pub sounds: bool,
     pub music: bool,
     pub volume: u8,
@@ -32,6 +41,7 @@ impl Default for Settings {
             zoom: 4,
             tiles: 0,
             keys: KEYS,
+            actions: COMMANDS,
             sounds: true,
             music: false,
             volume: 50,
@@ -50,18 +60,38 @@ impl Settings {
         self.zoom < ZOOMS.len()
             && self.tiles < TILESETS.len()
             && self.volume <= 100
-            && self.keys.iter().enumerate().all(|(i, &key)| {
-                key.is_ascii_lowercase()
-                    && !matches!(key, 'p' | 'q' | 'r')
-                    && !self.keys[..i].contains(&key)
-            })
+            && self
+                .bindings()
+                .enumerate()
+                .all(|(i, key)| assignable(key) && !self.bindings().take(i).any(|k| k == key))
     }
 
     pub fn read(path: Option<&Path>) -> Self {
         path.and_then(|p| fs::read(p).ok())
-            .and_then(|data| serde_json::from_slice::<Self>(&data).ok())
+            .and_then(|data| Self::decode(&data))
             .filter(Self::valid)
             .unwrap_or_default()
+    }
+
+    /// Older files stored just four movement keys. Rebuild the displaced
+    /// actions by applying those bindings to a fresh default layout.
+    fn decode(data: &[u8]) -> Option<Self> {
+        let raw = serde_json::from_slice::<serde_json::Value>(data).ok()?;
+        let legacy = raw.get("actions").is_none();
+        let mut prefs = serde_json::from_value::<Self>(raw).ok()?;
+        if legacy {
+            let old = std::mem::replace(&mut prefs.keys, KEYS);
+            for (i, key) in old.into_iter().enumerate() {
+                if old[..i].contains(&key) || !key.is_ascii_lowercase() || !prefs.bind(i, key) {
+                    return None;
+                }
+            }
+        }
+        Some(prefs)
+    }
+
+    pub fn bindings(&self) -> impl Iterator<Item = char> + '_ {
+        self.keys.iter().chain(&self.actions).copied()
     }
 
     pub fn save(&self, path: Option<&Path>) -> Result<()> {
@@ -74,26 +104,37 @@ impl Settings {
     }
 
     pub fn bind(&mut self, index: usize, ch: char) -> bool {
-        if !ch.is_ascii_lowercase() || matches!(ch, 'q' | 'r' | 'p') {
+        if index >= BINDINGS || !assignable(ch) {
             return false;
         }
-        if let Some(old) = self.keys.iter().position(|&key| key == ch) {
-            self.keys.swap(index, old);
-        } else {
-            self.keys[index] = ch;
+        let mut keys: Vec<_> = self.keys.iter_mut().chain(&mut self.actions).collect();
+        if let Some(old) = keys.iter().position(|&&mut key| key == ch) {
+            *keys[old] = *keys[index];
         }
+        *keys[index] = ch;
         true
     }
 
-    // Swap the original command onto the vacated key so that every action
-    // remains reachable. Search and modal prompts bypass rebinding entirely.
+    /// Displaced commands move back along the reassignment chain. Modal
+    /// input, literal search strings, arrow keys and replay always bypass it.
     pub fn mapping(&self, ch: char) -> char {
-        if let Some(i) = self.keys.iter().position(|&c| c == ch) {
-            return KEYS[i];
+        if let Some(i) = self.bindings().position(|c| c == ch) {
+            return defaults().nth(i).expect("known binding");
         }
         let mut value = ch;
-        while let Some(i) = KEYS.iter().position(|&c| c == value) {
-            value = self.keys[i];
+        while let Some(i) = defaults().position(|c| c == value) {
+            value = self.bindings().nth(i).expect("known key");
+        }
+        value
+    }
+
+    pub fn shortcut(&self, command: char) -> char {
+        if let Some(i) = defaults().position(|key| key == command) {
+            return self.bindings().nth(i).expect("known key");
+        }
+        let mut value = command;
+        while let Some(i) = self.bindings().position(|key| key == value) {
+            value = defaults().nth(i).expect("known command");
         }
         value
     }
@@ -177,5 +218,39 @@ mod tests {
             assert_eq!(key_char(k, Mod::LSHIFTMOD), Some(ch));
         }
         assert_eq!(key_char(Keycode::KP_7, Mod::NOMOD), Some('7'));
+    }
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::*;
+
+    /// Existing users can have an inventory key assigned to movement. Migrate
+    /// that collision, then exercise swaps, persistence and the inverse labels.
+    #[test]
+    fn migrate_movement_keys_and_keep_every_shortcut_reachable() {
+        let mut prefs = Settings::decode(br#"{"keys":["i","w","s","d"],"zoom":2}"#).unwrap();
+        assert!(prefs.valid());
+        assert_eq!(prefs.zoom, 2);
+        assert_eq!(prefs.mapping('i'), 'w');
+        assert_eq!(prefs.mapping('w'), 'a');
+        assert_eq!(prefs.mapping('a'), 'i');
+        assert!(prefs.bind(6, 't'));
+        assert!(prefs.bind(8, 'i'));
+        assert_eq!(prefs.mapping('i'), '$');
+        assert_eq!(prefs.shortcut('+'), 't');
+        for reserved in ['p', 'q', 'r', '.', '2'] {
+            assert!(!prefs.bind(10, reserved));
+        }
+        assert!(!prefs.bind(12, 'k'));
+        assert_eq!(
+            Settings::decode(&serde_json::to_vec(&prefs).unwrap()).unwrap(),
+            prefs
+        );
+        for key in '!'..='~' {
+            assert_eq!(prefs.shortcut(prefs.mapping(key)), key);
+            assert_eq!(prefs.mapping(prefs.shortcut(key)), key);
+        }
+        assert!(Settings::decode(br#"{"keys":["t","t","s","d"]}"#).is_none());
     }
 }

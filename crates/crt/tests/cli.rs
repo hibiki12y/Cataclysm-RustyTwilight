@@ -916,18 +916,20 @@ fn seeded_route_round_trips_through_the_cli() {
     );
 }
 
+fn overmap_seed(snapshot: &str) -> &str {
+    let title = snapshot.lines().next().unwrap();
+    let (_, seed_and_hint) = title.split_once("Seed ").unwrap();
+    let (seed, hint) = seed_and_hint.split_once("   ").unwrap();
+    assert_eq!(hint, "F1 Menu");
+    assert!(seed.parse::<u64>().is_ok());
+    seed
+}
+
 /// A randomly selected seed is printed and can be reused verbatim to regenerate the same map.
 #[test]
 fn random_overmap_reports_a_reusable_seed() {
     let snapshot = success(&["--seed", "random", "--overmap", "--lang", "en"]);
-    let seed = snapshot
-        .lines()
-        .next()
-        .unwrap()
-        .split_whitespace()
-        .last()
-        .unwrap();
-    assert!(seed.parse::<u64>().is_ok());
+    let seed = overmap_seed(&snapshot);
     assert!(snapshot.contains("DUSK VALLEY") && snapshot.contains("OVERMAP"));
     assert_eq!(
         snapshot,
@@ -939,13 +941,13 @@ fn random_overmap_reports_a_reusable_seed() {
 #[test]
 fn overmap_defaults_follow_the_selected_mode() {
     let preview = success(&["--overmap", "--lang", "en"]);
-    assert!(preview.lines().next().unwrap().ends_with("Seed 0"));
+    assert_eq!(overmap_seed(&preview), "0");
     assert!(!preview.contains("HP "));
     let survival = success(&["--overmap", "--survival", "--lang", "en"]);
-    assert!(survival.lines().next().unwrap().ends_with("Seed 42"));
+    assert_eq!(overmap_seed(&survival), "42");
     assert!(survival.contains("HP 100/100") && survival.contains("284.00 s"));
     let explicit = success(&["--survival", "--seed", "0", "--overmap", "--lang", "en"]);
-    assert!(explicit.lines().next().unwrap().ends_with("Seed 0"));
+    assert_eq!(overmap_seed(&explicit), "0");
     assert!(explicit.contains("HP 100/100"));
 }
 

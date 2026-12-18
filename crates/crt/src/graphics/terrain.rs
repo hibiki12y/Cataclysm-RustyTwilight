@@ -355,7 +355,19 @@ impl Display<'_, '_> {
             }
         }
         let selected = game.guide_exit.and_then(|dir| mission.region_exit(dir));
-        for &pos in route {
+        if let Some(walk) = &client.walk {
+            for &(_, pos) in &walk.steps {
+                let r = view.square(pos);
+                if panel.has_intersection(r) {
+                    let center = r.center();
+                    self.fill(Rect::new(center.x - 4, center.y - 4, 8, 8), AQUA)?;
+                    if pos == walk.target {
+                        self.brackets(r, AMBER)?;
+                    }
+                }
+            }
+        }
+        for &pos in route.iter().filter(|_| client.walk.is_none()) {
             let r = view.square(pos);
             if panel.has_intersection(r) && !hidden(world, pos) {
                 let center = r.center();

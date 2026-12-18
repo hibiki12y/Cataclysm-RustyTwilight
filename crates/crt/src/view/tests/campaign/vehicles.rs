@@ -259,3 +259,28 @@ fn assembly_actions_stay_visible_before_and_after_folding() {
     game.key('.').unwrap();
     assert!(game.mission.world.folded_vehicles().next().is_none());
 }
+
+/// Select the salvaged horn using free previous/next part actions. The
+/// resulting command must replay on a clean copy using the physical horn.
+#[test]
+fn installation_list_records_the_selected_part() {
+    let mut initial = garage("bicycle", 0);
+    initial
+        .world
+        .place_single_by_id(Point { x: 10, y: 9 }, "screwdriver")
+        .unwrap();
+    let mut game = Session::new(initial.clone());
+    game.replay("$x3.$i1").unwrap();
+    let time = game.mission.world.elapsed_moves();
+    game.replay("><").unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), time);
+    assert_eq!(game.vehicle.part, "horn_bicycle");
+    game.key('.').unwrap();
+    assert!(game.commands().ends_with("$i1/horn_bicycle.."));
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(
+        game.mission.world.vehicle(1),
+        replay.mission.world.vehicle(1)
+    );
+}

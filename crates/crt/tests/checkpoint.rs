@@ -960,7 +960,9 @@ fn redirected_play_round_trips_a_peaceful_valley() {
     let crt = Sandbox::new("");
     let seed = u64::MAX.to_string();
     let before = crt.success(&["--seed", &seed, "--save", SAVE]);
-    assert!(before.lines().next().unwrap().ends_with(&seed));
+    let title = before.lines().next().unwrap();
+    assert!(title.split_whitespace().any(|field| field == seed));
+    assert!(title.contains("F1"));
     assert!(!before.contains("HP "));
     assert_eq!(crt.success(&["--load", SAVE]), before);
     let guided = crt.replay(&["--load", SAVE, "--replay", "g", "--save", SAVE]);

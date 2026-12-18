@@ -62,6 +62,8 @@ const HELP: &str =
                    A Lua startup menu accepts option numbers or 0 to cancel.
                    Answer NPC interaction questions with Y or N.
   --lang ko|en     Display language (Korean by default)
+                   In the terminal press F1 for actions. Browse with arrows,
+                   choose with Enter and close with Esc.
   --seed N|random  Choose a valley, map preview or encounter seed (u64)
   --survival       Start the valley with gear and three zombie types (default seed 42).
   --campaign       Explore beyond the valley without a relay deadline. Enables
@@ -417,7 +419,7 @@ fn main() -> Result<()> {
             Some("-h" | "--help") => {
                 println!("{NAME}\n\n{HELP}");
                 #[cfg(feature = "graphics")]
-                println!("  --graphics       Open the SDL title screen. Add --campaign or --load PATH to play directly.\n                   F1 settings, F2 language, F3 save slots");
+                println!("  --graphics       Open the SDL title screen. Add --campaign or --load PATH to play directly.\n                   F1 settings, F2 language, F3 save slots, F4 more actions.\n                   Click a distant tile twice to walk. Right-click or Esc stops.\n                   Click adjacent people or vehicles. Right-click items to inspect.");
                 return Ok(());
             }
             Some("-V" | "--version") => {

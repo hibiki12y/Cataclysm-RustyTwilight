@@ -329,7 +329,7 @@ impl View {
                 let offset = menu.part.len().saturating_sub(width.saturating_sub(16));
                 lines.push(line(&format!(
                     "{} {}{cursor}",
-                    tr("/ 부품 ID", "/ part ID"),
+                    tr("< > 부품  / ID", "< > parts  / ID"),
                     &menu.part[offset..]
                 )));
             } else if menu.input.transfer() {

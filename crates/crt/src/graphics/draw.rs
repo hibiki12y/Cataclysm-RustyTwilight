@@ -27,11 +27,12 @@ pub(super) const PANEL: Color = Color::RGB(25, 35, 41);
 pub(super) const BUTTON: Color = Color::RGB(36, 50, 57);
 pub(super) const RUST: Color = Color::RGB(250, 132, 75);
 
-pub(super) fn map_mode(mode: Mode) -> bool {
-    matches!(
-        mode,
-        Mode::Move | Mode::Aim | Mode::Open | Mode::Close | Mode::Reach
-    )
+pub(super) fn map_mode(game: &Session) -> bool {
+    !game.start_menu_visible()
+        && matches!(
+            game.mode,
+            Mode::Move | Mode::Aim | Mode::Open | Mode::Close | Mode::Reach
+        )
 }
 
 pub(super) fn scrollable(game: &Session) -> bool {
@@ -332,7 +333,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             }
         }
         self.fill(Rect::new(978, 326, 264, 1), LINE)?;
-        let hover = client.map_tile(game).filter(|_| map_mode(game.mode));
+        let hover = client.map_tile(game).filter(|_| map_mode(game));
         let pos = hover.unwrap_or(player);
         self.text(
             978,
@@ -350,222 +351,24 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.text(978, 362, 264, 1, &info, WHITE)?;
         self.fill(Rect::new(978, 404, 264, 1), LINE)?;
         self.text(978, 412, 264, 0, tr("행동", "ACTIONS"), MUTED)?;
-        let mut items = vec![
-            ('i', tr("소지품", "Inventory")),
-            (';', tr("장비", "Gear")),
-            (',', tr("주변", "Nearby")),
-        ];
-        if mission.character().is_some() {
-            items.push(('%', tr("캐릭터", "Character")));
-        }
-        if mission.recipes().is_some() {
-            items.push(('+', tr("제작", "Craft")));
-        }
-        if mission.campaign.is_some() {
-            items.push(('~', tr("휴식", "Rest")));
-        }
-        if mission.valley.is_some() {
-            items.push(('m', tr("지역 지도", "Overmap")));
-        }
-        if world.combat_enabled() {
-            items.push(('?', tr("전투 기록", "Combat")));
-        }
-        if world.ranged_enabled() {
-            items.push(('*', tr("조준", "Aim")));
-        }
-        if mission.valley.is_some() {
-            items.push(('g', tr("경로", "Route")));
-        }
-        if world.weather().is_some() {
-            items.push(('#', tr("날씨", "Weather")));
-        }
-        if world.settlement_enabled() && mission.recipes().is_some() && !mission.phase.finished() {
-            items.push(('|', tr("거점", "Homestead")));
-        }
-        if world.injuries().is_some() && !mission.phase.finished() {
-            items.push(('f', tr("치료", "Treat")));
-        }
-
-        if !mission.phase.finished() {
-            if world.community_enabled() {
-                items.push(('"', tr("이웃", "Community")));
-            }
-            if world.mobility_enabled() {
-                items.push(('_', tr("이동 방식", "Mobility")));
-            }
-            if world.vehicles_enabled() {
-                items.push(('$', tr("차량", "Vehicle")));
-            }
-            if world.monster_tactics_enabled() {
-                items.push(('@', tr("전술", "Tactics")));
-            }
-            if world.mutations_enabled() && world.bionics_enabled() {
-                items.push(('0', tr("능력", "Powers")));
-            }
-        }
-
-        if mission.can_travel_vertical(crt_core::overmap::Vertical::Down) {
-            items.push(('[', tr("아래층", "Descend")));
-        }
-        if mission.can_travel_vertical(crt_core::overmap::Vertical::Up) {
-            items.push((']', tr("위층", "Ascend")));
-        }
-
-        let context = match game.mode {
-            Mode::Move if world.boarded_vehicle().is_some() && !mission.phase.finished() => vec![
-                ('w', tr("가속", "Accelerate")),
-                ('s', tr("감속·후진", "Reverse")),
-                ('a', tr("좌회전", "Turn left")),
-                ('d', tr("우회전", "Turn right")),
-                ('5', tr("제동", "Brake")),
-                ('.', tr("관성 주행", "Coast")),
-                ('$', tr("차량", "Vehicle")),
-                ('m', tr("지역 지도", "Overmap")),
-                ('i', tr("소지품", "Inventory")),
-                ('#', tr("날씨", "Weather")),
-            ],
-            Mode::Homestead => vec![
-                ('i', tr("살펴보기", "Inspect")),
-                ('b', tr("건설", "Build")),
-                ('t', tr("경작", "Till")),
-                ('s', tr("파종", "Sow")),
-                ('h', tr("수확", "Harvest")),
-                ('v', tr("전원 전환", "Switch")),
-                ('m', tr("이동", "Move")),
-                ('x', tr("강타", "Bash")),
-                ('l', tr("점화", "Ignite")),
-                ('e', tr("소화", "Douse")),
-                ('f', tr("물 긷기", "Fill")),
-            ],
-            Mode::Rest if world.needs().is_some() => vec![('z', tr("수면 전환", "Sleep"))],
-
-            Mode::Powers => {
-                let mut tabs = vec![
-                    ('v', tr("변이", "Traits")),
-                    ('d', tr("투약", "Doses")),
-                    ('b', tr("이식 장치", "Implants")),
-                    ('i', tr("설치", "Install")),
-                    ('f', tr("충전", "Fuel")),
-                ];
-                if world.magic_enabled() {
-                    tabs.extend([
-                        ('s', tr("주문", "Spells")),
-                        ('m', tr("마법서", "Books")),
-                        (',', tr("이전 대상", "Prev target")),
-                        (';', tr("다음 대상", "Next target")),
-                    ]);
-                }
-                tabs
-            }
-            Mode::Tactics => vec![
-                ('v', tr("위협", "Threats")),
-                ('c', tr("시체", "Corpses")),
-                ('s', tr("유파", "Styles")),
-                ('t', tr("기술", "Techniques")),
-                ('m', tr("교본", "Manuals")),
-                ('g', tr("탈출", "Break free")),
-                ('x', tr("시체 파괴", "Pulp")),
-                ('b', tr("도축", "Butcher")),
-            ],
-            Mode::Community => vec![
-                ('i', tr("대화", "Talk")),
-                ('m', tr("의뢰", "Mission")),
-                ('f', tr("동행", "Follow")),
-                ('g', tr("경비", "Guard")),
-                ('t', tr("정착", "Settle")),
-                ('v', tr("채집", "Forage")),
-                ('a', tr("수락", "Accept")),
-                ('c', tr("완료", "Complete")),
-                ('x', tr("포기", "Abandon")),
-                ('b', tr("구매", "Buy")),
-                ('s', tr("판매", "Sell")),
-                ('d', tr("기부", "Donate")),
-            ],
-            Mode::Vehicle if game.vehicle.input.targeted() => {
-                let mut buttons = vec![
-                    ('w', tr("북쪽", "North")),
-                    ('s', tr("남쪽", "South")),
-                    ('a', tr("서쪽", "West")),
-                    ('d', tr("동쪽", "East")),
-                    ('k', tr("이전", "Previous")),
-                    ('j', tr("다음", "Next")),
-                    ('.', tr("실행", "Confirm")),
-                    ('g', tr("운전", "Drive")),
-                ];
-                if game.vehicle.input == crate::controls::VehicleInput::Extend {
-                    buttons.push(('/', tr("부품 ID", "Part ID")));
-                }
-                buttons
-            }
-            Mode::Vehicle => {
-                let mut tabs = vec![
-                    ('g', tr("운전", "Drive")),
-                    ('b', tr("승하차", "Board")),
-                    ('e', tr("엔진", "Engine")),
-                    ('l', tr("조명", "Lights")),
-                    ('o', tr("적재", "Store")),
-                    ('t', tr("하역", "Take")),
-                    ('f', tr("주유", "Refuel")),
-                    ('c', tr("충전", "Charge")),
-                    ('u', tr("방전", "Discharge")),
-                    ('m', tr("수리", "Repair")),
-                    ('i', tr("장착", "Install")),
-                    ('x', tr("제거", "Remove")),
-                    ('/', tr("부품 ID", "Part ID")),
-                ];
-                if world.vehicle_assembly_enabled() && world.boarded_vehicle().is_none() {
-                    tabs.extend([
-                        ('n', tr("새 차체", "New frame")),
-                        ('h', tr("연장", "Extend")),
-                        ('z', tr("접기", "Fold")),
-                        ('v', tr("펼치기", "Unfold")),
-                    ]);
-                }
-                tabs
-            }
-            Mode::Mobility => vec![
-                ('u', tr("서기", "Stand")),
-                ('c', tr("웅크리기", "Crouch")),
-                ('l', tr("엎드리기", "Prone")),
-                ('s', tr("수면 위로", "Surface")),
-                ('g', tr("오르기", "Climb")),
-                ('v', tr("넘기", "Vault")),
-                ('f', tr("밀기", "Push")),
-                ('b', tr("당기기", "Pull")),
-            ],
-
-            _ => Vec::new(),
-        };
-        let contextual = !context.is_empty() && !game.editing();
-        if contextual {
-            items = context;
-        }
-        let second = items.len() > 10 && client.extra;
-        if items.len() > 10 {
+        let (contextual, items) = client.language.actions(game);
+        let pages = items.len().div_ceil(10).max(1);
+        let page = client.page % pages;
+        if pages > 1 {
             self.button(
                 Rect::new(1109, 410, 135, 32),
                 Command::Actions,
-                if second {
-                    tr("F4  이전", "F4  Previous")
-                } else {
-                    tr("F4  더 보기", "F4  More")
-                },
+                &format!("F4 {} {}/{}", tr("더 보기", "More"), page + 1, pages),
             )?;
         }
-        for (i, (key, title)) in items
-            .into_iter()
-            .skip(if second { 10 } else { 0 })
-            .take(10)
-            .enumerate()
-        {
+        for (i, (key, title)) in items.into_iter().skip(page * 10).take(10).enumerate() {
             let slot = i as i32;
-            let shortcut = if contextual && game.mode != Mode::Move {
+            let shortcut = if contextual && (game.mode != Mode::Move || game.start_menu_visible()) {
                 key
             } else {
-                ('a'..='z')
-                    .find(|&candidate| client.prefs.mapping(candidate) == key)
-                    .unwrap_or(key)
+                client.prefs.shortcut(key)
             };
+            let shortcut = if shortcut == '\u{8}' { '←' } else { shortcut };
             self.button(
                 Rect::new(976 + slot % 2 * 138, 450 + slot / 2 * 45, 130, 37),
                 if contextual {
@@ -582,7 +385,8 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
     fn modal(&mut self, game: &Session, client: &Client, lines: &[&str]) -> Result<()> {
         let tr = |ko, en| client.language.text(ko, en);
         self.fill(map_rect(), PANEL)?;
-        let rows = lines.get(3..).unwrap_or_default();
+        let start = if game.start_menu_visible() { 1 } else { 3 };
+        let rows = lines.get(start..).unwrap_or_default();
         let step = (535 / rows.len().max(1) as i32).min(26);
         for (i, line) in rows.iter().enumerate() {
             let y = 94 + i as i32 * step;
@@ -599,7 +403,10 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             let area = Rect::new(31, y, 902, step as u32);
             let entry = if game.editing() {
                 None
-            } else if game.mode == Mode::Rest || game.mode == Mode::Treat {
+            } else if game.start_menu_visible()
+                || game.mode == Mode::Rest
+                || game.mode == Mode::Treat
+            {
                 line.trim_start()
                     .trim_start_matches('>')
                     .split_ascii_whitespace()
@@ -607,6 +414,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                     .filter(|s| s.len() == 1)
                     .and_then(|s| s.chars().next())
                     .filter(|ch| match game.mode {
+                        _ if game.start_menu_visible() => ch.is_ascii_digit(),
                         Mode::Rest => game.wait_moves(*ch).is_some(),
                         Mode::Treat => matches!(ch, '1'..='6'),
                         _ => false,
@@ -635,7 +443,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             )?;
         }
         let mut commands = Vec::new();
-        if !game.editing() {
+        if !game.editing() && !game.conversation_prompt() {
             if matches!(
                 game.mode,
                 Mode::Combat
@@ -658,20 +466,43 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             }
         }
         if game.mode.item_list()
-            || matches!(
-                game.mode,
-                Mode::Crafting
-                    | Mode::Homestead
-                    | Mode::Community
-                    | Mode::Vehicle
-                    | Mode::Powers
-                    | Mode::Tactics
-            )
+            || !game.conversation_prompt()
+                && matches!(
+                    game.mode,
+                    Mode::Crafting
+                        | Mode::Homestead
+                        | Mode::Community
+                        | Mode::Vehicle
+                        | Mode::Powers
+                        | Mode::Tactics
+                )
         {
             if game.mode == Mode::Crafting && game.mission.world.current_craft().is_some() {
                 commands.push(('>', tr("계속", "Resume")));
             } else {
-                commands.push(('.', tr("확인", "Enter")));
+                let label = match game.mode {
+                    Mode::Carried
+                        if !game.editing()
+                            && game.menu.power.is_none()
+                            && game.menu.pour_from.is_none() =>
+                    {
+                        tr("내려놓기", "Drop")
+                    }
+                    Mode::Nearby if !game.editing() && game.menu.pour_from.is_none() => {
+                        tr("줍기", "Pick up")
+                    }
+                    Mode::Crafting if !game.editing() => tr("제작", "Craft"),
+                    Mode::Vehicle if game.vehicle.input == crate::controls::VehicleInput::Drive => {
+                        tr("관성 주행", "Coast")
+                    }
+                    _ => tr("확인", "Confirm"),
+                };
+                let on_foot = game.mode == Mode::Vehicle
+                    && game.vehicle.input == crate::controls::VehicleInput::Drive
+                    && game.mission.world.boarded_vehicle().is_none();
+                if !game.menu.aiming && !on_foot {
+                    commands.push(('.', label));
+                }
             }
         }
         for (i, (key, title)) in commands.into_iter().enumerate() {
@@ -843,50 +674,56 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             )?;
         }
         self.fill(Rect::new(302, 427, 677, 1), LINE)?;
-        self.text(302, 445, 630, 1, tr("이동 키 설정", "MOVEMENT KEYS"), AQUA)?;
+        self.text(
+            302,
+            445,
+            630,
+            1,
+            tr("이동과 행동 단축키", "MOVEMENT & ACTION KEYS"),
+            AQUA,
+        )?;
         for (i, name) in [
             tr("북", "North"),
             tr("서", "West"),
             tr("남", "South"),
             tr("동", "East"),
+            tr("장비", "Gear"),
+            tr("주변", "Nearby"),
+            tr("제작", "Craft"),
+            tr("이웃", "Community"),
+            tr("차량", "Vehicle"),
+            tr("지역 지도", "Overmap"),
+            tr("소지품", "Inventory"),
+            tr("휴식", "Rest"),
         ]
         .into_iter()
+        .zip(prefs.bindings())
         .enumerate()
         {
+            let (name, bound) = name;
             let key = if client.binding == Some(i) {
                 "…".into()
             } else {
-                prefs.keys[i].to_ascii_uppercase().to_string()
+                bound.to_ascii_uppercase().to_string()
             };
             self.button(
-                Rect::new(302 + i as i32 * 173, 489, 158, 42),
+                Rect::new(302 + i as i32 % 4 * 173, 481 + i as i32 / 4 * 43, 158, 37),
                 Command::Rebind(i),
                 &format!("{name}   {key}"),
             )?;
         }
         let hint = if client.binding.is_some() {
             tr(
-                "영문자 키를 누르세요. P, Q, R 제외. Esc 취소",
-                "Press a letter except P, Q or R. Esc cancels.",
+                "영문자나 기호를 누르세요. P, Q, R, 마침표 제외. Esc 취소",
+                "Letter or symbol except P, Q, R and period. Esc cancels.",
             )
         } else {
             tr(
-                "바꿀 방향을 클릭하세요. 이미 지정한 키는 서로 바뀝니다.",
-                "Choose a direction to reassign it. Occupied keys are swapped.",
+                "바꿀 동작을 클릭하세요. 이미 지정한 키는 서로 바뀝니다.",
+                "Click a control to reassign it. Occupied keys are swapped.",
             )
         };
-        self.text(302, 544, 677, 0, hint, WHITE)?;
-        self.text(
-            302,
-            590,
-            677,
-            0,
-            tr(
-                "휠 확대 · 가운데 버튼으로 이동 · 우클릭으로 중앙 복귀",
-                "Wheel to zoom · Drag with middle button · Right-click to center",
-            ),
-            MUTED,
-        )?;
+        self.text(302, 608, 677, 0, hint, WHITE)?;
         self.button(
             Rect::new(302, 653, 206, 41),
             Command::Defaults,
@@ -906,7 +743,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         let lines = panel.text.lines().collect::<Vec<_>>();
         self.header(game, client, lines.get(1).copied().unwrap_or_default())?;
         let tr = |ko, en| client.language.text(ko, en);
-        if map_mode(game.mode) {
+        if map_mode(game) {
             self.terrain(game, client, &panel.route)?;
             self.button(Rect::new(35, 99, 41, 32), Command::Zoom(-1), "-")?;
             self.button(Rect::new(81, 99, 41, 32), Command::Zoom(1), "+")?;
@@ -923,7 +760,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.fill(Rect::new(20, 701, 1240, 81), PANEL)?;
         self.fill(Rect::new(20, 701, 4, 81), AQUA)?;
         let notice = lines.get(2).copied().unwrap_or_default().trim();
-        let footer = if map_mode(game.mode) {
+        let footer = if map_mode(game) {
             panel
                 .vehicle
                 .as_deref()
@@ -945,17 +782,22 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         self.text(
             40,
             704,
-            1200,
+            if client.walk.is_some() { 580 } else { 1200 },
             1,
             status,
             if client.error.is_some() { RED } else { WHITE },
         )?;
-        let hint = if game.editing() {
+        let hint = if client.walk.is_some() {
+            tr(
+                "경로를 다시 클릭하거나 Enter로 출발    우클릭 또는 Esc로 중지",
+                "Click destination again or press Enter to go    Right-click or Esc to stop",
+            )
+        } else if game.editing() {
             tr(
                 "입력 중    Enter 입력 끝    Backspace 한 글자 삭제    Esc 취소",
                 "Editing    Enter finish    Backspace erase    Esc cancel",
             )
-        } else if !map_mode(game.mode) {
+        } else if !map_mode(game) {
             tr(
                 "Esc 돌아가기    F1 설정    F2 언어    P 저장    Q 종료",
                 "Esc back    F1 settings    F2 language    P save    Q quit",
@@ -964,6 +806,8 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             tr("↑ 가속    ↓ 감속·후진    ← → 조향    5 제동    . 관성 주행    $ 차량    P 저장    Q 종료", "Up accelerate    Down reverse    Left/Right steer    5 brake    . coast    $ controls    P save    Q quit")
         } else if game.aim.is_some() {
             lines.last().copied().unwrap_or_default()
+        } else if game.mode == Mode::Move && !game.mission.phase.finished() {
+            tr("먼 칸 클릭 경로 보기   이웃·차량 클릭 조작   물품 우클릭   휠 확대   F4 더 보기", "Click far tile for route    Click neighbor or vehicle    Right-click items    Wheel zoom    F4 more")
         } else if let Some(detail) = lines.get(3).filter(|line| !line.trim().is_empty()) {
             detail
         } else if !notice.is_empty() && game.notice.is_none() {
@@ -971,7 +815,44 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         } else {
             tr("방향키 이동    왼쪽 클릭 이동    휠 확대    O/C 문 열기·닫기    . 대기    Q 종료","Arrows to move    Click a neighbor to step    Wheel to zoom    O/C doors    . wait    Q quit")
         };
-        self.text(40, 741, 1200, 0, hint, MUTED)?;
+        self.text(
+            40,
+            741,
+            if client.walk.is_some() { 580 } else { 1200 },
+            0,
+            hint,
+            MUTED,
+        )?;
+        if let Some(walk) = &client.walk {
+            self.fill(Rect::new(645, 705, 603, 69), PANEL)?;
+            self.text(
+                660,
+                722,
+                296,
+                1,
+                &format!(
+                    "{} {},{} · {} {}",
+                    tr("목표", "To"),
+                    walk.target.x,
+                    walk.target.y,
+                    walk.steps.len(),
+                    tr("행동", "actions")
+                ),
+                AQUA,
+            )?;
+            if walk.due.is_none() {
+                self.button(
+                    Rect::new(969, 718, 127, 41),
+                    Command::Walk,
+                    tr("이동 시작", "Walk"),
+                )?;
+            }
+            self.button(
+                Rect::new(1105, 718, 135, 41),
+                Command::Stop,
+                tr("Esc 중지", "Esc Stop"),
+            )?;
+        }
         if let Some(index) = client.slots.selected {
             self.slots(client, index)?;
         } else if client.settings {

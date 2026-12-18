@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.41.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.42.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -43,9 +43,14 @@ To skip the title, append `--campaign` for a new game or `--load my-slot.json` t
 Supply any required Lua approvals on the command line.
 
 Click a neighboring tile to step, or your current tile to wait. Use the wheel to zoom and **Home** to center the view.
-The right sidebar lists the available actions. **F4** shows more. In a vehicle, click above or below the driver to change speed, left or right to steer and the driver to brake.
+Click a distant known tile to preview a route. Click again or press **Enter** to walk. Right-click to stop.
+Walking pauses at hazards, nearby enemies and the edge of sight. Only steps and actions already taken enter the save.
 
-- **F1** opens settings for movement keys, tile sets, animation, sound effects, music and volume.
+Click an adjacent resident or vehicle to interact. Right-click a nearby stack to choose an item.
+Use **F4** to page through available actions. While driving, click above or below the driver to change speed, left or right to steer and the driver to brake.
+In the terminal, press **F1** to choose an action with the arrow keys and **Enter**. **Esc** cancels.
+
+- **F1** in the tile window opens settings for four movement keys, eight action keys, tile sets, animation, sound effects, music and volume.
 - **F2** switches between Korean and English. Names and dialogue from BN keep their original text.
 - **F3** opens four slots. Select **1–4** and press **P** to save or **L** to load. Confirm with Enter when prompted.
 - **P** saves to the active slot. The other files append `.slot2`, `.slot3` and `.slot4` to the main path. The terminal and graphical clients share the same saves.
@@ -919,7 +924,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.41.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.42.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
