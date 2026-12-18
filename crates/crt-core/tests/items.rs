@@ -129,10 +129,18 @@ fn placement_checks_positions_and_combined_counts() {
     }
     assert!(w.place_item(p(1), Battery, 0).is_err());
     w.place_item(p(1), Battery, u16::MAX - 1).unwrap();
+    w.place_item(p(1), Bandage, u16::MAX).unwrap();
     assert!(w.place_item(p(1), Bandage, 1).is_err());
+    assert!(w.place_item(p(1), Battery, 2).is_err());
+    assert!(w.place_item(p(1), Jacket, 1).is_err());
     assert!(w.place_item(p(2), Battery, 2).is_err());
+    assert_eq!(
+        w.items_at(p(1)),
+        &[(Battery, u16::MAX - 1), (Bandage, u16::MAX)]
+    );
     w.place_item(p(2), Battery, 1).unwrap();
     w.apply(Step(East));
+    assert_eq!(w.count(Bandage), u16::MAX);
     assert!(w.place_item(p(3), Battery, 1).is_err());
     w.apply(Step(East));
     assert_eq!(w.count(Battery), u16::MAX);
@@ -140,6 +148,58 @@ fn placement_checks_positions_and_combined_counts() {
     w.place_item(p(3), Battery, 1).unwrap();
     w.apply(Step(East));
     assert_eq!(w.count(Battery), u16::MAX);
+}
+
+/// Mixed piles are picked up in one step, with the battery first even when placed last.
+/// Counts from a previous pickup belong to the inventory only.
+#[test]
+fn mixed_piles_merge_and_transfer_in_one_action() {
+    let data = catalog(vec![
+        pack(),
+        battery(),
+        json!({"type":"GENERIC","id":"bat","bashing":9}),
+        json!({"type":"ARMOR","id":"jacket_leather","material_thickness":3}),
+    ])
+    .unwrap();
+    let mut w = world(&data);
+    w.place_item(p(1), Bandage, 2).unwrap();
+    for (kind, count) in [
+        (Jacket, 1),
+        (Bandage, 2),
+        (Bat, 1),
+        (Bandage, 1),
+        (Battery, 1),
+    ] {
+        w.place_item(p(2), kind, count).unwrap();
+    }
+    let pile = [(Battery, 1), (Bandage, 3), (Bat, 1), (Jacket, 1)];
+    assert_eq!(w.item_at(p(2)), Some(Battery));
+    assert_eq!(w.items_at(p(2)), pile);
+    w.apply(Step(East));
+    assert_eq!(w.last_pickups(), [(Bandage, 2)]);
+    let untouched = w.clone();
+    assert_eq!(w.apply(Step(East)), Outcome::Moved);
+    assert_eq!(w.elapsed_moves(), 200);
+    assert!(w.items_at(p(2)).is_empty());
+    assert_eq!(w.last_pickup(), Some(Battery));
+    assert_eq!(w.last_pickups(), pile);
+    assert_eq!(
+        (
+            w.count(Battery),
+            w.count(Bandage),
+            w.count(Bat),
+            w.count(Jacket)
+        ),
+        (1, 5, 1, 1)
+    );
+    assert_eq!(untouched.items_at(p(2)), pile);
+    assert_eq!(untouched.last_pickups(), [(Bandage, 2)]);
+    assert_eq!(w.apply(Action::Bandage), Outcome::FullHealth);
+    assert!(w.last_pickups().is_empty());
+    w.apply(Step(West));
+    w.apply(Step(East));
+    assert!(w.last_pickups().is_empty());
+    assert_eq!(w.count(Bandage), 5);
 }
 
 /// Only stepping onto a clear tile transfers a stack. The original world survives a trial run.

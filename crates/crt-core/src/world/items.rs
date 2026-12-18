@@ -7,7 +7,8 @@ use anyhow::{ensure, Result};
 use super::{World, PLAYER_DAMAGE};
 use crate::{BandageStats, Cell, Point};
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+/// The objective has priority, followed by medicine and then gear.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Item {
     Battery,
     Bandage,
@@ -15,32 +16,47 @@ pub enum Item {
     Jacket,
 }
 
+impl Item {
+    pub const ALL: [Self; 4] = [Self::Battery, Self::Bandage, Self::Bat, Self::Jacket];
+
+    /// The same ids identify playable items in BN data, loot tables and replays.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Battery => "medium_battery_cell",
+            Self::Bandage => "bandages",
+            Self::Bat => "bat",
+            Self::Jacket => "jacket_leather",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Items {
-    ground: HashMap<Point, (Item, u16)>,
+    ground: HashMap<Point, Vec<(Item, u16)>>,
     carried: HashMap<Item, u16>,
     pub(super) bat_equipped: bool,
     pub(super) jacket_equipped: bool,
 }
 
 impl Items {
-    pub(super) fn take_at(&mut self, pos: Point) -> Option<Item> {
-        let (item, count) = self.ground.remove(&pos)?;
+    pub(super) fn take_at(&mut self, pos: Point) -> Vec<(Item, u16)> {
+        let stacks = self.ground.remove(&pos).unwrap_or_default();
         // Placement guarantees that the combined stacks fit in the inventory.
-        *self.carried.entry(item).or_default() += count;
-        Some(item)
+        for &(item, count) in &stacks {
+            *self.carried.entry(item).or_default() += count;
+        }
+        stacks
     }
 }
 
 impl World<'_> {
-    /// Place one stack on a walkable square. The player picks up the entire stack on entry.
+    /// Merge equal items on a walkable square. Entering the square takes every stack at once.
     pub fn place_item(&mut self, pos: Point, item: Item, count: u16) -> Result<()> {
         ensure!(count > 0, "empty item stack at {pos:?}");
         ensure!(
             self.map.at(pos).and_then(Cell::move_cost).is_some() && pos != self.player,
             "invalid item position {pos:?}"
         );
-        ensure!(self.item_at(pos).is_none(), "item already at {pos:?}");
         match item {
             Item::Battery => {}
             Item::Bandage => ensure!(
@@ -54,18 +70,28 @@ impl World<'_> {
             ),
         }
         let mut room = u16::MAX - self.count(item);
-        for &(kind, quantity) in self.items.ground.values() {
+        for &(kind, quantity) in self.items.ground.values().flatten() {
             if kind == item {
                 room -= quantity;
             }
         }
         ensure!(count <= room, "too many {item:?} items");
-        self.items.ground.insert(pos, (item, count));
+        let stacks = self.items.ground.entry(pos).or_default();
+        match stacks.binary_search_by_key(&item, |&(kind, _)| kind) {
+            Ok(index) => stacks[index].1 += count,
+            Err(index) => stacks.insert(index, (item, count)),
+        }
         Ok(())
     }
 
+    /// At most one stack per kind, in objective-first order regardless of placement order.
+    pub fn items_at(&self, pos: Point) -> &[(Item, u16)] {
+        self.items.ground.get(&pos).map_or(&[], Vec::as_slice)
+    }
+
+    /// The highest-priority item on the square, if any.
     pub fn item_at(&self, pos: Point) -> Option<Item> {
-        self.items.ground.get(&pos).map(|&(item, _)| item)
+        self.items_at(pos).first().map(|&(item, _)| item)
     }
 
     /// Includes the equipped unit, if any.
@@ -90,8 +116,14 @@ impl World<'_> {
         true
     }
 
+    /// Quantities transferred by the last action, independent of any items already carried.
+    pub fn last_pickups(&self) -> &[(Item, u16)] {
+        &self.last_pickups
+    }
+
+    /// The highest-priority item picked up on the last action, if any.
     pub fn last_pickup(&self) -> Option<Item> {
-        self.last_pickup
+        self.last_pickups.first().map(|&(item, _)| item)
     }
 
     /// Actual HP restored before enemies acted, independent of any damage taken that turn.

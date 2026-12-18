@@ -81,6 +81,31 @@ fn equipment_stays_in_inventory_until_stowed_and_consumed() {
     assert!(w.consume(Bat) && w.consume(Jacket));
 }
 
+/// Picking up spare gear leaves the original equipment in use and reserves one unit of each.
+#[test]
+fn duplicate_gear_never_stacks_combat_bonuses() {
+    let data = catalog(17, 6);
+    let mut w = world(&data);
+    for x in [1, 2] {
+        for item in [Jacket, Bat] {
+            w.place_item(p(x), item, 1).unwrap();
+        }
+    }
+    w.apply(Step(East));
+    w.apply(ToggleBat);
+    w.apply(ToggleJacket);
+    w.apply(Step(East));
+    assert_eq!(w.last_pickups(), [(Bat, 1), (Jacket, 1)]);
+    assert_eq!((w.attack_damage(), w.protection()), (57, 6));
+    for item in [Bat, Jacket] {
+        assert_eq!(w.count(item), 2);
+        assert!(w.consume(item));
+        assert!(!w.consume(item));
+    }
+    assert!(w.bat_equipped() && w.jacket_equipped());
+    assert_eq!((w.attack_damage(), w.protection()), (57, 6));
+}
+
 /// Compare two strikes on a tough enemy, then check the kill report after removing its target.
 #[test]
 fn bat_adds_damage_and_records_the_victim_without_overkill() {

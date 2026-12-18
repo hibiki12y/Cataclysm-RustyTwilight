@@ -69,7 +69,7 @@ pub struct World<'a> {
     damage_dealt: u16,
     last_target: Option<ZombieKind>,
     items: items::Items,
-    last_pickup: Option<Item>,
+    last_pickups: Vec<(Item, u16)>,
     healed: u16,
     combat: Random,
 }
@@ -93,7 +93,7 @@ impl<'a> World<'a> {
             damage_dealt: 0,
             last_target: None,
             items: items::Items::default(),
-            last_pickup: None,
+            last_pickups: Vec::new(),
             healed: 0,
             combat: Random(0),
         })
@@ -200,7 +200,7 @@ impl<'a> World<'a> {
         self.last_target = None;
         self.damage_taken = 0;
         self.blocked_damage = 0;
-        self.last_pickup = None;
+        self.last_pickups.clear();
         self.healed = 0;
         let mut cost = MOVES_PER_TURN;
         let result = match action {
@@ -257,7 +257,7 @@ impl<'a> World<'a> {
                     match (action, step) {
                         (Action::Step(_), Some(moves)) => {
                             self.player = target;
-                            self.last_pickup = self.items.take_at(target);
+                            self.last_pickups = self.items.take_at(target);
                             cost = moves;
                             Outcome::Moved
                         }
