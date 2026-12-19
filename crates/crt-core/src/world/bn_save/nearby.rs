@@ -1,6 +1,7 @@
 //! A BN overmap tile is four 12×12 submaps. Retain the original runs and
 //! stack coordinates so restoring a CRT save never depends on the BN world.
 mod actors;
+mod consoles;
 mod fixtures;
 mod journal;
 pub(in crate::world) use journal::Journal;
@@ -38,6 +39,8 @@ pub(super) struct Nearby {
 #[serde(deny_unknown_fields)]
 struct Chunk {
     at: Point,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    consoles: Vec<consoles::Console>,
     #[serde(default, skip_serializing_if = "zero")]
     temperature: i16,
     // Preserve the original run lengths, omitting maps with no hot squares.
@@ -75,6 +78,8 @@ struct Raw {
     traps: Vec<(u16, u16, String)>,
     #[serde(default)]
     items: Vec<Value>,
+    #[serde(default)]
+    computers: Value,
     #[serde(default)]
     vehicles: Vec<vehicles::RawVehicle>,
     #[serde(default)]
@@ -152,6 +157,7 @@ impl Nearby {
         );
         let mut seen = HashSet::new();
         for c in &self.chunks {
+            c.validate_consoles()?;
             ensure!(
                 c.at.x < SIDE
                     && c.at.y < SIDE
@@ -214,6 +220,13 @@ impl Nearby {
             initial.validate(saved)?;
         }
         self.actors.validate(saved)?;
+        for m in &self.actors.states {
+            ensure!(
+                m.mission.map_or(true, |(uid, p)| uid > 0
+                    && self.local(p) == Some(m.position)),
+                "invalid BN monster mission position"
+            );
+        }
         ensure!(self.fleet.len() <= 256, "too many BN vehicles");
         for vehicle in &self.fleet {
             vehicle.validate(saved)?;
@@ -276,7 +289,9 @@ impl Nearby {
                             Run::Repeated(id, n) => (id, n),
                         })
                         .collect();
+                    let consoles = consoles::read(&sm.computers)?;
                     area.chunks.push(Chunk {
+                        consoles,
                         at,
                         terrain,
                         temperature: sm.temperature,

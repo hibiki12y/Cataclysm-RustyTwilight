@@ -161,6 +161,14 @@ struct Inventory<'a> {
     warnings: &'a mut BTreeSet<String>,
     remaining: usize,
 }
+fn mission_tag(value: Option<&Value>) -> Result<Option<i32>> {
+    match value.map(i32::deserialize).transpose()?.unwrap_or(-1) {
+        -1 => Ok(None),
+        n if n > 0 => Ok(Some(n)),
+        _ => anyhow::bail!("invalid BN mission tag"),
+    }
+}
+
 impl Inventory<'_> {
     fn item(&mut self, row: &Value, flag: Option<&str>, depth: u8) -> Result<StartingItem> {
         self.remaining = self.remaining.checked_sub(1).context("too many BN items")?;
@@ -174,6 +182,7 @@ impl Inventory<'_> {
             id: name.to_owned(),
             count: 1,
             charges: count(row)?,
+            mission_uid: mission_tag(row.get("mission_id"))?,
             ..Default::default()
         };
         if let Some(flag) = flag {
@@ -551,7 +560,14 @@ impl Inventory<'_> {
             );
             gear.id.clone_from(opened);
         }
-        if !inner.is_empty() {
+        if inner.iter().any(|it| {
+            !def.flags.contains("DIGITAL_STORAGE")
+                || !it["mission_id"].as_i64().is_some_and(|n| n > 0)
+                || !it["typeid"]
+                    .as_str()
+                    .and_then(|id| self.data.item_definition(id))
+                    .is_some_and(|d| d.flags.contains("DIGITAL"))
+        }) {
             self.warnings
                 .insert(format!("{name}: nested solid items separated"));
         }
@@ -828,6 +844,7 @@ impl BnSave {
                 ensure!(
                     depth < 24
                         && item.count == 1
+                        && item.mission_uid.map_or(true, |uid| native && uid > 0)
                         && item
                             .rot_seconds
                             .map_or(true, |n| inventory && (1..=i32::MAX as u32).contains(&n))

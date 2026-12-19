@@ -46,6 +46,12 @@ impl Items {
         // Generated ammunition, magazines and factory parts belong to the
         // incoming ground ids and must be shifted exactly once with them.
         self.ammo.import_ground(incoming.ammo, offset);
+        self.native_tags.extend(
+            incoming
+                .native_tags
+                .into_iter()
+                .map(|(id, tag)| (id + offset, tag)),
+        );
         self.last_id = last;
         self.quantities = quantities;
         Ok(Ground {
@@ -133,5 +139,14 @@ impl World<'_> {
                 ground.batches.insert(id, batch);
             }
         }
+    }
+}
+
+impl Ground {
+    pub(in crate::world) fn has_object(&self, id: u64) -> bool {
+        self.batches
+            .range(..=id)
+            .next_back()
+            .is_some_and(|(&first, b)| id - first < u64::from(b.units()))
     }
 }

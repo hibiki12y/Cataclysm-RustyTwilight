@@ -426,6 +426,78 @@ def followup(world):
     overmap(world, npcs=[giver])
 
 
+def native_job(world, x, kind, **terms):
+    """Associate one real master record with the survivor and the adjacent giver."""
+    character(
+        world / "test.sav",
+        (x, 2400, 0),
+        turn=43200,
+        active_mission=7,
+        active_missions=[7],
+        worn=[item("jacket_leather")],
+        inv=[item("usb_drive")] if kind == "GET_SOFTWARE" else [],
+    )
+    record = dict(
+        uid=7,
+        type_id="MISSION_" + kind,
+        npc_id=2,
+        player_id=1,
+        status="in_progress",
+        deadline=0,
+        monster_kill_goal=-1,
+        target=[100, 100, 0],
+        **terms,
+    )
+    write(world / "master.gsav", dict(next_mission_id=8, active_missions=[record]))
+    giver = dict(
+        id=2,
+        name="Neighbor",
+        abs_pos=[x - 1, 2400, 0],
+        my_fac="no_faction",
+        myclass="NC_SCAVENGER",
+        attitude=1,
+        str_max=9,
+        inv=[],
+        chatbin=dict(first_topic="TALK_NPC_EVAC_SURVIVOR", missions_assigned=[7]),
+        body=dict(torso=dict(hp_cur=83, hp_max=87)),
+    )
+    overmap(world, npcs=[giver])
+
+
+def hunted(world):
+    """BN has already recorded the designated kill but has not paid for it."""
+    native_job(
+        world,
+        2404,
+        "KILL_JABBERWOCK",
+        step=1,
+        value=200000,
+        kill_count_to_reach=0,
+        follow_up="MISSION_KILL_100_Z",
+    )
+    submap(world)
+
+
+def workstation(world):
+    """An unlocked, position-bearing console stores a single assigned download."""
+    native_job(
+        world, 2404, "GET_SOFTWARE", step=0, item_id="software_useless", value=80000
+    )
+    terminal = dict(
+        name="Workstation",
+        security=0,
+        mission=7,
+        options=[
+            dict(name="Download Software", action="download_software", security=0)
+        ],
+    )
+    submap(
+        world,
+        terrain=[["t_floor", 5], "t_console", ["t_floor", 138]],
+        computers=[[5, 0], terminal],
+    )
+
+
 def missions(world, badge):
     """Link avatar history, NPC assignments and master records using BN mission ids."""
 
@@ -636,6 +708,8 @@ def main():
         survivors(dest)
         residents(dest / "residents")
         followup(dest / "followup")
+        hunted(dest / "hunt")
+        workstation(dest / "workstation")
         missions(dest / "world", False)
         missions(dest / "badge", True)
         buildings(dest)

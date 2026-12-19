@@ -2800,3 +2800,59 @@ fn native_progress_hunt_returns_to_the_giver_after_source_deletion() {
     ]);
     assert_eq!(paid, crt.replay(&["--load", "paid.json", "--replay", ""]));
 }
+
+/// Use the native workstation through the live field menu. Remove the BN
+/// sources while the menu is open, then download and report in new processes.
+#[test]
+fn native_targets_the_original_console_issues_a_single_software_file() {
+    let crt = Sandbox::new("");
+    let path = "workstation/source.sav";
+    let dir = crt.dir.join("workstation");
+    fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
+    let mut source: Value =
+        serde_json::from_str(write_survivor(&crt, path).split_once('\n').unwrap().1).unwrap();
+    source["player"]["id"] = json!(1);
+    source["player"]["active_missions"] = json!([7]);
+    source["player"]["inv"] = json!([{"typeid":"usb_drive"}]);
+    let region = json!({"layers":vec![json!([["field",32400]]);21],
+        "npcs":[{"id":2,"abs_pos":[-21,60,1],"name":"Neighbor","my_fac":"no_faction","myclass":"NC_SCAVENGER",
+        "attitude":1,"str_max":9,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR","missions_assigned":[7]},"inv":[],
+        "body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
+    let master = json!({"active_missions":[{"uid":7,"type_id":"MISSION_GET_SOFTWARE","item_id":"software_useless",
+        "npc_id":2,"player_id":1,"status":"in_progress","value":80000,"monster_kill_goal":-1,
+        "deadline":0,"target":[-1,2,1],"step":0}]});
+    for (file, val) in [
+        ("source.sav", source),
+        ("o.-1.0", region),
+        ("master.gsav", master),
+    ] {
+        fs::write(dir.join(file), format!("# version 30\n{val}")).unwrap();
+    }
+    let map = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",5],"t_console",["t_floor",138]],
+        "computers":[[5,0],{"name":"Workstation","security":0,"mission":7,"options":[{"name":"Download Software","action":"download_software","security":0}]}]}]);
+    fs::write(dir.join("maps/-1.0.1/-1.2.1.map"), map.to_string()).unwrap();
+    let panel = crt.replay(&["--import-bn-world", path, "--replay", "\"e", "--save", SAVE]);
+    assert_eq!(panel["elapsed_moves"], 0);
+    assert_eq!(panel["field_target"]["native_uid"], 7);
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(panel, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let file = crt.replay(&["--load", SAVE, "--replay", ".", "--save", "download.json"]);
+    assert_eq!(file["native_mission_files"][0]["file"], "software_useless");
+    assert_eq!(file["native_mission_files"][0]["mission_uid"], 7);
+    assert_eq!(file["inventory"]["usb_drive"], 1);
+    assert_eq!(file["npcs"][0]["credit"], 0);
+    let paid = crt.replay(&[
+        "--load",
+        "download.json",
+        "--replay",
+        "\"c.",
+        "--save",
+        "paid.json",
+    ]);
+    assert_eq!(paid["npcs"][0]["credit"], 80000);
+    assert_eq!(paid["npcs"][0]["quest"]["status"], "completed");
+    assert!(paid.get("native_mission_files").is_none());
+    assert_eq!(paid["inventory"]["usb_drive"], 1);
+    assert_eq!(paid, crt.replay(&["--load", "paid.json", "--replay", ""]));
+    crt.reject(&["--load", "paid.json", "--replay", "\"c."]);
+}

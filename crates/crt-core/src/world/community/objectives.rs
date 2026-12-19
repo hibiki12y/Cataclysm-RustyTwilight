@@ -201,7 +201,8 @@ impl World<'_> {
     }
 
     pub fn quest_contact(&self, id: u32) -> bool {
-        if self.prospectus_contact(id)
+        if self.native_talk(id).is_some()
+            || self.prospectus_contact(id)
             || self.vault_topic(id).is_some()
             || self.field_contact(id).is_some()
         {
@@ -248,6 +249,10 @@ impl World<'_> {
     }
 
     pub(super) fn confirm_contact(&mut self, id: u32) -> Result<()> {
+        if let Some(uid) = self.native_talk(id) {
+            self.confirm_native_talk(uid, id);
+            return Ok(());
+        }
         if let Some(giver) = self.field_contact(id) {
             return self.agree(giver, id);
         }

@@ -137,6 +137,7 @@ fn current_coordinates_and_terrain_can_certify_a_visit() {
     let mut old = serde_json::to_value(&save).unwrap();
     let journal = &mut old["missions"];
     journal.as_object_mut().unwrap().remove("source_kills");
+    journal.as_object_mut().unwrap().remove("native_targets");
     for uid in ["7", "8"] {
         journal["records"][uid]["read_only"] = json!("world target or scripted progress");
     }
@@ -172,4 +173,307 @@ fn a_visit_cannot_be_reported_on_a_different_floor() {
     assert!(w.interact_npc(1, complete()).is_err());
     assert_eq!(w.elapsed_moves(), before);
     assert_eq!(w.npc(1).unwrap().credit, 0);
+}
+
+fn target_job(id: &str) -> Value {
+    json!({"uid":7,"type_id":id,"npc_id":2,"player_id":1,"status":"in_progress","deadline":0,"step":0,"target":[-1,-1,0],"monster_kill_goal":-1})
+}
+
+fn restored(save: &BnSave, world: &World) -> World<'static> {
+    let mut other = event_start(save);
+    other
+        .restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    other
+}
+
+/// A file inside a ground USB device keeps the original mission UID after
+/// pickup. A carried copy of the same file from a different job cannot pay.
+#[test]
+fn native_targets_only_the_tagged_software_can_be_delivered() {
+    use crt_core::{Action, Outcome};
+    let mut job = target_job("MISSION_GET_SOFTWARE");
+    job["item_id"] = json!("software_useless");
+    let f = jobs(vec![job]);
+    edit_native(&f, "test.sav", |s| {
+        s["player"]["worn"] = json!([{"typeid":"jacket_leather"}]);
+        s["player"]["inv"] = json!([{"typeid":"usb_drive","contents":{"items":[{"typeid":"software_useless","mission_id":42}]}}])
+    });
+    let mut map = map();
+    map[0]["items"] = json!([5,5,[{"typeid":"usb_drive","contents":{"items":[{"typeid":"software_useless","mission_id":7}]}}]]);
+    f.map(&map);
+    let save = f.load().unwrap();
+    let mut w = event_start(&save);
+    assert!(save.includes_native_targets());
+    assert_eq!(w.npc(1).unwrap().quests().count(), 1);
+    assert!(!w.quest_ready(1));
+    assert!(w.interact_npc(1, complete()).is_err());
+    let id = w
+        .instances()
+        .find(|i| w.item_id(i.kind) == "usb_drive" && i.position.is_some())
+        .unwrap()
+        .id;
+    assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+    let mut w = restored(&save, &w);
+    assert!(w.quest_ready(1));
+    w.apply(Action::Drop {
+        id,
+        count: 1,
+        position: w.player(),
+    });
+    assert!(!w.quest_ready(1));
+    assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+    assert_eq!(w.interact_npc(1, complete()).unwrap().credit, 80000);
+    let mut w = restored(&save, &w);
+    assert!(w.instance(id).is_some());
+    assert!(w.native_mission_files().is_empty());
+    assert_eq!(
+        w.instances()
+            .filter(|i| w.item_id(i.kind) == "usb_drive")
+            .count(),
+        2
+    );
+    assert!(w.interact_npc(1, complete()).is_err());
+    let mut legacy = serde_json::to_value(&save).unwrap();
+    legacy["missions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("native_targets");
+    legacy["missions"]["records"]["7"]["read_only"] = json!("world target or scripted progress");
+    let legacy: BnSave = serde_json::from_value(legacy).unwrap();
+    assert!(event_start(&legacy).npc(1).unwrap().quest.is_none());
+}
+
+/// A hostile twin shares the mission monster's type. Only the exact tagged
+/// original may complete this job, even across a save between both kills.
+#[test]
+fn native_targets_a_designated_kill_is_not_a_species_counter() {
+    use crt_core::{Action, Direction, Outcome};
+    let f = jobs(vec![target_job("MISSION_KILL_ZOMBIE_MOM")]);
+    edit_native(&f, "test.sav", |s| {
+        s["active_monsters"] = json!([
+            {"typeid":"mon_zombie","pos_abs":[-6,-7,0],"hp":1,"mission_id":8,"speed":1},
+            {"typeid":"mon_zombie","pos_abs":[-7,-6,0],"hp":1,"mission_id":7,"speed":1}
+        ])
+    });
+    let save = f.load().unwrap();
+    let mut w = event_start(&save);
+    assert!(w.npc(1).unwrap().quest.is_some());
+    let hit = |w: &mut World, d| {
+        for _ in 0..30 {
+            if w.apply(Action::Step(d)) == Outcome::Killed {
+                break;
+            }
+        }
+    };
+    hit(&mut w, Direction::East);
+    assert_eq!(w.kills(), 1);
+    assert!(!w.quest_ready(1));
+    let mut w = restored(&save, &w);
+    hit(&mut w, Direction::South);
+    assert_eq!(w.kills(), 2);
+    assert!(w.quest_ready(1));
+    let mut w = restored(&save, &w);
+    assert!(w.interact_npc(1, complete()).is_ok());
+    assert!(restored(&save, &w).interact_npc(1, complete()).is_err());
+}
+
+/// Confirm the conversation with the NPC selected by target_npc_id.
+/// A neighbor with the same class and name must not satisfy the objective.
+#[test]
+fn native_targets_talk_joins_the_exact_overmap_resident() {
+    let mut j = target_job("MISSION_ISHERWOOD_CARLOS_2");
+    j["target_npc_id"] = json!(3);
+    let f = jobs(vec![j]);
+    edit_native(&f, "o.-1.-1", |r| {
+        let mut n = r["npcs"][0].clone();
+        n["chatbin"]["missions_assigned"] = json!([]);
+        n["id"] = json!(3);
+        n["abs_pos"] = json!([-6, -7, 0]);
+        r["npcs"].as_array_mut().unwrap().push(n);
+    });
+    let s = f.load().unwrap();
+    let mut w = event_start(&s);
+    assert!(!w.quest_contact(1));
+    assert!(w.quest_contact(2));
+    assert!(!w.quest_ready(1));
+    assert!(w.interact_npc(1, NpcAction::Talk).is_err());
+    w.interact_npc(2, NpcAction::Talk).unwrap();
+    let mut w = restored(&s, &w);
+    assert!(!w.quest_contact(2));
+    assert_eq!(w.interact_npc(1, complete()).unwrap().credit, 20000);
+    assert_eq!(restored(&s, &w).npc(1).unwrap().credit, 20000);
+    edit_native(&f, "master.gsav", |m| {
+        m["active_missions"][0]["target_npc_id"] = json!(4)
+    });
+    assert!(event_start(&f.load().unwrap())
+        .npc(1)
+        .unwrap()
+        .quest
+        .is_none());
+}
+
+fn console(uid: i32, operation: &str) -> Value {
+    json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_floor",66],"t_console",["t_floor",77]],
+        "computers":[[6,5],{"name":"Workstation","mission":uid,"security":0,"options":[{"name":"Use","action":operation,"security":0}]}]}])
+}
+
+/// Only an unlocked action on the associated console can supply
+/// software. The physical download and the empty drive survive independently.
+#[test]
+fn native_targets_download_requires_console_uid_and_drive() {
+    let mut j = target_job("MISSION_GET_SOFTWARE");
+    j["item_id"] = json!("software_useless");
+    let f = jobs(vec![j]);
+    f.map(&console(8, "download_software"));
+    assert!(event_start(&f.load().unwrap())
+        .npc(1)
+        .unwrap()
+        .quest
+        .is_none());
+    let mut bad = console(7, "download_software");
+    bad[0]["computers"][1]["security"] = json!(2);
+    f.map(&bad);
+    assert!(event_start(&f.load().unwrap())
+        .npc(1)
+        .unwrap()
+        .quest
+        .is_none());
+    bad[0]["computers"][1]["security"] = json!(0);
+    bad[0]["computers"][0] = json!([5, 5]);
+    f.map(&bad);
+    assert!(event_start(&f.load().unwrap())
+        .npc(1)
+        .unwrap()
+        .quest
+        .is_none());
+    f.map(&console(7, "download_software"));
+    let mut w = event_start(&f.load().unwrap());
+    assert!(w.interact_field().is_err());
+    assert_eq!(w.elapsed_moves(), 0);
+    edit_native(&f, "test.sav", |s| {
+        s["player"]["worn"] = json!([{"typeid":"jacket_leather"}]);
+        s["player"]["inv"] = json!([{"typeid":"usb_drive"}])
+    });
+    let s = f.load().unwrap();
+    let mut w = event_start(&s);
+    assert_eq!(w.field_target().unwrap().1, Point { x: 66, y: 65 });
+    w.interact_field().unwrap();
+    assert!(w.field_target().is_none());
+    assert!(w.interact_field().is_err());
+    let mut w = restored(&s, &w);
+    assert!(w.quest_ready(1));
+    assert_eq!(w.interact_npc(1, complete()).unwrap().credit, 80000);
+    let w = restored(&s, &w);
+    assert!(!w
+        .instances()
+        .any(|it| w.item_id(it.kind) == "software_useless"));
+    assert!(w.instances().any(|it| w.item_id(it.kind) == "usb_drive"));
+}
+
+/// BN links repeater missions by their console action. Charge a single
+/// carried part and reject both a wrong option and a repeat interaction.
+#[test]
+fn native_targets_repeater_consumes_a_real_part_once() {
+    let f = jobs(vec![target_job("MISSION_OLD_GUARD_NEC_COMMO_3")]);
+    f.map(&console(-1, "complete_disable_external_power"));
+    assert!(event_start(&f.load().unwrap())
+        .npc(1)
+        .unwrap()
+        .quest
+        .is_none());
+    f.map(&console(-1, "repeater_mod"));
+    let mut w = event_start(&f.load().unwrap());
+    assert!(w.interact_field().is_err());
+    assert_eq!(w.elapsed_moves(), 0);
+    edit_native(&f, "test.sav", |s| {
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["str_max"] = json!(16);
+        s["player"]["inv"] = json!([{"typeid":"radio_repeater_mod"}])
+    });
+    let s = f.load().unwrap();
+    let mut w = event_start(&s);
+    w.interact_field().unwrap();
+    assert!(!w
+        .instances()
+        .any(|it| w.item_id(it.kind) == "radio_repeater_mod"));
+    let mut w = restored(&s, &w);
+    assert!(w.interact_field().is_err());
+    assert_eq!(w.interact_npc(1, complete()).unwrap().credit, 300000);
+    assert_eq!(restored(&s, &w).npc(1).unwrap().credit, 300000);
+}
+
+/// A live assassination needs the exact hostile resident in the overmap.
+/// Attacking that NPC uses ordinary combat and leaves only one payable job.
+#[test]
+fn native_targets_only_the_designated_hostile_death_counts() {
+    use crt_core::{Action, Direction, Outcome};
+    let mut j = target_job("MISSION_OLD_GUARD_REP_1");
+    j["target_npc_id"] = json!(3);
+    let f = jobs(vec![j]);
+    edit_native(&f, "o.-1.-1", |r| {
+        let mut n = r["npcs"][0].clone();
+        n["chatbin"]["missions_assigned"] = json!([]);
+        n["id"] = json!(3);
+        n["abs_pos"] = json!([-6, -7, 0]);
+        n["body"]["torso"]["hp_cur"] = json!(1);
+        n["attitude"] = json!(10);
+        r["npcs"].as_array_mut().unwrap().push(n);
+    });
+    let s = f.load().unwrap();
+    let mut w = event_start(&s);
+    assert!(!w.quest_ready(1));
+    assert!(w.interact_npc(1, complete()).is_err());
+    assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Killed);
+    assert!(!w.npc(2).unwrap().alive());
+    let mut w = restored(&s, &w);
+    assert!(w.quest_ready(1));
+    assert_eq!(w.interact_npc(1, complete()).unwrap().credit, 50000);
+    assert!(restored(&s, &w).interact_npc(1, complete()).is_err());
+}
+
+/// The console event must point to the actual map square and USB drive.
+/// Editing the event or removing the evidence after payout must fail restore.
+#[test]
+fn native_targets_reject_forged_console_evidence() {
+    let mut j = target_job("MISSION_GET_SOFTWARE");
+    j["item_id"] = json!("software_useless");
+    let f = jobs(vec![j]);
+    f.map(&console(7, "download_software"));
+    edit_native(&f, "test.sav", |s| {
+        s["player"]["worn"] = json!([{"typeid":"jacket_leather"}]);
+        s["player"]["inv"] = json!([{"typeid":"usb_drive"}])
+    });
+    let s = f.load().unwrap();
+    let mut w = event_start(&s);
+    w.interact_field().unwrap();
+    w.interact_npc(1, complete()).unwrap();
+    let snapshot = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    for (path, value) in [
+        (
+            "/community/native_actions/7/0/event/downloaded/at",
+            json!([-7, -7, 0]),
+        ),
+        (
+            "/community/native_actions/7/0/event/downloaded/drive",
+            json!(0),
+        ),
+        (
+            "/community/native_actions/7/1/event/delivered",
+            json!([99999]),
+        ),
+        ("/community/native_actions", json!({})),
+    ] {
+        let mut changed = snapshot.clone();
+        *changed.pointer_mut(path).unwrap() = value;
+        let mut copy = event_start(&s);
+        assert!(
+            copy.restore_snapshot(
+                &serde_json::from_value(changed).unwrap(),
+                |_| unreachable!()
+            )
+            .is_err(),
+            "{path}"
+        );
+    }
 }

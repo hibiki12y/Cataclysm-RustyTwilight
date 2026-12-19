@@ -15,6 +15,9 @@ use crate::{catalog::optional, random::Random, Catalog};
 pub struct StartingItem {
     pub id: String,
     pub count: u32,
+    /// The original BN mission instance attached to this particular object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mission_uid: Option<i32>,
     /// Whole wear increments for a single item from a native save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damage: Option<u32>,

@@ -4,7 +4,7 @@ use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, RUST, W
 use crate::controls::{CommunityInput, CommunityMenu, Session};
 use crate::mission::Mission;
 use crt_core::{
-    community::{Duty, Goal, Objective, PersonGoal, QuestStatus},
+    community::{Duty, Goal, NativeObjective, Objective, PersonGoal, QuestStatus},
     Point,
 };
 
@@ -44,6 +44,35 @@ impl Language {
             QuestStatus::Active => self.text("진행 중", "Active"),
             QuestStatus::Completed => self.text("완료", "Complete"),
             QuestStatus::Failed => self.text("실패", "Failed"),
+        }
+    }
+
+    fn native_goal(self, objective: &NativeObjective<'_>) -> String {
+        use NativeObjective::*;
+        match objective {
+            Ready => self.text("보고 가능", "Report ready").into(),
+            File(file) => format!("{} {file}", self.text("USB 파일 회수", "Recover USB file")),
+            Hunt { slain, total } => format!(
+                "{} {slain}/{total}",
+                self.text("지정 표적 처치", "Designated kills")
+            ),
+            Animal => self
+                .text("지정 동물 찾기", "Find the assigned animal")
+                .into(),
+            Person { action, name } => {
+                let task = match action {
+                    PersonGoal::Talk => self.text("대화", "Talk to"),
+                    PersonGoal::Recruit => self.text("영입", "Recruit"),
+                    PersonGoal::Eliminate => self.text("처치", "Eliminate"),
+                };
+                format!("{task} {name}")
+            }
+            Power => self
+                .text("E 외부 전원 차단", "E disable external power")
+                .into(),
+            Repeater => self
+                .text("E 중계기 모듈 설치", "E install repeater mod")
+                .into(),
         }
     }
 
@@ -619,7 +648,11 @@ impl View {
                             def.value
                         )),
                     ));
-                    let mut goal = lang.mission_goal(&def.goal, q.kills, def.kills);
+                    let native = q.native_uid.and_then(|uid| world.native_objective(uid));
+                    let mut goal = native.as_ref().map_or_else(
+                        || lang.mission_goal(&def.goal, q.kills, def.kills),
+                        |t| lang.native_goal(t),
+                    );
                     let underground = session.mission.campaign.as_ref().and_then(|campaign| {
                         let target = def.encounter_map()?;
                         let name = match target {
@@ -684,22 +717,24 @@ impl View {
                             goal.push_str(&format!(" @ {map}"));
                         }
                     }
-                    let prefix = if menu.quest_index == 0 && world.quest_ready(npc.id) {
-                        tr("보고 가능  ", "Report ready  ")
-                    } else if (delivery.is_some()
-                        || underground.is_some()
-                        || matches!(
-                            def.goal,
-                            Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_)
-                        ))
-                        && session.mission.campaign.as_ref().is_some_and(|c| {
-                            c.quest_site.is_some() && c.quest_giver.as_ref() == Some(&npc.template)
-                        })
-                    {
-                        tr("동쪽  ", "East  ")
-                    } else {
-                        ""
-                    };
+                    let prefix =
+                        if native.is_none() && menu.quest_index == 0 && world.quest_ready(npc.id) {
+                            tr("보고 가능  ", "Report ready  ")
+                        } else if (delivery.is_some()
+                            || underground.is_some()
+                            || matches!(
+                                def.goal,
+                                Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_)
+                            ))
+                            && session.mission.campaign.as_ref().is_some_and(|c| {
+                                c.quest_site.is_some()
+                                    && c.quest_giver.as_ref() == Some(&npc.template)
+                            })
+                        {
+                            tr("동쪽  ", "East  ")
+                        } else {
+                            ""
+                        };
                     lines.push(line(&format!("{prefix}{goal}")));
                 } else {
                     lines.push(line(tr("의뢰가 없습니다.", "No mission.")));

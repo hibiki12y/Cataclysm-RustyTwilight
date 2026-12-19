@@ -29,28 +29,31 @@ pub(in crate::world) struct Resident {
 
 /// BN step_complete(1) is durable. A geographic objective must still
 /// match the avatar's live absolute overmap tile when speaking to the giver.
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(in crate::world) enum NativeReport {
     Step,
     Near([i32; 3]),
     Tile([i32; 3]),
+    Target(super::NativeTarget),
 }
 
 impl NativeReport {
-    pub(in crate::world) fn at(self, [x, y, z]: [i32; 3]) -> bool {
+    pub(in crate::world) fn at(&self, [x, y, z]: [i32; 3]) -> bool {
         let here = [x.div_euclid(24), y.div_euclid(24), z];
         match self {
             Self::Step => true,
             // BN's default rl_dist rounds Euclidean distance. The two-axis
             // diagonal rounds to one, the three-axis diagonal to two.
             Self::Near(p) => {
-                p.into_iter()
+                p.iter()
+                    .copied()
                     .zip(here)
                     .map(|(a, b)| a.abs_diff(b).min(2).pow(2))
                     .sum::<u32>()
                     <= 2
             }
-            Self::Tile(p) => p == here,
+            Self::Tile(p) => *p == here,
+            Self::Target(_) => false,
         }
     }
 }
@@ -68,7 +71,10 @@ impl World<'_> {
             .as_ref()
             .and_then(|c| c.data.0.native_reports.get(&uid))
             .zip(self.map().absolute_position(self.player()))
-            .is_some_and(|(proof, at)| proof.at(at))
+            .is_some_and(|(proof, at)| match proof {
+                NativeReport::Target(t) => self.native_ready(uid, t),
+                _ => proof.at(at),
+            })
     }
 
     pub(in crate::world) fn enable_bn_residents(

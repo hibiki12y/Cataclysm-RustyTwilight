@@ -24,6 +24,8 @@ CASES = {
     "powers": ("", "..", ["--magical-nights"]),
     "world": ("", ".", []),
     "followup": ('"c', '."na.', ["--seed", "42"]),
+    "hunt": ('"m', "c.", ["--seed", "42"]),
+    "workstation": ('"e.', '"c.', ["--seed", "42"]),
     "residents": ("..", "..", ["--seed", "2"]),
     "tailor": (";14m", ";14m", ["--seed", "388"]),
     "station": ("w", "wd", []),
@@ -248,6 +250,33 @@ def check_world(binary, data, directory, source):
             and npc["other_quests"][0]["status"] == "active"
         ):
             raise RuntimeError("native hand-in or follow-up changed on resume")
+    if name == "hunt":
+        npc = continued["npcs"][0]
+        if not (
+            initial["community"]["quest"]["native_uid"] == 7
+            and initial["npcs"][0]["credit"] == 0
+            and npc["credit"] == 200000
+            and npc["quest"]["status"] == "completed"
+            and npc["other_quests"][0]["id"] == "MISSION_KILL_100_Z"
+            and npc["other_quests"][0]["status"] == "offered"
+        ):
+            raise RuntimeError("imported kill, payment or next assignment changed")
+    if name == "workstation":
+        npc = continued["npcs"][0]
+        files = initial["native_mission_files"]
+        if not (
+            len(files) == 1
+            and files[0]["file"] == "software_useless"
+            and files[0]["mission_uid"] == 7
+            and initial["npcs"][0]["credit"] == 0
+            and initial["inventory"]["usb_drive"]
+            == continued["inventory"]["usb_drive"]
+            == 1
+            and "native_mission_files" not in continued
+            and npc["credit"] == 80000
+            and npc["quest"]["status"] == "completed"
+        ):
+            raise RuntimeError("the assigned download or the drive changed on delivery")
     if name == "residents":
         check_follower(initial, continued)
     if name == "tailor":

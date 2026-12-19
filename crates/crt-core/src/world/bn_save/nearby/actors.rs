@@ -30,6 +30,7 @@ struct Region {
 #[derive(Deserialize)]
 struct Monster {
     pos_abs: Abs,
+    mission_id: Option<i32>,
     typeid: String,
     hp: i32,
     #[serde(default)]
@@ -227,9 +228,13 @@ impl Nearby {
                     .insert("Temporarily friendly BN monsters were omitted.".into());
                 continue;
             }
-            let state =
+            let mut state =
                 m.state
                     .read(&m.typeid, pos, m.friendly, rider == Some(index), inventory)?;
+            if let Some(uid) = m.mission_id.filter(|&uid| uid != -1) {
+                ensure!(uid > 0, "invalid BN monster mission");
+                state.mission = Some((uid, m.pos_abs));
+            }
             area.actors.states.push(state);
             area.actors.monsters.push((pos, m.typeid, m.hp.try_into()?));
         }

@@ -1,6 +1,7 @@
 //! A mission type can occur more than once, even for the same resident.
 //! The avatar owns the history. The overmap owns the offers, and master.gsav
 //! owns the identity and terms of each mission instance.
+mod targets;
 use super::{actors::decode, valid_id, BnSave, Source};
 use crate::{
     community::{
@@ -95,6 +96,8 @@ struct RawRecord {
 struct Terms {
     type_id: String,
     npc_id: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target_npc_id: Option<i32>,
     deadline: i64,
     value: Option<u32>,
     item_id: Option<String>,
@@ -135,6 +138,8 @@ pub(in crate::world) struct Journal {
     // Absent in older saves, which retain the former read-only policy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source_kills: Option<BTreeMap<String, u32>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_targets: bool,
     start: i64,
     turn: u32,
 }
@@ -170,7 +175,13 @@ impl Record {
     /// BN game/mission.cpp uses step_complete(1) for these goals and
     /// ordinarily redirects the marker to the original mission giver.
     /// No generic step flag can replace a hand-in or a kill counter.
-    fn report(&self, def: &MissionDefinition, save: &BnSave) -> Option<NativeReport> {
+    fn report(
+        &self,
+        uid: i32,
+        def: &MissionDefinition,
+        save: &BnSave,
+        enabled: bool,
+    ) -> Option<NativeReport> {
         let t = &self.terms;
         let target = t.target.filter(|&p| p != [i32::MIN; 3]);
         let player = save.position()?;
@@ -222,6 +233,7 @@ impl Record {
                 let [x, y, z] = player;
                 matched.then_some(NativeReport::Tile([x.div_euclid(24), y.div_euclid(24), z]))
             }
+            _ if enabled && t.step == 0 => self.target(uid, def, save).map(NativeReport::Target),
             _ => None,
         }
     }
@@ -301,7 +313,10 @@ impl Record {
             if journal.source_kills.is_none()
                 || !assigned
                 || self.status != Active
-                || (!local && self.report(def, save).is_none())
+                || (!local
+                    && self
+                        .report(uid, def, save, journal.native_targets)
+                        .is_none())
             {
                 return Some(if targeted {
                     "world target or scripted progress"
@@ -464,6 +479,7 @@ impl Journal {
             .transpose()?
             .unwrap_or_default();
         self.source_kills = Some(kills);
+        self.native_targets = true;
         self.validate_kills()?;
         let Some(bytes) = source.read("master.gsav")? else {
             ensure!(
@@ -576,6 +592,10 @@ impl Journal {
 
     pub(in crate::world::bn_save) fn validate(&self, save: &BnSave) -> Result<()> {
         self.avatar.validate()?;
+        ensure!(
+            !self.native_targets || self.source_kills.is_some(),
+            "missing native target baseline"
+        );
         self.validate_kills()?;
         validate_dialogue(&self.dialogue)?;
         for (id, values) in &self.npc_dialogue {
@@ -670,7 +690,7 @@ impl Journal {
                     row.prior_kills == row.kills(self, d, catalog)?,
                     "changed BN kill progress"
                 );
-                if let Some(report) = row.report(d, save) {
+                if let Some(report) = row.report(uid, d, save, self.native_targets) {
                     reports.push((uid, row.terms.type_id.as_str(), report));
                 }
             }
@@ -777,6 +797,10 @@ impl BnSave {
                 .insert(t.type_id.clone());
         }
         Some(origin)
+    }
+
+    pub fn includes_native_targets(&self) -> bool {
+        self.missions.as_ref().is_some_and(|j| j.native_targets)
     }
 
     pub fn includes_native_progress(&self) -> bool {

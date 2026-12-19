@@ -1,0 +1,476 @@
+//! Live targets from a BN import. A marker is never an interaction. The
+//! original object or actor must participate in the normal gameplay action.
+use super::{distance, Duty, NativeReport, Npc, PersonGoal, Quest, QuestStatus, State, World};
+use crate::Point;
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+type Abs = [i32; 3];
+
+/// A pending native objective for the selected journal slot. Omit absolute
+/// coordinates here because the survivor may not have seen the target yet.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NativeObjective<'a> {
+    Ready,
+    File(&'a str),
+    Hunt { slain: usize, total: usize },
+    Animal,
+    Person { action: PersonGoal, name: &'a str },
+    Power,
+    Repeater,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(in crate::world) enum NativeTarget {
+    Parcel { file: String, consoles: Vec<Abs> },
+    Hunt(Vec<Abs>),
+    Animal(Vec<Abs>),
+    Talk(i32),
+    Eliminate(i32),
+    Recruit(i32),
+    Console { install: bool, consoles: Vec<Abs> },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Action {
+    when: u64,
+    event: Event,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum Event {
+    Killed(Abs),
+    Spoke(u32),
+    Activated { at: Abs, part: Option<u64> },
+    Downloaded { at: Abs, drive: u64 },
+    Delivered(Vec<u64>),
+}
+
+fn resident(n: &Npc, id: i32) -> bool {
+    n.native_contact.is_some()
+        && n.template
+            .strip_prefix("bn_resident_")
+            .and_then(|s| s.parse::<i32>().ok())
+            == Some(id)
+}
+
+fn actions(s: &State, uid: i32) -> &[Action] {
+    s.native_actions.get(&uid).map_or(&[], Vec::as_slice)
+}
+
+fn download(log: &[Action]) -> Option<u64> {
+    log.iter().find_map(|a| match a.event {
+        Event::Downloaded { drive, .. } => Some(drive),
+        _ => None,
+    })
+}
+
+impl World<'_> {
+    fn target(&self, uid: i32) -> Option<&NativeTarget> {
+        match self.community.as_ref()?.data.0.native_reports.get(&uid)? {
+            NativeReport::Target(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    fn jobs(&self) -> impl Iterator<Item = (i32, &Quest, &NativeTarget)> {
+        self.npcs().flat_map(|n| n.quests()).filter_map(|q| {
+            let uid = q.native_uid?;
+            (q.status == QuestStatus::Active).then_some((uid, q, self.target(uid)?))
+        })
+    }
+
+    pub fn native_objective(&self, uid: i32) -> Option<NativeObjective<'_>> {
+        use NativeObjective as O;
+        use NativeTarget::*;
+        let (_, _, target) = self.jobs().find(|(id, _, _)| *id == uid)?;
+        if self.native_ready(uid, target) {
+            return Some(O::Ready);
+        }
+        let person = |id, action| {
+            let name = &self.npcs().find(|n| resident(n, id))?.name;
+            Some(O::Person { action, name })
+        };
+        match target {
+            Parcel { file, .. } => Some(O::File(file)),
+            Hunt(origins) => Some(O::Hunt {
+                slain: self.recorded(uid).len(),
+                total: origins.len(),
+            }),
+            Animal(_) => Some(O::Animal),
+            Talk(id) => person(*id, PersonGoal::Talk),
+            Recruit(id) => person(*id, PersonGoal::Recruit),
+            Eliminate(id) => person(*id, PersonGoal::Eliminate),
+            Console { install: true, .. } => Some(O::Repeater),
+            Console { install: false, .. } => Some(O::Power),
+        }
+    }
+
+    fn recorded(&self, uid: i32) -> &[Action] {
+        self.community
+            .as_ref()
+            .map_or(&[], |c| actions(&c.state, uid))
+    }
+
+    fn record(&mut self, uid: i32, event: Event) {
+        self.community
+            .as_mut()
+            .expect("native job")
+            .state
+            .native_actions
+            .entry(uid)
+            .or_default()
+            .push(Action {
+                when: self.elapsed_moves,
+                event,
+            });
+    }
+
+    fn original_file(&self, uid: i32, file: &str, id: u64) -> Option<crate::Item> {
+        self.items
+            .native_tags
+            .get(&id)?
+            .iter()
+            .find_map(|&(owner, kind, host)| {
+                (owner == uid && self.item_id(kind) == file).then_some(host)
+            })
+    }
+
+    fn files(&self, uid: i32, file: &str) -> Vec<u64> {
+        let downloaded = download(self.recorded(uid));
+        self.instances()
+            .filter(|it| {
+                it.position.is_none()
+                    && (self.original_file(uid, file, it.id) == Some(it.kind)
+                        || (downloaded == Some(it.id) && self.item_id(it.kind) == "usb_drive"))
+            })
+            .map(|it| it.id)
+            .collect()
+    }
+
+    /// Physical storage devices containing this survivor's outstanding files.
+    pub fn native_mission_files(&self) -> Vec<(i32, u64, &str)> {
+        self.jobs()
+            .flat_map(|(uid, _, t)| {
+                let NativeTarget::Parcel { file, .. } = t else {
+                    return Vec::new();
+                };
+                self.files(uid, file)
+                    .into_iter()
+                    .map(|id| (uid, id, file.as_str()))
+                    .collect()
+            })
+            .collect()
+    }
+
+    pub(super) fn native_ready(&self, uid: i32, t: &NativeTarget) -> bool {
+        use NativeTarget::*;
+        let log = self.recorded(uid);
+        match t {
+            Parcel { file, .. } => !self.files(uid, file).is_empty(),
+            Hunt(origins) => log.len() == origins.len(),
+            Animal(origins) => self.zombies.iter().any(|m| {
+                m.native
+                    .as_ref()
+                    .and_then(|m| m.mission)
+                    .is_some_and(|(id, o)| id == uid && origins.contains(&o))
+            }),
+            Talk(_) | Console { .. } => !log.is_empty(),
+            Eliminate(id) => self.npcs().any(|n| resident(n, *id) && !n.alive()),
+            Recruit(id) => self
+                .npcs()
+                .any(|n| resident(n, *id) && n.alive() && n.duty == Duty::Follow),
+        }
+    }
+
+    pub(super) fn report_native(&mut self, giver: u32) -> Result<()> {
+        ensure!(
+            self.native_report_ready(giver),
+            "BN mission objective not reached"
+        );
+        let uid = self
+            .npc(giver)
+            .and_then(|n| n.quest.as_ref())
+            .and_then(|q| q.native_uid)
+            .context("unknown BN mission")?;
+        if let Some(NativeTarget::Parcel { file, .. }) = self.target(uid) {
+            let ids = self.files(uid, file);
+            let loose: Vec<_> = ids
+                .iter()
+                .copied()
+                .filter(|&id| {
+                    self.instance(id)
+                        .is_some_and(|it| self.item_id(it.kind) == file)
+                })
+                .collect();
+            for id in loose {
+                self.dismiss_item(id);
+            }
+            self.record(uid, Event::Delivered(ids));
+        }
+        Ok(())
+    }
+
+    pub(super) fn native_talk(&self, id: u32) -> Option<i32> {
+        let n = self.npc(id)?;
+        self.jobs().find_map(|(uid,_,t)|matches!(t,NativeTarget::Talk(who) if resident(n,*who) && self.recorded(uid).is_empty()).then_some(uid))
+    }
+
+    pub(super) fn confirm_native_talk(&mut self, uid: i32, id: u32) {
+        self.record(uid, Event::Spoke(id));
+    }
+
+    pub(in crate::world) fn record_native_kill(&mut self, uid: i32, origin: Abs) {
+        let Some((_, _, t)) = self.jobs().find(|(id, _, _)| *id == uid) else {
+            return;
+        };
+        match t {
+            NativeTarget::Hunt(origins)
+                if origins.contains(&origin)
+                    && !self
+                        .recorded(uid)
+                        .iter()
+                        .any(|a| matches!(a.event,Event::Killed(p) if p==origin)) =>
+            {
+                self.record(uid, Event::Killed(origin));
+            }
+            NativeTarget::Animal(_) => {
+                for n in &mut self.community.as_mut().expect("native job").state.npcs {
+                    if let Some(q) = n.quests_mut().find(|q| q.native_uid == Some(uid)) {
+                        q.status = QuestStatus::Failed;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn console_point(&self, p: Abs) -> Option<Point> {
+        let [x, y, z] = self.map.native.as_ref()?.origin;
+        if p[2] != z {
+            return None;
+        }
+        let at = Point {
+            x: p[0].checked_sub(x)?.try_into().ok()?,
+            y: p[1].checked_sub(y)?.try_into().ok()?,
+        };
+        (self.map.at(at)?.terrain.id == "t_console").then_some(at)
+    }
+
+    /// Closest imported console on this floor that still has an available step.
+    pub fn native_console(&self) -> Option<(i32, &str, Point)> {
+        self.jobs()
+            .flat_map(|(uid, q, t)| {
+                let sites: &[Abs] = match t {
+                    NativeTarget::Parcel { file, consoles }
+                        if self.recorded(uid).is_empty() && self.files(uid, file).is_empty() =>
+                    {
+                        consoles
+                    }
+                    NativeTarget::Console { consoles, .. } if self.recorded(uid).is_empty() => {
+                        consoles
+                    }
+                    _ => &[],
+                };
+                sites
+                    .iter()
+                    .filter_map(move |&p| Some((uid, q.id.as_str(), self.console_point(p)?)))
+            })
+            .min_by_key(|(_, _, p)| distance(self.player, *p))
+    }
+
+    pub(super) fn activate_native_console(&mut self) -> Result<()> {
+        let (uid, _, p) = self.native_console().context("no BN mission console")?;
+        ensure!(
+            distance(self.player, p) == 1,
+            "stand beside the mission console"
+        );
+        let at = self
+            .map
+            .absolute_position(p)
+            .context("missing BN console position")?;
+        let event = match self.target(uid).context("missing BN task")? {
+            NativeTarget::Parcel { .. } => {
+                let occupied = self.native_mission_files();
+                let drive = self
+                    .instances()
+                    .find(|it| {
+                        self.trader_item(it.id) == Some("usb_drive")
+                            && !occupied.iter().any(|&(_, id, _)| id == it.id)
+                    })
+                    .context("carry an empty USB drive")?
+                    .id;
+                Event::Downloaded { at, drive }
+            }
+            NativeTarget::Console { install, .. } => {
+                let part = if *install {
+                    let id = self
+                        .instances()
+                        .find(|it| self.trader_item(it.id) == Some("radio_repeater_mod"))
+                        .context("carry a repeater mod")?
+                        .id;
+                    self.remove_sale(id)?;
+                    Some(id)
+                } else {
+                    None
+                };
+                Event::Activated { at, part }
+            }
+            _ => anyhow::bail!("not a BN console task"),
+        };
+        self.record(uid, event);
+        Ok(())
+    }
+}
+
+impl World<'_> {
+    /// Replay only the bounded native steps. Original actor tags, exact
+    /// submap console positions and physical IDs come from the fresh import.
+    pub(super) fn validate_native_actions(&self, saved: &State) -> Result<()> {
+        use NativeTarget::*;
+        let unique = saved
+            .npcs
+            .iter()
+            .flat_map(Npc::quests)
+            .filter_map(|q| q.native_uid)
+            .collect::<BTreeSet<_>>();
+        ensure!(
+            saved
+                .native_actions
+                .iter()
+                .all(|(uid, events)| !events.is_empty()
+                    && unique.contains(uid)
+                    && self.target(*uid).is_some()),
+            "orphan BN mission events"
+        );
+        let mut consumed = BTreeSet::new();
+        let mut occupied = BTreeSet::new();
+        let mut kills = 0usize;
+        for q in saved.npcs.iter().flat_map(Npc::quests) {
+            let Some(uid) = q.native_uid else { continue };
+            let Some(t) = self.target(uid) else { continue };
+            let log = actions(saved, uid);
+            ensure!(
+                log.iter().all(|a| a.when <= self.elapsed_moves
+                    && q.deadline.map_or(true, |end| a.when <= end))
+                    && log.windows(2).all(|a| a[0].when <= a[1].when),
+                "invalid BN action clock"
+            );
+            let done = q.status == QuestStatus::Completed;
+            let valid = match t {
+                Hunt(origins) => {
+                    let mut seen = BTreeSet::new();
+                    kills += log.len();
+                    (!done || log.len() == origins.len())
+                        && log.iter().all(|a| {
+                            let Event::Killed(at) = a.event else {
+                                return false;
+                            };
+                            origins.contains(&at)
+                                && seen.insert(at)
+                                && !self
+                                    .zombies
+                                    .iter()
+                                    .chain(self.zones.parked.values().flat_map(|z| &z.monsters))
+                                    .any(|m| {
+                                        m.native.as_ref().and_then(|s| s.mission) == Some((uid, at))
+                                    })
+                        })
+                }
+                Talk(id) => match log {
+                    [] => !done,
+                    [Action {
+                        event: Event::Spoke(n),
+                        when,
+                    }] => {
+                        *when < self.elapsed_moves
+                            && saved.npcs.iter().any(|p| p.id == *n && resident(p, *id))
+                    }
+                    _ => false,
+                },
+                Console { install, consoles } => match log {
+                    [] => !done,
+                    [Action {
+                        event: Event::Activated { at, part },
+                        when,
+                    }] => {
+                        *when < self.elapsed_moves
+                            && consoles.contains(at)
+                            && *install == part.is_some()
+                            && part.map_or(true, |id| self.consumed_native(id, &mut consumed))
+                    }
+                    _ => false,
+                },
+                Parcel { file, consoles } => {
+                    let mut rest = log;
+                    if let [Action {
+                        event: Event::Downloaded { at, drive },
+                        when,
+                    }, events @ ..] = rest
+                    {
+                        ensure!(
+                            *when < self.elapsed_moves
+                                && consoles.contains(at)
+                                && *drive > 0
+                                && *drive <= self.items.last_id
+                                && (q.status != QuestStatus::Active || occupied.insert(*drive))
+                                && self
+                                    .instance(*drive)
+                                    .map_or(true, |it| self.item_id(it.kind) == "usb_drive"),
+                            "invalid BN software download"
+                        );
+                        rest = events;
+                    }
+                    match rest {
+                        [] => !done,
+                        [Action {
+                            event: Event::Delivered(ids),
+                            when,
+                        }] => {
+                            let mut seen = BTreeSet::new();
+                            done && *when < self.elapsed_moves
+                                && !ids.is_empty()
+                                && ids.iter().all(|&id| {
+                                    if !seen.insert(id) {
+                                        return false;
+                                    }
+                                    if download(log) == Some(id) {
+                                        return true;
+                                    }
+                                    self.original_file(uid, file, id).is_some_and(|host| {
+                                        if self.item_id(host) == file {
+                                            self.consumed_native(id, &mut consumed)
+                                        } else {
+                                            self.instance(id).map_or(true, |it| it.kind == host)
+                                        }
+                                    })
+                                })
+                        }
+                        _ => false,
+                    }
+                }
+                Eliminate(id) => {
+                    log.is_empty()
+                        && (!done || saved.npcs.iter().any(|n| resident(n, *id) && !n.alive()))
+                }
+                Animal(_) | Recruit(_) => log.is_empty(),
+            };
+            ensure!(valid, "invalid BN mission evidence");
+        }
+        ensure!(kills <= self.kills as usize, "more BN targets than kills");
+        Ok(())
+    }
+
+    fn consumed_native(&self, id: u64, seen: &mut BTreeSet<u64>) -> bool {
+        id > 0
+            && id <= self.items.last_id
+            && seen.insert(id)
+            && self.instance(id).is_none()
+            && !self.items.cargo.contains_key(&id)
+            && !self.zones.parked.values().any(|z| z.ground.has_object(id))
+    }
+}

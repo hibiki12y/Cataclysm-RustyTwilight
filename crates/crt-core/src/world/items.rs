@@ -158,6 +158,8 @@ struct Quantities {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Items {
     pub(super) native_inventory: bool,
+    /// A stable initial object ID is never reused after sale or consumption.
+    pub(super) native_tags: BTreeMap<u64, Vec<(i32, Item, Item)>>,
     food_clock: Option<temperature::FoodClock>,
     /// First instance id to batch. As items move, only their location changes.
     batches: BTreeMap<u64, Batch>,

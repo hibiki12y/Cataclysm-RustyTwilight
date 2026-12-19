@@ -181,6 +181,18 @@ impl Outfit {
             world.items.isolate(id).born_at =
                 -i128::from(seconds) * i128::from(crate::MOVES_PER_TURN);
         }
+        if let Some(uid) = gear
+            .mission_uid
+            .filter(|_| world.item_id(kind) == gear.id && gear.container.is_none())
+        {
+            ensure!(uid > 0 && gear.count == 1, "invalid native item tag");
+            world
+                .items
+                .native_tags
+                .entry(id)
+                .or_default()
+                .push((uid, kind, kind));
+        }
         let item = world.instance(id).expect("new starting item");
         let auto = equip && !gear.flags.contains("no_auto_equip");
         let prefer = gear.flags.contains("auto_wield");
@@ -492,7 +504,28 @@ impl Outfit {
             // The inventory models liquid and magazines as nested items. A
             // sleeve, belt, attachment or other solid remains usable separately.
             for child in &gear.contents {
-                self.place(world, child, depth + 1)?;
+                // BN stores a mission file inside its digital medium. Keep
+                // the medium's physical ID when the drive is moved or dropped.
+                if let Some(uid) = child.mission_uid.filter(|_| {
+                    def.flags.contains("DIGITAL_STORAGE")
+                        && data
+                            .item_definition(&child.id)
+                            .is_some_and(|d| d.flags.contains("DIGITAL"))
+                }) {
+                    let file = resolve(&child.id)?;
+                    ensure!(
+                        uid > 0 && child.count == 1 && child.contents.is_empty(),
+                        "invalid BN mission file"
+                    );
+                    world
+                        .items
+                        .native_tags
+                        .entry(id)
+                        .or_default()
+                        .push((uid, file, kind));
+                } else {
+                    self.place(world, child, depth + 1)?;
+                }
             }
         }
         Ok(())

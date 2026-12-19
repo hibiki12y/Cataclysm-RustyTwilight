@@ -2179,6 +2179,16 @@ fn report(game: &Mission) -> serde_json::Value {
                     result["quest_site"] = json!({"map":site.id,"region":[1,0]});
                 }
             }
+            if let Some((uid, name, at)) = game.world.native_console() {
+                result["field_target"] = json!({"mission":name,"native_uid":uid,"at":at,"count":1});
+            }
+            let files = game.world.native_mission_files();
+            if !files.is_empty() {
+                result["native_mission_files"] = json!(files
+                    .iter()
+                    .map(|(uid, id, file)| json!({"mission_uid":uid,"instance":id,"file":file}))
+                    .collect::<Vec<_>>());
+            }
             result["npcs"] = json!(game.world.npcs().collect::<Vec<_>>());
             if game
                 .world

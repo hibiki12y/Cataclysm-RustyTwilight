@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.129.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.130.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1773,6 +1773,21 @@ cargo run --quiet --locked -- --audit-mission MISSION_ROBOFAC_INTERCOM_3 --seed 
 
 첫 세 단계의 경로에 본부가 한 곳씩 포함됩니다. 본부의 지상과 지하 5개 층은 원본 지형 56구획으로 구성됩니다. 경비원 26명과 지하 2층 포탑 9기는 허가받은 생존자에게 우호적입니다. 포탑은 공격을 받으면 반격합니다. [본부 왕복 검사](crt-core/src/world/community/field/tests/hub.rs)는 제어판 활성 조건, 전리품과 경비원의 동행을 확인합니다. 차량 운반과 외곽 철도 연결부는 지원하지 않습니다. 기존 저장은 원래 경로를 유지합니다.
 
+## 원본에서 맡은 사냥과 자료 전달 이어가기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 한 번 준비합니다. 첫 월드에서는 이미 끝낸 사냥을 보고합니다. 두 번째 월드에서는 단말기에서 의뢰인의 파일을 받습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/hunt/test.sav --seed 42 --replay '"m' --save hunt-v130.json
+cargo run --quiet --locked -- --load hunt-v130.json --replay 'c.'
+cargo run --quiet --locked -- --import-bn-world demo/workstation/test.sav --seed 42 --replay '"e.' --save usb-v130.json
+cargo run --quiet --locked -- --load usb-v130.json --replay '"c.'
+```
+
+사냥 보상은 신용 200,000입니다. 두 번째 예제에서 **"**, **E**, **.** 으로 7번 의뢰의 파일을 USB에 저장합니다. 의뢰인에게 제출하면 신용 80,000을 받고 파일만 사라집니다. USB는 계속 사용할 수 있습니다.
+
+[목표 검사](crt-core/tests/bn_world.rs)는 의뢰 번호와 원래 위치로 지정한 개체를 확인합니다. 같은 종의 다른 개체를 잡아도 지정 사냥은 끝나지 않습니다. 구출 대상은 살아 있어야 하며 대화와 영입은 지정된 주민에게만 적용됩니다. 단말기는 좌표와 의뢰가 일치하고 잠금이 풀려 있어야 합니다. 중계기 설치에는 실제 부품 한 개가 듭니다. 필요한 몬스터나 장소가 저장에 없으면 임의로 만들지 않습니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2351,7 +2366,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.129.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.128.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.130.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.129.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

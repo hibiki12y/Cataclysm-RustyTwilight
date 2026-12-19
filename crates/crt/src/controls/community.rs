@@ -625,6 +625,9 @@ impl Session<'_> {
                 q.native_uid.is_some()
                     || npc.native_contact.is_some() && world.mission_variables().is_some()
             }) {
+                if let Some(target) = q.native_uid.and_then(|uid| world.native_objective(uid)) {
+                    info["native_objective"] = json!(target);
+                }
                 info["quest"] = json!(q);
                 info["quest_count"] = json!(npc.quests().count());
                 if let Some(def) = selected {

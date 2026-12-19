@@ -467,7 +467,8 @@ impl World<'_> {
                 self.quest_days() >= u64::from(*days),
                 "not enough days have passed"
             ),
-            Goal::NativeReport | Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_) => {
+            Goal::NativeReport => self.report_native(giver)?,
+            Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_) => {
                 ensure!(
                     self.objective_met(giver, goal),
                     "mission objective not reached"

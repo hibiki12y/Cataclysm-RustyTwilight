@@ -39,6 +39,8 @@ pub(super) struct RawMonster {
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct NativeMonster {
     pub(super) position: Point,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::world) mission: Option<(i32, [i32; 3])>,
     kind: String,
     speed: Option<u16>,
     credit: u32,
@@ -102,6 +104,7 @@ impl RawMonster {
             self.moves as u32 * MOVES_PER_TURN + u32::from(self.move_credit_remainder / 100)
         };
         let mut state = NativeMonster {
+            mission: None,
             position,
             kind: kind.into(),
             speed: self.speed,

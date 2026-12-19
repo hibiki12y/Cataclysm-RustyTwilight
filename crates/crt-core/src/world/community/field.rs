@@ -14,6 +14,9 @@ impl World<'_> {
         self.map.assignment = Some(std::sync::Arc::new(site));
     }
     pub fn field_target(&self) -> Option<(&str, Point, usize)> {
+        if let Some((_, name, at)) = self.native_console() {
+            return Some((name, at, 1));
+        }
         if self.can_collect_sample() {
             return Some((super::hospital::JOB, self.player, 1));
         }
@@ -326,7 +329,10 @@ impl World<'_> {
         let mut next = self.clone();
         let convoy = matches!(next.field_target(), Some((super::convoy::JOB, _, _)));
         ensure!(convoy || index == 0, "invalid field selection");
-        if next.can_collect_sample() || next.hospital_console().is_some() {
+        if next.native_console().is_some() {
+            next.activate_native_console()?;
+            next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
+        } else if next.can_collect_sample() || next.hospital_console().is_some() {
             next.hospital_action()?;
             next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
         } else if convoy {

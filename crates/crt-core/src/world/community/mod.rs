@@ -14,6 +14,9 @@ pub use field::{Download, FieldProgress};
 mod hospital;
 pub use hospital::HospitalProgress;
 mod import;
+mod native;
+pub use native::NativeObjective;
+pub(in crate::world) use native::NativeTarget;
 mod interactions;
 mod necropolis;
 mod objectives;
@@ -253,6 +256,8 @@ pub(super) struct State {
     scenario: Option<ScenarioMission>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     analyzer: Option<terminal::Log>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    native_actions: BTreeMap<i32, Vec<native::Action>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ranch: Option<Ranch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

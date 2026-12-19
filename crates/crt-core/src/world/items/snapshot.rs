@@ -712,6 +712,7 @@ impl World<'_> {
         self.validate_workshop(saved.workshop.as_ref(), saved.last_id)?;
         self.items = Items {
             native_inventory: self.items.native_inventory,
+            native_tags: std::mem::take(&mut self.items.native_tags),
             food_clock: self.items.food_clock.as_ref().map(|_| Default::default()),
             craft: saved.craft.clone(),
             workshop: saved.workshop.clone(),
