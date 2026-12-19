@@ -510,11 +510,19 @@ impl<'a> Building<'a> {
             (_, Goal::Person { at, .. }) => {
                 section.translate(*at).context("invalid contact position")?
             }
-            (_, Goal::Item { item, .. }) => generated
-                .spawns
-                .iter()
-                .find(|spawn| spawn.id == *item)
-                .map_or(Point { x: 12, y: 12 }, |spawn| spawn.position),
+            (_, Goal::Item { item, .. }) => {
+                if let Some(at) = quest.writ_anchor() {
+                    // The merchant's counter is cut off by the edge of this
+                    // single section. Route the entrance to the actual issuer.
+                    section.translate(at).context("invalid trade counter")?
+                } else {
+                    generated
+                        .spawns
+                        .iter()
+                        .find(|spawn| spawn.id == *item)
+                        .map_or(Point { x: 12, y: 12 }, |spawn| spawn.position)
+                }
+            }
             _ => Point { x: 12, y: 12 },
         };
         let entry = entrance(&mut generated.map, anchor, false)?;

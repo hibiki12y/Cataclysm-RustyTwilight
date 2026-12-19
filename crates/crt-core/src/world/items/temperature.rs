@@ -83,7 +83,7 @@ impl Batch {
     }
 
     pub(super) fn preserved(&self, world: &World<'_>) -> bool {
-        world.items.native_inventory
+        world.tracks_seals()
             && self.contents.is_some()
             && world
                 .item_definition(self.kind)

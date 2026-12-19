@@ -232,7 +232,7 @@ impl World<'_> {
             if self.smart_purification_enabled() {
                 hash.record(&definition.map(|d| d.soft))?;
             }
-            if self.items.native_inventory {
+            if self.tracks_seals() {
                 hash.record(&definition.map(|d| {
                     (
                         d.preserves,
@@ -507,7 +507,7 @@ impl World<'_> {
                 "invalid initial food age"
             );
         }
-        if self.items.native_inventory
+        if self.tracks_seals()
             && def.is_some_and(|d| d.preserves && d.unseals_into.is_some())
             && batch.contents.is_some()
         {

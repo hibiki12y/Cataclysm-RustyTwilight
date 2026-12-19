@@ -1066,3 +1066,172 @@ fn ranch_winch_keys_and_bilingual_gate_feedback_survive_reload() {
         assert_eq!(run.mission.world.ranch_gate_open(), Some(y == 3));
     }
 }
+
+/// The issuer's default job and a direct start must reserve the same site.
+/// Reopening the initial offer must retain its giver and future destination.
+#[test]
+fn mission_chains_select_the_same_route_by_issuer_and_by_first_job() {
+    let (data, maps) = checkout();
+    let catalog = data.community_catalog().unwrap();
+    for (giver, site) in [
+        ("isherwood_claire", "cabin_isherwood"),
+        ("NPC_cabin_chemist", "evac_center_18"),
+        ("NPC_lumbermill_merchant", "evac_center_18"),
+        ("NPC_scrap_trader", "evac_center_18"),
+    ] {
+        let id = catalog.templates()[giver].mission.as_deref().unwrap();
+        for (quest_giver, quest_id) in [(Some(giver), None), (None, Some(id))] {
+            let mut s = Session::new(
+                Start {
+                    campaign: true,
+                    seed: Some(42),
+                    survivor: Some(Survivor::new(data)),
+                    quest_giver,
+                    quest_id,
+                    ..Default::default()
+                }
+                .build(data, Some(maps))
+                .unwrap(),
+            );
+            s.replay("\"a.").unwrap();
+            let restored = resume(&s);
+            let campaign = restored.mission.campaign.as_ref().unwrap();
+            assert_eq!(campaign.quest_id.as_deref(), Some(id));
+            assert_eq!(campaign.quest_giver.as_deref(), Some(giver));
+            assert_eq!(campaign.field_route.len(), 1);
+            let b = campaign.quest_site.as_ref().unwrap();
+            assert!(
+                b.sections(0).unwrap().iter().any(|s| s.map == site),
+                "{id} -> {}",
+                b.id
+            );
+        }
+    }
+}
+
+/// Walk the campaign route, read the agreement prompt in both languages,
+/// save mid-conversation, carry the signed document home and report once.
+#[test]
+fn mission_chains_negotiate_a_trade_agreement_with_normal_keys() {
+    let id = "MISSION_SCRAPPER_SET_TRADE_ROUTE";
+    let mut run = field_assignment(id);
+    let merchant = run
+        .mission
+        .world
+        .npcs()
+        .find(|n| n.template == "evac_merchant")
+        .unwrap()
+        .id;
+    walk(&mut run, Some(merchant));
+    run.replay("\"i").unwrap();
+    let mut run = resume(&run);
+    for (language, label) in [
+        (Language::Ko, "교역 계약서 받기"),
+        (Language::En, "Collect the trade agreement"),
+    ] {
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            let frame = View {
+                language,
+                color: false,
+            }
+            .frame(&run, cols, rows);
+            assert!(frame.contains(label), "{frame}");
+        }
+    }
+    run.key('.').unwrap();
+    let mut run = resume(&run);
+    assert!(!run.mission.world.quest_contact(merchant));
+    let paper = run
+        .mission
+        .world
+        .instances()
+        .find(|i| run.mission.world.item_id(i.kind) == "trade_writ_scrap")
+        .unwrap()
+        .id;
+    run.replay(&format!(",{paper}.")).unwrap();
+    turn_in(&mut run, id, 10_000);
+    assert!(run.mission.world.instance(paper).is_none());
+}
+
+/// Stop at the first clear view of Carlos's contact. Only dialogue is
+/// available until the player walks closer, even across a menu reload.
+#[test]
+fn mission_chains_restrict_distant_contacts_to_the_requested_message() {
+    use unicode_width::UnicodeWidthStr;
+    let mut s = field_job("isherwood_carlos");
+    let contact = s
+        .mission
+        .world
+        .npcs()
+        .find(|n| n.template == "isherwood_chris")
+        .unwrap()
+        .id;
+    for _ in 0..96 {
+        let w = &s.mission.world;
+        let npc = w.npc(contact).unwrap();
+        if w.in_talking_range(npc) {
+            break;
+        }
+        let route = Direction::ALL
+            .into_iter()
+            .filter_map(|d| npc.position.neighbor(d))
+            .filter_map(|at| w.walking_route_avoiding(at, Some(npc.position)))
+            .min_by_key(|r| r.moves)
+            .unwrap();
+        s.key(crate::controls::step_key(route.steps[0])).unwrap();
+    }
+    let w = &s.mission.world;
+    assert!(!w.npc_in_reach(w.npc(contact).unwrap()));
+    assert!(w.can_see(w.npc(contact).unwrap().position));
+    s.replay("\"i").unwrap();
+    let mut s = resume(&s);
+    let info = s.community_info();
+    assert_eq!(info["selected"], contact);
+    assert_eq!(info["contact_requested"], true);
+    assert!(info.get("mission").is_none() && info.get("goods").is_none());
+    assert_eq!(info["conversation"]["stock"], serde_json::json!({}));
+    for (language, message, hidden) in [
+        (
+            Language::Ko,
+            "의뢰 메시지 전달",
+            ["A 수락", "C 완료", "F 동행", "B 구매", "D 식량 기부"],
+        ),
+        (
+            Language::En,
+            "Deliver the mission message",
+            ["A accept", "C finish", "F follow", "B buy", "D donate"],
+        ),
+    ] {
+        assert_eq!(language.actions(&s), (true, vec![('.', message)]));
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            let frame = View {
+                language,
+                color: false,
+            }
+            .frame(&s, cols, rows);
+            assert!(frame.contains(message) && frame.contains("J/K"), "{frame}");
+            assert!(
+                frame.lines().all(|line| line.width() <= usize::from(cols)),
+                "{frame}"
+            );
+            assert!(hidden.iter().all(|text| !frame.contains(text)), "{frame}");
+        }
+    }
+    let before = s.mission.world.elapsed_moves();
+    for key in "mnafcxgvtbsdph".chars() {
+        assert!(s.key(key).is_err(), "{key}");
+    }
+    let mut altered = s.community.clone();
+    altered.input = crate::controls::CommunityInput::Buy;
+    assert!(altered.restore(&s.mission, s.mode).is_err());
+    assert_eq!(s.mission.world.elapsed_moves(), before);
+    assert!(!s.mission.world.quest_ready(1));
+    s.key('.').unwrap();
+    let mut s = resume(&s);
+    assert!(s.mission.world.quest_ready(1));
+    assert!(!s
+        .mission
+        .world
+        .in_talking_range(s.mission.world.npc(contact).unwrap()));
+    turn_in(&mut s, "MISSION_ISHERWOOD_CARLOS_2", 70_000);
+}

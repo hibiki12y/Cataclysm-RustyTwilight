@@ -376,6 +376,19 @@ impl Language {
                 actions
             }
             Mode::Community if game.community.field => vec![('.', tr("현장 행동", "Field action"))],
+            Mode::Community
+                if game
+                    .community
+                    .selected(world)
+                    .is_some_and(|npc| !world.npc_in_reach(npc)) =>
+            {
+                let mut options =
+                    vec![('.', tr("의뢰 메시지 전달", "Deliver the mission message"))];
+                if world.field_target().is_some() {
+                    options.push(('e', tr("현장 행동", "Field action")));
+                }
+                options
+            }
             Mode::Community => {
                 let mut options = vec![
                     ('i', tr("대화", "Talk")),

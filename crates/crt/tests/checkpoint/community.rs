@@ -705,6 +705,33 @@ fn mission_audit_distinguishes_acceptance_from_a_field_visit() {
     assert_eq!(fs::read_dir(&crt.dir).unwrap().count(), 0);
 }
 
+/// A chain uses the campaign resolver, including automatic visits. A ranch
+/// terminator is not an offer and a repeated job cannot make the audit loop.
+#[test]
+fn mission_audit_traces_the_resolved_offer_sequence() {
+    let crt = Sandbox::new("");
+    let chain = |id: &str| crt.replay(&["--audit-mission", id])["missions"][id]["chain"].clone();
+    let ranch: Vec<_> = (1..=17)
+        .map(|n| format!("MISSION_RANCH_FOREMAN_{n}"))
+        .collect();
+    assert_eq!(chain(&ranch[0]), json!(ranch));
+    let radio = "MISSION_ROBOFAC_MERC_1_RADIO";
+    assert_eq!(
+        chain(radio),
+        json!([radio, "MISSION_ROBOFAC_MERC_1_RETURN_TO_HUB"])
+    );
+    let claire = "MISSION_ISHERWOOD_CLAIRE_1";
+    assert_eq!(
+        chain(claire),
+        json!([
+            claire,
+            "MISSION_ISHERWOOD_CLAIRE_2",
+            "MISSION_ISHERWOOD_CLAIRE_3"
+        ])
+    );
+    assert_eq!(fs::read_dir(&crt.dir).unwrap().count(), 0);
+}
+
 /// An unplayable definition belongs in the report. Misspelled ids and
 /// conflicting commands are usage errors and must leave existing saves alone.
 #[test]
@@ -756,6 +783,14 @@ fn mission_audit_covers_each_entry_once() {
             assert_eq!(record["resumed"], false);
             assert!(record["origin"].is_null());
             continue;
+        }
+        let chain = record["chain"].as_array().unwrap();
+        assert_eq!(chain[0], id);
+        let mut seen = std::collections::BTreeSet::new();
+        for step in chain {
+            let key = step.as_str().unwrap();
+            assert!(seen.insert(key), "duplicate step {key} from {id}");
+            assert_eq!(missions[key]["resumed"], true, "{id} -> {key}");
         }
         assert_eq!(record["resumed"], true, "{id}");
         assert_eq!(record["active"], record["origin"] != "field", "{id}");

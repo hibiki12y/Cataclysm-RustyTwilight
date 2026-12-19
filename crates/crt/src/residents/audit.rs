@@ -45,6 +45,7 @@ struct Record {
     origin: Option<Origin>,
     issuer: Option<String>,
     route: Vec<Destination>,
+    chain: Vec<String>,
     active: bool,
     resumed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -79,6 +80,13 @@ impl Audit<'_> {
             c.quest_id.as_deref() == Some(id),
             "wrong assignment at startup"
         );
+        result.chain = mission
+            .world
+            .campaign_mission_chain(id)
+            .context("resolving follow-up missions")?
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
         result.route = c
             .field_route
             .iter()

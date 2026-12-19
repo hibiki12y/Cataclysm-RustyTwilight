@@ -29,6 +29,8 @@ impl<'a> Mission<'a> {
             let key = rules.templates().get(quest_giver?)?.mission.as_deref()?;
             let mission = rules.missions().get(key)?;
             (matches!(mission.goal, Goal::Assignment(_))
+                || (campaign.rules >= super::CampaignRules::MissionChains
+                    && rules.needs_chain_route(key))
                 || (campaign.rules >= super::CampaignRules::Necropolis
                     && crt_core::community::MissionDefinition::vault_resident(key) == quest_giver))
                 .then_some(key)
@@ -41,7 +43,9 @@ impl<'a> Mission<'a> {
                 "field assignment needs its own site"
             );
             campaign.quest_id = Some(id.into());
-            if campaign.rules >= super::CampaignRules::HubElevator {
+            if campaign.rules >= super::CampaignRules::MissionChains {
+                rules.with_mission_chains(id, quest_giver, data, campaign.maps, initial_seed)?
+            } else if campaign.rules >= super::CampaignRules::HubElevator {
                 rules.with_hub_elevator(id, quest_giver, data, campaign.maps, initial_seed)?
             } else if campaign.rules >= super::CampaignRules::LabRooms {
                 rules.with_lab_rooms(id, quest_giver, data, campaign.maps, initial_seed)?
@@ -79,6 +83,8 @@ impl<'a> Mission<'a> {
                 };
                 (r, Some(g))
             }
+        } else if campaign.rules >= super::CampaignRules::MissionChains {
+            (rules.standard_chains()?, None)
         } else {
             (rules.standard(), None)
         };

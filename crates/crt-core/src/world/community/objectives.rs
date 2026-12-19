@@ -8,6 +8,12 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuestEvidence {
+    Writ {
+        zone: String,
+        issued_at: u64,
+        merchant: u32,
+        instance: u64,
+    },
     Delivery {
         zone: String,
         position: Point,
@@ -203,11 +209,16 @@ impl World<'_> {
     pub fn quest_contact(&self, id: u32) -> bool {
         if self.native_talk(id).is_some()
             || self.prospectus_contact(id)
+            || self.writ_contact(id)
             || self.vault_topic(id).is_some()
             || self.field_contact(id).is_some()
         {
             return true;
         }
+        self.person_contact(id)
+    }
+
+    pub(super) fn person_contact(&self, id: u32) -> bool {
         self.npcs().any(|n| {
             let Some(q) = n.quest.as_ref() else {
                 return false;
@@ -311,7 +322,7 @@ impl World<'_> {
             (Goal::Item { item, count: 1 }, _)
                 if self
                     .npc_quest(giver)
-                    .is_some_and(|def| def.encounter().is_some()) =>
+                    .is_some_and(|def| def.encounter().is_some() || def.site.writ.is_some()) =>
             {
                 self.can_hand_in_object(item)
             }
@@ -359,6 +370,40 @@ impl World<'_> {
             "unearned mission evidence"
         );
         match (goal, evidence) {
+            (
+                Goal::Item { item, count: 1 },
+                QuestEvidence::Writ {
+                    zone,
+                    issued_at,
+                    merchant,
+                    instance,
+                },
+            ) => {
+                let target = merchant
+                    .checked_sub(1)
+                    .and_then(|n| saved.npcs.get(n as usize))
+                    .context("missing trade merchant")?;
+                let def = self
+                    .mission_definition(&q.id)
+                    .context("missing trade mission")?;
+                ensure!(
+                    def.site.writ.is_some()
+                        && target.template == super::chains::MERCHANT
+                        && target.id != giver.id
+                        && q.accepted_at.is_some_and(|t| t <= *issued_at)
+                        && *issued_at >= self.civilian_arrival(zone)
+                        && *issued_at < self.elapsed_moves
+                        && self
+                            .zone_map(zone)
+                            .is_some_and(|m| sections(m).any(|s| def.route_maps().contains(&s.map)))
+                        && *instance > 0
+                        && *instance <= self.items.last_id
+                        && self
+                            .instance(*instance)
+                            .map_or(true, |it| self.item_id(it.kind) == item),
+                    "invalid merchant writ"
+                );
+            }
             (
                 Goal::Item { item, .. },
                 QuestEvidence::Delivery {

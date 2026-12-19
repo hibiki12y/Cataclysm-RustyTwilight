@@ -109,6 +109,30 @@ fn restore(
     copy
 }
 
+/// Follow the live route and use ordinary bump combat for hostile targets.
+/// A recruit or issuer must come within reach before a physical exchange.
+fn walk_to_resident(w: &mut World<'_>, id: u32) {
+    for _ in 0..165 {
+        let n = w.npc(id).unwrap();
+        if !n.alive() || (!n.hostile && w.npc_in_reach(n)) {
+            return;
+        }
+        let route = if n.hostile {
+            w.walking_route(n.position)
+        } else {
+            Direction::ALL
+                .into_iter()
+                .filter_map(|d| n.position.neighbor(d))
+                .filter_map(|p| w.walking_route_avoiding(p, Some(n.position)))
+                .min_by_key(|r| r.moves)
+        }
+        .expect("reachable mission resident");
+        w.apply(Action::Step(route.steps[0]));
+        assert!(w.hp() > 0);
+    }
+    panic!("resident {id} remained out of reach");
+}
+
 fn approach(w: &mut World<'_>, at: Point) {
     w.player = Direction::ALL
         .into_iter()
@@ -531,3 +555,8 @@ mod hospital;
 mod convoy;
 
 mod hub;
+
+mod chains;
+
+mod cage;
+mod visits;

@@ -146,8 +146,9 @@ pub enum CampaignRules {
     NativeTargets,
     NativeTravel,
     NativeFollowups,
-    #[default]
     NativeTransport,
+    #[default]
+    MissionChains,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

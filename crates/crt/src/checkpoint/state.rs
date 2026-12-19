@@ -192,6 +192,13 @@ impl MissionState {
                         && r.issued_at == now.checked_sub(report.moves)
                         && r.issued.is_some()
                 });
+            let writ = report.input == CommunityInput::Talk && report.received == 1
+                && game.world.npcs().any(|giver| {
+                    matches!(giver.quest.as_ref().and_then(|q|q.evidence.as_ref()),
+                        Some(crt_core::community::QuestEvidence::Writ{ merchant, issued_at, zone, .. })
+                            if *merchant == report.id && Some(*issued_at) == now.checked_sub(report.moves)
+                                && zone == game.world.active_zone())
+                });
             let valid_message = if game.world.mission_variables().is_none() {
                 report.message.is_empty()
             } else {
@@ -226,6 +233,7 @@ impl MissionState {
                     && (!report.input.negotiation() || negotiated)
                     && (report.input != CommunityInput::Talk
                         || prospectus
+                        || writ
                         || game.world.npcs().any(|giver| {
                             use crt_core::community::{FieldProgress, QuestEvidence};
                             match giver.quest.as_ref().and_then(|q| q.evidence.as_ref()) {
@@ -252,6 +260,7 @@ impl MissionState {
                     && (report.received == 0
                         || negotiated
                         || prospectus
+                        || writ
                         || matches!(
                             report.input,
                             CommunityInput::Accept | CommunityInput::Complete | CommunityInput::Buy

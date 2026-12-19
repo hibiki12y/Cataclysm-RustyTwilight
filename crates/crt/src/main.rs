@@ -190,7 +190,9 @@ const HELP: &str =
   --audit-mission ID  Try one campaign start at --seed N (default 42). Accept a
                    shelter offer and verify that its checkpoint reopens unchanged.
   --audit-missions Run that check for every mission. The JSON report includes
-                   field issuers, maps, floors and errors. No slots are written.
+                   field issuers, mission chains, maps, floors and errors.
+                   Each chain lists the start and its distinct follow-ups.
+                   No slots are written.
   --list-factions  List factions. Use --faction-info ID for starting relations.
   --list-sites     List building IDs with a connected entrance for this seed (default 42).
   --site BUILDING  Start at a connected building east of the valley. Try hospital,

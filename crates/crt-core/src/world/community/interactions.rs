@@ -44,9 +44,20 @@ pub struct NpcReport {
 }
 
 impl World<'_> {
-    /// The two holdout scientists stand shoulder to shoulder inside a
-    /// sandbag ring. Let a visitor speak across one low, transparent bag.
+    /// BN permits a visible conversation target within two submaps.
+    /// This does not allow trading, recruiting or reporting at a distance.
     pub fn in_talking_range(&self, npc: &super::Npc) -> bool {
+        self.npc_in_reach(npc)
+            || (self.mission_chains_enabled()
+                && npc.zone == self.active_zone()
+                && distance(self.player, npc.position) <= 24
+                && self.person_contact(npc.id)
+                && self.can_see(npc.position))
+    }
+
+    /// Keep ordinary interactions adjacent, including the established
+    /// exception for the scientists behind a low, transparent sandbag.
+    pub fn npc_in_reach(&self, npc: &super::Npc) -> bool {
         let at = npc.position;
         match distance(self.player, at) {
             1 => true,
@@ -66,20 +77,28 @@ impl World<'_> {
     }
 
     pub(super) fn can_talk(&self, id: u32) -> Result<()> {
+        self.check_npc_range(id, false)
+    }
+
+    fn check_npc_range(&self, id: u32, speech: bool) -> Result<()> {
         let npc = self.npc(id).context("unknown NPC")?;
         ensure!(
             self.hp > 0
                 && npc.alive()
                 && !npc.hostile
                 && npc.zone == self.active_zone()
-                && self.in_talking_range(npc),
+                && if speech {
+                    self.in_talking_range(npc)
+                } else {
+                    self.npc_in_reach(npc)
+                },
             "no friendly survivor adjacent"
         );
         Ok(())
     }
 
     pub(crate) fn npc_topic(&self, id: u32) -> Result<&str> {
-        self.can_talk(id)?;
+        self.check_npc_range(id, true)?;
         let n = self.npc(id).expect("nearby");
         let topic = &self.community.as_ref().expect("enabled").data.templates()[&n.template].chat;
         if topic == "TALK_TCLHSCIENTIST_DOCMISSION"
@@ -132,10 +151,12 @@ impl World<'_> {
             .get(topic)
             .unwrap_or(&data.classes()[&template.class].description)
             .clone();
-        let quest = self.npc_quest(id);
+        let nearby = self.npc_in_reach(n);
+        let quest = self.npc_quest(id).filter(|_| nearby);
         let stock = n
             .stock
             .keys()
+            .filter(|_| nearby)
             .filter_map(|name| Some((name.clone(), self.npc_buy_price(id, name)?)))
             .collect();
         Ok(Conversation {
@@ -186,7 +207,7 @@ impl World<'_> {
         index: usize,
         action: NpcAction,
     ) -> Result<NpcReport> {
-        self.can_talk(id)?;
+        self.check_npc_range(id, action == NpcAction::Talk && index == 0)?;
         let mut next = self.clone();
         let mut report = NpcReport {
             id,
@@ -224,6 +245,7 @@ impl World<'_> {
             NpcAction::Persuade => self.negotiate(id, super::Approach::Persuade, report)?,
             NpcAction::Intimidate => self.negotiate(id, super::Approach::Intimidate, report)?,
             NpcAction::Talk if self.prospectus_contact(id) => self.issue_prospectus(report)?,
+            NpcAction::Talk if self.writ_contact(id) => self.issue_writ(id, report)?,
             NpcAction::Talk => {
                 if let Some(topic) = self.vault_topic(id) {
                     self.vault_dialogue(id, topic, report)?;
@@ -510,6 +532,9 @@ impl World<'_> {
             "no accessible place for reward"
         );
         for gift in gifts {
+            if self.mission_chains_enabled() && self.give_sealed_drink(gift, report)? {
+                continue;
+            }
             self.make_product(
                 &gift.item,
                 u32::from(gift.count),

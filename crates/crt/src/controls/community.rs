@@ -1,4 +1,4 @@
-//! Browse adjacent friendly survivors for free. Only a confirmed NPC
+//! Browse friendly survivors in talking range for free. Only a confirmed NPC
 //! action changes the world and enters the replay history.
 
 use anyhow::{bail, ensure, Context, Result};
@@ -187,6 +187,9 @@ impl CommunityMenu {
     }
 
     pub fn goods(&self, world: &World, npc: &Npc) -> Vec<TradeRow> {
+        if !world.npc_in_reach(npc) {
+            return Vec::new();
+        }
         if self.input == CommunityInput::Buy {
             return npc
                 .stock
@@ -317,6 +320,10 @@ impl CommunityMenu {
             if self.lua != expected {
                 return false;
             }
+        }
+        if !world.npc_in_reach(npc) && (self.input != CommunityInput::Talk || self.quest_index != 0)
+        {
+            return false;
         }
         if self.input.negotiation() && world.negotiation(npc.id).is_none() {
             return false;
@@ -534,6 +541,10 @@ impl Session<'_> {
                 self.commit_commands();
             }
             _ => {
+                ensure!(
+                    key == 'i' || world.npc_in_reach(npc),
+                    "move closer to interact"
+                );
                 let (key, quest_index) = if key == 'n' {
                     let count = npc.quests().count();
                     ensure!(count > 1, "no other mission");
@@ -618,6 +629,9 @@ impl Session<'_> {
                 .and_then(|s| world.dialogue_line(s))
             {
                 info["conversation"]["greeting"] = json!(line);
+            }
+            if !world.npc_in_reach(npc) {
+                return info;
             }
             let selected = world.npc_quest_at(npc.id, menu.quest_index);
             info["mission"] = json!(selected);

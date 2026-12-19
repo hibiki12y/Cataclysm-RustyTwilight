@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.133.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.134.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -13,6 +13,7 @@ cargo run --release --locked -- --campaign --lang en --save twilight.json
 - [Explore](#explore-beyond-the-valley), [find food](#eat-drink-and-sleep), [craft](#craft-and-cook-in-the-shelter) and [build a home](#build-power-the-shelter-and-grow-food).
 - [Recruit a companion](#travel-with-a-survivor), [take a job](#visit-a-mission-site-and-report-back) or [drive](#drive-and-service-a-vehicle).
 - [Block a hit](#block-a-hit-with-a-riot-shield), [fit a garment](#fit-one-garment) or [refrigerate food](#load-apples-into-a-food-truck).
+- [Check a mission chain](#check-a-mission-chain-and-deliver-a-trade-agreement) or [cross a saved border](#cross-a-saved-border-on-horseback-or-by-e-bike).
 - [Bring a BN survivor and load mods](#bring-a-bn-survivor-and-load-mods) or [try the shorter survival mission](#play-survival-mode).
 
 In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
@@ -1484,6 +1485,18 @@ cargo run --quiet --locked -- --load bike-v133.json --replay '5s'
 
 After loading, press **A** to take one mounted step west. On the bicycle, press **5** to brake and **S** to reverse. River and the cargo stay on board. The battery drops from 234 kJ to 231 kJ.
 
+## Check a mission chain and deliver a trade agreement
+
+Look under `missions` for the ranch foreman’s `chain`. It runs from job 1 through job 17. The radio assignment automatically adds a trip back to base, `MISSION_ROBOFAC_MERC_1_RETURN_TO_HUB`.
+
+```sh
+cargo run --quiet --locked -- --audit-mission MISSION_RANCH_FOREMAN_1 --seed 42
+cargo run --quiet --locked -- --audit-mission MISSION_ROBOFAC_MERC_1_RADIO --seed 42
+cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_SCRAPPER_SET_TRADE_ROUTE --replay-file crates/docs/scrap-trade.keys --save trade-v134.json
+```
+
+The final command replays the trip from the scrap trader to the refugee center merchant and back. Check for one entry in `npcs[0].completed` and 10,000 in `credit`. To play it yourself, open the merchant’s dialogue, press **I** and **.**, then pick up the agreement from the floor. Stand next to the scrap trader and press **"**, **C** and **.** to hand it over.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -1975,7 +1988,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.133.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.134.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

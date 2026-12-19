@@ -475,6 +475,30 @@ impl View {
                 close,
             ];
         };
+        let controls = self.paint(
+            AMBER,
+            line(tr(
+                "J/K 이동   [ ] 사람 변경   . 실행",
+                "J/K scroll   [ ] switch survivor   . confirm",
+            )),
+        );
+        if !world.npc_in_reach(npc) {
+            let mut lines = vec![
+                title,
+                rule,
+                line(&format!("[ ] {}/{}   {}", menu.npc + 1, count, npc.name)),
+                line(tr(". 의뢰 메시지 전달", ". Deliver the mission message")),
+            ];
+            lines.extend(
+                menu.dialogue(world, npc)
+                    .iter()
+                    .skip(menu.index)
+                    .take(usize::from(rows.saturating_sub(9)))
+                    .map(|text| line(text)),
+            );
+            lines.extend([controls, close]);
+            return lines;
+        }
         let rep = world.reputation(&npc.faction).expect("known faction");
         let mut lines = vec![
             title,
@@ -799,6 +823,9 @@ impl View {
                     Some(VaultTopic::Frequencies) => {
                         tr(". 통신 주파수 목록 받기", ". Collect the frequency list")
                     }
+                    None if world.writ_contact(npc.id) => {
+                        tr(". 교역 계약서 받기", ". Collect the trade agreement")
+                    }
                     None if world.prospectus_contact(npc.id) => {
                         tr(". 목장 안내서 받기", ". Ask for the ranch prospectus")
                     }
@@ -853,13 +880,7 @@ impl View {
                 "B 구매   S 판매   D 식량 기부",
                 "B buy   S sell   D donate one serving",
             )),
-            self.paint(
-                AMBER,
-                line(tr(
-                    "J/K 이동   [ ] 사람 변경   . 실행",
-                    "J/K scroll   [ ] switch survivor   . confirm",
-                )),
-            ),
+            controls,
             close,
         ]);
         lines

@@ -33,6 +33,8 @@ pub(super) struct SitePlan {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) hub_elevator: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) writ: Option<Point>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) dialogue: Option<super::supply::DialogueModifiers>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rooms: Option<bool>,
@@ -67,6 +69,7 @@ impl SitePlan {
             factory: None,
             hub: vec![],
             hub_elevator: false,
+            writ: None,
             factory_end: matches!(
                 row["id"].as_str(),
                 Some("MISSION_ROBOFAC_INTERCOM_2" | "MISSION_ROBOFAC_INTERCOM_3")
@@ -454,6 +457,11 @@ pub(crate) enum Encounter {
 impl MissionDefinition {
     pub(super) fn enable_chain_route(&mut self) {
         self.site.route = Some(true);
+    }
+
+    /// The agreement comes from a mapgen resident. Its item has no floor spawn.
+    pub(crate) fn writ_anchor(&self) -> Option<Point> {
+        self.site.writ
     }
 
     pub(crate) fn lab_rooms(&self) -> bool {

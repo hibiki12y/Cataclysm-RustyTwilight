@@ -33,10 +33,14 @@ impl World<'_> {
         }
     }
 
+    pub(super) fn tracks_seals(&self) -> bool {
+        self.items.native_inventory || self.mission_chains_enabled()
+    }
+
     /// The first real withdrawal breaks a BN factory seal. Preserve the
     /// physical id, the nested liquid and the time it had already aged.
     pub(super) fn open_vessel(&mut self, id: u64) {
-        if !self.items.native_inventory {
+        if !self.tracks_seals() {
             return;
         }
         let Some((_, batch)) = self.items.batch(id) else {
@@ -144,7 +148,7 @@ impl World<'_> {
 
     /// Load an existing drink from a sealed or already opened BN package.
     /// This does not make a non-resealable package refillable.
-    pub(super) fn place_factory_drink(
+    pub(in crate::world) fn place_factory_drink(
         &mut self,
         container: u64,
         liquid: Item,
@@ -175,7 +179,12 @@ impl World<'_> {
                     && content.volume_for(charges) <= s.capacity_ml),
             "invalid BN factory seal"
         );
-        self.insert_liquid(container, liquid, charges)
+        let preserved = !opened && def.preserves;
+        let child = self.insert_liquid(container, liquid, charges)?;
+        if preserved {
+            self.items.isolate(container).born_at = 0;
+        }
+        Ok(child)
     }
 
     fn insert_liquid(&mut self, container: u64, liquid: Item, charges: u16) -> Result<u64> {

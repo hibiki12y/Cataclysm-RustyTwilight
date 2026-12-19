@@ -443,3 +443,15 @@
   serialized values too. An empty floating-point sum can change the sign
   of zero even when the parsed values compare equal. Test the neutral case
   as well as bonuses and penalties after restoring a checkpoint.
+- Report a physical mission item both with a backpack and without pockets.
+  Picking up a single document can put it in the survivor's hand. Check
+  readiness, payment, the cleared hand and a fresh reload before repeating
+  the report. Keep ordinary sales separate from deliberate hand-ins.
+- For a conversation across a barrier, test the active target's identity,
+  floor, line of sight and range. Verify both action menus and a restored
+  selection. A distant greeting must not authorize trade, recruitment,
+  acceptance or payment.
+- Check the follow-up chain from the campaign's resolved definitions.
+  Include automatic return visits, ignore the end marker and stop at the
+  first repeated offer. Test a hand-in with the document in the survivor's
+  hand as well as with a spare copy in the pack.

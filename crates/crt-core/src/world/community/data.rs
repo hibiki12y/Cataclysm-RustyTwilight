@@ -133,6 +133,10 @@ pub(super) struct Rules {
     #[serde(skip)]
     pub supply_topic: Option<Value>,
     #[serde(skip)]
+    pub trade_topics: super::chains::TradeTopics,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mission_chains: bool,
+    #[serde(skip)]
     pub hash: u64,
     #[serde(skip)]
     legacy_hash: u64,
@@ -463,6 +467,7 @@ impl CommunityCatalog {
                 continue;
             }
             if kind == "talk_topic" {
+                rules.trade_topics.read(&row);
                 if effects(&row["id"]).any(|id| id == "TALK_DESCRIBE_SUPPLYDROP_CHECK") {
                     rules.supply_topic = Some(row.clone());
                 }
