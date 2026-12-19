@@ -85,6 +85,8 @@ pub struct BnSave {
     )]
     caged_animals: Option<Vec<cages::Occupied>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_pet_leashes: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_provision: bool,
@@ -937,6 +939,7 @@ impl BnSave {
         let mut save = Self {
             version,
             caged_animals: None,
+            native_pet_leashes: false,
             native_inventory: true,
             native_records: false,
             native_provision: false,
@@ -974,7 +977,12 @@ impl BnSave {
         // The saved jobs and their original tags are resolved by load_world.
         // Do not advertise the new rules on survivor-only imports.
         save.caged_animals = native_world.then_some(cages);
+        save.native_pet_leashes = native_world;
         Ok(save)
+    }
+
+    pub fn includes_native_pet_leashes(&self) -> bool {
+        self.native_pet_leashes
     }
 
     /// BN stores unmutated height in centimeters. Older CRT imports omitted it.
@@ -1183,6 +1191,16 @@ impl BnSave {
         }
         let mut profile_budget = 4096;
         self.validate_cages()?;
+        ensure!(
+            if self.native_pet_leashes {
+                self.includes_native_cages()
+            } else {
+                !self
+                    .native_monster_records()
+                    .any(monsters::NativeMonster::has_leash_record)
+            },
+            "invalid BN pet leash revision"
+        );
         for entry in self.caged_animals.iter().flatten() {
             gear(
                 &entry.cat.state.items,
@@ -1296,6 +1314,9 @@ impl World<'_> {
         let mut next = self.clone();
         next.base_speed = save.base_speed;
         next.items.native_inventory = save.native_inventory;
+        for state in save.native_monster_records() {
+            state.validate_rope(next.map.catalog())?;
+        }
         next.prepare_profile_cages(save)?;
         let equipment = next.equip_profile(&save.profile)?;
         next.enable_needs()?;

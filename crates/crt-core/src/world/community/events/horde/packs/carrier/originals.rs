@@ -74,7 +74,11 @@ pub(super) fn portable(timers: &Timers) -> bool {
     if timers.lua.is_some() {
         return false;
     }
-    timers.webbed == 0 && timers.care.is_none() && !timers.disarmed && !timers.docile
+    timers.webbed == 0
+        && timers.care.is_none()
+        && timers.leash.is_none()
+        && !timers.disarmed
+        && !timers.docile
 }
 
 impl World<'_> {

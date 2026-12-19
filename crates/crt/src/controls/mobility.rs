@@ -1,6 +1,8 @@
 //! Posture changes take no time but affect future moves. Record them at
 //! the same commit boundary as paid climbing, swimming and furniture work.
 
+mod leash;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{Direction, Outcome, Posture};
 use serde::{Deserialize, Serialize};
@@ -12,6 +14,9 @@ use crate::mission::{Mission, Phase};
 #[serde(default, deny_unknown_fields)]
 pub struct MobilityMenu {
     pub direction: Option<Direction>,
+    /// A non-default choice identifies an actual carried rope, never a row number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rope: Option<u64>,
     #[serde(skip)]
     pub blocked: bool,
 }
@@ -24,6 +29,10 @@ impl MobilityMenu {
         !game.phase.finished()
             && game.world.mobility_enabled()
             && game.world.boarded_vehicle().is_none()
+            && (self.rope.is_none()
+                || self
+                    .leash_choices(&game.world)
+                    .is_some_and(|c| c.index != 0))
             && self.direction.map_or(true, |dir| {
                 game.world
                     .player()
@@ -88,8 +97,13 @@ impl Session<'_> {
                 "outside the map"
             );
             self.mobility.direction = Some(dir);
+            self.mobility.rope = None;
             return Ok(());
         }
+        if matches!(key, '[' | ']') {
+            return self.mobility.cycle_rope(world, key == ']');
+        }
+        let mut feedback = None;
         let mut action = String::from("_");
         let start = world.elapsed_moves();
         let origin = world.player();
@@ -98,13 +112,17 @@ impl Session<'_> {
             'c' => world.set_posture(Posture::Crouching),
             'l' => world.set_posture(Posture::Prone),
             's' => world.surface(),
-            'g' | 'v' | 'f' | 'b' | 'm' | 'd' | 't' | 'h' => {
+            'g' | 'v' | 'f' | 'b' | 'm' | 'd' | 't' | 'h' | 'j' | 'k' | 'e' => {
                 let Some(dir) = self.mobility.direction else {
                     self.mobility.blocked = true;
                     bail!("select a direction first");
                 };
                 action.push(step_key(dir));
                 match key {
+                    'j' | 'k' | 'e' => self
+                        .mobility
+                        .use_leash(world, key, &mut action)
+                        .map(|choice| feedback = Some(super::Notice::PetLeash(choice))),
                     't' => world.feed_animal(dir),
                     'h' => world.toggle_animal_tack(dir),
                     'm' => world.mount_animal(dir),
@@ -148,6 +166,7 @@ impl Session<'_> {
         }
         action.push(key);
         self.cancel();
+        self.notice = feedback;
         self.legacy_pickup = None;
         self.commands.truncate(self.committed);
         self.commands.push_str(&action);

@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.182.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.183.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2129,6 +2129,21 @@ cargo run --quiet --locked -- --load upstairs-v182.json --replay '["u.'
 
 `demo/dog_waiting`에서는 두 턴이 지나면 기다리던 개만 따라옵니다. `demo/dog_landing`에서는 계단 위의 개가 북서쪽으로 비켜납니다. `demo/dog_blocked`처럼 사방이 막히면 CRT는 계단 이동을 거절합니다. 이 경우 원본에서 관찰된 오류와 개체 겹침을 피합니다.
 
+## 밧줄을 골라 개 이끌기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 첫 명령은 **_**로 이동 메뉴를 열고 **6**으로 동쪽의 주니퍼를 고릅니다. **]**로 두 번째 밧줄을 고른 뒤 **J**로 채웁니다. `_6k`로 개를 묶고 저장합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/dog_leash/test.sav --seed 42 --replay '_6]j_6k' --save tied-v183.json
+cargo run --quiet --locked -- --load tied-v183.json --replay '_6e_6e_6j'
+```
+
+두 번째 명령은 `_6e`로 묶인 개를 풀어 이끌고, 같은 키로 이끌기를 멈춘 뒤 `_6j`로 줄을 회수합니다. 매번 같은 밧줄이 돌아옵니다. **K**로 묶거나 풀어도 줄은 개에게 남습니다. 옆에 있는 다른 개는 우호적이지만 반려견이 아니어서 목줄 메뉴가 열리지 않습니다.
+
+[목줄](crt-core/src/world/dogs/leash.rs)은 `TIE_UP`이 있는 밧줄만 사용합니다. 뭉쳐 저장된 짧은 밧줄은 하나씩 구분합니다. 긴 밧줄 `rope_30`이나 짧은 끈은 이 조건을 만족하지 않습니다. 원본의 `tied_item`은 가방에 든 여분과 별개입니다. `demo/dog_tied`는 묶인 채 시작하며 `demo/dog_no_rope`에서는 사용할 줄이 없습니다.
+
+예제에서 플라스틱 밧줄 번호는 3입니다. 같은 층에서 이끌면 네 칸을 초과할 때 접근 비용이 추가로 줄고, 이동 후 여덟 칸을 초과하면 줄을 손에서 놓습니다. 줄은 개에게 남습니다. 이 버전에서는 이끄는 중에도 층을 바꾸면 동물이 출발 층에 남습니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3207,7 +3222,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.182.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.181.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.183.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.182.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

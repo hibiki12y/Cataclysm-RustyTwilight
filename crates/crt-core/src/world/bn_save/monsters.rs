@@ -87,6 +87,22 @@ pub(in crate::world) struct NativeMonster {
     pub(super) docile: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::world) stay: bool,
+    /// Tying an animal in place and holding its lead are independent BN
+    /// effects. A tether predating leashes may have neither a lead nor gear.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::world) tied: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::world) leashed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::world) led_by_leash: bool,
+    /// Position of tied_item after loose inventory, tack, armor and bag.
+    /// A spare rope in the bag is never the leash.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) tied_index: Option<usize>,
     /// A temporary pause while somebody handles the animal. The timer
     /// runs in BN seconds and does not change its combat orders.
     #[serde(
@@ -173,8 +189,20 @@ impl RawMonster {
         );
         let attachments =
             u8::from(self.tied_item.is_some()) + u8::from(self.battery_item.is_some());
+        let tied_index = self.tied_item.as_ref().map(|_| {
+            self.inv.len()
+                + usize::from(self.tack_item.is_some())
+                + usize::from(self.armor_item.is_some())
+                + usize::from(self.storage_item.is_some())
+        });
         let mut state = NativeMonster {
-            unweighed_attachments: (kind == "mon_cat" && attachments != 0).then_some(attachments),
+            unweighed_attachments: ((kind == "mon_cat" || tied_index.is_some())
+                && attachments != 0)
+                .then_some(attachments),
+            tied_index,
+            tied: false,
+            leashed: false,
+            led_by_leash: false,
             evolution: None,
             mission: None,
             spawn_center: None,
@@ -245,8 +273,21 @@ impl RawMonster {
                         state.ai_waiting = Some(seconds);
                     }
                 }
-                "tied" | "pet_wont_follow" if friendly < 0 => {
+                "pet_wont_follow" if friendly < 0 => {
+                    ensure!(bp == "num_bp" && intensity == 1, "invalid BN animal stay");
                     state.stay = true;
+                }
+                "tied" | "leashed" | "led_by_leash" if friendly < 0 => {
+                    let value = match id {
+                        "tied" => &mut state.tied,
+                        "leashed" => &mut state.leashed,
+                        _ => &mut state.led_by_leash,
+                    };
+                    ensure!(
+                        bp == "num_bp" && intensity == 1 && !*value,
+                        "invalid BN leash effect"
+                    );
+                    *value = true;
                 }
                 "monster_saddled" | "saddled" | "ridden" => {
                     ensure!(bp == "num_bp" && intensity == 1, "invalid BN mount effect");
@@ -292,6 +333,15 @@ impl RawMonster {
             }
             Ok(())
         })?;
+        // A TANGLE projectile uses tied_item on wild creatures too.
+        // Keep that object as ordinary loot. Only a pet or an explicit
+        // leash effect gives this slot a removable leash identity.
+        if friendly >= 0 || !(evolution.effect_pet || state.leashed) {
+            state.tied_index = None;
+            if kind != "mon_cat" {
+                state.unweighed_attachments = None;
+            }
+        }
         state.evolution = Some(evolution);
         if friendly == -1 && def.animal_mount() && (!ridden || rider) {
             state.pet = Some(super::super::mounts::Pet { saddled, rider });
@@ -344,11 +394,43 @@ impl RawMonster {
                 .items
                 .push(inventory.item(row, Some("no_auto_equip"), 0)?);
         }
+        state.validate_rope(inventory.data)?;
         Ok(state)
     }
 }
 
 impl NativeMonster {
+    pub(super) fn has_leash_record(&self) -> bool {
+        self.tied || self.leashed || self.led_by_leash || self.tied_index.is_some()
+    }
+
+    fn valid_rope_slot(&self) -> bool {
+        self.tied_index.map_or(true, |i| {
+            i == self.carried_items().len()
+                && self.items.get(i).is_some_and(|item| {
+                    item.count == 1
+                        && item.container.is_none()
+                        && item.contents.is_empty()
+                        && item.magazine.is_none()
+                        && item.ammo.is_none()
+                        && item.gun_mods.is_empty()
+                        && item.charges.unwrap_or(0) <= 1
+                })
+        })
+    }
+
+    pub(super) fn validate_rope(&self, data: &Catalog) -> Result<()> {
+        ensure!(
+            self.valid_rope_slot()
+                && self.tied_index.map_or(true, |i| {
+                    data.item_definition(&self.items[i].id)
+                        .is_some_and(|d| d.flags.contains("TIE_UP"))
+                }),
+            "invalid BN tether equipment"
+        );
+        Ok(())
+    }
+
     /// Validate portable gear through the same item loader as an actual
     /// drop. Its weight contributes to a carrier, with no change in volume.
     pub(in crate::world) fn carried_weight(&self, world: &super::World<'_>) -> Result<u64> {
@@ -389,7 +471,18 @@ impl NativeMonster {
         self.name.as_ref().map_or(true, |name| {
             !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
         }) && (self.pet.is_none() || self.mood.friendly)
-            && (!(self.stay || self.docile || self.ai_waiting.is_some()) || self.mood.friendly)
+            && (!(self.stay
+                || self.docile
+                || self.ai_waiting.is_some()
+                || self.tied
+                || self.leashed
+                || self.led_by_leash)
+                || self.mood.friendly)
+            && (!self.led_by_leash || self.leashed)
+            && (self.tied_index.is_none()
+                || (self.mood.friendly
+                    && (self.leashed || self.evolution.is_some_and(|e| e.effect_pet))))
+            && self.valid_rope_slot()
             && self
                 .ai_waiting
                 .map_or(true, |n| (1..=i32::MAX as u32).contains(&n))
@@ -397,7 +490,9 @@ impl NativeMonster {
             && self.effects.is_some() == imported_effects
             && self.well_fed.map_or(true, |n| (1..=86400).contains(&n))
             && self.unweighed_attachments.map_or(true, |n| {
-                kind == "mon_cat" && (1..=2).contains(&n) && usize::from(n) <= self.items.len()
+                (kind == "mon_cat" || self.tied_index.is_some())
+                    && (1..=2).contains(&n)
+                    && usize::from(n) <= self.items.len()
             })
             && self
                 .tack_index
@@ -418,6 +513,7 @@ impl NativeMonster {
             self.pet.is_none() || def.animal_mount(),
             "invalid BN animal mount"
         );
+        self.validate_rope(data)?;
         if let Some(index) = self.tack_index {
             let item = self.items.get(index).context("missing BN tack item")?;
             ensure!(

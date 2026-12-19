@@ -50,6 +50,7 @@ pub use combat::{
     HitResult, WeaponAttackUse,
 };
 pub use disease::Disease;
+pub use dogs::{LeashAction, LeashState};
 pub use environment::{
     BodyTemperature, EnvironmentalProtection, Exposure, FungalInfection, RadiationProtection,
     RadiationReading, Scan, ThermalClothing, ThermalPart,
@@ -347,6 +348,7 @@ pub struct World<'a> {
     filter_gear: bool,
     rescue_dogs: bool,
     animal_followers: bool,
+    pet_leashes: bool,
     shield_gear: bool,
     gun_mods_enabled: bool,
     fist_gear: bool,
@@ -425,6 +427,7 @@ impl<'a> World<'a> {
             filter_gear: false,
             rescue_dogs: false,
             animal_followers: false,
+            pet_leashes: false,
             shield_gear: false,
             gun_mods_enabled: false,
             fist_gear: false,
@@ -1109,6 +1112,7 @@ impl<'a> World<'a> {
         }
         let armed = self.advanced_tactics_enabled() && actor.armed();
         let care = actor.timers.care.unwrap_or_default();
+        let leash = actor.leash_state();
         let cargo = actor.native.clone().filter(|row| !row.items.is_empty());
         if !actor.loot.is_empty() || armed || cargo.is_some() {
             let position = actor.position;
@@ -1121,10 +1125,19 @@ impl<'a> World<'a> {
                 return false;
             }
             if let (Some(row), Some(before)) = (cargo, before) {
-                let gear = if care.tack_removed {
-                    let mut items = row.items.clone();
-                    items.remove(row.tack_index.expect("removed native tack"));
-                    std::borrow::Cow::Owned(items)
+                let gear = if care.tack_removed || row.tied_index.is_some() && !leash.native_rope {
+                    // Both indices refer to the original item order.
+                    std::borrow::Cow::Owned(
+                        row.items
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| {
+                                !(care.tack_removed && row.tack_index == Some(*i)
+                                    || !leash.native_rope && row.tied_index == Some(*i))
+                            })
+                            .map(|(_, item)| item.clone())
+                            .collect::<Vec<_>>(),
+                    )
                 } else {
                     std::borrow::Cow::Borrowed(&row.items)
                 };
@@ -1134,9 +1147,13 @@ impl<'a> World<'a> {
                 }
             }
         }
-        if let Some(id) = care.tack {
+        if care.tack.is_some() || leash.rope.is_some() {
             let zone = self.active_zone().to_owned();
-            self.drop_stored_items(&zone, self.zombies[index].position, std::iter::once(id));
+            self.drop_stored_items(
+                &zone,
+                self.zombies[index].position,
+                care.tack.into_iter().chain(leash.rope),
+            );
         }
         self.leave_corpse(index);
         let slain = self.zombies.remove(index);

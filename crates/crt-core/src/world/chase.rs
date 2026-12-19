@@ -163,7 +163,15 @@ impl World<'_> {
                     self.zombies[index].credit = 0;
                     return;
                 }
-                if self.advance_rescue_dog(index, now) {
+                let moved = self.advance_rescue_dog(index, now);
+                if self
+                    .zombies
+                    .get(index)
+                    .is_some_and(|m| m.spawn_index == slot)
+                {
+                    self.check_leash_range(index);
+                }
+                if moved {
                     continue;
                 }
                 return;

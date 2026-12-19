@@ -1,5 +1,7 @@
 //! BN stores active actors in the survivor file and unloaded ones as
 //! alternating submap keys and actor records in the local overmap.
+#[path = "native_dogs/leashes.rs"]
+mod leashes;
 use super::*;
 
 fn archive(files: &Files, rows: Value) {
@@ -297,3 +299,6 @@ fn native_dog_daylight_checks_edges_and_rejects_forged_rows() {
 
 #[path = "native_dogs/followers.rs"]
 mod followers;
+
+#[path = "native_dogs/leash_loader.rs"]
+mod leash_loader;

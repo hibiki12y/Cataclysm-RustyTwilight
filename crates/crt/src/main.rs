@@ -1872,6 +1872,13 @@ fn main() -> Result<()> {
                     }
                     if session.mode == Mode::Mobility {
                         state["mobility"] = serde_json::to_value(session.mobility)?;
+                        if let Some(choices) =
+                            session.mobility.leash_choices(&session.mission.world)
+                        {
+                            state["mobility"]["leash_actions"] =
+                                serde_json::to_value(choices.actions)?;
+                            state["mobility"]["ropes"] = serde_json::to_value(choices.ropes)?;
+                        }
                     }
                     if session.mode == Mode::Homestead {
                         state["homestead"] = session.homestead_info();
@@ -2869,6 +2876,15 @@ fn report(game: &Mission) -> serde_json::Value {
                 {
                     actor["saddled"] = m.saddled().into();
                     actor["ridden"] = (m.position == world.player()).into();
+                }
+                if let Some(leash) = world.pet_leash(m) {
+                    actor["leash"] = json!({
+                        "leashed":leash.leashed,
+                        "tied":leash.tied,
+                        "leading":leash.leading,
+                        "rope":leash.rope,
+                        "native_rope":leash.native_rope,
+                    });
                 }
                 if let Some(following) = world.native_animal_following(m) {
                     actor["following"] = following.into();

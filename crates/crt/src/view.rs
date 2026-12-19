@@ -1458,6 +1458,9 @@ impl View {
                         )
                     },
                 ),
+                Some(Notice::PetLeash(action)) => {
+                    self.paint(MINT, self.language.leash_feedback(action))
+                }
                 Some(Notice::DogWhistle { responded: 0 }) => self.paint(
                     AMBER,
                     tr(

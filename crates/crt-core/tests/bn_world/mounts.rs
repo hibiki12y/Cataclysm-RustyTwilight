@@ -503,3 +503,78 @@ fn animal_mount_scent_is_current_before_the_first_step() {
         }
     }
 }
+
+fn leashed_horse(save: &BnSave) -> World<'static> {
+    let mut w = cared_world(save);
+    w.enable_native_rescue_dogs().unwrap();
+    w.enable_native_animal_followers().unwrap();
+    w.enable_native_pet_leashes().unwrap();
+    w
+}
+
+/// Mounting undoes a tether without taking the leash. Removing both the
+/// rope and saddle must not change which loose items fall when the pet dies.
+#[test]
+fn pet_leashes_preserve_mount_equipment_and_drop_each_instance_once() {
+    use crt_core::LeashAction::{Attach, Remove};
+    for refit in [false, true] {
+        let mut raw = rider();
+        raw["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        let m = &mut raw["active_monsters"][0];
+        m["hp"] = json!(1);
+        m["inv"] = json!([{"typeid":"rope_6"}]);
+        m["tied_item"] = json!({"typeid":"rope_6"});
+        m["battery_item"] = json!({"typeid":"light_battery_cell"});
+        for name in ["pet", "leashed", "tied"] {
+            m["effects"][name] = effect(name, 1);
+        }
+        let save = native(raw).unwrap();
+        let mut w = leashed_horse(&save);
+        assert!(w.pet_leash(&w.monsters()[0]).unwrap().tied);
+        w.mount_animal(East).unwrap();
+        let leash = w.pet_leash(w.ridden_animal().unwrap()).unwrap();
+        assert!(leash.leashed && !leash.tied && leash.native_rope);
+        assert!(w.leash_actions(East).is_empty());
+        w.dismount_animal(West).unwrap();
+        w.toggle_animal_tack(East).unwrap();
+        let care = w.animal_care(&w.monsters()[0]).unwrap();
+        let tack = care.tack_id.unwrap();
+        w.interact_pet_leash(East, Remove).unwrap();
+        let rope = w
+            .instances()
+            .find(|it| w.item_id(it.kind) == "rope_6" && it.position.is_none())
+            .unwrap();
+        assert_eq!(
+            w.animal_care(&w.monsters()[0]).unwrap().weight_mg,
+            care.weight_mg + w.dimensions(rope).0
+        );
+        if refit {
+            w.interact_pet_leash(East, Attach(rope.id)).unwrap();
+            w.toggle_animal_tack(East).unwrap();
+        }
+        let mut copy = leashed_horse(&save);
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(state(&copy), state(&w));
+        let at = copy.monsters()[0].position;
+        copy.add_field(at, Fire, 3).unwrap();
+        copy.advance_time(100).unwrap();
+        assert!(copy.monsters().is_empty());
+        for id in [rope.id, tack] {
+            assert_eq!(copy.instance(id).unwrap().position, refit.then_some(at));
+            assert!(copy.cargo_item(id).is_none());
+        }
+        for (kind, count) in [("rope_6", 2), ("horse_tack", 1), ("light_battery_cell", 1)] {
+            assert_eq!(
+                copy.instances()
+                    .filter(|it| copy.item_id(it.kind) == kind)
+                    .count(),
+                count
+            );
+        }
+        let mut end = leashed_horse(&save);
+        end.restore_snapshot(&copy.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(state(&end), state(&copy));
+    }
+}

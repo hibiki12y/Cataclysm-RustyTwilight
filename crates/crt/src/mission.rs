@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_pet_leashes()
+                            == (self.campaign_rules >= CampaignRules::NativePetLeashes)
                         && save.includes_native_cages()
                             == (self.campaign_rules >= CampaignRules::NativeCages)
                         && save.includes_native_evolution()
@@ -832,6 +834,9 @@ impl Start<'_> {
                     }
                     if self.campaign_rules >= CampaignRules::NativeAnimalFollowers {
                         game.world.enable_native_animal_followers()?;
+                    }
+                    if self.campaign_rules >= CampaignRules::NativePetLeashes {
+                        game.world.enable_native_pet_leashes()?;
                     }
                 }
             }

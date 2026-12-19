@@ -41,19 +41,25 @@ impl World<'_> {
         }
         let def = animal.definition?;
         let native = animal.native.as_deref();
-        if !animal.is_rescue_dog()
-            && !native.is_some_and(|n| n.mood.friendly && def.flags.contains("ANIMAL"))
+        let leash = animal.leash_state();
+        let leading = self.pet_leashes && leash.leading;
+        if !(animal.is_rescue_dog()
+            || native.is_some_and(|n| n.mood.friendly && def.flags.contains("ANIMAL"))
+            || self.pet_leashes && animal.leash_pet())
         {
             return None;
         }
         Some(
-            !native.is_some_and(|n| {
-                n.stay
-                    || n.ai_waiting
-                        .is_some_and(|s| now < u64::from(s) * u64::from(MOVES_PER_TURN))
-            }) && !["PET_WONT_FOLLOW", "IMMOBILE", "STATIONARY"]
-                .iter()
-                .any(|flag| def.flags.contains(*flag))
+            !leash.tied
+                && (leading || !def.flags.contains("PET_WONT_FOLLOW"))
+                && !native.is_some_and(|n| {
+                    n.stay
+                        || n.ai_waiting
+                            .is_some_and(|s| now < u64::from(s) * u64::from(MOVES_PER_TURN))
+                })
+                && !["IMMOBILE", "STATIONARY"]
+                    .iter()
+                    .any(|flag| def.flags.contains(*flag))
                 && animal.stats.speed > 0
                 && animal.webbed() == 0
                 && animal.disabled_until() <= now,

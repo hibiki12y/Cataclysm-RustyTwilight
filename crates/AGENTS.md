@@ -659,6 +659,10 @@
   type, crafting and NPC hand-in. Break the occupied copy as a weapon,
   then reload immediately. Check the animal's original gear, health and
   mission identity as well as the remaining physical item numbers.
+- Check inherited stackability on TIE_UP equipment. Import a real
+  short rope and a spare of the same type. Compare the equipped slot,
+  loose copies and remaining charges before and after removing a leash.
+  Leave wild creatures' projectile tangles in their ordinary loot.
 - When a native stair report gains a field, check the full JSON on both
   landings, including zero visible animals. Repeat the round trip after
   deleting the original world and compare a pre-change checkpoint.

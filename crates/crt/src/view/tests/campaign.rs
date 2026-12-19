@@ -40,6 +40,20 @@ fn campaign(kit: Option<&str>) -> Session<'static> {
 /// Match the CLI startup path so the checkpoint can reconstruct its BN input.
 fn imported_campaign(save: crt_core::BnSave, start: Start<'_>) -> Session<'static> {
     let (data, maps) = populated_catalog();
+    // Older BN worlds predate the leash equipment marker.
+    let save = if save.has_world()
+        && start.campaign_rules < crate::mission::CampaignRules::NativePetLeashes
+    {
+        let mut source = serde_json::to_value(save).unwrap();
+        source
+            .as_object_mut()
+            .unwrap()
+            .remove("native_pet_leashes")
+            .unwrap();
+        serde_json::from_value(source).unwrap()
+    } else {
+        save
+    };
     let mut mission = Start {
         campaign: true,
         seed: Some(42),

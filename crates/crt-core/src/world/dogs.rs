@@ -1,9 +1,11 @@
 //! A rescue dog can follow a visible survivor without a whistle. The
 //! whistle only toggles whether friendly animals engage nearby threats.
 mod followers;
+mod leash;
 use super::{Monster, World, MOVES_PER_TURN};
 use crate::{Distance, MonsterAttitude, Point};
 use anyhow::{ensure, Result};
+pub use leash::{LeashAction, LeashState};
 
 impl Monster<'_> {
     fn friendly_animal(&self) -> bool {
@@ -90,7 +92,7 @@ impl World<'_> {
         self.rescue_dogs
             && uid > 0
             && dog.friendly_animal()
-            && !dog.native.as_ref().is_some_and(|r| r.stay)
+            && !dog.native.as_ref().is_some_and(|r| r.stay || r.tied)
             && !dog.definition.is_some_and(|d| {
                 d.flags.contains("PET_WONT_FOLLOW") || d.flags.contains("IMMOBILE")
             })
@@ -126,7 +128,12 @@ impl World<'_> {
             Distance::Circular => dx * dx + dy * dy >= 7,
             Distance::Square => dx.max(dy) > 2,
         };
-        let threat = self.dog_threat(index);
+        let leading = self.pet_leashes && dog.leash_state().leading;
+        let threat = self.dog_threat(index).filter(|&i| {
+            !leading
+                || self.distance_to(at, self.player) <= 5
+                    && self.distance_to(self.player, self.zombies[i].position) < 2
+        });
         let goal = if let Some(i) = threat {
             let enemy = self.zombies[i].position;
             if at.x.abs_diff(enemy.x).max(at.y.abs_diff(enemy.y)) <= 1 {
@@ -143,6 +150,8 @@ impl World<'_> {
                 return true;
             }
             Some((enemy, now))
+        } else if leading {
+            (self.distance_to(at, self.player) > 1).then_some((self.player, now))
         } else if outside && self.sees_survivor(dog, now) {
             Some((
                 self.player,
@@ -156,6 +165,11 @@ impl World<'_> {
         self.zombies[index].last_seen = goal;
         if let Some((target, _)) = goal {
             if let Some((next, cost)) = self.pursuit_step(&self.zombies[index], target) {
+                let cost = if leading {
+                    self.led_step_cost(&self.zombies[index], next, cost)
+                } else {
+                    cost
+                };
                 if !self.zombies[index].spend(cost) {
                     return false;
                 }

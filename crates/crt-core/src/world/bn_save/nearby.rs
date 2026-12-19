@@ -461,6 +461,17 @@ impl Nearby {
 }
 
 impl BnSave {
+    pub(super) fn native_monster_records(
+        &self,
+    ) -> impl Iterator<Item = &super::monsters::NativeMonster> {
+        self.native_areas().flat_map(|a| &a.actors.states).chain(
+            self.caged_animals
+                .iter()
+                .flatten()
+                .map(|entry| &entry.cat.state),
+        )
+    }
+
     /// Load connected saved neighborhoods without writing to BN.
     pub fn load_world(path: &Path, data: &Catalog) -> Result<Self> {
         let mut source = Source::open(path)?;

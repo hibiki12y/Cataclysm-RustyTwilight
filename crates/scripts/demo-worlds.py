@@ -938,6 +938,32 @@ def stair_dogs(dest):
         dog_floors(world, blocked=name == "dog_blocked")
 
 
+def leash_dogs(dest):
+    """One pet has its original rope. A friendly dog without a pet tag cannot use one."""
+    pet = pet_dog((2406, 2405, 0), 20)
+    pet["unique_name"] = "Juniper"
+    stray = dict(typeid="mon_dog", pos_abs=[2405, 2406, 0], hp=21, friendly=-1)
+    tied = pet_dog(
+        (2404, 2404, 0), 22, tied=effect("tied", 1), leashed=effect("leashed", 1)
+    )
+    tied.update(unique_name="Rye", tied_item=item("rope_6"))
+    for name, dogs, items in [
+        ("dog_leash", [pet, stray], ["rope_6", "rope_6_plastic"]),
+        ("dog_tied", [tied], []),
+        ("dog_no_rope", [pet], ["string_36"]),
+    ]:
+        world = dest / name
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            monsters=dogs,
+            turn=43200,
+            worn=[item("backpack")],
+            inv=[item(kind) for kind in items],
+        )
+        submap(world)
+
+
 def horde(world):
     """Two injured masters share a name. Only the southern one has the job UID."""
     monsters = [
@@ -1756,6 +1782,7 @@ def main():
         horde(dest / "horde")
         animal_jobs(dest)
         stair_dogs(dest)
+        leash_dogs(dest)
         pack_jobs(dest)
         city_jobs(dest)
         doctor(dest / "doctor")

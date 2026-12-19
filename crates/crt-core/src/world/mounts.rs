@@ -229,6 +229,7 @@ impl<'a> World<'a> {
                 m.spawn_index == slot
                     && m.position == self.player
                     && m.pet().is_some()
+                    && (!self.pet_leashes || !m.leash_state().tied)
                     && m.credit == 0
                     && m.last_seen.is_none()
                     && !self.running
@@ -261,10 +262,14 @@ impl<'a> World<'a> {
 
     fn riding_weight(&self, m: &Monster) -> u64 {
         let (_, cm) = self.rider_size();
-        let gear = m
-            .native
-            .as_ref()
-            .map_or(&[][..], |native| native.items.as_slice());
+        let gear = m.native.as_ref().map_or(&[][..], |native| {
+            // monster::get_carried_weight excludes tether and battery.
+            if self.pet_leashes {
+                native.carried_items()
+            } else {
+                native.items.as_slice()
+            }
+        });
         let body = if self.has_mutation("DEBUG_WEIGHTLESSNESS") {
             0
         } else {
@@ -380,6 +385,9 @@ impl<'a> World<'a> {
     pub fn mount_animal(&mut self, dir: Direction) -> Result<()> {
         let index = self.mount_target(dir)?;
         let m = &mut self.zombies[index];
+        if self.pet_leashes {
+            m.untie_for_mount();
+        }
         self.mounts.as_mut().expect("mount rules").slot = Some(m.spawn_index);
         m.credit = 0;
         m.last_seen = None;

@@ -1,8 +1,34 @@
 //! Use the same posture and remaining oxygen on the map and movement panel.
 
-use super::{fit_name, valley::arrow, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use super::{fit_name, valley::arrow, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
 use crate::controls::Session;
-use crt_core::{Posture, World};
+use crt_core::{LeashAction, Posture, World};
+
+impl Language {
+    pub(super) fn leash_action(self, action: LeashAction) -> &'static str {
+        match action {
+            LeashAction::Attach(_) => self.text("목줄 달기", "Attach leash"),
+            LeashAction::Remove => self.text("목줄 벗기기", "Remove leash"),
+            LeashAction::Tie => self.text("묶기", "Tie"),
+            LeashAction::Untie => self.text("풀어주기", "Untie"),
+            LeashAction::Lead => self.text("이끌기", "Lead"),
+            LeashAction::StopLeading => self.text("이끌기 중단", "Stop leading"),
+        }
+    }
+
+    pub(super) fn leash_feedback(self, action: LeashAction) -> &'static str {
+        match action {
+            LeashAction::Attach(_) => self.text(" 목줄을 달았습니다.", " Leash attached."),
+            LeashAction::Remove => self.text(" 목줄을 벗겼습니다.", " Leash removed."),
+            LeashAction::Tie => self.text(" 동물을 묶었습니다.", " Pet tied."),
+            LeashAction::Untie => self.text(" 동물을 풀어줬습니다.", " Pet untied."),
+            LeashAction::Lead => self.text(" 동물을 이끕니다.", " Leading your pet."),
+            LeashAction::StopLeading => {
+                self.text(" 동물 이끌기를 중단했습니다.", " Stopped leading your pet.")
+            }
+        }
+    }
+}
 
 impl View {
     pub(super) fn movement_status(&self, world: &World) -> Option<String> {
@@ -46,6 +72,7 @@ impl View {
                 Some(format!("{}   {},{}   {target}", arrow(dir), p.x, p.y))
             })
             .unwrap_or_else(|| tr("1–9 인접한 칸 선택", "1–9 choose a neighboring tile").into());
+        let leash = menu.leash_choices(world);
         let mounted = world.ridden_animal();
         let selected = menu.direction.and_then(|dir| {
             let p = world.player().neighbor(dir)?;
@@ -99,19 +126,25 @@ impl View {
                 "U 일어서기   C 웅크리기   L 엎드리기",
                 "U stand   C crouch   L lie prone",
             )));
-            lines.push(line(if world.animal_mounts_enabled() {
-                tr("S 수면으로   M 동물 타기", "S surface   M mount animal")
-            } else {
-                tr("S 수면으로 올라가기", "S surface in deep water")
-            }));
+            lines.push(line(
+                if world.animal_mounts_enabled() && (leash.is_none() || selected.is_some()) {
+                    tr("S 수면으로   M 동물 타기", "S surface   M mount animal")
+                } else {
+                    tr("S 수면으로 올라가기", "S surface in deep water")
+                },
+            ));
         }
-        lines.extend([
-            rule.clone(),
-            self.paint(MINT, line(&tile)),
-            line("7 ↖   8 ↑   9 ↗"),
-            line("4 ←    @    6 →"),
-            line("1 ↙   2 ↓   3 ↘"),
-        ]);
+        lines.extend([rule.clone(), self.paint(MINT, line(&tile))]);
+        if leash.is_some() {
+            // Leave room for both tack and leash controls on a small terminal.
+            lines.push(line("7 ↖  8 ↑  9 ↗    4 ←  6 →    1 ↙  2 ↓  3 ↘"));
+        } else {
+            lines.extend([
+                line("7 ↖   8 ↑   9 ↗"),
+                line("4 ←    @    6 →"),
+                line("1 ↙   2 ↓   3 ↘"),
+            ]);
+        }
         if let Some(m) = mounted.or(selected) {
             let skill = if m.saddled() { 1 } else { 4 };
             let saddle = if !m.is_animal_mount() {
@@ -201,11 +234,63 @@ impl View {
                     lines.push(line(&format!("H {tack}")));
                 }
             }
-        } else {
+        } else if leash.is_none() {
             lines.push(line(tr(
                 "먼저 1–9로 방향을 선택하세요.",
                 "Choose a direction with 1–9 first.",
             )));
+        }
+        if let Some(pet) = leash {
+            let state = pet.state;
+            let label = if state.tied && state.leading {
+                tr("묶임 · 이끄는 중", "Tied · Leading")
+            } else if state.tied {
+                tr("묶임", "Tied")
+            } else if state.leading {
+                tr("이끄는 중", "Leading")
+            } else if state.leashed {
+                tr("목줄 착용", "Leashed")
+            } else {
+                tr("목줄 없음", "No leash")
+            };
+            let source = if let Some(id) = state.rope {
+                format!(" #{id}")
+            } else if state.native_rope {
+                tr(" · 원래 목줄", " · Original leash").to_owned()
+            } else {
+                String::new()
+            };
+            lines.push(self.paint(WATER, line(&format!("{label}{source}   {}", pet.name))));
+            let mut hints = pet
+                .actions
+                .iter()
+                .map(|(key, action)| {
+                    format!(
+                        "{} {}",
+                        key.to_ascii_uppercase(),
+                        self.language.leash_action(*action)
+                    )
+                })
+                .collect::<Vec<_>>();
+            if let Some(&id) = pet.ropes.get(pet.index) {
+                if pet.ropes.len() > 1 {
+                    hints.push(tr("[ ] 줄 선택", "[ ] rope").to_owned());
+                }
+                if let Some(rope) = world.instance(id) {
+                    hints.push(format!("#{id} {}", world.item_id(rope.kind)));
+                }
+            }
+            if hints.is_empty() {
+                hints.push(
+                    if state.leashed || state.tied {
+                        tr("동물에게 닿지 않습니다.", "Pet out of reach.")
+                    } else {
+                        tr("목줄로 쓸 줄이 없습니다.", "No suitable rope.")
+                    }
+                    .to_owned(),
+                );
+            }
+            lines.push(self.paint(AMBER, line(&hints.join("   "))));
         }
         if mounted.is_none() {
             lines.push(self.paint(

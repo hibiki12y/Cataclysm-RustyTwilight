@@ -82,6 +82,9 @@ CASES = {
     "dog_waiting": ("", "];2a[", ["--seed", "42"]),
     "dog_landing": ("]", ";2a[]", ["--seed", "42"]),
     "dog_blocked": ("", ";2a.", ["--seed", "42"]),
+    "dog_leash": ("_6]", "j_6k_6k_6e_6e_6j", ["--seed", "42"]),
+    "dog_tied": ("_7", "e_7e_7j_7j_7k", ["--seed", "42"]),
+    "dog_no_rope": ("_6", "_", ["--seed", "42"]),
     "horde": ('d"m', '"s"mc.', ["--seed", "317"]),
     "tracker_road": ('"a."]a."c."]c."n', 'a."nm', ["--seed", "317"]),
     "tracker": ('"a."m', '""]a."c."]c."n', ["--seed", "317"]),
@@ -956,7 +959,9 @@ def check_world(binary, data, directory, source):
             and adult["evolution"] == dict(upgrade_time=518, upgrades=False)
             and control["evolution"] == dict(upgrade_time=153, upgrades=True)
         ):
-            raise RuntimeError("the midnight pet growth or the friendly control changed")
+            raise RuntimeError(
+                "the midnight pet growth or the friendly control changed"
+            )
     if name == "followup":
         key = "npctalk_var_counter_refugee_center_refugee_happiness"
         npc = continued["npcs"][0]
@@ -1289,6 +1294,53 @@ def check_world(binary, data, directory, source):
                 raise RuntimeError(
                     "a dog sealed on the upper landing has nowhere to step aside"
                 )
+    if name == "dog_leash":
+        pet, stray = initial["monsters"]
+        if not (
+            initial["mobility"]["rope"] == 3
+            and not pet["leash"]["leashed"]
+            and "leash" not in stray
+            and initial["elapsed_moves"] == continued["elapsed_moves"] == 0
+            and continued["inventory"]["rope_6"]
+            == continued["inventory"]["rope_6_plastic"]
+            == 1
+            and initial["item_instances"] == continued["item_instances"]
+            and initial["monsters"] == continued["monsters"]
+        ):
+            raise RuntimeError(
+                "the selected rope must return with its original item number"
+            )
+    if name == "dog_tied":
+        (before,) = initial["monsters"]
+        (after,) = continued["monsters"]
+        old, new = before["leash"], after["leash"]
+        if not (
+            old["leashed"]
+            and old["tied"]
+            and old["native_rope"]
+            and new["leashed"]
+            and new["tied"]
+            and not new["native_rope"]
+            and not before["following"]
+            and not after["following"]
+            and new["rope"] == 2
+            and not new["leading"]
+            and "rope_6" not in continued["inventory"]
+            and initial["elapsed_moves"] == continued["elapsed_moves"] == 0
+            and before["hp"] == after["hp"] == 22
+        ):
+            raise RuntimeError(
+                "the original tether should become one physical leash after refitting"
+            )
+    if name == "dog_no_rope":
+        if not (
+            initial["mobility"].get("rope") is None
+            and not initial["monsters"][0]["leash"]["leashed"]
+            and continued["inventory"]["string_36"] == 1
+            and continued["elapsed_moves"] == 0
+            and initial["monsters"] == continued["monsters"]
+        ):
+            raise RuntimeError("ordinary string should not appear as a usable leash")
     if name in {"wolves", "cats", "dog"}:
         menu = initial["community"]
         report = continued["community_report"]

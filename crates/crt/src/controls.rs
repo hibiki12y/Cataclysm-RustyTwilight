@@ -79,6 +79,7 @@ pub enum Notice {
     SaveFailed,
     MaskPrepared { worn: bool },
     DogWhistle { responded: usize },
+    PetLeash(crt_core::LeashAction),
     SectorGate,
 }
 

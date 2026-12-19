@@ -734,10 +734,29 @@ impl Language {
                     ('f', tr("밀기", "Push")),
                     ('b', tr("당기기", "Pull")),
                 ];
-                if world.animal_mounts_enabled() {
+                let pet = game.mobility.leash_choices(world);
+                let show_mount = pet.is_none()
+                    || game
+                        .mobility
+                        .direction
+                        .and_then(|dir| world.player().neighbor(dir))
+                        .and_then(|p| world.animal_at(p))
+                        .is_some();
+                if show_mount && world.animal_mounts_enabled() {
                     choices.push(('m', tr("동물 타기", "Mount")));
                 }
-                if world.animal_care_enabled() {
+                if let Some(pet) = pet {
+                    choices.extend(
+                        pet.actions
+                            .into_iter()
+                            .map(|(key, a)| (key, self.leash_action(a))),
+                    );
+                    if pet.ropes.len() > 1 {
+                        choices.push(('[', tr("이전 줄", "Previous rope")));
+                        choices.push((']', tr("다음 줄", "Next rope")));
+                    }
+                }
+                if show_mount && world.animal_care_enabled() {
                     choices.push(('t', tr("먹이 주기", "Feed")));
                     choices.push(('h', tr("안장", "Tack")));
                 }
