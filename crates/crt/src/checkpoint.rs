@@ -159,6 +159,7 @@ enum Revision {
     MissionPayment,
     MissionDialogue,
     NativeMissionWorld,
+    BackBay,
 }
 
 impl Revision {
@@ -296,6 +297,7 @@ impl Revision {
             "0.139.0" => Self::MissionPayment,
             "0.140.0" => Self::MissionDialogue,
             "0.141.0" => Self::NativeMissionWorld,
+            "0.142.0" => Self::BackBay,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -792,6 +794,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::MissionPayment => Revision::MissionPayment,
             CampaignRules::MissionDialogue => Revision::MissionDialogue,
             CampaignRules::NativeMissionWorld => Revision::NativeMissionWorld,
+            CampaignRules::BackBay => Revision::BackBay,
         };
         ensure!(
             introduced <= revision,

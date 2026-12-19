@@ -106,6 +106,32 @@ fn range(a: Point, b: Point) -> u16 {
     a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
 }
 
+impl Settlement {
+    /// A mission can replace terrain the survivor has already dismantled.
+    /// Keep any furniture change relative to the newly generated floor.
+    pub(super) fn replace_base_terrain(
+        &mut self,
+        zone: &str,
+        map: &Map<'_>,
+        at: Point,
+        terrain: &str,
+    ) -> Result<()> {
+        let site = self
+            .zones
+            .get_mut(zone)
+            .context("missing settlement floor")?;
+        let i = index(map, at);
+        if let Some(edit) = site.changes.get_mut(&i) {
+            terrain.clone_into(&mut edit.original.terrain);
+            terrain.clone_into(&mut edit.current.terrain);
+            if edit.original == edit.current {
+                site.changes.remove(&i);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Site {
     fn set_tile<'a>(&mut self, map: &mut Map<'a>, p: Point, cell: Cell<'a>) {
         let i = index(map, p);

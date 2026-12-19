@@ -44,6 +44,11 @@ impl<'a> Mission<'a> {
                     && crt_core::community::MissionDefinition::vault_resident(key) == quest_giver))
                 .then_some(key)
         });
+        let rules = if campaign.rules >= super::CampaignRules::BackBay {
+            rules.clone().with_back_bay(selected, data)?
+        } else {
+            rules.clone()
+        };
         let (rules, owner) = if campaign.rules < super::CampaignRules::Missions {
             (rules.legacy(), None)
         } else if let Some(id) = selected {

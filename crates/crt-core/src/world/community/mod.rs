@@ -1,6 +1,7 @@
 //! Persistent survivors, jobs, faction trust and settlements. Definitions
 //! are shared by navigation copies and validated when restoring a campaign.
 
+mod back_bay;
 mod chains;
 mod convoy;
 pub use convoy::ConvoyStatus;

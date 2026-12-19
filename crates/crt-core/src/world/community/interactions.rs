@@ -446,6 +446,7 @@ impl World<'_> {
                     self.npc_mut(id).earn(def.value)?;
                 }
                 self.complete_mission(id, &def);
+                self.open_back_bay(&def)?;
                 self.install_factory(&def)?;
                 if def.encounter() == Some(super::Encounter::Ranch) {
                     self.install_ranch_gates(&def)?;
