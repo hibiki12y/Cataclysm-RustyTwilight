@@ -221,10 +221,14 @@ fn repair_preview_and_original_components_fit_the_item_menu() {
     let id = game.mission.craft_report().unwrap().produced[0];
     game.replay(&format!(",{id}")).unwrap();
     screens(&game, |lang, screen| {
-        assert!(
-            screen.contains(lang.text("제작할 때 쓴 재료", "original inputs")),
-            "{screen}"
-        );
+        for hint in [
+            lang.text("제작할 때 쓴 재료", "original inputs"),
+            lang.text("M 보강", "M reinforce"),
+            "sewing_kit −1",
+            "10.00s",
+        ] {
+            assert!(screen.contains(hint), "{hint}\n{screen}");
+        }
     });
     game.key('z').unwrap();
     screens(&game, |lang, screen| {
@@ -233,4 +237,54 @@ fn repair_preview_and_original_components_fit_the_item_menu() {
             "{screen}"
         );
     });
+}
+
+/// Preview a real hoodie in both minimum-size menus, then charge one
+/// attempt. A neutral result must keep both copies at the original size.
+#[test]
+fn fitting_shows_risk_supplies_and_cost_before_spending_thread() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        shelter_item: Some("hoodie"),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(",12").unwrap();
+    screens(&game, |lang, screen| {
+        for hint in [
+            lang.text("M 맞춤", "M fit"),
+            "0.0%",
+            "7.4%",
+            "rag×2",
+            "12→6",
+            "sewing_kit −1",
+            "10.00s",
+        ] {
+            assert!(screen.contains(hint), "{hint}\n{screen}");
+        }
+    });
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert_eq!(game.mission.world.tool_charges(44), Some(50));
+    game.key('m').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("의복 변화 없음", "Garment unchanged")),
+            "{screen}"
+        );
+    });
+    assert_eq!(game.mission.world.elapsed_moves(), 1000);
+    assert_eq!(game.mission.world.tool_charges(44), Some(49));
+    for id in [12, 13] {
+        assert_eq!(
+            game.mission
+                .world
+                .armor_instance_stats(id)
+                .unwrap()
+                .encumbrance,
+            12
+        );
+    }
 }

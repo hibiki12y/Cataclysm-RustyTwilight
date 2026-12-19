@@ -289,6 +289,17 @@ impl View {
             lines.push(line(shortcuts));
             return lines;
         }
+        let tailoring = selected
+            .filter(|it| {
+                world.tailoring_enabled()
+                    && world.armor_damage(it.id) == Some(0)
+                    && !menu.editing
+                    && !menu.aiming
+                    && menu.pour_from.is_none()
+                    && !session.mission.phase.finished()
+            })
+            .and_then(|it| session.mission.repair_preview(it.id))
+            .and_then(|c| Some((c.tailoring?, c)));
         let detail = if let Some(it) = selected {
             let count = menu.count.unwrap_or(it.count);
             let (action, cost) = if let Some(from) = menu.pour_from {
@@ -321,11 +332,20 @@ impl View {
                 Err(Outcome::ContainerFull) => tr("용량 초과", "Container full").into(),
                 Err(_) => tr("수량 오류", "Invalid count").into(),
             };
-            format!(
-                "{action} ×{count}  {time}   #{}  {}",
-                it.id,
-                world.item_id(it.kind)
-            )
+            let name = world.item_id(it.kind);
+            if let Some((t, c)) = &tailoring {
+                let prefix = format!("{action} ×{count} {time} #{} ", it.id);
+                let cost = format!(
+                    "  {} −{} {}s",
+                    c.tool,
+                    t.charges,
+                    seconds(u64::from(t.moves))
+                );
+                let name = fit_name(name, width.saturating_sub(prefix.width() + cost.width()));
+                format!("{prefix}{name}{cost}")
+            } else {
+                format!("{action} ×{count}  {time}   #{}  {name}", it.id)
+            }
         } else if let Some(id) = menu.id {
             format!("#{id}   {}", tr("목록에 없는 번호", "ID outside this list"))
         } else {
@@ -543,6 +563,42 @@ impl View {
                 "B 한 장 읽기   Z 종이로 분해",
                 "B read a chapter   Z dismantle into paper",
             )
+        } else if let Some((t, c)) = &tailoring {
+            use crt_core::crafting::Adjustment;
+            let action = match t.action {
+                Adjustment::Refit => tr("맞춤", "fit"),
+                Adjustment::Reinforce => tr("보강", "reinforce"),
+            };
+            let mut line = format!(
+                "M {action} {:.1}% {} {:.1}% {}×{}",
+                f32::from(c.success) / 100.,
+                tr("손상", "damage"),
+                f32::from(c.damage) / 100.,
+                c.material,
+                c.needed
+            );
+            if let Some(it) = selected.filter(|it| {
+                !it.equipped
+                    && session
+                        .mission
+                        .recipes()
+                        .is_some_and(|r| r.disassembly(world.item_id(it.kind)).is_some())
+            }) {
+                line.push_str(if world.crafted_from(it.id).is_some() {
+                    tr(" Z 제작할 때 쓴 재료", " Z original inputs")
+                } else {
+                    tr("  Z 분해", "  Z dismantle")
+                });
+            } else if t.encumbrance != t.after {
+                line.push_str(&format!(
+                    "  {} {}→{}",
+                    tr("부담", "Enc"),
+                    t.encumbrance,
+                    t.after
+                ));
+            }
+            source = line;
+            &source
         } else if !menu.editing
             && !menu.aiming
             && !session.mission.phase.finished()

@@ -346,3 +346,7 @@
   vehicle. Split a wait immediately before the battery runs out. Compare
   every food age and joule on an inactive map and check the electric
   drive reserve after reloading a truck crossing a map boundary.
+- Compare a loose VARSIZE item and a newly crafted one. Preserve the
+  fit of recovered segmented clothing such as a T-shirt, even when the
+  armor portions cannot yet be worn. Reinforcement protects the garment
+  and must not raise its wearer's damage resistance.

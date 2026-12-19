@@ -3,8 +3,8 @@
 use super::{history::Part, World};
 use crate::{
     crafting::{
-        Consumption, ItemWork, RecipeCatalog, Recovery, RepairChance, RepairChoice, RepairOutcome,
-        RepairResult, Usage, WorkReport,
+        Adjustment, Consumption, ItemWork, RecipeCatalog, Recovery, RepairChance, RepairChoice,
+        RepairOutcome, RepairResult, TailoringPreview, Usage, WorkReport,
     },
     random::Random,
     Direction, Point,
@@ -19,6 +19,8 @@ pub(in crate::world::items) struct Workshop {
     seed: u64,
     rules: u64,
     attempts: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tailoring: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     job: Option<Job>,
 }
@@ -28,6 +30,8 @@ struct Job {
     item: u64,
     kind: String,
     action: ItemWork,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adjustment: Option<Adjustment>,
     tool: Option<String>,
     zone: String,
     origin: Point,
@@ -81,6 +85,12 @@ struct Mend {
 }
 
 impl Plan {
+    fn adjustment(&self) -> Option<Adjustment> {
+        match &self.task {
+            Task::Mend(m) => m.chance.tailoring.map(|t| t.action),
+            Task::Recover { .. } => None,
+        }
+    }
     fn tool(&self) -> Option<&str> {
         match &self.task {
             Task::Mend(m) => Some(&m.chance.tool),
@@ -100,9 +110,27 @@ impl World<'_> {
             seed,
             rules,
             attempts: 0,
+            tailoring: false,
             job: None,
         });
         Ok(())
+    }
+
+    pub fn enable_tailoring_adjustments(&mut self) -> Result<()> {
+        let bench = self
+            .items
+            .workshop
+            .as_mut()
+            .context("tailoring requires workshop rules")?;
+        ensure!(
+            self.elapsed_moves == 0 && !bench.tailoring,
+            "tailoring requires a fresh workshop"
+        );
+        bench.tailoring = true;
+        Ok(())
+    }
+    pub fn tailoring_enabled(&self) -> bool {
+        self.items.workshop.as_ref().is_some_and(|w| w.tailoring)
     }
 
     pub fn repair_outcomes(&self) -> bool {
@@ -134,7 +162,10 @@ impl World<'_> {
             .as_ref()
             .context("unexpected workshop")?;
         ensure!(
-            w.rules == initial.rules && w.seed == initial.seed && w.attempts <= self.elapsed_moves,
+            w.rules == initial.rules
+                && w.seed == initial.seed
+                && w.tailoring == initial.tailoring
+                && w.attempts <= self.elapsed_moves,
             "changed workshop rules or seed"
         );
         if let Some(j) = &w.job {
@@ -168,7 +199,19 @@ impl World<'_> {
                 }
                 ItemWork::Study => false,
             };
-            ensure!(valid, "invalid saved workshop task");
+            ensure!(
+                valid
+                    && (j.adjustment.is_none()
+                        || (w.tailoring
+                            && j.action == ItemWork::Repair
+                            && match j.adjustment {
+                                Some(Adjustment::Refit) =>
+                                    def.flags.contains("VARSIZE") && !def.flags.contains("FIT"),
+                                Some(Adjustment::Reinforce) => def.reinforceable,
+                                None => false,
+                            })),
+                "invalid saved workshop task"
+            );
         }
         Ok(())
     }
@@ -280,8 +323,9 @@ impl World<'_> {
             .definition_for_item(batch.kind)
             .context("unknown repair target")?;
         let limit = self.repair_limit(batch.kind);
+        let change = self.next_adjustment(id);
         ensure!(
-            batch.damage > 0
+            (batch.damage > 0 || change.is_some())
                 && batch.damage <= limit
                 && !def.count_by_charges
                 && !def.flags.contains("NO_REPAIR")
@@ -289,7 +333,7 @@ impl World<'_> {
                 && batch.position.map_or(true, |p| self.can_access_items(p))
                 && self.unloaded_for_work(id)
                 && self.conjuration(id).is_none(),
-            "select a damaged, empty weapon or garment"
+            "select a damaged item or an adjustable, empty garment"
         );
         let (base, practice) = self.repair_difficulty(recipes, &def.id, known);
         for RepairChoice {
@@ -305,8 +349,14 @@ impl World<'_> {
             if usage.reusable.contains(&id) || usage.components.iter().any(|c| c.id == id) {
                 continue;
             }
-            let difficulty =
-                f32::from(base) + f32::from(crate::catalog::damage_level(batch.damage, limit));
+            // The ordinary repair actor mends damage first. A pristine
+            // variable-size garment must be fitted before reinforcement.
+            let difficulty = f32::from(base)
+                + match change {
+                    Some((Adjustment::Refit, ..)) => limit as f32,
+                    Some((Adjustment::Reinforce, ..)) => limit as f32 + 2.,
+                    None => f32::from(crate::catalog::damage_level(batch.damage, limit)),
+                };
             let skill = f32::from(self.skill(&actor.skill)) * (1. + f32::from(actor.quality) / 10.);
             let dex = f32::from(self.spell_survivor().map_or(8, |s| s.dexterity));
             let damage = ((difficulty - skill - dex / 5.) / 100.).clamp(0., 1.);
@@ -317,6 +367,13 @@ impl World<'_> {
                 needed: usage.components.iter().map(|c| c.count).sum(),
                 success: (success * 10000.).round() as u16,
                 damage: (damage * 10000.).round() as u16,
+                tailoring: change.map(|(action, encumbrance, after)| TailoringPreview {
+                    action,
+                    moves: actor.moves,
+                    charges: usage.tools.iter().map(|t| t.count).sum(),
+                    encumbrance,
+                    after,
+                }),
             };
             return Ok(Plan {
                 total: actor.moves,
@@ -460,6 +517,7 @@ impl World<'_> {
             item: id,
             kind: report.kind.clone(),
             action,
+            adjustment: plan.adjustment(),
             tool: plan.tool().map(str::to_owned),
             zone: self.active_zone().into(),
             origin: self.player,
@@ -480,7 +538,7 @@ impl World<'_> {
                 old.zone == job.zone && old.origin == job.origin,
                 "return to the item work site"
             );
-            if old.tool == job.tool && old.total == job.total {
+            if old.tool == job.tool && old.total == job.total && old.adjustment == job.adjustment {
                 job = old.clone();
             }
         }
@@ -502,7 +560,10 @@ impl World<'_> {
         let Ok(mut confirmed) = prepare(self) else {
             return Ok(());
         };
-        if confirmed.tool() != plan.tool() || confirmed.use_items != plan.use_items {
+        if confirmed.tool() != plan.tool()
+            || confirmed.use_items != plan.use_items
+            || confirmed.adjustment() != plan.adjustment()
+        {
             return Ok(());
         }
         report.skill = confirmed.skill;
@@ -519,6 +580,7 @@ impl World<'_> {
                 let level =
                     crate::catalog::damage_level(source.damage, self.repair_limit(source.kind));
                 let chance = 0.8f64.powi(i32::from(level)) as f32;
+                let fitted = self.garment_adjustments(id).is_some_and(|a| a.fitted);
                 let skill = report.skill.as_ref().map_or(0, |s| self.skill(s));
                 let int = self
                     .effective_intelligence(self.training().map_or(8, |t| t.stats.intelligence));
@@ -540,6 +602,9 @@ impl World<'_> {
                     } else {
                         part.drop_part(self, location, &mut report.produced)?;
                     }
+                }
+                if fitted {
+                    self.fit_products(&report.produced);
                 }
                 report.recovery = Some(recovery);
                 if let Some(skill) = &report.skill {
@@ -569,11 +634,18 @@ impl World<'_> {
                 (RepairOutcome::Damaged, Some(m.before + 1))
             }
         } else if roll < m.success {
-            (RepairOutcome::Repaired, Some(m.before - 1))
+            match m.chance.tailoring.map(|t| t.action) {
+                Some(Adjustment::Refit) => (RepairOutcome::Refitted, Some(0)),
+                Some(Adjustment::Reinforce) => (RepairOutcome::Reinforced, Some(0)),
+                None => (RepairOutcome::Repaired, Some(m.before - 1)),
+            }
         } else {
             (RepairOutcome::Unchanged, Some(m.before))
         };
-        let mut needed = if outcome == RepairOutcome::Repaired {
+        let mut needed = if matches!(
+            outcome,
+            RepairOutcome::Repaired | RepairOutcome::Refitted | RepairOutcome::Reinforced
+        ) {
             (m.amount.floor() as u32 + u32::from((rng.uniform() as f32) < m.amount.fract()))
                 .max(1)
                 .min(m.chance.needed)
@@ -588,6 +660,15 @@ impl World<'_> {
         self.apply_consumption(usage);
         if let Some(n) = after {
             self.items.isolate(id).damage = n;
+            match outcome {
+                RepairOutcome::Refitted => {
+                    self.items.alterations.entry(id).or_default().fitted = true
+                }
+                RepairOutcome::Reinforced => {
+                    self.items.alterations.entry(id).or_default().reinforced = true
+                }
+                _ => {}
+            }
             #[cfg(feature = "lua")]
             if n != m.before {
                 self.lua_durability(kind, m.before, n);

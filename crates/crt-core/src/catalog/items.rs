@@ -153,6 +153,9 @@ pub struct ItemDefinition {
     pub(crate) smart_shot: Option<SmartShot>,
     #[serde(skip)]
     pub(crate) soft: bool,
+    /// BN allows reinforcement only for an eligible material and negative minimum damage.
+    #[serde(skip)]
+    pub(crate) reinforceable: bool,
     /// Martial manuals occur in both legacy BOOK and modern book_data records.
     #[serde(skip)]
     pub martial_art: Option<String>,
@@ -368,6 +371,7 @@ struct Loaded {
     battery_ammo: Option<bool>,
     materials: BTreeSet<String>,
     max_damage: Option<u32>,
+    min_damage: Option<i32>,
     // Armor, medicine and magazine fields resolved before final validation.
     slot: Value,
     location: String,
@@ -560,6 +564,11 @@ impl Sources {
                         .iter()
                         .filter_map(|id| materials.get(id))
                         .any(|mat| mat.conductive));
+            def.reinforceable = loaded.min_damage.unwrap_or(-1) < 0
+                && loaded
+                    .materials
+                    .iter()
+                    .any(|m| materials.get(m).is_some_and(|x| x.reinforces));
             if loaded.slot["use_action"] == "PURIFY_SMART" {
                 def.smart_shot = loaded.food.smart_shot();
             }
@@ -898,8 +907,7 @@ impl Loaded {
             self.materials = string_set(material).context("invalid material")?;
         }
         if let Some(states) = record.get("damage_states") {
-            // BN stores damage in thousandths. CRT only applies whole inc_damage
-            // steps and never reinforces a weapon below its pristine state.
+            // The JSON endpoints use whole units. BN stores thousandths internally.
             let [low, high] = <[i32; 2]>::deserialize(states)
                 .context("expected two integers in damage_states")?;
             ensure!(
@@ -910,6 +918,7 @@ impl Loaded {
                 "invalid damage_states range"
             );
             self.max_damage = Some(high as u32);
+            self.min_damage = Some(low);
         }
         // Item_factory loads CONTAINER's own slot first, then container_data
         // for any item type. Both edit the same inherited slot.

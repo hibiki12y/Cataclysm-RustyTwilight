@@ -263,6 +263,7 @@ impl World<'_> {
             .context("no place for products")?;
         let consumption = self.check_requirements(recipes, &recipe.requirements, batch)?;
         let history = self.component_history(recipes, recipe, batch, &consumption)?;
+        let fitted = self.craft_fits(recipe, &consumption);
         self.apply_consumption(&consumption);
         let mut report = CraftReport {
             recipe: id.to_owned(),
@@ -336,6 +337,10 @@ impl World<'_> {
                 .and_then(|n| n.checked_mul(u32::from(def.default_charges.max(1))))
                 .context("byproduct overflow")?;
             self.make_product(id, n, destination, None, &mut report.byproducts)?;
+        }
+        if fitted {
+            self.fit_products(&report.produced);
+            self.fit_products(&report.byproducts);
         }
         report.completed = true;
         Ok(report)

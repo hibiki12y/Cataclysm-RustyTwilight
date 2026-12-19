@@ -11,6 +11,7 @@ mod food;
 mod liquids;
 mod profile;
 pub(super) mod snapshot;
+mod tailoring;
 mod temperature;
 mod vehicle;
 mod water;
@@ -163,6 +164,7 @@ pub(super) struct Items {
     craft: Option<crate::crafting::CraftActivity>,
     workshop: Option<crafting::Workshop>,
     provenance: BTreeMap<u64, crafting::History>,
+    alterations: BTreeMap<u64, crate::crafting::Alterations>,
     /// Remaining servings or loose rounds in an opened pack.
     portions: BTreeMap<u64, u16>,
     pub(super) worn: Worn,
@@ -275,6 +277,7 @@ impl Items {
             self.portions.remove(&first);
             for id in std::iter::once(first).chain(self.ammo.installed.get(&first).map(|m| m.id)) {
                 self.provenance.remove(&id);
+                self.alterations.remove(&id);
                 if let Some(w) = self.workshop.as_mut() {
                     w.forget(id);
                 }

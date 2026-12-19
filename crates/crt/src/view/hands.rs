@@ -74,7 +74,7 @@ impl View {
     pub(super) fn armor_status(&self, game: &Mission, id: u64, cols: u16) -> Option<String> {
         let world = &game.world;
         let it = world.instance(id)?;
-        let armor = world.armor_stats(it.kind)?;
+        let armor = world.armor_instance_stats(id)?;
         let side = if it.equipped {
             world.shield_side()
         } else {
@@ -87,8 +87,17 @@ impl View {
             } else {
                 self.covered_parts(armor)
             };
+            let fitted =
+                world
+                    .garment_adjustments(id)
+                    .map_or("", |a| match (a.fitted, a.reinforced) {
+                        (true, true) => tr("맞춤·보강 ", "Fit + reinforced "),
+                        (true, false) => tr("맞춤 ", "Fitted "),
+                        (false, true) => tr("보강 ", "Reinforced "),
+                        _ => "",
+                    });
             format!(
-                "  #{id}  {} {}%  {} {}  {parts}",
+                "  #{id}  {fitted}{} {}%  {} {}  {parts}",
                 tr("피복률", "Cover"),
                 armor.coverage,
                 tr("부담", "Enc"),

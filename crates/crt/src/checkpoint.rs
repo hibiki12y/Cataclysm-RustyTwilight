@@ -105,6 +105,7 @@ enum Revision {
     WebFields,
     ImportedEffects,
     VehicleRefrigeration,
+    TailoringAdjustments,
 }
 
 impl Revision {
@@ -188,6 +189,7 @@ impl Revision {
             "0.84.0" => Self::WebFields,
             "0.85.0" => Self::ImportedEffects,
             "0.86.0" => Self::VehicleRefrigeration,
+            "0.87.0" => Self::TailoringAdjustments,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -628,6 +630,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::WebFields => Revision::WebFields,
             CampaignRules::ImportedEffects => Revision::ImportedEffects,
             CampaignRules::VehicleRefrigeration => Revision::VehicleRefrigeration,
+            CampaignRules::TailoringAdjustments => Revision::TailoringAdjustments,
         };
         ensure!(
             introduced <= revision,

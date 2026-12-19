@@ -52,6 +52,7 @@ pub(super) struct Material {
     pub(super) chip: i32,
     pub(super) conductive: bool,
     pub(super) soft: bool,
+    pub(super) reinforces: bool,
     pub(super) wind_resist: Option<u8>,
     pub(super) wet_loss: Option<u8>,
     values: [u16; RESISTS.len()],
@@ -61,6 +62,7 @@ pub(super) struct MaterialEdit {
     chip: Option<i32>,
     conductive: Option<bool>,
     soft: Option<bool>,
+    reinforces: Option<bool>,
     wind_resist: Option<u8>,
     wet_loss: Option<u8>,
     values: [Option<u16>; RESISTS.len()],
@@ -98,6 +100,7 @@ impl MaterialEdit {
             chip,
             conductive,
             soft: record.get("soft").and_then(Value::as_bool),
+            reinforces: record.get("reinforces").and_then(Value::as_bool),
             wind_resist: record["wind_resist"].as_u64().map(|n| n.min(100) as u8),
             wet_loss: record["warmth_when_wet"]
                 .as_f64()
@@ -115,6 +118,7 @@ impl MaterialEdit {
         base.chip = self.chip.unwrap_or(base.chip);
         base.conductive = self.conductive.unwrap_or(base.conductive);
         base.soft = self.soft.unwrap_or(base.soft);
+        base.reinforces = self.reinforces.unwrap_or(base.reinforces);
         base.wind_resist = self.wind_resist.or(base.wind_resist);
         base.wet_loss = self.wet_loss.or(base.wet_loss);
         for (slot, value) in base.values.iter_mut().zip(self.values) {
@@ -259,20 +263,13 @@ impl ArmorProfile {
     pub fn resistance(self, kind: DamageType, damage: u32) -> u16 {
         let damage = damage.min(self.max_damage);
         match kind {
-            DamageType::Bash | DamageType::Cut | DamageType::Bullet => {
-                let index = match kind {
-                    DamageType::Bash => 0,
-                    DamageType::Cut => 1,
-                    _ => 2,
-                };
+            DamageType::Bash | DamageType::Cut | DamageType::Stab | DamageType::Bullet => {
                 let thickness = self
                     .thickness
                     .saturating_sub(u16::from(self.damage_level(damage)))
                     .max(1);
-                (f32::from(self.physical[index]) * f32::from(thickness) / f32::from(self.thickness))
-                    .round() as u16
+                self.physical_resistance(kind, u32::from(thickness))
             }
-            DamageType::Stab => (0.8 * f32::from(self.resistance(DamageType::Cut, damage))) as u16,
             DamageType::Acid | DamageType::Heat => {
                 let index = usize::from(kind == DamageType::Heat);
                 if let Some(resist) = self.acid_heat_override[index] {
@@ -288,14 +285,32 @@ impl ArmorProfile {
         }
     }
 
-    /// Most elements cannot directly tear garments. The separate burning
-    /// system handles heat in BN, so it never rolls physical wear.
-    pub fn own_resistance(self, kind: DamageType) -> u16 {
-        match kind {
-            DamageType::Bash | DamageType::Cut | DamageType::Stab | DamageType::Bullet => {
-                self.resistance(kind, 0)
-            }
-            _ => u16::MAX,
+    fn physical_resistance(self, kind: DamageType, thickness: u32) -> u16 {
+        let index = match kind {
+            DamageType::Bash => 0,
+            DamageType::Cut | DamageType::Stab => 1,
+            DamageType::Bullet => 2,
+            _ => return u16::MAX,
+        };
+        if self.thickness == 0 {
+            return 0;
         }
+        let base = (f32::from(self.physical[index]) * thickness as f32 / f32::from(self.thickness))
+            .round() as u16;
+        if kind == DamageType::Stab {
+            (0.8 * f32::from(base)) as u16
+        } else {
+            base
+        }
+    }
+
+    /// The negative wear step adds one thickness for the cloth itself.
+    /// Other elements use separate systems such as burning in BN.
+    pub fn garment_resistance(self, kind: DamageType, reinforced: bool) -> u16 {
+        self.physical_resistance(kind, u32::from(self.thickness) + u32::from(reinforced))
+    }
+
+    pub fn own_resistance(self, kind: DamageType) -> u16 {
+        self.garment_resistance(kind, false)
     }
 }

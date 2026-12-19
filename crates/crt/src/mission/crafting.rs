@@ -199,6 +199,7 @@ impl<'a> Mission<'a> {
                 use crt_core::crafting::RepairOutcome::*;
                 let expected = match m.outcome {
                     Repaired => m.before.checked_sub(1),
+                    Refitted | Reinforced => Some(0),
                     Unchanged => Some(m.before),
                     Damaged => m.before.checked_add(1),
                     Destroyed => None,
@@ -208,14 +209,42 @@ impl<'a> Mission<'a> {
                     .weapon_condition(r.item)
                     .map(|c| c.damage)
                     .or_else(|| self.world.armor_damage(r.item));
+                let adjusted = if let Some(t) = m.chance.tailoring {
+                    use crt_core::crafting::Adjustment;
+                    let state = self.world.garment_adjustments(r.item);
+                    self.world.tailoring_enabled()
+                        && m.before == 0
+                        && t.moves >= r.moves
+                        && t.after <= t.encumbrance
+                        && r.consumption
+                            .tools
+                            .iter()
+                            .map(|c| u64::from(c.count))
+                            .sum::<u64>()
+                            == u64::from(t.charges)
+                        && match m.outcome {
+                            Refitted => {
+                                t.action == Adjustment::Refit && state.is_some_and(|a| a.fitted)
+                            }
+                            Reinforced => {
+                                t.action == Adjustment::Reinforce
+                                    && state.is_some_and(|a| a.reinforced)
+                            }
+                            Repaired => false,
+                            _ => true,
+                        }
+                } else {
+                    m.before > 0 && !matches!(m.outcome, Refitted | Reinforced)
+                };
                 ensure!(
                     m.chance.needed > 0
                         && u32::from(m.chance.success) + u32::from(m.chance.damage) <= 10000
-                        && m.before > 0
+                        && adjusted
                         && m.after == expected
                         && m.after == actual
                         && (m.outcome == Destroyed) == self.world.instance(r.item).is_none()
-                        && (m.outcome == Repaired) != r.consumption.components.is_empty()
+                        && matches!(m.outcome, Repaired | Refitted | Reinforced)
+                            != r.consumption.components.is_empty()
                         && r.consumption
                             .components
                             .iter()

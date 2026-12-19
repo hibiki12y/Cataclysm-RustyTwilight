@@ -149,6 +149,16 @@ impl View {
                     ItemWork::Repair => {
                         use crt_core::crafting::RepairOutcome::*;
                         match work.repair.as_ref().map(|r| r.outcome) {
+                            Some(Refitted) => tr("치수 맞춤 완료", "Refitted"),
+                            Some(Reinforced) => tr("보강 완료", "Reinforced"),
+                            Some(Unchanged)
+                                if work
+                                    .repair
+                                    .as_ref()
+                                    .is_some_and(|m| m.chance.tailoring.is_some()) =>
+                            {
+                                tr("의복 변화 없음", "Garment unchanged")
+                            }
                             Some(Unchanged) => tr("수리 변화 없음", "No repair progress"),
                             Some(Damaged) => tr("수리 중 손상", "Damaged during repair"),
                             Some(Destroyed) => tr("수리 중 파손", "Destroyed during repair"),

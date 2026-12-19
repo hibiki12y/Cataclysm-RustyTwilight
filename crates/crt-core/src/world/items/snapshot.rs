@@ -52,6 +52,8 @@ struct Object {
     damage: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     provenance: Option<super::crafting::History>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alterations: Option<crate::crafting::Alterations>,
     #[serde(default, skip_serializing_if = "is_zero")]
     born_at: i128,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -157,6 +159,9 @@ impl World<'_> {
                 &self.items.provenance,
             ))?;
         }
+        if self.tailoring_enabled() {
+            hash.record(&("BN garment fit and reinforcement", &self.items.alterations))?;
+        }
         if self.food_temperature_enabled() {
             hash.record(&"BN temperature-dependent food rot")?;
         }
@@ -168,6 +173,9 @@ impl World<'_> {
         }
         for (id, kind) in kinds {
             let definition = self.item_definition(kind);
+            if self.tailoring_enabled() {
+                hash.record(&definition.map(|d| d.reinforceable))?;
+            }
             if self.smart_purification_enabled() {
                 hash.record(&definition.map(|d| d.soft))?;
             }
@@ -226,6 +234,7 @@ impl World<'_> {
             charges: batch.stored_charges,
             damage: batch.damage,
             provenance: self.items.provenance.get(&id).cloned(),
+            alterations: self.items.alterations.get(&id).copied(),
             born_at: batch.born_at,
             rot_delta: batch.rot_delta
                 + self.items.food_clock.as_ref().map_or(0, |c| c.pending(id)),
@@ -401,6 +410,13 @@ impl World<'_> {
             .context("saved quantity overflow")?;
         if obj.position.is_none() && !installed {
             q.carried += obj.count;
+        }
+        if let Some(altered) = obj.alterations {
+            ensure!(
+                batch.units() == 1 && self.valid_alterations(kind, batch.damage, altered),
+                "invalid fitted or reinforced garment"
+            );
+            self.items.alterations.insert(obj.id, altered);
         }
         if let Some(history) = &obj.provenance {
             ensure!(

@@ -217,6 +217,7 @@ fn recovered_components_survive_the_campaign_checkpoint() {
     let made = crt.replay(&["--campaign", "--replay", make, "--save", SAVE]);
     let id = made["craft_report"]["produced"][0].as_u64().unwrap();
     assert_eq!(instance(&made, id)["crafted_from"], "loincloth");
+    assert_eq!(instance(&made, id)["armor"]["alterations"]["fitted"], true);
     let keys = format!(",{id}z");
     let recovered = crt.replay(&["--load", SAVE, "--replay", &keys, "--save", SAVE]);
     let report = &recovered["work_report"];
@@ -232,5 +233,34 @@ fn recovered_components_survive_the_campaign_checkpoint() {
     assert_eq!(
         recovered,
         crt.replay(&["--campaign", "--replay", &format!("{make}{keys}")])
+    );
+}
+
+/// Fit one of two loose garments. A fresh process must restore only
+/// that copy's fit, plus the exact thread and fabric paid.
+#[test]
+fn fitting_a_loose_garment_preserves_its_identity_across_restarts() {
+    let crt = Sandbox::new("");
+    let setup = ["--campaign", "--seed", "61", "--shelter-item", "loincloth"];
+    let fitted = crt.replay(&[&setup[..], &["--replay", ",12m", "--save", SAVE]].concat());
+    assert_eq!(
+        instance(&fitted, 12)["armor"]["alterations"],
+        json!({"fitted":true,"reinforced":false})
+    );
+    assert_eq!(
+        instance(&fitted, 13)["armor"]["alterations"]["fitted"],
+        false
+    );
+    let report = &fitted["work_report"];
+    assert_eq!(report["repair"]["outcome"], "refitted");
+    assert_eq!(report["repair"]["chance"]["success"], 200);
+    assert_eq!(report["repair"]["chance"]["tailoring"]["moves"], 1000);
+    assert_eq!(report["consumption"]["components"][0]["kind"], "rag");
+    assert_eq!(report["consumption"]["components"][0]["count"], 1);
+    assert_eq!(instance(&fitted, 44)["tool_charges"], 49);
+    assert_eq!(fitted, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(
+        fitted,
+        crt.replay(&[&setup[..], &["--replay", ",12m"]].concat())
     );
 }

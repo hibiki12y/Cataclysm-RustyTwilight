@@ -5,9 +5,9 @@ use crate::{random::Random, ArmorProfile, BodyPart, DamageType, DamageUnit, Side
 
 /// Character::armor_absorb with NEW_ARMOR_CALCULATION enabled. The chance to
 /// chip a garment uses incoming damage, even when all of it was absorbed.
-fn wear(rolls: &mut Random, armor: ArmorProfile, unit: DamageUnit) -> u32 {
+fn wear(rolls: &mut Random, armor: ArmorProfile, unit: DamageUnit, reinforced: bool) -> u32 {
     if armor.unbreakable
-        || armor.own_resistance(unit.kind) > 1000
+        || armor.garment_resistance(unit.kind, reinforced) > 1000
         || rolls.below(u64::from(armor.covered_parts.max(1))) != 0
     {
         return 0;
@@ -86,11 +86,12 @@ impl World<'_> {
             let resistance = u32::from(profile.resistance(unit.kind, damage));
             let spent = resistance.min(u32::from(unit.penetration));
             unit.mitigate(spent + ((resistance - spent) * u32::from(armor_percent)).div_ceil(100));
-            let increment = wear(rolls, profile, incoming);
+            let reinforced = self.garment_reinforced(id);
+            let increment = wear(rolls, profile, incoming, reinforced);
             if increment == 0 {
                 continue;
             }
-            let damage = damage.saturating_add(increment);
+            let damage = damage.saturating_add(self.absorb_reinforcement(id, increment));
             let destroyed = damage > profile.max_damage;
             let item_id = self.item_definition(item).expect("worn armor").id.clone();
             if destroyed {

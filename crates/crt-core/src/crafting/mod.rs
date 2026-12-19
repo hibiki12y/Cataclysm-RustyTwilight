@@ -5,7 +5,8 @@ mod recipe;
 mod service;
 pub(crate) use service::RepairChoice;
 pub use service::{
-    Chapter, ItemWork, Recovery, RepairChance, RepairOutcome, RepairResult, WorkReport,
+    Adjustment, Alterations, Chapter, ItemWork, Recovery, RepairChance, RepairOutcome,
+    RepairResult, TailoringPreview, WorkReport,
 };
 mod requirements;
 

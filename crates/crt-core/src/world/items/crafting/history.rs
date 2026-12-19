@@ -25,6 +25,8 @@ pub(super) struct Part {
     charges: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prior: Option<History>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alterations: Option<crate::crafting::Alterations>,
 }
 
 impl Part {
@@ -36,18 +38,26 @@ impl Part {
             damage: 0,
             charges: None,
             prior: None,
+            alterations: None,
         }
     }
     pub(super) fn drop_part(self, world: &mut World, pos: Point, ids: &mut Vec<u64>) -> Result<()> {
         let start = ids.len();
         world.make_product(&self.kind, self.count, pos, None, ids)?;
-        if self.charges.is_some() || self.damage != 0 || self.prior.is_some() {
+        if self.charges.is_some()
+            || self.damage != 0
+            || self.prior.is_some()
+            || self.alterations.is_some()
+        {
             ensure!(ids.len() == start + 1, "unexpected component split");
             let id = ids[start];
             let item = world.items.isolate(id);
             item.damage = self.damage;
             if let Some(n) = self.charges {
                 item.stored_charges = Some(n);
+            }
+            if let Some(altered) = self.alterations {
+                world.items.alterations.insert(id, altered);
             }
             if let Some(entry) = self.prior {
                 world.items.provenance.insert(id, entry);
@@ -119,6 +129,12 @@ impl History {
                         },
                     "invalid crafted component state"
                 );
+                if let Some(altered) = part.alterations {
+                    ensure!(
+                        w.valid_alterations(kind, part.damage, altered),
+                        "invalid altered component"
+                    );
+                }
                 if let Some(prior) = &part.prior {
                     prior.validate(w, recipes, &part.kind, depth + 1)?;
                 }
@@ -231,6 +247,7 @@ impl World<'_> {
                     part.damage = source.damage;
                     part.charges = source.stored_charges;
                     part.prior = self.items.provenance.get(&used.id).cloned();
+                    part.alterations = self.items.alterations.get(&used.id).copied();
                     outputs[offset].parts.last_mut().unwrap().push(part);
                     offset = (offset + size - 1) % size;
                 }

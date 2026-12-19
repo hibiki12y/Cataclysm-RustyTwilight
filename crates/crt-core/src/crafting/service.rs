@@ -79,9 +79,35 @@ impl Chapter {
 #[serde(rename_all = "snake_case")]
 pub enum RepairOutcome {
     Repaired,
+    Refitted,
+    Reinforced,
     Unchanged,
     Damaged,
     Destroyed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Adjustment {
+    Refit,
+    Reinforce,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TailoringPreview {
+    pub action: Adjustment,
+    pub moves: u32,
+    pub charges: u32,
+    pub encumbrance: u16,
+    pub after: u16,
+}
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Alterations {
+    pub fitted: bool,
+    pub reinforced: bool,
 }
 
 /// Chances in hundredths of one percent, before spending any resources.
@@ -93,6 +119,8 @@ pub struct RepairChance {
     pub needed: u32,
     pub success: u16,
     pub damage: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tailoring: Option<TailoringPreview>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

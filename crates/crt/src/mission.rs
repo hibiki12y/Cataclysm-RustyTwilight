@@ -477,6 +477,9 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::RepairOutcomes {
                     game.world.enable_repair_outcomes(seed)?;
                 }
+                if self.campaign_rules >= CampaignRules::TailoringAdjustments {
+                    game.world.enable_tailoring_adjustments()?;
+                }
                 if let Some(save) = self.bn_import {
                     campaign
                         .learned

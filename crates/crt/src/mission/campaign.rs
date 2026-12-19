@@ -100,8 +100,9 @@ pub enum CampaignRules {
     RepairOutcomes,
     WebFields,
     ImportedEffects,
-    #[default]
     VehicleRefrigeration,
+    #[default]
+    TailoringAdjustments,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

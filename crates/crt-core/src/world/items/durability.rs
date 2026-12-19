@@ -78,6 +78,9 @@ impl World<'_> {
             return None;
         }
         let limit = self.weapon_durability(item.kind)?.max_damage;
+        if self.absorb_reinforcement(id, 1) == 0 {
+            return Some(false);
+        }
         let weapon = self.items.isolate(id);
         if weapon.damage < limit {
             weapon.damage += 1;

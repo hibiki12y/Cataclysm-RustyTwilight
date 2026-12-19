@@ -116,7 +116,7 @@ impl World<'_> {
             .worn
             .clothing
             .iter()
-            .filter_map(|id| self.armor_stats(self.items.batches[id].kind))
+            .filter_map(|&id| self.armor_instance_stats(id))
             .map(|armor| armor.encumbrance_on(part))
             .sum()
     }
@@ -134,11 +134,11 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn shield_stats(&self) -> Option<ArmorStats> {
-        self.armor_stats(self.instance(self.shield_instance()?)?.kind)
+        self.armor_instance_stats(self.shield_instance()?)
     }
 
     fn glove_stats(&self) -> Option<ArmorStats> {
-        self.armor_stats(self.instance(self.gloves_instance()?)?.kind)
+        self.armor_instance_stats(self.gloves_instance()?)
     }
 
     pub fn arm_encumbrance(&self, side: Side) -> u32 {

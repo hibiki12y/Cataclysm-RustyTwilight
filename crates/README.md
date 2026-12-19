@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.86.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.87.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1146,6 +1146,20 @@ cargo run --quiet --locked -- --load cargo-v086.json --replay 'gk$y'
 
 예제는 구동계가 없는 간이 차체입니다. 화면에는 전체 부품 번호를 1부터 표시합니다. JSON의 `cargo_parts`와 `cooling_parts`는 0부터 세는 전체 부품 번호, `vehicle.hold`는 적재칸만 0부터 세는 순번입니다. v0.85.0까지의 저장은 종전의 적재 한도와 온도 규칙을 유지합니다.
 
+## 옷 한 벌만 몸에 맞추기
+
+**,** 또는 **;**로 물품 목록을 열고 옷 번호를 고릅니다. **M**은 손상이 있으면 수선하고, 치수를 조절할 수 있으면 맞추고, 그다음 보강을 시도합니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 61 --shelter-item loincloth --replay ',12' --save sewing-v087.json
+cargo run --quiet --locked -- --load sewing-v087.json --replay 'm' --save fitted-v087.json
+cargo run --quiet --locked -- --load fitted-v087.json --replay ''
+```
+
+시드 61에서는 천 조각 하나와 실 한 번 분량을 써서 12번 옷만 맞춥니다. 13번 옷은 원래 치수를 유지합니다. 새로 만든 일반 맞춤형 의류는 이미 몸에 맞으므로 손상되지 않았다면 바로 보강할 수 있습니다.
+
+[재봉 검사](crt-core/tests/crafting/tailoring.rs)는 실제 장비 번호, 중단한 작업의 남은 시간과 재료를 대조합니다. 후드티의 부담은 맞춤 전 12에서 6으로 줄어듭니다. 보강하면 원단의 타격 저항은 3에서 4로 오르고 착용자에게 적용되는 방호력은 3으로 유지됩니다. 옷이 마모되면 보강이 먼저 사라집니다. `NO_RESIZE` 제작과 분해 시 기존 옷의 치수를 이어받는 경우도 구분합니다. 작은 체격을 위한 별도 치수와 추가 개선 없이 연습만 하는 단계는 지원하지 않습니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1724,7 +1738,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.86.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.85.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.87.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.86.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

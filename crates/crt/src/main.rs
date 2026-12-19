@@ -2558,13 +2558,17 @@ fn report(game: &Mission) -> serde_json::Value {
                 if game.survival {
                     instance["handling_cost"] = json!(game.world.handling_cost(it.id));
                     instance["two_handed"] = json!(game.world.is_two_handed(it.id));
-                    if let Some(stats) = game.world.armor_stats(it.kind) {
+                    if let Some(stats) = game.world.armor_instance_stats(it.id) {
                         let side = if it.equipped && stats.is_shield() {
                             game.world.shield_side()
                         } else {
                             None
                         };
                         instance["armor"] = armor_report(stats, side);
+                        if game.world.tailoring_enabled() {
+                            instance["armor"]["alterations"] =
+                                json!(game.world.garment_adjustments(it.id));
+                        }
                         if let Some(profile) = game
                             .world
                             .armor_profile(it.kind)

@@ -284,3 +284,6 @@ fn nested_recipes_keep_the_spike_but_never_refund_the_tape() {
     );
     resume(&start, &w);
 }
+
+#[path = "tailoring.rs"]
+mod tailoring;
