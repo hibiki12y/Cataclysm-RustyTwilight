@@ -1,6 +1,9 @@
 //! A migrant keeps its native map and spawn slot for regeneration, even
 //! when it dies elsewhere. A local slot orders turns and identifies bodies.
+mod hordes;
 mod pursuit;
+pub use hordes::HordeSighting;
+pub(super) use hordes::Hordes;
 
 use super::{ensure, Context, Deserialize, Lifecycle, Monster, Result, Serialize, World};
 pub(super) use pursuit::Pursuit;
@@ -76,14 +79,31 @@ impl<'a> World<'a> {
     pub(in crate::world) fn route_original_monsters(
         &self,
         maps: &mut BTreeMap<&str, World<'a>>,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         let Some(state) = &self.lifecycle else {
-            return Ok(());
+            return Ok(0);
         };
+        let mut deployed = 0;
         let mut away = BTreeMap::<&str, BTreeSet<usize>>::new();
         let mut incoming = BTreeMap::<&str, Vec<Monster>>::new();
         for (dest, pop) in &state.zones {
             for (&slot, home) in &pop.visitors {
+                if home.zone == hordes::ORIGIN {
+                    ensure!(
+                        (VISITOR..2 * VISITOR).contains(&slot)
+                            && home.born == 0
+                            && self.advanced_tactics_enabled(),
+                        "invalid horde visitor"
+                    );
+                    let roster = state
+                        .hordes
+                        .as_ref()
+                        .context("horde visitor without roster")?;
+                    let actor = roster.original(self.map.catalog(), home.slot, slot)?;
+                    incoming.entry(dest).or_default().push(actor);
+                    deployed += 1;
+                    continue;
+                }
                 ensure!(
                     self.advanced_tactics_enabled()
                         && home.zone != *dest
@@ -127,6 +147,6 @@ impl<'a> World<'a> {
             let dest = maps.get_mut(id).context("unknown migration destination")?;
             dest.zombies.extend(actors);
         }
-        Ok(())
+        Ok(deployed)
     }
 }

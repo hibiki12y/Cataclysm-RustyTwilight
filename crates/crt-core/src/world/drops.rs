@@ -29,6 +29,22 @@ impl Catalog {
         self.physical_loot(kind, entries)
     }
 
+    pub(super) fn held_loot(
+        &self,
+        def: &crate::MonsterDefinition,
+        seed: u64,
+    ) -> Result<Vec<(Item, u16)>> {
+        match def
+            .tactics
+            .monster_weapon
+            .as_deref()
+            .filter(|g| self.item_groups.contains(g))
+        {
+            Some(group) => self.monster_weapon_loot(group, seed),
+            None => Ok(Vec::new()),
+        }
+    }
+
     pub(super) fn monster_weapon_loot(&self, group: &str, seed: u64) -> Result<Vec<(Item, u16)>> {
         let entries =
             self.roll_death_drops(Some(group), &[], &mut Random(seed ^ 0x7765_6170_6f6e_7301))?;

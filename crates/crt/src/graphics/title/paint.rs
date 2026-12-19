@@ -226,7 +226,7 @@ impl Title {
             }
             Page::Create => {
                 for (i, field) in Field::ALL.into_iter().enumerate() {
-                    let y = 118 + 67 * i as i32;
+                    let y = 117 + 63 * i as i32;
                     let selected = i == self.index;
                     let value =
                         self.draft

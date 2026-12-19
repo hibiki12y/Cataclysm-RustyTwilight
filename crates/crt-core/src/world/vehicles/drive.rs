@@ -176,6 +176,9 @@ impl World<'_> {
         }
         *next.vehicle_mut(id) = v;
         next.refresh_vehicle_sight();
+        if next.active_zone() != self.active_zone() {
+            next.arrive_hordes();
+        }
         if next.active_zone() == self.active_zone() && next.player != self.player {
             next.rider_scent(self.player);
         }

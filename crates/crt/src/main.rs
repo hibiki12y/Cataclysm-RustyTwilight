@@ -31,7 +31,7 @@ const NAME: &str = "Cataclysm: Rusty Twilight";
 const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select data/json";
 
 const HELP: &str =
-    "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--campaign] [--encounter MAP_ID]
+    "crt [--data-dir PATH] [--lang ko|en] [--seed N|random] [--survival] [--campaign] [--wandering-hordes] [--encounter MAP_ID]
     [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
@@ -73,6 +73,9 @@ const HELP: &str =
                    choose with Enter and close with Esc.
   --seed N|random  Choose a valley, map preview or encounter seed (u64)
   --survival       Start the valley with gear and three zombie types (default seed 42).
+  --wandering-hordes   Enable wandering zombie hordes in a new --campaign.
+                   Loud gunfire attracts nearby groups. Open m to check signs.
+                   The choice is saved in the campaign and defaults to off.
   --campaign       Explore beyond the valley without a relay deadline. Enables
                    survival, injuries, combat and ranged weapons. Default seed 42.
                    Open m for the region map. Use g to select east, south, west,
@@ -414,6 +417,7 @@ fn main() -> Result<()> {
     let mut spawns = None;
     let mut survival = false;
     let mut campaign = false;
+    let mut wandering_hordes = false;
     let mut powers = mission::PowerOptions::default();
     let mut clock = mission::ClockStart::default();
     let mut injuries = false;
@@ -730,6 +734,14 @@ fn main() -> Result<()> {
                 powers.arcana = true;
                 continue;
             }
+            Some("--wandering-hordes") => {
+                ensure!(
+                    !wandering_hordes,
+                    "--wandering-hordes can only be used once"
+                );
+                wandering_hordes = true;
+                continue;
+            }
             Some("--campaign") => {
                 ensure!(!campaign, "--campaign can only be used once");
                 campaign = true;
@@ -984,6 +996,10 @@ fn main() -> Result<()> {
         quest_id.is_none() || (campaign && site.is_none()),
         "--quest-id requires --campaign without --site"
     );
+    ensure!(
+        !wandering_hordes || campaign && load_path.is_none() && !compatibility.world,
+        "--wandering-hordes requires a new --campaign without --load or --import-bn-world"
+    );
     ensure!(site.is_none() || campaign, "--site requires --campaign");
     if campaign {
         ensure!(
@@ -1189,6 +1205,7 @@ fn main() -> Result<()> {
     let start = |data: &Catalog| Start {
         campaign,
         campaign_rules: mission::CampaignRules::default(),
+        wandering_hordes,
         powers,
         hazard,
         site: site.as_deref(),
@@ -1887,6 +1904,18 @@ fn report(game: &Mission) -> serde_json::Value {
     }
     if game.campaign.is_some() {
         result["campaign"] = true.into();
+        if game.world.hordes_enabled() {
+            result["hordes"] = json!(game
+                .world
+                .horde_sightings()
+                .into_iter()
+                .map(|entry| json!({
+                    "region":[entry.region.x,entry.region.y],
+                    "source":if entry.large.is_some(){"seen"}else{"rumor"},
+                    "large":entry.large,
+                }))
+                .collect::<Vec<_>>());
+        }
         if game.world.traps_enabled() {
             let world = &game.world;
             result["traps"] = json!({
@@ -2327,6 +2356,7 @@ fn report(game: &Mission) -> serde_json::Value {
         result[actors] = world
             .monsters()
             .iter()
+            .filter(|m| !world.from_horde(m) || world.can_see(m.position))
             .map(|m| {
                 let mut actor = json!({
                     "id": m.kind.id(), "position": [m.position.x,m.position.y], "hp": m.hp,

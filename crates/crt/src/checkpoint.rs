@@ -81,6 +81,7 @@ enum Revision {
     Radiation,
     Implants,
     NativeActors,
+    Hordes,
 }
 
 impl Revision {
@@ -140,6 +141,7 @@ impl Revision {
             "0.60.0" => Self::Radiation,
             "0.61.0" => Self::Implants,
             "0.62.0" => Self::NativeActors,
+            "0.63.0" => Self::Hordes,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -160,6 +162,8 @@ pub(crate) struct Checkpoint {
     pub(crate) campaign: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     campaign_rules: Option<crate::mission::CampaignRules>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    wandering_hordes: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -502,6 +506,13 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         game.campaign_rules.is_some() == (game.campaign && revision >= Revision::Provisions),
         "invalid campaign rules version"
     );
+    ensure!(
+        !game.wandering_hordes
+            || game
+                .campaign_rules
+                .is_some_and(|r| r >= crate::mission::CampaignRules::Hordes),
+        "invalid wandering horde setting"
+    );
     if let Some(rules) = game.campaign_rules {
         use crate::mission::CampaignRules;
         let introduced = match rules {
@@ -547,6 +558,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Radiation => Revision::Radiation,
             CampaignRules::Implants => Revision::Implants,
             CampaignRules::NativeActors => Revision::NativeActors,
+            CampaignRules::Hordes => Revision::Hordes,
         };
         ensure!(
             introduced <= revision,
@@ -1019,6 +1031,7 @@ pub fn restore_authorized<'a>(
             .and_then(|setup| setup.imported.as_ref()),
         seed: saved.seed,
         campaign: saved.campaign,
+        wandering_hordes: saved.wandering_hordes,
         powers: saved.powers,
         character: saved.character.as_ref(),
         campaign_rules: saved
@@ -1175,6 +1188,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         seed: session.initial.seed(),
         campaign: session.initial.campaign.is_some(),
         campaign_rules: session.initial.campaign.as_ref().map(|c| c.rules),
+        wandering_hordes: session.initial.world.hordes_enabled(),
         sleeping: session.sleeping,
         character: session
             .initial

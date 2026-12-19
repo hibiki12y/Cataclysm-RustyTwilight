@@ -380,6 +380,62 @@ mod tests {
         }
     }
 
+    /// Re-checksum both setting changes and roster edits. Neither opening
+    /// a campaign nor changing its save revision can silently add a horde.
+    #[test]
+    fn horde_choice_and_seeded_roster_must_agree() {
+        use crate::mission::{CampaignRules, Start};
+        use std::path::Path;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(crt_core::Survivor::new(&data)),
+            ..Default::default()
+        };
+        let open = |s: Start| Session::new(s.build(&data, Some(&maps)).unwrap());
+        for (rules, enabled) in [
+            (CampaignRules::Traps, false),
+            (CampaignRules::Hordes, false),
+            (CampaignRules::Hordes, true),
+        ] {
+            let session = open(Start {
+                campaign_rules: rules,
+                wandering_hordes: enabled,
+                ..start
+            });
+            let bytes = checkpoint::encode(&data, &session).unwrap();
+            let load = |b: &[u8]| checkpoint::decode_with_maps(b, &data, &maps);
+            let restored = load(&bytes).unwrap();
+            assert_eq!(restored.mission.world.hordes_enabled(), enabled);
+            assert_eq!(checkpoint::encode(&data, &restored).unwrap(), bytes);
+            for edit in 0..if enabled { 4 } else { 1 } {
+                let mut raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                let game = &mut raw["game"];
+                match edit {
+                    0 => game["wandering_hordes"] = (!enabled).into(),
+                    1 => game["version"] = "0.59.0".into(),
+                    2 => {
+                        game["state"]["world"]["lifecycle"]["hordes"]["packs"][0]["interest"] =
+                            101.into()
+                    }
+                    _ => game["state"]["world"]["lifecycle"]["hordes"] = serde_json::Value::Null,
+                }
+                let mut file: FileContents = serde_json::from_value(raw).unwrap();
+                file.checksum = checksum(&serde_json::to_vec(&file.game).unwrap());
+                assert!(load(&serde_json::to_vec(&file).unwrap()).is_err());
+            }
+        }
+        assert!(Start {
+            campaign_rules: CampaignRules::Traps,
+            wandering_hordes: true,
+            ..start
+        }
+        .build(&data, Some(&maps))
+        .is_err());
+    }
+
     /// Clear the optional command tail while keeping the live state intact.
     /// A restore must not simulate the missing turns or lose the last cost.
     #[test]

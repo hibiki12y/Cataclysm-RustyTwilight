@@ -346,3 +346,82 @@ fn wait_screen_does_not_hide_an_armed_grenade() {
         assert!(screen.contains(lang.text("폭발", "Detonation")), "{screen}");
     });
 }
+
+/// A real Glock shot should bring more zombies than a quiet hour at the
+/// shelter. Only the nearby rumor and visible arrivals may reach either UI.
+#[test]
+fn wandering_hordes_follow_a_real_shot_and_resume_the_paused_map() {
+    let (data, maps) = populated_catalog();
+    let make = || {
+        Session::new(
+            Start {
+                campaign: true,
+                wandering_hordes: true,
+                seed: Some(42),
+                survivor: Some(Survivor::new(data)),
+                ranged_kit: Some("glock_19"),
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap(),
+        )
+    };
+    let mut quiet = make();
+    let mut loud = make();
+    let count = |game: &Session| {
+        game.mission
+            .world
+            .monsters()
+            .iter()
+            .filter(|m| game.mission.world.from_horde(m))
+            .count()
+    };
+    let initial = crate::report(&loud.mission);
+    assert_eq!(initial["hordes"], serde_json::json!([]));
+    assert_eq!(count(&loud), 0);
+    quiet.replay("~3").unwrap();
+    assert_eq!(count(&quiet), 0);
+    loud.replay(":*6.~3").unwrap();
+    assert_eq!(count(&loud), 4);
+    let report = crate::report(&loud.mission);
+    assert_eq!(
+        report["hordes"],
+        serde_json::json!([{"region":[0,1],"source":"rumor","large":null}])
+    );
+    let live = &loud.mission.world;
+    assert_eq!(
+        report["monsters"].as_array().unwrap().len(),
+        live.monsters()
+            .iter()
+            .filter(|m| !live.from_horde(m) || live.can_see(m.position))
+            .count()
+    );
+    let elapsed = live.elapsed_moves();
+    loud.key('m').unwrap();
+    screens(&loud, |lang, screen| {
+        for (ko, en) in [
+            ("z 무리", "z horde"),
+            ("Z 큰 무리", "Z large horde"),
+            ("? 이웃 소문", "? rumor"),
+            ("일시 정지", "PAUSED"),
+        ] {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        }
+        assert!(
+            screen
+                .lines()
+                .any(|line| line.contains(" ? ") && !line.contains("Z ")),
+            "{screen}"
+        );
+    });
+    assert_eq!(loud.mission.world.elapsed_moves(), elapsed);
+    let bytes = crate::checkpoint::encode(data, &loud).unwrap();
+    let mut next = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(crate::checkpoint::encode(data, &next).unwrap(), bytes);
+    assert_eq!(crate::report(&next.mission), report);
+    loud.replay("m~2").unwrap();
+    next.replay("m~2").unwrap();
+    assert_eq!(crate::report(&loud.mission), crate::report(&next.mission));
+    next.key('r').unwrap();
+    assert_eq!(crate::report(&next.mission), initial);
+}

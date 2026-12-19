@@ -23,9 +23,10 @@ pub(super) enum Field {
     Skill,
     Level,
     Points,
+    Hordes,
 }
 impl Field {
-    pub(super) const ALL: [Self; 8] = [
+    pub(super) const ALL: [Self; 9] = [
         Self::Seed,
         Self::Scenario,
         Self::Profession,
@@ -34,6 +35,7 @@ impl Field {
         Self::Skill,
         Self::Level,
         Self::Points,
+        Self::Hordes,
     ];
     pub(super) fn label(self, language: Language) -> &'static str {
         use Field::*;
@@ -46,6 +48,7 @@ impl Field {
             Skill => ("기술 선택", "Skill"),
             Level => ("구매 레벨", "Buy levels"),
             Points => ("포인트 규칙", "Point rules"),
+            Hordes => ("떠도는 무리", "Wandering hordes"),
         };
         language.text(ko, en)
     }
@@ -102,6 +105,7 @@ impl Creator {
         let start = Start {
             seed: Some(draft.seed()?),
             campaign: true,
+            wandering_hordes: draft.wandering_hordes,
             combat: true,
             ranged: true,
             injury_start: Some(InjuryStart::default()),
@@ -116,6 +120,7 @@ impl Creator {
 pub(super) struct Draft {
     pub seed_input: String,
     pub editing: bool,
+    pub wandering_hordes: bool,
     pub options: CharacterOptions,
     pub skill: String,
 }
@@ -125,6 +130,7 @@ impl Default for Draft {
         Self {
             seed_input: "42".into(),
             editing: false,
+            wandering_hordes: false,
             options: CharacterOptions::default(),
             skill: "survival".into(),
         }
@@ -234,6 +240,7 @@ impl Draft {
                 }
             }
             Points => opts.freeform = !opts.freeform,
+            Hordes => self.wandering_hordes = !self.wandering_hordes,
         }
     }
 
@@ -280,6 +287,12 @@ impl Draft {
                 tr("선택한 기술", "Selected skills"),
                 o.skills.len()
             ),
+            Hordes => if self.wandering_hordes {
+                tr("켜짐", "On")
+            } else {
+                tr("꺼짐", "Off")
+            }
+            .into(),
             Points => if o.freeform {
                 tr("자유 설정", "Freeform")
             } else {

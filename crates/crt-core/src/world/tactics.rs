@@ -48,6 +48,18 @@ impl Timers {
     pub(super) fn release_grip(&mut self) {
         self.holding_until = 0;
     }
+    pub(super) fn can_rejoin_horde(&self, now: u64) -> bool {
+        #[cfg(feature = "lua")]
+        if self.lua.is_some() {
+            return false;
+        }
+        !self.disarmed
+            && self.holding_until <= now
+            && self.stunned_until <= now
+            && self.down_until <= now
+            && self.ready.values().all(|deadline| *deadline <= now)
+    }
+
     pub(super) fn empty(&self) -> bool {
         #[cfg(feature = "lua")]
         if self.lua.is_some() {

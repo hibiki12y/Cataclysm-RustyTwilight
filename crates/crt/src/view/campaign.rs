@@ -257,6 +257,17 @@ impl View {
             );
             return lines;
         }
+        let sightings = game.world.horde_sightings();
+        let marker = |region| {
+            sightings
+                .iter()
+                .find(|s| s.region == region)
+                .map(|s| match s.large {
+                    Some(true) => 'Z',
+                    Some(false) => 'z',
+                    None => '?',
+                })
+        };
         let visited: HashSet<_> = game.visited_regions().collect();
         let exits = exits(game);
         let selected = exits
@@ -298,10 +309,11 @@ impl View {
                     .checked_add(dx)
                     .zip(here.y.checked_add(dy))
                     .map(|(x, y)| RegionCoord::new(x, y));
-                let (color, glyph) = match coord {
-                    Some(p) if p == here => (AMBER, '@'),
-                    Some(p) if visited.contains(&p) => (MINT, '●'),
-                    Some(p) if exits.iter().any(|e| e.destination == p) => (WATER, '+'),
+                let (color, glyph) = match (coord, coord.and_then(marker)) {
+                    (Some(p), _) if p == here => (AMBER, '@'),
+                    (_, Some(glyph)) => (RUST, glyph),
+                    (Some(p), _) if visited.contains(&p) => (MINT, '●'),
+                    (Some(p), _) if exits.iter().any(|e| e.destination == p) => (WATER, '+'),
                     _ => (DIM, '·'),
                 };
                 if selected.is_some_and(|e| Some(e.destination) == coord) {
@@ -392,7 +404,18 @@ impl View {
                 fit_name(&line, usize::from(cols)),
             ));
         }
-        lines.push(String::new());
+        if game.world.hordes_enabled() {
+            let here_marker = marker(here)
+                .map(|key| format!(" @ {key}  "))
+                .unwrap_or_default();
+            let text = tr(
+                "z 무리  Z 큰 무리  ? 이웃 소문",
+                "z horde  Z large horde  ? rumor",
+            );
+            lines.push(self.paint(RUST, format!("  {here_marker}{text}")));
+        } else {
+            lines.push(String::new());
+        }
         if !game.phase.finished() {
             lines.push(
                 tr(

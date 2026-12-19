@@ -211,6 +211,15 @@ impl Frontier {
         )
     }
 
+    /// Center of the three-by-three city in this arterial strip.
+    pub(crate) fn city_center(&self, coord: RegionCoord) -> RegionCoord {
+        let (x, y) = self.offsets(coord);
+        RegionCoord::new(
+            coord.x.saturating_sub(x as i32),
+            coord.y.saturating_sub(y as i32),
+        )
+    }
+
     pub fn kind(&self, coord: RegionCoord) -> RegionKind {
         if coord == RegionCoord::VALLEY {
             return RegionKind::Valley;

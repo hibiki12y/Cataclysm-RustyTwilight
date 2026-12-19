@@ -523,6 +523,9 @@ impl World<'_> {
         if s.layered && volume > passages::STAIR_LOSS {
             self.pass_sound(&field, at);
         }
+        if volume >= 110 {
+            self.signal_hordes(position, volume, at);
+        }
         if volume >= 95 && self.advanced_tactics_enabled() {
             self.rally_packs(position, at, |p| field.get(&p).copied().unwrap_or(0));
         }

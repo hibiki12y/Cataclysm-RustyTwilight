@@ -54,7 +54,7 @@ fn shortcuts_follow_the_current_page() {
     assert_eq!(title.event(key(Keycode::RETURN)), Some(Action::Confirm));
     title.page = Page::Create;
     assert_eq!(title.event(key(Keycode::KP_2)), Some(Action::Digit('2')));
-    assert_eq!(title.event(key(Keycode::UP)), Some(Action::Focus(7)));
+    assert_eq!(title.event(key(Keycode::UP)), Some(Action::Focus(8)));
     title.index = 1;
     assert_eq!(title.event(key(Keycode::KP_2)), None);
     assert_eq!(
@@ -146,4 +146,21 @@ fn new_game_and_resume_match_the_displayed_survivor() {
     assert_eq!(restored.mission.character(), Some(&profile));
     assert_eq!(restored.mode, crate::controls::Mode::Character);
     assert_eq!(checkpoint::encode(&c.data, &restored).unwrap(), bytes);
+}
+
+/// The last creation option mirrors BN's default. Toggling it starts
+/// an opt-in campaign and never changes the character's point pool.
+#[test]
+fn new_campaign_can_choose_wandering_hordes() {
+    let c = creator();
+    let mut draft = Draft::default();
+    draft.normalize(c);
+    let before = draft.preview(c).unwrap().points.skills;
+    assert_eq!(draft.value(c, Field::Hordes, Language::En), "Off");
+    draft.change(c, Field::Hordes, 1);
+    assert_eq!(draft.value(c, Field::Hordes, Language::Ko), "켜짐");
+    assert!(c.session(&draft).unwrap().mission.world.hordes_enabled());
+    assert_eq!(draft.preview(c).unwrap().points.skills, before);
+    draft.change(c, Field::Hordes, -1);
+    assert!(!c.session(&draft).unwrap().mission.world.hordes_enabled());
 }

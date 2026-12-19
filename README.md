@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.62.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.63.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -670,6 +670,18 @@ cargo run --quiet --locked -- --load wounds-v062.json --replay '.'
 
 Check `injuries.parts.arm_l.bleed_seconds` for the time left on a bleeding left arm. The injured survivor in this example starts on the ground and spends two seconds. The timer drops from 123 to 121.
 
+## Compare a quiet hour with a gunshot
+
+Pass `--wandering-hordes` when starting a new campaign to let groups outside the active region follow sounds. The option is off by default.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --wandering-hordes --ranged-kit glock_19 --replay '~3'
+cargo run --quiet --locked -- --campaign --seed 42 --wandering-hordes --ranged-kit glock_19 --replay ':*6.~3' --save noise-v063.json
+cargo run --quiet --locked -- --load noise-v063.json --replay '~3'
+```
+
+Wait quietly for one hour, then repeat the experiment on the same seed with a single shot to the east. The second report shows a rumor to the south at `[0,1]` under `hordes`. Reload to wait another hour.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -1161,7 +1173,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.62.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.63.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

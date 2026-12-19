@@ -8,6 +8,14 @@ use crate::{Direction, ZombieStats};
 use std::collections::VecDeque;
 
 impl Monster<'_> {
+    pub(in crate::world) fn horde_destination(&mut self, goal: Point, now: u64, interest: u8) {
+        if self.position != goal && self.definition.is_some_and(pack) {
+            let turns = u64::from(distance(self.position, goal)) + u64::from(interest);
+            self.timers.rally =
+                Some((goal, now.saturating_add((turns * super::SECOND).min(RALLY))));
+        }
+    }
+
     pub fn rally_destination(&self, now: u64) -> Option<Point> {
         let (p, until) = self.timers.rally?;
         (now < until && self.position != p).then_some(p)

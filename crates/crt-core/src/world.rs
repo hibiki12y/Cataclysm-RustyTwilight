@@ -49,7 +49,7 @@ pub use items::{
     BatteryState, FoodState, Freshness, Item, ItemInstance, LiquidStack, RangedWeaponState,
     WeaponCondition,
 };
-pub use lifecycle::{ButcheryReport, Corpse};
+pub use lifecycle::{ButcheryReport, Corpse, HordeSighting};
 pub use magic::{SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus};
 pub use martial::ActiveBuff;
 pub use mobility::Posture;
@@ -887,6 +887,7 @@ impl<'a> World<'a> {
         self.use_oxygen(turns);
         self.advance_environment(start);
         self.advance_lifecycle(start, false);
+        self.advance_hordes(start);
         self.advance_settlement(start);
         self.spend_lamp_power(elapsed);
         self.advance_needs(start);

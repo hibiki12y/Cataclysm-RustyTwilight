@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.62.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.63.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -664,6 +664,18 @@ cargo run --quiet --locked -- --load wounds-v062.json --replay '.'
 
 `injuries.parts.arm_l.bleed_seconds`는 왼팔의 남은 출혈 시간입니다. 예제 인물은 넘어진 상태에서 2초를 써서 출혈 시간이 123초에서 121초로 줄어듭니다.
 
+## 총성이 무리를 부르는지 비교하기
+
+새 캠페인에서 `--wandering-hordes`를 지정하면 지역 밖의 무리도 소리를 좇아 움직입니다. 기본 설정에서는 꺼져 있습니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --wandering-hordes --ranged-kit glock_19 --replay '~3'
+cargo run --quiet --locked -- --campaign --seed 42 --wandering-hordes --ranged-kit glock_19 --replay ':*6.~3' --save noise-v063.json
+cargo run --quiet --locked -- --load noise-v063.json --replay '~3'
+```
+
+같은 시드에서 첫 번째는 한 시간 조용히 기다리고, 두 번째는 동쪽으로 권총 한 발을 쏜 뒤 같은 시간 동안 기다립니다. 두 번째 결과의 `hordes`에는 남쪽 `[0,1]`에서 들려온 소문이 표시됩니다. 한 시간 더 기다리면 유입이 이어집니다.
+
 ## 대피소에서 다른 구역으로 가기
 
 생존 임무에 `--sector cave`를 붙이고 대피소에서 **>**를 누르면 동굴로 들어갑니다.
@@ -1140,7 +1152,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.62.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.63.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

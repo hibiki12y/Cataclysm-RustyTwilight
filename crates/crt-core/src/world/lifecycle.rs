@@ -3,6 +3,7 @@
 
 mod harvest;
 mod migration;
+pub use migration::HordeSighting;
 mod restore;
 
 use super::{Monster, World, MOVES_PER_TURN};
@@ -58,6 +59,8 @@ pub(super) struct Lifecycle {
     zones: BTreeMap<String, Population>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pursuits: BTreeMap<String, migration::Pursuit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hordes: Option<migration::Hordes>,
 }
 
 fn distance(a: Point, b: Point) -> u16 {
@@ -214,6 +217,7 @@ impl World<'_> {
             seed,
             zones: BTreeMap::from([(self.active_zone().into(), Population::new(0))]),
             pursuits: BTreeMap::new(),
+            hordes: None,
         });
         Ok(())
     }

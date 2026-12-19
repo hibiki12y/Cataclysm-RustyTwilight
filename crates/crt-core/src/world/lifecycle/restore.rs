@@ -26,8 +26,13 @@ impl World<'_> {
             .flat_map(|z| z.changed.values())
             .map(|f| u64::from(f.revivals))
             .sum();
+        let hordes = saved.restored_hordes(
+            self.lifecycle.as_ref().expect("enabled"),
+            self.elapsed_moves,
+        )?;
         self.lifecycle = Some(Lifecycle {
             seed,
+            hordes,
             ..saved.clone()
         });
         Ok(revivals)

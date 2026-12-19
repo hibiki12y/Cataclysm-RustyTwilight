@@ -317,6 +317,23 @@ impl MonsterGroups {
         bail!("unknown or cyclic monster group {next}")
     }
 
+    /// The BN submap loop increments its draw index while each draw also
+    /// reduces the remaining population by the pack's full cost.
+    pub(crate) fn horde_population(
+        &self,
+        mut remaining: u64,
+        rng: &mut Random,
+    ) -> Result<Vec<Spawn>> {
+        let mut rolls = SpawnRolls::default();
+        if self.contains("GROUP_ZOMBIE") {
+            while remaining > 0 {
+                let cost = self.draw_pack("GROUP_ZOMBIE", Point { x: 0, y: 0 }, rng, &mut rolls)?;
+                remaining = remaining.saturating_sub(cost.saturating_add(1));
+            }
+        }
+        Ok(rolls.spawns)
+    }
+
     /// Draw once at one spawn point. A subgroup's pack rolls its children independently.
     /// A leaf's pack is one result with several creatures and can overspend the budget.
     pub(super) fn draw_pack(

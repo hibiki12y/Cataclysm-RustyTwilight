@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.62.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.63.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -812,6 +812,20 @@ cargo run --quiet --locked -- --load wounds-v062.json --replay '.'
 
 [인물 변환 검사](crt-core/tests/bn_world.rs)는 생존자의 부상·집중도·수련 진척과 물품 손상, 주민의 장비와 생리 수치, 차량 소유와 절도 시각, 몬스터의 속도·우호도·공격 대기 시간을 대조합니다. 변환할 수 없는 효과와 별도 모드의 동작을 모두 복원하지는 않습니다.
 
+## 총성이 무리를 부르는지 비교하기
+
+새 캠페인에서 `--wandering-hordes`를 지정하면 지역 밖의 무리도 소리를 좇아 움직입니다. 기본 설정에서는 꺼져 있습니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --wandering-hordes --ranged-kit glock_19 --replay '~3'
+cargo run --quiet --locked -- --campaign --seed 42 --wandering-hordes --ranged-kit glock_19 --replay ':*6.~3' --save noise-v063.json
+cargo run --quiet --locked -- --load noise-v063.json --replay '~3'
+```
+
+같은 시드에서 첫 번째는 한 시간 조용히 기다리고, 두 번째는 동쪽으로 권총 한 발을 쏜 뒤 같은 시간 동안 기다립니다. 두 번째 결과의 `hordes`에는 남쪽 `[0,1]`에서 들려온 소문이 표시됩니다. 한 시간 더 기다리면 유입이 이어집니다.
+
+[무리 검사](crt-core/src/world/lifecycle/migration/hordes/tests.rs)는 150초 주기의 이동, 지형과 소리, 유입과 지역 재방문, 사망과 부활을 확인합니다. 예제의 초기 124마리 중 한 시간 뒤 4마리, 두 시간 뒤 31마리가 지역에 들어옵니다. 소문은 위치를 대략적으로만 알려 주며 화면 밖 무리의 정확한 수는 숨깁니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1390,7 +1404,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.62.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.61.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.63.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.62.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

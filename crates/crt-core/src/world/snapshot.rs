@@ -328,7 +328,7 @@ impl<'a> World<'a> {
             }
             generated_zones.insert(area.id.as_str(), initial);
         }
-        next.route_original_monsters(&mut generated_zones)?;
+        generated += next.route_original_monsters(&mut generated_zones)?;
         for area in &s.zones {
             let initial = generated_zones
                 .remove(area.id.as_str())

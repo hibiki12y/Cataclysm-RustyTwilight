@@ -144,6 +144,7 @@ pub struct InjuryStart {
 pub struct Start<'s> {
     pub campaign: bool,
     pub campaign_rules: CampaignRules,
+    pub wandering_hordes: bool,
     pub powers: PowerOptions,
     pub site: Option<&'s str>,
     pub quest_giver: Option<&'s str>,
@@ -180,6 +181,13 @@ impl Start<'_> {
         data: &'a Catalog,
         maps: Option<&'a MapLibrary>,
     ) -> Result<Mission<'a>> {
+        ensure!(
+            !self.wandering_hordes
+                || self.campaign
+                    && self.campaign_rules >= CampaignRules::Hordes
+                    && !self.bn_import.is_some_and(|s| s.has_world()),
+            "wandering hordes require a new frontier campaign"
+        );
         ensure!(
             self.character.is_none()
                 || self.campaign && self.campaign_rules >= CampaignRules::Character,
@@ -557,6 +565,9 @@ impl Start<'_> {
                 } else {
                     game.start_community(data, self.quest_giver, self.quest_id)?;
                 }
+            }
+            if self.wandering_hordes {
+                game.world.enable_hordes()?;
             }
             if self.campaign_rules >= CampaignRules::Traps {
                 if game.campaign.as_ref().is_some_and(Campaign::starts_away) {

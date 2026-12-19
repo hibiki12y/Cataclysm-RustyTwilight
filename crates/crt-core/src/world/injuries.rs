@@ -705,6 +705,11 @@ impl World<'_> {
             self.search_traps();
             moves =
                 moves.saturating_add(super::movement::elapsed_at_speed(self.trap_delay(), speed));
+        }
+        if landing {
+            self.arrive_hordes();
+            // Either the survivor or an arriving monster can set off a
+            // fatal mine. Both still pay for completing the crossing.
             if self.hp == 0 {
                 self.advance_clock(Outcome::Waited, 0, moves, load);
                 return Ok(());
@@ -729,6 +734,7 @@ impl World<'_> {
             let slice = self.until_light_tick(slice);
             let slice = self.until_environment_tick(slice);
             let slice = self.until_revival(slice);
+            let slice = self.until_horde_tick(slice);
             let slice = self.until_detonation(self.elapsed_moves, slice);
             self.advance_clock(Outcome::Waited, 0, slice, load);
             moves -= slice;
