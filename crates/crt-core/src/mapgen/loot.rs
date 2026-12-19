@@ -116,6 +116,10 @@ pub(super) struct LootPlacement {
 }
 
 impl LootPlacement {
+    pub(super) fn below(&self, height: u16) -> bool {
+        self.y.bounds().0 >= height
+    }
+
     pub(super) fn validate(&self, (width, height): (u16, u16), catalog: &Catalog) -> Result<()> {
         self.x.check_axis("x", width)?;
         self.y.check_axis("y", height)?;

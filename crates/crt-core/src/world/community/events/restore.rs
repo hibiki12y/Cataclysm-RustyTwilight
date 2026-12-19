@@ -56,6 +56,20 @@ impl State {
             );
             last = Some(event.at);
             let id = event.giver;
+            if let Phase::Vault(topic) = event.phase {
+                let resident = actors
+                    .get(id.wrapping_sub(1) as usize)
+                    .context("unknown vault contact")?;
+                let mission = c
+                    .data
+                    .missions()
+                    .get(&event.mission)
+                    .context("unknown vault job")?;
+                ensure!(
+                    topic.available(mission, resident, actors.iter()),
+                    "invalid expedition contact"
+                );
+            }
             let n = actors
                 .get_mut(id.wrapping_sub(1) as usize)
                 .context("invalid mission giver")?;
@@ -90,6 +104,7 @@ impl State {
                     q.accepted_at = Some(event.at);
                     q.deadline = def.deadline(id, event.at);
                 }
+                Phase::Vault(_) => {}
                 Phase::Contact(target) => {
                     let contact = self
                         .npcs

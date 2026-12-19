@@ -596,6 +596,9 @@ impl Session<'_> {
             }
             if world.quest_contact(npc.id) {
                 info["contact_requested"] = json!(true);
+                if let Some(topic) = world.vault_topic(npc.id) {
+                    info["expedition_topic"] = json!(topic.id());
+                }
             }
             info["conversation"] = json!(world.talk_npc(npc.id).ok());
             #[cfg(feature = "lua")]

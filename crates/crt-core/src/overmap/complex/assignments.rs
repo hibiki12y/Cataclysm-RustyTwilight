@@ -262,6 +262,23 @@ impl<'a> Building<'a> {
                 use crate::community::Encounter;
                 let mut area = match kind {
                     Encounter::Office => Self::office_tower(data, maps, &sites, seed)?,
+                    Encounter::Necropolis => {
+                        let mut vault = Self::new(&sites, data, maps, "Necropolis", seed)?;
+                        if !step.underground_issuer() {
+                            vault.encounter = Some((
+                                crate::overmap::RegionCoord::new(
+                                    i32::try_from(route.len() + 1)?,
+                                    0,
+                                ),
+                                step.id.clone(),
+                            ));
+                        }
+                        route.push(vault);
+                        // Keep one instance of the captain's floor. The
+                        // operator's outdoor followups use separate sites.
+                        current = rules.radio_assignment();
+                        continue;
+                    }
                     Encounter::Cabin => Self::cult_cabin(data, maps, &sites, seed)?,
                     Encounter::SupplyDrop
                     | Encounter::Ranch

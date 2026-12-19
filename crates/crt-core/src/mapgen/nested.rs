@@ -176,6 +176,12 @@ impl Template {
         })
     }
 
+    pub(super) fn omit_external_rows(&mut self) {
+        let height = self.size.1;
+        self.spec.place_loot.retain(|rule| !rule.below(height));
+        self.fixtures.retain(|fixture| !fixture.below(height));
+    }
+
     pub(super) fn size(&self) -> Size {
         self.size
     }

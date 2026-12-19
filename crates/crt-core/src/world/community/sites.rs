@@ -22,6 +22,8 @@ pub(super) struct SitePlan {
     pub(super) report: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) negotiation: Option<super::supply::Terms>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub expedition: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -52,6 +54,7 @@ impl SitePlan {
             negotiation: None,
             report: (row["id"] == "MISSION_FREE_MERCHANTS_EVAC_3")
                 .then(|| row["end"]["update_mapgen"].clone()),
+            expedition: false,
             scenario: effects(&row["origins"])
                 .any(|v| v == "ORIGIN_GAME_START" || v == "ORIGIN_COMPUTER"),
             maps,
@@ -244,7 +247,8 @@ impl MissionDefinition {
     /// These records have a concrete issuer and an implemented start effect.
     /// Other BN updates still require terminals, underground floors or scripts.
     pub fn uses_mission_route(&self) -> bool {
-        self.site.placement.is_some()
+        self.site.expedition
+            || self.site.placement.is_some()
             || self.site.encounter.is_some()
             || self.site.route == Some(true)
             || matches!(
@@ -415,6 +419,7 @@ pub(crate) enum Encounter {
     Prototype,
     Cabin,
     Prison,
+    Necropolis,
 }
 
 impl MissionDefinition {
@@ -450,6 +455,9 @@ impl MissionDefinition {
     /// A lookup sees the current BN target even before a campaign selects
     /// a rule revision and applies the mission's start update.
     pub fn encounter_map(&self) -> Option<&str> {
+        if let Some(map) = self.necropolis_map() {
+            return Some(map);
+        }
         let (_, map, item) = self.encounter_spec()?;
         (self.site.maps.len() == 1
             && self.site.maps[0] == map

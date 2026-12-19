@@ -229,6 +229,10 @@ pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
 }
 
 impl Fixture {
+    pub(super) fn below(&self, height: u16) -> bool {
+        self.y.is_some_and(|y| y.bounds().0 >= height)
+    }
+
     pub(super) fn check(&self, size: Option<Size>, catalog: &Catalog) -> Result<()> {
         match size {
             Some((w, h)) => {

@@ -186,7 +186,13 @@ impl World<'_> {
             NpcAction::Persuade => self.negotiate(id, super::Approach::Persuade, report)?,
             NpcAction::Intimidate => self.negotiate(id, super::Approach::Intimidate, report)?,
             NpcAction::Talk if self.prospectus_contact(id) => self.issue_prospectus(report)?,
-            NpcAction::Talk => self.confirm_contact(id)?,
+            NpcAction::Talk => {
+                if let Some(topic) = self.vault_topic(id) {
+                    self.vault_dialogue(id, topic, report)?;
+                } else {
+                    self.confirm_contact(id)?;
+                }
+            }
             NpcAction::Follow => {
                 ensure!(
                     self.reputation(&faction).is_some_and(|r| r.likes >= 0),
@@ -307,6 +313,7 @@ impl World<'_> {
             NpcAction::Accept => {
                 let quest = npc.quest.as_ref().context("no mission")?;
                 ensure!(quest.status == QuestStatus::Offered, "no outstanding offer");
+                ensure!(self.expedition_offer(id), "missing expedition clearance");
                 let def = self.npc_quest(id).context("unknown mission")?;
                 ensure!(
                     def.goal != Goal::Unsupported,

@@ -201,7 +201,10 @@ impl World<'_> {
     }
 
     pub fn quest_contact(&self, id: u32) -> bool {
-        if self.prospectus_contact(id) || self.field_contact(id).is_some() {
+        if self.prospectus_contact(id)
+            || self.vault_topic(id).is_some()
+            || self.field_contact(id).is_some()
+        {
             return true;
         }
         self.npcs().any(|n| {
@@ -282,6 +285,11 @@ impl World<'_> {
             .and_then(|n| n.quest.as_ref())
             .and_then(|q| q.evidence.as_ref());
         match (goal, evidence) {
+            (Goal::KillType(_), _) => self
+                .npc(giver)
+                .and_then(|n| n.quest.as_ref())
+                .zip(self.npc_quest(giver))
+                .is_some_and(|(q, def)| def.underground_issuer() && q.kills >= def.kills),
             (Goal::Item { item, count: 1 }, _)
                 if self
                     .npc_quest(giver)

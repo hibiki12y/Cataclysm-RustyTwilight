@@ -521,3 +521,5 @@ mod terminal;
 mod ranch;
 
 mod supply;
+
+mod necropolis;

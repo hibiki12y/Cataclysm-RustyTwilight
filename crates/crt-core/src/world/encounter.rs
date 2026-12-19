@@ -120,6 +120,7 @@ enum Start {
     Encounter,
     Sector,
     Frontier(Point),
+    Vault,
 }
 
 impl<'a> World<'a> {
@@ -190,6 +191,10 @@ impl<'a> World<'a> {
         Self::from_populated(generated, seed, Start::Sector)
     }
 
+    pub(crate) fn from_vault(generated: GeneratedMap<'a>, seed: u64) -> Result<Self> {
+        Self::from_populated(generated, seed, Start::Vault)
+    }
+
     /// Place packs and supplies before checking the requested entrance.
     /// Routes into a site must agree on actor order and their seeded drops.
     pub fn from_frontier(generated: GeneratedMap<'a>, seed: u64, arrival: Point) -> Result<Self> {
@@ -252,9 +257,22 @@ impl<'a> World<'a> {
             !matches!(start, Start::Encounter) || !actors.is_empty(),
             "no room for any monsters on this map"
         );
+        // Random rectangles in the vault can hit solid rock. An item with
+        // no legal destination in the BN overflow radius does not spawn.
         for item in spawns.iter_mut().filter(|s| s.kind == SpawnKind::Item) {
-            item.position = item_position(&map, &passable, item)?;
-            occupied.insert(item.position);
+            match item_position(&map, &passable, item) {
+                Ok(position) => {
+                    item.position = position;
+                    occupied.insert(position);
+                }
+                Err(_) if matches!(start, Start::Vault) && map.at(item.position).is_some() => {
+                    item.count = 0;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if matches!(start, Start::Vault) {
+            spawns.retain(|s| s.kind != SpawnKind::Item || s.count > 0);
         }
         // Starting on a supply would silently skip automatic pickup.
         let player = if let Start::Frontier(point) = start {

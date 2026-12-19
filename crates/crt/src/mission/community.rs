@@ -27,7 +27,11 @@ impl<'a> Mission<'a> {
                 return None;
             }
             let key = rules.templates().get(quest_giver?)?.mission.as_deref()?;
-            matches!(rules.missions().get(key)?.goal, Goal::Assignment(_)).then_some(key)
+            let mission = rules.missions().get(key)?;
+            (matches!(mission.goal, Goal::Assignment(_))
+                || (campaign.rules >= super::CampaignRules::Necropolis
+                    && crt_core::community::MissionDefinition::vault_resident(key) == quest_giver))
+                .then_some(key)
         });
         let (rules, owner) = if campaign.rules < super::CampaignRules::Missions {
             (rules.legacy(), None)
@@ -37,7 +41,9 @@ impl<'a> Mission<'a> {
                 "field assignment needs its own site"
             );
             campaign.quest_id = Some(id.into());
-            if campaign.rules >= super::CampaignRules::SupplyDrop {
+            if campaign.rules >= super::CampaignRules::Necropolis {
+                rules.with_necropolis(id, quest_giver, data, campaign.maps, initial_seed)?
+            } else if campaign.rules >= super::CampaignRules::SupplyDrop {
                 rules.with_supply_drop(id, quest_giver, data, campaign.maps, initial_seed)?
             } else if campaign.rules >= super::CampaignRules::RanchProspectus {
                 rules.with_ranch_prospectus(id, quest_giver, data, campaign.maps, initial_seed)?
@@ -60,7 +66,11 @@ impl<'a> Mission<'a> {
         } else {
             (rules.standard(), None)
         };
-        let quest_giver = owner.as_deref().or(quest_giver);
+        let quest_giver = owner.as_deref().or(quest_giver).filter(|_| {
+            !selected
+                .and_then(|id| rules.missions().get(id))
+                .is_some_and(|q| q.underground_issuer())
+        });
         self.world.enable_community(&rules)?;
         let route = selected
             .and_then(|id| rules.missions().get(id))

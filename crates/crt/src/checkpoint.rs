@@ -134,6 +134,7 @@ enum Revision {
     OfficeTower,
     RanchProspectus,
     SupplyDrop,
+    Necropolis,
 }
 
 impl Revision {
@@ -246,6 +247,7 @@ impl Revision {
             "0.113.0" => Self::OfficeTower,
             "0.114.0" => Self::RanchProspectus,
             "0.115.0" => Self::SupplyDrop,
+            "0.116.0" => Self::Necropolis,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -715,6 +717,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::OfficeTower => Revision::OfficeTower,
             CampaignRules::RanchProspectus => Revision::RanchProspectus,
             CampaignRules::SupplyDrop => Revision::SupplyDrop,
+            CampaignRules::Necropolis => Revision::Necropolis,
         };
         ensure!(
             introduced <= revision,
@@ -1030,7 +1033,11 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 || game
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::MissionSites)
-                    && crt_core::community::ScenarioMission::supports(id))
+                    && crt_core::community::ScenarioMission::supports(id)
+                || game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Necropolis)
+                    && crt_core::community::MissionDefinition::vault_resident(id).is_some())
             && game.site.is_none()
             && !id.is_empty()
             && !id.chars().any(char::is_control)),

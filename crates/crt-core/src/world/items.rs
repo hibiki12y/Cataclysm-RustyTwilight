@@ -1041,6 +1041,9 @@ impl World<'_> {
     }
 
     pub fn armor_stats(&self, item: Item) -> Option<ArmorStats> {
+        if self.expedition_badge(item) {
+            return Some(ArmorStats::badge());
+        }
         if self.shield_gear {
             if let Some(shield) = self.map.catalog().blocking_armor(item) {
                 return Some(shield.0);

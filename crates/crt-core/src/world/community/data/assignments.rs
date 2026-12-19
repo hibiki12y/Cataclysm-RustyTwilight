@@ -351,6 +351,12 @@ impl CommunityCatalog {
         npc.mission = Some(id.into());
         let class = npc.class.clone();
         let mut current = Some(id.to_owned());
+        // A direct cull starts after the frequency hand-in. It must not
+        // infer previous contact with the communications officer.
+        let mut radio = self
+            .radio_assignment()
+            .filter(|_| id != super::super::necropolis::CULL)
+            .map(|q| q.id.clone());
         let mut enabled = std::collections::BTreeSet::new();
         while let Some(key) = current.filter(|key| enabled.insert(key.clone())) {
             let Some(def) = rules.missions.get_mut(&key) else {
@@ -386,7 +392,7 @@ impl CommunityCatalog {
                     });
                 }
             }
-            current = def.followup.clone();
+            current = def.followup.clone().or_else(|| radio.take());
         }
         for def in rules.missions.values_mut() {
             if !enabled.contains(&def.id) && matches!(def.goal, Goal::Assignment(_)) {
@@ -553,6 +559,62 @@ impl CommunityCatalog {
             .context("missing accounts mission")?
             .enable_encounter()?;
         source.with_mission_sites(id, giver, data, maps, seed)
+    }
+
+    /// The captain and the radio operator live in one underground special.
+    /// Their offers are made there, including when selected as a direct start.
+    pub fn with_necropolis(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        use super::super::necropolis::*;
+        let owner = chain_issuer(id, &self.0);
+        let underground = super::MissionDefinition::vault_resident(id).is_some();
+        if !underground && owner != Some("old_guard_rep") {
+            return self.with_supply_drop(id, giver, data, maps, seed);
+        }
+        let mut source = self.clone();
+        let rules = Arc::make_mut(&mut source.0);
+        for key in [LINK, LOCATE, CULL, REPEATER] {
+            let def = rules
+                .missions
+                .get_mut(key)
+                .context("missing expedition job")?;
+            ensure!(
+                def.necropolis_map().is_some(),
+                "unexpected expedition target"
+            );
+            def.site.encounter = Some(super::super::Encounter::Necropolis);
+        }
+        if !underground && id != LINK {
+            // Earlier representative jobs still use their original field sites.
+            rules
+                .missions
+                .get_mut(id)
+                .context("unknown expedition")?
+                .site
+                .expedition = true;
+        }
+        ensure!(
+            rules
+                .templates
+                .get(CAPTAIN)
+                .and_then(|t| t.mission.as_deref())
+                == Some(LOCATE)
+                && rules
+                    .templates
+                    .get(COMMO)
+                    .and_then(|t| t.mission.as_deref())
+                    == Some(REPEATER)
+                && rules.missions[LOCATE].followup.as_deref() == Some(CULL),
+            "missing vault expedition residents"
+        );
+        let (catalog, owner) = source.with_mission_sites(id, giver, data, maps, seed)?;
+        Ok((catalog, if underground { None } else { owner }))
     }
 
     /// Enable new start effects only in a selected chain. Earlier rule

@@ -522,7 +522,11 @@ impl View {
                                 })
                                 .map(|site| site.id.as_str())
                         });
-                    if let Some(map) = delivery {
+                    if def.underground_issuer() {
+                        if let Some(map) = def.encounter_map() {
+                            goal.push_str(&format!(" @ {map} (z=-2)"));
+                        }
+                    } else if let Some(map) = delivery {
                         goal.push_str(&format!(" @ {map}"));
                     }
                     let prefix = if menu.quest_index == 0 && world.quest_ready(npc.id) {
@@ -565,17 +569,51 @@ impl View {
                 }
             }
             let dialogue = menu.dialogue(world, npc);
-            if menu.input == Talk && world.quest_contact(npc.id) {
-                lines.push(line(if world.prospectus_contact(npc.id) {
-                    tr(". 목장 안내서 받기", ". Ask for the ranch prospectus")
+            let prompt = if menu.input == Talk && world.quest_contact(npc.id) {
+                use crt_core::community::VaultTopic;
+                Some(match world.vault_topic(npc.id) {
+                    Some(VaultTopic::Marshal) => tr(
+                        ". 연방 보안관 자격으로 출입 허가 요청",
+                        ". Request clearance as a marshal",
+                    ),
+                    Some(VaultTopic::Military) => tr(
+                        ". 군인 자격으로 출입 허가 요청",
+                        ". Request military clearance",
+                    ),
+                    Some(VaultTopic::Report) => tr(
+                        ". 대장의 상황 보고서 받기",
+                        ". Collect the captain's report",
+                    ),
+                    Some(VaultTopic::Frequencies) => {
+                        tr(". 통신 주파수 목록 받기", ". Collect the frequency list")
+                    }
+                    None if world.prospectus_contact(npc.id) => {
+                        tr(". 목장 안내서 받기", ". Ask for the ranch prospectus")
+                    }
+                    None => tr(". 의뢰 메시지 전달", ". Deliver the mission message"),
+                })
+            } else if !world.expedition_offer(npc.id) {
+                Some(if npc.template == "old_guard_necropolis_commo" {
+                    tr(
+                        "대장의 허가와 통신대 수색 의뢰가 필요합니다.",
+                        "Get clearance and locate the comms team for the captain.",
+                    )
                 } else {
-                    tr(". 의뢰 메시지 전달", ". Deliver the mission message")
-                }));
+                    tr(
+                        "보안관 배지를 착용하거나 연방 요원·군인 자격이 필요합니다.",
+                        "Wear a marshal badge or present federal or military credentials.",
+                    )
+                })
+            } else {
+                None
+            };
+            if let Some(hint) = prompt {
+                lines.push(line(hint));
             }
-            for text in
-                dialogue.iter().skip(menu.index).take(space.saturating_sub(
-                    2 + usize::from(menu.input == Talk && world.quest_contact(npc.id)),
-                ))
+            for text in dialogue
+                .iter()
+                .skip(menu.index)
+                .take(space.saturating_sub(2 + usize::from(prompt.is_some())))
             {
                 lines.push(line(text));
             }

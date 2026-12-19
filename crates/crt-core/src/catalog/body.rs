@@ -167,6 +167,20 @@ pub struct ArmorStats {
 }
 
 impl ArmorStats {
+    /// A badge is worn for identification. Its BN record covers no body
+    /// parts, so it cannot block hits, displace a coat or add encumbrance.
+    pub(crate) fn badge() -> Self {
+        Self {
+            protection: 0,
+            coverage: 0,
+            encumbrance: 0,
+            parts: [false; BodyPart::ALL.len()],
+            hand_armor: None,
+            feet: None,
+            suit_contact: [false; 3],
+        }
+    }
+
     /// Feet have no independent hit weight. A boot never covers the full leg.
     pub fn covers_foot(self, side: Side) -> bool {
         self.feet.is_some_and(|[left, right]| match side {

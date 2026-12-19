@@ -478,9 +478,27 @@ impl Index {
                     .locations
                     .iter()
                     .all(|(id, _)| id == "lab_finale_1level_ice");
+            // Two Necropolis templates contain markers wholly below the
+            // declared OMT grid. BN loads only placements inside a sibling.
+            let vault = projected
+                && record.locations.iter().all(|(id, _)| {
+                    matches!(
+                        id.as_str(),
+                        "necropolis_a_1"
+                            | "necropolis_a_2"
+                            | "necropolis_a_3"
+                            | "necropolis_a_10"
+                            | "necropolis_a_11"
+                            | "necropolis_a_12"
+                            | "necropolis_d_79"
+                            | "necropolis_d_80"
+                            | "necropolis_d_81"
+                    )
+                });
             if !ice && self.nested.supports(catalog, &record.spec) {
                 self.extra.push(record);
             } else if ice
+                || vault
                 || projected
                     && record.locations.iter().all(|(id, _)| {
                         matches!(
@@ -495,7 +513,10 @@ impl Index {
                         )
                     })
             {
-                record.spec.clip = !ice;
+                if vault {
+                    record.spec.omit_external_rows();
+                }
+                record.spec.clip = !ice && !vault;
                 if self.nested.supports(catalog, &record.spec) {
                     for (id, origin) in record.locations.drain(..) {
                         self.special.entry(id).or_default().push((

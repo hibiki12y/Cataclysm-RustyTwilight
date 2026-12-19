@@ -88,7 +88,9 @@ impl<'a> Building<'a> {
         let make = |z| -> Result<Floor<'a>> {
             let layer = sites.build_floor(data, maps, id, z, seed)?;
             Ok(Floor {
-                initial: if outside && z == 0 {
+                initial: if id == "Necropolis" {
+                    World::from_vault(layer.generated, seed)?
+                } else if outside && z == 0 {
                     // A sealed building must be approached from its outside
                     // gates. Keep all boarded windows and interior locks.
                     World::from_frontier(layer.generated, seed, Point { x: 0, y: 0 })?
@@ -103,7 +105,12 @@ impl<'a> Building<'a> {
         // A complete outside wall is common in the hospital. Only expose
         // edges connected to the actual walkable part of the ground floor.
         let gates = {
-            let connected = ground.initial.map().connected_to(ground.initial.player());
+            let origin = if id == "Necropolis" {
+                gate(&ground.initial, Direction::West, &|_| true).context("no vault approach")?
+            } else {
+                ground.initial.player()
+            };
+            let connected = ground.initial.map().connected_to(origin);
             SIDES.map(|dir| gate(&ground.initial, dir, &connected))
         };
         ensure!(gates[3].is_some(), "no connected west entrance to {id}");
@@ -111,7 +118,13 @@ impl<'a> Building<'a> {
         for sign in [-1, 1] {
             for depth in 1..=10 {
                 let z = sign * depth;
-                let Ok(floor) = make(z) else { break };
+                let floor = match make(z) {
+                    Ok(floor) => floor,
+                    Err(e) if id == "Necropolis" && (-3..=-1).contains(&z) => {
+                        return Err(e).with_context(|| format!("missing vault floor {z}"))
+                    }
+                    Err(_) => break,
+                };
                 floors.insert(z, floor);
             }
         }

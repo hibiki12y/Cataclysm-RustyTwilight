@@ -31,6 +31,8 @@ pub(in crate::world) struct Origin {
 pub struct MissionVariables {
     pub player: Values,
     pub residents: BTreeMap<u32, Values>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_og_comm_freq: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -62,6 +64,7 @@ pub(super) enum Phase {
     Accept,
     Report,
     Contact(u32),
+    Vault(super::VaultTopic),
     Recruit,
 }
 
@@ -153,7 +156,17 @@ impl EventState {
             "invalid mission animal origin"
         );
         let script = match phase {
-            Phase::Accept => &def.events.start,
+            Phase::Vault(topic) => {
+                self.variables.vault_effect(topic)?;
+                return Ok(None);
+            }
+            Phase::Accept => {
+                ensure!(
+                    self.variables.vault_offer(def),
+                    "missing expedition clearance"
+                );
+                &def.events.start
+            }
             Phase::Report => &def.events.end,
             Phase::Contact(npc) => {
                 self.variables.contact(def, npc)?;
@@ -213,6 +226,7 @@ impl World<'_> {
             variables: MissionVariables {
                 player: origin.player.clone(),
                 residents: BTreeMap::new(),
+                has_og_comm_freq: false,
             },
             allies: BTreeSet::new(),
             history: Vec::new(),

@@ -201,11 +201,14 @@ impl World<'_> {
     /// A shirt and trousers can share a layer. Replacing a full suit can
     /// displace both items, which must fit into the remaining pockets together.
     fn overlaps(&self, old_id: u64, new: Item, stats: ArmorStats) -> bool {
-        if !self.combat_enabled() {
-            return true;
-        }
         let old = self.items.batches[&old_id].kind;
         if old == new {
+            return true;
+        }
+        if self.expedition_badge(old) || self.expedition_badge(new) {
+            return false;
+        }
+        if !self.combat_enabled() {
             return true;
         }
         let (Some(a), Some(b)) = (self.armor_profile(old), self.armor_profile(new)) else {
