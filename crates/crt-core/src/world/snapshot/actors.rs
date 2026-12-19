@@ -284,11 +284,14 @@ impl Area {
                 .map(|a| a.slot),
         )?;
         let mut previous = None;
-        let mut occupied = HashSet::from([self.player]);
+        let mut occupied = HashSet::new();
         let mut monsters = Vec::new();
         for actor in &self.monsters {
             ensure!(
-                previous.map_or(true, |slot| slot < actor.slot) && occupied.insert(actor.position),
+                previous.map_or(true, |slot| slot < actor.slot)
+                    && occupied.insert(actor.position)
+                    && (actor.position == self.player)
+                        == (active && world.ridden_slot() == Some(actor.slot)),
                 "duplicate or unsorted monster"
             );
             if let Some(summon) = &actor.summon {

@@ -59,11 +59,14 @@ pub struct BnSave {
     missions: Option<Journal>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_inventory: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    base_height: Option<u16>,
     warnings: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
 struct Player {
+    base_height: Option<u16>,
     name: String,
     abs_pos: Option<[i32; 3]>,
     str_max: u8,
@@ -708,6 +711,7 @@ impl BnSave {
         let save = Self {
             version,
             native_inventory: true,
+            base_height: Some(player.base_height.unwrap_or(175)),
             nearby: None,
             wiring: None,
             floors: None,
@@ -736,9 +740,18 @@ impl BnSave {
         Ok(save)
     }
 
+    /// BN stores unmutated height in centimeters. Older CRT imports omitted it.
+    pub fn base_height(&self) -> Option<u16> {
+        self.base_height
+    }
+
     /// A normalized import in a CRT checkpoint has not passed through the
     /// original BN parser. Recheck its ranges before using it as a new start.
     pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.base_height.map_or(true, |n| (1..=500).contains(&n)),
+            "invalid BN base height"
+        );
         fn text(value: &str) -> bool {
             !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
         }

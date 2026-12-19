@@ -138,6 +138,11 @@ impl Actors {
         effects(
             &player.effects,
             |id, bp, mut seconds, intensity, permanent| {
+                if id == "riding" {
+                    // A world import verifies the original active_monsters index separately.
+                    ensure!(bp == "num_bp" && intensity == 1, "invalid BN riding effect");
+                    return Ok(());
+                }
                 if imported.read(id, bp, seconds, intensity, permanent, warnings)? {
                     return Ok(());
                 }

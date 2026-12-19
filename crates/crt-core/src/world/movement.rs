@@ -135,7 +135,8 @@ impl World<'_> {
     }
 
     pub fn can_run(&self) -> bool {
-        self.webbed() == 0
+        !self.is_riding()
+            && self.webbed() == 0
             && !self.mutation_powered("SHELL2")
             && self.survivor.is_some_and(|s| s.can_run(self.stamina_max()))
             && self.injuries.as_ref().map_or(true, Injuries::can_run)
@@ -147,7 +148,7 @@ impl World<'_> {
     }
 
     pub(super) fn toggle_run(&mut self) -> Outcome {
-        if self.boarded_vehicle().is_some() || self.webbed() > 0 {
+        if self.boarded_vehicle().is_some() || self.webbed() > 0 || self.is_riding() {
             return Outcome::Blocked;
         }
         if self.running {
@@ -168,6 +169,9 @@ impl World<'_> {
 
     /// Raw movement points for the current legs, before speed affects elapsed time.
     pub fn movement_cost(&self, base: u32, diagonal: bool, running: bool) -> u32 {
+        if let Some(cost) = self.riding_cost(base) {
+            return cost;
+        }
         if self.survivor.is_none() {
             return base;
         }
@@ -187,6 +191,10 @@ impl World<'_> {
     }
 
     pub(super) fn speed_with_load(&self, load: Load) -> u32 {
+        // Character::get_speed credits the rider at the animal's speed.
+        if let Some(speed) = self.riding_speed() {
+            return u32::from(speed.max(1));
+        }
         let pain = self.injuries.as_ref().map_or(0, Injuries::speed_penalty);
         let needs = self.needs().map_or(0, super::Needs::speed_penalty);
         let speed = load
@@ -227,7 +235,7 @@ impl World<'_> {
     /// Omit a square from the search without changing terrain, supplies or
     /// monster movement. The player can always walk off the starting square.
     pub fn walking_route_avoiding(&self, to: Point, avoid: Option<Point>) -> Option<Route> {
-        if self.webbed() > 0 {
+        if self.webbed() > 0 || self.mount_webbed() > 0 {
             return None;
         }
         let load = self.load();
@@ -270,6 +278,15 @@ impl World<'_> {
         } else {
             find(&[])
         }?;
+        if self.is_riding() {
+            let mut p = self.player;
+            for dir in &route.steps {
+                p = p.neighbor(*dir)?;
+                if !self.can_ride_to(p) {
+                    return None;
+                }
+            }
+        }
         if self.hp > 0
             && (self.pickups_can_slow(load)
                 || self.mobility_enabled() && {

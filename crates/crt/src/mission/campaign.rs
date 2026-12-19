@@ -111,8 +111,9 @@ pub enum CampaignRules {
     GunMods,
     DiseaseProgression,
     MissionEvents,
-    #[default]
     MartialConditions,
+    #[default]
+    AnimalMounts,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

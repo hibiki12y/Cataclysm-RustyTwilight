@@ -164,6 +164,7 @@ impl World<'_> {
             {
                 break;
             }
+            self.release_mount();
             self.player = to;
             self.enter_player_web();
         }

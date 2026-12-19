@@ -2174,3 +2174,6 @@ fn mission_events_lethal_failure_obeys_the_native_clock() {
     assert!(legacy.npc(1).unwrap().alive());
     assert!(legacy.mission_variables().is_none());
 }
+
+#[path = "bn_world/mounts.rs"]
+mod mounts;

@@ -157,6 +157,7 @@ impl<'a> World<'a> {
             MutationAction::Shell { storage, .. } => {
                 let load = self.load();
                 self.boarded_vehicle().is_none()
+                    && !self.is_riding()
                     && !self.swimming()
                     && (!self.manual_pickup()
                         || load.volume_ml <= load.storage_ml.saturating_sub(*storage))

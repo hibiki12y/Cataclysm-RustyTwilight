@@ -11,6 +11,7 @@ impl World<'_> {
         let rules = spell.rules.as_ref()?;
         self.zombies.iter().position(|m| {
             m.position == p
+                && Some(m.spawn_index) != self.ridden_slot()
                 && (rules.targets.is_empty() || rules.targets.iter().any(|id| id == m.kind.id()))
                 && !m.definition.is_some_and(|d| d.flags.contains("IMMOBILE"))
                 && match m.attitude(self.player) {
@@ -22,6 +23,7 @@ impl World<'_> {
     }
     pub(super) fn swap_target(&self, spell: &Spell, p: Point) -> bool {
         if self.boarded_vehicle().is_some()
+            || self.is_riding()
             || p == self.player
             || self.map.standing_cost(p).is_none()
             || self.vehicle_at(p).is_some()
@@ -47,7 +49,7 @@ impl World<'_> {
     pub(super) fn displacement_target(&self, spell: &Spell, p: Point) -> bool {
         match spell.effect {
             Some(SpellEffect::Dash) => {
-                self.boarded_vehicle().is_none() && self.dash_end(p).is_some()
+                !self.is_riding() && self.boarded_vehicle().is_none() && self.dash_end(p).is_some()
             }
             Some(SpellEffect::Swap) => self.swap_target(spell, p),
             Some(SpellEffect::Push) => {

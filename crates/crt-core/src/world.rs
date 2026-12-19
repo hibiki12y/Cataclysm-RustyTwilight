@@ -18,6 +18,7 @@ mod lua;
 mod magic;
 mod martial;
 mod mobility;
+mod mounts;
 mod movement;
 mod mutations;
 mod needs;
@@ -325,6 +326,7 @@ pub struct World<'a> {
     gun_mods_enabled: bool,
     fist_gear: bool,
     mobility: Option<mobility::Mobility>,
+    mounts: Option<mounts::Mounts>,
     tactics: Option<tactics::TacticsState>,
     lifecycle: Option<lifecycle::Lifecycle>,
     arts: Option<martial::Arts>,
@@ -392,6 +394,7 @@ impl<'a> World<'a> {
             gun_mods_enabled: false,
             fist_gear: false,
             mobility: None,
+            mounts: None,
             tactics: None,
             lifecycle: None,
             arts: None,
@@ -530,7 +533,7 @@ impl<'a> World<'a> {
 
     fn spawn(&mut self, position: Point, kind: ZombieKind<'a>, stats: ZombieStats) -> Result<()> {
         stats.validate()?;
-        self.insert_monster(position, kind, stats, None, Vec::new())
+        self.insert_monster(position, kind, stats, None, Vec::new(), false)
     }
 
     fn insert_monster(
@@ -540,6 +543,7 @@ impl<'a> World<'a> {
         stats: ZombieStats,
         definition: Option<&'a crate::MonsterDefinition>,
         loot: Vec<(Item, u16)>,
+        ridden: bool,
     ) -> Result<()> {
         ensure!(
             self.map
@@ -553,7 +557,7 @@ impl<'a> World<'a> {
             "invalid zombie position {position:?}"
         );
         ensure!(
-            self.player != position
+            (self.player == position) == ridden
                 && self.npc_at(position).is_none()
                 && self.vehicle_at(position).is_none()
                 && self.zombies.iter().all(|z| z.position != position),
@@ -585,7 +589,8 @@ impl<'a> World<'a> {
     /// Simulate a terrain-only route without fighting or moving enemies in the live world.
     pub fn navigation_copy(&self) -> Self {
         let mut copy = self.clone();
-        copy.zombies.clear();
+        let ridden = copy.ridden_slot();
+        copy.zombies.retain(|m| Some(m.spawn_index) == ridden);
         copy.community = None;
         // Terrain-only previews never draw or track a pursuer.
         copy.senses = None;
@@ -680,7 +685,8 @@ impl<'a> World<'a> {
         // speed shown in its preview and use new injuries on the next action.
         let speed = self.speed_with_load(load);
         let mut cost = MOVES_PER_TURN;
-        let struggle = self.webbed() > 0 && matches!(action, Action::Step(_) | Action::Wait);
+        let struggle = (self.webbed() > 0 || self.mount_webbed() > 0)
+            && matches!(action, Action::Step(_) | Action::Wait);
         let result = match action {
             _ if struggle => {
                 self.struggle_web();
@@ -818,7 +824,10 @@ impl<'a> World<'a> {
                     let step = self.map.step_cost(self.player, target, self.distance);
                     match (action, step) {
                         (Action::Step(_), Some(moves)) => {
-                            if self.grabbed() {
+                            if self.grabbed()
+                                || !self.can_ride_to(target)
+                                || (self.is_riding() && npc.is_some())
+                            {
                                 return Outcome::Blocked;
                             }
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
@@ -1060,6 +1069,9 @@ impl<'a> World<'a> {
         }
         self.leave_corpse(index);
         let slain = self.zombies.remove(index);
+        if self.ridden_slot() == Some(slain.spawn_index) {
+            self.release_mount();
+        }
         self.record_field_kill(slain.spawn_index);
         self.record_quest_kill(slain.kind);
         self.kills += 1;

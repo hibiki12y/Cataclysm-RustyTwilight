@@ -58,6 +58,7 @@ impl Walk {
             || game.mission.phase.finished()
             || world.boarded_vehicle().is_some()
             || world.webbed() > 0
+            || world.mount_webbed() > 0
             || world.grabbed()
             || world.player().neighbor(direction) != Some(pos)
             || world.senses_enabled() && !world.can_see(pos)
@@ -68,11 +69,13 @@ impl Walk {
             || world.npc_at(pos).is_some()
             || world.vehicle_at(pos).is_some()
             || world.monsters().iter().any(|m| {
-                (m.position
-                    .x
-                    .abs_diff(pos.x)
-                    .max(m.position.y.abs_diff(pos.y))
-                    <= 1)
+                m.position != world.player()
+                    && (m
+                        .position
+                        .x
+                        .abs_diff(pos.x)
+                        .max(m.position.y.abs_diff(pos.y))
+                        <= 1)
                     && (!world.senses_enabled() || world.can_see(m.position))
             })
         {
@@ -92,6 +95,7 @@ impl Walk {
             && world.damage_taken() == 0
             && world.last_hit_part().is_none()
             && world.webbed() == 0
+            && world.mount_webbed() == 0
             && !world.grabbed()
             && matches!(
                 game.mission.last,

@@ -65,7 +65,13 @@ impl Nearby {
             world.place_bn_stack(*pos, items)?;
         }
         for (i, (pos, id, hp)) in self.actors.monsters.iter().enumerate() {
-            world.spawn_monster(*pos, id)?;
+            let ridden = self
+                .actors
+                .states
+                .get(i)
+                .and_then(|m| m.pet)
+                .is_some_and(|pet| pet.rider);
+            world.spawn_native_monster(*pos, id, ridden)?;
             let actor = world.zombies.last_mut().context("missing BN monster")?;
             ensure!(*hp <= actor.hp, "invalid BN monster health");
             actor.hp = *hp;
@@ -157,6 +163,15 @@ impl BnSave {
                             .zip(&actors.monsters)
                             .all(|(row, (p, id, _))| {
                                 row.valid(*p, id, self.includes_imported_effects())
+                                    && row.pet.map_or(true, |pet| {
+                                        self.base_height.is_some()
+                                            && pet.rider
+                                                == (i == 0
+                                                    && self
+                                                        .position
+                                                        .and_then(|player| area.local(player))
+                                                        == Some(*p))
+                                    })
                             })
                 } else {
                     actors.states.is_empty()
@@ -305,7 +320,8 @@ impl<'a> World<'a> {
     }
     fn native_landing(&self, dir: Vertical) -> Option<(String, Point)> {
         self.map.native.as_ref()?;
-        if !self.can_start_vertical(dir)
+        if self.is_riding()
+            || !self.can_start_vertical(dir)
             || self.webbed() > 0
             || self.grabbed()
             || self.mutation_powered("SHELL2")

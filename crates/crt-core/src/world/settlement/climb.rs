@@ -81,6 +81,7 @@ impl World<'_> {
     /// never places a standing survivor on an impassable chain-link tile.
     pub fn climb_fence(&mut self, fence: Point) -> Result<bool> {
         ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
+        ensure!(!self.is_riding(), "dismount first");
         ensure!(self.webbed() == 0, "escape the web first");
         ensure!(!self.grabbed(), "break the grab first");
         // The tower's escape route includes a fall. An injured survivor can

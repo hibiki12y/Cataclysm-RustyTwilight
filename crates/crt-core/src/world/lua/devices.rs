@@ -94,6 +94,7 @@ impl World<'_> {
             .collect()
     }
     fn lua_landing(&mut self, zone: &str, dest: Point) -> Result<()> {
+        ensure!(!self.is_riding(), "dismount first");
         if zone != self.active_zone() {
             self.enter_zone_at(zone, None, dest)?;
         }

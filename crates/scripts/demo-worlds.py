@@ -530,6 +530,24 @@ def supplies(root):
     )
 
 
+def mounts(world):
+    """Ride a trained horse through a web, break free and dismount."""
+    horse = dict(
+        typeid="mon_horse",
+        hp=90,
+        friendly=-1,
+        pos_abs=[2401, 2400, 0],
+        tack_item=item("horse_tack"),
+        effects={
+            "monster_saddled": {
+                "12": dict(eff_type="monster_saddled", bp=12, duration=1, intensity=1)
+            }
+        },
+    )
+    character(world / "test.sav", turn=43200, skills={"survival": 1}, monsters=[horse])
+    submap(world, fields=[2, 0, ["fd_web", 3, 0]])
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -555,6 +573,7 @@ def main():
         shield(dest / "shield")
         food_truck(dest / "food_truck")
         food_truck(dest / "coolers", second_pair=True)
+        mounts(dest / "mounts")
     except OSError as error:
         parser.error(str(error))
     print(f"Created synthetic BN examples in {dest}")

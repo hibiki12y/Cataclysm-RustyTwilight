@@ -87,6 +87,8 @@ pub struct WorldSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mobility: Option<super::mobility::Mobility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    mounts: Option<super::mounts::Mounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     tactics: Option<super::tactics::TacticsState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lifecycle: Option<super::lifecycle::Lifecycle>,
@@ -148,6 +150,7 @@ impl WorldSnapshot {
 impl<'a> World<'a> {
     /// Capture current state without drawing randomness or taking a turn.
     pub fn snapshot(&self) -> Result<WorldSnapshot> {
+        self.validate_mount()?;
         ensure!(
             self.radiation_gear == self.radiation_enabled(),
             "unfinished radiation setup"
@@ -196,6 +199,7 @@ impl<'a> World<'a> {
             environment: self.environment.clone(),
             traps: self.save_traps(),
             mobility: self.mobility.clone(),
+            mounts: self.mounts,
             tactics: self.tactics.clone(),
             lifecycle: self.lifecycle.clone(),
             arts: self.arts.clone(),
@@ -278,6 +282,7 @@ impl<'a> World<'a> {
             next.zones = Default::default();
         }
         next.restore_player(s)?;
+        next.restore_mounts(s.mounts)?;
         next.restore_magic(s.magic.as_ref())?;
         next.restore_bionics(s.bionics.as_ref(), s.inventory.last_id)?;
         next.restore_arts(s.arts.as_ref())?;
@@ -389,6 +394,7 @@ impl<'a> World<'a> {
         next.restore_vehicles(s.vehicles.as_ref())?;
         next.restore_feedback(s)?;
         next.restore_mobility(s.mobility.as_ref())?;
+        next.validate_mount()?;
         ensure!(
             !next.mutation_powered("SHELL2")
                 || (!next.swimming() && next.boarded_vehicle().is_none()),

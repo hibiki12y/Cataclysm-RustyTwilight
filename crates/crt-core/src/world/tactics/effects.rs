@@ -419,6 +419,7 @@ impl World<'_> {
                         .is_some_and(|cell| !cell.terrain.flags.contains("DEEP_WATER"))
             }) {
                 self.zombies[index].position = to;
+                self.release_mount();
                 self.player = from;
                 self.enter_monster_web(index);
                 self.enter_player_web();
@@ -437,6 +438,7 @@ impl World<'_> {
                 {
                     break;
                 }
+                self.release_mount();
                 self.player = p;
                 self.enter_player_web();
             }

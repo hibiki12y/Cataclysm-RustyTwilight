@@ -396,3 +396,8 @@
 - For gun modifiers check Aftershock and its Exotic Ammo dependency.
   Compare a numeric barrel damage bonus with its derived variant as
   well as the typed damage units used by the unmodified game.
+- Test a mount with only its native monster_saddled effect and with
+  only its tack_item. Remove both when checking an unsaddled horse.
+- Compare both the animal and rider scent immediately after mounting
+  and dismounting with a reload at that same instant. Include a partial
+  turn, since a silent step can move the rider without a footstep event.

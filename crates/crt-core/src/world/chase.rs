@@ -70,6 +70,11 @@ impl World<'_> {
             let mut index = 0;
             while index < self.zombies.len() {
                 let slot = self.zombies[index].spawn_index;
+                if self.ridden_slot() == Some(slot) {
+                    // The rider spends the action. The mount still bleeds and takes field damage above.
+                    index += 1;
+                    continue;
+                }
                 let actor = &self.zombies[index];
                 let mut speed = actor.web_speed(actor.spell_speed(self.map.catalog()));
                 let web = self.field_at(actor.position, crate::FieldKind::Web);

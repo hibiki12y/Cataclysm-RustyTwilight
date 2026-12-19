@@ -74,6 +74,10 @@ impl World<'_> {
     // A remote campaign can place the initial hazard after switching floors.
     pub(in crate::world) fn resolve_start_webs(&mut self) {
         if self.web_fields_enabled() {
+            // Native mounts share this cell before the mobility rules are finalized.
+            if let Some(i) = self.zombies.iter().position(|m| m.position == self.player) {
+                self.enter_monster_web(i);
+            }
             self.enter_player_web();
             self.resolve_resident_webs();
             for i in 0..self.zombies.len() {
@@ -141,9 +145,25 @@ impl World<'_> {
 
     pub(in crate::world) fn struggle_web(&mut self) {
         let level = self.webbed();
-        let strength = self.spell_survivor().expect("combat survivor").strength;
-        if escape(&mut self.webs_mut().rolls, u64::from(strength), level) {
-            self.webs_mut().intensity = 0;
+        if let Some(i) = self.ridden_index() {
+            if level == 0 {
+                // game::walk_move asks monster::move_effects if only the mount is stuck.
+                self.struggle_monster_web(i);
+            } else {
+                // Character::try_remove_webs uses the rider's web intensity and
+                // the pet's dice. One successful attempt releases both.
+                let stats = self.zombies[i].stats;
+                let force = u64::from(stats.melee_dice) * u64::from(stats.melee_dice_sides);
+                if escape(&mut self.webs_mut().rolls, force, level) {
+                    self.webs_mut().intensity = 0;
+                    self.zombies[i].timers.webbed = 0;
+                }
+            }
+        } else {
+            let strength = self.spell_survivor().expect("combat survivor").strength;
+            if escape(&mut self.webs_mut().rolls, u64::from(strength), level) {
+                self.webs_mut().intensity = 0;
+            }
         }
         self.running = false;
         self.reset_aim();

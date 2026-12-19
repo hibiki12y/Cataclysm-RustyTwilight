@@ -196,6 +196,7 @@ impl World<'_> {
 
     fn shift_furniture(&mut self, d: Direction, pull: bool) -> Result<()> {
         ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
+        ensure!(!self.is_riding(), "dismount first");
         ensure!(self.webbed() == 0, "escape the web first");
         ensure!(!self.grabbed(), "break the grab first");
         ensure!(

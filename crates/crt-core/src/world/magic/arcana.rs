@@ -205,7 +205,13 @@ impl World<'_> {
             .collect()
     }
     pub(super) fn arcane_target(&self, spell: &Spell, level: u8, p: Point) -> bool {
-        if !self.arcana_enabled() {
+        if !self.arcana_enabled()
+            || (self.is_riding()
+                && matches!(
+                    spell.effect,
+                    Some(SpellEffect::Blink | SpellEffect::Teleport)
+                ))
+        {
             return false;
         }
         match spell.effect {

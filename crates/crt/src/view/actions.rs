@@ -449,16 +449,23 @@ impl Language {
                 }
                 tabs
             }
-            Mode::Mobility => vec![
-                ('u', tr("서기", "Stand")),
-                ('c', tr("웅크리기", "Crouch")),
-                ('l', tr("엎드리기", "Prone")),
-                ('s', tr("수면 위로", "Surface")),
-                ('g', tr("오르기", "Climb")),
-                ('v', tr("넘기", "Vault")),
-                ('f', tr("밀기", "Push")),
-                ('b', tr("당기기", "Pull")),
-            ],
+            Mode::Mobility if world.is_riding() => vec![('d', tr("내리기", "Dismount"))],
+            Mode::Mobility => {
+                let mut choices = vec![
+                    ('u', tr("서기", "Stand")),
+                    ('c', tr("웅크리기", "Crouch")),
+                    ('l', tr("엎드리기", "Prone")),
+                    ('s', tr("수면 위로", "Surface")),
+                    ('g', tr("오르기", "Climb")),
+                    ('v', tr("넘기", "Vault")),
+                    ('f', tr("밀기", "Push")),
+                    ('b', tr("당기기", "Pull")),
+                ];
+                if world.animal_mounts_enabled() {
+                    choices.push(('m', tr("동물 타기", "Mount")));
+                }
+                choices
+            }
 
             _ => Vec::new(),
         };

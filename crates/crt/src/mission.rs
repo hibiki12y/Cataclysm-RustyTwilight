@@ -270,6 +270,8 @@ impl Start<'_> {
                         == (self.campaign_rules >= CampaignRules::Radiation)
                     && save.includes_actors()
                         == (self.campaign_rules >= CampaignRules::NativeActors)
+                    && save.base_height().is_some()
+                        == (self.campaign_rules >= CampaignRules::AnimalMounts)
                     && save.includes_imported_effects()
                         == (self.campaign_rules >= CampaignRules::ImportedEffects)
                     && save.includes_disease_progression()
@@ -656,6 +658,11 @@ impl Start<'_> {
                 game.world.enable_web_fields()?;
                 if self.campaign_rules >= CampaignRules::ResidentWebs {
                     game.world.enable_resident_webs()?;
+                }
+                if self.campaign_rules >= CampaignRules::AnimalMounts {
+                    game.world.enable_animal_mounts(
+                        self.bn_import.and_then(|s| s.base_height()).unwrap_or(175),
+                    )?;
                 }
             }
             return Ok(game);

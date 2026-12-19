@@ -1,0 +1,383 @@
+//! A ridden animal remains a live monster. Its immutable spawn slot survives
+//! removals before it in the vector, and only this slot may share the player
+//! square. Other zones, vehicles and teleporters require dismounting first.
+use super::{items::has_flag, Monster, Outcome, Posture, World};
+use crate::{
+    character::StartingItem, fingerprint::Fingerprint, Catalog, Direction, MonsterDefinition,
+    Point, MOVES_PER_TURN,
+};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+/// Recorded with native origin data. A previously ridden pet is free again
+/// after dismounting, so rider is only consulted at campaign initialization.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Pet {
+    pub(super) saddled: bool,
+    pub(super) rider: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Mounts {
+    rules: u64,
+    height: u16,
+    slot: Option<usize>,
+}
+
+impl MonsterDefinition {
+    pub(super) fn animal_mount(&self) -> bool {
+        self.flags.contains("PET_MOUNTABLE")
+            && !self.flags.contains("RIDEABLE_MECH")
+            && !self.flags.contains("ELECTRONIC")
+    }
+
+    fn capacity(&self) -> u64 {
+        (u128::from(self.weight_mg.max(0) as u64) * u128::from(self.mount_ratio_millionths)
+            / 1_000_000)
+            .min(u128::from(u64::MAX)) as u64
+    }
+}
+
+fn cargo(data: &Catalog, items: &[StartingItem]) -> u64 {
+    items.iter().fold(0u64, |total, item| {
+        let weight = |name: &str, charges: Option<u32>| {
+            data.item_definition(name).map_or(0, |d| {
+                let units = if d.count_by_charges {
+                    charges
+                        .unwrap_or(u32::from(d.default_charges))
+                        .min(u32::from(u16::MAX)) as u16
+                } else {
+                    1
+                };
+                d.weight_for(units)
+            })
+        };
+        let mut sum = weight(&item.id, item.charges);
+        for id in item.container.iter().chain(&item.magazine) {
+            sum = sum.saturating_add(weight(id, None));
+        }
+        if let Some(ammo) = &item.ammo {
+            sum = sum.saturating_add(weight(ammo, item.charges));
+        }
+        total.saturating_add(
+            sum.saturating_add(cargo(data, &item.contents))
+                .saturating_mul(u64::from(item.count)),
+        )
+    })
+}
+
+impl Monster<'_> {
+    fn pet(&self) -> Option<Pet> {
+        self.definition.filter(|def| def.animal_mount())?;
+        self.native.as_ref()?.pet
+    }
+
+    pub fn is_animal_mount(&self) -> bool {
+        self.pet().is_some()
+    }
+
+    pub fn saddled(&self) -> bool {
+        self.pet().is_some_and(|pet| pet.saddled)
+    }
+
+    fn riding_speed(&self, data: &Catalog) -> u16 {
+        self.web_speed(self.spell_speed(data))
+    }
+}
+
+impl<'a> World<'a> {
+    /// DB-bound mass, size mutations and native gear are separate from the
+    /// legacy monster fingerprint. Old saves retain their original rules.
+    pub fn enable_animal_mounts(&mut self, height: u16) -> Result<()> {
+        ensure!(
+            self.hp > 0
+                && self.elapsed_moves == 0
+                && self.mounts.is_none()
+                && self.mobility_enabled()
+                && self.web_fields_enabled()
+                && (1..=500).contains(&height),
+            "mounts require a new mobile survivor with web contact"
+        );
+        let data = self.map.catalog();
+        let mut hash = Fingerprint::new();
+        for def in data.monster_definitions().filter(|d| d.animal_mount()) {
+            hash.record(&(&def.id, def.capacity(), def.combat.size_penalty))?;
+        }
+        for m in data.mutations().filter(|m| m.body_size.is_some()) {
+            hash.record(&(&m.id, &m.body_size))?;
+        }
+        for m in self
+            .zombies
+            .iter()
+            .chain(self.zones.parked.values().flat_map(|z| &z.monsters))
+        {
+            if let Some(native) = m.native.as_ref().filter(|n| n.pet.is_some()) {
+                hash.record(&(m.spawn_index, m.kind.id(), cargo(data, &native.items)))?;
+            }
+        }
+        let slot = self
+            .zombies
+            .iter()
+            .find(|m| m.pet().is_some_and(|p| p.rider))
+            .map(|m| m.spawn_index);
+        self.mounts = Some(Mounts {
+            rules: hash.finish(),
+            height,
+            slot,
+        });
+        let previous = self.ridden_index().map(|i| {
+            let m = &mut self.zombies[i];
+            (i, std::mem::take(&mut m.credit), m.last_seen.take())
+        });
+        if let Err(err) = self.validate_mount() {
+            if let Some((i, credit, seen)) = previous {
+                self.zombies[i].credit = credit;
+                self.zombies[i].last_seen = seen;
+            }
+            self.mounts = None;
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    pub fn animal_mounts_enabled(&self) -> bool {
+        self.mounts.is_some()
+    }
+
+    pub(super) fn ridden_slot(&self) -> Option<usize> {
+        self.mounts?.slot
+    }
+
+    pub(super) fn ridden_index(&self) -> Option<usize> {
+        let slot = self.ridden_slot()?;
+        self.zombies
+            .binary_search_by_key(&slot, |m| m.spawn_index)
+            .ok()
+    }
+
+    pub fn is_riding(&self) -> bool {
+        self.ridden_slot().is_some()
+    }
+
+    pub fn ridden_animal(&self) -> Option<&Monster<'a>> {
+        self.zombies.get(self.ridden_index()?)
+    }
+
+    pub fn riding_speed(&self) -> Option<u16> {
+        Some(self.ridden_animal()?.riding_speed(self.map.catalog()))
+    }
+
+    pub fn animal_at(&self, p: Point) -> Option<&Monster<'a>> {
+        self.mounts?;
+        self.zombies
+            .iter()
+            .find(|m| m.position == p && m.pet().is_some())
+    }
+
+    pub fn mount_webbed(&self) -> u8 {
+        self.ridden_animal().map_or(0, Monster::webbed)
+    }
+
+    pub(super) fn release_mount(&mut self) {
+        if let Some(state) = &mut self.mounts {
+            state.slot = None;
+        }
+    }
+
+    pub(super) fn restore_mounts(&mut self, saved: Option<Mounts>) -> Result<()> {
+        let setup = |state: Mounts| (state.height, state.rules);
+        ensure!(
+            self.mounts.map(setup) == saved.map(setup),
+            "changed animal mount rules"
+        );
+        self.mounts = saved;
+        Ok(())
+    }
+
+    pub(super) fn validate_mount(&self) -> Result<()> {
+        if let Some(slot) = self.ridden_slot() {
+            let m = self.ridden_animal().context("missing ridden animal")?;
+            ensure!(
+                m.spawn_index == slot
+                    && m.position == self.player
+                    && m.pet().is_some()
+                    && m.credit == 0
+                    && m.last_seen.is_none()
+                    && !self.running
+                    && self.posture() == Posture::Standing
+                    && !self.swimming()
+                    && self.boarded_vehicle().is_none()
+                    && !self.mutation_powered("SHELL2"),
+                "invalid ridden animal"
+            );
+        }
+        Ok(())
+    }
+
+    // Character::height scales integral centimeters by creature_size before
+    // Character::bodyweight applies BN's fixed BMI of 25.
+    fn rider_size(&self) -> (i16, u64) {
+        let height = u64::from(self.mounts.expect("mount rules").height);
+        match self
+            .mutations()
+            .filter_map(|m| m.body_size.as_deref())
+            .last()
+        {
+            Some("TINY") => (30, height / 2),
+            Some("SMALL") => (15, height * 3 / 4),
+            Some("LARGE") => (-10, height * 3 / 2),
+            Some("HUGE") => (-20, height * 2),
+            _ => (0, height),
+        }
+    }
+
+    fn riding_weight(&self, m: &Monster) -> u64 {
+        let (_, cm) = self.rider_size();
+        let gear = &m.native.as_ref().expect("native pet").items;
+        let body = if self.has_mutation("DEBUG_WEIGHTLESSNESS") {
+            0
+        } else {
+            (cm * cm * 2500).saturating_add(self.load().weight_mg)
+        };
+        body.saturating_add(cargo(self.map.catalog(), gear))
+    }
+
+    /// BN game::walk_move charges ceil(terrain × 100 / speed + excess / 5kg).
+    pub(super) fn riding_cost(&self, base: u32) -> Option<u32> {
+        let m = self.ridden_animal()?;
+        let excess = self
+            .riding_weight(m)
+            .saturating_sub(m.definition?.capacity());
+        let speed = u128::from(self.riding_speed()?.max(1));
+        let numerator = u128::from(base) * 100 * 5_000_000 + u128::from(excess) * speed;
+        Some(
+            numerator
+                .div_ceil(speed * 5_000_000)
+                .min(u128::from(u32::MAX)) as u32,
+        )
+    }
+
+    pub(super) fn can_ride_to(&self, p: Point) -> bool {
+        let Some(m) = self.ridden_animal() else {
+            return true;
+        };
+        let Some(cell) = self.map.at(p) else {
+            return false;
+        };
+        let def = m.definition.expect("native pet");
+        m.disabled_until() <= self.elapsed_moves
+            && m.riding_speed(self.map.catalog()) > 0
+            && !self.deep(p)
+            && def.allows_water_depth(cell)
+            && !(def.combat.size_penalty < 0 && has_flag(cell, "SMALL_PASSAGE"))
+            && (def.flags.contains("MOUNTABLE_OBSTACLES")
+                || ![
+                    "MOUNTABLE",
+                    "BARRICADABLE_DOOR",
+                    "OPENCLOSE_INSIDE",
+                    "BARRICADABLE_DOOR_DAMAGED",
+                    "BARRICADABLE_DOOR_REINFORCED",
+                ]
+                .iter()
+                .any(|flag| has_flag(cell, flag)))
+    }
+
+    fn mount_target(&self, dir: Direction) -> Result<usize> {
+        ensure!(
+            self.hp > 0
+                && self.mounts.is_some()
+                && !self.is_riding()
+                && self.boarded_vehicle().is_none()
+                && !self.swimming()
+                && !self.grabbed()
+                && !self.mutation_powered("SHELL2"),
+            "cannot mount in this state"
+        );
+        let p = self.player.neighbor(dir).context("no adjacent square")?;
+        ensure!(
+            self.map.step_cost(self.player, p, self.distance).is_some()
+                && !self.deep(p)
+                && self.can_see(p),
+            "animal out of reach"
+        );
+        let i = self
+            .zombies
+            .iter()
+            .position(|m| m.position == p)
+            .context("no adjacent animal")?;
+        let m = &self.zombies[i];
+        let pet = m.pet().context("not a tame riding animal")?;
+        let def = m.definition.expect("native pet");
+        ensure!(
+            self.skill("survival") >= if pet.saddled { 1 } else { 4 },
+            "insufficient survival skill"
+        );
+        ensure!(
+            def.combat.size_penalty < self.rider_size().0,
+            "animal too small"
+        );
+        ensure!(
+            self.riding_weight(m) <= def.capacity().saturating_mul(4),
+            "animal overloaded"
+        );
+        ensure!(
+            m.disabled_until() <= self.elapsed_moves && m.riding_speed(self.map.catalog()) > 0,
+            "animal unable to move"
+        );
+        Ok(i)
+    }
+
+    pub fn can_mount(&self, dir: Direction) -> bool {
+        self.mount_target(dir).is_ok()
+    }
+
+    pub fn mount_animal(&mut self, dir: Direction) -> Result<()> {
+        let index = self.mount_target(dir)?;
+        let m = &mut self.zombies[index];
+        self.mounts.as_mut().expect("mount rules").slot = Some(m.spawn_index);
+        m.credit = 0;
+        m.last_seen = None;
+        let at = m.position;
+        self.change_riding(at);
+        Ok(())
+    }
+
+    pub fn dismount_animal(&mut self, dir: Direction) -> Result<()> {
+        let p = self.player.neighbor(dir).context("no adjacent square")?;
+        ensure!(
+            self.hp > 0
+                && self.is_riding()
+                && !self.grabbed()
+                && self.free_square(p)
+                && !self.deep(p)
+                && self.map.step_cost(self.player, p, self.distance).is_some(),
+            "no safe dismount here"
+        );
+        self.release_mount();
+        self.change_riding(p);
+        Ok(())
+    }
+
+    fn change_riding(&mut self, at: Point) {
+        self.clear_action_feedback();
+        self.reset_aim();
+        self.running = false;
+        self.mobility.as_mut().expect("mount rules").posture = Posture::Standing;
+        let load = self.load();
+        let speed = self.speed_with_load(load);
+        let departure = self.player;
+        self.arrive(at);
+        // Mounting and dismounting advance as Waited, without a
+        // footstep. Keep the live scent field in sync with a reload.
+        self.rider_scent(departure);
+        let cost = MOVES_PER_TURN.saturating_add(self.trap_delay());
+        self.advance_clock(
+            Outcome::Waited,
+            cost,
+            super::movement::elapsed_at_speed(cost, speed),
+            load,
+        );
+    }
+}

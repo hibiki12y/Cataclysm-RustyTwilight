@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.97.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.98.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1319,6 +1319,21 @@ cargo run --quiet --locked -- --load kicks-v097.json --replay 's1.'
 
 원본의 여섯 가지 무장, 맨손 기술 0과 5, 대각선 책장의 유무를 조합했습니다. 유파별 기술과 상시 효과의 캐릭터 조건 4,776건 중 4,752건이 같았습니다. 차이는 무기 빼앗기 전 빈손 확인 시점 10건, 디버그 기술 두 종류 10건과 치명타 반격 4건입니다. [장착 검사](crt-core/tests/bn_save.rs)는 손상된 황동 너클을 확인합니다.
 
+## 말을 타고 거미줄 빠져나가기
+
+**_6M**으로 동쪽의 말에 올라탄 뒤 동쪽으로 한 칸 갑니다. 말이 거미줄에 걸린 상태로 저장합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/mounts/test.sav --seed 42 --replay '_6md' --save ride-v098.json
+cargo run --quiet --locked -- --load ride-v098.json --replay '@gd_2d'
+```
+
+**@G**로 거미줄을 벗어난 다음 한 칸 더 갑니다. **_2D**로 남쪽에 내리면 말은 (51,48)에 남고 생존자는 (51,49)에 섭니다. 쓴 시간은 모두 1.96초입니다.
+
+[탑승 동작](crt-core/src/world/mounts.rs)은 BN의 영구 우호 상태인 탈 수 있는 동물을 확인하고 장비와 무게, 지형에 따라 이동 시간을 계산합니다. `movement.mount`에서 탈것의 위치와 속도를 확인합니다. 거미줄은 말에게만 3단계로 적용되고 속도는 300에서 270으로 낮아집니다. 첫 이동에 46, 탈출 직후까지 84, 하차까지 196의 시간이 듭니다. 생존자의 지구력은 8,000으로 유지됩니다.
+
+[탑승 검사](crt-core/tests/bn_world/mounts.rs)는 끊어진 탑승 관계, 탈출 실패, 잘못된 저장을 확인합니다. 이 단계에서는 길들이기와 안장 탈착, 공포로 인한 도주, 기승 공격, 탑승 중의 차량·계단·구역 이동과 깊은 물 진입을 제외합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1897,7 +1912,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.97.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.96.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.98.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.97.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

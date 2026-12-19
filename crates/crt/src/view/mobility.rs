@@ -7,6 +7,9 @@ use crt_core::{Posture, World};
 impl View {
     pub(super) fn movement_status(&self, world: &World) -> Option<String> {
         let tr = |ko, en| self.language.text(ko, en);
+        if world.is_riding() {
+            return Some(tr("탑승 중", "Riding").into());
+        }
         if let Some(air) = world.oxygen() {
             return Some(format!("O₂ {air}s"));
         }
@@ -43,16 +46,46 @@ impl View {
                 Some(format!("{}   {},{}   {target}", arrow(dir), p.x, p.y))
             })
             .unwrap_or_else(|| tr("1–9 인접한 칸 선택", "1–9 choose a neighboring tile").into());
-        let mut lines = vec![
-            self.paint(
-                RUST,
+        let mounted = world.ridden_animal();
+        let selected = menu.direction.and_then(|dir| {
+            let p = world.player().neighbor(dir)?;
+            world.animal_at(p).filter(|_| world.can_see(p))
+        });
+        let mut lines = vec![self.paint(
+            RUST,
+            line(&format!(
+                "{}   {}   {status}",
+                tr("이동과 자세", "MOVEMENT"),
+                tr("일시 정지", "PAUSED")
+            )),
+        )];
+        if let Some(m) = mounted {
+            lines.push(self.paint(
+                WATER,
                 line(&format!(
-                    "{}   {}   {status}",
-                    tr("이동과 자세", "MOVEMENT"),
-                    tr("일시 정지", "PAUSED")
+                    "{} {}   HP {}",
+                    tr("속도", "Speed"),
+                    world.speed(),
+                    m.hp
                 )),
-            ),
-            self.paint(
+            ));
+            lines.push(line(tr(
+                "1–9 내릴 방향 선택   D 내리기",
+                "1–9 choose an exit   D dismount",
+            )));
+            if world.mount_webbed() > 0 {
+                lines.push(self.paint(
+                    DANGER,
+                    line(&format!(
+                        "{} ×{}   {}",
+                        tr("탈것 거미줄", "Mount web"),
+                        world.mount_webbed(),
+                        tr(". / 이동 / @G 탈출", ". / step / @G to escape")
+                    )),
+                ));
+            }
+        } else {
+            lines.push(self.paint(
                 WATER,
                 line(&format!(
                     "{} {}   {} {}",
@@ -61,31 +94,61 @@ impl View {
                     tr("수영 비용", "Swim cost"),
                     world.swim_cost().unwrap_or_default()
                 )),
-            ),
-            line(tr(
+            ));
+            lines.push(line(tr(
                 "U 일어서기   C 웅크리기   L 엎드리기",
                 "U stand   C crouch   L lie prone",
-            )),
-            line(tr("S 수면으로 올라가기", "S surface in deep water")),
+            )));
+            lines.push(line(if world.animal_mounts_enabled() {
+                tr("S 수면으로   M 동물 타기", "S surface   M mount animal")
+            } else {
+                tr("S 수면으로 올라가기", "S surface in deep water")
+            }));
+        }
+        lines.extend([
             rule.clone(),
             self.paint(MINT, line(&tile)),
             line("7 ↖   8 ↑   9 ↗"),
             line("4 ←    @    6 →"),
             line("1 ↙   2 ↓   3 ↘"),
-            line(tr(
+        ]);
+        if let Some(m) = mounted.or(selected) {
+            let skill = if m.saddled() { 1 } else { 4 };
+            let saddle = if m.saddled() {
+                tr("안장", "Saddled")
+            } else {
+                tr("맨등", "Bareback")
+            };
+            let animal = world
+                .monster_definition(m.kind)
+                .map_or(m.kind.id(), |d| d.name.as_str());
+            let ready = mounted.is_some() || menu.direction.is_some_and(|d| world.can_mount(d));
+            lines.push(self.paint(
+                if ready { MINT } else { DANGER },
+                line(&format!(
+                    "{saddle}  {} {}/{}  {animal}",
+                    tr("생존", "Survival"),
+                    world.skill("survival"),
+                    skill
+                )),
+            ));
+        } else {
+            lines.push(line(tr(
                 "먼저 1–9로 방향을 선택하세요.",
                 "Choose a direction with 1–9 first.",
-            )),
-            self.paint(
+            )));
+        }
+        if mounted.is_none() {
+            lines.push(self.paint(
                 AMBER,
                 line(tr("G 타고 넘기   V 뛰어넘기", "G climb over   V vault")),
-            ),
-            line(tr(
+            ));
+            lines.push(line(tr(
                 "F 가구 밀기   B 가구 당기기",
                 "F push furniture   B pull furniture",
-            )),
-            rule,
-        ];
+            )));
+        }
+        lines.push(rule);
         if menu.blocked {
             lines.push(self.paint(
                 DANGER,

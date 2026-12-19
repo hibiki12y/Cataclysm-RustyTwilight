@@ -286,7 +286,9 @@ impl World<'_> {
                     self.stamina_cost()
                 }
             }
-            Outcome::Moved => s.loaded_move_burn(moves, rules, self.running, load),
+            Outcome::Moved if !self.is_riding() => {
+                s.loaded_move_burn(moves, rules, self.running, load)
+            }
             _ => 0,
         };
         // A depleted survivor can still swing. Clamp the charge before recovering.

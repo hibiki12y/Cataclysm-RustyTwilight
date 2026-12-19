@@ -275,9 +275,9 @@ impl<'a> World<'a> {
     /// One escape attempt takes a turn, successful or not. An attacker that
     /// has died or moved away cannot continue to hold the player.
     pub fn break_grab(&mut self) -> Result<bool> {
-        if self.hp > 0 && self.webbed() > 0 {
+        if self.hp > 0 && (self.webbed() > 0 || self.mount_webbed() > 0) {
             self.apply_action(Action::Wait, false);
-            return Ok(self.webbed() == 0 && !self.grabbed());
+            return Ok(self.webbed() == 0 && self.mount_webbed() == 0 && !self.grabbed());
         }
         ensure!(self.hp > 0 && self.grabbed(), "not held");
         let survivor = self.survivor.expect("combat survivor");

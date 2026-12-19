@@ -41,6 +41,7 @@ CASES = {
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
     "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
+    "mounts": ("_6md", "@gd_2d", ["--seed", "42"]),
 }
 
 
@@ -229,6 +230,23 @@ def check_world(binary, data, directory, source):
             and continued["injuries"]["parts"]["arm_l"]["wound_seconds"] < 55
         ):
             raise RuntimeError("treatment or imported disease timers changed")
+    if name == "mounts":
+        horse = initial["movement"]["mount"]
+        if not (
+            horse["id"] == "mon_horse"
+            and horse["saddled"]
+            and horse["webbed"] == 3
+            and horse["speed"] == 270
+            and initial["elapsed_moves"] == 46
+            and initial["player"] == initial["monsters"][0]["position"] == [50, 48]
+            and "webbed" not in initial["tactics"]
+            and "mount" not in continued["movement"]
+            and "webbed" not in continued["monsters"][0]
+            and continued["player"] == [51, 49]
+            and continued["monsters"][0]["position"] == [51, 48]
+            and continued["elapsed_moves"] == 196
+        ):
+            raise RuntimeError("animal mount contact, escape or dismount changed")
     if name == "shield":
         check_shield(initial, 1)
         check_shield(continued, 2)

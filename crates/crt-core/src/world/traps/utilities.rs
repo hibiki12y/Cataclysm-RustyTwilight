@@ -134,6 +134,7 @@ impl World<'_> {
                 }
                 victim.position = to;
             } else {
+                self.release_mount();
                 self.player = to;
                 self.running = false;
                 self.reset_aim();

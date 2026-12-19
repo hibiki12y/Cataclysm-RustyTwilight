@@ -207,6 +207,16 @@ impl View {
                     tr("G 탈출 시도", "G attempt escape")
                 )),
             )
+        } else if world.mount_webbed() > 0 {
+            self.paint(
+                DANGER,
+                line(&format!(
+                    "{} ×{}   {}",
+                    tr("탈것 거미줄", "Mount web"),
+                    world.mount_webbed(),
+                    tr("G 탈출 시도", "G attempt escape")
+                )),
+            )
         } else if world.grabbed() {
             self.paint(
                 DANGER,

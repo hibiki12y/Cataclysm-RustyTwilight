@@ -287,7 +287,7 @@ impl World<'_> {
     /// life-threatening need wakes the survivor before the requested time.
     pub fn sleep(&mut self, moves: u32) -> Result<()> {
         ensure!(
-            moves > 0 && self.hp > 0 && self.needs.is_some(),
+            moves > 0 && self.hp > 0 && self.needs.is_some() && !self.is_riding(),
             "cannot sleep"
         );
         self.running = false;

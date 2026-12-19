@@ -132,10 +132,24 @@ impl<'a> World<'a> {
     /// Resolve the id from this map's catalog, including zero-dice and stationary species.
     /// A rejected spawn must not consume a loot roll.
     pub fn spawn_monster(&mut self, position: Point, id: &str) -> Result<()> {
-        self.spawn_defined(position, combat_definition(self.map.catalog(), id)?)
+        self.spawn_native_monster(position, id, false)
     }
 
-    fn spawn_defined(&mut self, position: Point, def: &'a MonsterDefinition) -> Result<()> {
+    pub(super) fn spawn_native_monster(
+        &mut self,
+        position: Point,
+        id: &str,
+        ridden: bool,
+    ) -> Result<()> {
+        self.spawn_defined(position, combat_definition(self.map.catalog(), id)?, ridden)
+    }
+
+    fn spawn_defined(
+        &mut self,
+        position: Point,
+        def: &'a MonsterDefinition,
+        ridden: bool,
+    ) -> Result<()> {
         ensure!(
             self.map
                 .at(position)
@@ -154,6 +168,7 @@ impl<'a> World<'a> {
             def.stats(),
             Some(def),
             loot,
+            ridden,
         )?;
         self.zombies.last_mut().expect("inserted monster").held = held;
         self.drop_rolls = rolls;
@@ -271,7 +286,7 @@ impl<'a> World<'a> {
                 .with_context(|| format!("placing {} at {:?}", item.id, item.position))?;
         }
         for (position, def) in actors {
-            world.spawn_defined(position, def)?;
+            world.spawn_defined(position, def, false)?;
         }
         // Check total quantities up front. No gameplay action can create
         // another copy of an item in this closed encounter.

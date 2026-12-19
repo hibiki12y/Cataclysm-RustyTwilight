@@ -2293,3 +2293,49 @@ fn mission_events_resume_native_followups_without_the_source() {
         crt.replay(&["--load", "active.json", "--replay", "r\"c"])
     );
 }
+
+/// Save after the ridden horse consumes a web and the exit menu is open.
+/// Remove the source world, then compare a resumed escape with uninterrupted play.
+#[test]
+fn animal_mount_resume_preserves_the_pending_exit_and_escape() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("riding");
+    fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
+    let file = "riding/test.sav";
+    let raw = json!({"turn":43200,"player":{
+        "name":"Scout","abs_pos":[2,2,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+        "skills":{"survival":4}
+    },"active_monsters":[{"typeid":"mon_horse","pos_abs":[3,2,0],"hp":61,"friendly":-1}]});
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let map = json!([{"coordinates":[0,0,0],"version":30,"terrain":[["t_floor",144]],"fields":[4,2,["fd_web",3,0]]}]);
+    fs::write(dir.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
+    let args = ["--import-bn-world", file, "--seed", "42", "--replay"];
+    let held = crt.replay(&[&args[..], &["_6md_2", "--save", SAVE]].concat());
+    assert_eq!(held["movement"]["mode"], "ride");
+    let horse = &held["movement"]["mount"];
+    assert_eq!(horse["id"], "mon_horse");
+    assert_eq!(horse["speed"], 270);
+    assert_eq!(horse["webbed"], 3);
+    assert_eq!(horse["saddled"], false);
+    assert_eq!(held["monsters"][0]["ridden"], true);
+    assert!(held["tactics"].get("webbed").is_none());
+    let direct = crt.replay(&[&args[..], &["_6md_2_@gd_2d", "--save", "direct.json"]].concat());
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), held);
+    let resumed = crt.replay(&[
+        "--load",
+        SAVE,
+        "--replay",
+        "_@gd_2d",
+        "--save",
+        "resumed.json",
+    ]);
+    assert_eq!(resumed, direct);
+    assert_eq!(resumed["monsters"][0]["ridden"], false);
+    assert!(resumed["movement"].get("mount").is_none());
+    assert!(resumed["monsters"][0].get("webbed").is_none());
+    assert_eq!(
+        fs::read(crt.dir.join("resumed.json")).unwrap(),
+        fs::read(crt.dir.join("direct.json")).unwrap()
+    );
+}

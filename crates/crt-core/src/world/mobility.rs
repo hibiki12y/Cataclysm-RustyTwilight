@@ -87,6 +87,7 @@ impl World<'_> {
     pub fn set_posture(&mut self, posture: Posture) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         ensure!(self.boarded_vehicle().is_none(), "leave the vehicle first");
+        ensure!(!self.is_riding(), "dismount first");
         let state = self.mobility.as_mut().context("mobility disabled")?;
         if state.posture != posture || self.running {
             state.posture = posture;
@@ -243,7 +244,11 @@ impl World<'_> {
             self.leave_scent();
         }
         self.player = target;
-        if !self.manual_pickup && self.can_access_items(target) {
+        if let Some(i) = self.ridden_index() {
+            // game::place_player resolves the mount before the avatar's field pass.
+            self.zombies[i].position = target;
+            self.enter_monster_web(i);
+        } else if !self.manual_pickup && self.can_access_items(target) {
             let surgery = self.surgery_enabled();
             let advanced = self.implant_fuel().is_some()
                 && self
@@ -277,6 +282,7 @@ impl World<'_> {
 
     fn cross_obstacle(&mut self, direction: Direction, vault: bool) -> Result<()> {
         ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
+        ensure!(!self.is_riding(), "dismount first");
         ensure!(self.webbed() == 0, "escape the web first");
         ensure!(!self.grabbed(), "break the grab first");
         ensure!(

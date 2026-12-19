@@ -2258,7 +2258,7 @@ fn report(game: &Mission) -> serde_json::Value {
         result["survivor"] = json!(survivor);
         result["survivor"]["stamina_max"] = game.world.stamina_max().into();
         result["movement"] = json!({
-            "mode": if game.world.is_running() { "run" } else { "walk" },
+            "mode": if game.world.is_riding() { "ride" } else if game.world.is_running() { "run" } else { "walk" },
             "can_run": game.world.can_run(),
             "auto_stopped": game.world.stopped_running(),
         });
@@ -2417,6 +2417,12 @@ fn report(game: &Mission) -> serde_json::Value {
             }
         }
         if game.world.mobility_enabled() {
+            if let Some(animal) = game.world.ridden_animal() {
+                result["movement"]["mount"] = json!({
+                    "id": animal.kind.id(), "hp": animal.hp, "speed": game.world.riding_speed(),
+                    "saddled": animal.saddled(), "webbed": animal.webbed(),
+                });
+            }
             result["movement"]["posture"] = json!(game.world.posture());
             result["movement"]["swimming"] = json!(game.world.swimming());
             result["movement"]["swim_cost"] = json!(game.world.swim_cost());
@@ -2548,6 +2554,11 @@ fn report(game: &Mission) -> serde_json::Value {
                     actor["visible"] = world.can_see(m.position).into();
                     actor["sound"] = world.sound_at(m.position).into();
                     actor["scent"] = world.scent_at(m.position).into();
+                }
+                if world.animal_mounts_enabled() && m.is_animal_mount() && world.can_see(m.position)
+                {
+                    actor["saddled"] = m.saddled().into();
+                    actor["ridden"] = (m.position == world.player()).into();
                 }
                 if world.monster_tactics_enabled() && world.can_see(m.position) {
                     let blind = m.native_blind_moves(world.elapsed_moves());

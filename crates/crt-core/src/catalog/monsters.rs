@@ -31,6 +31,11 @@ pub struct MonsterDefinition {
     /// Only worlds with light-dependent perception use daytime vision.
     #[serde(skip)]
     pub vision_day: u16,
+    /// Mount capacity has its own revisioned fingerprint.
+    #[serde(skip)]
+    pub weight_mg: i64,
+    #[serde(skip)]
+    pub(crate) mount_ratio_millionths: u32,
     #[serde(skip)]
     pub tactics: super::Tactics,
     #[cfg(feature = "lua")]
@@ -83,6 +88,8 @@ impl MonsterDefinition {
             speed: 0,
             vision_night: 1,
             vision_day: 40,
+            weight_mg: 0,
+            mount_ratio_millionths: 300_000,
             tactics: super::Tactics::default(),
             #[cfg(feature = "lua")]
             lua_ai: Default::default(),
@@ -139,6 +146,16 @@ impl MonsterDefinition {
         }
         if number(record, "hp", &mut self.hp)? {
             ensure!(self.hp > 0, "hp must be positive");
+        }
+        if let Some(mass) = assigned(record, "weight", self.weight_mg, super::weapon::mass_mg)? {
+            self.weight_mg = mass;
+        }
+        if let Some(value) = record.get("mountable_weight_ratio") {
+            let ratio = value
+                .as_f64()
+                .filter(|r| (0.0..=1000.0).contains(r))
+                .context("invalid monster mountable_weight_ratio")?;
+            self.mount_ratio_millionths = (ratio * 1_000_000.0).round() as u32;
         }
         number(record, "diff", &mut self.difficulty_base)?;
         self.tactics.apply(record)?;

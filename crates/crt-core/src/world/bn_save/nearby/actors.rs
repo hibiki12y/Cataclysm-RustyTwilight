@@ -180,7 +180,39 @@ impl Nearby {
             .map(|v| serde_json::from_value(v.clone()))
             .transpose()?
             .unwrap_or_default();
-        for m in monsters {
+        // Creature_tracker::temporary_id indexes the complete active list,
+        // before out-of-bounds, dead and temporary creatures are filtered.
+        let player = &body["player"];
+        let rider = player
+            .get("mounted_creature")
+            .map(|id| serde_json::from_value::<usize>(id.clone()))
+            .transpose()?;
+        let mut riding = false;
+        super::super::actors::effects(&player["effects"], |id, bp, _, intensity, _| {
+            if id == "riding" {
+                ensure!(bp == "num_bp" && intensity == 1, "invalid BN riding effect");
+                riding = true;
+            }
+            Ok(())
+        })?;
+        ensure!(riding == rider.is_some(), "missing BN rider link");
+        if let Some(id) = rider {
+            let m = monsters.get(id).context("unknown BN mounted creature")?;
+            ensure!(
+                !m.dead
+                    && !m.hallucination
+                    && m.friendly == -1
+                    && m.pos_abs == field::<Abs>(player, "abs_pos")?,
+                "invalid BN rider position"
+            );
+            if let Some(owner) = body["active_monsters"][id].get("mounted_player_id") {
+                ensure!(
+                    owner.as_i64().is_some_and(|n| n > 0) && owner == &player["id"],
+                    "invalid BN rider id"
+                );
+            }
+        }
+        for (index, m) in monsters.into_iter().enumerate() {
             let Some((area, pos)) = areas
                 .iter_mut()
                 .find_map(|area| area.local(m.pos_abs).map(|pos| (area, pos)))
@@ -196,7 +228,9 @@ impl Nearby {
                     .insert("Temporarily friendly BN monsters were omitted.".into());
                 continue;
             }
-            let state = m.state.read(&m.typeid, pos, m.friendly < 0, inventory)?;
+            let state =
+                m.state
+                    .read(&m.typeid, pos, m.friendly, rider == Some(index), inventory)?;
             area.actors.states.push(state);
             area.actors.monsters.push((pos, m.typeid, m.hp.try_into()?));
         }

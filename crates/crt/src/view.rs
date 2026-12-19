@@ -469,7 +469,7 @@ impl View {
         let pace = mobile.as_deref().unwrap_or(pace);
         let mut room = usize::from(cols).saturating_sub(1 + pace.width());
         let mut status = self.paint(tint, pace);
-        if show_toggle {
+        if show_toggle && !game.world.is_riding() {
             let available = game.world.is_running() || game.world.can_run();
             room = room.saturating_sub(key.width());
             status.push_str(&self.paint(if available { PALE } else { DIM }, key));
@@ -829,6 +829,14 @@ impl View {
                 "{} ×{}   {}",
                 tr("거미줄 얽힘", "Webbed"),
                 game.world.webbed(),
+                tr(". / 이동 / @G 탈출 시도", ". / step / @G to break free")
+            );
+        }
+        if session.mode == Mode::Move && !game.phase.finished() && game.world.mount_webbed() > 0 {
+            return format!(
+                "{} ×{}   {}",
+                tr("탈것 거미줄", "Mount web"),
+                game.world.mount_webbed(),
                 tr(". / 이동 / @G 탈출 시도", ". / step / @G to break free")
             );
         }
@@ -1266,7 +1274,8 @@ impl View {
             .monsters()
             .iter()
             .filter(|z| {
-                (left..left + width).contains(&z.position.x)
+                z.position != player
+                    && (left..left + width).contains(&z.position.x)
                     && (top..top + height).contains(&z.position.y)
                     && game.world.can_see(z.position)
             })

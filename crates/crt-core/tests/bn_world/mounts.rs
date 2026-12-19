@@ -1,0 +1,313 @@
+//! Native pet ownership, field order and the saved animal slot.
+use super::*;
+use crt_core::{
+    Action,
+    Direction::{East, South, West},
+    FieldKind::{Fire, Web},
+    Outcome, Posture, WorldSnapshot,
+};
+
+fn effect(id: &str, intensity: u8) -> Value {
+    json!({"12":{"eff_type":id, "bp":"num_bp", "intensity":intensity, "duration":1}})
+}
+
+fn rider() -> Value {
+    json!({"turn":43200,"player":{
+        "id":7,"name":"Scout","abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+        "stamina":8000,"skills":{"survival":1}
+    },"active_monsters":[{"typeid":"mon_horse","friendly":-1,"pos_abs":[-6,-7,0],"hp":40,
+        "tack_item":{"typeid":"horse_tack"},"effects":{"monster_saddled":effect("monster_saddled",1)}}]})
+}
+
+fn native(raw: Value) -> anyhow::Result<BnSave> {
+    let files = Files::new();
+    fs::remove_file(files.0.join("master.gsav"))?;
+    fs::remove_file(files.0.join("o.-1.-1"))?;
+    files.map(&json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_floor",144]]}]));
+    files.write("test.sav", raw);
+    files.load()
+}
+
+fn mounted_world(save: &BnSave, enabled: bool) -> World<'static> {
+    let mut w = tactical(save);
+    w.enable_mobility(0).unwrap();
+    w.enable_environment(save.calendar(), 9).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.enable_resident_webs().unwrap();
+    if enabled {
+        w.enable_animal_mounts(save.base_height().unwrap()).unwrap();
+    }
+    w
+}
+
+fn state(w: &World) -> Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+
+/// Test the exact friendly sentinel, saddle skill thresholds and size using
+/// real horse, dog and pig entries. Failed attempts must cost nothing.
+#[test]
+fn animal_mount_requirements_are_atomic() {
+    for (kind, friendly, saddled, skill, allowed) in [
+        ("mon_horse", -1, true, 0, false),
+        ("mon_horse", -1, true, 1, true),
+        ("mon_horse", -1, false, 3, false),
+        ("mon_horse", -1, false, 4, true),
+        ("mon_horse", -2, true, 4, false),
+        ("mon_horse", 0, true, 4, false),
+        ("mon_dog", -1, true, 4, false),
+        ("mon_pig", -1, true, 4, true),
+        ("mon_zombie", -1, true, 4, false),
+    ] {
+        let mut raw = rider();
+        let m = &mut raw["active_monsters"][0];
+        m["typeid"] = json!(kind);
+        m["hp"] = json!(1);
+        m["friendly"] = json!(friendly);
+        if !saddled {
+            m["effects"] = json!({});
+            m.as_object_mut().unwrap().remove("tack_item");
+        }
+        raw["player"]["skills"]["survival"] = json!(skill);
+        let save = native(raw).unwrap();
+        let mut w = mounted_world(&save, true);
+        let before = state(&w);
+        assert_eq!(
+            w.can_mount(East),
+            allowed,
+            "{kind} {friendly} {saddled} {skill}"
+        );
+        assert_eq!(w.mount_animal(East).is_ok(), allowed);
+        if !allowed {
+            assert_eq!(state(&w), before);
+        }
+    }
+}
+
+/// BN can save the permanent effect, the physical tack or both. Check
+/// the riding skill threshold using each representation in isolation.
+#[test]
+fn animal_mount_native_saddle_or_equipment_enables_riding() {
+    for source in ["monster_saddled", "saddled", "tack_item"] {
+        let mut raw = rider();
+        let horse = &mut raw["active_monsters"][0];
+        if source == "tack_item" {
+            horse["effects"] = json!({});
+        } else {
+            horse.as_object_mut().unwrap().remove("tack_item");
+            horse["effects"] = json!({source:effect(source,1)});
+        }
+        let save = native(raw).unwrap();
+        let world = mounted_world(&save, true);
+        assert!(world.monsters()[0].saddled(), "{source}");
+        assert!(world.can_mount(East), "{source}");
+    }
+}
+
+/// A 200 kg pig carries 60 kg normally. Count both rider and tack, then
+/// prove cargo can make the animal too heavy even for the 4x hard limit.
+#[test]
+fn animal_mount_cargo_and_height_influence_the_step_price() {
+    let mut raw = rider();
+    raw["active_monsters"][0]["typeid"] = json!("mon_pig");
+    raw["active_monsters"][0]["hp"] = json!(1);
+    raw["player"]["base_height"] = json!(200);
+    let mut w = mounted_world(&native(raw.clone()).unwrap(), true);
+    w.mount_animal(East).unwrap();
+    assert_eq!(w.movement_cost(100, false, false), 109);
+    raw["active_monsters"][0]["inv"] = json!(vec![json!({"typeid":"medium_storage_battery"}); 10]);
+    let mut w = mounted_world(&native(raw).unwrap(), true);
+    assert!(w.mount_animal(East).is_err());
+    assert_eq!(w.elapsed_moves(), 0);
+}
+
+/// The horse takes the web first and receives no autonomous escape roll.
+/// A paid attempt frees it without moving. Dismount onto a second web.
+#[test]
+fn animal_mount_consumes_web_before_player_and_stays_behind_on_dismount() {
+    let save = native(rider()).unwrap();
+    let mut w = mounted_world(&save, true);
+    w.mount_animal(East).unwrap();
+    assert_eq!(w.speed(), 300);
+    assert_eq!(w.movement_cost(100, false, false), 34);
+    let from = w.player();
+    let target = from.neighbor(East).unwrap();
+    w.add_field(target, Web, 3).unwrap();
+    let stamina = w.survivor().unwrap().stamina;
+    let before = w.elapsed_moves();
+    assert_eq!(w.apply(Action::Step(East)), Outcome::Moved);
+    assert_eq!(w.elapsed_moves() - before, 12);
+    assert_eq!(w.survivor().unwrap().stamina, stamina);
+    assert_eq!(w.player(), target);
+    assert_eq!(w.ridden_animal().unwrap().position, target);
+    assert_eq!(w.field_at(target, Web), 0);
+    assert_eq!((w.webbed(), w.mount_webbed(), w.speed()), (0, 3, 270));
+    w.advance_time(300).unwrap();
+    assert_eq!(w.mount_webbed(), 3);
+    assert!(w.walking_route(from).is_none());
+    assert!(w.set_posture(Posture::Prone).is_err());
+    assert_eq!(w.apply(Action::ToggleRun), Outcome::Blocked);
+    assert!(w.break_grab().unwrap());
+    assert_eq!(w.player(), target);
+    assert_eq!(w.mount_webbed(), 0);
+    let landing = target.neighbor(South).unwrap();
+    w.add_field(landing, Web, 1).unwrap();
+    w.dismount_animal(South).unwrap();
+    assert_eq!(w.player(), landing);
+    assert_eq!(w.webbed(), 1);
+    assert!(!w.is_riding());
+    assert_eq!(w.monsters()[0].position, target);
+    assert!(w.monsters()[0].saddled());
+    let mut restored = mounted_world(&save, true);
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(state(&w), state(&restored));
+}
+
+/// BN temporary ids count even filtered monsters. A low-strength rider
+/// escapes a level-three web with a horse's 2d12 and releases both actors.
+#[test]
+fn animal_mount_native_pair_validates_source_links_and_uses_mount_strength() {
+    let mut raw = rider();
+    raw["player"]["str_max"] = json!(1);
+    raw["player"]["mounted_creature"] = json!(1);
+    raw["player"]["effects"] = json!({"riding":effect("riding",1),"webbed":effect("webbed",3)});
+    let mut m = raw["active_monsters"][0].take();
+    m["pos_abs"] = json!([-7, -7, 0]);
+    m["mounted_player_id"] = json!(7);
+    m["effects"]["ridden"] = effect("ridden", 1);
+    m["effects"]["webbed"] = effect("webbed", 2);
+    raw["active_monsters"] =
+        json!([{"typeid":"mon_zombie","hp":1,"pos_abs":[-9,-9,0],"friendly":8},m]);
+    let save = native(raw.clone()).unwrap();
+    let mut w = mounted_world(&save, true);
+    assert_eq!((w.webbed(), w.mount_webbed()), (3, 2));
+    let p = w.player();
+    assert_eq!(w.apply(Action::Step(West)), Outcome::Waited);
+    assert_eq!((w.webbed(), w.mount_webbed()), (0, 0));
+    assert_eq!(w.player(), p);
+    assert_eq!(w.apply(Action::Step(West)), Outcome::Moved);
+    let mut copy = mounted_world(&save, true);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(state(&copy), state(&w));
+    for (path, bad) in [
+        ("/player/mounted_creature", json!(0)),
+        ("/active_monsters/1/mounted_player_id", json!(5)),
+        ("/active_monsters/1/pos_abs", json!([-6, -7, 0])),
+        ("/active_monsters/1/effects/ridden", json!({})),
+        ("/player/effects/riding", json!({})),
+    ] {
+        let mut invalid = raw.clone();
+        *invalid.pointer_mut(path).unwrap() = bad;
+        assert!(native(invalid).is_err(), "{path}");
+    }
+}
+
+/// The seed yields 16 then 2 against 1d8. A restored failed escape must
+/// continue the same roll stream and keep the mount's slot and position.
+#[test]
+fn animal_mount_failed_escape_round_trips_and_forgeries_fail_atomically() {
+    let mut raw = rider();
+    raw["active_monsters"][0]["typeid"] = json!("mon_pig");
+    raw["active_monsters"][0]["hp"] = json!(1);
+    let save = native(raw).unwrap();
+    let mut w = mounted_world(&save, true);
+    w.mount_animal(East).unwrap();
+    let target = w.player().neighbor(East).unwrap();
+    w.add_field(target, Web, 3).unwrap();
+    assert_eq!(w.apply(Action::Step(East)), Outcome::Moved);
+    assert!(!w.break_grab().unwrap());
+    let snapshot = state(&w);
+    assert_eq!(w.mount_webbed(), 3);
+    for (path, bad) in [
+        ("/mounts/slot", json!(null)),
+        ("/mounts/slot", json!(999)),
+        ("/mounts/height", json!(222)),
+        ("/mounts/rules", json!(0)),
+        ("/zones/0/monsters/0/credit", json!(5)),
+        ("/zones/0/monsters/0/position/x", json!(65)),
+    ] {
+        let mut altered = snapshot.clone();
+        *altered.pointer_mut(path).unwrap() = bad;
+        let invalid: WorldSnapshot = serde_json::from_value(altered).unwrap();
+        let mut copy = mounted_world(&save, true);
+        let before = state(&copy);
+        assert!(
+            copy.restore_snapshot(&invalid, |_| unreachable!()).is_err(),
+            "{path}"
+        );
+        assert_eq!(state(&copy), before);
+    }
+    let original = w.snapshot().unwrap();
+    let mut old = mounted_world(&save, false);
+    assert!(old.restore_snapshot(&original, |_| unreachable!()).is_err());
+    let mut restored = mounted_world(&save, true);
+    restored
+        .restore_snapshot(&original, |_| unreachable!())
+        .unwrap();
+    for world in [&mut w, &mut restored] {
+        assert!(world.break_grab().unwrap());
+        assert_eq!(world.player(), target);
+        assert_eq!(world.apply(Action::Step(East)), Outcome::Moved);
+    }
+    assert_eq!(state(&w), state(&restored));
+}
+
+/// Kill a mounted pet through the ordinary field clock. Its harness
+/// must fall once at the player's feet and the saved rider link must clear.
+#[test]
+fn animal_mount_death_releases_the_rider_and_drops_tack() {
+    let mut raw = rider();
+    raw["active_monsters"][0]["hp"] = json!(1);
+    let save = native(raw).unwrap();
+    let mut w = mounted_world(&save, true);
+    w.mount_animal(East).unwrap();
+    let at = w.player();
+    w.add_field(at, Fire, 3).unwrap();
+    w.advance_time(100).unwrap();
+    assert!(!w.is_riding());
+    assert!(w.monsters().is_empty());
+    assert_eq!(
+        w.instances()
+            .filter(|it| it.position == Some(at) && w.item_id(it.kind) == "horse_tack")
+            .count(),
+        1
+    );
+    let mut copy = mounted_world(&save, true);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(state(&w), state(&copy));
+}
+
+/// Mounting moves the rider silently. Compare the live field at both
+/// positions with the field rebuilt from a partial-turn checkpoint.
+#[test]
+fn animal_mount_scent_is_current_before_the_first_step() {
+    let save = native(rider()).unwrap();
+    let initial = || {
+        let mut w = mounted_world(&save, true);
+        w.enable_senses(save.calendar()).unwrap();
+        w
+    };
+    let mut w = initial();
+    w.mount_animal(East).unwrap();
+    for (elapsed, trail) in [(34, 160), (134, 159)] {
+        if elapsed == 134 {
+            w.dismount_animal(South).unwrap();
+        }
+        assert_eq!(w.elapsed_moves(), elapsed);
+        let horse = w.monsters()[0].position;
+        assert_eq!(w.scent_at(w.player()), 160);
+        assert_eq!(w.scent_at(horse), trail);
+        let mut copy = initial();
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        for p in [horse, w.player()] {
+            assert_eq!(copy.scent_at(p), w.scent_at(p));
+        }
+    }
+}

@@ -143,3 +143,88 @@ fn building_intervals_support_resume_cancel_and_replay() {
         game.mission.homestead_report()
     );
 }
+
+/// A loaded pet must show the real survival requirement. Ride it into a
+/// web through replay keys and inspect the terrain, tactics and exit panels.
+#[test]
+fn animal_mount_panels_follow_the_live_horse() {
+    use serde_json::json;
+    use std::fs;
+    let (data, maps) = populated_catalog();
+    let dir = std::env::temp_dir().join(format!("crt-riding-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
+    let player = json!({"turn":43200,"player":{
+        "name":"Explorer","abs_pos":[2,2,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+        "skills":{"survival":1},"stamina":8000},
+        "active_monsters":[{"typeid":"mon_horse","pos_abs":[3,2,0],"hp":41,"friendly":-1,
+            "tack_item":{"typeid":"horse_tack"},
+            "effects":{"monster_saddled":{"12":{"bp":12,"eff_type":"monster_saddled","duration":1,"intensity":1}}}}]});
+    let path = dir.join("test.sav");
+    fs::write(&path, format!("# version 30\n{player}")).unwrap();
+    fs::write(
+        dir.join("maps/0.0.0/0.0.0.map"),
+        json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]],"fields":[4,2,["fd_web",3,0]]}]).to_string(),
+    ).unwrap();
+    let save = crt_core::BnSave::load_world(&path, data);
+    fs::remove_dir_all(dir).unwrap();
+    let save = save.unwrap();
+    let mission = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let mut game = Session::new(mission.clone());
+    game.replay("_6").unwrap();
+    screens(&game, |lang, screen| {
+        for (ko, en) in [
+            ("M 동물 타기", "M mount animal"),
+            ("안장", "Saddled"),
+            ("생존 1/1", "Survival 1/1"),
+        ] {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        }
+    });
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    game.replay("md").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("탈것 거미줄 ×3", "Mount web ×3")),
+            "{screen}"
+        );
+        assert!(screen.contains("@G"), "{screen}");
+    });
+    game.key('@').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("탈것 거미줄 ×3", "Mount web ×3")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text("G 탈출 시도", "G attempt escape")),
+            "{screen}"
+        );
+    });
+    game.replay("g_2").unwrap();
+    screens(&game, |lang, screen| {
+        for (ko, en) in [
+            ("탑승 중", "Riding"),
+            ("D 내리기", "D dismount"),
+            ("속도 300", "Speed 300"),
+        ] {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        }
+    });
+    game.key('d').unwrap();
+    assert!(!game.mission.world.is_riding());
+    let mut replay = Session::new(mission);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(replay.mission.world.player(), game.mission.world.player());
+    assert_eq!(
+        replay.mission.world.elapsed_moves(),
+        game.mission.world.elapsed_moves()
+    );
+}

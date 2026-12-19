@@ -91,6 +91,7 @@ impl World<'_> {
         let mut turns = 1;
         match action {
             Board => {
+                ensure!(!self.is_riding(), "dismount first");
                 ensure!(self.webbed() == 0, "escape the web first");
                 ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
                 ensure!(aboard.is_none(), "already aboard");

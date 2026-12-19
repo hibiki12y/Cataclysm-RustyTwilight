@@ -44,6 +44,8 @@ pub(in crate::world) struct NativeMonster {
     credit: u32,
     pub(in crate::world) mood: Mood,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::world) pet: Option<super::super::mounts::Pet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) effects: Option<Shared>,
     bleeding: u16,
     bleed_seconds: u32,
@@ -60,7 +62,8 @@ impl RawMonster {
         self,
         kind: &str,
         position: Point,
-        friendly: bool,
+        friendly: i32,
+        rider: bool,
         inventory: &mut Inventory<'_>,
     ) -> Result<NativeMonster> {
         let def = inventory
@@ -95,8 +98,9 @@ impl RawMonster {
                 morale: self.morale,
                 aggro_character: self.aggro_character,
                 player_anger: self.faction_anger.get("player").copied().unwrap_or(0),
-                friendly,
+                friendly: friendly < 0,
             },
+            pet: None,
             effects: None,
             bleeding: 0,
             bleed_seconds: 0,
@@ -107,12 +111,24 @@ impl RawMonster {
             no_extra_death_drops: self.no_extra_death_drops,
             items: vec![],
         };
+        // monster::set_tack_item restores the effect even when it was
+        // not serialized alongside the actual piece of equipment.
+        let mut saddled = self.tack_item.is_some();
+        let mut ridden = false;
         let mut imported = Shared::default();
         effects(&self.effects, |id, bp, seconds, intensity, permanent| {
             if imported.read(id, bp, seconds, intensity, permanent)? {
                 return Ok(());
             }
             match id {
+                "monster_saddled" | "saddled" | "ridden" => {
+                    ensure!(bp == "num_bp" && intensity == 1, "invalid BN mount effect");
+                    if id != "ridden" {
+                        saddled = true;
+                    } else {
+                        ridden = true;
+                    }
+                }
                 "bleed" if !permanent => {
                     ensure!(state.bleeding == 0, "duplicate BN monster bleeding");
                     state.bleeding = intensity;
@@ -139,6 +155,13 @@ impl RawMonster {
             }
             Ok(())
         })?;
+        if friendly == -1 && def.animal_mount() && (!ridden || rider) {
+            state.pet = Some(super::super::mounts::Pet { saddled, rider });
+        }
+        ensure!(
+            !rider || (ridden && state.pet.is_some()),
+            "invalid BN ridden animal"
+        );
         state.effects = Some(imported);
         let mut seen = BTreeSet::new();
         for (id, attack) in self.special_attacks {
@@ -189,7 +212,8 @@ impl RawMonster {
 
 impl NativeMonster {
     pub(super) fn valid(&self, position: Point, kind: &str, imported_effects: bool) -> bool {
-        self.effects.is_some() == imported_effects
+        (self.pet.is_none() || self.mood.friendly)
+            && self.effects.is_some() == imported_effects
             && self.effects.map_or(true, Shared::valid)
             && self.position == position
             && self.kind == kind
@@ -202,6 +226,10 @@ impl NativeMonster {
 
     pub(super) fn apply(&self, actor: &mut Monster<'_>, data: &Catalog) -> Result<()> {
         let def = actor.definition.context("missing BN monster definition")?;
+        ensure!(
+            self.pet.is_none() || def.animal_mount(),
+            "invalid BN animal mount"
+        );
         let rules = data.injury_rules();
         ensure!(
             self.bleeding <= u16::from(rules.bleed_max_intensity)
