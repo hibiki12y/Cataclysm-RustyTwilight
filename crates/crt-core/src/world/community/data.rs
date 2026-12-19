@@ -168,6 +168,10 @@ pub(super) struct Rules {
     #[serde(skip)]
     pub roof_effects: BTreeMap<String, Value>,
     #[serde(skip)]
+    pub dave_topics: BTreeMap<String, Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dave_offer: Option<super::dave::Offer>,
+    #[serde(skip)]
     pub trade_topics: super::chains::TradeTopics,
     #[serde(skip)]
     pub payment_terms: Option<super::events::payment::Terms>,
@@ -539,6 +543,12 @@ impl CommunityCatalog {
             }
             if kind == "talk_topic" {
                 rules.trade_topics.read(&row);
+                if let Some(topic) = row["id"]
+                    .as_str()
+                    .filter(|id| super::dave::TOPICS.contains(id))
+                {
+                    rules.dave_topics.insert(topic.into(), row.clone());
+                }
                 rules.tuition.read(&row);
                 if effects(&row["id"]).any(|id| id == "TALK_MISSION_SUCCESS") {
                     rules.payment_terms = super::events::payment::Terms::read(&row, true);

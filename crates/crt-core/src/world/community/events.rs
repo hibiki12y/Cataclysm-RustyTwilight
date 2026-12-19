@@ -1,6 +1,7 @@
 //! BN assignment and report hooks run inside the same staged operation as
 //! the item exchange. The source journal is read only, including its uids.
 mod companion;
+mod dave;
 mod definition;
 mod private;
 pub use private::{TrainingAccount, TrainingRequest};
@@ -100,6 +101,7 @@ pub(super) enum Phase {
     Report,
     Contact(u32),
     Vault(super::VaultTopic),
+    Dave(super::DaveReply),
     Recruit,
     StopEscort,
     Study(lesson::Study),
@@ -244,6 +246,7 @@ impl EventState {
             | Phase::StopEscort
             | Phase::Study(_)
             | Phase::Private(_)
+            | Phase::Dave(_)
             | Phase::Trade(_) => {
                 unreachable!("not a quest event")
             }

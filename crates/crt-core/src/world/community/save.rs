@@ -183,7 +183,7 @@ impl World<'_> {
                 expected = if saved.events.is_some() {
                     def.assigned_visit(data)
                         .map(|d| &d.id)
-                        .or(def.followup.as_ref())
+                        .or_else(|| data.route_followup(def))
                 } else {
                     def.followup.as_ref()
                 };

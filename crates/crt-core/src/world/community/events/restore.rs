@@ -96,6 +96,9 @@ impl State {
                     "invalid expedition contact"
                 );
             }
+            if replay.replay_dave(&c.data, &mut actors, &saved.history[..index], event)? {
+                continue;
+            }
             let n = actors
                 .get_mut(id.wrapping_sub(1) as usize)
                 .context("invalid mission giver")?;
@@ -232,6 +235,7 @@ impl State {
                 | Phase::StopEscort
                 | Phase::Study(_)
                 | Phase::Private(_)
+                | Phase::Dave(_)
                 | Phase::Trade(_) => unreachable!(),
             }
             // Report to the faction in force before the end script. A

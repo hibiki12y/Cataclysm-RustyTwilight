@@ -7,6 +7,8 @@ mod chains;
 mod convoy;
 pub use convoy::ConvoyStatus;
 mod data;
+mod dave;
+pub use dave::{DaveDialogue, DaveReply};
 mod dialogue;
 pub use dialogue::MissionTopic;
 pub(in crate::world) mod events;

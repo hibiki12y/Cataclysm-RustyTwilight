@@ -75,6 +75,7 @@ impl CommunityMenu {
         let def = game.world.mission_definition(&quest.id)?;
         match report.input {
             CommunityInput::Accept
+            | CommunityInput::Dave(crt_core::community::DaveReply::Promise)
                 if quest.accepted_at
                     == Some(game.world.elapsed_moves().checked_sub(report.moves)?)
                     && report.message == def.events.accepted =>

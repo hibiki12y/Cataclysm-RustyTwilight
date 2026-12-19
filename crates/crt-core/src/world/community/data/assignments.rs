@@ -395,7 +395,7 @@ impl CommunityCatalog {
                     });
                 }
             }
-            current = def.followup.clone().or_else(|| radio.take());
+            current = self.route_followup(def).cloned().or_else(|| radio.take());
         }
         for def in rules.missions.values_mut() {
             if !enabled.contains(&def.id) && matches!(def.goal, Goal::Assignment(_)) {

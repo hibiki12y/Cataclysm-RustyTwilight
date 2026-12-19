@@ -24,6 +24,11 @@ CASES = {
     "powers": ("", "..", ["--magical-nights"]),
     "world": ("", ".", []),
     "followup": ('"c', '."na.', ["--seed", "42"]),
+    "dave": (
+        '"a."c.' * 5 + '"1.2.',
+        "3.",
+        ["--seed", "42", "--quest-giver", "refugee_beggar2"],
+    ),
     "recover_lesson": ('"z', ".", ["--seed", "42"]),
     "speed_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "active_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
@@ -504,6 +509,30 @@ def check_world(binary, data, directory, source):
             )
         ):
             raise RuntimeError("overflowing medical supplies missed the floor")
+    if name == "dave":
+        before = initial["npcs"][0]
+        after = continued["npcs"][0]
+        topic = initial["community"]["dave"]
+        if not (
+            initial["elapsed_moves"] == 1200
+            and before["quest"]["id"] == "MISSION_BEGGAR_2_BOX_LARGE"
+            and before["quest"]["status"] == "completed"
+            and len(before["completed"]) == 5
+            and before["completed"] == after["completed"]
+            and topic["topic"] == "TALK_REFUGEE_BEGGAR_2_JOIN"
+            and [choice["key"] for choice in topic["responses"]] == ["3", "4"]
+            and after["quest"]["id"] == "MISSION_BEGGAR_2_PERMISSION"
+            and after["quest"]["status"] == "active"
+            and after["quest"]["accepted_at"] == initial["elapsed_moves"]
+            and continued["elapsed_moves"] == 1300
+            and continued["mission_variables"]["player"][
+                "npctalk_var_general_recruit_dave_happy"
+            ]
+            == "yes"
+            and "npctalk_var_mission_Dave_Permission"
+            not in continued["mission_variables"]["player"]
+        ):
+            raise RuntimeError("Dave's deliveries or rooftop offer changed on reload")
     if name == "reapply_lesson":
         offer = initial["community"]["private_training"]
         start = initial["mission_lessons"]["1"]

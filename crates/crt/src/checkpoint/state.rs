@@ -209,6 +209,12 @@ impl MissionState {
                 report.message.is_empty()
             } else {
                 match report.input {
+                    CommunityInput::Dave(choice) => {
+                        now.checked_sub(report.moves).is_some_and(|at| {
+                            game.world
+                                .confirms_dave_reply(report.id, choice, at, &report.message)
+                        })
+                    }
                     CommunityInput::Complete
                     | CommunityInput::Volunteer
                     | CommunityInput::Train

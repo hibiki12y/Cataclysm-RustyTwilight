@@ -405,9 +405,8 @@ impl<'a> Building<'a> {
                 ));
             }
             ensure!(route.len() <= 16, "too many mission sites");
-            current = step
-                .followup
-                .as_ref()
+            current = rules
+                .route_followup(step)
                 .and_then(|key| rules.missions().get(key));
         }
         if let Some((map, region)) = rules

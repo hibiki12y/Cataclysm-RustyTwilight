@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.161.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.162.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1815,6 +1815,18 @@ cargo run --quiet --locked -- --load tuition-v161.json --replay '."z."z.' --save
 
 The second command uses **Z** to complete the remaining 67 seconds for free. The third confirms re-enrollment with **.**, pays 4,000 cents and spends one extra second in conversation. Both paths preserve previous work, finish at 273 speech practice and keep the current assignment.
 
+## Accept Dave's request or decide later
+
+The survivor in `demo/dave.sav` has the small boxes, duct tape, medium boxes, plastic sheets and large boxes Dave needs. The first command accepts and delivers all five orders in turn. It asks about Dave's plans with **1.**, invites him along with **2.** and saves after his answer.
+
+```sh
+cargo run --quiet --locked -- --seed 42 --import-bn demo/dave.sav --quest-giver refugee_beggar2 --replay '"a."c."a."c."a."c."a."c."a."c."1.2.' --save dave-v162.json
+cargo run --quiet --locked -- --load dave-v162.json --replay '4.' --save later-v162.json
+cargo run --quiet --locked -- --load dave-v162.json --replay '3.' --save promise-v162.json
+```
+
+The second command puts off the decision with **4.**. You can speak to Dave again with **"** and ask about the boxes with **1.**. The third command returns to the original conversation and uses **3.** to promise to speak to the merchant. This starts the roof assignment. Visit the merchant to get permission.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -2306,7 +2318,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.161.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.162.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

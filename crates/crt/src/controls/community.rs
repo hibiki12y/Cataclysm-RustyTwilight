@@ -5,7 +5,7 @@ mod dialogue;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
-    community::{Npc, NpcAction, TeacherSkill, TeacherStyle, TrainingOffer},
+    community::{DaveReply, Npc, NpcAction, TeacherSkill, TeacherStyle, TrainingOffer},
     Freshness, World,
 };
 use dialogue::Reading;
@@ -20,6 +20,7 @@ use crate::mission::{Mission, Phase};
 pub enum CommunityInput {
     #[default]
     Talk,
+    Dave(DaveReply),
     Persuade,
     Intimidate,
     Mission,
@@ -41,10 +42,14 @@ pub enum CommunityInput {
 }
 
 impl CommunityInput {
-    fn key(self) -> char {
+    pub(crate) fn key(self) -> char {
         use CommunityInput::*;
         match self {
             Talk => 'i',
+            Dave(DaveReply::Ask) => '1',
+            Dave(DaveReply::Invite) => '2',
+            Dave(DaveReply::Promise) => '3',
+            Dave(DaveReply::Decline) => '4',
             Persuade => 'p',
             Intimidate => 'h',
             Mission => 'm',
@@ -208,7 +213,14 @@ impl CommunityMenu {
             wrap(line, &mut rows);
             return rows;
         }
-        if self.input == Talk {
+        if let Dave(choice) = self.input {
+            if let Some(answer) = world
+                .dave_dialogue(npc.id)
+                .and_then(|d| d.replies.into_iter().find(|r| r.0 == choice))
+            {
+                wrap(answer.1, &mut rows);
+            }
+        } else if self.input == Talk {
             if let Ok(chat) = world.talk_npc(npc.id) {
                 wrap(&chat.greeting, &mut rows);
             }
@@ -440,6 +452,15 @@ impl CommunityMenu {
         {
             return false;
         }
+        if let CommunityInput::Dave(choice) = self.input {
+            if self.quest_index != 0
+                || !world
+                    .dave_dialogue(npc.id)
+                    .is_some_and(|d| d.replies.iter().any(|r| r.0 == choice))
+            {
+                return false;
+            }
+        }
         if self.input == CommunityInput::Teach && !self.can_browse_skills(world, npc) {
             return false;
         }
@@ -482,6 +503,7 @@ impl CommunityMenu {
     fn action(&self, game: &Mission, npc: &Npc) -> Result<NpcAction> {
         use CommunityInput::*;
         Ok(match self.input {
+            Dave(choice) => NpcAction::Dave(choice),
             Talk if game.world.quest_contact(npc.id) => NpcAction::Talk,
             Persuade => NpcAction::Persuade,
             Intimidate => NpcAction::Intimidate,
@@ -737,6 +759,8 @@ impl Session<'_> {
             }
             '.' => {
                 let id = npc.id;
+                let continuing_dave =
+                    matches!(menu.input, Dave(DaveReply::Ask | DaveReply::Invite));
                 let asking = menu.input == AskTraining;
                 if asking
                     && menu
@@ -763,6 +787,19 @@ impl Session<'_> {
                 }
                 command.push('.');
                 self.cancel();
+                if continuing_dave && !self.mission.phase.finished() {
+                    let world = &self.mission.world;
+                    let dave = CommunityMenu::neighbors(world).position(|n| n.id == id);
+                    if let Some(index) = dave.filter(|_| world.dave_dialogue(id).is_some()) {
+                        self.mode = Mode::Community;
+                        self.community.npc = index;
+                        // Save the open topic in the menu, with replay ending
+                        // in move mode as for other continued conversations.
+                        command.push('"');
+                        #[cfg(feature = "lua")]
+                        self.open_lua_dialogue(None)?;
+                    }
+                }
                 if asking && !self.mission.phase.finished() {
                     let world = &self.mission.world;
                     let teacher = CommunityMenu::neighbors(world).position(|n| n.id == id);
@@ -798,6 +835,10 @@ impl Session<'_> {
                 };
                 let input = [
                     Talk,
+                    Dave(DaveReply::Ask),
+                    Dave(DaveReply::Invite),
+                    Dave(DaveReply::Promise),
+                    Dave(DaveReply::Decline),
                     Persuade,
                     Intimidate,
                     Mission,
@@ -819,6 +860,15 @@ impl Session<'_> {
                 .into_iter()
                 .find(|i| i.key() == key)
                 .context("choose a conversation action")?;
+                if let Dave(choice) = input {
+                    ensure!(
+                        !menu.field
+                            && world
+                                .dave_dialogue(npc.id)
+                                .is_some_and(|d| d.replies.iter().any(|r| r.0 == choice)),
+                        "unavailable Dave reply"
+                    );
+                }
                 ensure!(
                     input != Train || menu.can_train(world, npc),
                     "no reward lesson"
@@ -907,6 +957,11 @@ impl Session<'_> {
             #[cfg(feature = "lua")]
             if menu.lua.as_ref().is_some_and(|s| s.question.is_some()) {
                 return info;
+            }
+            if let Some(d) = world.dave_dialogue(npc.id) {
+                info["dave"] = json!({"topic":d.topic,"responses":d.replies.into_iter().map(|(reply,text)|
+                    json!({"key":CommunityInput::Dave(reply).key(),"reply":reply,"text":text})
+                ).collect::<Vec<_>>()});
             }
             if let Some(terms) = world.negotiation(npc.id) {
                 info["negotiation"] = json!(terms);

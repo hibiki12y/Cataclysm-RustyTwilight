@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NpcAction {
     Talk,
+    Dave(super::DaveReply),
     Persuade,
     Intimidate,
     Follow,
@@ -180,12 +181,12 @@ impl World<'_> {
         let n = self.npc(id).expect("nearby");
         let data = &self.community.as_ref().expect("enabled").data;
         let template = &data.templates()[&n.template];
-        let greeting = data
-            .0
-            .greetings
-            .get(topic)
+        let greeting = self
+            .dave_dialogue(id)
+            .map(|d| d.greeting)
+            .or_else(|| data.0.greetings.get(topic).map(String::as_str))
             .unwrap_or(&data.classes()[&template.class].description)
-            .clone();
+            .to_owned();
         let nearby = self.npc_in_reach(n);
         let quest = self.npc_quest(id).filter(|_| nearby);
         let stock = n
@@ -308,6 +309,12 @@ impl World<'_> {
             _ => None,
         };
         match action {
+            NpcAction::Dave(choice) => {
+                self.choose_dave_reply(id, choice)?;
+                if choice == super::DaveReply::Promise {
+                    self.perform_npc(id, NpcAction::Accept, report)?;
+                }
+            }
             NpcAction::AskTraining => self.request_training(id)?,
             NpcAction::PrivateLesson { skill } => {
                 let choice = self.skill_subject(id, &skill)?;

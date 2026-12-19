@@ -86,7 +86,12 @@ impl Step {
         self.uid.is_none() && self.mission.is_empty() && !self.unpaid && self.pet_zone.is_none()
     }
 
-    fn conversation(at: u64, giver: u32, phase: Phase, lesson: Option<Enrollment>) -> Self {
+    pub(super) fn conversation(
+        at: u64,
+        giver: u32,
+        phase: Phase,
+        lesson: Option<Enrollment>,
+    ) -> Self {
         Self {
             at,
             giver,

@@ -12,6 +12,16 @@ use crt_core::{
 };
 
 impl Language {
+    pub(super) fn dave_reply(self, choice: crt_core::community::DaveReply) -> &'static str {
+        use crt_core::community::DaveReply::*;
+        match choice {
+            Ask => self.text("상자로 뭘 할지 묻기", "Ask about the boxes"),
+            Invite => self.text("동행 제안", "Invite Dave along"),
+            Promise => self.text("상인에게 부탁하겠다고 약속", "Promise to ask the merchant"),
+            Decline => self.text("나중에 결정", "Decide later"),
+        }
+    }
+
     fn duty(self, duty: Duty) -> &'static str {
         match duty {
             Duty::Guard => self.text("경계", "Guarding"),
@@ -25,6 +35,7 @@ impl Language {
         use CommunityInput::*;
         match input {
             Talk => self.text("대화", "Talk"),
+            Dave(choice) => self.dave_reply(choice),
             Persuade => self.text("설득", "Persuade"),
             Intimidate => self.text("위협", "Intimidate"),
             Mission => self.text("의뢰", "Mission"),
@@ -357,6 +368,38 @@ impl View {
                 line(tr("Y 허용   N 취소", "Y allow   N cancel")),
                 close,
             ];
+        }
+        if !menu.field && matches!(menu.input, Talk | Dave(_)) {
+            if let Some((npc, scene)) = menu
+                .selected(world)
+                .and_then(|npc| Some((npc, world.dave_dialogue(npc.id)?)))
+            {
+                let mut lines = vec![title, self.paint(MINT, line(&npc.name)), rule];
+                let dialogue = menu.dialogue(&session.mission, npc);
+                let space = usize::from(rows).saturating_sub(8 + scene.replies.len());
+                lines.extend(
+                    dialogue
+                        .iter()
+                        .skip(menu.index)
+                        .take(space)
+                        .map(|s| line(s)),
+                );
+                for (choice, _) in scene.replies {
+                    let input = Dave(choice);
+                    let cursor = if input == menu.input { ">" } else { " " };
+                    lines.push(line(&format!(
+                        "{cursor} {}  {}",
+                        input.key(),
+                        lang.topic(input)
+                    )));
+                }
+                lines.push(line(tr(
+                    "숫자 선택   . 확정   J/K 스크롤   M 의뢰",
+                    "Number to select   . confirm   J/K scroll   M job",
+                )));
+                lines.push(close);
+                return lines;
+            }
         }
         if let Some((id, at, total)) = world.field_target() {
             if menu.field || menu.selected(world).is_none() {

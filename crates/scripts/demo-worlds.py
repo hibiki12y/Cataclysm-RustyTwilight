@@ -88,6 +88,21 @@ def survivors(root):
         magic=dict(mana=613, spellbook=[dict(id="magic_missile", xp=5332)]),
     )
 
+    # Bring supplies for all five deliveries. The rooftop job needs
+    # a separate promise after Dave has received the large boxes.
+    character(
+        root / "dave.sav",
+        turn=43200,
+        str_max=20,
+        dex_max=20,
+        skills={"melee": {"level": 10}},
+        inv=[item("box_small") for _ in range(40)]
+        + [item("duct_tape", charges=200)]
+        + [item("box_medium") for _ in range(10)]
+        + [item("plastic_sheet") for _ in range(10)]
+        + [item("box_large") for _ in range(5)],
+    )
+
     # The 1,000 requested lumps arrive loose. Step off the starting
     # square and back to collect the overflow before heading to the gate.
     character(

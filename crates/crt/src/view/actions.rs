@@ -522,6 +522,23 @@ impl Language {
                         options.push(('l', tr("직전 응답", "Last reply")));
                     }
                 }
+                if !game.community.input.trade() {
+                    if let Some(scene) = game
+                        .community
+                        .selected(world)
+                        .and_then(|n| world.dave_dialogue(n.id))
+                    {
+                        options.splice(
+                            0..0,
+                            scene.replies.into_iter().map(|(choice, _)| {
+                                (
+                                    crate::controls::CommunityInput::Dave(choice).key(),
+                                    self.dave_reply(choice),
+                                )
+                            }),
+                        );
+                    }
+                }
                 if world.field_target().is_some() {
                     options.insert(0, ('e', tr("현장 행동", "Field action")));
                 }
