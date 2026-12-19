@@ -285,6 +285,12 @@ impl BnSave {
         Ok(())
     }
 }
+struct Landing {
+    id: String,
+    at: Point,
+    aside: Option<(usize, Point)>,
+}
+
 impl<'a> World<'a> {
     /// Regenerate the immutable source of a preloaded zone. All live item
     /// instances, weather, residents and vehicles are checked separately.
@@ -307,7 +313,7 @@ impl<'a> World<'a> {
         initial.charger = z.charger;
         Ok(initial)
     }
-    fn native_landing(&self, dir: Vertical) -> Option<(String, Point)> {
+    fn native_landing(&self, dir: Vertical) -> Option<Landing> {
         self.map.native.as_ref()?;
         if self.is_riding()
             || !self.can_start_vertical(dir)
@@ -323,20 +329,44 @@ impl<'a> World<'a> {
         let id = name([x, y, i32::from(z)], start);
         let zone = self.zones.parked.get(&id)?;
         let at = closest(&zone.map, self.player, dir.opposite(), self.distance)?;
-        (self.npc_in_zone(&id, at).is_none()
-            && self.vehicle_in_zone(&id, at).is_none()
-            && !zone.monsters.iter().any(|m| m.position == at))
-        .then_some((id, at))
+        if self.npc_in_zone(&id, at).is_some() || self.vehicle_in_zone(&id, at).is_some() {
+            return None;
+        }
+        let aside = if let Some(index) = zone.monsters.iter().position(|m| m.position == at) {
+            // game::vertical_move lets a friendly occupant step aside.
+            // Keep one actor per square if the entire landing is sealed.
+            let animal = &zone.monsters[index];
+            self.native_animal_following(animal)?;
+            let dest = (at.y.saturating_sub(1)..=at.y.saturating_add(1))
+                .flat_map(|y| {
+                    (at.x.saturating_sub(1)..=at.x.saturating_add(1)).map(move |x| Point { x, y })
+                })
+                .find(|&q| {
+                    q != at
+                        && zone.map.standing_cost(q).is_some()
+                        && self.npc_in_zone(&id, q).is_none()
+                        && self.vehicle_in_zone(&id, q).is_none()
+                        && !zone.monsters.iter().any(|m| m.position == q)
+                })?;
+            Some((index, dest))
+        } else {
+            None
+        };
+        Some(Landing { id, at, aside })
     }
     pub fn can_travel_native(&self, dir: Vertical) -> bool {
         self.native_landing(dir).is_some()
     }
     pub fn travel_native(&mut self, dir: Vertical) -> Result<()> {
-        let (id, at) = self
+        let Landing { id, at, aside } = self
             .native_landing(dir)
             .context("missing or obstructed native landing")?;
         let cost = self.elapsed_cost(MOVES_PER_TURN);
         let mut next = self.clone();
+        if let Some((index, dest)) = aside {
+            let floor = next.zones.parked.get_mut(&id).expect("validated landing");
+            std::sync::Arc::make_mut(floor).monsters[index].position = dest;
+        }
         next.enter_zone_at(&id, None, at)?;
         next.advance_time(cost)?;
         *self = next;

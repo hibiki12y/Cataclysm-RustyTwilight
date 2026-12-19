@@ -2442,6 +2442,9 @@ fn report(game: &Mission) -> serde_json::Value {
                 }
             }
             result["stairs"] = json!({"down":game.can_travel_vertical(Vertical::Down),"up":game.can_travel_vertical(Vertical::Up)});
+            if let Some(n) = game.world.native_stair_animals_staying() {
+                result["stairs"]["animals_staying"] = json!(n);
+            }
             if game.one_way_ascent() {
                 result["stairs"]["one_way"] = true.into();
             }
@@ -2866,6 +2869,9 @@ fn report(game: &Mission) -> serde_json::Value {
                 {
                     actor["saddled"] = m.saddled().into();
                     actor["ridden"] = (m.position == world.player()).into();
+                }
+                if let Some(following) = world.native_animal_following(m) {
+                    actor["following"] = following.into();
                 }
                 if m.is_docile() {
                     actor["docile"] = true.into();

@@ -1,5 +1,6 @@
 //! A rescue dog can follow a visible survivor without a whistle. The
 //! whistle only toggles whether friendly animals engage nearby threats.
+mod followers;
 use super::{Monster, World, MOVES_PER_TURN};
 use crate::{Distance, MonsterAttitude, Point};
 use anyhow::{ensure, Result};
@@ -27,6 +28,15 @@ impl Monster<'_> {
     }
 }
 
+fn whistle(animals: &mut [Monster<'_>]) -> usize {
+    let mut count = 0;
+    for actor in animals.iter_mut().filter(|a| a.responds_to_whistle()) {
+        actor.timers.docile = !actor.timers.docile;
+        count += 1;
+    }
+    count
+}
+
 impl World<'_> {
     /// Older campaigns keep stationary friendly animals and inert whistles.
     pub fn enable_native_rescue_dogs(&mut self) -> Result<()> {
@@ -50,20 +60,33 @@ impl World<'_> {
     }
 
     /// Both ordinary and wooden whistles are reusable and cost no time.
-    /// Sight does not limit the effect. Parked animals cannot hear it.
+    /// BN checks every active creature without a line-of-sight test.
+    /// Its reality bubble includes the other floors in the same column.
     pub fn blow_dog_whistle(&mut self, id: u64) -> Result<usize> {
         ensure!(self.can_blow_dog_whistle(id), "cannot use dog whistle");
-        let mut affected = 0;
-        for m in &mut self.zombies {
-            if m.responds_to_whistle() {
-                m.timers.docile = !m.timers.docile;
-                affected += 1;
+        let mut affected = whistle(&mut self.zombies);
+        if self.animal_followers {
+            if let Some([x, y, _]) = self.map.native.as_ref().map(|n| n.origin) {
+                for floor in self.zones.parked.values_mut() {
+                    if floor
+                        .map
+                        .native
+                        .as_ref()
+                        .is_some_and(|n| n.origin[..2] == [x, y])
+                        && floor.monsters.iter().any(Monster::responds_to_whistle)
+                    {
+                        affected += whistle(&mut std::sync::Arc::make_mut(floor).monsters);
+                    }
+                }
             }
         }
         Ok(affected)
     }
 
     pub(super) fn rescue_dog_follows(&self, uid: i32, dog: &Monster<'_>) -> bool {
+        if self.animal_followers {
+            return uid > 0 && self.native_animal_following(dog) == Some(true);
+        }
         self.rescue_dogs
             && uid > 0
             && dog.friendly_animal()

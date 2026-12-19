@@ -1257,14 +1257,20 @@ fn bn_world_keeps_a_below_ground_start_and_connected_surface() {
     assert_eq!(start["bn_import"]["world"]["floors"], json!([-1, 0]));
     assert_eq!(start["bn_import"]["current_position"], json!([-20, 60, -1]));
     assert_eq!(start["region"]["z"], -1);
-    assert_eq!(start["stairs"], json!({"up":true,"down":false}));
+    assert_eq!(
+        start["stairs"],
+        json!({"up":true,"down":false,"animals_staying":0})
+    );
     assert_eq!(start["local_temperature_c"], 6.);
     assert_eq!(start["senses"]["ambient_light"], 0);
     fs::remove_dir_all(dir).unwrap();
     let above = crt.replay(&["--load", SAVE, "--replay", "]", "--save", "above.json"]);
     assert_eq!(above["region"]["z"], 0);
     assert_eq!(above["bn_import"]["current_position"], json!([-20, 60, 0]));
-    assert_eq!(above["stairs"], json!({"up":false,"down":true}));
+    assert_eq!(
+        above["stairs"],
+        json!({"up":false,"down":true,"animals_staying":0})
+    );
     assert_eq!(above["elapsed_moves"], 100);
     assert_eq!(above, crt.replay(&["--load", "above.json", "--replay", ""]));
     let back = crt.replay(&[

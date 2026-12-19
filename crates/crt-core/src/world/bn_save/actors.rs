@@ -66,6 +66,7 @@ fn read_effects(
                             id.as_str(),
                             "webbed"
                                 | "well_fed"
+                                | "ai_waiting"
                                 | "blind"
                                 | "invisibility"
                                 | "fungus"

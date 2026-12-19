@@ -78,6 +78,10 @@ CASES = {
     "wolves": ('"m', '"d"mc."n', ["--seed", "317"]),
     "cats": ('"m', "c.", ["--seed", "317"]),
     "dog": ('"m', "u.", ["--seed", "317"]),
+    "dog_stairs": ("];2a....", '["u.', ["--seed", "42"]),
+    "dog_waiting": ("", "];2a[", ["--seed", "42"]),
+    "dog_landing": ("]", ";2a[]", ["--seed", "42"]),
+    "dog_blocked": ("", ";2a.", ["--seed", "42"]),
     "horde": ('d"m', '"s"mc.', ["--seed", "317"]),
     "tracker_road": ('"a."]a."c."]c."n', 'a."nm', ["--seed", "317"]),
     "tracker": ('"a."m', '""]a."c."]c."n', ["--seed", "317"]),
@@ -1219,6 +1223,72 @@ def check_world(binary, data, directory, source):
             and continued["inventory"]["isherwood_herbal_remedies"] == 1
         ):
             raise RuntimeError("the same cat and cage should return to Claire")
+    if name == "dog_stairs":
+        dogs = continued["monsters"]
+        if not (
+            initial["bn_import"]["current_position"] == [2405, 2405, 1]
+            and initial["stairs"] == {"down": True, "up": False, "animals_staying": 0}
+            and initial["elapsed_moves"] == 500
+            and initial["monsters"] == []
+            and continued["bn_import"]["current_position"] == [2405, 2405, 0]
+            and continued["stairs"]["animals_staying"] == 2
+            and continued["elapsed_moves"] == 700
+            and [d["hp"] for d in dogs] == [10, 20]
+            and all(
+                d["id"] == "mon_dog" and d["docile"] and d["following"] for d in dogs
+            )
+            and continued["inventory"]["dog_whistle"] == 1
+            and continued["community_report"]["completed"] == "MISSION_RESCUE_DOG"
+            and continued["npcs"][0]["quest"]["native_uid"] == 7
+        ):
+            raise RuntimeError(
+                "the rescue dog and the pet must stay downstairs and hear the whistle"
+            )
+    if name == "dog_waiting":
+        before, after = initial["monsters"], continued["monsters"]
+        if not (
+            initial["stairs"]["animals_staying"]
+            == continued["stairs"]["animals_staying"]
+            == 2
+            and [d["following"] for d in before] == [False, False]
+            and all("docile" not in d for d in before)
+            and [d["following"] for d in after] == [True, False]
+            and [d["hp"] for d in after] == [20, 21]
+            and [d["position"] for d in after] == [d["position"] for d in before]
+            and all(d["docile"] for d in after)
+            and continued["elapsed_moves"] == 200
+        ):
+            raise RuntimeError(
+                "the two-turn wait should expire without untying the other dog"
+            )
+    if name == "dog_landing":
+        for report, moves, quiet in [(initial, 100, False), (continued, 300, True)]:
+            (dog,) = report["monsters"]
+            x, y = report["player"]
+            if not (
+                report["bn_import"]["current_position"] == [2405, 2405, 1]
+                and report["stairs"]["animals_staying"] == 1
+                and report["elapsed_moves"] == moves
+                and dog["id"] == "mon_dog"
+                and dog["hp"] == 22
+                and dog["position"] == [x - 1, y - 1]
+                and dog["following"]
+                and dog.get("docile", False) == quiet
+            ):
+                raise RuntimeError(
+                    "the dog should step northwest off the landing exactly once"
+                )
+    if name == "dog_blocked":
+        for report, moves in [(initial, 0), (continued, 100)]:
+            if not (
+                report["bn_import"]["current_position"] == [2405, 2405, 0]
+                and report["stairs"] == {"down": False, "up": False}
+                and report["elapsed_moves"] == moves
+                and report["monsters"] == []
+            ):
+                raise RuntimeError(
+                    "a dog sealed on the upper landing has nowhere to step aside"
+                )
     if name in {"wolves", "cats", "dog"}:
         menu = initial["community"]
         report = continued["community_report"]

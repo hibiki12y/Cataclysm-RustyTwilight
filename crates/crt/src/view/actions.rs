@@ -1,5 +1,6 @@
 //! The terminal chooser and graphical sidebar send the same keys as replay.
 use super::{Language, Mode, Session};
+use crt_core::overmap::Vertical;
 
 impl Language {
     pub(super) fn field_action(self, mission: &crate::mission::Mission<'_>) -> &'static str {
@@ -87,11 +88,26 @@ impl Language {
             }
         }
 
-        if mission.can_travel_vertical(crt_core::overmap::Vertical::Down) {
-            items.push(('[', tr("아래층", "Descend")));
-        }
-        if mission.can_travel_vertical(crt_core::overmap::Vertical::Up) {
-            items.push((']', tr("위층", "Ascend")));
+        let down = mission.can_travel_vertical(Vertical::Down);
+        let up = mission.can_travel_vertical(Vertical::Up);
+        if down || up {
+            let animals = world.native_stair_animals_staying().is_some_and(|n| n > 0);
+            if down {
+                let label = if animals {
+                    tr("아래층 · 동물은 남음", "Descend · animals stay")
+                } else {
+                    tr("아래층", "Descend")
+                };
+                items.push(('[', label));
+            }
+            if up {
+                let label = if animals {
+                    tr("위층 · 동물은 남음", "Ascend · animals stay")
+                } else {
+                    tr("위층", "Ascend")
+                };
+                items.push((']', label));
+            }
         }
 
         if !mission.phase.finished() {

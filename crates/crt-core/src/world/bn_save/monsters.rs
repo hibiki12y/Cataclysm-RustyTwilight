@@ -87,6 +87,14 @@ pub(in crate::world) struct NativeMonster {
     pub(super) docile: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(in crate::world) stay: bool,
+    /// A temporary pause while somebody handles the animal. The timer
+    /// runs in BN seconds and does not change its combat orders.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) ai_waiting: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) pet: Option<super::super::mounts::Pet>,
     /// The original equipment slot, never inferred from loose inventory.
@@ -178,6 +186,7 @@ impl RawMonster {
             archived: false,
             docile: false,
             stay: false,
+            ai_waiting: None,
             mood: Mood {
                 anger: self.anger,
                 morale: self.morale,
@@ -224,6 +233,17 @@ impl RawMonster {
                         "invalid BN docile effect"
                     );
                     state.docile = true;
+                }
+                "ai_waiting" if friendly < 0 => {
+                    ensure!(
+                        bp == "num_bp" && intensity == 1 && state.ai_waiting.is_none(),
+                        "invalid BN animal wait"
+                    );
+                    if permanent {
+                        state.stay = true;
+                    } else {
+                        state.ai_waiting = Some(seconds);
+                    }
                 }
                 "tied" | "pet_wont_follow" if friendly < 0 => {
                     state.stay = true;
@@ -369,7 +389,10 @@ impl NativeMonster {
         self.name.as_ref().map_or(true, |name| {
             !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
         }) && (self.pet.is_none() || self.mood.friendly)
-            && (!(self.stay || self.docile) || self.mood.friendly)
+            && (!(self.stay || self.docile || self.ai_waiting.is_some()) || self.mood.friendly)
+            && self
+                .ai_waiting
+                .map_or(true, |n| (1..=i32::MAX as u32).contains(&n))
             && (!self.archived || self.spawn_center.is_none())
             && self.effects.is_some() == imported_effects
             && self.well_fed.map_or(true, |n| (1..=86400).contains(&n))

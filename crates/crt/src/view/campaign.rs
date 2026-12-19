@@ -384,7 +384,15 @@ impl View {
                 }
                 lines.push(line);
             }
-            lines.push(String::new());
+            // Reuse the separator so the stair keys still fit on a short terminal.
+            let warning = match game.world.native_stair_animals_staying() {
+                Some(n) if n > 0 && !game.phase.finished() => {
+                    let label = tr("이 층에 남는 동물", "Animals staying on this floor");
+                    self.paint(AMBER, format!("{label} {n}"))
+                }
+                _ => String::new(),
+            };
+            lines.push(warning);
             let driving = game.native_driver();
             if game.world.passenger_only() {
                 lines.push(tr("동승 중   $B 하차", "Passenger   $B exit").into());

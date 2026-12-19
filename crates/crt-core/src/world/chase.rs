@@ -158,6 +158,16 @@ impl World<'_> {
             if self.lua_ai_turn(index, now) {
                 return;
             }
+            if let Some(follow) = self.animal_follows_at(&self.zombies[index], now) {
+                if !follow {
+                    self.zombies[index].credit = 0;
+                    return;
+                }
+                if self.advance_rescue_dog(index, now) {
+                    continue;
+                }
+                return;
+            }
             if self.rescue_dogs && self.zombies[index].kind.id() == "mon_dog" {
                 if let Some(uid) = self.rescue_dog_uid_in(self.active_zone(), &self.zombies[index])
                 {

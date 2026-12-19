@@ -1,5 +1,7 @@
 //! Use BN's shelter and tower entrances on the real mirrored valley plan.
 
+mod followers;
+
 use super::*;
 use crt_core::overmap::Vertical;
 

@@ -294,3 +294,6 @@ fn native_dog_daylight_checks_edges_and_rejects_forged_rows() {
         assert!(files.load().is_err());
     }
 }
+
+#[path = "native_dogs/followers.rs"]
+mod followers;

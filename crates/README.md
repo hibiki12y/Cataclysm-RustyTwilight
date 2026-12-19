@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.181.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.182.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2114,6 +2114,21 @@ cargo run --quiet --locked -- --load blocked-v181.json --replay '"el."c.' --save
 
 [서쪽 칸이 막힌 예제](docs/blocked-cat.keys)는 28,300 행동점에서 저장합니다. 동쪽에 놓고 보고하면 총 28,400 행동점입니다. `cat_report`의 `outcome`은 `blocked`, `escaped`, `captured`, `released` 중 하나입니다. v0.180.0 및 이전 저장은 기존 자동 배치와 행동 비용을 유지합니다.
 
+## 위층에서 개 호루라기 불기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 첫 명령에서 **]**로 위층에 올라가 `;2a`로 개 호루라기를 불고 네 턴 기다립니다. 아래층의 구조견과 반려견은 화면에 보이지 않아도 소리를 듣습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/dog_stairs/test.sav --seed 42 --replay '];2a....' --save upstairs-v182.json
+cargo run --quiet --locked -- --load upstairs-v182.json --replay '["u.'
+```
+
+저장을 다시 열어 **[**로 내려가면 두 마리 모두 주인을 따라오며 먼저 공격하지 않습니다. `"u.`로 구조한 개를 돌려주면 의뢰가 끝납니다. 계단 위에 있던 개는 주변의 빈칸으로 비켜납니다. 비킬 곳이 없으면 제자리에서 시간이 흐르지 않습니다.
+
+[동물의 이동 조건](crt-core/src/world/dogs/followers.rs)은 호루라기로 바꾸는 전투 명령과 독립적입니다. 예제에서 위층에 저장할 때 500 행동점, 돌아와 보고하면 700 행동점입니다. 원래 체력이 10과 20인 개가 모두 남고 의뢰 번호 7이 완료됩니다. `stairs.animals_staying`은 현재 층에서 보이는 동물 수입니다.
+
+`demo/dog_waiting`에서는 두 턴이 지나면 기다리던 개만 따라옵니다. `demo/dog_landing`에서는 계단 위의 개가 북서쪽으로 비켜납니다. `demo/dog_blocked`처럼 사방이 막히면 CRT는 계단 이동을 거절합니다. 이 경우 원본에서 관찰된 오류와 개체 겹침을 피합니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3192,7 +3207,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.181.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.180.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.182.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.181.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

@@ -820,6 +820,7 @@ def animal_jobs(dest):
         ("wolves", "ISHERWOOD_JESSE_1", "forest_thick", "mon_wolf", 4, None),
         ("cats", "ISHERWOOD_CLAIRE_3", "cabin_isherwood", "mon_cat", 3, "chicken_cage"),
         ("dog", "RESCUE_DOG", "house_33_west", "mon_dog", 1, "dog_whistle"),
+        ("dog_stairs", "RESCUE_DOG", "house_33_west", "mon_dog", 1, "dog_whistle"),
     ]
     for name, mission, terrain, kind, size, tool in jobs:
         world = dest / name
@@ -829,12 +830,15 @@ def animal_jobs(dest):
                 typeid=kind,
                 pos_abs=pos,
                 mission_id=7,
-                friendly=-1 if name == "dog" else 0,
+                friendly=-1 if mission == "RESCUE_DOG" else 0,
                 hp=1 if name == "wolves" else 10,
                 speed=1,
             )
             for pos in positions[:size]
         ]
+        if name == "dog_stairs":
+            actors[0]["speed"] = 100
+            actors.append(pet_dog((2405, 2406, 0), 20))
         character(
             world / "test.sav",
             (2405, 2405, 0),
@@ -882,7 +886,56 @@ def animal_jobs(dest):
         layers = [[["field", 180 * 180]]] * 21
         layers[10] = [["field", 18100], [terrain, 1], ["field", 14299]]
         write(world / "o.0.0", dict(layers=layers, npcs=[keeper]))
-        submap(world)
+        if name == "dog_stairs":
+            dog_floors(world)
+        else:
+            submap(world)
+
+
+def pet_dog(position, hp, **orders):
+    return dict(
+        typeid="mon_dog",
+        pos_abs=position,
+        hp=hp,
+        speed=100,
+        friendly=-1,
+        effects=dict(pet=effect("pet", 1), **orders),
+    )
+
+
+def dog_floors(world, *, blocked=False):
+    submap(world, terrain=[["t_floor", 65], "t_stairs_up", ["t_floor", 78]])
+    # Keep a separate floor square for the parked map's initial position.
+    upper = (
+        ["t_floor", ["t_rock", 64], "t_stairs_down", ["t_rock", 78]]
+        if blocked
+        else [["t_floor", 65], "t_stairs_down", ["t_floor", 78]]
+    )
+    submap(world, z=1, terrain=upper)
+
+
+def stair_dogs(dest):
+    """Test a timed pause, a tied dog and two versions of the same landing."""
+    waiting = [
+        pet_dog((2406, 2405, 0), 20, ai_waiting=effect("ai_waiting", 2)),
+        pet_dog((2405, 2406, 0), 21, tied=effect("tied", 1)),
+    ]
+    on_stairs = [pet_dog((2405, 2405, 1), 22)]
+    for name, dogs in [
+        ("dog_waiting", waiting),
+        ("dog_landing", on_stairs),
+        ("dog_blocked", on_stairs),
+    ]:
+        world = dest / name
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            monsters=dogs,
+            turn=43200,
+            worn=[item("backpack")],
+            inv=[item("dog_whistle")],
+        )
+        dog_floors(world, blocked=name == "dog_blocked")
 
 
 def horde(world):
@@ -1702,6 +1755,7 @@ def main():
         tracker(dest / "tracker_road", forest=True)
         horde(dest / "horde")
         animal_jobs(dest)
+        stair_dogs(dest)
         pack_jobs(dest)
         city_jobs(dest)
         doctor(dest / "doctor")
