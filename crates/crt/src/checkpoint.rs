@@ -97,6 +97,7 @@ enum Revision {
     TrapEffects,
     RpgTraits,
     RpgTraitSelection,
+    TeleporterControls,
 }
 
 impl Revision {
@@ -172,6 +173,7 @@ impl Revision {
             "0.76.0" => Self::TrapEffects,
             "0.77.0" => Self::RpgTraits,
             "0.78.0" => Self::RpgTraitSelection,
+            "0.79.0" => Self::TeleporterControls,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -604,6 +606,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::TrapEffects => Revision::TrapEffects,
             CampaignRules::RpgTraits => Revision::RpgTraits,
             CampaignRules::RpgTraitSelection => Revision::RpgTraitSelection,
+            CampaignRules::TeleporterControls => Revision::TeleporterControls,
         };
         ensure!(
             introduced <= revision,

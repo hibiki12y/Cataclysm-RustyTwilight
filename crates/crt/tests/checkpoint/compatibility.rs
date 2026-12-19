@@ -831,6 +831,70 @@ fn device_menu_and_battery_survive_resume() {
     crt.reject(&["--load", "status.json", "--replay", ""]);
 }
 
+/// Resume an unfinished config dialogue in a new process. Both free
+/// choices must appear in the replay tail and the script's live manual.
+#[cfg(feature = "lua")]
+#[test]
+fn controller_config_and_manual_resume_without_a_battery() {
+    let crt = Sandbox::new("");
+    let source = write_survivor(&crt, "controller.sav");
+    let mut data: Value = serde_json::from_str(source.split_once('\n').unwrap().1).unwrap();
+    data["player"]["inv"] = json!([{"typeid":"teleporter_controller"}]);
+    data["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    fs::write(
+        crt.dir.join("controller.sav"),
+        format!("# version 30\n{data}"),
+    )
+    .unwrap();
+    let id = "teleportation_tech";
+    let menu = crt.replay(&[
+        "--import-bn",
+        "controller.sav",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.6.1.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(
+        menu["powers_menu"]["options"],
+        json!(["Default: 1", "Half: 0.5", "Double: 2"])
+    );
+    assert_eq!(menu["elapsed_moves"], 0);
+    fs::remove_file(crt.dir.join("controller.sav")).unwrap();
+    let manual = crt.replay(&[
+        "--load",
+        SAVE,
+        "--lua-mods",
+        id,
+        "--replay",
+        "3.0u1.6.2.2.0u1.5.",
+        "--save",
+        "guide.json",
+    ]);
+    let text = manual["powers_menu"]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line.as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        text.contains("2 charge per hour") && text.contains("500 kJ"),
+        "{text}"
+    );
+    assert_eq!(manual["elapsed_moves"], 0);
+    let slot: Value =
+        serde_json::from_slice(&fs::read(crt.dir.join("guide.json")).unwrap()).unwrap();
+    assert_eq!(slot["game"]["actions"], "0u1.6.1.3.0u1.6.2.2.");
+    assert_eq!(
+        manual,
+        crt.replay(&["--load", "guide.json", "--lua-mods", id, "--replay", ""])
+    );
+    crt.reject(&["--load", "guide.json", "--replay", ""]);
+}
+
 /// Import a physical reader and a book, stop at confirmation, then verify
 /// that a second process reads the scanned title from that same device.
 #[cfg(feature = "lua")]

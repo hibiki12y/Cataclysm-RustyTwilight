@@ -23,6 +23,7 @@ pub(super) struct Power {
 
 #[derive(Default)]
 pub(super) struct Directory {
+    pub rates: super::Rates,
     pub anchors: Vec<Anchor>,
     pub stations: Vec<Power>,
 }
@@ -146,7 +147,7 @@ impl Directory {
     }
     pub fn charge(&mut self, now: u64) -> Result<()> {
         for p in &mut self.stations {
-            p.state.charge_until(now)?;
+            p.state.charge_until(now, self.rates)?;
         }
         Ok(())
     }

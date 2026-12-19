@@ -654,8 +654,8 @@ impl Session<'_> {
             .position(|it| it.id == id)
             .context("missing Lua device")?
             + 1;
-        let start = w.elapsed_moves();
-        if w.lua_use_device(id, &choices)?.is_some() {
+        let (menu, committed) = w.lua_device_command(id, &choices)?;
+        if menu.is_some() {
             ensure!(choices.len() <= d.choices.len(), "too many device choices");
             d.tool = Some(id);
             d.choices[..choices.len()].copy_from_slice(&choices);
@@ -665,7 +665,7 @@ impl Session<'_> {
             };
             return Ok(());
         }
-        if w.elapsed_moves() > start {
+        if committed {
             if w.hp() == 0 {
                 self.mission.phase = Phase::Dead;
             }

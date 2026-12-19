@@ -370,6 +370,14 @@ pub fn activate(
             {
                 game.world.use_legacy_rpg_trait_selection()?;
             }
+            if ids.contains(&"teleportation_tech")
+                && game
+                    .campaign
+                    .as_ref()
+                    .is_some_and(|c| c.rules >= crate::mission::CampaignRules::TeleporterControls)
+            {
+                game.world.enable_teleporter_controls()?;
+            }
             if selection.lua_training {
                 ensure!(
                     game.campaign.is_some() && ids.contains(&"lua_special_attack_demo"),

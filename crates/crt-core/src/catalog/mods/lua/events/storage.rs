@@ -1,4 +1,4 @@
-use super::devices::Network;
+use super::devices::{Network, Rates, TELEPORT};
 use super::{checked, ensure, BTreeMap, Context, Lua, Result, Table};
 use mlua::{MetaMethod, UserData, UserDataFields, UserDataMethods, Value};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,18 @@ impl UserData for Tripoint {
             };
             Ok(Self(add(a.0, b.0)?, add(a.1, b.1)?, add(a.2, b.2)?))
         });
+        methods.add_method("project_combine", |_, p, b: mlua::AnyUserData| {
+            let b = b.borrow::<Self>()?;
+            let axis = |v: i32, d: i32| {
+                v.checked_mul(24)
+                    .and_then(|v| v.checked_add(d))
+                    .ok_or_else(|| mlua::Error::runtime("coordinate overflow"))
+            };
+            if !(0..24).contains(&b.0) || !(0..24).contains(&b.1) || b.2 != 0 {
+                return Err(mlua::Error::runtime("invalid tile offset"));
+            }
+            Ok(Self(axis(p.0, b.0)?, axis(p.1, b.1)?, p.2))
+        });
         methods.add_method("to_omt", |_, p, ()| Ok(p.omt()));
         methods.add_method("rl_dist", |_, p, q: mlua::AnyUserData| {
             Ok(p.distance(*q.borrow::<Tripoint>()?))
@@ -52,6 +64,7 @@ enum Stored {
     Boolean(bool),
     Tripoint(Tripoint),
     Networks(BTreeMap<String, Network>),
+    Rates(Rates),
 }
 type Fields = BTreeMap<String, Stored>;
 
@@ -142,6 +155,31 @@ impl Storage {
         }
         Ok(result)
     }
+    pub(super) fn rates(&self) -> Option<Rates> {
+        match self.0.get(TELEPORT)?.get("@rates")? {
+            Stored::Rates(r) => Some(*r),
+            _ => None,
+        }
+    }
+    pub(super) fn set_rates(&mut self, rates: Rates) -> Result<()> {
+        rates.validate()?;
+        self.0
+            .get_mut(TELEPORT)
+            .context("unauthorized teleporter")?
+            .insert("@rates".into(), Stored::Rates(rates));
+        self.size_limit()
+    }
+    pub(super) fn remove_network(&mut self, zone: &str) -> Result<()> {
+        let Some(Stored::Networks(zones)) = self
+            .0
+            .get_mut(TELEPORT)
+            .and_then(|fields| fields.get_mut("@devices"))
+        else {
+            anyhow::bail!("unauthorized teleporter")
+        };
+        ensure!(zones.remove(zone).is_some(), "missing deployed device");
+        Ok(())
+    }
     pub(super) fn init_network(&mut self, id: &str) {
         self.0.insert(
             id.into(),
@@ -155,7 +193,7 @@ impl Storage {
         }
     }
     pub(super) fn set_network(&mut self, id: &str, zone: &str, net: Network) -> Result<()> {
-        net.validate(id)?;
+        net.validate(id, id == TELEPORT && self.rates().is_some())?;
         let Some(Stored::Networks(zones)) = self
             .0
             .get_mut(id)
@@ -215,16 +253,28 @@ impl Storage {
                 "unexpected test callback storage"
             );
             let typed = expected.networks(id).is_some();
+            let configurable = id == TELEPORT && expected.rates().is_some();
+            if configurable {
+                self.rates()
+                    .context("missing controller settings")?
+                    .validate()?;
+            }
             ensure!(
                 typed == self.networks(id).is_some()
-                    && (typed || fields.values().all(|v| !matches!(v, Stored::Networks(_)))),
+                    && (typed
+                        || fields
+                            .values()
+                            .all(|v| !matches!(v, Stored::Networks(_) | Stored::Rates(_)))),
                 "unexpected Lua device data"
             );
             if typed {
-                ensure!(fields.len() == 1, "invalid Lua device storage");
+                ensure!(
+                    fields.len() == 1 + usize::from(configurable),
+                    "invalid Lua device storage"
+                );
                 for (zone, net) in self.networks(id).expect("typed network") {
                     ensure!(!zone.is_empty() && zone.len() <= 256, "invalid device zone");
-                    net.validate(id)?;
+                    net.validate(id, configurable)?;
                 }
             }
             check(fields)?;
@@ -287,7 +337,9 @@ impl Storage {
         checked(table.clear())?;
         for (key, value) in self.0.get(id).context("missing Lua storage")? {
             checked(match value {
-                Stored::Networks(_) => anyhow::bail!("device data requires typed access"),
+                Stored::Networks(_) | Stored::Rates(_) => {
+                    anyhow::bail!("device data requires typed access")
+                }
                 Stored::Boolean(b) => table.raw_set(key.as_str(), *b),
                 Stored::Integer(n) => table.raw_set(key.as_str(), *n),
                 Stored::Number(n) => table.raw_set(key.as_str(), *n),

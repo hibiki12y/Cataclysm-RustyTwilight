@@ -453,3 +453,286 @@ fn an_unlocated_device_keeps_its_legacy_menu_on_link_failure() {
     let options = w.lua_use_device(4, &[1]).unwrap().unwrap().options;
     assert!(options[&1].0.contains("Distance: 0"), "{options:?}");
 }
+
+fn controller_world() -> World<'static> {
+    let mut w = game(true);
+    w.link_lua_devices(None, None).unwrap();
+    w.enable_teleporter_controls().unwrap();
+    w
+}
+fn controller_resume(w: &World<'static>) -> World<'static> {
+    let mut copy = controller_world();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |id| {
+        assert_eq!(id, WEST);
+        Ok(next_region(w))
+    })
+    .unwrap();
+    assert_eq!(save(&copy), save(w));
+    copy
+}
+fn station<'a>(saved: &'a Value, zone: &str) -> &'a Value {
+    &saved["lua_storage"]["teleportation_tech"]["@devices"]["networks"][zone]["stations"][0]
+}
+
+/// Read the real script's guide at two prices. Neither browsing nor
+/// configuring a remote should require a charged battery or a turn.
+#[test]
+fn controller_readme_and_zero_cost_settings_round_trip_without_devices() {
+    let mut w = controller_world();
+    w.set_initial_charge(5, 0).unwrap();
+    let before = save(&w);
+    let manual = w.lua_use_device(4, &[5]).unwrap().unwrap();
+    assert!(manual.title.contains("Teleporters"));
+    assert!(manual.options.values().any(|(s, _)| s.contains("1000 kJ")));
+    assert!(!w.lua_device_command(4, &[5, 1]).unwrap().1);
+    assert_eq!(w.lua_use_device(4, &[6]).unwrap().unwrap().options.len(), 2);
+    assert_eq!(
+        w.lua_use_device(4, &[6, 1]).unwrap().unwrap().options.len(),
+        3
+    );
+    assert_eq!(save(&w), before);
+    assert!(w.lua_device_command(4, &[6, 1, 2]).unwrap().1);
+    assert!(w.lua_device_command(4, &[6, 2, 3]).unwrap().1);
+    let mut w = controller_resume(&w);
+    let manual = w.lua_use_device(4, &[5]).unwrap().unwrap();
+    assert!(manual.options.values().all(|(s, _)| s.len() <= 45));
+    let text = manual
+        .options
+        .values()
+        .map(|(s, _)| s.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(text.contains("0.5 charge per hour"));
+    assert!(manual.options.values().any(|(s, _)| s.contains("2000 kJ")));
+    assert_eq!(w.elapsed_moves(), 0);
+    assert_eq!(w.battery(5).unwrap().charges, 0);
+    for n in [1, 2] {
+        w.lua_use_device(4, &[6, n, 1]).unwrap();
+    }
+    assert_eq!(save(&w), before);
+}
+
+/// An unapproved, unlinked or older controller cannot acquire new settings
+/// by loading a newer snapshot. Reject malformed prices before any debit.
+#[test]
+fn controller_storage_is_bound_to_approval_and_revision() {
+    assert!(game(false).enable_teleporter_controls().is_err());
+    assert!(game(true).enable_teleporter_controls().is_err());
+    let mut current = controller_world();
+    assert!(current.enable_teleporter_controls().is_err());
+    let mut old = game(true);
+    old.link_lua_devices(None, None).unwrap();
+    let legacy = save(&old);
+    let current_save = save(&current);
+    assert_eq!(
+        old.lua_use_device(4, &[6, 1]).unwrap().unwrap().options[&3].0,
+        "Double: 2"
+    );
+    assert!(!old.lua_device_command(4, &[6, 1, 3]).unwrap().1);
+    assert!(legacy["lua_storage"]["teleportation_tech"]
+        .get("@rates")
+        .is_none());
+    assert!(old
+        .restore_snapshot(&current.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
+    assert!(current
+        .restore_snapshot(&old.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
+    assert_eq!(save(&old), legacy);
+    assert_eq!(save(&current), current_save);
+    for n in [-4, 15] {
+        let mut bad = current_save.clone();
+        bad["lua_storage"]["teleportation_tech"]["@rates"]["rates"]["grid"] = json!(n);
+        assert!(current
+            .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+            .is_err());
+    }
+    for _ in 0..3 {
+        current.lua_use_device(4, &[6, 2, 2]).unwrap();
+    }
+    let floor = save(&current);
+    assert!(current.lua_use_device(4, &[6, 2, 2]).is_err());
+    assert_eq!(save(&current), floor);
+}
+
+/// Stand on a different OMT first, then recover each device remotely
+/// from its own tile. Reload to catch duplicate drops and stale Lua rows.
+#[test]
+fn controller_recovers_real_furniture_once_and_on_its_own_map() {
+    let mut w = controller_world();
+    w.lua_use_device(2, &[]).unwrap();
+    east(&mut w);
+    w.lua_use_device(3, &[]).unwrap();
+    w.enter_zone_at(WEST, Some(next_region(&w)), pt(0)).unwrap();
+    let away = save(&w);
+    for which in [1, 2] {
+        assert!(!w.lua_device_command(4, &[4, which]).unwrap().1);
+    }
+    assert_eq!(save(&w), away);
+    w.enter_zone_at("valley", None, pt(23)).unwrap();
+    let before = w.elapsed_moves();
+    assert_eq!(w.lua_use_device(4, &[4]).unwrap().unwrap().options.len(), 2);
+    for (which, x, item) in [
+        (1, 1, "teleporter_station_undeployed"),
+        (2, 0, "teleporter_anchor_undeployed"),
+    ] {
+        assert!(w.lua_device_command(4, &[4, which]).unwrap().1);
+        assert!(w.map().at(pt(x)).unwrap().furniture.is_none());
+        let kind = w.map().catalog().item_kind(item).unwrap();
+        assert_eq!(w.items_at(pt(x)), &[(kind, 1)]);
+        w = controller_resume(&w);
+        let once = save(&w);
+        assert!(!w.lua_device_command(4, &[4, which]).unwrap().1);
+        assert_eq!(save(&w), once);
+    }
+    assert_eq!(w.elapsed_moves(), before);
+    assert_eq!(w.battery(5).unwrap().charges, 10);
+    assert_eq!(
+        save(&w)["lua_storage"]["teleportation_tech"]["@devices"]["networks"],
+        json!({})
+    );
+}
+
+/// Charge two colocated stations in reverse placement order. The x-first
+/// scan must leave the older station with its own time and energy.
+#[test]
+fn controller_scan_preserves_the_surviving_station() {
+    let mut w = controller_world();
+    let second = w
+        .place_single_by_id(pt(1), "teleporter_station_undeployed")
+        .unwrap();
+    east(&mut w);
+    w.lua_use_device(3, &[]).unwrap();
+    w.advance_time(180_000).unwrap();
+    assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Moved);
+    w.lua_use_device(second, &[]).unwrap();
+    let old = save(&w);
+    assert!(station(&old, "valley")["charge"].as_f64().unwrap() > 0.49);
+    w.lua_use_device(4, &[4, 1]).unwrap();
+    assert_eq!(station(&save(&w), "valley"), station(&old, "valley"));
+    assert!(w.map().at(pt(0)).unwrap().furniture.is_none());
+    assert_eq!(
+        w.map().at(pt(1)).unwrap().furniture.unwrap().id,
+        "teleporter_station_deployed"
+    );
+}
+
+/// Pay the current kJ rate from an actual water wheel. Splitting a passive
+/// interval at a rate change must not retroactively multiply old energy.
+#[test]
+fn controller_prices_and_passive_intervals_are_independent() {
+    let mut w = station_world(10);
+    w.enable_teleporter_controls().unwrap();
+    w.lua_use_device(1, &[]).unwrap();
+    w.advance_time(180_000).unwrap();
+    w.lua_use_device(2, &[6, 1, 3]).unwrap();
+    let first = save(&w);
+    let earned = station(&first, "valley")["charge"].as_f64().unwrap();
+    assert!((0.5..0.51).contains(&earned));
+    w.advance_time(180_000).unwrap();
+    w.lua_use_device(2, &[6, 2, 2]).unwrap();
+    let before = save(&w);
+    let amount = station(&before, "valley")["charge"].as_f64().unwrap();
+    assert!((amount - earned - 1.).abs() < 1e-8);
+    let power = w.grid().unwrap().stored_kj;
+    let amounts = w.lua_use_device(2, &[2, 1]).unwrap().unwrap();
+    assert_eq!(amounts.options.len() as u64, power / 500);
+    w.lua_use_device(2, &[2, 1, 3]).unwrap();
+    assert_eq!(w.grid().unwrap().stored_kj, power - 1500);
+    assert_eq!(w.battery(3).unwrap().charges, 9);
+    let paid = save(&w);
+    assert_eq!(station(&paid, "valley")["supplied"], 3);
+    assert!((station(&paid, "valley")["charge"].as_f64().unwrap() - amount - 3.).abs() < 1e-8);
+    let mut copy = station_world(10);
+    copy.enable_teleporter_controls().unwrap();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(save(&copy), paid);
+    for (key, value) in [("start", 0), ("end", 9_000), ("exponent", 3)] {
+        let mut bad = paid.clone();
+        bad["lua_storage"]["teleportation_tech"]["@devices"]["networks"]["valley"]["stations"][0]
+            ["intervals"][0][key] = json!(value);
+        assert!(copy
+            .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+            .is_err());
+        assert_eq!(save(&copy), paid);
+    }
+}
+
+/// Start at the far edge of an OMT west of the origin. The signed
+/// projection and the script's full scan must return one redeployable item.
+#[test]
+fn controller_recovers_the_easternmost_anchor_on_a_negative_tile() {
+    let mut w = controller_world();
+    let mut west = next_region(&w);
+    west.place_single_by_id(pt(22), "teleporter_anchor_undeployed")
+        .unwrap();
+    w.enter_zone_at(WEST, Some(west), pt(23)).unwrap();
+    let id = w
+        .lua_devices()
+        .into_iter()
+        .find(|it| it.position == Some(pt(22)))
+        .unwrap()
+        .id;
+    w.lua_use_device(id, &[]).unwrap();
+    assert!(w.lua_device_command(4, &[4, 2]).unwrap().1);
+    let tool = w
+        .lua_devices()
+        .into_iter()
+        .find(|it| it.position == Some(pt(23)))
+        .unwrap();
+    assert_ne!(tool.id, id);
+    w.lua_use_device(tool.id, &[]).unwrap();
+    assert!(w.instance(tool.id).is_none());
+    assert_eq!(
+        w.map().at(pt(23)).unwrap().furniture.unwrap().id,
+        "teleporter_anchor_deployed"
+    );
+}
+
+/// An occupied square blocks physical recovery after the Lua callback.
+/// A failed attempt must preserve the station, item count and control log.
+#[test]
+fn controller_cannot_duplicate_a_station_under_a_monster() {
+    let mut w = controller_world();
+    w.lua_use_device(3, &[]).unwrap();
+    east(&mut w);
+    let actor = crt_core::ZombieStats {
+        hp: 20,
+        speed: 1,
+        vision_night: 1,
+        melee_dice: 1,
+        melee_dice_sides: 1,
+        attack_cost: 100,
+    };
+    w.spawn_zombie(pt(0), actor).unwrap();
+    let before = save(&w);
+    let messages = w.lua_messages().map(str::to_owned).collect::<Vec<_>>();
+    let error = w.lua_device_command(4, &[4, 1]).unwrap_err();
+    assert!(
+        error.to_string().contains("blocked device recovery"),
+        "{error}"
+    );
+    assert_eq!(save(&w), before);
+    assert!(w.lua_messages().eq(messages.iter().map(String::as_str)));
+}
+
+/// A controller on another map changes the network-wide passive rate.
+/// Charge two successive periods across a restore and keep the payout local.
+#[test]
+fn controller_rates_follow_parked_stations_across_maps() {
+    let mut w = controller_world();
+    w.lua_use_device(3, &[]).unwrap();
+    w.enter_zone_at(WEST, Some(next_region(&w)), pt(0)).unwrap();
+    w.lua_use_device(4, &[6, 1, 3]).unwrap();
+    w.advance_time(180_000).unwrap();
+    let mut w = controller_resume(&w);
+    let first = station(&save(&w), "valley")["charge"].as_f64().unwrap();
+    assert!((1.0..1.01).contains(&first));
+    w.lua_use_device(4, &[6, 1, 1]).unwrap();
+    w.advance_time(180_000).unwrap();
+    let second = station(&save(&w), "valley")["charge"].as_f64().unwrap();
+    assert!((second - first - 0.5).abs() < 1e-8);
+    assert_eq!(w.active_zone(), WEST);
+    assert_eq!(w.battery(5).unwrap().charges, 10);
+}

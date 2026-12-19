@@ -34,6 +34,18 @@ impl World<'_> {
         }
         Ok(())
     }
+    /// Opt in after approving the teleporter script and linking its maps.
+    /// The setting marker is mandatory when loading this campaign revision.
+    pub fn enable_teleporter_controls(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves() == 0 && self.settlement_enabled(),
+            "teleporter controls require a new campaign"
+        );
+        let mut session = self.lua_session.clone().context("Lua disabled")?;
+        session.enable_teleporter_controls()?;
+        self.lua_session = Some(session);
+        Ok(())
+    }
     pub fn has_lua_devices(&self) -> bool {
         self.settlement_enabled() && self.lua_session.as_ref().is_some_and(Session::has_devices)
     }
@@ -102,6 +114,27 @@ impl World<'_> {
     /// Choosing a submenu never consumes time or charges. An accepted use
     /// finishes with None and the actual script's messages in lua_messages.
     pub fn lua_use_device(&mut self, id: u64, choices: &[i32]) -> Result<Option<LuaMenu>> {
+        self.lua_device_command(id, choices).map(|(menu, _)| menu)
+    }
+
+    /// The second result indicates whether replay must keep the command.
+    /// BN's controller can change the world without advancing the clock.
+    pub fn lua_device_command(
+        &mut self,
+        id: u64,
+        choices: &[i32],
+    ) -> Result<(Option<LuaMenu>, bool)> {
+        let before = self.elapsed_moves();
+        let mut changed = false;
+        let menu = self.run_lua_device(id, choices, &mut changed)?;
+        Ok((menu, changed || self.elapsed_moves() > before))
+    }
+    fn run_lua_device(
+        &mut self,
+        id: u64,
+        choices: &[i32],
+        changed: &mut bool,
+    ) -> Result<Option<LuaMenu>> {
         ensure!(
             self.hp > 0 && self.boarded_vehicle().is_none(),
             "cannot operate a device now"
@@ -150,6 +183,36 @@ impl World<'_> {
                 self.lua_session = next.lua_session;
                 return Ok(None);
             }
+            DeviceEffect::Recover {
+                point,
+                furniture,
+                item,
+            } => {
+                let mut site = self.map.at(point).context("missing device tile")?;
+                ensure!(
+                    site.furniture.is_some_and(|f| f.id == furniture)
+                        && self.vehicle_at(point).is_none()
+                        && self.npc_in_zone(self.active_zone(), point).is_none()
+                        && !self.zombies.iter().any(|m| m.position == point),
+                    "blocked device recovery"
+                );
+                site.furniture = None;
+                ensure!(
+                    self.map.supported(site)
+                        && !super::super::items::has_flag(site, "NOITEM")
+                        && !super::super::items::has_flag(site, "SEALED"),
+                    "cannot return device here"
+                );
+                let kind = self
+                    .map
+                    .catalog()
+                    .item_kind(item)
+                    .context("missing recovery item")?;
+                next.edit_site(point, site);
+                next.insert_items(kind, 1, Some(point))?;
+                *changed = true;
+            }
+            DeviceEffect::Configure => *changed = true,
             DeviceEffect::Scan(cost) => {
                 ensure!(
                     self.tool_charges(id).is_some_and(|n| n >= cost),
@@ -204,9 +267,11 @@ impl World<'_> {
             }
         }
         next.validate_lua_devices()?;
-        next.running = false;
-        next.reset_aim();
-        next.advance_activity(next.elapsed_cost(100))?;
+        if !*changed {
+            next.running = false;
+            next.reset_aim();
+            next.advance_activity(next.elapsed_cost(100))?;
+        }
         *self = next;
         Ok(None)
     }

@@ -2,12 +2,14 @@
 //! landing and for charging stations outside the active region.
 //! Lua sees local coordinates and requests edits. Only the exact edits and
 //! charge changes independently checked against the physical device commit.
+mod controls;
 mod directory;
 use super::{
     checked, dispatch, item_use, storage::Tripoint, Event, LuaMenu, Program, Session, Storage,
 };
 use crate::{Point, World};
 use anyhow::{ensure, Context, Result};
+pub(super) use controls::Rates;
 use directory::Directory;
 pub(super) use directory::Origins;
 pub(super) use directory::Projection;
@@ -116,7 +118,9 @@ struct Station {
     placed: u64,
     updated: u64,
     charge: f64,
-    /// Whole units bought from the power grid at 1,000 kJ each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    intervals: Vec<controls::Interval>,
+    /// Whole units bought from the grid at the rate in effect at purchase.
     #[serde(default, skip_serializing_if = "no_grid_energy")]
     supplied: u64,
     /// Total overmap distance already paid by this station.
@@ -139,7 +143,7 @@ impl Network {
         Directory::local("", self)?.check_storage(lua, id)
     }
 
-    pub(super) fn validate(&self, id: &str) -> Result<()> {
+    pub(super) fn validate(&self, id: &str, configurable: bool) -> Result<()> {
         ensure!(
             !self.anchors.is_empty() || !self.stations.is_empty(),
             "empty Lua device network"
@@ -163,15 +167,18 @@ impl Network {
                 s.placed <= s.updated
                     && s.charge.is_finite()
                     && s.charge >= 0.
-                    && s.charge <= s.supplied as f64 + (s.updated - s.placed) as f64 / 3600. + 1e-8,
+                    && (configurable || s.intervals.is_empty())
+                    && s.passive()
+                        .is_some_and(|passive| s.charge
+                            <= s.supplied as f64 + passive + 1e-8 + passive * 1e-12),
                 "invalid station charge"
             );
         }
         Ok(())
     }
-    fn charge(&mut self, now: u64) -> Result<()> {
+    fn charge(&mut self, now: u64, rates: Rates) -> Result<()> {
         for s in &mut self.stations {
-            s.charge_until(now)?;
+            s.charge_until(now, rates)?;
         }
         Ok(())
     }
@@ -184,7 +191,9 @@ impl Station {
         if !linked {
             return self.supplied == 0 && self.spent == 0;
         }
-        let passive = (self.updated - self.placed) as f64 / 3600.;
+        let Some(passive) = self.passive() else {
+            return false;
+        };
         let total = self.supplied as f64 + passive;
         let accounted = self.charge + self.spent as f64;
         let limit = (now - self.placed)
@@ -192,12 +201,13 @@ impl Station {
             .saturating_mul(2 * directory::MAX_ENTRIES as u64);
         self.supplied <= limit && (accounted - total).abs() <= 1e-8 + total * 1e-12
     }
-    fn charge_until(&mut self, now: u64) -> Result<()> {
+    fn charge_until(&mut self, now: u64, rates: Rates) -> Result<()> {
         let elapsed = now
             .checked_sub(self.updated)
             .context("station time in the future")?;
         if elapsed > 60 {
-            self.charge += elapsed as f64 / 3600.;
+            self.record(rates, now);
+            self.charge += elapsed as f64 * rates.hourly() / 3600.;
             self.updated = now;
         }
         Ok(())
@@ -223,6 +233,15 @@ impl Directory {
             anchors.raw_set((i + 1).to_string(), p)?;
         }
         if id == TELEPORT {
+            // Preserve the integer type used by default BN menus. Lua's
+            // tostring distinguishes 1 from 1.0 in a restored submenu.
+            let hourly = self.rates.hourly();
+            if hourly >= 1. {
+                storage.raw_set("charge_multiplier", hourly as u32)?;
+            } else {
+                storage.raw_set("charge_multiplier", hourly)?;
+            }
+            storage.raw_set("power_charge_kj_multiplier", self.rates.price())?;
             let pos: Table = storage.raw_get("station_pos")?;
             let time: Table = storage.raw_get("station_placement_time")?;
             let charge: Table = storage.raw_get("station_charge")?;
@@ -270,8 +289,9 @@ impl Directory {
         }
         if id == TELEPORT {
             ensure!(
-                checked(t.raw_get::<_, f64>("charge_multiplier"))? == 1.
-                    && checked(t.raw_get::<_, f64>("power_charge_kj_multiplier"))? == 1000.,
+                checked(t.raw_get::<_, f64>("charge_multiplier"))? == self.rates.hourly()
+                    && checked(t.raw_get::<_, f64>("power_charge_kj_multiplier"))?
+                        == f64::from(self.rates.price()),
                 "unsupported station configuration"
             );
             let n = self.stations.len();
@@ -465,12 +485,17 @@ pub(super) fn passive(
         .clone();
     for (zone, mut net) in existing {
         let now = if let Event::Save(now) = event { now } else { 0 };
-        let lua = start(p, &Directory::local(&zone, &net)?, now)?;
+        let rates = storage.rates().unwrap_or_default();
+        let mut view = Directory::local(&zone, &net)?;
+        view.rates = rates;
+        let lua = start(p, &view, now)?;
         match event {
             Event::Save(_) => {
-                net.charge(now)?;
+                net.charge(now, rates)?;
                 hook(&lua, "on_game_save")?;
-                net.check_storage(&lua, &p.id)?;
+                let mut saved = Directory::local(&zone, &net)?;
+                saved.rates = rates;
+                saved.check_storage(&lua, &p.id)?;
                 storage.set_network(&p.id, &zone, net)?;
             }
             Event::Load(_) => {}
@@ -478,7 +503,7 @@ pub(super) fn passive(
                 let params = checked(lua.create_table())?;
                 checked(params.raw_set("char", Revival::default()))?;
                 checked(dispatch(&lua, "on_character_death", params))?;
-                net.check_storage(&lua, &p.id)?;
+                view.check_storage(&lua, &p.id)?;
             }
             _ => anyhow::bail!("unsupported device event"),
         }
@@ -495,6 +520,12 @@ pub(crate) struct DeviceUse<'a> {
 pub(crate) enum DeviceEffect {
     Menu(LuaMenu),
     Place(&'static str),
+    Recover {
+        point: Point,
+        furniture: &'static str,
+        item: &'static str,
+    },
+    Configure,
     Jump(String, Point),
     Switch {
         zone: String,
@@ -626,11 +657,18 @@ impl Session {
         } else {
             Directory::local(zone, &net)?
         };
-        let lua = start(p, &view, now)?;
+        let rates = self.storage.rates().unwrap_or_default();
+        view.rates = rates;
+        let controls = global && self.storage.rates().is_some();
         let here = match coords {
             Some(projection) => projection.locate(zone, source)?,
             None => Tripoint::new(source, z),
         };
+        let target = match choices {
+            [4, which @ (1 | 2)] if controls => view.target(zone, here, *which == 1),
+            _ => None,
+        };
+        let lua = start(p, &view, now)?;
         let grid = if global && choices.first() == Some(&2) {
             Some(super::remote::Grid::connect(
                 &lua,
@@ -638,7 +676,7 @@ impl Session {
                 world
                     .grid()
                     .map_or(0, |g| g.stored_kj)
-                    .min(1000 * directory::MAX_ENTRIES as u64),
+                    .min(u64::from(rates.price()) * directory::MAX_ENTRIES as u64),
             )?)
         } else {
             None
@@ -657,11 +695,27 @@ impl Session {
             )?,
         ))?;
         checked(item_use::install_menu(&lua, choices))?;
+        if let Some(target) = target {
+            checked(controls::install(&lua, target))?;
+        }
+        if controls && choices.first() == Some(&5) {
+            let locale: Table = checked(lua.globals().raw_get("locale"))?;
+            checked(locale.raw_set(
+                "gettext",
+                checked(lua.create_function(|_, s: String| super::skills::text(s)))?,
+            ))?;
+        }
         let actions: Table = checked(lua.named_registry_value("crt.iuse"))?;
         let callback: Function = checked(actions.raw_get(action))?;
         let params = checked(lua.create_table())?;
         checked(params.raw_set("pos", here))?;
-        let answer: i32 = checked(callback.call(params))?;
+        // The supplied remove action falls off the end on an empty list.
+        let answer: Option<i32> = checked(callback.call(params))?;
+        let answer = match answer {
+            None if controls && matches!(choices, [4, 1 | 2]) && target.is_none() => 0,
+            Some(n) => n,
+            None => anyhow::bail!("missing Lua device response"),
+        };
         let asked: Table = checked(lua.named_registry_value("crt.asked"))?;
         let placed = checked(map.borrow::<Local>())?.placed.clone();
         let dest = requested(&lua, "crt.omt")?;
@@ -682,6 +736,13 @@ impl Session {
             requested(&lua, "crt.local")?.is_none() && matches!(answer, 0 | 1),
             "invalid Lua item response"
         );
+        if controls && choices.first() == Some(&5) {
+            ensure!(
+                answer == 0 && placed.is_none() && dest.is_none() && asked.raw_len() == 1,
+                "invalid controller manual"
+            );
+            return controls::readme(&lua, choices);
+        }
         if asked.raw_len() > choices.len() {
             ensure!(
                 action == REMOTE
@@ -705,7 +766,27 @@ impl Session {
                 placed.is_none() && dest.is_none(),
                 "device changed on cancellation"
             );
-            DeviceEffect::Cancel
+            match choices {
+                [6, variable, setting] if controls => {
+                    view.charge(now)?;
+                    view.rates.change(*variable, *setting)?;
+                    self.storage.set_rates(view.rates)?;
+                    DeviceEffect::Configure
+                }
+                [4, 1 | 2] if controls && target.is_some() => {
+                    view.charge(now)?;
+                    let effect = target
+                        .context("missing device")?
+                        .finish(&lua, &mut view, &mut net)?;
+                    if net.anchors.is_empty() && net.stations.is_empty() {
+                        self.storage.remove_network(zone)?;
+                    } else {
+                        self.storage.set_network(id, zone, net.clone())?;
+                    }
+                    effect
+                }
+                _ => DeviceEffect::Cancel,
+            }
         } else if action == REMOTE {
             ensure!(placed.is_none(), "controller cannot place furniture");
             view.charge(now)?;
@@ -737,7 +818,7 @@ impl Session {
                 [2, selected, units] if global && dest.is_none() => {
                     let units = u32::try_from(*units)?;
                     ensure!(
-                        units <= directory::MAX_ENTRIES as u32 && spent == units * 1000,
+                        units <= directory::MAX_ENTRIES as u32 && spent == units * rates.price(),
                         "incorrect station grid draw"
                     );
                     let station = view
@@ -781,6 +862,7 @@ impl Session {
                     placed: now,
                     updated: now,
                     charge: 0.,
+                    intervals: vec![],
                     supplied: 0,
                     spent: 0,
                 });
@@ -795,8 +877,10 @@ impl Session {
                 view.check_storage(&lua, id)?;
                 view.write_back(&mut self.storage, id)?;
             } else {
-                net.charge(now)?;
-                net.check_storage(&lua, id)?;
+                net.charge(now, rates)?;
+                let mut saved = Directory::local(zone, &net)?;
+                saved.rates = rates;
+                saved.check_storage(&lua, id)?;
                 self.storage.set_network(id, zone, net)?;
             }
         }
