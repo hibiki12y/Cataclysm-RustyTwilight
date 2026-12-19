@@ -124,8 +124,8 @@ def traps(root):
     submap(root / "hatch", -1, -1, terrain=[["t_dirt", 144]])
 
 
-def food_truck(world):
-    """Keep one apple in each cargo part and a fourth in the survivor's pack."""
+def food_truck(world, *, second_pair=False):
+    """Keep one apple in each cargo part and one in the survivor's pack."""
 
     def part(name, x, base=None, **state):
         return dict(id=name, mount_dx=x, mount_dy=0, base=base or item(name), **state)
@@ -155,6 +155,15 @@ def food_truck(world):
             part("basketsm_bike_rear", 2, item("bike_basket"), items=[apple()]),
         ],
     )
+    if second_pair:
+        truck["parts"].extend(
+            [
+                part("xlframe_vertical_2", 3, item("xlframe")),
+                part("minifridge", 3, enabled=False, items=[apple()]),
+                part("xlframe_vertical_2", 4, item("xlframe")),
+                part("minifreezer", 4, enabled=True, items=[apple()]),
+            ]
+        )
     submap(world, -1, -1, terrain=[["t_pavement", 144]], vehicles=[truck])
 
 
@@ -405,6 +414,7 @@ def main():
         effects(dest / "effects")
         shield(dest / "shield")
         food_truck(dest / "food_truck")
+        food_truck(dest / "coolers", second_pair=True)
     except OSError as error:
         parser.error(str(error))
     print(f"Created synthetic BN examples in {dest}")

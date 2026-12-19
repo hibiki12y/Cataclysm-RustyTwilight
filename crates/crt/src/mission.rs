@@ -599,6 +599,9 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::VehicleRefrigeration {
                     game.world.enable_vehicle_refrigeration()?;
                 }
+                if self.campaign_rules >= CampaignRules::CompartmentCooling {
+                    game.world.enable_compartment_cooling()?;
+                }
             }
             if self.campaign_rules >= CampaignRules::Community {
                 if let Some(save) = nearby {

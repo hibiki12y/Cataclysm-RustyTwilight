@@ -386,3 +386,90 @@ fn refrigeration_switches_and_selected_hold_replay_in_both_languages() {
     assert_eq!(v.cargo_parts, [part]);
     assert_eq!(Some(v), game.mission.world.vehicle(1));
 }
+
+/// In both layouts and languages, select one of two identical freezers,
+/// confirm the exact mount and replay the saved key sequence. The group
+/// control must report partial power and turn the active freezer off.
+#[test]
+fn individual_coolers_show_the_selected_switch_and_partial_draw() {
+    let mut initial = empty_garage();
+    let time = initial.calendar().unwrap();
+    let w = &mut initial.world;
+    w.enable_needs().unwrap();
+    w.enable_environment(time, 42).unwrap();
+    w.enable_food_temperature().unwrap();
+    w.enable_vehicle_refrigeration().unwrap();
+    let mut old = initial.clone();
+    old.world
+        .spawn_vehicle(
+            "icecream_truck",
+            Point { x: 14, y: 10 },
+            Direction::East,
+            50,
+        )
+        .unwrap();
+    let mut legacy = Session::new(old);
+    legacy.replay("$").unwrap();
+    assert!(legacy.key('j').is_err());
+    legacy.replay("k").unwrap();
+    assert_eq!(
+        legacy.mission.world.vehicle(1).unwrap().cooling_parts.len(),
+        2
+    );
+
+    let w = &mut initial.world;
+    w.enable_compartment_cooling().unwrap();
+    w.spawn_vehicle(
+        "icecream_truck",
+        Point { x: 14, y: 10 },
+        Direction::East,
+        50,
+    )
+    .unwrap();
+    let mut game = Session::new(initial.clone());
+    game.replay("$").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("J 냉장·냉동", "J coolers")),
+            "{screen}"
+        );
+    });
+    game.replay("jj").unwrap();
+    assert_eq!(game.vehicle.index, 1);
+    assert!(game.vehicle.valid(&game.mission, game.mode));
+    let mount = crate::controls::VehicleMenu::coolers(&game.mission.world, 1)
+        .nth(1)
+        .unwrap()
+        .part;
+    screens(&game, |lang, screen| {
+        for text in [
+            lang.text(". 전원 전환", ". toggle"),
+            "0/45 W",
+            &format!("> 2   #{}", mount + 1),
+        ] {
+            assert!(screen.contains(text), "{screen}");
+        }
+    });
+    game.replay(".").unwrap();
+    assert_eq!(game.mission.vehicle_report().unwrap().cooler, Some(mount));
+    screens(&game, |lang, screen| {
+        let switched = format!("#{} {}", mount + 1, lang.text("켬", "on"));
+        assert!(screen.contains(&switched), "{screen}");
+    });
+    let mut copy = Session::new(initial);
+    copy.replay(game.commands()).unwrap();
+    assert_eq!(copy.mission.world.vehicle(1), game.mission.world.vehicle(1));
+    game.replay("$").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(screen.contains(lang.text("일부 켬", "partial")), "{screen}");
+        assert!(screen.contains("45/90 W"), "{screen}");
+    });
+    game.replay("k").unwrap();
+    assert!(game
+        .mission
+        .world
+        .vehicle(1)
+        .unwrap()
+        .cooling_parts
+        .is_empty());
+}

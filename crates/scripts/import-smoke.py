@@ -35,6 +35,7 @@ CASES = {
     "hatch": ("|6o", ".d", ["--seed", "8"]),
     "effects": (".", ".", ["--seed", "9"]),
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
+    "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
 }
 
@@ -66,6 +67,20 @@ def check_shield(report, turn):
         and not items[4]["equipped"]
     ):
         raise RuntimeError(f"shield equipment or block changed on turn {turn}")
+
+
+def check_coolers(initial, continued):
+    """Switch fridges on a truck where two freezers share the same battery."""
+    truck = continued["vehicles"][0]
+    ages = [hold["food"][str(hold["items"][0])]["age_seconds"] for hold in truck["holds"]]
+    if not (
+        initial["vehicle"]["cooler"] == 8
+        and initial["vehicles"][0]["cooling_parts"] == [2, 10]
+        and truck["cooling_parts"] == [8, 10]
+        and truck["battery_j"] == 100_000 - 105 - 301 * 75
+        and ages[1] == ages[2] >= ages[0] > ages[3] > ages[4] == 0
+    ):
+        raise RuntimeError("individual cooler switches changed the wrong cargo or power draw")
 
 
 def check_world(binary, data, directory, source):
@@ -129,6 +144,8 @@ def check_world(binary, data, directory, source):
         continued = replay(["--load", resumed], second, resumed)
     finally:
         hidden.rename(folder)
+    if name == "coolers":
+        check_coolers(initial, continued)
     if name == "shield":
         check_shield(initial, 1)
         check_shield(continued, 2)

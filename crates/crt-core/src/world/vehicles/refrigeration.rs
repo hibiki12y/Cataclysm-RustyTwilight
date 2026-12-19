@@ -82,6 +82,22 @@ impl Vehicle {
         Ok(())
     }
 
+    /// CRT also lets the driver operate one physical appliance. BN's
+    /// group switch above still turns a partially active group off.
+    pub(super) fn switch_compartment(&mut self, data: &VehicleCatalog, part: usize) -> Result<()> {
+        ensure!(
+            self.parts
+                .get(part)
+                .is_some_and(|p| p.hp > 0 && data.parts()[&p.part].cooler().is_some()),
+            "no working cooler at this mount"
+        );
+        if !self.cooling_parts.remove(&part) {
+            ensure!(self.battery_j > 0, "no vehicle power");
+            self.cooling_parts.insert(part);
+        }
+        Ok(())
+    }
+
     pub(super) fn disconnect_cooling(&mut self) {
         self.cooling_parts
             .retain(|&i| self.battery_j > 0 && self.parts[i].hp > 0);
@@ -125,6 +141,27 @@ impl World<'_> {
 
     pub fn vehicle_refrigeration_enabled(&self) -> bool {
         self.fleet.as_ref().is_some_and(|f| f.state.refrigeration)
+    }
+
+    /// Use the same mounted switches that BN stores on each vehicle part.
+    /// Campaigns preceding this option retain their group controls.
+    pub fn enable_compartment_cooling(&mut self) -> Result<()> {
+        let state = &mut self.fleet.as_mut().context("vehicles disabled")?.state;
+        ensure!(
+            self.elapsed_moves == 0
+                && state.refrigeration
+                && !state.compartment_cooling
+                && state.vehicles.is_empty(),
+            "individual cooling requires a new refrigerated fleet"
+        );
+        state.compartment_cooling = true;
+        Ok(())
+    }
+
+    pub fn compartment_cooling_enabled(&self) -> bool {
+        self.fleet
+            .as_ref()
+            .is_some_and(|f| f.state.compartment_cooling)
     }
 
     pub(in crate::world) fn compartment_temperature(

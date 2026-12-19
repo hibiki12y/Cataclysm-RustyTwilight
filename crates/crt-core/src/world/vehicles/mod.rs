@@ -93,6 +93,8 @@ pub(super) struct State {
     assembly: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     refrigeration: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    compartment_cooling: bool,
     vehicles: Vec<Vehicle>,
     boarded: Option<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

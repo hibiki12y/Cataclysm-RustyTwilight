@@ -152,6 +152,14 @@ impl MissionState {
                         || (matches!(report.input, VehicleInput::Remove | VehicleInput::Fold)
                             && report.produced == 1))
                     && (!report.input.assembly() || game.world.vehicle_assembly_enabled())
+                    && match report.cooler {
+                        Some(part) =>
+                            report.input == VehicleInput::Coolers
+                                && game.world.compartment_cooling_enabled()
+                                && crate::controls::VehicleMenu::coolers(&game.world, v.id)
+                                    .any(|h| h.part == part && h.working),
+                        None => report.input != VehicleInput::Coolers,
+                    }
                     && (report.input == VehicleInput::Fold) == v.folded_item.is_some(),
                 "invalid vehicle report"
             );

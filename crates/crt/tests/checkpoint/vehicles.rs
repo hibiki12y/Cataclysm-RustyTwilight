@@ -174,11 +174,7 @@ fn an_existing_job_finishes_without_adding_vehicles() {
     assert_eq!(done, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
 
-/// Import a truck with one enabled appliance. Save while selecting the
-/// freezer, remove the BN source, and check the battery and each apple's rot.
-#[test]
-fn imported_refrigeration_resumes_with_the_selected_compartment() {
-    let crt = Sandbox::new("");
+fn refrigerated_truck(crt: &Sandbox, paired: bool) -> PathBuf {
     let root = crt.dir.join("cold");
     fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
     let player = json!({"turn":3931200,"player":{"id":1,"name":"Kai","abs_pos":[-7,-7,0],
@@ -194,14 +190,34 @@ fn imported_refrigeration_resumes_with_the_selected_compartment() {
     };
     let mut cell = mount("small_storage_battery", "small_storage_battery", 0);
     cell["base"]["charges"] = json!(100);
-    let map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_pavement",144]],
+    let mut map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_pavement",144]],
         "vehicles":[{"type":"food_truck","posx":5,"posy":6,"faceDir":0,"parts":[
             mount("xlframe_vertical_2","xlframe",0),cell,hold("minifridge","minifridge",0,true),
             mount("xlframe_vertical_2","xlframe",1),hold("minifreezer","minifreezer",1,false),
             mount("xlframe_vertical_2","xlframe",2),hold("basketsm_bike_rear","bike_basket",2,false)
         ]}]
     }]);
+    if paired {
+        map[0]["vehicles"][0]["parts"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                mount("xlframe_vertical_2", "xlframe", 3),
+                hold("minifridge", "minifridge", 3, false),
+                mount("xlframe_vertical_2", "xlframe", 4),
+                hold("minifreezer", "minifreezer", 4, true),
+            ]);
+    }
     fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
+    root
+}
+
+/// Import a truck with one enabled appliance. Save while selecting the
+/// freezer, remove the BN source, and check the battery and each apple's rot.
+#[test]
+fn imported_refrigeration_resumes_with_the_selected_compartment() {
+    let crt = Sandbox::new("");
+    let root = refrigerated_truck(&crt, false);
     let select = crt.replay(&[
         "--import-bn-world",
         "cold/test.sav",
@@ -235,4 +251,47 @@ fn imported_refrigeration_resumes_with_the_selected_compartment() {
     let off = crt.replay(&["--load", SAVE, "--replay", "k$y"]);
     assert!(off["vehicles"][0].get("cooling_parts").is_none());
     assert_eq!(off["vehicles"][0]["battery_j"], 100_000 - 302 * 75 - 30);
+}
+
+/// BN stores mixed switches per vehicle part. Pause on the second fridge,
+/// remove the source, and compare the two fridges and two freezers after
+/// swapping which fridge is running for five minutes.
+#[test]
+fn imported_coolers_resume_on_the_selected_mount() {
+    let crt = Sandbox::new("");
+    let root = refrigerated_truck(&crt, true);
+    let menu = crt.replay(&[
+        "--import-bn-world",
+        "cold/test.sav",
+        "--seed",
+        "42",
+        "--replay",
+        "$j3",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(menu["elapsed_moves"], 0);
+    assert_eq!(menu["vehicle"]["rows"], 4);
+    assert_eq!(menu["vehicle"]["cooler"], 8);
+    assert_eq!(menu["vehicles"][0]["cooling_parts"], json!([2, 10]));
+    fs::remove_dir_all(root).unwrap();
+    let on = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(on["vehicle_report"]["cooler"], 8);
+    assert_eq!(on["vehicles"][0]["cooling_parts"], json!([2, 8, 10]));
+    assert_eq!(on["vehicles"][0]["battery_j"], 100_000 - 105);
+    assert_eq!(on, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let after = crt.replay(&["--load", SAVE, "--replay", "$j1.~2$j", "--save", SAVE]);
+    let truck = &after["vehicles"][0];
+    assert_eq!(truck["cooling_parts"], json!([8, 10]));
+    assert_eq!(truck["battery_j"], 100_000 - 105 - 301 * 75);
+    let holds = &truck["holds"];
+    let age = |i: usize| {
+        holds[i]["food"][(3 + i).to_string()]["age_seconds"]
+            .as_u64()
+            .unwrap()
+    };
+    assert_eq!(age(1), age(2));
+    assert!(age(0) > age(3) && age(3) > 0);
+    assert_eq!(age(4), 0);
+    assert_eq!(after, crt.replay(&["--load", SAVE, "--replay", ""]));
 }

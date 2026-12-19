@@ -3,7 +3,7 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
-    vehicles::{Cooling, Vehicle, VehicleAction, VehicleWork},
+    vehicles::{CargoHold, Cooling, Vehicle, VehicleAction, VehicleWork},
     Direction, ItemInstance, World,
 };
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ use crate::mission::{Mission, Phase};
 pub enum VehicleInput {
     #[default]
     Drive,
+    Coolers,
     Store,
     Take,
     Refuel,
@@ -35,6 +36,7 @@ impl VehicleInput {
         use VehicleInput::*;
         match self {
             Drive => 'g',
+            Coolers => 'j',
             Store => 'o',
             Take => 't',
             Refuel => 'f',
@@ -80,6 +82,9 @@ pub struct VehicleFeedback {
     pub collision: bool,
     pub transferred: u32,
     pub produced: usize,
+    /// Zero-based mount of the individual appliance switched this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cooler: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -117,6 +122,14 @@ impl VehicleMenu {
                         .any(|p| p.x.abs_diff(here.x) <= 1 && p.y.abs_diff(here.y) <= 1)
             })
             .collect()
+    }
+
+    /// Include broken units so a failure never renumbers the next working one.
+    pub fn coolers<'a>(world: &'a World, id: u32) -> impl Iterator<Item = CargoHold<'a>> {
+        world
+            .cargo_holds(id)
+            .into_iter()
+            .filter(|hold| hold.cooling.is_some())
     }
 
     pub fn items(&self, world: &World, v: &Vehicle) -> Vec<ItemInstance> {
@@ -171,6 +184,8 @@ impl VehicleMenu {
         };
         if self.input.work() {
             v.parts.len()
+        } else if self.input == VehicleInput::Coolers {
+            Self::coolers(world, v.id).count()
         } else if self.input == VehicleInput::Drive {
             0
         } else {
@@ -201,6 +216,11 @@ impl VehicleMenu {
             return vehicles.is_empty() && *self == Self::default();
         }
         let count = self.len(world, v);
+        if self.input == VehicleInput::Coolers
+            && (!world.compartment_cooling_enabled() || count == 0)
+        {
+            return false;
+        }
         if let Some(row) = self.hold {
             if self.input != VehicleInput::Store
                 || !v.is_some_and(|v| row < world.cargo_holds(v.id).len())
@@ -312,6 +332,7 @@ impl Mission<'_> {
 
     fn use_vehicle(&mut self, menu: &VehicleMenu, key: char) -> Result<()> {
         use VehicleInput::*;
+        let mut cooler = None;
         let (id, report) = if menu.input.independent() {
             let at = self
                 .world
@@ -422,6 +443,13 @@ impl Mission<'_> {
                         },
                         _ => bail!("unknown driving action"),
                     }
+                } else if menu.input == Coolers {
+                    let part = VehicleMenu::coolers(&self.world, id)
+                        .nth(menu.index)
+                        .context("unknown cooling unit")?
+                        .part;
+                    cooler = Some(part);
+                    VehicleAction::ToggleCoolingAt(part)
                 } else {
                     let item = menu
                         .items(&self.world, v)
@@ -470,6 +498,7 @@ impl Mission<'_> {
             collision: report.collision,
             transferred: report.transferred,
             produced: report.produced.len(),
+            cooler,
         });
         self.last = None;
         if self.world.hp() == 0 {
@@ -505,6 +534,10 @@ impl Session<'_> {
             info["rows"] = json!(menu.len(world, Some(v)));
             if menu.input.work() {
                 info["mount"] = json!(v.parts.get(menu.index));
+            } else if menu.input == VehicleInput::Coolers {
+                info["cooler"] = json!(VehicleMenu::coolers(world, v.id)
+                    .nth(menu.index)
+                    .map(|h| h.part));
             } else if menu.input != VehicleInput::Drive {
                 info["items"] = json!(menu
                     .items(world, v)
@@ -629,6 +662,15 @@ impl Session<'_> {
                 menu.part.clear();
                 menu.editing = true;
                 menu.typing = false;
+            }
+            'j' if menu.input == Drive => {
+                let id = v.context("no vehicle nearby")?.id;
+                ensure!(
+                    world.compartment_cooling_enabled()
+                        && VehicleMenu::coolers(world, id).next().is_some(),
+                    "no individual cooling controls"
+                );
+                menu.select(Coolers);
             }
             'j' | 'k' if menu.input != Drive => {
                 let len = menu.len(world, v).max(1);

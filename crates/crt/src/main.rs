@@ -165,6 +165,7 @@ const HELP: &str =
                    Select a row with J/K or a number and confirm with . or Enter.
                    Press $ near a vehicle. B boards or exits, E toggles the engine,
                    L toggles lights, Y the fridges and K the freezers.
+                   J lists individual coolers. Choose a row and press . to switch it.
                    O stores cargo (< > to pick a hold), T retrieves it, F refuels,
                    C charges a cell and U charges the vehicle. M repairs, X removes
                    and I installs a part by /id. W/S throttle, A/D steer, 5 brakes.

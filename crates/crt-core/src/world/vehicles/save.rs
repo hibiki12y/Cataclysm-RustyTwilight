@@ -52,6 +52,7 @@ impl World<'_> {
             saved.rules == fleet.state.rules
                 && saved.assembly == fleet.state.assembly
                 && saved.refrigeration == fleet.state.refrigeration
+                && saved.compartment_cooling == fleet.state.compartment_cooling
                 && saved.vehicles.len() <= MAX_VEHICLES
                 && (self.map.native.is_none()
                     || fleet

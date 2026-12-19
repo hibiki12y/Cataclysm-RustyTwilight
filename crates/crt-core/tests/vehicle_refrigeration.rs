@@ -416,3 +416,108 @@ fn a_large_item_must_fit_in_one_usable_compartment() {
     assert_eq!(state(&w), before);
     resume(&w);
 }
+
+fn switched_fleet() -> World<'static> {
+    let mut w = game(true);
+    w.enable_compartment_cooling().unwrap();
+    w
+}
+
+fn add_ice_cream_truck(w: &mut World<'_>) -> [usize; 2] {
+    w.spawn_vehicle("icecream_truck", p(14, 10), East, 50)
+        .unwrap();
+    let parts: Vec<_> = w
+        .cargo_holds(1)
+        .into_iter()
+        .filter(|h| h.cooling == Some(Freezer))
+        .map(|h| h.part)
+        .collect();
+    parts.try_into().unwrap()
+}
+
+/// Start only the second freezer in a real ice cream truck. Keep an apple
+/// in each unit through a partial second, a parked blackout and a return.
+/// The unpowered apple must age through the whole interval.
+#[test]
+fn one_freezer_ages_its_own_cargo_at_home_and_away() {
+    let mut w = switched_fleet();
+    let parts = add_ice_cream_truck(&mut w);
+    let warm = give(&mut w, "apple");
+    let cold = give(&mut w, "apple");
+    for (item, part) in [(warm, parts[0]), (cold, parts[1])] {
+        act(&mut w, StoreAt { item, part });
+    }
+    let mut s = state(&w);
+    s["vehicles"]["vehicles"][0]["battery_j"] = json!(450);
+    let mut w = switched_fleet();
+    restore(&mut w, s).unwrap();
+    act(&mut w, ToggleCoolingAt(parts[1]));
+    assert_eq!(energy(&w), 405);
+    let start = age(&w, cold);
+    let mut active = w.clone();
+    active.advance_time(5900).unwrap();
+    w.enter_zone("town", Some(map())).unwrap();
+    w.advance_time(899).unwrap();
+    let mut away = switched_fleet();
+    restore(&mut away, state(&w)).unwrap();
+    assert_eq!(state(&away), state(&w));
+    assert_eq!((energy(&away), age(&away, cold)), (45, start));
+    assert!(age(&away, warm) > start);
+    assert_eq!(away.vehicle(1).unwrap().cooling_parts, [parts[1]].into());
+    away.advance_time(1).unwrap();
+    assert_eq!((energy(&away), age(&away, cold)), (0, start));
+    assert!(away.vehicle(1).unwrap().cooling_parts.is_empty());
+    away.advance_time(5000).unwrap();
+    away.enter_zone("valley", None).unwrap();
+    assert_eq!(away.vehicle(1), active.vehicle(1));
+    for item in [warm, cold] {
+        assert_eq!(age(&away, item), age(&active, item));
+    }
+    assert!(age(&away, warm) > age(&away, cold) && age(&away, cold) > start);
+    let empty = state(&away);
+    assert!(away.vehicle_action(1, ToggleCoolingAt(parts[0])).is_err());
+    assert_eq!(state(&away), empty);
+}
+
+/// An individual change must preserve the other freezer and the next BN
+/// group command must still turn a mixed group off. Reject inactive rules,
+/// missing and broken hardware without changing the battery or the clock.
+#[test]
+fn individual_switches_keep_group_behavior_and_validate_the_mount() {
+    let mut w = switched_fleet();
+    assert!(w.enable_compartment_cooling().is_err());
+    let parts = add_ice_cream_truck(&mut w);
+    let before = state(&w);
+    for part in [0, usize::MAX] {
+        assert!(w.vehicle_action(1, ToggleCoolingAt(part)).is_err());
+        assert_eq!(state(&w), before);
+    }
+    let mut damaged = before.clone();
+    damaged["vehicles"]["vehicles"][0]["parts"][parts[0]]["hp"] = json!(0);
+    let mut broken = switched_fleet();
+    restore(&mut broken, damaged.clone()).unwrap();
+    assert!(broken.vehicle_action(1, ToggleCoolingAt(parts[0])).is_err());
+    assert_eq!(state(&broken), damaged);
+    act(&mut broken, ToggleCoolingAt(parts[1]));
+    assert_eq!(broken.vehicle(1).unwrap().cooling_parts, [parts[1]].into());
+
+    let initial = energy(&w);
+    act(&mut w, ToggleCooling(Freezer));
+    act(&mut w, ToggleCoolingAt(parts[0]));
+    assert_eq!(w.vehicle(1).unwrap().cooling_parts, [parts[1]].into());
+    assert_eq!(initial - energy(&w), 135);
+    act(&mut w, ToggleCooling(Freezer));
+    assert!(w.vehicle(1).unwrap().cooling_parts.is_empty());
+    assert_eq!(initial - energy(&w), 135);
+
+    let mut old = vehicle("icecream_truck", 50);
+    let legacy = state(&old);
+    assert!(legacy["vehicles"].get("compartment_cooling").is_none());
+    assert!(old.enable_compartment_cooling().is_err());
+    assert!(old.vehicle_action(1, ToggleCoolingAt(parts[1])).is_err());
+    assert!(restore(&mut old, before).is_err());
+    assert_eq!(state(&old), legacy);
+    assert!(restore(&mut switched_fleet(), legacy).is_err());
+    act(&mut old, ToggleCooling(Freezer));
+    assert_eq!(old.vehicle(1).unwrap().cooling_parts.len(), 2);
+}

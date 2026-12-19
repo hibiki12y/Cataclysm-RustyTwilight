@@ -374,3 +374,7 @@
 - After changing combat, follow the campaign path all the way to the
   radio tower. A nonlethal hit on the second zombie can consume another
   northeast step. Check the return stairs as well as the floor and kills.
+- Restore a battery edited in a vehicle test into a fresh world with
+  the same cooling options. After storing food, the original world has
+  already spent time. Keep a second unit of the same type switched off
+  and compare both ages just before and after a parked power outage.

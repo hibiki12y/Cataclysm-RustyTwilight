@@ -23,6 +23,8 @@ pub enum VehicleAction {
         part: usize,
     },
     ToggleCooling(super::Cooling),
+    /// A physical mount index, independent of any displayed cargo row.
+    ToggleCoolingAt(usize),
     Retrieve(u64),
     Refuel {
         item: u64,
@@ -138,6 +140,13 @@ impl World<'_> {
                     "refrigeration disabled"
                 );
                 v.switch_cooling(&data, kind)?;
+            }
+            ToggleCoolingAt(part) => {
+                ensure!(
+                    next.compartment_cooling_enabled(),
+                    "individual cooling switches disabled"
+                );
+                v.switch_compartment(&data, part)?;
             }
             Store(item) | StoreAt { item, .. } => {
                 next.store_cargo(item)?;

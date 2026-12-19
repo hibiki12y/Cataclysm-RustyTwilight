@@ -402,6 +402,17 @@ impl Language {
                     ('i', tr("장착", "Install")),
                     ('x', tr("제거", "Remove")),
                 ];
+                if world.compartment_cooling_enabled()
+                    && crate::controls::VehicleMenu::nearby(world)
+                        .get(game.vehicle.vehicle)
+                        .is_some_and(|v| {
+                            crate::controls::VehicleMenu::coolers(world, v.id)
+                                .next()
+                                .is_some()
+                        })
+                {
+                    tabs.insert(4, ('j', tr("냉장·냉동", "Coolers")));
+                }
                 if world.vehicle_assembly_enabled() && world.boarded_vehicle().is_none() {
                     if crate::controls::VehicleMenu::nearby(world).is_empty() {
                         return (

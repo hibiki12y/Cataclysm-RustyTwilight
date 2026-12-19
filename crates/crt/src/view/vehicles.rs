@@ -16,6 +16,7 @@ impl Language {
         use VehicleInput::*;
         match input {
             Drive => self.text("운전", "Drive"),
+            Coolers => self.text("냉장·냉동", "Coolers"),
             Store => self.text("싣기", "Store"),
             Take => self.text("꺼내기", "Retrieve"),
             Charge => self.text("전지 충전", "Charge cell"),
@@ -113,7 +114,14 @@ impl View {
                 ));
             }
             if report.input != VehicleInput::Drive {
-                let detail = if report.input.transfer() {
+                let detail = if let Some(part) = report.cooler {
+                    let state = if v.cooling_parts.contains(&part) {
+                        tr("켬", "on")
+                    } else {
+                        tr("끔", "off")
+                    };
+                    format!(" #{} {state}", part + 1)
+                } else if report.input.transfer() {
                     format!(" +{}", report.transferred)
                 } else {
                     String::new()
@@ -293,10 +301,21 @@ impl View {
             lines.extend([
                 self.paint(
                     AMBER,
-                    line(tr(
-                        "B 승하차   E 시동 전환   L 조명",
-                        "B board / exit   E engine   L lights",
-                    )),
+                    line(
+                        if world.compartment_cooling_enabled()
+                            && holds.iter().any(|h| h.cooling.is_some())
+                        {
+                            tr(
+                                "B 승하차  E 시동  L 조명  J 냉장·냉동",
+                                "B board/exit  E engine  L lights  J coolers",
+                            )
+                        } else {
+                            tr(
+                                "B 승하차   E 시동 전환   L 조명",
+                                "B board / exit   E engine   L lights",
+                            )
+                        },
+                    ),
                 ),
                 line(tr(
                     "W/S 가속·후진   A/D 회전   . 관성 주행",
@@ -335,7 +354,9 @@ impl View {
                     .filter(|h| h.enabled)
                     .map(|h| u64::from(h.watts))
                     .sum();
-                let state = if draw > 0 {
+                let state = if world.compartment_cooling_enabled() && draw > 0 && draw < watts {
+                    tr("일부 켬", "partial")
+                } else if draw > 0 {
                     tr("켬", "on")
                 } else if watts > 0 {
                     tr("끔", "off")
@@ -383,7 +404,34 @@ impl View {
                 };
                 lines.push(self.paint(color, line(&format!("{marker} {}   {text}", i + 1))));
             };
-            if menu.input.work() {
+            if menu.input == Coolers {
+                for (i, h) in holds
+                    .iter()
+                    .filter(|h| h.cooling.is_some())
+                    .enumerate()
+                    .skip(start)
+                    .take(page)
+                {
+                    let status = if !h.working {
+                        tr("고장", "broken")
+                    } else if h.enabled {
+                        tr("켬", "on")
+                    } else {
+                        tr("끔", "off")
+                    };
+                    let draw = if h.enabled { h.watts } else { 0 };
+                    row(
+                        i,
+                        format!(
+                            "#{} {status} {draw}/{} W {}°C  {}",
+                            h.part + 1,
+                            h.watts,
+                            h.temperature.temperature_c,
+                            h.name
+                        ),
+                    );
+                }
+            } else if menu.input.work() {
                 for (i, part) in v.parts.iter().enumerate().skip(start).take(page) {
                     let [x, y] = part.offset;
                     row(i, format!("({x},{y})  HP {}   {}", part.hp, part.part));
@@ -466,10 +514,17 @@ impl View {
             )));
         } else {
             if menu.input != Drive {
-                lines.push(line(tr(
-                    "J/K 선택   숫자 행   . 실행   G 운전",
-                    "J/K select   number row   . confirm   G drive",
-                )));
+                lines.push(line(if menu.input == Coolers {
+                    tr(
+                        "J/K 선택   숫자 행   . 전원 전환   G 운전",
+                        "J/K select   number row   . toggle   G drive",
+                    )
+                } else {
+                    tr(
+                        "J/K 선택   숫자 행   . 실행   G 운전",
+                        "J/K select   number row   . confirm   G drive",
+                    )
+                }));
             }
             lines.push(close);
         }
