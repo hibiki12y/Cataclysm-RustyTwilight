@@ -38,6 +38,7 @@ mod ranch;
 mod ranch_works;
 pub use necropolis::VaultTopic;
 pub use ranch::{Ranch, WinchResult};
+mod roof_permission;
 mod save;
 mod site_tiles;
 mod sites;
@@ -599,6 +600,15 @@ impl World<'_> {
         next.stock_cabin()?;
         for section in sections {
             for (template, local) in c.data.0.placements.get(&section.map).into_iter().flatten() {
+                // Dave and the merchant have already met the survivor in
+                // the first two areas. Both have original placements here.
+                if matches!(template.as_str(), "evac_merchant" | "refugee_beggar2")
+                    && section.map == "evac_center_18"
+                    && c.data.permission_region().is_some()
+                    && self.npcs().any(|n| n.template == *template)
+                {
+                    continue;
+                }
                 // The merchant's own delivery route includes the original
                 // southern entrance. Keep its existing issuer at the shelter.
                 if template == "evac_merchant"

@@ -42,7 +42,7 @@ fn supply(s: &mut Session<'_>) {
     assert_eq!(s.mission.world.npc_quest(1).unwrap().id, JARS);
 }
 
-fn walk_to(s: &mut Session<'_>, dest: Point) {
+pub(super) fn walk_to(s: &mut Session<'_>, dest: Point) {
     for _ in 0..120 {
         let w = &s.mission.world;
         if w.player() == dest {

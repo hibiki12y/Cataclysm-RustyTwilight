@@ -38,6 +38,8 @@ pub(super) struct SitePlan {
     pub(super) mill_update: Option<Value>,
     #[serde(skip)]
     pub(super) solar_update: Option<Value>,
+    #[serde(skip)]
+    pub(super) permit_update: Option<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) camp: Vec<super::site_tiles::Tile>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -112,6 +114,8 @@ impl SitePlan {
             .then(|| row["end"]["update_mapgen"].clone()),
             solar_update: (row["id"] == super::solar_array::JOB)
                 .then(|| row["end"]["update_mapgen"].clone()),
+            permit_update: (row["id"] == super::roof_permission::JOB)
+                .then(|| row["end"]["effect"].clone()),
             camp: vec![],
             farm_update: super::farm::update(row),
             cabin: None,

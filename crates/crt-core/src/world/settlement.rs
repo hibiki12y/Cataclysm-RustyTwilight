@@ -160,6 +160,32 @@ impl Settlement {
         Ok(())
     }
 
+    /// A translation changes the original lock, leaving an already
+    /// broken doorframe as an independent player edit.
+    pub(super) fn translate_base_lock(
+        &mut self,
+        zone: &str,
+        map: &Map<'_>,
+        at: Point,
+    ) -> Result<()> {
+        let site = self
+            .zones
+            .get_mut(zone)
+            .context("missing settlement floor")?;
+        let i = index(map, at);
+        if let Some(edit) = site.changes.get_mut(&i) {
+            for layer in [&mut edit.original, &mut edit.current] {
+                if layer.terrain == "t_door_metal_locked" {
+                    layer.terrain = "t_door_metal_c".into();
+                }
+            }
+            if edit.original == edit.current {
+                site.changes.remove(&i);
+            }
+        }
+        Ok(())
+    }
+
     /// A mission can replace terrain the survivor has already dismantled.
     /// Keep any furniture change relative to the newly generated floor.
     pub(super) fn replace_base_terrain(

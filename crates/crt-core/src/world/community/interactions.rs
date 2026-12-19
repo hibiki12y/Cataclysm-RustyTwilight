@@ -115,6 +115,18 @@ impl World<'_> {
         self.check_npc_range(id, true)?;
         let n = self.npc(id).expect("nearby");
         let topic = &self.community.as_ref().expect("enabled").data.templates()[&n.template].chat;
+        if n.template == "refugee_beggar2"
+            && n.completed.contains(super::roof_permission::JOB)
+            && self
+                .community
+                .as_ref()
+                .expect("enabled")
+                .data
+                .permission_region()
+                .is_some()
+        {
+            return Ok(super::roof_permission::NEXT);
+        }
         if topic == "TALK_TCLHSCIENTIST_DOCMISSION"
             && self
                 .mission_definition("MISSION_TCL_CLEANUP_1")
@@ -291,6 +303,9 @@ impl World<'_> {
                     self.vault_dialogue(id, topic, report)?;
                 } else {
                     self.confirm_contact(id)?;
+                    if let Some(approval) = self.roof_approval_message(id) {
+                        report.message = approval.into();
+                    }
                 }
             }
             NpcAction::Follow => {
@@ -500,7 +515,10 @@ impl World<'_> {
                 if def.encounter() == Some(super::Encounter::Ranch) {
                     self.install_ranch_gates(&def)?;
                 }
-                report.message = def.success;
+                report.message = self
+                    .mission_report_line(&def.id)
+                    .context("missing completion reply")?
+                    .into();
                 report.completed = Some(def.id.clone());
                 report.learned = def.recipes;
                 let c = self.community.as_mut().expect("enabled");

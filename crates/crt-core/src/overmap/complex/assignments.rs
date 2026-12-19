@@ -359,6 +359,16 @@ impl<'a> Building<'a> {
                 route.push(building);
             } else if matches!(step.goal, Goal::Assignment(_)) {
                 route.push(Self::assignment(data, maps, &sites, step, seed)?);
+                if let Some(region) = rules.permission_region() {
+                    route.push(Self::solar_center(
+                        &sites,
+                        data,
+                        maps,
+                        seed,
+                        region,
+                        route.len(),
+                    )?);
+                }
             } else if step.mission_item_site().is_some() {
                 route.push(Self::delivery_section(data, maps, step, seed, through)?);
             } else if !step.route_maps().is_empty() {

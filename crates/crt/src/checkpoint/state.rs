@@ -215,8 +215,8 @@ impl MissionState {
                         report
                             .completed
                             .as_deref()
-                            .and_then(|id| game.world.mission_definition(id))
-                            .is_some_and(|d| d.success == report.message)
+                            .and_then(|id| game.world.mission_report_line(id))
+                            .is_some_and(|line| line == report.message)
                     }
                     CommunityInput::Accept | CommunityInput::Abandon => npc.quests().any(|q| {
                         use crt_core::community::QuestStatus;
@@ -230,6 +230,12 @@ impl MissionState {
                             }
                         })
                     }),
+                    CommunityInput::Talk => {
+                        game.world
+                            .roof_approval_message(report.id)
+                            .unwrap_or_default()
+                            == report.message
+                    }
                     _ => report.message.is_empty(),
                 }
             };

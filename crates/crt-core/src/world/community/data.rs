@@ -162,6 +162,8 @@ pub(super) struct Rules {
     #[serde(skip)]
     pub supply_topic: Option<Value>,
     #[serde(skip)]
+    pub roof_effects: BTreeMap<String, Value>,
+    #[serde(skip)]
     pub trade_topics: super::chains::TradeTopics,
     #[serde(skip)]
     pub payment_terms: Option<super::events::payment::Terms>,
@@ -542,6 +544,16 @@ impl CommunityCatalog {
                                         {"or": ["npc_train_skills", "npc_train_styles"]}]
                                 })
                     });
+                }
+                for id in effects(&row["id"]).filter_map(Value::as_str) {
+                    if matches!(
+                        id,
+                        super::roof_permission::REPLY | super::roof_permission::APPROVAL
+                    ) {
+                        rules
+                            .roof_effects
+                            .insert(id.into(), row["speaker_effect"]["effect"].clone());
+                    }
                 }
                 if effects(&row["id"]).any(|id| id == "TALK_DESCRIBE_SUPPLYDROP_CHECK") {
                     rules.supply_topic = Some(row.clone());

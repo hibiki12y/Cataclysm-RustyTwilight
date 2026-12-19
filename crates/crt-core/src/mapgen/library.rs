@@ -59,6 +59,7 @@ pub struct MapLibrary {
     extended: Index,
     starts: Option<Index>,
     pub(super) mission_chunks: BTreeMap<String, Value>,
+    pub(crate) mission_updates: BTreeMap<String, Value>,
     lab_methods: std::collections::BTreeSet<String>,
     security: BTreeMap<String, Value>,
     pub(super) shifts: BTreeMap<String, Value>,
@@ -374,6 +375,15 @@ impl MapLibrary {
         }
         if self.starts.is_some() {
             if let Some(
+                id @ ("refcenter_unlock_roofstairs"
+                | "cardboard_castle_1_main"
+                | "cardboard_castle_1_roof"),
+            ) = entry["update_mapgen_id"].as_str()
+            {
+                self.mission_updates
+                    .insert(id.into(), entry["object"].clone());
+            }
+            if let Some(
                 id @ ("microlab_portal_elevator_physics_shift" | "microlab_nether_glass_shift"),
             ) = entry["update_mapgen_id"].as_str()
             {
@@ -416,6 +426,8 @@ impl MapLibrary {
                             | "occupied_lum_wall_1_1"
                             | "occupied_lum_hotel_1_1"
                             | "occupied_lum_hotel_roof_1_1"
+                            | "cardboard_castle_1_main"
+                            | "cardboard_castle_1_roof"
                     ) || id.starts_with("tacoma_commune_")
                     {
                         self.mission_chunks.insert(id.to_owned(), body.clone());

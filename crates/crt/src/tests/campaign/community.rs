@@ -8,6 +8,7 @@ mod lumbermill;
 mod mission_dialogue;
 mod payment;
 mod ranch_works;
+mod roof_permission;
 mod solar_array;
 mod style_training;
 mod teacher_skills;

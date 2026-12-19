@@ -22,7 +22,7 @@ impl Worksite {
     fn zone(&self) -> String {
         LevelCoord {
             region: self.region,
-            z: self.z,
+            z: self.support_level(),
         }
         .zone_id()
     }
@@ -57,17 +57,19 @@ impl World<'_> {
         let Some(map) = self.zone_map(&zone) else {
             return Ok(());
         };
-        let section = site_tiles::section(map, &site.map).context("wrong mission work site")?;
+        let section =
+            site_tiles::section(map, site.support_section()).context("wrong mission work site")?;
         let target = match self.zones.parked.get_mut(&zone) {
             Some(area) => &mut Arc::make_mut(area).map,
             None => &mut self.map,
         };
-        for tile in &site.tiles {
-            tile.apply(
-                target,
-                &section,
-                self.settlement.as_mut().map(|s| (zone.as_str(), s)),
-            )?;
+        site.paint(
+            target,
+            &section,
+            self.settlement.as_mut().map(|s| (zone.as_str(), s)),
+        )?;
+        if site.support_level() != site.z {
+            return Ok(());
         }
         // Several layers can edit the same square. Check its final state
         // before committing the surrounding report or first-visit transaction.
@@ -114,11 +116,9 @@ impl World<'_> {
         };
         for site in self.completed_worksites(state) {
             if let Some(floor) = zones.get_mut(site.zone().as_str()) {
-                let section = site_tiles::section(&floor.map, &site.map)
+                let section = site_tiles::section(&floor.map, site.support_section())
                     .context("wrong restored mission work site")?;
-                for tile in &site.tiles {
-                    tile.apply(&mut floor.map, &section, None)?;
-                }
+                site.paint(&mut floor.map, &section, None)?;
             }
         }
         Ok(())

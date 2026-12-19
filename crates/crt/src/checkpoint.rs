@@ -170,6 +170,7 @@ enum Revision {
     SolarArray,
     StyleTraining,
     ScriptedRewards,
+    RoofPermission,
 }
 
 impl Revision {
@@ -318,6 +319,7 @@ impl Revision {
             "0.150.0" => Self::SolarArray,
             "0.151.0" => Self::StyleTraining,
             "0.152.0" => Self::ScriptedRewards,
+            "0.153.0" => Self::RoofPermission,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -825,6 +827,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::SolarArray => Revision::SolarArray,
             CampaignRules::StyleTraining => Revision::StyleTraining,
             CampaignRules::ScriptedRewards => Revision::ScriptedRewards,
+            CampaignRules::RoofPermission => Revision::RoofPermission,
         };
         ensure!(
             introduced <= revision,

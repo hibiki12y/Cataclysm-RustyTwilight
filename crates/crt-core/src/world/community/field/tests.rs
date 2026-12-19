@@ -572,3 +572,5 @@ mod lumbermill;
 mod ranch_works;
 
 mod solar_array;
+
+mod roof_permission;

@@ -141,6 +141,8 @@ pub struct Map<'a> {
     // this layout rather than trusting the destination written in a save.
     pub(crate) floor_sections: std::sync::Arc<[crate::overmap::SiteSection]>,
     cells: Vec<Cell<'a>>,
+    /// Non-walkable structures placed above a playable floor in open air.
+    pub(crate) overhead: std::collections::BTreeMap<(u16, u16), Cell<'a>>,
     elevation: i8,
     pub(crate) native: Option<std::sync::Arc<NativeFloor>>,
     pub(crate) lab: Option<LabFloor>,
@@ -170,6 +172,7 @@ impl<'a> Map<'a> {
             shift: None,
             assignment: None,
             floor_sections: Vec::new().into(),
+            overhead: Default::default(),
             width,
             height,
             cells,
@@ -209,8 +212,15 @@ impl<'a> Map<'a> {
         self.elevation
     }
 
+    /// The original z+1 tile, including a canopy that cannot support an actor.
+    pub fn overhead_at(&self, p: Point) -> Option<Cell<'a>> {
+        self.overhead.get(&(p.x, p.y)).copied()
+    }
+
     pub(crate) fn outdoors(&self, p: Point) -> bool {
-        self.elevation >= 0 && self.at(p).is_some_and(|c| c.terrain.roof.is_none())
+        self.elevation >= 0
+            && self.at(p).is_some_and(|c| c.terrain.roof.is_none())
+            && self.overhead_at(p).is_none()
     }
 
     pub(crate) fn supported(&self, cell: Cell<'_>) -> bool {
