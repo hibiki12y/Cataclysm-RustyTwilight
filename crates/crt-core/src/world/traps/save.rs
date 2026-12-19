@@ -39,6 +39,7 @@ impl Area {
             layout: digest.finish(),
             known: vec![],
             removed: vec![],
+            replaced: vec![],
             placed: map
                 .initial_traps()
                 .iter()
@@ -47,10 +48,30 @@ impl Area {
         }
     }
 
-    fn check(&mut self, map: &Map) -> Result<()> {
+    fn check(&mut self, map: &Map, wheels: bool) -> Result<()> {
         let expected = Self::new(map);
         ensure!(self.layout == expected.layout, "trap layout changed");
         self.placed = expected.placed;
+        ensure!(
+            (wheels || self.replaced.is_empty())
+                && self.replaced.windows(2).all(|w| w[0].0 < w[1].0),
+            "invalid replacement trap list"
+        );
+        for (key, next) in &self.replaced {
+            let Some(old) = self.placed.get_mut(key) else {
+                anyhow::bail!("replacement outside trap layout")
+            };
+            ensure!(
+                map.catalog()
+                    .trap(old)
+                    .and_then(|t| t.vehicle_data.as_ref())
+                    .and_then(|v| v.set_trap.as_ref())
+                    == Some(next)
+                    && map.catalog().trap(next).is_some(),
+                "invalid replacement trap"
+            );
+            old.clone_from(next);
+        }
         ensure!(
             self.removed.len() <= self.placed.len()
                 && self.removed.windows(2).all(|pair| pair[0] < pair[1])
@@ -112,8 +133,12 @@ impl World<'_> {
             "invalid trap floors"
         );
         for (id, area) in &mut saved.areas {
-            area.check(self.zone_map(id).context("unknown trap floor")?)?;
+            area.check(
+                self.zone_map(id).context("unknown trap floor")?,
+                saved.wheels.is_some(),
+            )?;
         }
+        self.check_wheel_state(&saved)?;
         if let Some(e) = &saved.last {
             let data = self.map.catalog();
             let trap = data.trap(&e.id).context("unknown trap in feedback")?;

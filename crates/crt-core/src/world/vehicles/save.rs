@@ -174,6 +174,13 @@ impl World<'_> {
                     ensure!(p.charges == 0, "fuel without tank");
                 }
             }
+            if self.vehicle_hazards_enabled() && v.speed != 0 {
+                ensure!(
+                    v.speed.abs() <= v.rolling_limit(data, map.catalog())
+                        && v.source(data, 2).is_some(),
+                    "invalid wheel support or drive power"
+                );
+            }
             if aboard {
                 ensure!(
                     active

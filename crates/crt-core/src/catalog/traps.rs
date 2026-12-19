@@ -28,6 +28,61 @@ pub struct Trap {
     pub trigger_items: Vec<TrapDrop>,
     #[serde(default)]
     pub spell_data: Option<Value>,
+    // This data has a separate digest. Older foot-only campaigns still
+    // regenerate their original trap fingerprints.
+    #[serde(default, skip_serializing)]
+    pub vehicle_data: Option<VehicleTrap>,
+}
+
+/// BN vehicle_handle_trap_data. A wheel has its own damage and drop rules,
+/// independent of the action that would fire under a character's foot.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct VehicleTrap {
+    #[serde(default)]
+    pub remove_trap: bool,
+    #[serde(default)]
+    pub do_explosion: bool,
+    #[serde(default)]
+    pub is_falling: bool,
+    #[serde(default = "always")]
+    pub chance: u8,
+    #[serde(default)]
+    pub damage: u16,
+    #[serde(default)]
+    pub shrapnel: u16,
+    #[serde(default, deserialize_with = "volume")]
+    pub sound_volume: u8,
+    #[serde(default)]
+    pub spawn_items: Vec<WheelDrop>,
+    pub set_trap: Option<String>,
+}
+
+fn always() -> u8 {
+    100
+}
+
+fn volume<'de, D: serde::Deserializer<'de>>(de: D) -> Result<u8, D::Error> {
+    let raw = Value::deserialize(de)?;
+    match raw.as_str() {
+        Some(v) => v.strip_suffix("dB").and_then(|s| s.trim().parse().ok()),
+        None => raw.as_u64().and_then(|n| n.try_into().ok()),
+    }
+    .ok_or_else(|| serde::de::Error::custom("invalid wheel sound volume"))
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum WheelDrop {
+    Id(String),
+    Count { id: String, chance: f64 },
+}
+impl WheelDrop {
+    pub fn contents(&self) -> (&str, f64) {
+        match self {
+            Self::Id(id) => (id, 1.0),
+            Self::Count { id, chance } => (id, *chance),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -96,6 +151,25 @@ pub(super) fn resolve(rows: BTreeMap<String, Value>) -> Result<BTreeMap<String, 
                 && trap.trap_radius <= 12,
             "invalid trap {id}"
         );
+        if let Some(v) = &trap.vehicle_data {
+            ensure!(
+                v.chance <= 100
+                    && v.set_trap
+                        .as_deref()
+                        .map_or(true, |next| valid(next) && next != id)
+                    && v.spawn_items.len() <= 256
+                    && v.spawn_items.iter().all(|it| {
+                        let (id, n) = it.contents();
+                        valid(id) && (0.0..=256.0).contains(&n)
+                    })
+                    && v.spawn_items
+                        .iter()
+                        .map(|it| it.contents().1.ceil() as u32)
+                        .sum::<u32>()
+                        <= 256,
+                "invalid wheel action for {id}"
+            );
+        }
         traps.insert(id, trap);
     }
     Ok(traps)

@@ -1,6 +1,6 @@
 //! Rotations sweep each mount in 45 degree steps before travelling.
 //! Every traversed square is checked, even at top speed or in reverse.
-use super::{road, Vehicle, VehicleCatalog, World, FACINGS};
+use super::{hazards::Sweep, road, Vehicle, VehicleCatalog, World, FACINGS};
 use crate::{BodyPart, Direction, InjuryKind, Outcome, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
@@ -173,6 +173,9 @@ impl World<'_> {
         }
         if next.boarded_vehicle().is_some() {
             next.move_passengers(&v);
+            if next.vehicle_hazards_enabled() {
+                next.release_dead_riders();
+            }
         }
         *next.vehicle_mut(id) = v;
         next.refresh_vehicle_sight();
@@ -202,12 +205,19 @@ impl World<'_> {
             (-1..=1).contains(&steer) && (-1..=1).contains(&throttle),
             "invalid driver input"
         );
+        let hazards = self.vehicle_hazards_enabled();
+        let limit = if hazards {
+            v.rolling_limit(data, self.map.catalog())
+        } else {
+            4
+        };
+        ensure!(limit > 0, "vehicle has insufficient wheel support");
         let speed = if input.is_none() {
             // Service brakes remove two squares per turn, without driving
             // the motor. A fast vehicle still has a stopping distance.
             v.speed.signum() * (v.speed.abs() - 2).max(0)
         } else {
-            (v.speed + throttle).clamp(-2, 4)
+            (v.speed + throttle).clamp(-limit.min(2), limit)
         };
         ensure!(speed != 0 || v.speed != 0, "no movement requested");
         v.speed = speed;
@@ -215,10 +225,11 @@ impl World<'_> {
             return Ok(1);
         }
         ensure!(
-            v.working(data)
-                .filter(|(_, d)| d.flags.contains("WHEEL"))
-                .count()
-                >= 2
+            (hazards
+                || v.working(data)
+                    .filter(|(_, d)| d.flags.contains("WHEEL"))
+                    .count()
+                    >= 2)
                 && v.seat(data) == Some(self.player),
             "vehicle cannot roll"
         );
@@ -242,12 +253,20 @@ impl World<'_> {
                 if impact.is_some() {
                     break;
                 }
-                v.facing = candidate.facing;
+                let stop = self.sweep_wheels(&mut candidate, data, Sweep::Local(v))?;
+                if self.wheel_hit().is_some() {
+                    v.clone_from(&candidate);
+                } else {
+                    v.facing = candidate.facing;
+                }
+                if stop {
+                    break;
+                }
             }
         }
         let direction = FACINGS[(heading + if speed < 0 { 4 } else { 0 }) % 8];
         for _ in 0..speed.unsigned_abs() {
-            if impact.is_some() {
+            if impact.is_some() || v.speed == 0 {
                 break;
             }
             if self.crosses_edge(v, direction) {
@@ -265,21 +284,39 @@ impl World<'_> {
             if impact.is_some() {
                 break;
             }
-            v.origin = candidate.origin;
+            let stop = self.sweep_wheels(&mut candidate, data, Sweep::Local(v))?;
+            if self.wheel_hit().is_some() {
+                v.clone_from(&candidate);
+            } else {
+                v.origin = candidate.origin;
+            }
             report.moved += 1;
+            if stop {
+                break;
+            }
         }
         let turns = u32::from(report.moved)
             .div_ceil(u32::from(speed.unsigned_abs()))
             .max(1);
-        if input.is_some() && (report.moved > 0 || impact.is_some()) {
+        if input.is_some() && (report.moved > 0 || impact.is_some() || self.wheel_hit().is_some()) {
             for _ in 0..turns {
+                // A mine can destroy the engine or the fuel tank on the
+                // paid move. Never roll back the detonation in that case.
+                if !v.engine_on
+                    && self.wheel_hit().is_some_and(|hit| hit.exploded)
+                    && v.source(data, cost).is_none()
+                {
+                    break;
+                }
                 let source = v
                     .source(data, cost)
                     .context("insufficient fuel or charge")?;
                 v.run_engine(self, data, source)?;
             }
         }
-        self.player = v.seat(data).context("driver seat lost")?;
+        if !self.wheel_hit().is_some_and(|hit| hit.exploded) {
+            self.player = v.seat(data).context("driver seat lost")?;
+        }
         if let Some((i, point)) = impact {
             let severity = u16::from(speed.unsigned_abs()).pow(2);
             let damage = severity * 10;

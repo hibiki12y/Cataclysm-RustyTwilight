@@ -284,3 +284,45 @@ fn installation_list_records_the_selected_part() {
         replay.mission.world.vehicle(1)
     );
 }
+
+/// Ride across a real terrain pit, then reopen the console. Both languages
+/// show the puncture, remaining wheel HP and inability to start rolling.
+#[test]
+fn a_broken_wheel_is_shown_on_the_map_and_in_the_vehicle_console() {
+    let mut game = empty_garage();
+    let (data, _) = populated_catalog();
+    let mut rows = vec![".".repeat(32); 32];
+    rows[10].replace_range(12..=12, "o");
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows":rows,"fill_ter":"t_pavement","terrain":{"o":"t_pit"}
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), Point { x: 9, y: 9 }).unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.seed_combat(42);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_vehicles(data.vehicle_catalog().unwrap(), game.calendar().unwrap())
+        .unwrap();
+    w.enable_traps(42).unwrap();
+    w.enable_vehicle_hazards(42).unwrap();
+    w.spawn_vehicle("bicycle", Point { x: 10, y: 10 }, Direction::East, 0)
+        .unwrap();
+    game.world = w;
+    let mut session = Session::new(game);
+    session.replay("$b$ew").unwrap();
+    let check = |lang: Language, screen: &str| {
+        assert!(screen.contains(lang.text("펑크", "Puncture")), "{screen}");
+        assert!(screen.contains("40→0 HP"), "{screen}");
+    };
+    screens(&session, check);
+    session.key('$').unwrap();
+    screens(&session, |lang, screen| {
+        check(lang, screen);
+        assert!(
+            screen.contains(lang.text("바퀴 지지 불가", "No wheel support")),
+            "{screen}"
+        );
+    });
+}

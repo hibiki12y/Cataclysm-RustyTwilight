@@ -100,7 +100,12 @@ impl World<'_> {
     }
 
     /// ExplosionProcess::is_occluded uses impassability, independent of sight.
-    fn exposed(&self, center: Point, target: Point, radius: u16) -> Option<u16> {
+    pub(in crate::world) fn exposed(
+        &self,
+        center: Point,
+        target: Point,
+        radius: u16,
+    ) -> Option<u16> {
         let distance = self.distance_to(center, target);
         if distance > radius
             || center
@@ -117,6 +122,17 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn blast_at(&mut self, center: Point, stats: ExplosionStats, now: u64) {
+        self.blast_with_rider(center, stats, now, Some(self.player));
+    }
+    /// While a vehicle spans a gate the driver can still be on the other
+    /// side. Use the actual seat relative to the wheel at detonation.
+    pub(in crate::world) fn blast_with_rider(
+        &mut self,
+        center: Point,
+        stats: ExplosionStats,
+        now: u64,
+        rider: Option<Point>,
+    ) {
         self.noise(center, 150, now);
         if self.environment.is_some() && stats.damage > 0 && self.hp > 0 {
             let _ = self.add_field(
@@ -173,7 +189,7 @@ impl World<'_> {
             }
             index += 1;
         }
-        if let Some(distance) = self.exposed(center, self.player, extent) {
+        if let Some(distance) = rider.and_then(|p| self.exposed(center, p, extent)) {
             // BN applies fragments before pressure and rolls the latter separately
             // for vital parts (50–100%) and limbs (75–125%).
             if distance <= stats.fragment_range && stats.fragment_damage > 0 {

@@ -1425,3 +1425,50 @@ fn bn_power_wiring_and_bank_charge_survive_source_deletion() {
         crt.replay(&["--load", "split.json", "--replay", "r|w*4"])
     );
 }
+
+/// Ride an imported bicycle over BN's two-barrel trap. Once the source
+/// directory is gone, the same tire, cargo and loaded barrel must remain.
+#[test]
+fn imported_bicycle_puncture_and_remaining_barrel_survive_reload() {
+    let crt = Sandbox::new("");
+    let root = crt.dir.join("wheel");
+    fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
+    let player = json!({"turn":123,"player":{"id":1,"name":"Kai","abs_pos":[-7,-7,0],
+        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000}});
+    fs::write(root.join("test.sav"), format!("# version 30\n{player}")).unwrap();
+    let mount = |id: &str, item: &str, dx: i16| json!({"id":id,"base":{"typeid":item},"mount_dx":dx,"mount_dy":0});
+    let mut basket = mount("basketsm_bike_rear", "bike_basket", -1);
+    basket["items"] = json!([{"typeid":"rock","charges":1}]);
+    let map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_pavement",144]],
+        "traps":[[7,6,"tr_shotgun_2"]],
+        "vehicles":[{"type":"bicycle","posx":5,"posy":6,"faceDir":0,"parts":[
+           mount("xlframe_vertical_2","xlframe",0),mount("saddle_pedal","saddle",0),
+           mount("foot_pedals","foot_crank",0),mount("wheel_bicycle","wheel_bicycle",1),
+           mount("wheel_bicycle_rear","wheel_bicycle",-1), basket
+        ]}]
+    }]);
+    fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
+    let after = crt.replay(&[
+        "--import-bn-world",
+        "wheel/test.sav",
+        "--seed",
+        "8",
+        "--replay",
+        "$b$ew",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(after["elapsed_moves"], 300);
+    assert_eq!(after["wheel_hit"]["before"], 40);
+    assert_eq!(after["wheel_hit"]["after"], 0);
+    assert_eq!(after["wheel_speed_limit"], 0);
+    assert_eq!(after["vehicles"][0]["engine_on"], false);
+    assert_eq!(after["vehicles"][0]["cargo"], json!([1]));
+    assert_eq!(after["traps"]["visible"][0]["id"], "tr_shotgun_2_1");
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(after, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let left = crt.replay(&["--load", SAVE, "--replay", "$b"]);
+    assert!(left["boarded_vehicle"].is_null());
+    assert!(left["wheel_hit"].is_null());
+    assert_eq!(left["vehicles"][0]["cargo"], after["vehicles"][0]["cargo"]);
+}

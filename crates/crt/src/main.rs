@@ -1989,6 +1989,13 @@ fn report(game: &Mission) -> serde_json::Value {
                 .map(|n| n.id)
                 .collect::<Vec<_>>());
             result["vehicle_report"] = json!(game.vehicle_report());
+            if game.world.vehicle_hazards_enabled() {
+                result["wheel_hit"] = json!(game.world.wheel_hit());
+                result["wheel_speed_limit"] = json!(game
+                    .world
+                    .boarded_vehicle()
+                    .and_then(|v| game.world.vehicle_speed_limit(v.id)));
+            }
         }
         if game.world.community_enabled() {
             if let Some(campaign) = &game.campaign {

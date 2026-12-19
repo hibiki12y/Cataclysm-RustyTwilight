@@ -2,6 +2,8 @@
 //! The survivor remembers discoveries on each floor and owns a separate RNG.
 mod effects;
 mod save;
+mod wheels;
+pub use wheels::WheelHit;
 #[cfg(test)]
 mod tests;
 
@@ -39,6 +41,10 @@ struct Area {
     // Use sorted sequences so the decoder can reject duplicate positions.
     known: Vec<(u32, String)>,
     removed: Vec<u32>,
+    // A mechanical shotgun can leave one barrel armed. Store its original
+    // map key and successor id, including after the second shot is spent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    replaced: Vec<(u32, String)>,
     #[serde(skip)]
     placed: BTreeMap<u32, String>,
 }
@@ -91,6 +97,8 @@ pub(super) struct State {
     rolls: Random,
     areas: BTreeMap<String, Area>,
     last: Option<TrapEvent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wheels: Option<wheels::WheelState>,
     #[serde(skip)]
     preview: bool,
 }
@@ -101,6 +109,9 @@ impl State {
     }
     pub(super) fn clear(&mut self) {
         self.last = None;
+        if let Some(w) = &mut self.wheels {
+            w.last = None;
+        }
     }
 }
 
@@ -140,6 +151,7 @@ impl<'a> World<'a> {
                 })
                 .collect(),
             last: None,
+            wheels: None,
             preview: false,
         });
         Ok(())

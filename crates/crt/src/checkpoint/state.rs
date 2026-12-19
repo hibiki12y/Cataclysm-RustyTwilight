@@ -127,6 +127,14 @@ impl MissionState {
         game.restore_work(self.work_report.clone(), &self.learned)?;
         game.restore_craft(self.craft_report.clone())?;
         let now = game.world.elapsed_moves();
+        if let Some(hit) = game.world.wheel_hit() {
+            ensure!(
+                self.vehicle_report.is_some_and(
+                    |r| r.id == hit.vehicle && r.input == crate::controls::VehicleInput::Drive
+                ),
+                "wheel contact without drive report"
+            );
+        }
         if let Some(report) = self.vehicle_report {
             use crate::controls::VehicleInput;
             let v = game

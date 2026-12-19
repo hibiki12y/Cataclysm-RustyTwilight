@@ -48,8 +48,17 @@ impl Language {
         } else {
             tr("조명 끔", "Dark")
         };
+        let wheels = if world.vehicle_hazards_enabled() {
+            match world.vehicle_speed_limit(v.id) {
+                Some(0) => tr("바퀴 지지 불가   ", "No wheel support   "),
+                Some(1) => tr("속도 제한 1   ", "Speed limit 1   "),
+                _ => "",
+            }
+        } else {
+            ""
+        };
         format!(
-            "{} {:+}   {engine}   {lights}   {}/{} kJ",
+            "{wheels}{} {:+}   {engine}   {lights}   {}/{} kJ",
             arrow(v.facing),
             v.speed,
             v.charge(),
@@ -66,6 +75,28 @@ impl View {
         if let Some(report) = game.vehicle_report() {
             let v = world.vehicle(report.id)?;
             let time = seconds(report.moves);
+            if let Some(hit) = world.wheel_hit().filter(|hit| hit.vehicle == v.id) {
+                let kind = if hit.exploded {
+                    tr("바퀴 폭발 · 정지", "Wheel blast / stopped")
+                } else if hit.after == 0 {
+                    tr("펑크 · 정지", "Puncture / stopped")
+                } else {
+                    tr("바퀴 함정", "Wheel trap")
+                };
+                let name = hit
+                    .identified
+                    .as_deref()
+                    .and_then(|id| world.map().catalog().trap(id))
+                    .map(|t| lang.trap_name(t))
+                    .unwrap_or_else(|| tr("미확인", "unknown"));
+                return Some(fit_name(
+                    &format!(
+                        "{kind}   {}→{} HP   {name}   {time}s",
+                        hit.before, hit.after
+                    ),
+                    width,
+                ));
+            }
             if report.collision {
                 return Some(format!(
                     "{}   {}   {time}s",
@@ -245,6 +276,11 @@ impl View {
             lines.push(line(&format!("{} {owner}   {name}", tr("소유", "Owner"))));
         }
         if menu.input == Drive {
+            if world.wheel_hit().is_some_and(|hit| hit.vehicle == v.id) {
+                if let Some(text) = self.vehicle_feedback(game, width) {
+                    lines[4] = self.paint(RUST, line(&text));
+                }
+            }
             lines.extend([
                 self.paint(
                     AMBER,

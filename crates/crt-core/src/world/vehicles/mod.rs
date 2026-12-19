@@ -3,6 +3,7 @@
 mod assembly;
 mod data;
 mod drive;
+mod hazards;
 mod place;
 mod power;
 mod riders;

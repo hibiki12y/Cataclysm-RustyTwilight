@@ -1,6 +1,6 @@
 //! A crossing is committed only after the last mount has cleared the seam.
 //! No intermediate state can put half a vehicle on a parked map.
-use super::{road, Vehicle, VehicleAction, VehicleCatalog, VehicleReport, World};
+use super::{hazards::Sweep, road, Vehicle, VehicleAction, VehicleCatalog, VehicleReport, World};
 use crate::{
     overmap::{Building, Frontier, RegionCoord},
     Direction, MapLibrary, Point, WorldSnapshot,
@@ -235,6 +235,16 @@ impl World<'_> {
                 *cost = (*cost).max(self.map.standing_cost(p).expect("checked road"));
             }
         }
+        // Commit the two halves only after both lanes pass obstruction
+        // checks. Broken departure wheels keep the entire car on this map.
+        let horizontal = matches!(direction, East | West);
+        if self.sweep_wheels(v, data, Sweep::Depart { gate, horizontal })? {
+            report.edge = Some(direction);
+            return Ok(0);
+        }
+        if self.wheel_hit().is_some() {
+            next.parts.clone_from(&v.parts);
+        }
         self.player = v.seat(data).context("lost driver's seat")?;
         next.zone.clone_from(&id);
         let arrival = next.seat(data).context("missing arrival seat")?;
@@ -252,6 +262,14 @@ impl World<'_> {
         }
         report.edge = Some(direction);
         *v = next;
+        self.sweep_wheels(
+            v,
+            data,
+            Sweep::Enter {
+                gate: entrance,
+                horizontal,
+            },
+        )?;
         Ok(u8::try_from(u32::from(extent) + 1)?)
     }
 }

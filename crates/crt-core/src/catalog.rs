@@ -57,7 +57,7 @@ pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
 pub(crate) use tactics::{Affliction, AttackProfile};
 pub use tactics::{AttackTiming, SpecialAttack, Tactics};
-pub use traps::{Trap, TrapDrop};
+pub use traps::{Trap, TrapDrop, VehicleTrap, WheelDrop};
 pub(crate) use weapon::volume_ml;
 pub use weapon::{DurabilityStats, MeleeAttack, WeaponStats};
 

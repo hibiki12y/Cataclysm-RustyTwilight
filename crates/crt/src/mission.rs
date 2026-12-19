@@ -585,6 +585,9 @@ impl Start<'_> {
                 } else {
                     game.world.enable_traps(seed)?;
                 }
+                if self.campaign_rules >= CampaignRules::VehicleHazards {
+                    game.world.enable_vehicle_hazards(seed)?;
+                }
             }
             return Ok(game);
         }

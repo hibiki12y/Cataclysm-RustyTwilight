@@ -30,7 +30,7 @@ mod tactics;
 pub use tactics::CombatCondition;
 mod training;
 mod traps;
-pub use traps::{TrapEvent, TrapOutcome};
+pub use traps::{TrapEvent, TrapOutcome, WheelHit};
 pub mod vehicles;
 mod wear;
 mod zones;
@@ -895,6 +895,9 @@ impl<'a> World<'a> {
         self.spend_lamp_power(elapsed);
         self.advance_needs(start);
         self.advance_settlements(start);
+        if self.vehicle_hazards_enabled() {
+            self.release_dead_riders();
+        }
         self.advance_vehicle_power(start);
         self.advance_training(start, result);
         self.expire_spells(turns);

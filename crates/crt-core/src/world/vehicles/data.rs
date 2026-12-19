@@ -27,6 +27,11 @@ pub struct PartDefinition {
     pub location: String,
     pub symbol: char,
     pub durability: u16,
+    // Independently fingerprinted in campaigns with wheel hazards.
+    #[serde(skip)]
+    pub bash_resist: u16,
+    #[serde(skip)]
+    pub bullet_resist: u16,
     pub flags: BTreeSet<String>,
     pub size_ml: u64,
     /// Included in the assembly rules fingerprint, separately from v31.
@@ -169,7 +174,18 @@ fn read_part(row: &Value) -> Result<PartDefinition> {
     };
     let durability = u16::try_from(integer("durability")?)?;
     ensure!(durability > 0, "missing part durability");
+    let protection = |kind: &str| -> Result<u16> {
+        let rule = &row["damage_reduction"];
+        let Some(value) = rule.get(kind).or_else(|| rule.get("all")) else {
+            return Ok(0);
+        };
+        Ok(u16::try_from(
+            value.as_u64().context("invalid vehicle resistance")?,
+        )?)
+    };
     Ok(PartDefinition {
+        bash_resist: protection("bash")?,
+        bullet_resist: protection("bullet")?,
         item: row["item"].as_str().context("missing part item")?.into(),
         location: text(&row["location"]).into(),
         symbol: text(&row["symbol"]).chars().next().unwrap_or('#'),

@@ -251,6 +251,9 @@
   implant as well as wielding a physical weapon. BN reads the default
   attack amount. Do not apply weapon penetration to the spell or invent
   an inventory instance to represent a deployed implant.
+- Check the leading and trailing axles separately on a map boundary.
+  Save after the front wheel hits a persistent trap and reload before
+  driving the rear wheel over it. Compare cargo, rider health and speed.
 - Restore an unmodified BN multi-floor snapshot at move zero before
   testing tampering. Legacy floors store a single energy total. New
   circuits store individual charges and can drain a parked floor whose
