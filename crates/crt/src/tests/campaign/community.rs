@@ -9,6 +9,7 @@ mod mission_dialogue;
 mod payment;
 mod private_training;
 mod ranch_works;
+mod resumed_tuition;
 mod roof_permission;
 mod solar_array;
 mod start_sites;

@@ -672,7 +672,7 @@ impl View {
             }
         }
         if menu.input.lists_lessons() {
-            let list = CommunityMenu::lessons(world, npc);
+            let list = menu.lessons(world, npc);
             let mut lines = vec![
                 title,
                 self.paint(MINT, line(&npc.name)),
@@ -724,6 +724,20 @@ impl View {
                 lines.push(self.paint(color, line(&row)));
             }
             let hint = if menu.input == PrivateLesson {
+                let paused = world.pending_lesson(npc.id).filter(|l| l.paused);
+                if let Some(lesson) = paused {
+                    lines.push(line(&format!(
+                        "{} {}/{}  {}s",
+                        tr("중단한 수업", "Paused lesson"),
+                        lesson.worked,
+                        lesson.required,
+                        seconds(u64::from(world.lesson_duration(lesson)))
+                    )));
+                    lines.push(line(tr(
+                        "Z로 비용 없이 계속할 수 있습니다.",
+                        "Z continues without a new fee.",
+                    )));
+                }
                 let fee = private.and_then(|o| list.price(menu.index, o));
                 let amount = match fee {
                     Some(0) => tr("수업료 무료", "Tuition free").to_owned(),
@@ -764,7 +778,11 @@ impl View {
                         )
                     };
                     lines.push(line(text));
-                    tr(". 수강 신청   Y 목록", ". Enroll   Y list")
+                    if paused.is_some() {
+                        tr(". 재신청   Z 무료 계속", ". Re-enroll   Z resume free")
+                    } else {
+                        tr(". 수강 신청   Y 목록", ". Enroll   Y list")
+                    }
                 }
             } else if training {
                 if let Some(job) = world.npc_quest_at(npc.id, menu.quest_index) {

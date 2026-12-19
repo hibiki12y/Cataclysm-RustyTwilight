@@ -57,6 +57,9 @@ pub struct SkillLesson {
     pub last_session: Option<u64>,
     pub finished_at: Option<u64>,
     pub last_rate: Option<u32>,
+    /// Only an untouched BN backlog entry may be requested again in dialogue.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
 
 impl Enrollment {
@@ -235,6 +238,7 @@ impl SkillLesson {
         // completed ticks and never grant XP when the last one was cut short.
         let ticks = (work.elapsed - u32::from(work.interrupted)) / MOVES_PER_TURN;
         self.worked = (self.worked + ticks * rate).min(self.required);
+        self.paused = false;
         self.last_session = Some(at);
         self.last_rate = Some(rate);
         if self.remaining() == 0 {
@@ -298,6 +302,7 @@ impl EventState {
             last_session: None,
             finished_at: None,
             last_rate: None,
+            paused: false,
         };
         lessons.insert(step.giver, lesson);
         self.training_cooldown(step.giver, step.at)
@@ -415,7 +420,10 @@ impl World<'_> {
     ) -> Result<Enrollment> {
         ensure!(
             self.teachable_styles(id)
-                .is_some_and(|rows| rows.iter().any(|s| s.id == style)),
+                .is_some_and(|rows| rows.iter().any(|s| s.id == style))
+                || self.pending_lesson(id).is_some_and(|l| {
+                    l.paused && l.is_style() && l.subject_id() == style && !self.knows_style(style)
+                }),
             "unavailable style lesson"
         );
         Ok(Enrollment::Style {
@@ -684,6 +692,7 @@ mod tests {
             last_session: None,
             finished_at: None,
             last_rate: None,
+            paused: false,
         }
     }
 

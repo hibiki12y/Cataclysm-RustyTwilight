@@ -24,6 +24,8 @@ pub(in crate::world::community) enum Booking {
         route: TrainingRoute,
         price: u32,
         elapsed: u32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        resume: bool,
     },
 }
 
@@ -122,13 +124,19 @@ impl EventState {
         let id = step.giver;
         let at = step.at;
         let free = self.allies.contains(&id) || faction == "your_followers";
+        let pending = self
+            .lessons
+            .as_ref()
+            .context("lessons disabled")?
+            .get(&id)
+            .filter(|l| l.finished_at.is_none());
         ensure!(
-            step.independent()
-                && self.lessons.as_ref().is_some_and(|lessons| lessons
-                    .get(&id)
-                    .map_or(true, |l| l.finished_at.is_some())),
+            step.independent() && pending.map_or(true, |l| l.paused),
             "another lesson is still active"
         );
+        if let Booking::Start { resume, .. } = booking {
+            ensure!(resume == pending.is_some(), "wrong lesson enrollment");
+        }
         let account = self
             .private
             .as_mut()
@@ -200,7 +208,7 @@ impl EventState {
                     account.blocked_until = at.checked_add(HOUR).context("invalid cooldown")?;
                 }
             }
-            Booking::Start { price, .. } => {
+            Booking::Start { price, resume, .. } => {
                 let choice = step.lesson.as_ref().context("missing subject")?;
                 let student = match choice {
                     Enrollment::Skill { student, .. } => Some(*student),
@@ -224,14 +232,23 @@ impl EventState {
                         .player
                         .insert(UYEN_TEACH.into(), "yes".into());
                 }
-                self.begin_lesson(step, choice, None)?;
+                if resume {
+                    self.lessons
+                        .as_mut()
+                        .and_then(|rows| rows.get_mut(&id))
+                        .context("missing suspended lesson")?
+                        .resume_booking(choice)?;
+                    self.training_cooldown(id, at)?;
+                } else {
+                    self.begin_lesson(step, choice, None)?;
+                }
             }
         }
         Ok(())
     }
 
     /// Reconstruct the balance from the imported amount, ordinary trades,
-    /// mission payments and tuition. A resumption is never a second purchase.
+    /// mission payments and tuition. Ordinary study ticks never charge again.
     pub(super) fn replay_trade(&self, step: &Step, n: &mut Npc, change: i64) -> Result<()> {
         ensure!(
             self.private.is_some() && step.independent() && step.lesson.is_none() && change != 0,
@@ -297,7 +314,16 @@ impl World<'_> {
     /// tutors use their own dialogue variables and ignore the ally cooldown.
     pub fn private_training(&self, id: u32) -> Option<TrainingOffer> {
         let state = self.class_events()?.private.as_ref()?;
-        if self.pending_lesson(id).is_some() || !self.has_teachable_subject(id) {
+        if let Some(lesson) = self.pending_lesson(id) {
+            if !lesson.paused {
+                return None;
+            }
+            if lesson.is_style() {
+                self.style_subject(id, lesson.subject_id()).ok()?;
+            } else {
+                self.skill_subject(id, lesson.subject_id()).ok()?;
+            }
+        } else if !self.has_teachable_subject(id) {
             return None;
         }
         let account = state.accounts.get(&id);
@@ -356,6 +382,7 @@ impl World<'_> {
             id,
             Booking::Start {
                 route: offer.route,
+                resume: self.pending_lesson(id).is_some(),
                 price,
                 elapsed: self.elapsed_cost(MOVES_PER_TURN),
             },

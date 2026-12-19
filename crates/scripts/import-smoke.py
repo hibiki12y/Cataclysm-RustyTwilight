@@ -27,6 +27,7 @@ CASES = {
     "recover_lesson": ('"z', ".", ["--seed", "42"]),
     "speed_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "active_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
+    "reapply_lesson": ('"w', '."z."z.', ["--seed", "42"]),
     "paused_lesson": ('"z', ".", ["--seed", "42"]),
     "style_lesson": ('a"yjz.' + '"z.' * 14, '"z.' * 21 + '"y', ["--seed", "42"]),
     "farm_lesson": ('a"yjz.', '"z."nc.', ["--seed", "42"]),
@@ -503,6 +504,32 @@ def check_world(binary, data, directory, source):
             )
         ):
             raise RuntimeError("overflowing medical supplies missed the floor")
+    if name == "reapply_lesson":
+        offer = initial["community"]["private_training"]
+        start = initial["mission_lessons"]["1"]
+        done = continued["mission_lessons"]["1"]
+        account = continued["training_accounts"]["1"]
+        if not (
+            offer["resume"]
+            and offer["tuition"] == 4000
+            and initial["community"]["selected_skill"] == start["skill"] == "speech"
+            and initial["community"]["remaining_moves"] == 6700
+            and start["paused"]
+            and start["worked"] == 1819
+            and initial["elapsed_moves"] == 0
+            and initial["npcs"][0]["credit"] == 5000
+            and account["spent"] == 4000
+            and account["lessons"] == 1
+            and continued["npcs"][0]["credit"] == 1000
+            and continued["npcs"][0]["quest"] == initial["npcs"][0]["quest"]
+            and done["finished_at"] == continued["elapsed_moves"] == 6800
+            and done["xp"] == 200
+            and done["worked"] == 8500
+            and continued["training"]["practice"]["speech"] == 273
+        ):
+            raise RuntimeError(
+                "a suspended lesson lost its subject, progress or payment"
+            )
     if name == "speed_lesson":
         opening_lesson = initial["mission_lessons"]["1"]
         finished_lesson = continued["mission_lessons"]["1"]

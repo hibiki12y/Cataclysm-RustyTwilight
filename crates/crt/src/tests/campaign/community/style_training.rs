@@ -18,6 +18,18 @@ pub(super) fn imported_teacher(
     campaign_rules: crate::mission::CampaignRules,
     edit: impl FnOnce(&mut serde_json::Value),
 ) -> Session<'static> {
+    imported_student(campaign_rules, |player, npc| {
+        if let Some(activity) = activity {
+            player["activity"] = activity;
+        }
+        edit(npc);
+    })
+}
+
+pub(super) fn imported_student(
+    campaign_rules: crate::mission::CampaignRules,
+    edit: impl FnOnce(&mut serde_json::Value, &mut serde_json::Value),
+) -> Session<'static> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let (data, maps) = checkout();
@@ -33,9 +45,6 @@ pub(super) fn imported_teacher(
         "stamina":8000,"active_missions":[7],
         "martial_arts_data":{"ma_styles":["style_judo"],"style_selected":"style_judo"}
     }});
-    if let Some(activity) = activity {
-        player["player"]["activity"] = activity;
-    }
     let master = json!({"active_missions":[{
         "uid":7,"type_id":"MISSION_GET_ANTIBIOTICS","npc_id":2,"player_id":1,
         "status":"in_progress","deadline":44000
@@ -48,7 +57,7 @@ pub(super) fn imported_teacher(
           "skills":{"speech":{"level":5}},
           "chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR","missions_assigned":[7]},
           "body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
-    edit(&mut region["npcs"][0]);
+    edit(&mut player["player"], &mut region["npcs"][0]);
     let map = json!([{"version":30,"coordinates":[-1,-1,0],
         "terrain":[["t_floor",144]],"items":[6,5,[{"typeid":"antibiotics","charges":1}]]}]);
     for (name, value) in [

@@ -318,11 +318,30 @@ impl CommunityMenu {
         world.private_training(npc.id)
     }
 
-    pub(crate) fn lessons<'a>(world: &'a World, npc: &Npc) -> LessonList<'a> {
-        LessonList {
+    pub(crate) fn lessons<'a>(&self, world: &'a World, npc: &Npc) -> LessonList<'a> {
+        let mut list = LessonList {
             styles: world.teachable_styles(npc.id).unwrap_or_default(),
             skills: world.teachable_skills(npc.id).unwrap_or_default(),
+        };
+        if let Some(lesson) = world
+            .pending_lesson(npc.id)
+            .filter(|l| l.paused && self.input == CommunityInput::PrivateLesson)
+        {
+            // A suspended style is excluded from offers for new lessons.
+            // Only this teacher's original subject can be requested again.
+            list.skills
+                .retain(|s| !lesson.is_style() && s.id == lesson.subject_id());
+            list.styles.clear();
+            if lesson.is_style() {
+                if let Some(style) = world.map().catalog().martial_style(lesson.subject_id()) {
+                    list.styles.push(TeacherStyle {
+                        id: &style.id,
+                        name: &style.name,
+                    });
+                }
+            }
         }
+        list
     }
 
     fn len(&self, game: &Mission, npc: &Npc) -> usize {
@@ -330,7 +349,7 @@ impl CommunityMenu {
         if self.input == CommunityInput::Train && world.pending_lesson(npc.id).is_some() {
             1
         } else if self.input.lists_lessons() {
-            Self::lessons(world, npc).len()
+            self.lessons(world, npc).len()
         } else if self.input.trade() {
             self.goods(world, npc).len()
         } else {
@@ -475,7 +494,7 @@ impl CommunityMenu {
             Train if game.world.pending_lesson(npc.id).is_some() => NpcAction::ResumeLesson,
             AskTraining => NpcAction::AskTraining,
             PrivateLesson => {
-                let list = Self::lessons(&game.world, npc);
+                let list = self.lessons(&game.world, npc);
                 let offer = self
                     .private_offer(&game.world, npc)
                     .context("no private lesson")?;
@@ -503,7 +522,7 @@ impl CommunityMenu {
                     .map(|t| t.skills.clone())
                     .unwrap_or_default();
                 if self.input == Train {
-                    let list = Self::lessons(&game.world, npc);
+                    let list = self.lessons(&game.world, npc);
                     if let Some(row) = list.styles.get(self.index) {
                         NpcAction::TrainStyle {
                             skills,
@@ -812,7 +831,8 @@ impl Session<'_> {
                 } else {
                     input
                 };
-                let continuing = input == Train && world.pending_lesson(npc.id).is_some();
+                let continuing = matches!(input, Train | PrivateLesson)
+                    && world.pending_lesson(npc.id).is_some();
                 let index = if !continuing
                     && menu.input != input
                     && menu.input.lists_lessons()
@@ -957,8 +977,12 @@ impl Session<'_> {
                 info[key] = json!(lesson.subject_id());
                 info["remaining_moves"] = json!(world.lesson_duration(lesson));
             } else if menu.input.lists_lessons() {
-                let list = CommunityMenu::lessons(world, npc);
+                let list = menu.lessons(world, npc);
                 if menu.input == CommunityInput::PrivateLesson {
+                    if let Some(lesson) = world.pending_lesson(npc.id).filter(|l| l.paused) {
+                        info["private_training"]["resume"] = json!(true);
+                        info["remaining_moves"] = json!(world.lesson_duration(lesson));
+                    }
                     if let Some(fee) = private.and_then(|o| list.price(menu.index, o)) {
                         info["private_training"]["tuition"] = json!(fee);
                         info["private_training"]["credit"] = json!(npc.balance());

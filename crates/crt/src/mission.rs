@@ -704,6 +704,11 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::PaidTraining {
                     game.world.enable_private_training()?;
                 }
+                if self.campaign_rules >= CampaignRules::ResumedTuition {
+                    if let Some(save) = nearby {
+                        game.world.enable_resumed_tuition(save)?;
+                    }
+                }
             }
             if self.wandering_hordes {
                 game.world.enable_hordes()?;
