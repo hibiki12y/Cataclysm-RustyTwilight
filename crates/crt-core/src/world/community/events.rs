@@ -23,6 +23,12 @@ pub(in crate::world) struct Origin {
     pub player: Values,
     pub residents: BTreeMap<String, Values>,
     pub followups: BTreeMap<i32, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_mission_id: Option<u32>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub found_items: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub medical_software: BTreeSet<i32>,
     pub reserved: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -42,6 +48,8 @@ pub(super) struct EventState {
     pub(super) variables: MissionVariables,
     allies: BTreeSet<u32>,
     history: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next_mission_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rewards: Option<MissionRewards>,
 }
@@ -147,6 +155,12 @@ impl MissionVariables {
 }
 
 impl EventState {
+    pub(super) fn reported_at(&self, uid: i32, when: u64) -> bool {
+        self.history
+            .iter()
+            .any(|s| s.uid == Some(uid) && s.phase == Phase::Report && s.at == when)
+    }
+
     fn apply(&mut self, step: &Step, def: &MissionDefinition) -> Result<Option<Duty>> {
         let id = step.giver;
         let phase = step.phase;
@@ -215,7 +229,16 @@ impl World<'_> {
             self.elapsed_moves == 0 && c.state.events.is_none(),
             "mission events require a new campaign"
         );
-        let origin = save.and_then(BnSave::mission_origin).unwrap_or_default();
+        let mut origin = save.and_then(BnSave::mission_origin).unwrap_or_default();
+        // A loose NO_DROP file is inaccessible without its digital medium.
+        if !self
+            .items
+            .analysis_files
+            .as_ref()
+            .is_some_and(|v| !v.is_empty())
+        {
+            origin.found_items.remove(super::ANALYSIS_FILE);
+        }
         let mut hash = Fingerprint::new();
         hash.record(&origin)?;
         for (id, def) in c.data.missions() {
@@ -230,6 +253,7 @@ impl World<'_> {
             },
             allies: BTreeSet::new(),
             history: Vec::new(),
+            next_mission_id: origin.next_mission_id,
             rewards: None,
         };
         for n in &c.state.npcs {
@@ -311,6 +335,7 @@ impl World<'_> {
             def,
             &c.data,
             c.origin.as_deref(),
+            c.state.events.as_mut(),
             self.elapsed_moves,
         );
     }
@@ -344,11 +369,24 @@ pub(in crate::world) fn local_goal(goal: &Goal) -> bool {
     }
 }
 
+impl Origin {
+    /// A saved marker can point to an unopened site. Only allow a plain
+    /// retrieval if its physical object was actually loaded with this save.
+    fn can_retrieve(&self, parent: Option<i32>, next: &MissionDefinition) -> bool {
+        self.next_mission_id.is_some()
+            && next.events.mapped_item
+            && matches!(&next.goal, Goal::Item {item, count: 1} if self.found_items.contains(item))
+            && (next.id != super::hospital::JOB
+                || parent.is_some_and(|uid| self.medical_software.contains(&uid)))
+    }
+}
+
 fn finish(
     n: &mut Npc,
     def: &MissionDefinition,
     catalog: &CommunityCatalog,
     origin: Option<&Origin>,
+    events: Option<&mut EventState>,
     now: u64,
 ) {
     let q = n.quest.as_mut().expect("active mission");
@@ -369,14 +407,29 @@ fn finish(
             return;
         }
     }
-    let Some(next) = def
-        .followup
-        .as_ref()
+    let parent = q.native_uid;
+    let saved_link = parent.and_then(|uid| origin?.followups.get(&uid));
+    let counter = events.and_then(|s| s.next_mission_id.as_mut());
+    // clear_mission uses the instance's follow_up, including MISSION_NULL.
+    // Without the v132 counter preserve the older template-only behavior.
+    let link = if counter.is_some() {
+        saved_link.or(def.followup.as_ref())
+    } else {
+        def.followup.as_ref()
+    };
+    let Some(next) = link
+        .filter(|id| id.as_str() != "MISSION_NULL")
         .and_then(|id| catalog.missions().get(id))
     else {
         return;
     };
-    if n.completed.contains(&next.id) {
+    // Only an explicit catalog self-loop with a fresh physical hand-in
+    // may repeat. A saved override alone cannot turn a job into a loop.
+    let repeat = counter.is_some()
+        && def.id == next.id
+        && def.followup.as_ref() == Some(&next.id)
+        && matches!(next.goal, Goal::Item { count: 1.., .. });
+    if !repeat && n.completed.contains(&next.id) {
         return;
     }
     if !native {
@@ -386,20 +439,29 @@ fn finish(
     let Some(origin) = origin else { return };
     // An explicit MISSION_NULL or a changed native link supersedes the
     // template. Never replace a source slot, or duplicate its journal entry.
-    if q.native_uid
-        .and_then(|uid| origin.followups.get(&uid))
-        .is_some_and(|id| id != &next.id)
+    if (counter.is_none() && saved_link.is_some_and(|id| id != &next.id))
         || !local_goal(&next.goal)
-        || next.events.world_target
-        || origin
-            .reserved
-            .get(&n.template)
-            .is_some_and(|set| set.contains(&next.id))
-        || n.quests().any(|q| q.id == next.id)
+        || (next.events.world_target && !origin.can_retrieve(parent, next))
+        || (!repeat
+            && origin
+                .reserved
+                .get(&n.template)
+                .is_some_and(|set| set.contains(&next.id)))
+        || n.quests()
+            .any(|q| q.id == next.id && (!repeat || q.status != QuestStatus::Completed))
     {
         return;
     }
-    n.other_quests.push(Quest::offered(next.id.clone()));
+    let mut offer = Quest::offered(next.id.clone());
+    if let Some(counter) = counter {
+        let (Some(parent), Ok(uid)) = (parent, i32::try_from(*counter)) else {
+            return;
+        };
+        offer.native_uid = Some(uid);
+        offer.followup_of = Some(parent);
+        *counter += 1;
+    }
+    n.other_quests.push(offer);
 }
 
 impl MissionEvents {

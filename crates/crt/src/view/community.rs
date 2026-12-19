@@ -163,7 +163,21 @@ impl View {
             .as_deref()
             .filter(|_| game.world.mission_rewards().is_some())
             .and_then(|id| game.world.mission_definition(id)?.mission_pet_name());
-        let detail = if let Some(name) = pet {
+        let followup = report.completed.as_ref().and_then(|id| {
+            npc.quests().position(|q| {
+                q.status == QuestStatus::Offered
+                    && q.followup_of.is_some_and(|uid| {
+                        npc.quests().any(|p| {
+                            p.native_uid == Some(uid)
+                                && p.id == *id
+                                && p.status == QuestStatus::Completed
+                        })
+                    })
+            })
+        });
+        let detail = if let Some(index) = followup {
+            format!("{} {}  [N]", lang.text("후속 의뢰", "Follow-up"), index + 1)
+        } else if let Some(name) = pet {
             format!("{} {name}", lang.text("동물 동료", "Animal companion"))
         } else if let Some(recipe) = report.learned.first() {
             format!("{} {recipe}", lang.text("학습", "Learned"))
@@ -624,7 +638,14 @@ impl View {
                     .nth(menu.quest_index)
                     .zip(world.npc_quest_at(npc.id, menu.quest_index))
                 {
-                    let selector = if npc.other_quests.is_empty() {
+                    let selector = if let Some(uid) = q.followup_of.and(q.native_uid) {
+                        format!(
+                            "N {}/{}  {} #{uid}  ",
+                            menu.quest_index + 1,
+                            npc.quests().count(),
+                            tr("후속 의뢰", "Follow-up")
+                        )
+                    } else if npc.other_quests.is_empty() {
                         String::new()
                     } else {
                         format!(

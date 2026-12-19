@@ -429,8 +429,13 @@ def followup(world):
     overmap(world, npcs=[giver])
 
 
-def native_job(world, x, kind, **terms):
+def native_job(
+    world, x, kind, *, profession="NC_SCAVENGER", next_uid=8, files=(), **terms
+):
     """Associate one real master record with the survivor and the adjacent giver."""
+    drive = item("usb_drive")
+    if files:
+        drive["contents"] = dict(items=list(files))
     character(
         world / "test.sav",
         (x, 2400, 0),
@@ -438,7 +443,7 @@ def native_job(world, x, kind, **terms):
         active_mission=7,
         active_missions=[7],
         worn=[item("jacket_leather")],
-        inv=[item("usb_drive")] if kind == "GET_SOFTWARE" else [],
+        inv=[drive] if kind == "GET_SOFTWARE" else [],
     )
     record = dict(
         uid=7,
@@ -451,13 +456,15 @@ def native_job(world, x, kind, **terms):
         target=[100, 100, 0],
         **terms,
     )
-    write(world / "master.gsav", dict(next_mission_id=8, active_missions=[record]))
+    write(
+        world / "master.gsav", dict(next_mission_id=next_uid, active_missions=[record])
+    )
     giver = dict(
         id=2,
         name="Neighbor",
         abs_pos=[x - 1, 2400, 0],
         my_fac="no_faction",
-        myclass="NC_SCAVENGER",
+        myclass=profession,
         attitude=1,
         str_max=9,
         inv=[],
@@ -477,6 +484,21 @@ def hunted(world):
         value=200000,
         kill_count_to_reach=0,
         follow_up="MISSION_KILL_100_Z",
+    )
+    submap(world)
+
+
+def doctor(world):
+    """Only the first of the doctor's two files belongs to mission 7."""
+    native_job(
+        world,
+        2404,
+        "GET_SOFTWARE",
+        profession="NC_DOCTOR",
+        next_uid=51,
+        files=(item("software_medical", mission_id=7), item("software_blood_data")),
+        item_id="software_medical",
+        follow_up="MISSION_GET_ZOMBIE_BLOOD_ANAL",
     )
     submap(world)
 
@@ -727,6 +749,7 @@ def main():
         residents(dest / "residents")
         followup(dest / "followup")
         hunted(dest / "hunt")
+        doctor(dest / "doctor")
         workstation(dest / "workstation")
         workstation(dest / "border", across_border=True)
         missions(dest / "world", False)

@@ -138,6 +138,7 @@ fn current_coordinates_and_terrain_can_certify_a_visit() {
     let journal = &mut old["missions"];
     journal.as_object_mut().unwrap().remove("source_kills");
     journal.as_object_mut().unwrap().remove("native_targets");
+    journal.as_object_mut().unwrap().remove("next_mission_id");
     for uid in ["7", "8"] {
         journal["records"][uid]["read_only"] = json!("world target or scripted progress");
     }
@@ -239,6 +240,10 @@ fn native_targets_only_the_tagged_software_can_be_delivered() {
         .as_object_mut()
         .unwrap()
         .remove("native_targets");
+    legacy["missions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("next_mission_id");
     legacy["missions"]["records"]["7"]["read_only"] = json!("world target or scripted progress");
     let legacy: BnSave = serde_json::from_value(legacy).unwrap();
     assert!(event_start(&legacy).npc(1).unwrap().quest.is_none());

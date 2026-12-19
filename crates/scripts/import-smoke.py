@@ -24,6 +24,7 @@ CASES = {
     "powers": ("", "..", ["--magical-nights"]),
     "world": ("", ".", []),
     "followup": ('"c', '."na.', ["--seed", "42"]),
+    "doctor": ('"c."n', 'a."nc.', ["--seed", "42"]),
     "hunt": ('"m', "c.", ["--seed", "42"]),
     "workstation": ('"e.', '"c.', ["--seed", "42"]),
     "border": ('g>d"e.', "a" * 61 + '"c.', ["--seed", "42"]),
@@ -251,6 +252,33 @@ def check_world(binary, data, directory, source):
             and npc["other_quests"][0]["status"] == "active"
         ):
             raise RuntimeError("native hand-in or follow-up changed on resume")
+    if name == "doctor":
+        offer = initial["community"]["quest"]
+        npc = continued["npcs"][0]
+        drives = {
+            i["instance"]: i["position"]
+            for i in continued["item_instances"]
+            if i["id"] == "usb_drive"
+        }
+        (original,) = (
+            i["instance"] for i in initial["item_instances"] if i["id"] == "usb_drive"
+        )
+        if not (
+            offer["native_uid"] == 51
+            and offer["followup_of"] == 7
+            and offer["status"] == "offered"
+            and initial["npcs"][0]["credit"] == 80000
+            and npc["other_quests"][0]["status"] == "completed"
+            and npc["credit"] == 330000
+            and len(drives) == 2
+            and original in drives
+            and drives[original] is None
+            and continued["player"] in drives.values()
+            and continued["inventory"]["usb_drive"] == 1
+            and "software_blood_data" not in continued["inventory"]
+            and initial["bn_import"]["missions"] == continued["bn_import"]["missions"]
+        ):
+            raise RuntimeError("the doctor's second assignment or payment changed")
     if name == "hunt":
         npc = continued["npcs"][0]
         if not (
@@ -327,7 +355,9 @@ def check_world(binary, data, directory, source):
             and "rolls" not in after
             and "possible_symptoms" not in continued["tactics"]
         ):
-            raise RuntimeError("suppression, cough delay or seeded stamina loss changed")
+            raise RuntimeError(
+                "suppression, cough delay or seeded stamina loss changed"
+            )
     if name == "parasites":
         before, after = initial["needs"], continued["needs"]
         species = ("tapeworm", "bloodworms", "brainworms", "paincysts")

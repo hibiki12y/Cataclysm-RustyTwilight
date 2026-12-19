@@ -140,6 +140,10 @@ pub(in crate::world) struct Journal {
     source_kills: Option<BTreeMap<String, u32>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_targets: bool,
+    // Preserve the next unused id, including jobs outside the imported area.
+    // The first value beyond i32::MAX means all positive IDs were reserved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next_mission_id: Option<u32>,
     start: i64,
     turn: u32,
 }
@@ -480,6 +484,16 @@ impl Journal {
             .unwrap_or_default();
         self.source_kills = Some(kills);
         self.native_targets = true;
+        let reserved = self
+            .contacts
+            .values()
+            .flat_map(|c| &c.missions_assigned)
+            .copied()
+            .max()
+            .unwrap_or(0)
+            .max(0) as u32
+            + 1;
+        self.next_mission_id = Some(reserved);
         self.validate_kills()?;
         let Some(bytes) = source.read("master.gsav")? else {
             ensure!(
@@ -489,6 +503,12 @@ impl Journal {
             return Ok(());
         };
         let master: Value = decode(&bytes)?;
+        let mut next = master
+            .get("next_mission_id")
+            .map(i32::deserialize)
+            .transpose()?
+            .unwrap_or(1)
+            .max(1) as u32;
         if let Some(rows) = master.get("factions") {
             for row in rows.as_array().context("invalid BN factions")? {
                 let id = row["id"]
@@ -516,6 +536,8 @@ impl Journal {
         {
             let uid = i32::deserialize(&row["uid"])?;
             ensure!(seen.insert(uid), "duplicate BN mission id");
+            // A missing or stale counter must never reuse a foreign UID.
+            next = next.max(uid.max(0) as u32 + 1);
             let Some((status, giver)) = wanted.remove(&uid) else {
                 continue;
             };
@@ -552,9 +574,15 @@ impl Journal {
                     warnings.insert(format!("BN missions kept as records only ({reason})."));
                 }
             } else if let Some(d) = def {
-                if d.followup.is_some() {
+                if record
+                    .terms
+                    .follow_up
+                    .as_ref()
+                    .or(d.followup.as_ref())
+                    .is_some_and(|id| id != "MISSION_NULL")
+                {
                     warnings.insert(
-                        "BN follow-ups requiring new world targets are unavailable.".into(),
+                        "BN follow-ups are limited to supported local objectives and existing items.".into(),
                     );
                 }
                 if status == Active && d.kills != 0 {
@@ -564,6 +592,7 @@ impl Journal {
             self.records.insert(uid, record);
         }
         ensure!(wanted.is_empty(), "unknown BN mission id");
+        self.next_mission_id = Some(next.max(reserved));
         if self.records.values().any(|row| row.read_only.is_none()) {
             warnings.insert("Local missions use CRT item, skill, time and kill checks. Some BN scripts, including map changes, traits and animal rewards, are unavailable.".into());
         }
@@ -592,6 +621,18 @@ impl Journal {
 
     pub(in crate::world::bn_save) fn validate(&self, save: &BnSave) -> Result<()> {
         self.avatar.validate()?;
+        if let Some(next) = self.next_mission_id {
+            ensure!(
+                self.native_targets
+                    && (1..=i32::MAX as u32 + 1).contains(&next)
+                    && self
+                        .records
+                        .keys()
+                        .chain(self.contacts.values().flat_map(|c| &c.missions_assigned))
+                        .all(|&uid| uid > 0 && (uid as u32) < next),
+                "invalid BN mission id counter"
+            );
+        }
         ensure!(
             !self.native_targets || self.source_kills.is_some(),
             "missing native target baseline"
@@ -742,6 +783,7 @@ impl Journal {
                 let active = r.status == QuestStatus::Active;
                 Some(Quest {
                     native_uid: Some(uid),
+                    followup_of: None,
                     id: r.terms.type_id.clone(),
                     status: r.status,
                     kills: r.prior_kills,
@@ -773,13 +815,47 @@ impl Journal {
     }
 }
 
+fn collect_items(item: &crate::character::StartingItem, found: &mut BTreeSet<String>) {
+    if item.mission_uid.is_none() && item.container.is_none() {
+        found.insert(item.id.clone());
+    }
+    for child in &item.contents {
+        collect_items(child, found);
+    }
+}
+
 impl BnSave {
     pub(in crate::world) fn mission_origin(&self) -> Option<crate::community::events::Origin> {
         let journal = self.missions.as_ref()?;
         let mut origin = crate::community::events::Origin {
             player: journal.dialogue.clone(),
+            next_mission_id: journal.next_mission_id,
             ..Default::default()
         };
+        if journal.next_mission_id.is_some() {
+            // Only an existing, unassigned object can make a new retrieval
+            // job playable. Nothing here runs mapgen or supplies its prize.
+            for item in self.profile().items.iter().chain(
+                self.native_areas()
+                    .flat_map(|a| a.ground.iter().flat_map(|(_, s)| s)),
+            ) {
+                collect_items(item, &mut origin.found_items);
+            }
+            let doctors = self
+                .native_areas()
+                .flat_map(|a| &a.actors.residents)
+                .filter_map(|n| (n.class == "NC_DOCTOR").then_some(n.id))
+                .collect::<BTreeSet<_>>();
+            for (&uid, row) in &journal.records {
+                let t = &row.terms;
+                if t.type_id == "MISSION_GET_SOFTWARE"
+                    && t.item_id.as_deref() == Some("software_medical")
+                    && doctors.contains(&t.npc_id)
+                {
+                    origin.medical_software.insert(uid);
+                }
+            }
+        }
         for (id, values) in &journal.npc_dialogue {
             origin
                 .residents
@@ -797,6 +873,12 @@ impl BnSave {
                 .insert(t.type_id.clone());
         }
         Some(origin)
+    }
+
+    pub fn includes_native_followups(&self) -> bool {
+        self.missions
+            .as_ref()
+            .is_some_and(|j| j.next_mission_id.is_some())
     }
 
     pub fn includes_native_targets(&self) -> bool {

@@ -139,7 +139,14 @@ impl State {
                             );
                         }
                     }
-                    finish(n, def, &c.data, c.origin.as_deref(), event.at);
+                    finish(
+                        n,
+                        def,
+                        &c.data,
+                        c.origin.as_deref(),
+                        Some(&mut replay),
+                        event.at,
+                    );
                 }
                 Phase::Recruit => unreachable!(),
             }
@@ -150,7 +157,8 @@ impl State {
             drop.write_variable(&mut replay.variables);
         }
         ensure!(
-            saved.variables == replay.variables
+            saved.next_mission_id == replay.next_mission_id
+                && saved.variables == replay.variables
                 && saved.allies == replay.allies
                 && saved.rewards == replay.rewards,
             "invalid mission variables"
@@ -166,6 +174,7 @@ impl State {
                 ensure!(
                     q.id == start.id
                         && q.native_uid == start.native_uid
+                        && q.followup_of == start.followup_of
                         && q.accepted_at == start.accepted_at
                         && q.deadline == start.deadline
                         && (q.status == start.status

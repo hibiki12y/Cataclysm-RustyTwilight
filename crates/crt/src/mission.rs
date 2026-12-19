@@ -241,6 +241,8 @@ impl Start<'_> {
             ensure!(
                 nearby.is_none()
                     || (self.campaign_rules >= CampaignRules::Neighborhood
+                        && save.includes_native_followups()
+                            == (self.campaign_rules >= CampaignRules::NativeFollowups)
                         && save.includes_native_targets()
                             == (self.campaign_rules >= CampaignRules::NativeTargets)
                         && save.includes_native_progress()

@@ -390,7 +390,9 @@ impl World<'_> {
                 ensure!(q.status == QuestStatus::Active, "mission is not active");
                 let kills = q.kills;
                 let def = self.npc_quest(id).context("unknown mission")?.clone();
-                if def.encounter() == Some(super::Encounter::Convoy) {
+                if self.native_analysis(q) {
+                    self.report_analysis(q.native_uid.expect("native analysis"))?;
+                } else if def.encounter() == Some(super::Encounter::Convoy) {
                     self.turn_in_convoy(id)?;
                 } else {
                     self.fulfill(id, &def.goal, &skills, kills >= def.kills)?;

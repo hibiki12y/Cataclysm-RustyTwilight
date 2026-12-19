@@ -431,7 +431,7 @@ impl BnSave {
         std::fs::File::open(path)?
             .take(LIMIT as u64 + 1)
             .read_to_string(&mut text)?;
-        let mut save = Self::parse(&text, data)?;
+        let mut save = Self::parse_source(&text, data, true)?;
         let body: Value =
             serde_json::from_str(text.split_once('\n').context("missing BN header")?.1)?;
         ensure!(
@@ -445,6 +445,7 @@ impl BnSave {
             .position
             .context("BN world import requires player.abs_pos")?;
         let mut inventory = Inventory {
+            native_world: true,
             data,
             warnings: &mut save.warnings,
             remaining: MAX_ITEMS,
@@ -571,7 +572,11 @@ impl BnSave {
         let at = area
             .local(self.position.context("no BN position")?)
             .context("BN player outside map")?;
-        area.world(area.map(data, self.includes_floors())?, at)
+        area.world(
+            area.map(data, self.includes_floors())?,
+            at,
+            self.includes_native_followups(),
+        )
     }
     /// Populate the confirmed terrain once survivor and campaign rules exist.
     pub fn populate_nearby(&self, world: &mut World<'_>) -> Result<()> {

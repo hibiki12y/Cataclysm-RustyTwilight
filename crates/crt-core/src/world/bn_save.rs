@@ -157,6 +157,7 @@ fn count(item: &Value) -> Result<Option<u32>> {
         .transpose()
 }
 struct Inventory<'a> {
+    native_world: bool,
     data: &'a Catalog,
     warnings: &'a mut BTreeSet<String>,
     remaining: usize,
@@ -562,7 +563,8 @@ impl Inventory<'_> {
         }
         if inner.iter().any(|it| {
             !def.flags.contains("DIGITAL_STORAGE")
-                || !it["mission_id"].as_i64().is_some_and(|n| n > 0)
+                || !(it["mission_id"].as_i64().is_some_and(|n| n > 0)
+                    || self.native_world && it["typeid"] == crate::community::ANALYSIS_FILE)
                 || !it["typeid"]
                     .as_str()
                     .and_then(|id| self.data.item_definition(id))
@@ -598,6 +600,10 @@ impl BnSave {
         Self::parse(&text, data).with_context(|| path.display().to_string())
     }
     pub fn parse(text: &str, data: &Catalog) -> Result<Self> {
+        Self::parse_source(text, data, false)
+    }
+
+    fn parse_source(text: &str, data: &Catalog, native_world: bool) -> Result<Self> {
         ensure!(text.len() <= LIMIT, "BN save exceeds 32 MiB");
         let (header, body) = text
             .trim_start_matches('\u{feff}')
@@ -699,6 +705,7 @@ impl BnSave {
             }
         }
         let mut inventory = Inventory {
+            native_world,
             data,
             warnings: &mut warnings,
             remaining: 4096,

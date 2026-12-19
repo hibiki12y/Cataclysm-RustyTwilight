@@ -506,7 +506,18 @@ impl Outfit {
             for child in &gear.contents {
                 // BN stores a mission file inside its digital medium. Keep
                 // the medium's physical ID when the drive is moved or dropped.
-                if let Some(uid) = child.mission_uid.filter(|_| {
+                if let Some(files) = world.items.analysis_files.as_mut().filter(|_| {
+                    child.id == crate::community::ANALYSIS_FILE
+                        && child.mission_uid.is_none()
+                        && def.flags.contains("DIGITAL_STORAGE")
+                }) {
+                    ensure!(
+                        child.count == 1 && child.contents.is_empty(),
+                        "invalid BN analysis file"
+                    );
+                    let (_, count) = files.entry(id).or_insert((kind, 0));
+                    *count = count.checked_add(1).context("too many BN analysis files")?;
+                } else if let Some(uid) = child.mission_uid.filter(|_| {
                     def.flags.contains("DIGITAL_STORAGE")
                         && data
                             .item_definition(&child.id)

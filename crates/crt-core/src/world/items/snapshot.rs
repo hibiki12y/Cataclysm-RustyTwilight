@@ -713,6 +713,7 @@ impl World<'_> {
         self.items = Items {
             native_inventory: self.items.native_inventory,
             native_tags: std::mem::take(&mut self.items.native_tags),
+            analysis_files: self.items.analysis_files.take(),
             food_clock: self.items.food_clock.as_ref().map(|_| Default::default()),
             craft: saved.craft.clone(),
             workshop: saved.workshop.clone(),

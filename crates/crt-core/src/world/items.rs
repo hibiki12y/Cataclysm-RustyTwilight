@@ -160,6 +160,9 @@ pub(super) struct Items {
     pub(super) native_inventory: bool,
     /// A stable initial object ID is never reused after sale or consumption.
     pub(super) native_tags: BTreeMap<u64, Vec<(i32, Item, Item)>>,
+    /// Ordinary BN analysis files have no mission_id. Preserve the media
+    /// and count from the import. The mission log owns subsequent removals.
+    pub(super) analysis_files: Option<BTreeMap<u64, (Item, u16)>>,
     food_clock: Option<temperature::FoodClock>,
     /// First instance id to batch. As items move, only their location changes.
     batches: BTreeMap<u64, Batch>,

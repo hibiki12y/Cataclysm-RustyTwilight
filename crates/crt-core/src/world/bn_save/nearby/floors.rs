@@ -16,8 +16,9 @@ fn squares() -> impl Iterator<Item = Point> {
     (0..SIDE).flat_map(|y| (0..SIDE).map(move |x| Point { x, y }))
 }
 impl Nearby {
-    pub(super) fn world<'a>(&self, map: Map<'a>, at: Point) -> Result<World<'a>> {
+    pub(super) fn world<'a>(&self, map: Map<'a>, at: Point, followups: bool) -> Result<World<'a>> {
         let mut world = World::new(map, at)?;
+        world.items.analysis_files = followups.then(Default::default);
         for (pos, items) in &self.ground {
             world.place_bn_stack(*pos, items)?;
         }
@@ -46,7 +47,12 @@ impl Nearby {
         }
         Ok(world)
     }
-    fn parked<'a>(&self, data: &'a Catalog, vehicles: &[Vehicle]) -> Result<World<'a>> {
+    fn parked<'a>(
+        &self,
+        data: &'a Catalog,
+        vehicles: &[Vehicle],
+        followups: bool,
+    ) -> Result<World<'a>> {
         let map = self.map(data, true)?;
         // Parked maps keep a last-player tile for the normal snapshot
         // validator. It never determines a later stair landing.
@@ -65,7 +71,7 @@ impl Nearby {
         let at = squares()
             .find(|p| !occupied.contains(p) && map.standing_cost(*p).is_some())
             .context("no unoccupied tile on BN floor")?;
-        self.world(map, at)
+        self.world(map, at, followups)
     }
 }
 impl BnSave {
@@ -221,7 +227,11 @@ impl BnSave {
                 fleet.push(vehicle);
             }
             if idx > 0 {
-                let other = area.parked(w.map.catalog(), &fleet[begin..])?;
+                let other = area.parked(
+                    w.map.catalog(),
+                    &fleet[begin..],
+                    self.includes_native_followups(),
+                )?;
                 // No arrival square is specified. Importing the zone neither
                 // discovers a staircase nor creates a monster pursuit.
                 w.enter_zone(&id, Some(other))?;

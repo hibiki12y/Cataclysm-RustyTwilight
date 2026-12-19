@@ -149,7 +149,9 @@ impl World<'_> {
             }
             ensure!(
                 n.other_quests.is_empty()
-                    && n.quest.as_ref().map_or(true, |q| q.native_uid.is_none()),
+                    && n.quest
+                        .as_ref()
+                        .map_or(true, |q| q.native_uid.is_none() && q.followup_of.is_none()),
                 "unexpected BN mission instance"
             );
             let mut expected = template.mission.as_ref();
@@ -258,6 +260,7 @@ impl World<'_> {
             ensure!(
                 (self.elapsed_moves != 0 || q == start)
                     && q.native_uid == start.native_uid
+                    && q.followup_of.is_none()
                     && q.id == start.id
                     && q.evidence.is_none()
                     && q.kills >= start.kills
@@ -293,11 +296,21 @@ impl World<'_> {
         }
         // Extra local slots must be reachable by replaying the source
         // transitions. The event validator checks their exact order and clock.
+        let first = self
+            .community
+            .as_ref()
+            .and_then(|c| c.origin.as_ref())
+            .and_then(|origin| origin.next_mission_id);
         for q in current.quests().skip(source.quests().count()) {
             let def = data.missions().get(&q.id).context("unknown BN follow-up")?;
             ensure!(
                 self.mission_variables().is_some()
-                    && q.native_uid.is_none()
+                    && match (first, q.native_uid, q.followup_of) {
+                        (None, None, None) => true,
+                        (Some(start), Some(uid), Some(parent)) =>
+                            parent > 0 && parent < uid && uid as u32 >= start,
+                        _ => false,
+                    }
                     && q.evidence.is_none()
                     && q.kills <= self.kills
                     && q.kills <= def.kills

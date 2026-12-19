@@ -13,6 +13,7 @@ pub(crate) use field::FieldSite;
 pub use field::{Download, FieldProgress};
 mod hospital;
 pub use hospital::HospitalProgress;
+pub(in crate::world) use hospital::DATA as ANALYSIS_FILE;
 mod import;
 mod native;
 pub use native::NativeObjective;
@@ -76,6 +77,9 @@ pub enum QuestStatus {
 pub struct Quest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_uid: Option<i32>,
+    /// Original or newly reserved BN mission that unlocked this offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub followup_of: Option<i32>,
     pub id: String,
     pub status: QuestStatus,
     pub kills: u32,
@@ -90,6 +94,7 @@ impl Quest {
         Self {
             id,
             native_uid: None,
+            followup_of: None,
             status: QuestStatus::Offered,
             kills: 0,
             deadline: None,

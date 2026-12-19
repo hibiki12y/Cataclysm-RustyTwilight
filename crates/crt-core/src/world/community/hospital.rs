@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const JOB: &str = "MISSION_GET_ZOMBIE_BLOOD_ANAL";
 const KIT: &str = "vacutainer";
 const SAMPLE: &str = "blood_tainted";
-const DATA: &str = "software_blood_data";
+pub(in crate::world) const DATA: &str = "software_blood_data";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

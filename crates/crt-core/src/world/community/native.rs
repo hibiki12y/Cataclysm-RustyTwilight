@@ -48,6 +48,7 @@ enum Event {
     Activated { at: Abs, part: Option<u64> },
     Downloaded { at: Abs, drive: u64 },
     Delivered(Vec<u64>),
+    Analysis(u64),
 }
 
 fn resident(n: &Npc, id: i32) -> bool {
@@ -87,7 +88,24 @@ impl World<'_> {
     pub fn native_objective(&self, uid: i32) -> Option<NativeObjective<'_>> {
         use NativeObjective as O;
         use NativeTarget::*;
-        let (_, _, target) = self.jobs().find(|(id, _, _)| *id == uid)?;
+        let Some((_, _, target)) = self.jobs().find(|(id, _, _)| *id == uid) else {
+            // An additional offer is never the primary quest slot. Check
+            // its own item or counter instead of the completed parent's.
+            let q = self.npcs().flat_map(Npc::quests).find(|q| {
+                q.native_uid == Some(uid)
+                    && (q.followup_of.is_some() || self.native_analysis(q))
+                    && q.status == QuestStatus::Active
+            })?;
+            let def = self.mission_definition(&q.id)?;
+            let ready = match &def.goal {
+                _ if self.native_analysis(q) => self.analysis_drive().is_some(),
+                super::Goal::Item { item, count: 1 } => self.can_hand_in_object(item),
+                super::Goal::KillSpecies(_) | super::Goal::KillType(_) => q.kills >= def.kills,
+                super::Goal::Days(days) => self.quest_days() >= u64::from(*days),
+                _ => false,
+            };
+            return ready.then_some(O::Ready);
+        };
         if self.native_ready(uid, target) {
             return Some(O::Ready);
         }
@@ -152,6 +170,45 @@ impl World<'_> {
             .collect()
     }
 
+    pub(super) fn native_analysis(&self, q: &Quest) -> bool {
+        self.items.analysis_files.is_some()
+            && q.native_uid.is_some()
+            && q.id == super::hospital::JOB
+    }
+
+    fn remaining_files(&self, id: u64) -> bool {
+        let Some(&(_, count)) = self.items.analysis_files.as_ref().and_then(|f| f.get(&id)) else {
+            return false;
+        };
+        let used = self
+            .community
+            .iter()
+            .flat_map(|c| c.state.native_actions.values().flatten())
+            .filter(|a| matches!(a.event, Event::Analysis(drive) if drive == id))
+            .count();
+        used < usize::from(count)
+    }
+
+    fn analysis_drive(&self) -> Option<u64> {
+        self.items
+            .analysis_files
+            .as_ref()?
+            .iter()
+            .find_map(|(&id, &(host, _))| {
+                let item = self.instance(id)?;
+                (item.kind == host && item.position.is_none() && self.remaining_files(id))
+                    .then_some(id)
+            })
+    }
+
+    pub(super) fn report_analysis(&mut self, uid: i32) -> Result<()> {
+        let drive = self
+            .analysis_drive()
+            .context("carry the original blood analysis file")?;
+        self.record(uid, Event::Analysis(drive));
+        Ok(())
+    }
+
     /// Physical storage devices containing this survivor's outstanding files.
     pub fn native_mission_files(&self) -> Vec<(i32, u64, &str)> {
         self.jobs()
@@ -164,6 +221,12 @@ impl World<'_> {
                     .map(|id| (uid, id, file.as_str()))
                     .collect()
             })
+            .chain(self.npcs().flat_map(Npc::quests).filter_map(|q| {
+                if q.status != QuestStatus::Active || !self.native_analysis(q) {
+                    return None;
+                }
+                Some((q.native_uid?, self.analysis_drive()?, super::ANALYSIS_FILE))
+            }))
             .collect()
     }
 
@@ -300,6 +363,7 @@ impl World<'_> {
                     .instances()
                     .find(|it| {
                         self.trader_item(it.id) == Some("usb_drive")
+                            && !self.remaining_files(it.id)
                             && !occupied.iter().any(|&(_, id, _)| id == it.id)
                     })
                     .context("carry an empty USB drive")?
@@ -336,24 +400,55 @@ impl World<'_> {
             .npcs
             .iter()
             .flat_map(Npc::quests)
+            .filter(|q| {
+                self.native_analysis(q)
+                    || q.native_uid.is_some_and(|uid| self.target(uid).is_some())
+            })
             .filter_map(|q| q.native_uid)
             .collect::<BTreeSet<_>>();
         ensure!(
             saved
                 .native_actions
                 .iter()
-                .all(|(uid, events)| !events.is_empty()
-                    && unique.contains(uid)
-                    && self.target(*uid).is_some()),
+                .all(|(uid, events)| !events.is_empty() && unique.contains(uid)),
             "orphan BN mission events"
         );
+        let mut analyses = std::collections::BTreeMap::new();
         let mut consumed = BTreeSet::new();
         let mut occupied = BTreeSet::new();
         let mut kills = 0usize;
         for q in saved.npcs.iter().flat_map(Npc::quests) {
             let Some(uid) = q.native_uid else { continue };
-            let Some(t) = self.target(uid) else { continue };
             let log = actions(saved, uid);
+            if self.native_analysis(q) {
+                let valid = match log {
+                    [] => q.status != QuestStatus::Completed,
+                    [Action {
+                        event: Event::Analysis(id),
+                        when,
+                    }] => {
+                        let &(host, count) = self
+                            .items
+                            .analysis_files
+                            .as_ref()
+                            .and_then(|f| f.get(id))
+                            .context("unknown BN analysis medium")?;
+                        let used = analyses.entry(*id).or_insert(0usize);
+                        *used += 1;
+                        q.status == QuestStatus::Completed
+                            && *used <= usize::from(count)
+                            && self.instance(*id).map_or(true, |it| it.kind == host)
+                            && saved
+                                .events
+                                .as_ref()
+                                .is_some_and(|e| e.reported_at(uid, *when))
+                    }
+                    _ => false,
+                };
+                ensure!(valid, "invalid BN analysis delivery");
+                continue;
+            }
+            let Some(t) = self.target(uid) else { continue };
             ensure!(
                 log.iter().all(|a| a.when <= self.elapsed_moves
                     && q.deadline.map_or(true, |end| a.when <= end))

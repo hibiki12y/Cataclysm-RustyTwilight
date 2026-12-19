@@ -15,6 +15,9 @@ pub struct MissionEvents {
     pub(super) end: Vec<Effect>,
     pub(in crate::world::community) lethal_failure: bool,
     pub(in crate::world::community) world_target: bool,
+    /// A location hint for an ordinary real item. Never replay a map update.
+    #[serde(skip)]
+    pub(super) mapped_item: bool,
     pub(super) add_mission: Option<String>,
 }
 
@@ -100,6 +103,9 @@ impl MissionEvents {
             lethal_failure: effects(&row["fail"]["effect"]).any(|v| v == "npc_die"),
             add_mission: effects(&row["end"]["effect"])
                 .find_map(|v| v["add_mission"].as_str().map(str::to_owned)),
+            mapped_item: row["goal"] == "MGOAL_FIND_ITEM"
+                && start.get("assign_mission_target").is_some()
+                && start.get("update_mapgen").is_none(),
             world_target: start.is_string()
                 || start.get("assign_mission_target").is_some()
                 || start.get("reveal_om_ter").is_some()

@@ -2041,7 +2041,7 @@ fn mission_events_keep_native_slots_and_award_a_local_followup_once() {
     let n = w.npc(1).unwrap();
     assert_eq!(
         n.quests().map(|q| q.native_uid).collect::<Vec<_>>(),
-        [Some(7), Some(8), None]
+        [Some(7), Some(8), Some(9)]
     );
     assert_eq!(n.other_quests[1].id, "MISSION_REFUGEE_Uyen_3");
     assert_eq!(n.other_quests[1].status, QuestStatus::Offered);
@@ -2245,3 +2245,6 @@ fn mission_rewards_remove_the_patients_medicine_once() {
     assert!(paid.cargo_item(jacket).is_some());
     assert!(!paid.mission_rewards().unwrap().residents[&1].infection);
 }
+
+#[path = "bn_world/native_followups.rs"]
+mod native_followups;

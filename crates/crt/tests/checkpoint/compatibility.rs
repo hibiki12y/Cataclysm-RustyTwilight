@@ -2856,3 +2856,86 @@ fn native_targets_the_original_console_issues_a_single_software_file() {
     assert_eq!(paid, crt.replay(&["--load", "paid.json", "--replay", ""]));
     crt.reject(&["--load", "paid.json", "--replay", "\"c."]);
 }
+
+/// A doctor can reserve a follow-up not present in the static software
+/// definition. Resume the conversation after deleting BN, accept the new
+/// UID in another process and hand over only the actual analysis result.
+#[test]
+fn native_followups_resume_the_doctors_saved_offer_and_rewards() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("doctor");
+    fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
+    let path = "doctor/source.sav";
+    let mut source: Value =
+        serde_json::from_str(write_survivor(&crt, path).split_once('\n').unwrap().1).unwrap();
+    source["player"]["id"] = json!(1);
+    source["player"]["active_missions"] = json!([7]);
+    source["player"]["inv"] = json!([{"typeid":"usb_drive","contents":{"items":[
+            {"typeid":"software_medical","mission_id":7},{"typeid":"software_blood_data"}]}}]);
+    let region = json!({"layers":vec![json!([["field",32400]]);21],
+        "npcs":[{"id":2,"abs_pos":[-21,60,1],"name":"Kim","my_fac":"no_faction","myclass":"NC_DOCTOR",
+            "attitude":1,"str_max":9,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR","missions_assigned":[7]},
+            "inv":[],"body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
+    let master = json!({"next_mission_id":51,"active_missions":[{"uid":7,
+        "type_id":"MISSION_GET_SOFTWARE","item_id":"software_medical","npc_id":2,
+        "player_id":1,"status":"in_progress","deadline":0,"target":[-1,2,1],
+        "follow_up":"MISSION_GET_ZOMBIE_BLOOD_ANAL"}]});
+    for (file, value) in [
+        ("source.sav", source),
+        ("o.-1.0", region),
+        ("master.gsav", master),
+    ] {
+        fs::write(dir.join(file), format!("# version 30\n{value}")).unwrap();
+    }
+    let map = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]]}]);
+    fs::write(dir.join("maps/-1.0.1/-1.2.1.map"), map.to_string()).unwrap();
+    let original = crt.replay(&["--import-bn-world", path, "--replay", "\"c", "--save", SAVE]);
+    fs::remove_dir_all(dir).unwrap();
+    let offer = crt.replay(&["--load", SAVE, "--replay", ".\"n", "--save", "offer.json"]);
+    let q = &offer["community"]["quest"];
+    assert_eq!(q["native_uid"], 51);
+    assert_eq!(q["followup_of"], 7);
+    assert_eq!(q["status"], "offered");
+    assert_eq!(offer["npcs"][0]["credit"], 80000);
+    assert!(offer["community"]["conversation"]["offer"]
+        .as_str()
+        .unwrap()
+        .contains("hospital"));
+    let accepted = crt.replay(&[
+        "--load",
+        "offer.json",
+        "--replay",
+        "a.\"n",
+        "--save",
+        "active.json",
+    ]);
+    assert_eq!(accepted["community"]["quest"]["status"], "active");
+    assert_eq!(accepted["community"]["native_objective"], "ready");
+    assert_eq!(accepted["community_report"]["received"], 2);
+    let done = crt.replay(&[
+        "--load",
+        "active.json",
+        "--replay",
+        "c.",
+        "--save",
+        "done.json",
+    ]);
+    assert_eq!(done["npcs"][0]["credit"], 330000);
+    assert_eq!(done["npcs"][0]["other_quests"][0]["status"], "completed");
+    assert!(done["inventory"].get("software_blood_data").is_none());
+    assert_eq!(
+        done["bn_import"]["missions"],
+        original["bn_import"]["missions"]
+    );
+    let bytes = fs::read(crt.dir.join("done.json")).unwrap();
+    crt.reject(&[
+        "--load",
+        "done.json",
+        "--replay",
+        "\"nc.",
+        "--save",
+        "done.json",
+    ]);
+    assert_eq!(bytes, fs::read(crt.dir.join("done.json")).unwrap());
+    assert_eq!(done, crt.replay(&["--load", "done.json", "--replay", ""]));
+}
