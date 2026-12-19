@@ -32,6 +32,8 @@ pub(super) struct SitePlan {
     pub(super) hub: Vec<super::factory::Change>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) dialogue: Option<super::supply::DialogueModifiers>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rooms: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -71,6 +73,7 @@ impl SitePlan {
             report: (row["id"] == "MISSION_FREE_MERCHANTS_EVAC_3")
                 .then(|| row["end"]["update_mapgen"].clone()),
             expedition: false,
+            rooms: None,
             scenario: effects(&row["origins"])
                 .any(|v| v == "ORIGIN_GAME_START" || v == "ORIGIN_COMPUTER"),
             maps,
@@ -448,6 +451,10 @@ pub(crate) enum Encounter {
 impl MissionDefinition {
     pub(super) fn enable_chain_route(&mut self) {
         self.site.route = Some(true);
+    }
+
+    pub(crate) fn lab_rooms(&self) -> bool {
+        self.site.rooms == Some(true)
     }
 
     pub(crate) fn encounter(&self) -> Option<Encounter> {

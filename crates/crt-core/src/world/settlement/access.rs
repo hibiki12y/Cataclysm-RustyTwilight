@@ -21,11 +21,34 @@ impl World<'_> {
             })
     }
 
+    /// The Armory Access console sits at the outer edge of a selected
+    /// prison block. A log console in another room cannot open any doors.
+    pub fn armory_console(&self, at: Point) -> bool {
+        self.map.at(at).is_some_and(|c| c.terrain.id == "t_console")
+            && self.map.floor_sections.iter().any(|s| {
+                s.map == "lab_security_z-1"
+                    && [4, 20].into_iter().any(|y| {
+                        [13, 17]
+                            .into_iter()
+                            .any(|x| s.translate(Point { x, y }) == Some(at))
+                    })
+            })
+    }
+
+    pub fn unlock_armory(&mut self, at: Point) -> Result<bool> {
+        ensure!(self.armory_console(at), "not an armory console");
+        self.unlock_security_doors(at, 3)
+    }
+
     /// Original UNLOCK SECURITY DOORS action. Failure shuts the adjacent
     /// console down or sounds an alarm. Neither outcome uses an ID card.
     pub fn unlock_firebreak(&mut self, at: Point) -> Result<bool> {
-        let mut console = self.work_square(at)?;
         ensure!(self.firebreak_console(at), "not a firebreak console");
+        self.unlock_security_doors(at, 5)
+    }
+
+    fn unlock_security_doors(&mut self, at: Point, security: u8) -> Result<bool> {
+        let mut console = self.work_square(at)?;
         let data = self.map.catalog();
         let closed = data
             .terrain("t_door_metal_c")
@@ -49,7 +72,6 @@ impl World<'_> {
             })
             .collect::<Vec<_>>();
         ensure!(!doors.is_empty(), "no locked security doors nearby");
-        const SECURITY: u8 = 5;
         let computer = self.skill("computer");
         let intelligence =
             self.effective_intelligence(self.training().map_or(8, |t| t.stats.intelligence));
@@ -58,8 +80,8 @@ impl World<'_> {
             .as_mut()
             .context("missing settlement")?
             .rolls;
-        let passed = Self::computer_access(rng, computer, intelligence, SECURITY);
-        let mut cost = 10 * (5 + 2 * u32::from(SECURITY)) / (1 + u32::from(computer));
+        let passed = Self::computer_access(rng, computer, intelligence, security);
+        let mut cost = 10 * (5 + 2 * u32::from(security)) / (1 + u32::from(computer));
         if passed {
             cost += 30;
             for (q, mut door) in doors {
@@ -75,7 +97,7 @@ impl World<'_> {
         self.practice(
             "computer",
             if passed {
-                15 + u32::from(SECURITY) * 3
+                15 + u32::from(security) * 3
             } else {
                 7
             },

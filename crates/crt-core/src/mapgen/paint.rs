@@ -98,6 +98,7 @@ pub(super) struct Paint {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Tile<'a> {
     pub(super) radiation: u32,
+    pub(super) blood: u8,
     pub(super) terrain: Option<&'a Definition>,
     pub(super) furniture: Option<&'a Definition>,
     pub(super) trap: Option<&'a str>,

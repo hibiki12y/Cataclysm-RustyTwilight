@@ -681,6 +681,40 @@ impl CommunityCatalog {
         revised.with_mission_sites(id, giver, data, maps, seed)
     }
 
+    /// Keep the older security wing for saves that predate the cell blocks.
+    /// Mark both routes before computing the mission fingerprint.
+    pub fn with_lab_rooms(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        if !matches!(
+            id,
+            "MISSION_SCIENCE_REP_1"
+                | "MISSION_SCIENCE_REP_2"
+                | "MISSION_SCIENCE_REP_3"
+                | "MISSION_SCIENCE_REP_4"
+                | "MISSION_SCIENCE_REP_5"
+                | "MISSION_TCL_CLEANUP_1"
+        ) {
+            return self.with_dialogue_modifiers(id, giver, data, maps, seed);
+        }
+        let mut source = self.clone();
+        let rules = Arc::make_mut(&mut source.0);
+        for job in ["MISSION_SCIENCE_REP_5", "MISSION_TCL_CLEANUP_1"] {
+            rules
+                .missions
+                .get_mut(job)
+                .context("missing security wing")?
+                .site
+                .rooms = Some(true);
+        }
+        source.with_dialogue_modifiers(id, giver, data, maps, seed)
+    }
+
     /// Accept the final Robofac request directly without credit for the
     /// previous assignments. The file is part of the physics lab mapgen.
     pub fn with_anomaly(

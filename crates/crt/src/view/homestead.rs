@@ -110,7 +110,9 @@ impl View {
         let result = if report.completed {
             lang.text("완료", "Done")
         } else if report.input == HomesteadInput::Security {
-            if game.world.firebreak_console(report.target) {
+            if game.world.firebreak_console(report.target)
+                || game.world.armory_console(report.target)
+            {
                 lang.text("경보", "Alarm")
             } else {
                 lang.text("작동 중단", "Shutdown")
@@ -479,6 +481,15 @@ impl View {
                 } else {
                     tr("L 점화   E 물로 끄기", "L light fire   E douse with water")
                 }));
+                if world.can_see(target) && world.armory_console(target) {
+                    lines.push(self.paint(
+                        MINT,
+                        line(tr(
+                            "R 무기고 잠금 해제 (보안 3)",
+                            "R unlock armory (security 3)",
+                        )),
+                    ));
+                }
                 if world.can_see(target) && world.firebreak_console(target) {
                     lines.push(self.paint(
                         MINT,

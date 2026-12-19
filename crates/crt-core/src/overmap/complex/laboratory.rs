@@ -37,7 +37,7 @@ impl<'a> Building<'a> {
             let mut layer = if physics {
                 sites.physics_floor(data, maps, z, seed)?
             } else {
-                sites.laboratory_floor(data, maps, micro, z, seed)?
+                sites.laboratory_floor(data, maps, step, z, seed)?
             };
             if !physics && z == -4 {
                 layer.holdout(maps, step.route_updates(), seed)?;

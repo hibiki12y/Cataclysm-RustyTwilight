@@ -73,10 +73,11 @@ impl SiteCatalog {
         &self,
         data: &'a Catalog,
         maps: &MapLibrary,
-        micro: bool,
+        step: &crate::community::MissionDefinition,
         z: i8,
         seed: u64,
     ) -> Result<SiteFloor<'a>> {
+        let micro = step.encounter() == Some(crate::community::Encounter::Microlab);
         let (id, from, to, y) = match (micro, z) {
             (true, 0) => ("4x4_microlab_surface", 2, 2, 1),
             (true, -2) => ("4x4_microlab_surface", 1, 2, 1),
@@ -91,7 +92,10 @@ impl SiteCatalog {
             .and_then(|p| p.get(&z))
             .context("missing laboratory floor")?;
         ensure!(!source.duplicate, "ambiguous laboratory floor");
-        let mut plan = Plan::default();
+        let mut plan = Plan {
+            rooms: step.lab_rooms(),
+            ..Plan::default()
+        };
         for x in from..=to {
             let p = source
                 .cells

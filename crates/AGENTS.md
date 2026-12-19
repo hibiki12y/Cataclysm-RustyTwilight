@@ -429,6 +429,9 @@
 - For BN firearm references, distinguish a gun introduced by TEST_DATA from a base
   gun it extends. Glock 19 keeps its base identity when the last source adds a
   test magazine. Check all 331 gun ids and both accepted and rejected fits.
+- When adding a floor-generation switch, also build the Hub and the collapsed
+  tower. They use partial site plans with campaign-specific geometry. Verify
+  that the new security rooms appear only on their intended floors.
 - Exercise mission turn-ins with a real pickup from an adjacent free
   square. The tower template must enter inventory before the intercom
   report, including on returning from a previously visited headquarters.

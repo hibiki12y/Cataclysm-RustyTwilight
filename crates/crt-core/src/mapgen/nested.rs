@@ -2,7 +2,10 @@
 //! used palette key can be resolved. Cyclic or context-dependent chunks never
 //! enter the table and therefore cannot be selected by a lucky seed.
 
+mod rooms;
+
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
@@ -17,7 +20,8 @@ use super::{palette, GeneratedMap, MapSpec, Palette, Streams};
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
 
 const MAX_DEPTH: usize = 16;
-type Chunks = BTreeMap<String, Weighted<Template>>;
+type Chunks = BTreeMap<String, Arc<Weighted<Template>>>;
+type Pending = BTreeMap<String, Option<Vec<(Template, u32)>>>;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -88,6 +92,7 @@ pub(super) struct Template {
     fixtures: Vec<Fixture>,
     radiation: Vec<super::radiation::Stroke>,
     pub(super) clip: bool,
+    damage: Vec<rooms::Damage>,
 }
 
 impl Template {
@@ -173,6 +178,7 @@ impl Template {
             fixtures: fixtures.coordinates,
             radiation,
             clip: false,
+            damage: Vec::new(),
         })
     }
 
@@ -256,19 +262,36 @@ impl Template {
 
 #[derive(Default, Debug)]
 pub(super) struct Library {
-    pending: BTreeMap<String, Option<Vec<(Template, u32)>>>,
+    pending: Pending,
+    wing_pending: Pending,
+    wing: Chunks,
     chunks: Chunks,
     pub(super) palettes: Option<BTreeMap<String, Palette>>,
 }
 
 impl Library {
     pub(super) fn add(&mut self, id: &str, value: Value, weight: u32) {
-        let slot = self
-            .pending
+        if self.palettes.is_some() && rooms::extended(id) {
+            Self::insert(&mut self.wing_pending, id, weight, || {
+                rooms::read(value.clone())
+            });
+        }
+        Self::insert(&mut self.pending, id, weight, || {
+            Template::read(value, None, self.palettes.is_some())
+        });
+    }
+
+    fn insert(
+        pending: &mut Pending,
+        id: &str,
+        weight: u32,
+        read: impl FnOnce() -> Option<Template>,
+    ) {
+        let slot = pending
             .entry(id.to_owned())
             .or_insert_with(|| Some(Vec::new()));
         if let Some(variants) = slot {
-            if let Some(template) = Template::read(value, None, self.palettes.is_some()) {
+            if let Some(template) = read() {
                 variants.push((template, weight));
             } else {
                 // Do not change the distribution by dropping just one variant.
@@ -281,7 +304,32 @@ impl Library {
         if let Some(palettes) = &mut self.palettes {
             palettes.retain(|_, palette| palette.validate(catalog).is_ok());
         }
-        let mut pending = std::mem::take(&mut self.pending)
+        let palettes = self.palettes.as_ref().unwrap_or(&catalog.palettes);
+        Self::resolve(
+            catalog,
+            palettes,
+            &mut self.chunks,
+            std::mem::take(&mut self.pending),
+        );
+        if !self.wing_pending.is_empty() {
+            // Keep the standard table frozen for earlier campaign revisions.
+            self.wing = self.chunks.clone();
+            Self::resolve(
+                catalog,
+                palettes,
+                &mut self.wing,
+                std::mem::take(&mut self.wing_pending),
+            );
+        }
+    }
+
+    fn resolve(
+        catalog: &Catalog,
+        palettes: &BTreeMap<String, Palette>,
+        chunks: &mut Chunks,
+        pending: Pending,
+    ) {
+        let mut pending = pending
             .into_iter()
             .filter_map(|(id, variants)| Some((id, variants?)))
             .collect::<Vec<_>>();
@@ -289,16 +337,13 @@ impl Library {
             let mut next = Vec::new();
             let mut ready = Vec::new();
             for (id, variants) in pending {
-                if variants.iter().all(|(t, _)| {
-                    t.supported(
-                        catalog,
-                        &self.chunks,
-                        self.palettes.as_ref().unwrap_or(&catalog.palettes),
-                    )
-                }) {
+                if variants
+                    .iter()
+                    .all(|(t, _)| t.supported(catalog, chunks, palettes))
+                {
                     ready.push((
                         id,
-                        Weighted::from_counts(variants).expect("positive chunk weights"),
+                        Arc::new(Weighted::from_counts(variants).expect("positive chunk weights")),
                     ));
                 } else {
                     next.push((id, variants));
@@ -307,7 +352,7 @@ impl Library {
             if ready.is_empty() {
                 break;
             }
-            self.chunks.extend(ready);
+            chunks.extend(ready);
             pending = next;
         }
     }
@@ -334,10 +379,46 @@ impl Library {
         catalog: &'a Catalog,
         seed: u64,
     ) -> Result<(GeneratedMap<'a>, u16)> {
+        self.generate_with(root, catalog, seed, &self.chunks)
+    }
+
+    pub(super) fn generate_wing<'a>(
+        &self,
+        mut root: Template,
+        catalog: &'a Catalog,
+        seed: u64,
+    ) -> Result<(GeneratedMap<'a>, u16)> {
+        // The western corridor extends past its independent 24×24 section.
+        root.clip = true;
+        for n in &root.ops.place_nested {
+            if !n.fits(None, root.size, &self.wing, root.clip) {
+                anyhow::bail!("unavailable security room {:?}", n);
+            }
+        }
+        ensure!(
+            root.supported(
+                catalog,
+                &self.wing,
+                self.palettes
+                    .as_ref()
+                    .context("missing projected palettes")?
+            ),
+            "missing security room dependencies"
+        );
+        self.generate_with(&root, catalog, seed, &self.wing)
+    }
+
+    fn generate_with<'a>(
+        &self,
+        root: &Template,
+        catalog: &'a Catalog,
+        seed: u64,
+        chunks: &Chunks,
+    ) -> Result<(GeneratedMap<'a>, u16)> {
         let (width, height) = root.size;
         let area = usize::from(width) * usize::from(height);
         let mut run = Run {
-            chunks: &self.chunks,
+            chunks,
             palettes: self.palettes.as_ref().unwrap_or(&catalog.palettes),
             rng: Random(seed),
             radiation: Random(seed ^ 0x7261_6469_6174_696f),
@@ -360,6 +441,7 @@ impl Library {
             tiles: vec![
                 Tile {
                     radiation: 0,
+                    blood: 0,
                     terrain: root
                         .spec
                         .fill_ter
@@ -388,12 +470,22 @@ impl Library {
                 radiation.set(p, tile.radiation);
             }
         }
-        let cells = canvas
-            .tiles
-            .into_iter()
-            .map(Tile::cell)
-            .collect::<Result<_>>()?;
-        let mut map = Map::from_cells(catalog, width, height, cells);
+        let mut map = Map::from_cells(
+            catalog,
+            width,
+            height,
+            canvas
+                .tiles
+                .iter()
+                .copied()
+                .map(Tile::cell)
+                .collect::<Result<_>>()?,
+        );
+        for (p, tile) in points(root.size).zip(&canvas.tiles) {
+            if tile.blood > 0 {
+                map.mark_blood(p, tile.blood);
+            }
+        }
         map.radiation = radiation;
         map.initial_fields = run.fields.placements;
         map.initial_traps = traps;
@@ -451,6 +543,9 @@ impl Run<'_> {
             &mut self.fields.traps,
             &mut self.budget,
         )?;
+        for damage in &template.damage {
+            damage.apply(canvas, &mut self.fields.rng, &mut self.budget)?;
+        }
         for stroke in &template.radiation {
             stroke.apply(canvas, &mut self.radiation, &mut self.radiation_budget)?;
         }
@@ -565,6 +660,7 @@ impl Run<'_> {
                             } else {
                                 Tile {
                                     radiation: 0,
+                                    blood: 0,
                                     terrain: parent_fill,
                                     trap: None,
                                     furniture: None,
@@ -592,12 +688,26 @@ impl Run<'_> {
                 // The BN OMT is cropped after drawing all siblings. Only discard
                 // placements beyond the complete grid, never wrap x into the next row.
                 if clip {
-                    self.rolls.spawns.retain(|s| inside(s.position));
-                    self.fields.placements.retain(|f| inside(f.position));
+                    // Earlier siblings are already in the parent's coordinates.
+                    // Never test them against this child's smaller rectangle.
+                    retain_new(&mut self.rolls.spawns, start, |s| inside(s.position));
+                    retain_new(&mut self.fields.placements, first_field, |f| {
+                        inside(f.position)
+                    });
                 }
             }
         }
         Ok(())
+    }
+}
+
+fn retain_new<T>(items: &mut Vec<T>, start: usize, keep: impl Fn(&T) -> bool) {
+    if start < items.len() {
+        let mut index = 0;
+        items.retain(|item| {
+            index += 1;
+            index <= start || keep(item)
+        });
     }
 }
 
@@ -631,7 +741,11 @@ pub(super) fn rotate_section(result: &mut GeneratedMap, turns: u16) -> Result<()
         .map
         .radiation
         .transform(|p| Some(rotate(p, size, turns)));
-    result.map = Map::from_cells(result.map.catalog(), size.0, size.1, cells);
+    let mut rotated = Map::from_cells(result.map.catalog(), size.0, size.1, cells);
+    for (p, level) in result.map.blood_stains() {
+        rotated.mark_blood(rotate(p, size, turns), level);
+    }
+    result.map = rotated;
     result.map.radiation = radiation;
     result.map.initial_fields = fields;
     result.map.initial_traps = traps;

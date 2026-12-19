@@ -26,6 +26,7 @@ struct Part {
 struct Plan {
     cells: BTreeMap<(i32, i32), Part>,
     duplicate: bool,
+    rooms: bool,
 }
 
 #[derive(Debug, Default)]
@@ -172,7 +173,7 @@ impl SiteCatalog {
                     0,
                     Plan {
                         cells,
-                        duplicate: false,
+                        ..Plan::default()
                     },
                 )]),
             )]),
@@ -277,6 +278,7 @@ impl Plan {
         let mut radiation = crate::map::radiation::Radiation::default();
         let mut fields = Vec::new();
         let mut traps = Vec::new();
+        let mut blood = Vec::new();
         for (&(x, y), part) in &plan.cells {
             let origin = Point {
                 x: (x - left) as u16 * SECTOR_SIZE,
@@ -285,7 +287,7 @@ impl Plan {
             let (mut local, rotation) = if let Some(office) = &office {
                 office.section(data, origin, seed)
             } else if id == "lab_mutagen_6_level" {
-                maps.security_floor(data, &part.map, seed)
+                maps.security_floor(data, &part.map, seed, plan.rooms)
             } else {
                 maps.special_section(data, &part.map, seed)
             }
@@ -306,6 +308,15 @@ impl Plan {
                 fields.len() + local.map.initial_fields.len() <= 1 << 20,
                 "too many floor fields"
             );
+            blood.extend(local.map.blood_stains().map(|(p, level)| {
+                (
+                    Point {
+                        x: origin.x + p.x,
+                        y: origin.y + p.y,
+                    },
+                    level,
+                )
+            }));
             radiation.append(origin, &local.map);
             traps.extend(
                 local
@@ -337,6 +348,9 @@ impl Plan {
             .collect::<Option<Vec<_>>>()
             .context("missing floor cell")?;
         let mut map = Map::from_cells(data, width, height, tiles);
+        for (p, level) in blood {
+            map.mark_blood(p, level);
+        }
         map.radiation = radiation;
         map.initial_fields = fields;
         map.initial_traps = traps;

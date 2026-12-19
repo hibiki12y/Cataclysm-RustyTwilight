@@ -261,3 +261,5 @@ fn lab_routes_follow_the_doctor_from_the_supply_drop() {
     assert!(route[4].sections(-5).is_some());
 }
 mod anomaly;
+
+mod rooms;

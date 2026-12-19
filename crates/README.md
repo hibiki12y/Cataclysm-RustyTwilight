@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.124.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.125.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1711,6 +1711,19 @@ cargo run --quiet --locked -- --load stairs-v124.json --replay 'm>]'
 
 지상에서는 기존의 동서남북 출구를 선택합니다. 다른 층에서는 현재 보이거나 기억하고 있는 계단과 사다리만 화면 위에서 아래, 왼쪽에서 오른쪽 순으로 가리킵니다. 낭떠러지와 잠수 경로는 제외합니다. 길을 걷는 중 부상이나 함정 때문에 멈출 수 있고 층 이동은 직접 입력해야 합니다. [별도 프로세스 검사](crt/tests/checkpoint/levels.rs)는 가려진 계단을 다시 찾고 지상으로 돌아오는 과정을 확인합니다.
 
+## 보안동 안의 방 탐색하기
+
+의사의 기밀 문서 의뢰를 수락하고 물류 기지의 위치를 확인합니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_SCIENCE_REP_5 --replay '"a.' --save rooms-v125.json
+cargo run --quiet --locked -- --load rooms-v125.json --replay ''
+```
+
+시드 42에서 지하 1층에 감방이 있고 지하 2층에는 개 사육장이 있습니다. 다른 시드에서 무기고가 나오면 전용 단말기 옆에서 **|**, 방향키, **R**, **.** 순서로 문을 여세요.
+
+연구소에서 사용하는 작은 방 13종을 원본 지도에 맞춰 배치합니다. 시드 0에서는 지하 1층 단말기 (13,20)가 무기고 문 (12,19)을 엽니다. 방화문이나 기록용 단말기로는 열 수 없습니다. [방 배치 검사](crt-core/src/world/community/field/tests/laboratory/rooms.rs)는 지역을 다시 방문한 뒤에도 물품 번호와 문서, 혈흔과 잠금 상태를 보존하는지 확인합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2289,7 +2302,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.124.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.123.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.125.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.124.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

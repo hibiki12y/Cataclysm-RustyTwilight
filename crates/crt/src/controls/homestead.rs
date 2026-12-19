@@ -37,13 +37,14 @@ impl HomesteadInput {
     pub(crate) fn available(self, game: &Mission) -> bool {
         match self {
             Self::Card | Self::Gate | Self::Fence | Self::Descend => game.levels_enabled(),
-            Self::Security => {
-                game.campaign
-                    .as_ref()
-                    .is_some_and(|c| c.rules >= crate::mission::CampaignRules::Anomaly)
-                    && game.region_name() == "physics_microlab"
-                    && matches!(game.world.elevation(), -2 | -4)
-            }
+            Self::Security => game.campaign.as_ref().is_some_and(|c| {
+                use crate::mission::CampaignRules;
+                match (game.region_name(), game.world.elevation()) {
+                    ("physics_microlab", -2 | -4) => c.rules >= CampaignRules::Anomaly,
+                    ("lab_mutagen_6_level", -1) => c.rules >= CampaignRules::LabRooms,
+                    _ => false,
+                }
+            }),
             Self::Wire => game.world.has_native_networks(),
             Self::Light | Self::Douse => game.world.weather().is_some(),
             Self::Disarm => game.world.traps_enabled(),
@@ -439,6 +440,7 @@ impl Mission<'_> {
                 building.descend_ledge(&mut next, target)?;
                 true
             }
+            Security if next.armory_console(target) => next.unlock_armory(target)?,
             Security => next.unlock_firebreak(target)?,
             Card => {
                 next.use_science_id(target)?;

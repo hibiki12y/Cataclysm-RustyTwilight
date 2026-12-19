@@ -175,6 +175,7 @@ impl MapLibrary {
         data: &'a Catalog,
         id: &str,
         seed: u64,
+        rooms: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         let Some(source) = self.security.get(id) else {
             return self.special_section(data, id, seed);
@@ -196,6 +197,9 @@ impl MapLibrary {
             .nested;
         let mut template = nested::Template::read(body, Some((SECTOR_SIZE, SECTOR_SIZE)), true)
             .context("invalid laboratory wing")?;
+        if rooms && !training {
+            return nested.generate_wing(template, data, seed);
+        }
         nested.security_projection(&mut template);
         ensure!(
             nested.supports(data, &template),

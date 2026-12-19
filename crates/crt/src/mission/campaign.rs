@@ -138,8 +138,9 @@ pub enum CampaignRules {
     Anomaly,
     GunWear,
     DialogueModifiers,
-    #[default]
     StairGuide,
+    #[default]
+    LabRooms,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
