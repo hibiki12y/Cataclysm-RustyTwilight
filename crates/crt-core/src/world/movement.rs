@@ -195,7 +195,7 @@ impl World<'_> {
         if let Some(speed) = self.riding_speed() {
             return u32::from(speed.max(1));
         }
-        let pain = self.injuries.as_ref().map_or(0, Injuries::speed_penalty);
+        let pain = Injuries::penalty_at(self.perceived_pain());
         let needs = self.needs().map_or(0, super::Needs::speed_penalty);
         let speed = load
             .speed()

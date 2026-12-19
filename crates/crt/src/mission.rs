@@ -278,6 +278,8 @@ impl Start<'_> {
                         == (self.campaign_rules >= CampaignRules::DiseaseProgression)
                     && save.includes_native_modifiers()
                         == (self.campaign_rules >= CampaignRules::NativeModifiers)
+                    && save.includes_effect_symptoms()
+                        == (self.campaign_rules >= CampaignRules::EffectSymptoms)
                     && save.includes_parasites()
                         == (self.campaign_rules >= CampaignRules::Parasites)
                     && save.includes_missions()
@@ -1129,6 +1131,10 @@ impl<'a> Mission<'a> {
         if let Some(save) = options.bn_import {
             self.world
                 .import_bn_with_implants(save, options.powers.kit_implants())?;
+            if save.has_world() && save.includes_effect_symptoms() {
+                self.world
+                    .seed_effect_symptoms(options.seed.context("missing campaign seed")?)?;
+            }
         } else if start.is_some() {
             self.world.enable_injuries()?;
         }

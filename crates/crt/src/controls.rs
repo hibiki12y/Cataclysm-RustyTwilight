@@ -517,6 +517,17 @@ impl<'a> Session<'a> {
     }
 
     pub fn key(&mut self, key: char) -> Result<()> {
+        self.dispatch_key(key)?;
+        if self.mission.world.resolve_effect_sleep()? {
+            if self.mission.world.hp() == 0 {
+                self.mission.phase = crate::mission::Phase::Dead;
+            }
+            self.cancel();
+        }
+        Ok(())
+    }
+
+    fn dispatch_key(&mut self, key: char) -> Result<()> {
         let key = key.to_ascii_lowercase();
         self.notice = None;
         #[cfg(feature = "lua")]

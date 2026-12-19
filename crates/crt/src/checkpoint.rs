@@ -124,6 +124,7 @@ enum Revision {
     TechniqueChecks,
     AnimalCare,
     MissionSites,
+    EffectSymptoms,
 }
 
 impl Revision {
@@ -226,6 +227,7 @@ impl Revision {
             "0.103.0" => Self::TechniqueChecks,
             "0.104.0" => Self::AnimalCare,
             "0.105.0" => Self::MissionSites,
+            "0.106.0" => Self::EffectSymptoms,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -685,6 +687,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::TechniqueChecks => Revision::TechniqueChecks,
             CampaignRules::AnimalCare => Revision::AnimalCare,
             CampaignRules::MissionSites => Revision::MissionSites,
+            CampaignRules::EffectSymptoms => Revision::EffectSymptoms,
         };
         ensure!(
             introduced <= revision,

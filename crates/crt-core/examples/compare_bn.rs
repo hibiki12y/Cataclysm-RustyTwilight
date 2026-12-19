@@ -43,6 +43,7 @@ struct Reference {
     monster_definitions: BTreeMap<String, BTreeMap<String, Value>>,
     monster_drops: BTreeMap<String, Value>,
     survivor_modifiers: BTreeMap<String, Vec<[i32; 5]>>,
+    survivor_symptoms: BTreeMap<String, Vec<BTreeMap<String, [i64; 6]>>>,
     // BN stores the heal actor's bandages_power as a float. Do not round it to a CRT integer.
     items: BTreeMap<String, f64>,
     item_definitions: BTreeMap<String, Value>,
@@ -2638,22 +2639,28 @@ fn compare_mutations(data: &Catalog, r: &Reference) -> Result<()> {
     Ok(())
 }
 
-/// Body part maps in BN have no ordering constraint. Compare power and
-/// storage in their native integer units and fractional effects in millionths.
-fn compare_effects(data: &Catalog, r: &Reference) -> Result<usize> {
+/// Compare both resistance columns at each supported intensity. Symptom
+/// entries with six zero fields are omitted in both tables.
+fn compare_effects(data: &Catalog, r: &Reference) -> Result<(usize, usize)> {
     ensure!(
         r.survivor_modifiers.len() == data.modifier_rules().len()
+            && r.survivor_symptoms.len() == r.survivor_modifiers.len()
             && !r.survivor_modifiers.is_empty(),
         "different survivor effect table"
     );
     let mut count = 0;
+    let mut symptoms = 0;
     for (id, rule) in data.modifier_rules() {
         let rows = r
             .survivor_modifiers
             .get(id)
             .with_context(|| format!("missing BN effect {id}"))?;
+        let profiles = r
+            .survivor_symptoms
+            .get(id)
+            .with_context(|| format!("missing BN symptom profiles for {id}"))?;
         ensure!(
-            rows.len() == 2 * usize::from(rule.max_intensity),
+            profiles.len() == rows.len() && rows.len() == 2 * usize::from(rule.max_intensity),
             "{id} maximum intensity changed"
         );
         for (i, &native) in rows.iter().enumerate() {
@@ -2665,11 +2672,20 @@ fn compare_effects(data: &Catalog, r: &Reference) -> Result<usize> {
                 "{id} intensity {intensity} reduced={reduced}: BN {native:?}, CRT {actual:?}"
             );
             count += actual.len();
+            let profile = rule.symptom_profiles(intensity, reduced);
+            ensure!(
+                profiles[i] == profile,
+                "{id} symptoms, intensity {intensity} reduced={reduced}: BN {:?}, CRT {profile:?}",
+                profiles[i]
+            );
+            symptoms += profile.len() * 6;
         }
     }
-    Ok(count)
+    Ok((count, symptoms))
 }
 
+/// Body part maps in BN have no ordering constraint. Compare power and
+/// storage in their native integer units and fractional effects in millionths.
 fn compare_bionics(data: &Catalog, r: &Reference) -> Result<()> {
     for (id, slots) in &r.bionic_slots {
         ensure!(data.bionic_slots(id) == *slots, "bionic slots {id}");
@@ -2769,7 +2785,7 @@ fn main() -> Result<()> {
     compare_tactics(&data, &reference)?;
     compare_martial(&data, &reference)?;
     compare_mutations(&data, &reference)?;
-    let modifiers = compare_effects(&data, &reference)?;
+    let (modifiers, symptoms) = compare_effects(&data, &reference)?;
     compare_bionics(&data, &reference)?;
     compare_spells(&data, &reference)?;
     compare_stats(&data, &reference)?;
@@ -2810,7 +2826,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {modifiers} timed effect modifiers, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} calendar readings, {} food and drink definitions, {} skill and focus checks, {creation} character checks, {recipes} recipe fields, {dismantling} disassembly fields, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {modifiers} timed effect modifiers, {symptoms} symptom fields, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} calendar readings, {} food and drink definitions, {} skill and focus checks, {creation} character checks, {recipes} recipe fields, {dismantling} disassembly fields, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),

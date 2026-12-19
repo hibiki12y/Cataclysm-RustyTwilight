@@ -51,9 +51,28 @@ pub(super) struct Modifiers {
     turn: u32,
     entries: Vec<Entry>,
     rules: u64,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    symptoms: Option<Baseline>,
+}
+
+/// Values already present at save time. Never reapply an effect's
+/// one-shot amount to an imported survivor.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Baseline {
+    painkiller: u16,
+    health_target: i16,
 }
 
 impl Modifiers {
+    pub(super) fn includes_symptoms(&self) -> bool {
+        self.symptoms.is_some()
+    }
+
     pub(super) fn push(&mut self, id: &str, part: &str, seconds: u32, intensity: u16) {
         self.entries.push(Entry {
             id: id.into(),
@@ -63,7 +82,18 @@ impl Modifiers {
         });
     }
 
-    pub(super) fn finish(mut self, turn: u32, data: &Catalog) -> Result<Self> {
+    pub(super) fn finish(
+        mut self,
+        turn: u32,
+        data: &Catalog,
+        painkiller: u16,
+        target: f32,
+    ) -> Result<Self> {
+        ensure!(target.is_finite(), "invalid BN health target");
+        self.symptoms = Some(Baseline {
+            painkiller,
+            health_target: target.clamp(-200., 200.) as i16,
+        });
         self.turn = turn;
         self.entries
             .sort_unstable_by(|a, b| (&a.id, &a.part).cmp(&(&b.id, &b.part)));
@@ -75,6 +105,9 @@ impl Modifiers {
         let mut last = None;
         ensure!(
             self.turn == turn
+                && self
+                    .symptoms
+                    .map_or(true, |s| (-200..=200).contains(&s.health_target))
                 && self.entries.len() <= BODY.len() * crate::catalog::status::IDS.len(),
             "invalid BN modifier epoch or count"
         );
@@ -115,12 +148,17 @@ impl Modifiers {
                 followups.push((e.seconds, id.as_str(), *duration));
             }
         }
+        if let Some(initial) = self.symptoms {
+            hash.record(&initial)?;
+        }
         for id in used {
-            hash.record(&(
-                id,
-                data.modifier_rule(id)
-                    .context("missing BN follow-up effect")?,
-            ))?;
+            let rules = data
+                .modifier_rule(id)
+                .context("missing BN follow-up effect")?;
+            hash.record(&(id, rules))?;
+            if self.includes_symptoms() {
+                hash.record(&rules.symptoms)?;
+            }
         }
         // A second dose extends an existing whole-body comedown. Never
         // count overlapping doses twice or extend an expired interval.
@@ -152,8 +190,18 @@ impl Modifiers {
                 },
             });
         }
+        let symptom_end = spans
+            .iter()
+            .filter(|span| {
+                data.modifier_rule(&span.entry.id)
+                    .is_some_and(|r| !r.symptoms.is_empty())
+            })
+            .map(|span| u64::from(span.start) + u64::from(span.entry.seconds))
+            .max()
+            .unwrap_or(0);
         Ok(Schedule {
             turn: self.turn,
+            symptom_end,
             rules: hash.finish(),
             spans,
         })
@@ -165,6 +213,17 @@ impl Modifiers {
             self.rules == schedule.rules,
             "changed BN modifiers or rules"
         );
+        if let Some(s) = self.symptoms {
+            world
+                .needs
+                .as_mut()
+                .context("missing survivor needs")?
+                .effect_symptoms = Some(crate::EffectSymptoms::new(
+                world.combat.0,
+                s.painkiller,
+                s.health_target,
+            ));
+        }
         world.native_modifiers = Some(Arc::new(schedule));
         Ok(())
     }
@@ -172,7 +231,8 @@ impl Modifiers {
 
 #[derive(Debug)]
 pub(in crate::world) struct Schedule {
-    turn: u32,
+    pub(in crate::world) turn: u32,
+    pub(in crate::world) symptom_end: u64,
     pub(in crate::world) rules: u64,
     spans: Vec<Span>,
 }
@@ -224,8 +284,15 @@ impl World<'_> {
     }
 
     pub fn native_modifiers(&self) -> impl Iterator<Item = NativeModifier<'_>> + '_ {
+        self.modifiers_at(self.elapsed_moves)
+    }
+
+    pub(in crate::world) fn modifiers_at(
+        &self,
+        moves: u64,
+    ) -> impl Iterator<Item = NativeModifier<'_>> + '_ {
         let m = u64::from(MOVES_PER_TURN);
-        let second = self.elapsed_moves / m;
+        let second = moves / m;
         self.native_modifiers.iter().flat_map(move |schedule| {
             schedule
                 .spans
@@ -242,7 +309,7 @@ impl World<'_> {
                         || rule
                             .resist_effects
                             .iter()
-                            .any(|id| self.native_modifier_active(id));
+                            .any(|id| self.native_modifier_active_at(id, second));
                     let start = u64::from(span.start);
                     let intensity = e.level(rule, u64::from(schedule.turn) + start, second - start);
                     let [strength, dexterity, perception, intelligence, speed] =
@@ -250,7 +317,7 @@ impl World<'_> {
                     NativeModifier {
                         id: &e.id,
                         part: &e.part,
-                        remaining_moves: (start + u64::from(e.seconds)) * m - self.elapsed_moves,
+                        remaining_moves: (start + u64::from(e.seconds)) * m - moves,
                         intensity,
                         resisted,
                         strength,

@@ -51,6 +51,17 @@ impl Infestation {
 }
 
 impl Needs {
+    pub(super) fn vomit_symptom(&mut self, p: &mut Infestation, turn: u64, strong: bool) {
+        if self.stomach_kcal == 0 && self.thirst >= 0 {
+            return;
+        }
+        if !strong && p.nausea_seconds == 0 {
+            p.nausea_seconds = self.stomach_kcal.saturating_mul(9).clamp(300, 900) as u16;
+        }
+        self.vomit();
+        p.last_vomit_turn = turn;
+    }
+
     pub fn ill(&self) -> bool {
         self.parasites
             || self.sickness_seconds > 0
@@ -174,11 +185,23 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn advance_symptoms(&mut self, start: u64) {
-        let Some(n) = self.needs().filter(|n| n.symptomatic()) else {
-            return;
-        };
+    pub(super) fn cough(&mut self, p: &mut Infestation, turn: u64) {
+        p.last_cough_turn = turn;
+        self.noise(self.player, 4, turn * SECOND);
+    }
+
+    pub(super) fn advance_symptoms(&mut self, start: u64) -> u32 {
+        let timed = self.timed_symptoms_at(start / SECOND);
+        let n = self.needs().expect("parasites enabled");
         let mut p = n.infestation.expect("parasites enabled");
+        let profiles = n.effect_symptoms.is_some();
+        if !timed && !n.symptomatic() {
+            if profiles {
+                self.recover_between(start / SECOND, self.elapsed_moves / SECOND);
+            }
+            return 0;
+        }
+        let mut delay = 0u32;
         // character_turn.cpp removes existing infections on the next turn.
         if self.has_mutation("PARAIMMUNE") {
             p.purge();
@@ -199,6 +222,9 @@ impl World<'_> {
             + 4 * u64::from(self.has_mutation("VOMITOUS"));
         let was_blind = p.blind_seconds > 0;
         for turn in start / SECOND + 1..=self.elapsed_moves / SECOND {
+            if timed {
+                self.recover_symptom_stamina();
+            }
             let resistant =
                 resistant_trait || self.native_modifier_active_at("antitoxin", turn - 1);
             let n = self.needs.as_mut().expect("survival needs");
@@ -214,12 +240,8 @@ impl World<'_> {
                 || (nausea > 0 && p.rolls.below(120) < modifier);
             n.sickness_seconds = n.sickness_seconds.saturating_sub(1);
             p.nausea_seconds = p.nausea_seconds.saturating_sub(1);
-            if vomit && (n.stomach_kcal > 0 || n.thirst < 0) {
-                if !strong && nausea == 0 {
-                    p.nausea_seconds = n.stomach_kcal.saturating_mul(9).clamp(300, 900) as u16;
-                }
-                n.vomit();
-                p.last_vomit_turn = turn;
+            if vomit {
+                n.vomit_symptom(&mut p, turn, strong || nausea > 0);
             }
             if p.bloodworms && (phase + turn) % 600 == 0 {
                 n.charge_needs(0, 1, 0);
@@ -236,8 +258,18 @@ impl World<'_> {
                 self.symptom_pain(1, u16::MAX);
             }
             if p.bloodworms && p.rolls.below(300) == 0 && p.cough_suppress_seconds == 0 {
-                p.last_cough_turn = turn;
-                self.noise(self.player, 4, turn * SECOND);
+                self.cough(&mut p, turn);
+                delay = delay.saturating_add(80);
+            }
+            let coughing = self.timed_symptom_turn(turn, &mut p, modifier, strong || nausea > 0);
+            delay = delay.saturating_add(coughing);
+            // Vomiting empties the stomach, so repeated rolls on the same
+            // turn can only cause one interruption.
+            if p.last_vomit_turn == turn {
+                delay = delay.saturating_add(MOVES_PER_TURN);
+            }
+            if self.hp == 0 {
+                break;
             }
             p.cough_suppress_seconds = p.cough_suppress_seconds.saturating_sub(1);
             p.blind_seconds = p.blind_seconds.saturating_sub(1);
@@ -276,6 +308,11 @@ impl World<'_> {
         n.infestation = Some(p);
         if was_blind != (p.blind_seconds > 0) {
             self.invalidate_visibility();
+        }
+        if profiles {
+            delay
+        } else {
+            self.symptom_cost_since(start)
         }
     }
 }

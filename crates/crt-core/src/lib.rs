@@ -16,6 +16,7 @@ mod world;
 pub use attitude::{FactionRelation, MonsterAttitude};
 pub use calendar::{Calendar, ClockReading, Season};
 pub use catalog::mods;
+pub use catalog::status::symptoms::Symptom;
 pub use catalog::{
     AmmoStats, ArmorLayer, ArmorProfile, ArmorStats, AttackArea, AttackTiming, BandageStats,
     BandageTreatment, Bash, BatteryStats, Bionic, BodyPart, Catalog, Construction, ContainerStats,
@@ -37,15 +38,15 @@ pub use world::{
     Action, ActiveBuff, ActiveExplosive, AnimalCare, ArmorDamage, AttackReport, AttackSource,
     BatteryState, BnSave, BodyTemperature, BuildActivity, BuildReport, ButcheryReport,
     CombatCondition, CombatReport, Combatant, Corpse, Crop, CropStage, DamageReport, Disease,
-    EquipmentBlock, Exposure, FoodState, FoodStorage, FoodTemperature, Freshness, GridPower,
-    GunModFailure, GunModKit, GunModOdds, HitResult, HordeSighting, Infestation, Injuries,
-    InjuryKind, Item, ItemInstance, LiquidStack, Load, Monster, NativeModifier, NeedDeath, Needs,
-    Outcome, PartHealth, Posture, PurificationPreview, RadiationProtection, RadiationReading,
-    RangedPreview, RangedReport, RangedWeaponState, Scan, SpellHit, SpellPreview, SpellProgress,
-    SpellReport, SpellStatus, StartSite, SurgeryPreview, SurgeryReport, Survivor, ThermalClothing,
-    ThermalPart, TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome, Visibility,
-    WaterPurification, WeaponAttackUse, WeaponCondition, WeaponWear, WeaponWearEvent, WheelHit,
-    WirePlan, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
+    EffectSymptoms, EquipmentBlock, Exposure, FoodState, FoodStorage, FoodTemperature, Freshness,
+    GridPower, GunModFailure, GunModKit, GunModOdds, HitResult, HordeSighting, Infestation,
+    Injuries, InjuryKind, Item, ItemInstance, LiquidStack, Load, Monster, NativeModifier,
+    NeedDeath, Needs, Outcome, PartHealth, Posture, PurificationPreview, RadiationProtection,
+    RadiationReading, RangedPreview, RangedReport, RangedWeaponState, Scan, SpellHit, SpellPreview,
+    SpellProgress, SpellReport, SpellStatus, StartSite, SurgeryPreview, SurgeryReport, Survivor,
+    ThermalClothing, ThermalPart, TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome,
+    Visibility, WaterPurification, WeaponAttackUse, WeaponCondition, WeaponWear, WeaponWearEvent,
+    WheelHit, WirePlan, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

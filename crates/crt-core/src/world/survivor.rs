@@ -154,6 +154,13 @@ impl World<'_> {
         self.survivor_stamina_rules().maximum
     }
 
+    pub(super) fn recover_symptom_stamina(&mut self) {
+        let rules = self.survivor_stamina_rules();
+        if let Some(s) = &mut self.survivor {
+            s.stamina = s.stamina.saturating_add(rules.regen).min(rules.maximum);
+        }
+    }
+
     fn survivor_stamina_rules(&self) -> crate::StaminaRules {
         let rules = self.map.catalog().stamina_rules();
         #[cfg(feature = "lua")]
@@ -299,8 +306,13 @@ impl World<'_> {
             self.running = false;
             self.stopped_running = true;
         }
-        s.stamina = (u64::from(s.stamina) + turns * u64::from(rules.regen))
-            .min(u64::from(rules.maximum)) as u32;
+        // When timed symptoms can spend stamina, recover once before
+        // each roll. Bulk recovery would lose intervening gains at the cap.
+        let first = self.elapsed_moves / u64::from(super::MOVES_PER_TURN) - turns;
+        if !self.timed_symptoms_at(first) {
+            s.stamina = (u64::from(s.stamina) + turns * u64::from(rules.regen))
+                .min(u64::from(rules.maximum)) as u32;
+        }
         self.survivor = Some(s);
     }
 }

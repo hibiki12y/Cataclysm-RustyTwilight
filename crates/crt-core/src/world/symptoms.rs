@@ -1,0 +1,356 @@
+//! Per-turn effects on an imported survivor. The initial rules and calendar
+//! live in the import. Current patient values and rolls belong to the world.
+use super::{Infestation, NativeModifier, Needs, World, MOVES_PER_TURN};
+use crate::{catalog::status::symptoms::Pulse, random::Random, BodyPart, Symptom};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
+const STREAM: u64 = 0x7379_6d70_746f_6d73;
+const SCALE: i32 = 10000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EffectSymptoms {
+    pub painkiller: u16,
+    pub health_target: i16,
+    pub last_sleep_turn: u64,
+    pub last_hurt_turn: u64,
+    pub last_pain_turn: u64,
+    pub last_harmful_cough: u64,
+    pending_sleep_seconds: u32,
+    target_fraction: i32,
+    health_fraction: i32,
+    rolls: Random,
+}
+
+impl EffectSymptoms {
+    pub(super) fn new(seed: u64, painkiller: u16, health_target: i16) -> Self {
+        Self {
+            painkiller,
+            health_target,
+            last_sleep_turn: 0,
+            last_hurt_turn: 0,
+            last_pain_turn: 0,
+            last_harmful_cough: 0,
+            pending_sleep_seconds: 0,
+            target_fraction: 0,
+            health_fraction: 0,
+            rolls: Random(seed ^ STREAM),
+        }
+    }
+
+    pub(super) fn reseed(&mut self, seed: u64) {
+        self.rolls = Random(seed ^ STREAM);
+    }
+
+    pub(super) fn valid(self, elapsed: u64) -> bool {
+        let second = elapsed / SECOND;
+        (-200..=200).contains(&self.health_target)
+            && self.target_fraction.unsigned_abs() < SCALE as u32
+            && self.health_fraction.unsigned_abs() < SCALE as u32
+            && self.pending_sleep_seconds <= 86400
+            && (self.pending_sleep_seconds == 0 || self.last_sleep_turn > 0)
+            && [
+                self.last_sleep_turn,
+                self.last_hurt_turn,
+                self.last_pain_turn,
+                self.last_harmful_cough,
+            ]
+            .iter()
+            .all(|&at| at <= second)
+    }
+
+    // BN uses floats for health. Retain changes below one point across
+    // updates instead of losing the entire 0.29% adjustment each time.
+    fn recover(&mut self, needs: &mut Needs, when: u64, radiation: i32) {
+        if when % 300 == 0 {
+            self.painkiller = self.painkiller.saturating_sub(1);
+        }
+        if when % 1800 == 0 {
+            let target = i32::from(self.health_target) * SCALE + self.target_fraction;
+            let diff = i64::from(target - needs.health * SCALE - self.health_fraction)
+                - i64::from(radiation) * i64::from(SCALE);
+            let change = (diff * 29 / i64::from(SCALE)) as i32 + self.health_fraction;
+            needs.health = (needs.health + change / SCALE).clamp(-200, 200);
+            self.health_fraction = change % SCALE;
+            let reduced = (i64::from(target) * 9955 / i64::from(SCALE)) as i32;
+            self.health_target = (reduced / SCALE) as i16;
+            self.target_fraction = reduced % SCALE;
+        }
+    }
+}
+
+impl World<'_> {
+    /// A complete BN map bypasses the valley's combat initialization.
+    /// Give only this new stream the campaign seed so old map, combat
+    /// and food rolls retain their original sequences.
+    pub fn seed_effect_symptoms(&mut self, seed: u64) -> Result<()> {
+        anyhow::ensure!(self.elapsed_moves == 0, "symptoms already in progress");
+        let Some(state) = self.needs.as_mut().and_then(|n| n.effect_symptoms.as_mut()) else {
+            anyhow::bail!("missing imported symptom state");
+        };
+        state.reseed(seed);
+        Ok(())
+    }
+
+    pub fn perceived_pain(&self) -> u16 {
+        let analgesia = self
+            .needs()
+            .and_then(|n| n.effect_symptoms)
+            .map_or(0, |s| s.painkiller);
+        self.injuries()
+            .map_or(0, |inj| inj.pain().saturating_sub(analgesia))
+    }
+
+    pub(super) fn timed_symptoms_at(&self, second: u64) -> bool {
+        self.needs().is_some_and(|n| n.effect_symptoms.is_some())
+            && self
+                .native_modifiers
+                .as_ref()
+                .is_some_and(|m| second < m.symptom_end)
+    }
+
+    /// List only active channels. For instance a first-level stimpack
+    /// carries a scaling field but cannot change stamina until level two.
+    pub fn modifier_symptoms(&self, effect: NativeModifier<'_>) -> Vec<Symptom> {
+        if self.needs().map_or(true, |n| n.effect_symptoms.is_none()) {
+            return Vec::new();
+        }
+        self.map
+            .catalog()
+            .modifier_rule(effect.id)
+            .into_iter()
+            .flat_map(|rule| &rule.symptoms)
+            .map(|r| r.at(effect.intensity, effect.resisted))
+            .filter(|p| p.possible())
+            .map(|p| p.kind)
+            .collect()
+    }
+
+    pub(super) fn passed_out(&self) -> bool {
+        self.needs()
+            .and_then(|n| n.effect_symptoms)
+            .is_some_and(|s| s.pending_sleep_seconds > 0)
+    }
+
+    /// Resolve involuntary sleep after crediting the work actually done.
+    /// The usual wake-up rules still apply to attacks, hunger and vomiting.
+    pub fn resolve_effect_sleep(&mut self) -> Result<bool> {
+        if !self.passed_out() {
+            return Ok(false);
+        }
+        let s = self
+            .needs
+            .as_mut()
+            .and_then(|n| n.effect_symptoms.as_mut())
+            .expect("pending sleep");
+        let duration = std::mem::take(&mut s.pending_sleep_seconds);
+        if self.hp == 0 {
+            return Ok(false);
+        }
+        self.sleep(duration * MOVES_PER_TURN)?;
+        Ok(true)
+    }
+
+    fn size_factor(&self) -> f64 {
+        let size = self
+            .mutations()
+            .filter_map(|m| m.body_size.as_deref())
+            .last();
+        let factor = match size {
+            Some("LARGE") => 2.,
+            Some("HUGE") => 3.,
+            _ => 1.,
+        };
+        if self.has_mutation("FAT") {
+            factor * 1.5
+        } else {
+            factor
+        }
+    }
+
+    fn change_stamina(&mut self, delta: i32) {
+        let maximum = self.stamina_max();
+        let s = self.survivor.as_mut().expect("native survivor");
+        s.stamina = s.stamina.saturating_add_signed(delta).min(maximum);
+        if delta < 0 && self.running && !s.can_run(maximum) {
+            self.running = false;
+            self.stopped_running = true;
+        }
+    }
+
+    fn harmful_cough(&mut self, state: &mut EffectSymptoms, turn: u64) {
+        state.last_harmful_cough = turn;
+        let amount = self.stamina_max() / 20;
+        let before = self.survivor.expect("native survivor").stamina;
+        self.change_stamina(-(amount as i32));
+        if before < amount
+            && state.rolls.below(u64::from(amount)) < u64::from(amount - before)
+            && state.rolls.below(6) == 0
+        {
+            self.effect_hurt(BodyPart::Torso, 1, false);
+            state.last_hurt_turn = turn;
+        }
+    }
+
+    /// Skip symptom-free seconds. Recovery follows the saved calendar,
+    /// which need not share a five-minute boundary with world elapsed time.
+    pub(super) fn recover_between(&mut self, start: u64, end: u64) {
+        let epoch = u64::from(self.native_modifiers.as_ref().expect("native effects").turn);
+        let first = (epoch + start) / 300 + 1;
+        for tick in first..=(epoch + end) / 300 {
+            let mut s = self
+                .needs()
+                .and_then(|n| n.effect_symptoms)
+                .expect("native patient");
+            self.recover_at(&mut s, tick * 300);
+            self.needs.as_mut().expect("native patient").effect_symptoms = Some(s);
+        }
+    }
+
+    fn recover_at(&mut self, state: &mut EffectSymptoms, when: u64) {
+        let radiation = if self.has_mutation("RADIOGENIC") {
+            0
+        } else {
+            self.exposure().map_or(0, |e| i32::from(e.radiation))
+        };
+        state.recover(self.needs.as_mut().expect("needs"), when, radiation);
+    }
+
+    pub(super) fn timed_symptom_turn(
+        &mut self,
+        turn: u64,
+        p: &mut Infestation,
+        modifier: u64,
+        strong: bool,
+    ) -> u32 {
+        let Some(mut state) = self.needs().and_then(|n| n.effect_symptoms) else {
+            return 0;
+        };
+        let mut coughing = 0;
+        let when = u64::from(self.native_modifiers.as_ref().expect("native effects").turn) + turn;
+        if when % 300 == 0 {
+            self.recover_at(&mut state, when);
+        }
+        // A clock interval can end after the effect that triggered it.
+        // Borrow from the first move of each elapsed second, before expiry.
+        if self.timed_symptoms_at(turn - 1) {
+            let pulses: Vec<_> = self
+                .modifiers_at((turn - 1) * SECOND)
+                .flat_map(|effect| {
+                    let part = BodyPart::from_id(effect.part)
+                        .unwrap_or(BodyPart::Torso)
+                        .main();
+                    self.map
+                        .catalog()
+                        .modifier_rule(effect.id)
+                        .expect("native effect")
+                        .symptoms
+                        .iter()
+                        .map(move |r| (part, r.at(effect.intensity, effect.resisted)))
+                })
+                .collect();
+            for (part, pulse) in pulses {
+                let scale = if pulse.sizing {
+                    self.size_factor()
+                } else if pulse.kind == Symptom::Vomit {
+                    modifier as f64 / 2.
+                } else {
+                    1.
+                };
+                if let Some(amount) = pulse.draw(when, scale, &mut state.rolls) {
+                    let event = Event {
+                        pulse,
+                        amount,
+                        part,
+                        turn,
+                        strong,
+                    };
+                    if pulse.kind == Symptom::Cough && p.cough_suppress_seconds == 0 {
+                        coughing += 80;
+                    }
+                    self.apply_symptom(event, &mut state, p);
+                    if self.hp == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        self.needs.as_mut().expect("native patient").effect_symptoms = Some(state);
+        coughing
+    }
+
+    fn apply_symptom(&mut self, event: Event, state: &mut EffectSymptoms, p: &mut Infestation) {
+        let Event {
+            pulse,
+            amount,
+            part,
+            turn,
+            strong,
+        } = event;
+        use Symptom::*;
+        let n = self.needs.as_mut().expect("native patient");
+        let change = |n: i32| n.saturating_add(pulse.bounded(n, amount));
+        match pulse.kind {
+            HealthTarget => {
+                state.health_target =
+                    change(i32::from(state.health_target)).clamp(-200, 200) as i16;
+            }
+            Health => n.health = change(n.health).clamp(-200, 200),
+            Thirst => {
+                n.charge_needs(0, pulse.bounded(n.thirst, amount), 0);
+                if n.death.is_some() {
+                    self.die_from_needs();
+                }
+            }
+            Fatigue if !n.sleeping => n.fatigue = change(n.fatigue).max(0),
+            Pain => {
+                let before = self.injuries().expect("native injuries").pain();
+                let amount = pulse.bounded(i32::from(before), amount);
+                if amount < 0 || !self.has_mutation("NOPAIN") {
+                    self.spell_pain(-i64::from(amount));
+                    if amount > 0 {
+                        state.last_pain_turn = turn;
+                    }
+                }
+            }
+            Damage => {
+                self.effect_hurt(part, amount, true);
+                if amount > 0 {
+                    state.last_hurt_turn = turn;
+                }
+            }
+            Sleep if !n.sleeping && state.pending_sleep_seconds == 0 && amount > 0 => {
+                if !self.is_riding() && self.boarded_vehicle().is_none() {
+                    state.pending_sleep_seconds = (amount as u32).min(86400);
+                    state.last_sleep_turn = turn;
+                }
+            }
+            Painkiller => {
+                state.painkiller =
+                    change(i32::from(state.painkiller)).clamp(0, i32::from(u16::MAX)) as u16
+            }
+            Cough if p.cough_suppress_seconds == 0 => {
+                if pulse.harmful {
+                    self.harmful_cough(state, turn);
+                }
+                self.cough(p, turn);
+            }
+            Vomit => n.vomit_symptom(p, turn, strong),
+            Stamina => {
+                let value = self.survivor.expect("native survivor").stamina;
+                self.change_stamina(pulse.bounded(value as i32, amount));
+            }
+            Fatigue | Sleep | Cough => {}
+        }
+    }
+}
+
+struct Event {
+    pulse: Pulse,
+    amount: i32,
+    part: BodyPart,
+    turn: u64,
+    strong: bool,
+}

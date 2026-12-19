@@ -164,8 +164,8 @@ impl Actors {
                 }
                 if let Some(rule) = data.modifier_rule(id).filter(|_| !permanent) {
                     modifiers.push(id, bp, seconds, intensity);
-                    if rule.has_symptoms {
-                        warnings.insert("Timed effects adjust character stats and speed. Other symptoms are omitted.".into());
+                    if rule.has_symptoms && rule.symptoms.is_empty() {
+                        warnings.insert("Some timed effects have additional behavior outside the supported modifier and symptom rules.".into());
                     }
                     return Ok(());
                 }
@@ -236,7 +236,7 @@ impl Actors {
             },
         )?;
         result.effects = Some(imported);
-        result.modifiers = Some(modifiers.finish(turn, data)?);
+        result.modifiers = Some(modifiers.finish(turn, data, player.pkill, player.healthy_mod)?);
         Ok(result)
     }
 
@@ -245,6 +245,10 @@ impl Actors {
             ensure!(
                 save.includes_disease_progression(),
                 "missing native effect state"
+            );
+            ensure!(
+                !start.includes_symptoms() || save.includes_parasites(),
+                "missing native symptom timers"
             );
             start.validate(save.turn)?;
         }
@@ -345,6 +349,13 @@ impl Actors {
 impl BnSave {
     pub fn includes_native_modifiers(&self) -> bool {
         self.actors.as_ref().is_some_and(|a| a.modifiers.is_some())
+    }
+
+    pub fn includes_effect_symptoms(&self) -> bool {
+        self.actors
+            .as_ref()
+            .and_then(|a| a.modifiers.as_ref())
+            .is_some_and(Modifiers::includes_symptoms)
     }
 
     pub fn includes_parasites(&self) -> bool {

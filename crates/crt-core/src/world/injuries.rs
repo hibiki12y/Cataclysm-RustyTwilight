@@ -112,11 +112,7 @@ impl PartHealth {
         rules: &InjuryRules,
         rolls: &mut Random,
     ) -> u16 {
-        let lost = amount.min(self.hp);
-        self.hp -= lost;
-        if self.hp == 0 && !part.is_vital() {
-            self.fractured = true;
-        }
+        let lost = self.lose_hp(part, amount);
         // Character::apply_damage removes six hours of dressing per five damage.
         if self.bandaged {
             let reduction = u32::from(rounded(rolls, u64::from(amount), 5)) * 6 * HOUR;
@@ -124,6 +120,15 @@ impl PartHealth {
                 self.bandage_seconds.saturating_sub(reduction),
                 rules.treatment().expect("active dressing"),
             );
+        }
+        lost
+    }
+
+    fn lose_hp(&mut self, part: BodyPart, amount: u16) -> u16 {
+        let lost = amount.min(self.hp);
+        self.hp -= lost;
+        if self.hp == 0 && !part.is_vital() {
+            self.fractured = true;
         }
         lost
     }
@@ -280,7 +285,11 @@ impl Injuries {
 
     /// character_effects::get_pain_penalty for a human without enchantments.
     pub fn speed_penalty(&self) -> u32 {
-        (f64::from(self.pain).powf(f64::from(0.7_f32)) as u32).min(30)
+        Self::penalty_at(self.pain)
+    }
+
+    pub(super) fn penalty_at(pain: u16) -> u32 {
+        (f64::from(pain).powf(f64::from(0.7_f32)) as u32).min(30)
     }
 
     pub(super) fn has_effects(&self) -> bool {
@@ -580,6 +589,35 @@ impl World<'_> {
         self.sync_injuries();
     }
 
+    /// Periodic HURT bypasses armor and dressing damage. A harmful cough
+    /// also bypasses armor but still uses the normal dressing reduction.
+    pub(super) fn effect_hurt(&mut self, part: BodyPart, amount: i32, bypass_med: bool) {
+        if amount <= 0 || !self.has_mutation("NOPAIN") {
+            self.spell_pain(-i64::from(amount / 2));
+        }
+        let target = &mut self.injuries.as_mut().expect("native injuries").parts[part.main_index()];
+        let hp = amount.unsigned_abs().min(u32::from(u16::MAX)) as u16;
+        if amount < 0 {
+            self.healed = self.healed.saturating_add(target.heal(hp));
+        } else {
+            let lost = if bypass_med {
+                target.lose_hp(part, hp)
+            } else {
+                target.damage(
+                    part,
+                    hp,
+                    self.map.catalog().injury_rules(),
+                    &mut self.injury_rolls,
+                )
+            };
+            self.damage_taken = self.damage_taken.saturating_add(lost);
+            if lost != 0 {
+                self.reset_aim();
+            }
+        }
+        self.sync_injuries();
+    }
+
     pub(super) fn spell_pain(&mut self, relief: i64) {
         let h = self.injuries.as_mut().expect("magic injuries");
         h.pain = (i64::from(h.pain) - relief).clamp(0, i64::from(u16::MAX)) as u16;
@@ -802,7 +840,8 @@ impl World<'_> {
                         m.attitude(self.player) == crate::MonsterAttitude::Attack
                             && nearby(m.position)
                     }));
-            if self.woke_up() || interrupted || self.vomit_woke_sleeper(start) {
+            if self.woke_up() || interrupted || self.vomit_woke_sleeper(start) || self.passed_out()
+            {
                 break;
             }
         }

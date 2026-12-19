@@ -89,6 +89,8 @@ fn duration_scaled_effects_and_each_body_part() {
         ("blisters", 4, 1, 1),
         ("blisters", 5, 2, 1),
     ]));
+    // Isolate stat scaling from the independent pain of the two blisters.
+    world.seed_combat(15);
     assert_eq!(world.perception(), 5);
     assert_eq!(world.speed(), 95);
     world.advance_time(99).unwrap();
@@ -197,7 +199,10 @@ fn protected_stat_bounds_and_unsupported_effects() {
         .warnings()
         .iter()
         .any(|s| s.contains("Unsupported temporary")));
-    assert!(save.warnings().iter().any(|s| s.contains("Other symptoms")));
+    assert!(save
+        .warnings()
+        .iter()
+        .any(|s| s.contains("additional behavior")));
     let mut world = fresh();
     world.import_bn_save(&save).unwrap();
     assert_eq!(world.speed(), 25);
@@ -272,4 +277,319 @@ fn corrupt_source_and_normalized_modifiers_are_atomic() {
     assert!(legacy
         .restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
         .is_err());
+}
+
+fn seeded(raw: Value, seed: u64) -> World<'static> {
+    let mut w = start(raw);
+    w.seed_combat(seed);
+    w
+}
+
+fn patient(w: &World<'_>) -> crt_core::EffectSymptoms {
+    w.needs().unwrap().effect_symptoms.unwrap()
+}
+
+/// Compare the actual BN odds, including both numerator and denominator,
+/// the tick interval, a negative chance and the zero amount display rule.
+#[test]
+fn symptom_profiles_distinguish_rolls_from_numeric_changes() {
+    let profiles = |id: &str, level, reduced| {
+        data()
+            .modifier_rule(id)
+            .unwrap()
+            .symptom_profiles(level, reduced)
+    };
+    let migo = profiles("migo_atmosphere", 2, false);
+    assert_eq!(migo["COUGH"], [0, 0, 0, 4000, 0, 0]);
+    assert_eq!(migo["VOMIT"], [0, 0, 0, 4000, 0, 0]);
+    let reduced = profiles("migo_atmosphere", 2, true);
+    assert_eq!(reduced["COUGH"][3], 2000);
+    assert_eq!(reduced["VOMIT"][3], 1000);
+    assert!(profiles("migo_atmosphere", 1, false).is_empty());
+    assert_eq!(profiles("drunk", 1, false)["SLEEP"], [18000, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        profiles("badpoison", 1, true)["HURT"],
+        [1, 0, 0, 2778, 1, 0]
+    );
+    assert_eq!(
+        profiles("smoke", 1, false)["COUGH"],
+        [0, 0, 0, 100000, 0, 1]
+    );
+    assert_eq!(
+        profiles("adrenaline", 1, false)["STAMINA"],
+        [2, 0, 0, 0, 0, 0]
+    );
+    let mut fields = 0;
+    for (_, rule) in data().modifier_rules() {
+        for level in 1..=rule.max_intensity {
+            for resisted in [false, true] {
+                fields += 6 * rule.symptom_profiles(level, resisted).len();
+            }
+        }
+    }
+    assert_eq!(fields, 624);
+}
+
+/// The final active second must still restore two stamina. The comedown
+/// subtracts two on its first second, including after a partial-turn load.
+#[test]
+fn symptom_stamina_uses_the_effect_before_expiry() {
+    let raw = source(&[("adrenaline", 12, 1, 1)]);
+    let regen = data().stamina_rules().regen;
+    let mut w = start(raw.clone());
+    let mut direct = w.clone();
+    direct.advance_time(200).unwrap();
+    w.advance_time(99).unwrap();
+    let mut copy = start(raw);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    copy.advance_time(1).unwrap();
+    assert_eq!(copy.survivor().unwrap().stamina, 7654 + regen + 2);
+    assert!(copy.native_modifier_active("adrenaline_comedown"));
+    copy.advance_time(100).unwrap();
+    assert_eq!(copy.survivor().unwrap().stamina, 7654 + 2 * regen);
+    assert_eq!(bytes(&direct), bytes(&copy));
+    let mut rush = seeded(source(&[("stimpack", 12, 51, 1)]), 42);
+    assert!(rush.modifier_symptoms(check(&rush, "stimpack")).is_empty());
+    rush.advance_time(100).unwrap();
+    assert_eq!(rush.survivor().unwrap().stamina, 7654 + regen);
+    assert_eq!(
+        rush.modifier_symptoms(check(&rush, "stimpack")),
+        [crt_core::Symptom::Stamina]
+    );
+    rush.advance_time(100).unwrap();
+    assert!((4..=8).contains(&(rush.survivor().unwrap().stamina - 7654 - 2 * regen)));
+    assert!(rush.modifier_symptoms(check(&rush, "stimpack")).is_empty());
+}
+
+/// Check raw health, health target, fatigue and pain relief at the actual
+/// imported turn. Fatigue changes stop while sleeping. Recovery continues
+/// on calendar boundaries even when every imported effect has expired.
+#[test]
+fn symptom_ticks_use_the_native_calendar_and_do_not_reapply_initial_amounts() {
+    let mut raw = source(&[("meth", 12, 1, 1)]);
+    raw["turn"] = json!(7199);
+    let mut w = start(raw.clone());
+    w.advance_time(99).unwrap();
+    let n = w.needs().unwrap();
+    assert_eq!((n.health, patient(&w).health_target, n.fatigue), (0, 0, 90));
+    w.advance_time(1).unwrap();
+    let n = w.needs().unwrap();
+    assert_eq!(
+        (n.health, patient(&w).health_target, n.fatigue),
+        (-1, -1, 80)
+    );
+    let mut sleeping = start(raw);
+    sleeping.sleep(100).unwrap();
+    assert_eq!(sleeping.needs().unwrap().fatigue, 90);
+    let mut raw = source(&[("drunk", 12, 100, 1)]);
+    raw["turn"] = json!(269);
+    raw["player"]["pain"] = json!(17);
+    raw["player"]["pkill"] = json!(2);
+    let mut w = start(raw);
+    assert_eq!(w.perceived_pain(), 15);
+    assert_eq!(
+        w.modifier_symptoms(check(&w, "drunk")),
+        [crt_core::Symptom::Painkiller]
+    );
+    w.advance_time(100).unwrap();
+    assert_eq!((patient(&w).painkiller, w.perceived_pain()), (3, 14));
+    w.advance_time(3000).unwrap();
+    assert_eq!(patient(&w).painkiller, 2);
+    w.advance_time(7000).unwrap();
+    assert_eq!(patient(&w).painkiller, 3);
+    assert_eq!(w.native_modifiers().count(), 0);
+    w.advance_time(23100).unwrap();
+    assert_eq!(patient(&w).painkiller, 2);
+    assert_eq!(patient(&w).last_sleep_turn, 0);
+}
+
+/// A blister can hurt the right arm through a jacket and a dressing.
+/// Its pain cap cannot reduce existing pain. The same injury on a vital
+/// body part can kill, and an empty arm fractures without killing.
+#[test]
+fn symptom_damage_preserves_dressings_and_uses_the_named_part() {
+    let mut raw = source(&[("blisters", 5, 1, 1), ("bandaged", 5, 200, 1)]);
+    let mut w = seeded(raw.clone(), 7);
+    let arm = w.injuries().unwrap().part(BodyPart::ArmR).hp;
+    w.advance_time(100).unwrap();
+    let inj = w.injuries().unwrap();
+    assert_eq!(inj.pain(), 1);
+    assert_eq!(inj.part(BodyPart::ArmR).hp, arm - 1);
+    assert_eq!(inj.part(BodyPart::ArmR).bandage_seconds, 199);
+    assert!(inj.part(BodyPart::ArmR).bandaged);
+    assert_eq!(
+        (patient(&w).last_pain_turn, patient(&w).last_hurt_turn),
+        (1, 1)
+    );
+    raw["player"]["pain"] = json!(41);
+    raw["player"]["body"]["arm_r"]["hp_cur"] = json!(1);
+    let mut fractured = seeded(raw, 7);
+    fractured.advance_time(100).unwrap();
+    assert!(fractured.injuries().unwrap().part(BodyPart::ArmR).fractured);
+    assert_eq!(fractured.injuries().unwrap().pain(), 41);
+    assert!(fractured.hp() > 0);
+    let mut raw = source(&[("blisters", 12, 1, 1)]);
+    raw["player"]["body"]["torso"]["hp_cur"] = json!(1);
+    let mut fatal = seeded(raw, 7);
+    fatal.advance_time(1000).unwrap();
+    assert_eq!((fatal.hp(), fatal.elapsed_moves()), (0, 100));
+}
+
+/// Keep the final second of antitoxin and cough suppression effective.
+/// Identical seeded rolls outside the protected interval must still fire.
+#[test]
+fn symptom_resistance_and_suppression_end_on_the_correct_second() {
+    for resistant in [false, true] {
+        let mut raw = source(&[("badpoison", 12, 1, 1)]);
+        if resistant {
+            raw["player"]["effects"]["antitoxin"] =
+                source(&[("antitoxin", 12, 1, 1)])["player"]["effects"]["antitoxin"].clone();
+        }
+        let mut w = seeded(raw, 1);
+        w.advance_time(100).unwrap();
+        assert_eq!(w.injuries().unwrap().pain(), if resistant { 0 } else { 2 });
+    }
+    let mut w = seeded(
+        source(&[("smoke", 12, 2, 1), ("cough_suppress", 12, 1, 1)]),
+        36,
+    );
+    let regen = data().stamina_rules().regen;
+    w.advance_time(100).unwrap();
+    assert_eq!(patient(&w).last_harmful_cough, 0);
+    assert_eq!(w.survivor().unwrap().stamina, 7654 + regen);
+    w.advance_time(100).unwrap();
+    assert_eq!(patient(&w).last_harmful_cough, 2);
+    assert_eq!(w.needs().unwrap().infestation.unwrap().last_cough_turn, 2);
+    assert_eq!(
+        w.survivor().unwrap().stamina,
+        7654 + regen * 2 - w.stamina_max() / 20
+    );
+    for thirsty in [19, 20, 25] {
+        let mut raw = source(&[("datura", 12, 1, 1)]);
+        raw["player"]["thirst"] = json!(thirsty);
+        let mut w = seeded(raw, 36);
+        w.advance_time(100).unwrap();
+        assert_eq!(w.needs().unwrap().thirst, thirsty.max(20));
+    }
+}
+
+/// Time a resisted and an unresisted migo roll against the same saved
+/// second. A separate vomiting event must wake the sleeper and empty food.
+#[test]
+fn symptom_nausea_uses_the_effect_interval_and_wakes_a_sleeper() {
+    for resistant in [false, true] {
+        let mut raw = source(&[("migo_atmosphere", 12, 6, 2)]);
+        raw["turn"] = json!(99);
+        raw["player"]["stomach"]["calories"] = json!(95);
+        if resistant {
+            raw["player"]["traits"] = json!(["POISRESIST"]);
+        }
+        let mut w = seeded(raw, 113);
+        w.advance_time(100).unwrap();
+        assert_eq!(
+            w.needs().unwrap().stomach_kcal,
+            if resistant { 95 } else { 0 }
+        );
+    }
+    let mut raw = source(&[("fetid_goop", 12, 1, 1)]);
+    raw["player"]["stomach"]["calories"] = json!(95);
+    let mut w = seeded(raw.clone(), 26);
+    w.advance_time(99).unwrap();
+    let mut copy = seeded(raw, 26);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    copy.sleep(3000).unwrap();
+    assert_eq!(copy.elapsed_moves(), 100);
+    let n = copy.needs().unwrap();
+    assert_eq!(
+        (n.stomach_kcal, n.infestation.unwrap().last_vomit_turn),
+        (0, 1)
+    );
+}
+
+/// Two independent coughs in one paid action cost 80 moves each. During
+/// work only the first affected second is credited and the item remains.
+#[test]
+fn symptom_cough_costs_stack_and_work_stops_before_spending_components() {
+    use crt_core::{crafting::RecipeCatalog, Action, Outcome};
+    let raw = source(&[("smoke", 12, 1, 1), ("teargas", 12, 1, 1)]);
+    let mut w = seeded(raw, 189);
+    // Tear gas slows the initial wait. Both effects expire before the
+    // two coughing penalties are paid at full speed.
+    assert_eq!(w.elapsed_cost(100), 112);
+    assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+    assert_eq!(w.elapsed_moves(), 112 + 2 * 80);
+    let mut w = seeded(source(&[("smoke", 12, 1, 1)]), 36);
+    w.enable_mobility(0).unwrap();
+    let recipes = RecipeCatalog::from_json(
+        r#"{"type":"recipe","result":"rag","time":"1m","components":[[["rock",1]]]}"#,
+    )
+    .unwrap();
+    let rock = data().item_kind("rock").unwrap();
+    let item = w.instances().find(|i| i.kind == rock).unwrap();
+    assert_eq!(w.count(rock), 1);
+    assert!(!w.craft(&recipes, "rag", 1).unwrap().completed);
+    assert_eq!(w.current_craft().unwrap().worked, 100);
+    assert_eq!(w.instance(item.id), Some(item));
+}
+
+/// A blackout stops work on the first second. Resolve the same pending
+/// sleep from a snapshot and ensure the sleep does not repeat on waking.
+#[test]
+fn symptom_blackout_can_be_resumed_once() {
+    let raw = source(&[("drunk", 12, 1, 4)]);
+    let mut w = seeded(raw.clone(), 197);
+    w.advance_time(5000).unwrap();
+    assert_eq!((patient(&w).last_sleep_turn, w.elapsed_moves()), (1, 100));
+    let mut copy = seeded(raw, 197);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    for world in [&mut w, &mut copy] {
+        assert!(world.resolve_effect_sleep().unwrap());
+        assert!(world.elapsed_moves() > 100);
+        assert!(!world.resolve_effect_sleep().unwrap());
+    }
+    assert_eq!(bytes(&w), bytes(&copy));
+}
+
+/// Do not accept an invented event in the future or a changed baseline,
+/// and keep the live world unchanged after each failed restore.
+#[test]
+fn symptom_snapshot_and_baseline_are_validated_before_replacement() {
+    let raw = source(&[("smoke", 12, 2, 1)]);
+    let save = BnSave::parse(&encoded(raw.clone()), data()).unwrap();
+    assert!(save.includes_effect_symptoms());
+    let mut bad = serde_json::to_value(&save).unwrap();
+    bad["actors"]["modifiers"]["symptoms"]["painkiller"] = json!(40);
+    let mut w = fresh();
+    assert!(w
+        .import_bn_save(&serde_json::from_value(bad).unwrap())
+        .is_err());
+    let mut w = start(raw);
+    let first = bytes(&w);
+    let mut bad: Value = serde_json::from_slice(&first).unwrap();
+    bad["needs"]["effect_symptoms"]["painkiller"] = json!(42);
+    assert!(w
+        .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+        .is_err());
+    assert_eq!(first, bytes(&w));
+    w.advance_time(100).unwrap();
+    let before = bytes(&w);
+    for (key, value) in [
+        ("health_target", 201),
+        ("last_hurt_turn", 2),
+        ("pending_sleep_seconds", 120),
+        ("health_fraction", -10000),
+        ("target_fraction", 10000),
+    ] {
+        let mut bad: Value = serde_json::from_slice(&before).unwrap();
+        bad["needs"]["effect_symptoms"][key] = json!(value);
+        assert!(
+            w.restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+                .is_err(),
+            "{key}"
+        );
+        assert_eq!(before, bytes(&w));
+    }
 }

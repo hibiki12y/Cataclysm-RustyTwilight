@@ -29,6 +29,8 @@ mod settlement;
 mod snapshot;
 mod start_site;
 mod survivor;
+mod symptoms;
+pub use symptoms::EffectSymptoms;
 mod tactics;
 pub use tactics::CombatCondition;
 mod training;
@@ -962,7 +964,7 @@ impl<'a> World<'a> {
         self.advance_hordes(start);
         self.advance_settlement(start);
         self.spend_lamp_power(elapsed);
-        self.advance_needs(start);
+        let symptom_delay = self.advance_needs(start);
         self.advance_settlements(start);
         if self.vehicle_hazards_enabled() {
             self.release_dead_riders();
@@ -989,11 +991,13 @@ impl<'a> World<'a> {
         self.observe();
         // A normal action also pays for the interruption. Explicit waits
         // already account for world time, and work stops at the symptom.
-        if cost != 0 && self.hp > 0 {
-            let delay = self.symptom_cost_since(start);
-            if delay > 0 {
-                self.advance_clock(Outcome::Waited, 0, self.elapsed_cost(delay), self.load());
-            }
+        if cost != 0 && self.hp > 0 && symptom_delay > 0 {
+            self.advance_clock(
+                Outcome::Waited,
+                0,
+                self.elapsed_cost(symptom_delay),
+                self.load(),
+            );
         }
     }
 

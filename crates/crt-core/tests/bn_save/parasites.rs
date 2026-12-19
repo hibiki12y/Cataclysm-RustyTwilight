@@ -276,6 +276,8 @@ fn parasites_reject_forged_effects_and_legacy_snapshot_mixing() {
     }
     let old = BnSave::parse(&encoded(raw), data()).unwrap();
     let mut saved = serde_json::to_value(old).unwrap();
+    // v0.100 was written before both modifiers and parasite species.
+    saved["actors"].as_object_mut().unwrap().remove("modifiers");
     let illness = &mut saved["actors"]["effects"]["illness"];
     illness.as_object_mut().unwrap().remove("parasites");
     illness["phase"] = json!(90062 % 4);

@@ -119,8 +119,9 @@ pub enum CampaignRules {
     Parasites,
     TechniqueChecks,
     AnimalCare,
-    #[default]
     MissionSites,
+    #[default]
+    EffectSymptoms,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

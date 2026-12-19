@@ -4,7 +4,7 @@
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{Injuries, World, MOVES_PER_TURN};
+use super::{World, MOVES_PER_TURN};
 use crate::{random::Random, FoodStats, NeedsRates};
 
 const DAY_KCAL: i32 = 2500;
@@ -50,6 +50,12 @@ pub struct Needs {
         skip_serializing_if = "Option::is_none"
     )]
     pub infestation: Option<super::Infestation>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub effect_symptoms: Option<super::EffectSymptoms>,
     pub death: Option<NeedDeath>,
     rolls: Random,
     #[serde(skip)]
@@ -80,6 +86,7 @@ impl Needs {
             parasites: false,
             disease: None,
             infestation: None,
+            effect_symptoms: None,
             death: None,
             rolls: Random(seed ^ NEEDS_SEED),
             sleeping: false,
@@ -88,6 +95,9 @@ impl Needs {
 
     pub(super) fn reseed(&mut self, seed: u64) {
         self.rolls = Random(seed ^ NEEDS_SEED);
+        if let Some(s) = &mut self.effect_symptoms {
+            s.reseed(seed);
+        }
         if let Some(i) = &mut self.infestation {
             i.reseed(seed);
         }
@@ -326,7 +336,9 @@ impl World<'_> {
         if self.needs.is_none() && self.community.is_none() {
             return moves;
         }
-        let period = if self.needs().is_some_and(Needs::needs_symptom_checks) {
+        let period = if self.needs().is_some_and(Needs::needs_symptom_checks)
+            || self.timed_symptoms_at(self.elapsed_moves / u64::from(MOVES_PER_TURN))
+        {
             MOVES_PER_TURN
         } else {
             TICK
@@ -348,18 +360,21 @@ impl World<'_> {
         })
     }
 
-    pub(super) fn advance_needs(&mut self, start: u64) {
+    /// Return the interruption cost for a paid action. A long wait or
+    /// activity handles interruptions at each scheduling boundary instead.
+    pub(super) fn advance_needs(&mut self, start: u64) -> u32 {
         if self.hp == 0 || self.needs.is_none() {
-            return;
+            return 0;
         }
+        let mut delay = 0;
         let period = u64::from(TICK);
         let ticks = self.elapsed_moves / period - start / period;
         let seconds = (self.elapsed_moves / u64::from(MOVES_PER_TURN)
             - start / u64::from(MOVES_PER_TURN)) as u32;
         if seconds > 0 && self.parasites_enabled() {
-            self.advance_symptoms(start);
+            delay = self.advance_symptoms(start);
             if self.hp == 0 {
-                return;
+                return 0;
             }
         } else if let Some(state) = &mut self.needs {
             state.sickness_seconds = state.sickness_seconds.saturating_sub(seconds);
@@ -375,7 +390,7 @@ impl World<'_> {
                     .and_then(|it| self.item_definition(it.kind))
                     .is_some_and(|d| d.flags.contains("SLOWS_THIRST"))
             });
-        let pain = self.injuries.as_ref().map_or(0, Injuries::pain);
+        let pain = self.perceived_pain();
         let mut rates = self.map.catalog().needs_rates();
         let e = self.mutation_effects();
         rates.hunger *= (1. + e.metabolism_modifier).max(0.);
@@ -398,5 +413,6 @@ impl World<'_> {
                 break;
             }
         }
+        delay
     }
 }

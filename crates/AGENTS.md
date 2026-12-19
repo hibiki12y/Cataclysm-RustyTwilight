@@ -413,6 +413,13 @@
 - When testing mission rewards, reject a second hand-in and compare
   the saved bytes as well as the report. Activate combat before hazard
   fields in tests that ride an animal received as a mission reward.
+- For timed symptoms, check the last active second before expiry,
+  then compare the first second of the follow-up after a partial save.
+  Keep earlier saves on their original modifier fingerprint. Check
+  parasite treatment pain separately for tapeworms and brainworms.
 - Build legacy import fixtures from the fields present in that revision.
   Removing illness or survivor effects also removes the later modifier
   table. Verify that a mixed revision is rejected before using the fixture.
+- Compare --import-bn and --import-bn-world using the same timed
+  symptom and seed. A native map skips the valley setup that seeds
+  combat. Verify both the suppressed and unsuppressed event on replay.

@@ -32,6 +32,23 @@ fn technique_details(details: &[String], width: usize) -> Vec<String> {
 }
 
 impl Language {
+    fn symptom(self, kind: crt_core::Symptom) -> &'static str {
+        use crt_core::Symptom::*;
+        match kind {
+            HealthTarget => self.text("건강 목표치", "Health target"),
+            Health => self.text("건강", "Health"),
+            Thirst => self.text("갈증", "Thirst"),
+            Fatigue => self.text("피로", "Fatigue"),
+            Pain => self.text("통증", "Pain"),
+            Damage => self.text("신체 피해", "Injury"),
+            Sleep => self.text("의식 상실", "Blackout"),
+            Painkiller => self.text("진통", "Pain relief"),
+            Cough => self.text("기침", "Cough"),
+            Vomit => self.text("구토", "Vomiting"),
+            Stamina => self.text("지구력", "Stamina"),
+        }
+    }
+
     fn tactic(self, page: TacticsPage) -> &'static str {
         use TacticsPage::*;
         match page {
@@ -318,6 +335,15 @@ impl View {
                             if value != 0 {
                                 details.push(format!("{label}{value:+}"));
                             }
+                        }
+                        let symptoms = world.modifier_symptoms(effect);
+                        if !symptoms.is_empty() {
+                            let names = symptoms
+                                .into_iter()
+                                .map(|s| self.language.symptom(s))
+                                .collect::<Vec<_>>()
+                                .join("/");
+                            details.push(format!("{} {names}", tr("발생 가능", "Possible")));
                         }
                     }
                 }

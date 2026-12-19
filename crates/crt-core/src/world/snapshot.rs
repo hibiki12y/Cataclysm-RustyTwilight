@@ -467,6 +467,15 @@ impl<'a> World<'a> {
                 self.parasites_enabled(),
                 s.elapsed_moves,
             )?;
+            let initial_symptoms = self.needs().and_then(|n| n.effect_symptoms);
+            ensure!(
+                needs.effect_symptoms.is_some() == initial_symptoms.is_some()
+                    && needs
+                        .effect_symptoms
+                        .map_or(true, |e| e.valid(s.elapsed_moves))
+                    && (s.elapsed_moves > 0 || needs.effect_symptoms == initial_symptoms),
+                "invalid timed symptom state"
+            );
             if s.elapsed_moves == 0 && needs.disease.is_some() {
                 let initial = self.needs.as_ref().context("missing initial needs")?;
                 ensure!(

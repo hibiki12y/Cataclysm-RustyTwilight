@@ -320,6 +320,19 @@ def modifiers(world):
         submap(world, 0, 0, z, terrain=[["t_floor", 26], stairs, ["t_floor", 117]])
 
 
+def symptoms(world):
+    """Keep the first cough suppressed, then inhale smoke for one more turn."""
+    character(
+        world / "test.sav",
+        turn=43198,
+        effects={
+            key: {"12": dict(eff_type=key, bp=12, duration=turns, intensity=1)}
+            for key, turns in (("cough_suppress", 1), ("smoke", 2))
+        },
+    )
+    submap(world)
+
+
 def parasites(world):
     """Cross the bloodworm thirst tick, treat four species, then eat an apple."""
     character(
@@ -617,6 +630,7 @@ def main():
         illness(dest / "illness")
         modifiers(dest / "modifiers")
         parasites(dest / "parasites")
+        symptoms(dest / "symptoms")
         shield(dest / "shield")
         food_truck(dest / "food_truck")
         food_truck(dest / "coolers", second_pair=True)

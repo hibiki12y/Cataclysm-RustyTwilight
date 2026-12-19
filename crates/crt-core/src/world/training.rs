@@ -70,7 +70,7 @@ impl World<'_> {
         const MINUTE: u64 = 60 * MOVES_PER_TURN as u64;
         for _ in start / MINUTE..self.elapsed_moves / MINUTE {
             let fatigue = self.needs.as_ref().map_or(0, |n| n.fatigue);
-            let pain = self.injuries.as_ref().map_or(0, |health| health.pain());
+            let pain = self.perceived_pain();
             self.training
                 .as_mut()
                 .expect("training enabled")

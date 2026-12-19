@@ -97,6 +97,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -2274,8 +2275,6 @@ auto write_martial(JsonOut& json) -> void {
     json.end_object();
 }
 
-/// BN converts the legacy threshold list to a tier on load. Preserve the
-/// resolved tier and compare modifiers in millionths, including penalties.
 /// Compare each intensity separately. A fractional scale is multiplied
 /// before truncation and the reduced column can override only one stat.
 auto write_survivor_modifiers(JsonOut& json) -> void {
@@ -2341,8 +2340,58 @@ auto write_survivor_modifiers(JsonOut& json) -> void {
         json.end_array();
     }
     json.end_object();
+
+    // Ask for the configured chance with val=0. This also works for
+    // valueless events and preserves a missing chance as zero.
+    const auto channels = std::array{
+        "H_MOD", "HEALTH", "THIRST", "FATIGUE", "PAIN",   "HURT",
+        "SLEEP", "PKILL",  "COUGH",  "VOMIT",   "STAMINA"};
+    json.member("survivor_symptoms");
+    json.start_object();
+    for (const auto* const name : ids) {
+        const auto id = efftype_id(name);
+        const auto sample =
+            effect(&id.obj(), 1_turns, bodypart_str_id::NULL_ID(), 1, calendar::turn);
+        json.member(name);
+        json.start_array();
+        for (auto intensity = 1; intensity <= sample.get_max_intensity(); ++intensity) {
+            const auto current =
+                effect(&id.obj(), 1_turns, bodypart_str_id::NULL_ID(), intensity, calendar::turn);
+            for (const auto reduced : {false, true}) {
+                json.start_object();
+                for (const auto* const channel : channels) {
+                    const auto average = current.get_avg_mod(channel, reduced);
+                    const auto minimum = current.get_min_val(channel, reduced);
+                    const auto maximum = current.get_max_val(channel, reduced);
+                    const auto chance = std::lround(
+                        10000 * current.get_percentage(channel, 0, reduced));
+                    const auto sizing = current.get_sizing(channel);
+                    const auto harmful =
+                        std::string_view(channel) == "COUGH" && current.get_harmful_cough();
+                    if (average == 0 && minimum == 0 && maximum == 0 && chance == 0 && !sizing
+                        && !harmful) {
+                        continue;
+                    }
+                    json.member(channel);
+                    json.start_array();
+                    json.write(average);
+                    json.write(minimum);
+                    json.write(maximum);
+                    json.write(chance);
+                    json.write(static_cast<int>(sizing));
+                    json.write(static_cast<int>(harmful));
+                    json.end_array();
+                }
+                json.end_object();
+            }
+        }
+        json.end_array();
+    }
+    json.end_object();
 }
 
+/// BN converts the legacy threshold list to a tier on load. Preserve the
+/// resolved tier and compare modifiers in millionths, including penalties.
 auto write_mutations(JsonOut& json) -> void {
     json.member("mutations");
     json.start_object();

@@ -39,6 +39,7 @@ CASES = {
     "effects": (".", ".", ["--seed", "9"]),
     "illness": ("];2", "!;3![", ["--seed", "42"]),
     "modifiers": ("]@e3", "@..[@e", ["--seed", "42"]),
+    "symptoms": (".@e", "@.", ["--seed", "36"]),
     "parasites": (".;2", "!;3!", ["--seed", "42"]),
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
     "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
@@ -234,6 +235,24 @@ def check_world(binary, data, directory, source):
             == 6300 - continued["elapsed_moves"]
         ):
             raise RuntimeError("antitoxin expiry or adrenaline comedown changed")
+    if name == "symptoms":
+        before = initial["needs"]["effect_symptoms"]
+        after = continued["needs"]["effect_symptoms"]
+        if not (
+            initial["elapsed_moves"] == 100
+            and initial["tactics"]["possible_symptoms"]
+            == [{"id": "smoke", "part": "num_bp", "kinds": ["cough"]}]
+            and initial["needs"]["infestation"]["cough_suppress_seconds"] == 0
+            and before["last_harmful_cough"] == 0
+            and after["last_harmful_cough"] == 2
+            and continued["needs"]["infestation"]["last_cough_turn"] == 2
+            and continued["elapsed_moves"] == 280
+            and continued["survivor"]["stamina"] < initial["survivor"]["stamina"]
+            and "rolls" not in before
+            and "rolls" not in after
+            and "possible_symptoms" not in continued["tactics"]
+        ):
+            raise RuntimeError("suppression, cough delay or seeded stamina loss changed")
     if name == "parasites":
         before, after = initial["needs"], continued["needs"]
         species = ("tapeworm", "bloodworms", "brainworms", "paincysts")

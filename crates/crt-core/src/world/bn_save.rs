@@ -94,6 +94,10 @@ struct Player {
     #[serde(default)]
     healthy: f32,
     #[serde(default)]
+    healthy_mod: f32,
+    #[serde(default)]
+    pkill: u16,
+    #[serde(default)]
     sleep_deprivation: i32,
     stored_calories: Option<i32>,
     #[serde(default)]

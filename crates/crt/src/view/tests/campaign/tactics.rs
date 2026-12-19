@@ -902,9 +902,20 @@ fn native_modifiers_can_be_paged_without_spending_time() {
             "{screen}"
         );
     });
+    screens(&session, |lang, screen| {
+        assert!(screen.contains(lang.text("통증", "Pain")), "{screen}");
+        assert!(
+            screen.contains(lang.text("신체 피해", "Injury")),
+            "{screen}"
+        );
+    });
     session.replay("e13").unwrap();
-    screens(&session, |_, screen| {
+    screens(&session, |lang, screen| {
         assert!(screen.contains("teargas ×1  5.00s"), "{screen}");
+        assert!(
+            screen.contains(lang.text("발생 가능 기침", "Possible Cough")),
+            "{screen}"
+        );
     });
     session.key(']').unwrap();
     assert_eq!(session.tactics.page, TacticsPage::Threats);

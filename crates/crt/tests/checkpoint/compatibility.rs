@@ -2559,3 +2559,80 @@ fn animal_care_resume_preserves_the_horse_and_tack_without_the_bn_files() {
         fs::read(crt.dir.join("direct.json")).unwrap()
     );
 }
+
+/// Stop after the medicine suppressed the first cough. A new process
+/// must roll the second one identically without consulting the BN file.
+#[test]
+fn symptom_checkpoint_keeps_the_last_smoke_turn_and_roll() {
+    let crt = Sandbox::new("");
+    let file = "smoke.sav";
+    let mut raw = json!({"turn":43198,"player":{"name":"Kim","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":8000}});
+    for (id, turns) in [("cough_suppress", 1), ("smoke", 2)] {
+        raw["player"]["effects"][id]["12"] =
+            json!({"bp":12,"eff_type":id,"duration":turns,"intensity":1});
+    }
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let run = |keys: &str, save: &str| {
+        crt.replay(&[
+            "--import-bn",
+            file,
+            "--seed",
+            "36",
+            "--replay",
+            keys,
+            "--save",
+            save,
+        ])
+    };
+    let paused = run(".@e", SAVE);
+    assert_eq!(
+        paused["tactics"]["possible_symptoms"],
+        json!([
+            {"id":"smoke","part":"num_bp","kinds":["cough"]}
+        ])
+    );
+    assert_eq!(paused["needs"]["infestation"]["cough_suppress_seconds"], 0);
+    assert_eq!(paused["needs"]["effect_symptoms"]["last_harmful_cough"], 0);
+    assert!(paused["needs"]["effect_symptoms"].get("rolls").is_none());
+    let direct = run(".@e@.", "direct.json");
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    assert_eq!(paused, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let after = crt.replay(&["--load", SAVE, "--replay", "@.", "--save", "resumed.json"]);
+    assert_eq!(after["needs"]["effect_symptoms"]["last_harmful_cough"], 2);
+    assert_eq!(after["needs"]["infestation"]["last_cough_turn"], 2);
+    assert_eq!(after["elapsed_moves"], 280);
+    assert_eq!(after, direct);
+    assert_eq!(
+        fs::read(crt.dir.join("direct.json")).unwrap(),
+        fs::read(crt.dir.join("resumed.json")).unwrap()
+    );
+}
+
+/// The campaign must resolve a blackout before writing the checkpoint.
+/// Reopening the saved game cannot spend a second night asleep.
+#[test]
+fn symptom_blackout_settles_once_before_save() {
+    let crt = Sandbox::new("");
+    let file = "blackout.sav";
+    let raw = json!({"turn":43200,"player":{"name":"Kim","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":8000,"fatigue":90,
+        "effects":{"drunk":{"12":{"bp":12,"eff_type":"drunk","duration":1,"intensity":4}}}}});
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let report = crt.replay(&[
+        "--import-bn",
+        file,
+        "--seed",
+        "197",
+        "--replay",
+        ".",
+        "--save",
+        SAVE,
+    ]);
+    let s = &report["needs"]["effect_symptoms"];
+    assert_eq!(s["last_sleep_turn"], 1);
+    assert_eq!(s["pending_sleep_seconds"], 0);
+    assert!(report["elapsed_moves"].as_u64().unwrap() > 100);
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    assert_eq!(report, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

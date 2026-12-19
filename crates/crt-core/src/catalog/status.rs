@@ -1,11 +1,13 @@
 //! The five deterministic character modifiers used by Character::reset_stats
 //! and recalc_speed_bonus. Random symptoms use separate effect callbacks.
 
+pub(crate) mod symptoms;
 use super::Catalog;
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use symptoms::SymptomRule;
 
 // Only effects with a countdown are eligible here. Wounds, food poisoning,
 // temperature, grabs, spells and indefinite statuses already use other clocks.
@@ -62,6 +64,10 @@ pub struct ModifierRule {
     pub(crate) resist_effects: Vec<String>,
     pub(crate) after: Option<(String, u32)>,
     pub(crate) has_symptoms: bool,
+    // Included separately in the v0.106 fingerprint. The serialized rule
+    // preceding it is part of the v0.101 save format.
+    #[serde(skip)]
+    pub(crate) symptoms: Vec<SymptomRule>,
     base: [[f64; 2]; 5],
     scaling: [[f64; 2]; 5],
 }
@@ -146,6 +152,7 @@ impl ModifierRule {
                 resist_effects: list("resist_effects")?,
                 after,
                 has_symptoms,
+                symptoms: SymptomRule::load(raw)?,
                 base: columns(&raw["base_mods"])?,
                 scaling: columns(&raw["scaling_mods"])?,
             },

@@ -2184,6 +2184,13 @@ fn report(game: &Mission) -> serde_json::Value {
             {
                 state.remove("rolls");
             }
+            if let Some(state) = visible
+                .get_mut("effect_symptoms")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                state.remove("rolls");
+                state.insert("perceived_pain".into(), game.world.perceived_pain().into());
+            }
             visible["speed_penalty"] = needs.speed_penalty().into();
             result["needs"] = visible;
         }
@@ -2384,6 +2391,16 @@ fn report(game: &Mission) -> serde_json::Value {
             let modifiers = world.native_modifiers().collect::<Vec<_>>();
             if !modifiers.is_empty() {
                 result["tactics"]["native_modifiers"] = json!(modifiers);
+                let symptoms = modifiers
+                    .into_iter()
+                    .filter_map(|m| {
+                        let kinds = world.modifier_symptoms(m);
+                        (!kinds.is_empty()).then(|| json!({"id":m.id,"part":m.part,"kinds":kinds}))
+                    })
+                    .collect::<Vec<_>>();
+                if !symptoms.is_empty() {
+                    result["tactics"]["possible_symptoms"] = json!(symptoms);
+                }
             }
             if world.native_blind_moves() > 0 {
                 result["tactics"]["blind_moves"] = world.native_blind_moves().into();
