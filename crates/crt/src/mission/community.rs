@@ -37,7 +37,9 @@ impl<'a> Mission<'a> {
                 "field assignment needs its own site"
             );
             campaign.quest_id = Some(id.into());
-            if campaign.rules >= super::CampaignRules::MissionTerminals {
+            if campaign.rules >= super::CampaignRules::OfficeTower {
+                rules.with_office_tower(id, quest_giver, data, campaign.maps, initial_seed)?
+            } else if campaign.rules >= super::CampaignRules::MissionTerminals {
                 rules.with_mission_terminals(id, quest_giver, data, campaign.maps, initial_seed)?
             } else if campaign.rules >= super::CampaignRules::MissionEncounters {
                 rules.with_mission_encounters(id, quest_giver, data, campaign.maps, initial_seed)?

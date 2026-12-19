@@ -341,3 +341,33 @@ fn mission_encounters_panel_names_the_cabin_before_opening_the_route() {
     s.replay("a.").unwrap();
     assert!(s.mission.region_exit(Direction::East).is_some());
 }
+
+/// Show the multi-section office name and requested item before acceptance,
+/// including the minimum-width Korean and English quest panels.
+#[test]
+fn office_tower_panel_names_the_accounts_and_the_real_building() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let (data, maps) = &Catalog::load_with_start_maps(&root).unwrap();
+    let mut s = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            quest_id: Some("MISSION_GET_RECORD_ACCOUNTING"),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    s.replay("\"m").unwrap();
+    screens(&s, |lang, screen| {
+        for text in [
+            lang.text("동쪽", "East"),
+            "record_accounting",
+            "office_tower",
+        ] {
+            assert!(screen.contains(text), "{text} missing in {screen}");
+        }
+    });
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+}

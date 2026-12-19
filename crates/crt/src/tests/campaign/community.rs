@@ -606,3 +606,81 @@ fn mission_terminals_lab_panel_names_the_real_console_and_scanner() {
     assert!(run.key('.').is_err());
     assert_eq!(run.mission.world.elapsed_moves(), before);
 }
+
+/// Reach the actual office counter from the shelter, take its item by id,
+/// then return and hand it in once. Reload while the book is on the floor,
+/// in the pack, and after the bank follow-up is offered.
+#[test]
+fn office_tower_retrieve_accounts_and_report_back() {
+    const JOB: &str = "MISSION_GET_RECORD_ACCOUNTING";
+    let (data, maps) = checkout();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor {
+                strength: 20,
+                dexterity: 20,
+                melee: 10,
+                ..Survivor::new(data)
+            }),
+            quest_id: Some(JOB),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    assert!(game.mission.region_exit(Direction::East).is_none());
+    game.replay("\"a.aeddvag").unwrap();
+    let gate = game.mission.region_exit(Direction::East).unwrap();
+    for _ in 0..96 {
+        if game.mission.world.player() == gate {
+            break;
+        }
+        if game.mission.world.grabbed() {
+            game.replay("@g").unwrap();
+        } else {
+            game.key('>').unwrap();
+        }
+    }
+    assert_eq!(game.mission.world.player(), gate);
+    game.key('d').unwrap();
+    assert_eq!(game.mission.region_name(), "office_tower");
+    let mut game = resume(&game);
+    let at = Point { x: 5, y: 32 };
+    let w = &game.mission.world;
+    let book = w
+        .instances()
+        .find(|i| i.position == Some(at) && w.item_id(i.kind) == "record_accounting")
+        .unwrap()
+        .id;
+    assert!(!w.quest_ready(1));
+    for _ in 0..180 {
+        let w = &game.mission.world;
+        if w.grabbed() {
+            game.replay("@g").unwrap();
+            continue;
+        }
+        if w.can_access_items(at) {
+            break;
+        }
+        let route = Direction::ALL
+            .into_iter()
+            .filter_map(|d| at.neighbor(d))
+            .filter_map(|p| w.walking_route_avoiding(p, Some(at)))
+            .min_by_key(|r| r.moves)
+            .unwrap();
+        game.key(crate::controls::step_key(route.steps[0])).unwrap();
+    }
+    assert!(game.mission.world.can_access_items(at));
+    game.replay(&format!(",{book}.")).unwrap();
+    let mut game = resume(&game);
+    assert_eq!(game.mission.world.instance(book).unwrap().position, None);
+    turn_in(&mut game, JOB, 140_000);
+    let game = resume(&game);
+    assert!(game.mission.world.instance(book).is_none());
+    assert_eq!(
+        game.mission.world.npc_quest(1).unwrap().id,
+        "MISSION_GET_SAFE_BOX"
+    );
+}

@@ -1,5 +1,6 @@
 //! Roll a mapgen variant once per zone. A multi-section map shares its
 //! placement rolls. Only the section containing an origin attempts a spawn.
+mod office;
 use super::{data::Rules, World, FACINGS};
 use crate::{mapgen::weights::Weighted, overmap::SiteSection, random::Random, Point};
 use anyhow::{ensure, Context, Result};
@@ -129,6 +130,7 @@ impl World<'_> {
         }
         let data = fleet.data.clone();
         let mut ids = vec![];
+        office::populate(self, layout, seed, &mut ids);
         for tile in layout {
             let Some(variants) = data.0.placements.get(&tile.map) else {
                 continue;

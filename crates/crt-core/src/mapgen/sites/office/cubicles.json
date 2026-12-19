@@ -1,0 +1,45 @@
+{
+  "rows": [
+    " sssssssssssssssssssssss",
+    "ssssssssssssssssssssssss",
+    "ss                      ",
+    "ss%%%%%%%%%%%%%%%%%%%%%%",
+    "ss%|-HH-|-HH-|-HH-|HH|--",
+    "ss%Vdcxl|dxdl|lddx|..|.S",
+    "ss%Vdh..|dh..|..hd|..+..",
+    "ss%|-..-|-..-|-..-|..|--",
+    "ss%V.................|.T",
+    "ss%V.................|..",
+    "ss%|-..-|-..-|-..-|..|--",
+    "ss%V.h..|..hd|..hd|..|..",
+    "ss%Vdxdl|^dxd|.xdd|..G..",
+    "ss%|----|----|----|..G..",
+    "ss%|llll|..htth......|..",
+    "ss%V.................|..",
+    "ss%V.ddd..........|+-|..",
+    "ss%|..hd|.hh.ceocc|.l|..",
+    "ss%|----|---------|--|..",
+    "ss%Vcdcl|...............",
+    "ss%V.h..+...............",
+    "ss%V...^|...|---|---|...",
+    "ss%|----|...|.R>|EEE|...",
+    "ss%|rrrr|...|.R.|EEED..."
+  ],
+  "place_items": [
+    {"item": "office", "chance": 75, "x": [4, 7], "y": [23, 23]},
+    {"item": "office", "chance": 75, "x": [4, 7], "y": [19, 19]},
+    {"item": "office", "chance": 75, "x": [4, 7], "y": [14, 14]},
+    {"item": "office", "chance": 75, "x": [5, 7], "y": [16, 16]},
+    {"item": "fridge", "chance": 80, "x": [14, 14], "y": [17, 17]},
+    {"item": "cleaning", "chance": 75, "x": [19, 20], "y": [17, 17]},
+    {"item": "cubical_office", "chance": 75, "x": [6, 7], "y": [12, 12]},
+    {"item": "cubical_office", "chance": 75, "x": [12, 12], "y": [11, 12]},
+    {"item": "cubical_office", "chance": 75, "x": [16, 17], "y": [11, 12]},
+    {"item": "cubical_office", "chance": 75, "x": [4, 5], "y": [5, 5]},
+    {"item": "cubical_office", "chance": 75, "x": [11, 12], "y": [5, 5]},
+    {"item": "cubical_office", "chance": 75, "x": [14, 16], "y": [5, 5]}
+  ],
+  "place_monsters": [
+    {"monster": "GROUP_PLAIN", "chance": 1, "x": [5, 15], "y": [7, 20], "density": 0.1}
+  ]
+}

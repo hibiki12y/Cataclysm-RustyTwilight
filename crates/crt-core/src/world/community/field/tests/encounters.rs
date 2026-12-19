@@ -244,3 +244,126 @@ fn mission_encounters_prison_requires_the_book_after_the_guard_dies() {
     hand_in(&mut w, PRISON, book);
     assert!(b.available(&w));
 }
+
+const OFFICE: &str = "MISSION_GET_RECORD_ACCOUNTING";
+
+/// Match the counter and stair coordinates in the four rotated BN sections,
+/// even when a random office loot roll adds another copy of the document.
+#[test]
+fn office_tower_accounts_and_garage_follow_the_actual_entrance() {
+    let d = data();
+    let book = d.data.community_catalog().unwrap();
+    assert!(book
+        .with_mission_encounters(OFFICE, None, &d.data, &d.maps, 42)
+        .is_err());
+    assert!(book
+        .with_office_tower(OFFICE, Some("evac_broker"), &d.data, &d.maps, 42)
+        .is_err());
+    for seed in [0, 42, u64::MAX] {
+        let (rules, owner) = book
+            .with_office_tower(OFFICE, None, &d.data, &d.maps, seed)
+            .unwrap();
+        assert_eq!(owner.as_deref(), Some("NPC_evac_shelter_survivor"));
+        assert_eq!(
+            rules.missions()[OFFICE].encounter_map(),
+            Some("office_tower_1")
+        );
+        let route = Building::mission_route(&d.data, &d.maps, &rules, OFFICE, seed).unwrap();
+        let [tower, bank] = &route[..] else {
+            panic!("expected an office and a bank")
+        };
+        assert_eq!(tower.id, "office_tower");
+        assert_eq!(bank.id, "bank");
+        assert!(tower.gate(Direction::East).is_some());
+        let sections = tower.sections(0).unwrap();
+        assert_eq!(sections.len(), 4);
+        assert!(sections.iter().all(|s| s.turns == 2));
+        let office = sections
+            .iter()
+            .find(|s| s.origin == Point { x: 0, y: 24 })
+            .unwrap();
+        let at = office.translate(Point { x: 18, y: 15 }).unwrap();
+        assert_eq!(at, Point { x: 5, y: 32 });
+        let w = tower.fresh(0).unwrap();
+        let lower = tower.fresh(-1).unwrap();
+        assert_eq!((w.map().width(), w.map().height()), (48, 48));
+        assert_eq!(w.map().at(at).unwrap().furniture.unwrap().id, "f_counter");
+        assert!(ground(&w, "record_accounting")
+            .iter()
+            .any(|(_, p)| *p == at));
+        assert!(ground(&lower, "record_accounting").is_empty());
+        assert!(!w.monsters().is_empty());
+        for x in [13, 32] {
+            let stair = Point { x, y: 25 };
+            assert!(Vertical::Down.available(w.map().at(stair).unwrap()));
+            assert!(Vertical::Up.available(lower.map().at(stair).unwrap()));
+        }
+    }
+}
+
+/// Use real stairs, garage rolls and vehicle population on the parked levels.
+/// Loading below ground cannot respawn a chair upstairs or replace a car.
+#[test]
+fn office_tower_parking_survives_stairs_and_restore() {
+    let d = data();
+    let (rules, owner) = d
+        .data
+        .community_catalog()
+        .unwrap()
+        .with_office_tower(OFFICE, None, &d.data, &d.maps, 42)
+        .unwrap();
+    let mut initial = base(&rules, owner.as_deref().unwrap());
+    initial.enable_mission_events(None).unwrap();
+    initial.enable_mission_rewards().unwrap();
+    initial
+        .enable_vehicles(d.data.vehicle_catalog().unwrap(), Default::default())
+        .unwrap();
+    initial.populate_vehicle_sections(None, 42).unwrap();
+    let route = Building::mission_route(&d.data, &d.maps, &rules, OFFICE, 42).unwrap();
+    let b = &route[0];
+    let mut w = initial.clone();
+    enter(&mut w, b);
+    let chairs = w.populate_vehicle_sections(b.sections(0), 42).unwrap();
+    assert!(!chairs.is_empty());
+    assert!(chairs
+        .iter()
+        .all(|&id| w.vehicle(id).unwrap().prototype == "swivel_chair"));
+    while !w.monsters().is_empty() {
+        assert!(w.kill_monster(0));
+    }
+    let stair = Point { x: 13, y: 25 };
+    for step in w.walking_route(stair).unwrap().steps {
+        w.apply(Action::Step(step));
+    }
+    assert_eq!(w.player(), stair);
+    b.travel(&mut w, Vertical::Down).unwrap();
+    w.populate_residents(b.sections(-1), 42).unwrap();
+    let cars = w.populate_vehicle_sections(b.sections(-1), 42).unwrap();
+    assert_eq!(
+        cars.iter()
+            .map(|&id| w.vehicle(id).unwrap().prototype.as_str())
+            .collect::<Vec<_>>(),
+        ["beetle", "motorcycle"]
+    );
+    assert_eq!(w.player(), stair);
+    assert_eq!(w.elevation(), -1);
+    let vehicles = w.vehicles().cloned().collect::<Vec<_>>();
+    let mut copy = initial;
+    copy.restore_snapshot(&w.snapshot().unwrap(), |zone| {
+        b.fresh(LevelCoord::from_zone_id(zone).unwrap().z)
+    })
+    .unwrap();
+    assert_eq!(copy.vehicles().cloned().collect::<Vec<_>>(), vehicles);
+    assert!(copy
+        .populate_vehicle_sections(b.sections(-1), 42)
+        .unwrap()
+        .is_empty());
+    b.travel(&mut copy, Vertical::Up).unwrap();
+    copy.populate_residents(b.sections(0), 42).unwrap();
+    assert!(copy
+        .populate_vehicle_sections(b.sections(0), 42)
+        .unwrap()
+        .is_empty());
+    assert_eq!(copy.vehicles().count(), chairs.len() + cars.len());
+    assert_eq!(copy.player(), stair);
+}

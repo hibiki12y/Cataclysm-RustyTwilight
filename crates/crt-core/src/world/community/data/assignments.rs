@@ -459,6 +459,28 @@ impl CommunityCatalog {
         revised.with_mission_sites(id, giver, data, maps, seed)
     }
 
+    /// The office floor includes an unconditional account book. Keep the
+    /// bank follow-up on the same mission route as the accepted office job.
+    pub fn with_office_tower(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        if id != "MISSION_GET_RECORD_ACCOUNTING" {
+            return self.with_mission_terminals(id, giver, data, maps, seed);
+        }
+        let mut source = self.clone();
+        Arc::make_mut(&mut source.0)
+            .missions
+            .get_mut(id)
+            .context("missing accounts mission")?
+            .enable_encounter()?;
+        source.with_mission_sites(id, giver, data, maps, seed)
+    }
+
     /// Enable new start effects only in a selected chain. Earlier rule
     /// revisions retain their old map layouts and fingerprints.
     pub fn with_mission_encounters(

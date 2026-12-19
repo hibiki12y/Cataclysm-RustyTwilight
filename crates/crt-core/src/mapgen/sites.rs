@@ -2,6 +2,7 @@
 //! Floor plans come from relative overmap coordinates, never from suffixes on names.
 mod expedition;
 pub(super) mod lab;
+mod office;
 mod starts;
 mod terrain;
 
@@ -185,6 +186,9 @@ impl SiteCatalog {
             area <= 1 << 20 && area == plan.cells.len() * usize::from(SECTOR_SIZE).pow(2),
             "incomplete or oversized footprint for {id} {z}"
         );
+        let office = (id == "office_tower")
+            .then(|| office::Office::read(plan, z, [left, top]))
+            .transpose()?;
         let mut tiles = vec![None; area];
         let mut sections = Vec::new();
         let mut spawns = Vec::new();
@@ -196,9 +200,12 @@ impl SiteCatalog {
                 x: (x - left) as u16 * SECTOR_SIZE,
                 y: (y - top) as u16 * SECTOR_SIZE,
             };
-            let (mut local, rotation) = maps
-                .special_section(data, &part.map, seed)
-                .with_context(|| format!("{id} {z} at ({x},{y})"))?;
+            let (mut local, rotation) = if let Some(office) = &office {
+                office.section(data, origin, seed)
+            } else {
+                maps.special_section(data, &part.map, seed)
+            }
+            .with_context(|| format!("{id} {z} at ({x},{y})"))?;
             nested::rotate_section(&mut local, part.facing)?;
             for p in paint::points((SECTOR_SIZE, SECTOR_SIZE)) {
                 let at = Point {

@@ -261,6 +261,7 @@ impl<'a> Building<'a> {
             if let Some(kind) = step.encounter() {
                 use crate::community::Encounter;
                 let mut area = match kind {
+                    Encounter::Office => Self::office_tower(data, maps, &sites, seed)?,
                     Encounter::Cabin => Self::cult_cabin(data, maps, &sites, seed)?,
                     Encounter::Prototype | Encounter::Prison | Encounter::Analyzer => {
                         Self::route_section(data, maps, &sites, step, &step.route_maps()[0], seed)?
@@ -302,6 +303,38 @@ impl<'a> Building<'a> {
             "disconnected mission route"
         );
         Ok(route)
+    }
+
+    fn office_tower(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        sites: &SiteCatalog,
+        seed: u64,
+    ) -> Result<Self> {
+        let area = Self::from_site(sites, data, maps, "office_tower", seed, true)?;
+        {
+            let ground = &area.floors[&0].initial;
+            let connected = ground.map().connected_to(ground.player());
+            ensure!(
+                ground.instances().any(|item| {
+                    ground.item_id(item.kind) == "record_accounting"
+                        && item.position.is_some_and(|at| {
+                            ground
+                                .map()
+                                .at(at)
+                                .and_then(|cell| cell.furniture)
+                                .is_some_and(|f| f.id == "f_counter")
+                                && Direction::ALL
+                                    .into_iter()
+                                    .filter_map(|dir| at.neighbor(dir))
+                                    .any(&connected)
+                        })
+                }),
+                "missing accessible office accounts"
+            );
+            ensure!(area.floors.contains_key(&-1), "missing office garage");
+        }
+        Ok(area)
     }
 
     fn cult_cabin(

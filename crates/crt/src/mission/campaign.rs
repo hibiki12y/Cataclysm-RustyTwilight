@@ -126,8 +126,9 @@ pub enum CampaignRules {
     MountedTravel,
     GunReliability,
     MissionTerminals,
-    #[default]
     GunMaintenance,
+    #[default]
+    OfficeTower,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

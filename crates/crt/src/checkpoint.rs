@@ -131,6 +131,7 @@ enum Revision {
     GunReliability,
     MissionTerminals,
     GunMaintenance,
+    OfficeTower,
 }
 
 impl Revision {
@@ -240,6 +241,7 @@ impl Revision {
             "0.110.0" => Self::GunReliability,
             "0.111.0" => Self::MissionTerminals,
             "0.112.0" => Self::GunMaintenance,
+            "0.113.0" => Self::OfficeTower,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -706,6 +708,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::GunReliability => Revision::GunReliability,
             CampaignRules::MissionTerminals => Revision::MissionTerminals,
             CampaignRules::GunMaintenance => Revision::GunMaintenance,
+            CampaignRules::OfficeTower => Revision::OfficeTower,
         };
         ensure!(
             introduced <= revision,

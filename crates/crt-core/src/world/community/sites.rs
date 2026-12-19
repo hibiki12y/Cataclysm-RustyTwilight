@@ -401,6 +401,7 @@ impl super::CommunityCatalog {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub(crate) enum Encounter {
+    Office,
     Analyzer,
     Prototype,
     Cabin,
@@ -420,6 +421,9 @@ impl MissionDefinition {
         Some(match self.id.as_str() {
             "MISSION_GET_BLACK_BOX_TRANSCRIPT" => {
                 (Encounter::Analyzer, "lab", "black_box_transcript")
+            }
+            "MISSION_GET_RECORD_ACCOUNTING" => {
+                (Encounter::Office, "office_tower_1", "record_accounting")
             }
             "MISSION_ROBOFAC_INTERCOM_1" => (Encounter::Prototype, "field", "robofac_test_data"),
             "MISSION_INVESTIGATE_CULT" => (Encounter::Cabin, "cabin_strange", "etched_skull"),
