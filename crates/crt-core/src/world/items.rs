@@ -96,8 +96,9 @@ pub(super) struct Batch {
     pub(super) contents: Option<LiquidStack>,
     /// Batteries and tools with explicit charge levels keep them across drops.
     stored_charges: Option<u32>,
-    /// World clock when perishable food, including a vessel's contents, was created.
-    born_at: u64,
+    /// Food clock in moves. Negative timestamps preserve accumulated BN rot
+    /// from before the import. A factory seal pauses this clock at turn zero.
+    born_at: i128,
     /// Number of whole BN damage increments. Worn weapons are isolated.
     damage: u32,
 }
@@ -139,6 +140,7 @@ struct Quantities {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Items {
+    pub(super) native_inventory: bool,
     /// First instance id to batch. As items move, only their location changes.
     batches: BTreeMap<u64, Batch>,
     pub(super) cargo: BTreeMap<u64, Batch>,
@@ -425,7 +427,7 @@ impl World<'_> {
             kind: item,
             position,
             born_at: if self.needs.is_some() && self.map.catalog().food_stats(item).is_some() {
-                self.elapsed_moves
+                i128::from(self.elapsed_moves)
             } else {
                 0
             },

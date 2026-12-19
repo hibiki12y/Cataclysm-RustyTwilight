@@ -804,6 +804,36 @@ fn tablet_scan_and_library_follow_the_imported_device() {
     data["player"]["inv"] = json!([{"typeid":"eink_tablet_pc"},{"typeid":"phonebook"}]);
     fs::write(crt.dir.join("reader.sav"), format!("# version 30\n{data}")).unwrap();
     let id = "tablet_ebook";
+    // A BN tool with no stored count is empty, even if a newly spawned
+    // tablet starts at 160. Merely opening its menu cannot recharge it.
+    let empty = crt.replay(&[
+        "--import-bn",
+        "reader.sav",
+        "--include-obsolete",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.1.",
+        "--save",
+        "empty.json",
+    ]);
+    let reader = empty["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == "eink_tablet_pc")
+        .unwrap()["instance"]
+        .as_u64()
+        .unwrap();
+    assert_eq!(instance(&empty, reader)["tool_charges"], 0);
+    crt.reject(&["--load", "empty.json", "--lua-mods", id, "--replay", "1."]);
+    assert_eq!(
+        empty,
+        crt.replay(&["--load", "empty.json", "--lua-mods", id, "--replay", ""])
+    );
+
+    data["player"]["inv"][0]["charges"] = json!(60);
+    fs::write(crt.dir.join("reader.sav"), format!("# version 30\n{data}")).unwrap();
     let opened = crt.replay(&[
         "--import-bn",
         "reader.sav",
@@ -816,6 +846,7 @@ fn tablet_scan_and_library_follow_the_imported_device() {
         SAVE,
     ]);
     assert_eq!(opened["powers_menu"]["options"][0], "Scan all");
+    assert_eq!(instance(&opened, reader)["tool_charges"], 60);
     let scanned = crt.replay(&[
         "--load",
         SAVE,
@@ -837,6 +868,8 @@ fn tablet_scan_and_library_follow_the_imported_device() {
     ]);
     assert!(listed["lua_messages"].to_string().contains("phone book"));
     assert_eq!(scanned["inventory"], listed["inventory"]);
+    assert_eq!(instance(&scanned, reader)["tool_charges"], 50);
+    assert_eq!(instance(&listed, reader)["tool_charges"], 50);
     assert_eq!(scanned["elapsed_moves"], listed["elapsed_moves"]);
     crt.reject(&["--load", "scanned.json", "--replay", ""]);
 }
@@ -1471,4 +1504,67 @@ fn imported_bicycle_puncture_and_remaining_barrel_survive_reload() {
     assert!(left["boarded_vehicle"].is_null());
     assert!(left["wheel_hit"].is_null());
     assert_eq!(left["vehicles"][0]["cargo"], after["vehicles"][0]["cargo"]);
+}
+
+/// Open an imported sealed drink only after the original survivor file is
+/// gone. Restart must recover the sealed jar and the original spoiled food.
+#[test]
+fn bn_inventory_seals_and_rot_survive_source_deletion() {
+    let crt = Sandbox::new("");
+    let file = "provisions.sav";
+    let mut raw: Value =
+        serde_json::from_str(write_survivor(&crt, file).split_once('\n').unwrap().1).unwrap();
+    raw["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    raw["player"]["inv"] = json!([
+        {"typeid":"apple","rot":579600},
+        {"typeid":"jar_glass_sealed","contents":{"items":[{"typeid":"milk","charges":2,"rot":25200}]}},
+        {"typeid":"aspirin","charges":7}
+    ]);
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let start = crt.replay(&["--import-bn", file, "--replay", "", "--save", SAVE]);
+    let find = |name: &str| {
+        start["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|it| it["id"] == name && it["position"].is_null())
+            .unwrap()
+    };
+    let fruit = find("apple");
+    let jar = find("jar_glass_sealed");
+    assert_eq!(fruit["food"]["freshness"], "rotten");
+    assert!(fruit["food"]["consume_moves"].is_null());
+    assert_eq!(find("aspirin")["pack_charges"], 7);
+    assert_eq!(jar["food"]["preserved"], true);
+    assert_eq!(jar["food"]["age_seconds"], 25200);
+    let id = jar["instance"].as_u64().unwrap();
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    let opened = crt.replay(&[
+        "--load",
+        SAVE,
+        "--replay",
+        &format!(";{id}!"),
+        "--save",
+        "opened.json",
+    ]);
+    let after = instance(&opened, id);
+    assert_eq!(after["id"], "jar_glass");
+    assert_eq!(after["contents"]["charges"], 1);
+    assert_eq!(after["contents"]["instance"], jar["contents"]["instance"]);
+    assert_eq!(
+        after["food"]["age_seconds"],
+        25200 + opened["elapsed_moves"].as_u64().unwrap() / 100
+    );
+    assert_eq!(
+        opened,
+        crt.replay(&["--load", "opened.json", "--replay", ""])
+    );
+    assert_eq!(
+        start,
+        crt.replay(&["--load", "opened.json", "--replay", "r"])
+    );
+    raw["player"]["inv"][1]["contents"]["items"][0]["poison"] = json!(9);
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    crt.reject(&["--import-bn", file, "--replay", "", "--save", SAVE]);
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
 }

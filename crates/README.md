@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.68.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.69.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -891,6 +891,19 @@ cargo run --quiet --locked -- --load wheel-v068.json --replay ''
 
 [바퀴 검사](crt-core/src/world/vehicles/hazards/tests.rs)는 앞바퀴와 뒷바퀴를 따로 추적하고 경계를 넘을 때도 실제 접촉 위치에서 함정을 발동합니다. 지뢰는 운전자와 부품의 위치를 기준으로 폭발 피해를 계산합니다.
 
+## 밀봉된 우유를 열고 다시 저장하기
+
+`pantry/`의 BN 월드에는 상한 사과와 병에 든 우유, 밀봉 우유가 있습니다. 첫 결과에서 `item_instances`의 `jar_glass_sealed` 번호를 찾으세요. 이 예제의 번호는 11입니다.
+
+```sh
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'pantry/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save milk-v069.json
+cargo run --quiet --locked -- --load milk-v069.json --replay '.;11!'
+```
+
+우유를 한 번 마시면 밀봉 용기가 일반 유리병으로 바뀝니다. 병과 우유의 개별 번호는 각각 그대로이고 우유 한 회분이 남습니다.
+
+[원본 물품 검사](crt/tests/checkpoint/compatibility.rs)는 불러온 시점의 사과 579,600초, 병 우유 79,200초, 밀봉 우유 25,200초를 구분합니다. 원본 도구에서 빠진 잔량은 0입니다. 새 도구의 기본 충전량을 넣지 않습니다. 현재 변환할 수 없는 작동 중 폭발물이 있으면 원본을 건드리지 않고 가져오기를 거부합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1469,7 +1482,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.68.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.67.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.69.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.68.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

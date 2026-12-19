@@ -172,6 +172,10 @@ impl Outfit {
             "too many starting items"
         );
         let id = world.insert_items(kind, count, Some(self.origin))?;
+        if let Some(seconds) = gear.rot_seconds.filter(|_| world.item_id(kind) == gear.id) {
+            world.items.isolate(id).born_at =
+                -i128::from(seconds) * i128::from(crate::MOVES_PER_TURN);
+        }
         let item = world.instance(id).expect("new starting item");
         let auto = equip && !gear.flags.contains("no_auto_equip");
         let prefer = gear.flags.contains("auto_wield");
@@ -195,6 +199,15 @@ impl Outfit {
                 .with_context(|| format!("unknown starting item {id}"))
         };
         let kind = resolve(&gear.id)?;
+        if gear.rot_seconds.is_some() {
+            ensure!(
+                data.food_stats(kind).is_some_and(|f| f.spoils_seconds > 0)
+                    && gear
+                        .rot_seconds
+                        .is_some_and(|n| (1..=i32::MAX as u32).contains(&n)),
+                "unexpected rot on nonperishable item"
+            );
+        }
         let def = data
             .definition_for_item(kind)
             .context("missing starting item definition")?;
@@ -232,20 +245,26 @@ impl Outfit {
             let uses = gear
                 .charges
                 .unwrap_or(u32::from(def.default_charges.max(1)));
-            if gear.flags.contains("bn_sealed") {
+            let opened = gear.flags.contains("bn_opened");
+            if gear.flags.contains("bn_sealed") || opened {
                 let host = outer.context("missing BN factory-sealed vessel")?;
                 ensure!(
                     gear.container.is_some()
                         && gear.contents.is_empty()
+                        && !(opened && gear.flags.contains("bn_sealed"))
                         && gear.damage.is_none()
                         && ammo.is_none(),
                     "invalid sealed contents"
                 );
-                self.issued.liquids.push(world.place_sealed_drink(
+                self.issued.liquids.push(world.place_factory_drink(
                     host,
                     kind,
                     u16::try_from(uses)?,
+                    opened,
                 )?);
+                world.items.isolate(host).born_at =
+                    -i128::from(gear.rot_seconds.unwrap_or_default())
+                        * i128::from(crate::MOVES_PER_TURN);
                 continue;
             }
             if def.liquid && def.count_by_charges {
@@ -258,6 +277,10 @@ impl Outfit {
                         loop {
                             let n = remaining.min(capacity);
                             self.issued.liquids.push(world.place_liquid(host, kind, n)?);
+                            if let Some(seconds) = gear.rot_seconds {
+                                world.items.isolate(host).born_at =
+                                    -i128::from(seconds) * i128::from(crate::MOVES_PER_TURN);
+                            }
                             remaining -= n;
                             if remaining == 0 {
                                 break;

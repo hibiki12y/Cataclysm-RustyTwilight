@@ -95,12 +95,25 @@ impl ResidentState {
                 .context("missing BN resident item id")?;
             if inventory.data.item_definition(name).is_some_and(|def| {
                 !def.liquid
+                    && def.tool_capacity == 0
+                    && def.battery.is_none()
                     && def.price_postapoc.unwrap_or(def.price) > 0
                     && !def.flags.contains("NO_DROP")
                     && !def.flags.contains("TRADER_AVOID")
-            }) && ["contents", "charges", "damage", "damaged", "curammo"]
-                .iter()
-                .all(|k| item.get(k).is_none())
+            }) && [
+                "contents",
+                "charges",
+                "damage",
+                "damaged",
+                "curammo",
+                "rot",
+                "item_tags",
+                "poison",
+                "active",
+                "item_counter",
+            ]
+            .iter()
+            .all(|k| item.get(k).is_none())
             {
                 inventory.remaining = inventory
                     .remaining

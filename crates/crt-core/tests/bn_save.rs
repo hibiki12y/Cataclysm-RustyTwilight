@@ -671,3 +671,259 @@ fn native_factory_seal_retains_soda_without_permitting_refills() {
     raw["player"]["inv"][0]["contents"]["items"][0]["charges"] = json!(2);
     assert!(BnSave::parse(&encoded(raw), data()).is_err());
 }
+
+/// Source rot predates CRT turn zero. A preserving jar must pause its
+/// contents until the first withdrawal, retain the lid's item id and mix
+/// the transferred serving's age with an existing half bottle.
+#[test]
+fn native_inventory_ages_food_and_opens_actual_vessels() {
+    use crt_core::{Action, Freshness, Outcome};
+    let mut source = fixture();
+    source["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    source["player"]["inv"] = json!([
+        {"typeid":"apple","charges":1,"active":true,"rot":579600},
+        {"typeid":"jar_glass_sealed","contents":{"items":[{"typeid":"milk","charges":2,"rot":25200}]}},
+        {"typeid":"bottle_plastic","contents":{"items":[{"typeid":"milk","charges":1,"rot":79200}]}},
+        {"typeid":"aspirin","charges":7},
+        {"typeid":"light_battery_cell","contents":{"items":[{"typeid":"battery","charges":17,"item_tags":["IRREMOVABLE"]}]}}
+    ]);
+    let save = BnSave::parse(&encoded(source), data()).unwrap();
+    let make = || {
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        w
+    };
+    let mut w = make();
+    let id = |name: &str| {
+        w.instances()
+            .find(|it| w.item_id(it.kind) == name)
+            .unwrap()
+            .id
+    };
+    let fruit = id("apple");
+    let jar = id("jar_glass_sealed");
+    let bottle = id("bottle_plastic");
+    assert_eq!(w.pack_charges(id("aspirin")), Some(7));
+    assert_eq!(w.battery(id("light_battery_cell")).unwrap().charges, 17);
+    assert_eq!(w.food(fruit).unwrap().freshness, Freshness::Rotten);
+    assert_eq!(w.apply(Action::Consume(fruit)), Outcome::Spoiled);
+    assert_eq!(w.elapsed_moves(), 0);
+    w.advance_time(40000).unwrap();
+    let before = w.contents(jar).unwrap();
+    assert_eq!(w.food(jar).unwrap().age_seconds, 25200);
+    assert_eq!(w.food(bottle).unwrap().age_seconds, 79600);
+    assert_eq!(w.food(bottle).unwrap().freshness, Freshness::GoingBad);
+    let mut resumed = make();
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&resumed), bytes(&w));
+    assert_eq!(
+        resumed.apply(Action::Pour {
+            from: jar,
+            to: bottle
+        }),
+        Outcome::Poured(before.kind)
+    );
+    let after = (resumed.elapsed_moves() - 40000) / 100;
+    assert_eq!(resumed.food(bottle).unwrap().age_seconds, 52400 + after);
+    assert_eq!(resumed.food(jar).unwrap().age_seconds, 25200 + after);
+    assert_eq!(resumed.contents(jar).unwrap().id, before.id);
+    assert_eq!(
+        resumed.item_id(resumed.instance(jar).unwrap().kind),
+        "jar_glass"
+    );
+    assert_eq!(resumed.remaining_charges(jar, before.kind), 1);
+    assert_eq!(
+        resumed.count(data().item_kind("jar_glass_sealed").unwrap()),
+        0
+    );
+    assert_eq!(resumed.count(data().item_kind("jar_glass").unwrap()), 1);
+    let mut reloaded = make();
+    reloaded
+        .restore_snapshot(&resumed.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&reloaded), bytes(&resumed));
+}
+
+/// A poisoned or dirty item must never silently become a clean serving,
+/// even if it is nested. Old campaigns retain their previous seal semantics.
+#[test]
+fn native_inventory_hazards_and_legacy_seals_are_checked() {
+    use crt_core::{Action, Outcome};
+    for item in [
+        json!({"typeid":"bandages","charges":3,"item_tags":["DIRTY"]}),
+        json!({"typeid":"apple","item_tags":["HIDDEN_POISON"]}),
+        json!({"typeid":"aspirin","charges":7,"poison":7}),
+        json!({"typeid":"bottle_plastic","contents":{"items":[{"typeid":"water","charges":1,"poison":9}]}}),
+        json!({"typeid":"apple","rot":-1}),
+        json!({"typeid":"apple","rot":2147483648_u64}),
+    ] {
+        let mut source = fixture();
+        source["player"]["inv"] = json!([item]);
+        assert!(BnSave::parse(&encoded(source), data()).is_err(), "{item}");
+    }
+    let mut raw = fixture();
+    raw["player"]["inv"] =
+        json!([{"typeid":"can_drink","contents":{"items":[{"typeid":"colamdew","charges":1}]}}]);
+    let parsed = BnSave::parse(&encoded(raw), data()).unwrap();
+    for native in [false, true] {
+        let mut saved = serde_json::to_value(&parsed).unwrap();
+        if !native {
+            saved.as_object_mut().unwrap().remove("native_inventory");
+        }
+        let save: BnSave = serde_json::from_value(saved).unwrap();
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        let can = w
+            .instances()
+            .find(|it| w.item_id(it.kind) == "can_drink")
+            .unwrap()
+            .id;
+        let soda = w.contents(can).unwrap();
+        assert_eq!(w.apply(Action::Consume(can)), Outcome::Consumed(soda.kind));
+        assert_eq!(
+            w.item_id(w.instance(can).unwrap().kind),
+            if native {
+                "can_drink_unsealed"
+            } else {
+                "can_drink"
+            }
+        );
+        let mut resumed = fresh();
+        resumed.import_bn_save(&save).unwrap();
+        resumed
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(bytes(&resumed), bytes(&w));
+    }
+}
+
+/// The opened form of an aluminum can can hold its existing drink but
+/// cannot be refilled. Empty factory containers migrate just as in BN.
+#[test]
+fn native_inventory_opened_can_keeps_its_last_serving() {
+    let mut source = fixture();
+    source["player"]["inv"] = json!([
+        {"typeid":"can_drink_unsealed","contents":{"items":[{"typeid":"milk","charges":1,"rot":6543}]}},
+        {"typeid":"jar_glass_sealed"}
+    ]);
+    let save = BnSave::parse(&encoded(source), data()).unwrap();
+    let mut w = fresh();
+    w.import_bn_save(&save).unwrap();
+    let can = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "can_drink_unsealed")
+        .unwrap()
+        .id;
+    let opened = w.contents(can).unwrap();
+    assert_eq!(w.food(can).unwrap().age_seconds, 6543);
+    assert!(!w.food(can).unwrap().preserved);
+    assert_eq!(w.remaining_charges(can, opened.kind), 0);
+    assert!(w.instances().any(|it| w.item_id(it.kind) == "jar_glass"));
+    let mut restored = fresh();
+    restored.import_bn_save(&save).unwrap();
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&restored), bytes(&w));
+}
+
+/// Negative timestamps are allowed only for native, perishable contents
+/// and must fit BN's rot clock. Test the source and live checkpoint paths.
+#[test]
+fn native_inventory_rejects_impossible_clocks_atomically() {
+    let mut input = fixture();
+    input["player"]["inv"] =
+        json!([{"typeid":"apple","rot":1312},{"typeid":"aspirin","charges":7}]);
+    let save = BnSave::parse(&encoded(input), data()).unwrap();
+    let mut w = fresh();
+    w.import_bn_save(&save).unwrap();
+    let initial = bytes(&w);
+    for (kind, age) in [
+        ("apple", 1_i64),
+        ("apple", -214748364800),
+        ("aspirin", -100),
+    ] {
+        let mut bad: Value = serde_json::from_slice(&initial).unwrap();
+        let obj = bad["inventory"]["carried"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .map(|row| &mut row["object"])
+            .find(|obj| obj["kind"] == kind)
+            .unwrap();
+        obj["born_at"] = json!(age);
+        assert!(w
+            .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+            .is_err());
+        assert_eq!(bytes(&w), initial);
+    }
+    let mut legacy = serde_json::to_value(&save).unwrap();
+    legacy.as_object_mut().unwrap().remove("native_inventory");
+    assert!(serde_json::from_value::<BnSave>(legacy)
+        .unwrap()
+        .validate()
+        .is_err());
+    let mut forged = serde_json::to_value(&save).unwrap();
+    let med = forged["profile"]["items"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|it| it["id"] == "aspirin")
+        .unwrap();
+    med["rot_seconds"] = json!(10);
+    let mut empty = fresh();
+    let before = bytes(&empty);
+    assert!(empty
+        .import_bn_save(&serde_json::from_value(forged).unwrap())
+        .is_err());
+    assert_eq!(before, bytes(&empty));
+}
+
+/// BN omits the charge field when an integral tool is dry. A fresh
+/// catalog tool would have 500 units. Check both saved balances, reject
+/// an armed timed item and keep the separated contents of a medicine jar.
+#[test]
+fn native_inventory_empty_tools_never_refill_during_import() {
+    let mut source = fixture();
+    source["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    source["player"]["inv"] = json!([{"typeid":"soldering_ethanol"},{"typeid":"soldering_ethanol","charges":31},
+        {"typeid":"jar_glass_sealed","contents":{"items":[{"typeid":"aspirin","charges":7}]}},
+        {"typeid":"grenade"}]);
+    let save = BnSave::parse(&encoded(source.clone()), data()).unwrap();
+    let mut w = fresh();
+    w.import_bn_save(&save).unwrap();
+    let balances = |w: &World| {
+        w.instances()
+            .filter(|it| w.item_id(it.kind) == "soldering_ethanol")
+            .map(|it| w.tool_charges(it.id).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(balances(&w), vec![0, 31]);
+    assert!(w.instances().any(|it| w.item_id(it.kind) == "jar_glass"));
+    assert!(!w
+        .instances()
+        .any(|it| w.item_id(it.kind) == "jar_glass_sealed"));
+    let med = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "aspirin")
+        .unwrap();
+    assert_eq!(w.pack_charges(med.id), Some(7));
+    let mut copy = fresh();
+    copy.import_bn_save(&save).unwrap();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(balances(&copy), vec![0, 31]);
+    for unsafe_item in [
+        json!({"typeid":"grenade_act","active":true,"charges":3}),
+        json!({"typeid":"grenade_act","item_counter":3}),
+        json!({"typeid":"bottle_plastic","item_tags":["DIRTY"],"contents":{"items":[{"typeid":"water_clean","charges":1}]}}),
+    ] {
+        source["player"]["inv"] = json!([unsafe_item]);
+        assert!(
+            BnSave::parse(&encoded(source.clone()), data()).is_err(),
+            "{unsafe_item}"
+        );
+    }
+}

@@ -76,6 +76,11 @@ impl World<'_> {
             it.position.map_or(true, |p| self.can_access_items(p)),
             "inaccessible vessel"
         );
+        ensure!(
+            n > 0 && self.contents(id).is_some_and(|s| n <= s.charges),
+            "insufficient fuel"
+        );
+        self.open_vessel(id);
         let b = self.items.isolate(id);
         let stack = b.contents.as_mut().context("empty vessel")?;
         stack.charges = stack.charges.checked_sub(n).context("insufficient fuel")?;

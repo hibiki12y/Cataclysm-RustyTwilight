@@ -162,7 +162,15 @@ impl View {
                 _ => tr("섭취 불가", "Cannot consume").into(),
             }
         };
-        let fresh = self.language.freshness(food);
+        let fresh = if food.preserved {
+            format!(
+                "{}  {}",
+                tr("밀봉", "Sealed"),
+                self.language.freshness(food)
+            )
+        } else {
+            self.language.freshness(food)
+        };
         let color = if cost.is_none() {
             DANGER
         } else if food.freshness == Freshness::GoingBad {

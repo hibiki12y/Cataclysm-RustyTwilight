@@ -217,3 +217,32 @@ fn legacy_campaign_keeps_the_clock_without_metabolism_or_sleep() {
     game.key('1').unwrap();
     shows(&game, &[("60.00 s", "60.00 s"), ("08:01:00", "08:01:00")]);
 }
+
+/// Inspect imported milk and a rotten apple through normal inventory keys.
+/// Both languages must identify the seal and refuse the spoiled serving.
+#[test]
+fn native_inventory_marks_a_preserving_seal_in_both_languages() {
+    let (data, maps) = populated_catalog();
+    let source = serde_json::json!({"turn":43200,"player":{"name":"Lin","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,"worn":[{"typeid":"backpack"}],
+        "inv":[{"typeid":"apple","rot":579600},{"typeid":"jar_glass_sealed",
+        "contents":{"items":[{"typeid":"milk","charges":2,"rot":25200}]}}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{source}"), data).unwrap();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    game.replay(";/jar_glass_sealed.").unwrap();
+    shows(
+        &game,
+        &[("밀봉", "Sealed"), ("×2", "×2"), ("마시기", "Drink")],
+    );
+    game.replay(";;/apple.").unwrap();
+    shows(&game, &[("부패", "Rotten"), ("섭취 불가", "Spoiled")]);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}

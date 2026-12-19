@@ -371,11 +371,11 @@ impl World<'_> {
         let host = self.items.isolate(id);
         if self.needs.is_some() {
             host.born_at = if let Some(old) = old {
-                ((u128::from(host.born_at) * u128::from(old.charges)
-                    + u128::from(self.elapsed_moves) * u128::from(n))
-                    / u128::from(liquid.charges)) as u64
+                (host.born_at * i128::from(old.charges)
+                    + i128::from(self.elapsed_moves) * i128::from(n))
+                .div_euclid(i128::from(liquid.charges))
             } else {
-                self.elapsed_moves
+                i128::from(self.elapsed_moves)
             };
         }
         host.contents = Some(liquid);

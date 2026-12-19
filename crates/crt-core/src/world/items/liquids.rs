@@ -20,12 +20,60 @@ struct Pour {
 
 impl World<'_> {
     pub(in crate::world) fn remove_liquid_portions(&mut self, id: u64, portions: u16) {
+        self.open_vessel(id);
         let batch = self.items.isolate(id);
         let stack = batch.contents.as_mut().expect("reserved liquid");
         stack.charges -= portions;
         if stack.charges == 0 {
             batch.contents = None;
             batch.born_at = 0;
+        }
+    }
+
+    /// The first real withdrawal breaks a BN factory seal. Preserve the
+    /// physical id, the nested liquid and the time it had already aged.
+    pub(super) fn open_vessel(&mut self, id: u64) {
+        if !self.items.native_inventory {
+            return;
+        }
+        let Some((_, batch)) = self.items.batch(id) else {
+            return;
+        };
+        if batch.contents.is_none() {
+            return;
+        }
+        let Some(def) = self.item_definition(batch.kind) else {
+            return;
+        };
+        let Some(opened) = def
+            .unseals_into
+            .as_deref()
+            .and_then(|name| self.map.catalog().item_kind(name))
+        else {
+            return;
+        };
+        let preserved = def.preserves;
+        let q = self
+            .items
+            .quantities
+            .get_mut(&batch.kind)
+            .expect("existing vessel");
+        q.total -= 1;
+        if batch.position.is_none() {
+            q.carried -= 1;
+        }
+        let q = self.items.quantities.entry(opened).or_default();
+        q.total += 1;
+        if let Some(at) = batch.position {
+            self.items.remove_ground(at, batch.kind, 1);
+            self.items.add_ground(at, opened, 1);
+        } else {
+            q.carried += 1;
+        }
+        let vessel = self.items.isolate(id);
+        vessel.kind = opened;
+        if preserved {
+            vessel.born_at += i128::from(self.elapsed_moves);
         }
     }
 
@@ -91,13 +139,14 @@ impl World<'_> {
         self.insert_liquid(container, liquid, charges)
     }
 
-    /// Load the contents already inside a BN factory seal. This path is
-    /// never used for pouring or for refilling an empty container.
-    pub(super) fn place_sealed_drink(
+    /// Load an existing drink from a sealed or already opened BN package.
+    /// This does not make a non-resealable package refillable.
+    pub(super) fn place_factory_drink(
         &mut self,
         container: u64,
         liquid: Item,
         charges: u16,
+        opened: bool,
     ) -> Result<u64> {
         let host = self.instance(container).context("missing factory seal")?;
         let def = self
@@ -110,7 +159,11 @@ impl World<'_> {
             host.position.is_some()
                 && self.contents(container).is_none()
                 && !def.count_by_charges
-                && def.unseals_into.is_some()
+                && (if opened {
+                    def.opened_package && def.unseals_into.is_none()
+                } else {
+                    def.unseals_into.is_some()
+                })
                 && content.liquid
                 && content.count_by_charges
                 && charges > 0
@@ -130,7 +183,7 @@ impl World<'_> {
             .context("item instance ids exhausted")?;
         let host = self.items.isolate(container);
         if self.needs.is_some() {
-            host.born_at = self.elapsed_moves;
+            host.born_at = i128::from(self.elapsed_moves);
         }
         host.contents = Some(LiquidStack {
             id,
@@ -235,6 +288,7 @@ impl World<'_> {
 
     pub(in crate::world) fn pour(&mut self, from: u64, to: u64) -> Result<Item, Outcome> {
         let pour = self.plan_pour(from, to)?;
+        self.open_vessel(from);
         let source = self.items.isolate(from);
         let born = source.born_at;
         source.contents = pour.source;
@@ -244,8 +298,8 @@ impl World<'_> {
         let target = self.items.isolate(to);
         // Combining a fresh drink with old contents must not reset its age.
         target.born_at = if let Some(old) = target.contents {
-            ((u128::from(target.born_at) * u128::from(old.charges) + u128::from(born))
-                / u128::from(pour.destination.charges)) as u64
+            (target.born_at * i128::from(old.charges) + born)
+                .div_euclid(i128::from(pour.destination.charges))
         } else {
             born
         };

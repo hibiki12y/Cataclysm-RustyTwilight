@@ -82,8 +82,9 @@ pub enum CampaignRules {
     SpellEffects,
     PowerNetworks,
     Thermoregulation,
-    #[default]
     VehicleHazards,
+    #[default]
+    NativeInventory,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

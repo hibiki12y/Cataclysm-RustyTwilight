@@ -23,6 +23,8 @@ pub struct FoodState {
     pub portions: u16,
     pub age_seconds: u64,
     pub freshness: Freshness,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub preserved: bool,
     pub stats: FoodStats,
 }
 
@@ -57,7 +59,14 @@ impl World<'_> {
             },
             |l| l.charges,
         );
-        let age_seconds = (self.elapsed_moves - batch.born_at) / u64::from(crate::MOVES_PER_TURN);
+        let paused = self.items.native_inventory
+            && child.is_some()
+            && self
+                .item_definition(batch.kind)
+                .is_some_and(|d| d.preserves && d.unseals_into.is_some());
+        let clock = if paused { 0 } else { self.elapsed_moves };
+        let age_seconds =
+            ((i128::from(clock) - batch.born_at) / i128::from(crate::MOVES_PER_TURN)) as u64;
         let shelf = stats.spoils_seconds;
         let freshness = if shelf == 0 {
             Freshness::Stable
@@ -76,6 +85,7 @@ impl World<'_> {
             portions,
             age_seconds,
             freshness,
+            preserved: paused,
             stats,
         })
     }
@@ -152,6 +162,7 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn remove_portion(&mut self, id: u64, food: FoodState) {
+        self.open_vessel(id);
         let batch = self.items.isolate(id);
         if let Some(mut stack) = batch.contents {
             stack.charges -= 1;

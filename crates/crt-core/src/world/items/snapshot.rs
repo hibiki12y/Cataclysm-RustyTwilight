@@ -14,7 +14,7 @@ use crate::{fingerprint::Fingerprint, Catalog, Map, Point, Side};
 
 const MAX_OBJECTS: u64 = 1 << 20;
 
-fn is_zero(n: &u64) -> bool {
+fn is_zero(n: &i128) -> bool {
     *n == 0
 }
 
@@ -47,7 +47,7 @@ struct Object {
     charges: Option<u32>,
     damage: u32,
     #[serde(default, skip_serializing_if = "is_zero")]
-    born_at: u64,
+    born_at: i128,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -140,6 +140,9 @@ impl World<'_> {
             add(resolve(data, &bomb.item_id)?);
         }
         let mut hash = Fingerprint::new();
+        if self.items.native_inventory {
+            hash.record(&"BN item state")?;
+        }
         if self.needs.is_some() {
             hash.record(&data.needs_rates())?;
         }
@@ -147,6 +150,18 @@ impl World<'_> {
             let definition = self.item_definition(kind);
             if self.smart_purification_enabled() {
                 hash.record(&definition.map(|d| d.soft))?;
+            }
+            if self.items.native_inventory {
+                hash.record(&definition.map(|d| {
+                    (
+                        d.preserves,
+                        d.opened_package,
+                        &d.unseals_into,
+                        d.unseals_into
+                            .as_deref()
+                            .and_then(|name| data.item_definition(name)),
+                    )
+                }))?;
             }
             if self.training.is_some() {
                 hash.record(
@@ -259,7 +274,8 @@ impl World<'_> {
         ensure!(
             obj.born_at == 0
                 || (self.needs.is_some()
-                    && obj.born_at <= self.elapsed_moves
+                    && obj.born_at <= i128::from(self.elapsed_moves)
+                    && (obj.born_at >= 0 || self.items.native_inventory)
                     && (obj.liquid.is_some() || data.food_stats(kind).is_some())),
             "invalid food age"
         );
@@ -303,7 +319,9 @@ impl World<'_> {
             ensure!(
                 !host.count_by_charges
                     && batch.units() == 1
-                    && (slot.seals || host.unseals_into.is_some())
+                    && (slot.seals
+                        || host.unseals_into.is_some()
+                        || self.items.native_inventory && host.opened_package)
                     && slot.watertight
                     && content.liquid
                     && content.count_by_charges
@@ -317,6 +335,22 @@ impl World<'_> {
                 kind: liquid,
                 charges: *charges,
             });
+        }
+        if batch.born_at < 0 {
+            let edible = batch.contents.map_or(kind, |liquid| liquid.kind);
+            ensure!(
+                batch.born_at >= -(i128::from(i32::MAX) * i128::from(crate::MOVES_PER_TURN))
+                    && data
+                        .food_stats(edible)
+                        .is_some_and(|s| s.spoils_seconds > 0),
+                "invalid imported food age"
+            );
+        }
+        if self.items.native_inventory
+            && def.is_some_and(|d| d.preserves && d.unseals_into.is_some())
+            && batch.contents.is_some()
+        {
+            ensure!(batch.born_at <= 0, "invalid sealed food age");
         }
         let q = self.items.quantities.entry(kind).or_default();
         q.total = q
@@ -457,6 +491,7 @@ impl World<'_> {
             );
         }
         self.items = Items {
+            native_inventory: self.items.native_inventory,
             craft: saved.craft.clone(),
             last_id: saved.last_id,
             ..Default::default()

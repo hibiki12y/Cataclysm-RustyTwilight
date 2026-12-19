@@ -18,6 +18,9 @@ pub struct StartingItem {
     /// Whole wear increments for a single item from a native save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damage: Option<u32>,
+    /// Native BN accumulated rot of the food or contained drink in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rot_seconds: Option<u32>,
     pub charges: Option<u32>,
     pub ammo: Option<String>,
     /// An existing detachable magazine. Do not substitute another compatible size.

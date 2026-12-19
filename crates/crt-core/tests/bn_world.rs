@@ -1811,3 +1811,45 @@ fn native_power_blackout_waits_for_a_live_wire() {
     );
     assert_eq!(w.grid().unwrap().stored_kj, 42);
 }
+
+/// At turn zero one cellar fruit is already spoiled and a second fruit on
+/// the surface is still fresh. Changing floors cannot reset either clock.
+#[test]
+fn native_inventory_ages_parked_floors_without_the_source() {
+    use crt_core::{overmap::Vertical, Freshness};
+    let files = native_column();
+    edit_native(&files, "test.sav", |s| s["active_monsters"] = json!([]));
+    for (path, rot) in [(MAP, 10800), ("maps/-1.-1.-1/-1.-1.-1.map", 579600)] {
+        let path = files.0.join(path);
+        let mut m: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        m[0]["items"] = json!([6,5,[{"typeid":"apple","rot":rot,"charges":1}]]);
+        fs::write(path, m.to_string()).unwrap();
+    }
+    let save = files.load().unwrap();
+    drop(files);
+    let mut w = layered(&save);
+    let apple = |w: &World| {
+        w.instances()
+            .find(|it| it.position.is_some() && w.item_id(it.kind) == "apple")
+            .unwrap()
+            .id
+    };
+    let id = apple(&w);
+    assert_eq!(w.food(id).unwrap().age_seconds, 10800);
+    w.travel_native(Vertical::Down).unwrap();
+    w.advance_time(32100).unwrap();
+    let cellar = apple(&w);
+    assert_ne!(cellar, id);
+    assert_eq!(w.food(cellar).unwrap().freshness, Freshness::Rotten);
+    let mut resumed = layered(&save);
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(resumed.food(cellar), w.food(cellar));
+    resumed.travel_native(Vertical::Up).unwrap();
+    assert_eq!(apple(&resumed), id);
+    assert_eq!(
+        resumed.food(id).unwrap().age_seconds,
+        10800 + resumed.elapsed_moves() / 100
+    );
+}

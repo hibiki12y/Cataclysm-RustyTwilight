@@ -272,6 +272,8 @@ impl Start<'_> {
                         == (self.campaign_rules >= CampaignRules::NativeActors)
                     && save.includes_missions()
                         == (self.campaign_rules >= CampaignRules::NativeMissions)
+                    && save.includes_native_inventory()
+                        == (self.campaign_rules >= CampaignRules::NativeInventory)
                     && self.character.is_none()
                     && self.ranged_kit.is_none()
                     && self.injury_start.and_then(|start| start.wound).is_none(),

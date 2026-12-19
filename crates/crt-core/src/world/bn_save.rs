@@ -56,6 +56,8 @@ pub struct BnSave {
     progress: Option<progress::Progress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     missions: Option<Journal>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_inventory: bool,
     warnings: BTreeSet<String>,
 }
 
@@ -200,10 +202,73 @@ impl Inventory<'_> {
                 }
             }
         }
-        if row["rot"].as_i64().unwrap_or(0) > 0 {
-            self.warnings.insert(format!("{name}: item age reset"));
+        let kind = self.data.item_kind(name).context("missing BN item")?;
+        let food = self.data.food_stats(kind);
+        let active = row
+            .get("active")
+            .map(bool::deserialize)
+            .transpose()?
+            .unwrap_or(false);
+        let counter = row
+            .get("item_counter")
+            .map(i32::deserialize)
+            .transpose()?
+            .unwrap_or(0);
+        if active || counter != 0 {
+            ensure!(
+                !def.flags.contains("BOMB") && self.data.explosion_stats(kind).is_none(),
+                "a live BN explosive cannot be imported safely: {name}"
+            );
+            if food.is_none() {
+                self.warnings
+                    .insert("Active tools and non-food item timers are not resumed.".into());
+            }
         }
+        let edible = def.kind == "COMESTIBLE" || food.is_some();
+        let poison = row
+            .get("poison")
+            .map(i32::deserialize)
+            .transpose()?
+            .unwrap_or(0);
+        let tags = row
+            .get("item_tags")
+            .map(Vec::<String>::deserialize)
+            .transpose()?
+            .unwrap_or_default();
+        ensure!(
+            tags.len() <= 256
+                && tags
+                    .iter()
+                    .all(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)),
+            "invalid BN item tags"
+        );
         let inner = children(row)?;
+        let hazard = tags.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "DIRTY" | "FILTHY" | "HIDDEN_POISON" | "HIDDEN_HALLU" | "RADIOACTIVE"
+            )
+        });
+        ensure!(
+            (!edible && inner.is_empty()) || (poison == 0 && !hazard),
+            "unsafe BN food or medicine cannot be imported: {name}"
+        );
+        if hazard
+            || tags
+                .iter()
+                .any(|s| matches!(s.as_str(), "FROZEN" | "COLD" | "HOT" | "WET"))
+        {
+            self.warnings.insert(
+                "Temperature, moisture and non-food contamination tags are not simulated.".into(),
+            );
+        }
+        if let Some(rot) = row.get("rot") {
+            let n = i32::deserialize(rot).context("invalid BN accumulated rot")?;
+            ensure!(n >= 0, "negative BN accumulated rot");
+            if n > 0 && food.is_some_and(|f| f.spoils_seconds > 0) {
+                gear.rot_seconds = Some(n as u32);
+            }
+        }
         if let Some(cell) = def.battery {
             if let [child] = inner {
                 ensure!(
@@ -219,7 +284,6 @@ impl Inventory<'_> {
             gear.charges = Some(charges);
             return Ok(gear);
         }
-        let kind = self.data.item_kind(name).context("missing BN item")?;
         let gun = self.data.gun_stats(kind);
         let mag = self.data.magazine_stats(kind);
         if gun.is_some() || mag.is_some() {
@@ -309,7 +373,7 @@ impl Inventory<'_> {
                 let n = u16::try_from(item.charges.context("missing liquid count")?)?;
                 ensure!(
                     n > 0
-                        && (slot.seals || def.unseals_into.is_some())
+                        && (slot.seals || def.unseals_into.is_some() || def.opened_package)
                         && slot.watertight
                         && content.volume_for(n) <= slot.capacity_ml,
                     "invalid liquid stack"
@@ -318,13 +382,35 @@ impl Inventory<'_> {
                     self.warnings
                         .insert("Liquid container wear was omitted.".into());
                 }
-                if !slot.seals {
+                if !slot.seals && def.unseals_into.is_none() {
+                    item.flags.insert("bn_opened".into());
+                } else if !slot.seals {
                     item.flags.insert("bn_sealed".into());
-                    self.warnings.insert("Sealed drinks retain their contents but do not change container type when opened.".into());
+                    let opened = def
+                        .unseals_into
+                        .as_deref()
+                        .and_then(|id| self.data.item_definition(id))
+                        .context("unknown BN opened vessel")?;
+                    ensure!(
+                        opened
+                            .container
+                            .is_some_and(|s| s.watertight && content.volume_for(n) <= s.capacity_ml)
+                            && opened.unseals_into.is_none(),
+                        "invalid opened BN vessel"
+                    );
                 }
                 item.container = Some(name.into());
                 return Ok(item);
             }
+        }
+        // Empty sealed packages migrate in BN on load. Separating solid
+        // contents also opens the package, leaving the real reusable vessel.
+        if let Some(opened) = &def.unseals_into {
+            ensure!(
+                self.data.item_kind(opened).is_some(),
+                "unknown BN opened vessel"
+            );
+            gear.id.clone_from(opened);
         }
         if !inner.is_empty() {
             self.warnings
@@ -338,10 +424,11 @@ impl Inventory<'_> {
             let n = gear.charges.unwrap_or(u32::from(def.default_charges));
             ensure!((1..=u32::from(u16::MAX)).contains(&n), "invalid BN stack");
         } else if def.tool_capacity > 0 {
-            ensure!(
-                gear.charges.unwrap_or(0) <= def.tool_capacity,
-                "tool over capacity"
-            );
+            // BN omits a zero charge count. The catalog initial_charges
+            // apply to a newly spawned tool, not to a depleted saved one.
+            let fuel = gear.charges.unwrap_or(0);
+            ensure!(fuel <= def.tool_capacity, "tool over capacity");
+            gear.charges = Some(fuel);
         }
         Ok(gear)
     }
@@ -523,6 +610,7 @@ impl BnSave {
         }
         let save = Self {
             version,
+            native_inventory: true,
             nearby: None,
             wiring: None,
             floors: None,
@@ -562,12 +650,16 @@ impl BnSave {
             remaining: &mut usize,
             depth: u8,
             native: bool,
+            inventory: bool,
         ) -> Result<()> {
             for item in items {
                 *remaining = remaining.checked_sub(1).context("too many BN items")?;
                 ensure!(
                     depth < 24
                         && item.count == 1
+                        && item
+                            .rot_seconds
+                            .map_or(true, |n| inventory && (1..=i32::MAX as u32).contains(&n))
                         && item
                             .damage
                             .map_or(true, |n| native && n > 0 && item.container.is_none())
@@ -584,11 +676,11 @@ impl BnSave {
                             id.as_str(),
                             "auto_wield" | "no_auto_equip"
                         ) || (native
-                            && id == "bn_sealed"
+                            && (id == "bn_sealed" || inventory && id == "bn_opened")
                             && item.container.is_some())),
                     "invalid imported BN equipment"
                 );
-                gear(&item.contents, remaining, depth + 1, native)?;
+                gear(&item.contents, remaining, depth + 1, native, inventory)?;
             }
             Ok(())
         }
@@ -659,19 +751,46 @@ impl BnSave {
                 }
             }
             for stack in area.carried_stacks() {
-                gear(stack, &mut remaining, 0, self.includes_actors())?;
+                gear(
+                    stack,
+                    &mut remaining,
+                    0,
+                    self.includes_actors(),
+                    self.native_inventory,
+                )?;
             }
             for vehicle in &area.fleet {
-                gear(&vehicle.cargo, &mut remaining, 0, self.includes_actors())?;
+                gear(
+                    &vehicle.cargo,
+                    &mut remaining,
+                    0,
+                    self.includes_actors(),
+                    self.native_inventory,
+                )?;
             }
             for (_, items) in &area.ground {
-                gear(items, &mut remaining, 0, self.includes_actors())?;
+                gear(
+                    items,
+                    &mut remaining,
+                    0,
+                    self.includes_actors(),
+                    self.native_inventory,
+                )?;
             }
         }
         if let Some(progress) = &self.progress {
             progress.validate(self)?;
         }
-        gear(&p.items, &mut 4096, 0, self.includes_actors())
+        gear(
+            &p.items,
+            &mut 4096,
+            0,
+            self.includes_actors(),
+            self.native_inventory,
+        )
+    }
+    pub fn includes_native_inventory(&self) -> bool {
+        self.native_inventory
     }
     /// Older CRT imports lack both the initial dose and map readings.
     pub fn radiation(&self) -> Option<u16> {
@@ -726,6 +845,7 @@ impl World<'_> {
         );
         save.validate()?;
         let mut next = self.clone();
+        next.items.native_inventory = save.native_inventory;
         let equipment = next.equip_profile(&save.profile)?;
         next.enable_needs()?;
         if let Some(actors) = &save.actors {

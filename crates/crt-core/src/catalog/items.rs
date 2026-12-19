@@ -81,6 +81,12 @@ pub struct ItemDefinition {
     /// becoming an empty, refillable vessel.
     #[serde(skip)]
     pub(crate) unseals_into: Option<String>,
+    #[serde(skip)]
+    pub(crate) preserves: bool,
+    /// This is the opened form of a factory package, even if the lid
+    /// cannot be put back on after opening.
+    #[serde(skip)]
+    pub(crate) opened_package: bool,
     /// Integrated tools keep a charge level independent of their mass.
     #[serde(skip)]
     pub tool_capacity: u32,
@@ -507,8 +513,14 @@ impl Sources {
         }
         let mut catalog = ItemCatalog::default();
         let materials = self.materials.resolve()?;
+        let opened = self
+            .concrete
+            .values()
+            .filter_map(|source| source.definition.unseals_into.clone())
+            .collect::<BTreeSet<_>>();
         let mut next = 0_u32;
         for (id, mut loaded) in self.concrete {
+            loaded.definition.opened_package = opened.contains(&id);
             let item = if let Some(item) = builtin(&id) {
                 item
             } else {
@@ -899,6 +911,11 @@ impl Loaded {
             }
         }
         for slot in std::iter::once(record).chain(record.get("container_data")) {
+            if let Some(preserves) = slot.get("preserves") {
+                def.preserves = preserves
+                    .as_bool()
+                    .context("invalid food preservation flag")?;
+            }
             if let Some(opened) = slot.get("unseals_into").and_then(Value::as_str) {
                 def.unseals_into = (opened != "null" && !opened.is_empty()).then(|| opened.into());
             }

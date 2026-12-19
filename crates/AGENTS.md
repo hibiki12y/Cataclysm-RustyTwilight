@@ -262,3 +262,6 @@
   serum both reduce fatigue. Keep all four IV costs signed and check
   the needs bounds after injecting and restoring a rested survivor.
   Exercise the signed cost preview in the client as well as the core.
+- Distinguish an imported tool without a charge count from a newly
+  spawned tool. Verify that an empty reader rejects the scan and that a
+  charged one pays ten units per book just once across a restart.
