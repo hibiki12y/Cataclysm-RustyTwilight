@@ -483,6 +483,13 @@
   still spawn and the broker cannot offer an already completed stage.
 - Check the concrete items behind every alternative in a mission.
   A missing bow_saw must not hide a valid saw or misc_repairkit.
+- Compare ACT_TRAIN on whole BN ticks, including its last partial award.
+  Split at 30 seconds, interrupt on the final tick with a nearby hostile,
+  then resume. Check both the instructor's next offer and the student's
+  experience. No credit or repeat report should appear on resumption.
+- Check new menu shortcuts through Session::key and both live clients.
+  R restarts play even in a conversation. Save with a reward selected,
+  then use Z to resume the lesson and verify that R still restarts.
 - Place test donations on an accessible neighboring square. Initial
   item placement rejects the player's square. Pick up the physical item
   before donating it and verify the recipient's faction after loading.

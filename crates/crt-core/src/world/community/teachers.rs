@@ -143,19 +143,11 @@ impl World<'_> {
     /// imported resident with no listed skills or reveal a distant actor.
     pub fn teachable_skills(&self, id: u32) -> Option<Vec<TeacherSkill<'_>>> {
         let c = self.community.as_ref()?;
-        let seed = c.teacher_seed?;
         self.can_talk(id).ok()?;
         let npc = self.npc(id)?;
-        let class = &c.data.templates().get(&npc.template)?.class;
-        let source = &c.data.classes().get(class)?.teacher;
-        let mut rolls = Random(seed ^ 0x7465_6163_6865_7273 ^ u64::from(id));
         Some(
-            c.data
-                .0
-                .skills
-                .iter()
-                .filter_map(|(id, name)| {
-                    let teacher = source.level(id, &mut rolls)?;
+            c.teacher_levels(npc)?
+                .filter_map(|(id, name, teacher)| {
                     let student = self.skill(id);
                     (teacher > student).then_some(TeacherSkill {
                         id,
@@ -166,6 +158,24 @@ impl World<'_> {
                 })
                 .collect(),
         )
+    }
+}
+
+impl super::Community {
+    /// The live menu and the event validator must draw every skill in the
+    /// same order, including entries hidden after the student levels up.
+    pub(super) fn teacher_levels(
+        &self,
+        npc: &super::Npc,
+    ) -> Option<impl Iterator<Item = (&str, &str, u8)> + '_> {
+        let seed = self.teacher_seed?;
+        let class = &self.data.templates().get(&npc.template)?.class;
+        let source = &self.data.classes().get(class)?.teacher;
+        let mut rolls = Random(seed ^ 0x7465_6163_6865_7273 ^ u64::from(npc.id));
+        Some(self.data.0.skills.iter().filter_map(move |(id, name)| {
+            let level = source.level(id, &mut rolls)?;
+            Some((id.as_str(), name.as_str(), level))
+        }))
     }
 }
 

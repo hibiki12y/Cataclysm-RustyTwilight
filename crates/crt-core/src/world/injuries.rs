@@ -764,23 +764,38 @@ impl World<'_> {
     /// Advance an explicit amount of world time, in hundredths of a second.
     /// Unlike an action cost, this duration is already adjusted for speed.
     pub fn advance_time(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, false, false)
+        self.advance_interval(moves, None, false).map(drop)
     }
 
     pub(super) fn advance_activity(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, true, false)
+        self.advance_guided_activity(moves, |_| true).map(drop)
+    }
+
+    /// Return false when the activity was interrupted, even on its last
+    /// tick. A participant who moves out of reach ends the current session.
+    pub(super) fn advance_guided_activity(
+        &mut self,
+        moves: u32,
+        available: impl Fn(&Self) -> bool,
+    ) -> Result<bool> {
+        self.advance_interval(moves, Some(&available), false)
     }
 
     /// After entering a new zone, pay the crossing and resolve the actual
     /// landing. Keep the damage report, even if a mine kills the survivor.
     pub fn advance_travel(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, false, true)
+        self.advance_interval(moves, None, true).map(drop)
     }
 
-    fn advance_interval(&mut self, mut moves: u32, working: bool, landing: bool) -> Result<()> {
+    fn advance_interval(
+        &mut self,
+        mut moves: u32,
+        working: Option<&dyn Fn(&Self) -> bool>,
+        landing: bool,
+    ) -> Result<bool> {
         ensure!(self.hp > 0, "the survivor is dead");
         if moves == 0 {
-            return Ok(());
+            return Ok(true);
         }
         self.clear_action_feedback();
         let load = self.load();
@@ -797,7 +812,7 @@ impl World<'_> {
             // fatal mine. Both still pay for completing the crossing.
             if self.hp == 0 {
                 self.advance_clock(Outcome::Waited, 0, moves, load);
-                return Ok(());
+                return Ok(false);
             }
         }
         while moves > 0 && self.hp > 0 {
@@ -828,8 +843,9 @@ impl World<'_> {
                 p.x.abs_diff(self.player.x).max(p.y.abs_diff(self.player.y)) <= 5 && self.can_see(p)
             };
             let symptoms = self.symptom_cost_since(start);
-            let interrupted = working
-                && (symptoms > 0
+            let interrupted = working.is_some_and(|available| {
+                !available(self)
+                    || symptoms > 0
                     || self.damage_taken > 0
                     || self.trap_alert()
                     || self.blocked_damage > 0
@@ -839,13 +855,14 @@ impl World<'_> {
                     || self.zombies.iter().any(|m| {
                         m.attitude(self.player) == crate::MonsterAttitude::Attack
                             && nearby(m.position)
-                    }));
+                    })
+            });
             if self.woke_up() || interrupted || self.vomit_woke_sleeper(start) || self.passed_out()
             {
-                break;
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(self.hp > 0)
     }
 
     pub(super) fn advance_injuries(&mut self, moves: u32, now: u64) {

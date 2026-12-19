@@ -41,6 +41,36 @@ impl World<'_> {
         earned
     }
 
+    /// Finish a skill selected from the teacher's offers. BN train_finish
+    /// calls SkillLevel::train directly, without another practice roll,
+    /// focus drain, practice timestamp update or time charge.
+    pub fn finish_skill_lesson(&mut self, skill: &str, initial_level: u8) -> Result<u32> {
+        ensure!(self.hp > 0, "the survivor is dead");
+        let training = self.training.as_mut().context("training disabled")?;
+        ensure!(
+            !skill.trim().is_empty()
+                && skill.len() <= 128
+                && !skill.chars().any(char::is_control)
+                && skill != "weapon"
+                && (training.skills.len() < 4096 || training.skills.contains_key(skill)),
+            "invalid lesson skill"
+        );
+        ensure!(
+            initial_level < 10 && training.level(skill) == initial_level,
+            "lesson skill level changed or at maximum"
+        );
+        let earned = 100 * (u32::from(initial_level) + 1);
+        training.experience = training
+            .experience
+            .checked_add(u64::from(earned))
+            .context("skill XP overflow")?;
+        training.apply_exercise(skill, earned);
+        if skill == "melee" {
+            self.survivor.as_mut().expect("training survivor").melee = training.level(skill);
+        }
+        Ok(earned)
+    }
+
     pub fn adjust_morale(&mut self, points: i16) {
         if let Some(training) = &mut self.training {
             training.adjust_morale(points);

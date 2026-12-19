@@ -31,6 +31,7 @@ pub enum CommunityInput {
     Complete,
     Volunteer,
     Teach,
+    Train,
     Abandon,
     Buy,
     Sell,
@@ -53,6 +54,7 @@ impl CommunityInput {
             Complete => 'c',
             Volunteer => 'u',
             Teach => 'y',
+            Train => 'z',
             Abandon => 'x',
             Buy => 'b',
             Sell => 's',
@@ -263,9 +265,17 @@ impl CommunityMenu {
         !self.field && world.teacher_skills_enabled() && world.npc_in_reach(npc)
     }
 
+    pub(crate) fn can_train(&self, world: &World, npc: &Npc) -> bool {
+        self.can_browse_skills(world, npc)
+            && (world.pending_lesson(npc.id).is_some()
+                || world.offers_lesson(npc.id, self.quest_index))
+    }
+
     fn len(&self, game: &Mission, npc: &Npc) -> usize {
         let world = &game.world;
-        if self.input == CommunityInput::Teach {
+        if self.input == CommunityInput::Train && world.pending_lesson(npc.id).is_some() {
+            1
+        } else if matches!(self.input, CommunityInput::Teach | CommunityInput::Train) {
             world.teachable_skills(npc.id).map_or(0, |rows| rows.len())
         } else if self.input.trade() {
             self.goods(world, npc).len()
@@ -360,6 +370,12 @@ impl CommunityMenu {
         if self.input == CommunityInput::Teach && !self.can_browse_skills(world, npc) {
             return false;
         }
+        if self.input == CommunityInput::Train
+            && (!self.can_train(world, npc)
+                || (world.pending_lesson(npc.id).is_some() && self.quest_index != 0))
+        {
+            return false;
+        }
         if self.input == CommunityInput::Volunteer
             && !world.can_decline_payment(npc.id, self.quest_index)
         {
@@ -391,12 +407,20 @@ impl CommunityMenu {
             Settle => NpcAction::Settle,
             Forage => NpcAction::Forage,
             Accept => NpcAction::Accept,
-            Complete | Volunteer => {
+            Train if game.world.pending_lesson(npc.id).is_some() => NpcAction::ResumeLesson,
+            Complete | Volunteer | Train => {
                 let skills = game
                     .training()
                     .map(|t| t.skills.clone())
                     .unwrap_or_default();
-                if self.input == Volunteer {
+                if self.input == Train {
+                    let skill = game
+                        .world
+                        .teachable_skills(npc.id)
+                        .and_then(|rows| rows.get(self.index).map(|r| r.id.to_owned()))
+                        .context("no selected skill")?;
+                    NpcAction::Train { skills, skill }
+                } else if self.input == Volunteer {
                     NpcAction::Volunteer { skills }
                 } else {
                     NpcAction::Complete { skills }
@@ -607,7 +631,9 @@ impl Session<'_> {
                     "n".repeat(menu.quest_index),
                     menu.input.key()
                 );
-                if menu.input.trade() {
+                if menu.input == Train {
+                    command.push_str(&"j".repeat(menu.index));
+                } else if menu.input.trade() {
                     command.push_str(&(menu.index + 1).to_string());
                 }
                 command.push('.');
@@ -631,11 +657,24 @@ impl Session<'_> {
                 };
                 let input = [
                     Talk, Persuade, Intimidate, Mission, Follow, Guard, Settle, Forage, Accept,
-                    Complete, Volunteer, Teach, Abandon, Buy, Sell, Donate,
+                    Complete, Volunteer, Teach, Train, Abandon, Buy, Sell, Donate,
                 ]
                 .into_iter()
                 .find(|i| i.key() == key)
                 .context("choose a conversation action")?;
+                ensure!(
+                    input != Train || menu.can_train(world, npc),
+                    "no reward lesson"
+                );
+                let continuing = input == Train && world.pending_lesson(npc.id).is_some();
+                let index = if !continuing
+                    && matches!((menu.input, input), (Teach, Train) | (Train, Teach))
+                {
+                    menu.index
+                } else {
+                    0
+                };
+                let quest_index = if continuing { 0 } else { quest_index };
                 ensure!(
                     input != Teach || menu.can_browse_skills(world, npc),
                     "no teacher available"
@@ -673,6 +712,7 @@ impl Session<'_> {
                     npc: menu.npc,
                     quest_index,
                     input,
+                    index,
                     ..Default::default()
                 };
             }
@@ -741,7 +781,14 @@ impl Session<'_> {
                     info["conversation"]["advice"] = json!(def.advice);
                 }
             }
-            if menu.input == CommunityInput::Teach {
+            if menu.can_train(world, npc) {
+                info["can_train"] = json!(true);
+            }
+            if menu.input == CommunityInput::Train && world.pending_lesson(npc.id).is_some() {
+                let lesson = world.pending_lesson(npc.id).expect("pending");
+                info["selected_skill"] = json!(lesson.skill);
+                info["remaining_moves"] = json!(world.lesson_duration(lesson));
+            } else if matches!(menu.input, CommunityInput::Teach | CommunityInput::Train) {
                 let rows = world.teachable_skills(npc.id).unwrap_or_default();
                 info["selected_skill"] = json!(rows.get(menu.index).map(|row| row.id));
                 info["teachable_skills"] = json!(rows);

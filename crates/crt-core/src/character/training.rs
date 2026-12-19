@@ -210,6 +210,16 @@ impl Training {
             return 0;
         }
         self.experience = self.experience.saturating_add(u64::from(earned));
+        self.apply_exercise(skill, earned);
+        let drain =
+            self.focus / 100 + u16::from(self.rolls.below(100) < u64::from(self.focus % 100));
+        self.focus = self.focus.saturating_sub(drain).max(1);
+        earned
+    }
+
+    /// Apply one already-priced award. SkillLevel::train discards any
+    /// excess exercise when this award crosses the next rank threshold.
+    pub(crate) fn apply_exercise(&mut self, skill: &str, earned: u32) {
         let needed = self.required(skill);
         let progress = self.practice.entry(skill.to_owned()).or_default();
         *progress = progress.saturating_add(earned);
@@ -218,10 +228,6 @@ impl Training {
             *rank += 1;
             *progress = 0;
         }
-        let drain =
-            self.focus / 100 + u16::from(self.rolls.below(100) < u64::from(self.focus % 100));
-        self.focus = self.focus.saturating_sub(drain).max(1);
-        earned
     }
 
     pub(crate) fn validate(&self, initial: &Self) -> Result<()> {

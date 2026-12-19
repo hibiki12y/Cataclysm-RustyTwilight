@@ -165,6 +165,8 @@ pub(super) struct Rules {
     pub trade_topics: super::chains::TradeTopics,
     #[serde(skip)]
     pub payment_terms: Option<super::events::payment::Terms>,
+    #[serde(skip)]
+    pub training_reward: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mission_chains: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -526,6 +528,17 @@ impl CommunityCatalog {
                 rules.trade_topics.read(&row);
                 if effects(&row["id"]).any(|id| id == "TALK_MISSION_SUCCESS") {
                     rules.payment_terms = super::events::payment::Terms::read(&row);
+                    // Accept the stock skill-training condition. A modified
+                    // response with extra effects requires its own handler.
+                    rules.training_reward = effects(&row["responses"]).any(|reply| {
+                        reply["topic"] == "TALK_TRAIN"
+                            && reply.get("effect").is_none()
+                            && reply["condition"]
+                                == serde_json::json!({
+                                    "and": ["mission_has_generic_rewards",
+                                        {"or": ["npc_train_skills", "npc_train_styles"]}]
+                                })
+                    });
                 }
                 if effects(&row["id"]).any(|id| id == "TALK_DESCRIBE_SUPPLYDROP_CHECK") {
                     rules.supply_topic = Some(row.clone());

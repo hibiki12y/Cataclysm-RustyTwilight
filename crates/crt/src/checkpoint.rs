@@ -163,6 +163,7 @@ enum Revision {
     MissionStanding,
     TeacherSkills,
     CampUpgrades,
+    MissionTraining,
 }
 
 impl Revision {
@@ -304,6 +305,7 @@ impl Revision {
             "0.143.0" => Self::MissionStanding,
             "0.144.0" => Self::TeacherSkills,
             "0.145.0" => Self::CampUpgrades,
+            "0.146.0" => Self::MissionTraining,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -804,6 +806,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::MissionStanding => Revision::MissionStanding,
             CampaignRules::TeacherSkills => Revision::TeacherSkills,
             CampaignRules::CampUpgrades => Revision::CampUpgrades,
+            CampaignRules::MissionTraining => Revision::MissionTraining,
         };
         ensure!(
             introduced <= revision,

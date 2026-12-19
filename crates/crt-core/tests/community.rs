@@ -1,4 +1,6 @@
 //! NPC placement, real inventory hand-ins, barter, combat and camp upkeep.
+#[path = "community/lesson.rs"]
+mod lesson;
 #[path = "community/payment.rs"]
 mod payment;
 #[path = "community/standing.rs"]

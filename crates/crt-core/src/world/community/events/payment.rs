@@ -166,16 +166,23 @@ impl World<'_> {
 
     /// Check that the last action displayed after loading agrees with the
     /// actual decision, even if the follow-up replaced the completed quest.
-    pub fn confirms_mission_payment(&self, npc: u32, mission: &str, at: u64, unpaid: bool) -> bool {
+    pub fn confirms_mission_payment(
+        &self,
+        npc: u32,
+        mission: &str,
+        at: u64,
+        unpaid: bool,
+        training: bool,
+    ) -> bool {
         let Some(events) = self
             .community
             .as_ref()
             .and_then(|c| c.state.events.as_ref())
         else {
-            return !unpaid;
+            return !unpaid && !training;
         };
         if events.payments.is_none() {
-            return !unpaid;
+            return !unpaid && !training;
         }
         events.history.iter().rev().any(|event| {
             event.giver == npc
@@ -183,6 +190,7 @@ impl World<'_> {
                 && event.phase == Phase::Report
                 && event.mission == mission
                 && event.unpaid == unpaid
+                && event.lesson.is_some() == training
         })
     }
 }

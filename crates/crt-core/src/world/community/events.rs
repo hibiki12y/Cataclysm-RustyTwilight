@@ -1,6 +1,9 @@
 //! BN assignment and report hooks run inside the same staged operation as
 //! the item exchange. The source journal is read only, including its uids.
 mod definition;
+mod lesson;
+pub(super) use lesson::Enrollment;
+pub use lesson::SkillLesson;
 pub(super) mod payment;
 mod pets;
 pub use payment::VolunteerOpinion;
@@ -60,6 +63,8 @@ pub(super) struct EventState {
     payments: Option<payment::Payments>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     standing: Option<standing::Standing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lessons: Option<BTreeMap<u32, SkillLesson>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -74,6 +79,8 @@ struct Step {
     pet_zone: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     unpaid: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lesson: Option<Enrollment>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -84,6 +91,7 @@ pub(super) enum Phase {
     Contact(u32),
     Vault(super::VaultTopic),
     Recruit,
+    Study(lesson::Study),
 }
 
 const BORIS: &str = "npctalk_var_mission_cleanup_promises_Boris_mission_1";
@@ -188,6 +196,7 @@ impl EventState {
             self.mission_success(id, faction, def.value)?;
         }
         self.apply_payment(step, def)?;
+        self.enroll(step, def)?;
         ensure!(
             step.pet_zone.is_some()
                 == (self.rewards.is_some() && def.events.rewards.pet(phase).is_some()),
@@ -210,7 +219,7 @@ impl EventState {
                 self.variables.contact(def, npc)?;
                 return Ok(None);
             }
-            Phase::Recruit => unreachable!("manual recruitment"),
+            Phase::Recruit | Phase::Study(_) => unreachable!("not a quest event"),
         };
         let mut duty = None;
         for effect in script {
@@ -304,6 +313,7 @@ impl World<'_> {
             rewards: None,
             payments: None,
             standing: None,
+            lessons: None,
         };
         for n in &c.state.npcs {
             if let Some(flags) = origin.residents.get(&n.template) {
@@ -340,13 +350,14 @@ impl World<'_> {
                     phase: Phase::Recruit,
                     pet_zone: None,
                     unpaid: false,
+                    lesson: None,
                 });
             }
         }
     }
 
     pub(super) fn mission_event(&mut self, id: u32, phase: Phase) -> Result<()> {
-        self.record_mission_event(id, phase, false)
+        self.record_mission_event(id, phase, false, None)
     }
 
     pub(super) fn record_mission_event(
@@ -354,6 +365,7 @@ impl World<'_> {
         id: u32,
         phase: Phase,
         unpaid: bool,
+        lesson: Option<Enrollment>,
     ) -> Result<()> {
         let c = self.community.as_mut().expect("community");
         let Some(s) = &mut c.state.events else {
@@ -369,6 +381,7 @@ impl World<'_> {
             mission: q.id.clone(),
             phase,
             unpaid,
+            lesson,
             pet_zone: (s.rewards.is_some() && def.events.rewards.pet(phase).is_some())
                 .then(|| n.zone.clone()),
         };

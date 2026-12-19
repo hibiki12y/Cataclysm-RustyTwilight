@@ -24,6 +24,7 @@ CASES = {
     "powers": ("", "..", ["--magical-nights"]),
     "world": ("", ".", []),
     "followup": ('"c', '."na.', ["--seed", "42"]),
+    "farm_lesson": ('a"yjz.', '"z."nc.', ["--seed", "42"]),
     "doctor": ('"c."n', 'a."nc.', ["--seed", "42"]),
     "empty_pockets": ('"a', ".", ["--seed", "42"]),
     "hunt": ('"m', "c.", ["--seed", "42"]),
@@ -298,6 +299,42 @@ def check_seats(initial, continued, driving):
         raise RuntimeError("a passenger failed to leave the stationary vehicle")
 
 
+def check_farm_lesson(initial, continued):
+    """The first job pays for tuition. The second grants credit after class."""
+    partial = initial["mission_lessons"]["1"]
+    graduate = continued["mission_lessons"]["1"]
+    teacher = continued["npcs"][0]
+    if not (
+        initial["bn_import"]["current_position"]
+        == continued["bn_import"]["current_position"]
+        == [2399, 2400, 0]
+        and partial["mission"] == "MISSION_REACH_FARM_HOUSE"
+        and partial["skill"] == graduate["skill"] == "speech"
+        and partial["teacher"] == 5
+        and partial["worked"] == 3000
+        and partial["xp"] == initial["training"]["experience"] == 0
+        and partial["finished_at"] is None
+        and initial["npcs"][0]["credit"] == 0
+        and initial["npcs"][0]["other_quests"][0]["status"] == "active"
+        and graduate["worked"] == graduate["required"] == 5500
+        and graduate["finished_at"] == initial["elapsed_moves"] + 2500
+        and graduate["xp"] == continued["training"]["experience"] == 100
+        and continued["training"]["skills"]["speech"] == 1
+        and continued["community_report"]["completed"] == "MISSION_ISHERWOOD_BARRY_1"
+        and teacher["credit"] == 20000
+        and teacher["faction"] == "solo_Guide"
+        and teacher["quest"]["status"]
+        == teacher["other_quests"][0]["status"]
+        == "completed"
+        and continued["reputation"]["no_faction"]
+        == {"likes": 5, "respect": 5, "power": 6}
+        and continued["reputation"]["solo_Guide"]
+        == {"likes": 0, "respect": 0, "power": 1}
+        and "volunteer_opinions" not in continued
+    ):
+        raise RuntimeError("farm lesson, second payment or faction changed on reload")
+
+
 def check_world(binary, data, directory, source):
     """Resume one example and compare both the report and saved game to direct play."""
     folder = directory / "demo"
@@ -398,6 +435,8 @@ def check_world(binary, data, directory, source):
             )
         ):
             raise RuntimeError("overflowing medical supplies missed the floor")
+    if name == "farm_lesson":
+        check_farm_lesson(initial, continued)
     if name == "doctor":
         offer = initial["community"]["quest"]
         npc = continued["npcs"][0]

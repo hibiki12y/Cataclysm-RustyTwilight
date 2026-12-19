@@ -234,7 +234,12 @@ impl World<'_> {
                 "invalid camp"
             );
         }
-        saved.validate_events(community, self.elapsed_moves, &starting_factions)?;
+        saved.validate_events(
+            community,
+            self.elapsed_moves,
+            &starting_factions,
+            self.training(),
+        )?;
         self.community.as_mut().expect("enabled").state = saved.clone();
         Ok(())
     }

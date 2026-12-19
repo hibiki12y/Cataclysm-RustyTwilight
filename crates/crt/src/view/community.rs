@@ -26,6 +26,7 @@ impl Language {
             Intimidate => self.text("위협", "Intimidate"),
             Mission => self.text("의뢰", "Mission"),
             Teach => self.text("배울 수 있는 기술", "Teachable skills"),
+            Train => self.text("보상 교습", "Reward lesson"),
             Follow => self.text("동행 요청", "Follow"),
             Guard => self.text("경계 요청", "Guard"),
             Settle => self.text("정착 요청", "Settle"),
@@ -181,7 +182,18 @@ impl View {
                     })
             })
         });
-        let detail = if let Some(index) = followup {
+        let detail = if report.input == CommunityInput::Train {
+            let lesson = game.world.mission_lessons()?.get(&npc.id)?;
+            if lesson.finished_at.is_some() {
+                format!("{} +{} XP", lesson.skill, lesson.xp)
+            } else {
+                format!(
+                    "{}  {} Z",
+                    lesson.skill,
+                    lang.text("다시 대화 후", "Talk again, press")
+                )
+            }
+        } else if let Some(index) = followup {
             format!("{} {}  [N]", lang.text("후속 의뢰", "Follow-up"), index + 1)
         } else if let Some(name) = pet {
             format!("{} {name}", lang.text("동물 동료", "Animal companion"))
@@ -505,7 +517,37 @@ impl View {
             lines.extend([controls, close]);
             return lines;
         }
-        if menu.input == Teach {
+        if menu.input == Train {
+            if let Some(lesson) = world.pending_lesson(npc.id) {
+                return vec![
+                    title,
+                    self.paint(MINT, line(&npc.name)),
+                    rule,
+                    line(&format!(
+                        "{}  {}",
+                        tr("수업 계속", "Resume lesson"),
+                        lesson.skill
+                    )),
+                    line(&format!(
+                        "{} {}/{}",
+                        tr("진행", "Work"),
+                        lesson.worked,
+                        lesson.required
+                    )),
+                    line(&format!(
+                        "{} {}s",
+                        tr("남은 시간", "Time left"),
+                        seconds(u64::from(world.lesson_duration(lesson)))
+                    )),
+                    line(tr(
+                        ". 최대 30초 학습   I 대화",
+                        ". Study up to 30s   I talk",
+                    )),
+                    close,
+                ];
+            }
+        }
+        if matches!(menu.input, Teach | Train) {
             let skills = world.teachable_skills(npc.id).unwrap_or_default();
             let mut lines = vec![
                 title,
@@ -513,7 +555,9 @@ impl View {
                 line(tr("    나   교사   기술", "   You  Tutor   Skill")),
                 rule,
             ];
-            let page = usize::from(rows.saturating_sub(10)).max(1);
+            let training = menu.input == Train;
+            let extra = if training { 2 } else { 0 };
+            let page = usize::from(rows.saturating_sub(10 + extra)).max(1);
             let first = menu.index / page * page;
             if skills.is_empty() {
                 lines.push(line(tr(
@@ -535,11 +579,39 @@ impl View {
                     )),
                 ));
             }
+            let hint = if training {
+                if let Some(job) = world.npc_quest_at(npc.id, menu.quest_index) {
+                    lines.push(self.paint(
+                        AMBER,
+                        line(&format!(
+                            "{} {}¢   {}",
+                            tr("대체할 신용", "Instead of"),
+                            job.value,
+                            job.name
+                        )),
+                    ));
+                }
+                let text = if menu.blocked {
+                    tr("의뢰 조건을 확인하세요.", "Check the mission requirements.")
+                } else if skills.get(menu.index).is_some_and(|r| r.student >= 10) {
+                    tr("이미 최고 레벨입니다.", "Already at the skill limit.")
+                } else {
+                    tr(
+                        "보고 후 최대 30초 학습합니다.",
+                        "Report, then study for up to 30s.",
+                    )
+                };
+                lines.push(line(text));
+                tr(". 보고하고 배우기   Y 목록", ". Report and train   Y list")
+            } else if menu.can_train(world, npc) {
+                tr("Z 보상 교습   . 닫기", "Z reward lesson   . close")
+            } else {
+                tr("I 대화   M 의뢰   . 닫기", "I talk   M mission   . close")
+            };
             lines.push(line(&format!(
-                "J/K {}/{}   {}",
+                "J/K {}/{}   {hint}",
                 if skills.is_empty() { 0 } else { menu.index + 1 },
                 skills.len(),
-                tr("I 대화   M 의뢰   . 닫기", "I talk   M mission   . close")
             )));
             lines.push(close);
             return lines;
@@ -1007,6 +1079,13 @@ impl View {
         }
         if menu.can_browse_skills(world, npc) {
             shortcuts.push(tr("Y 기술", "Y skills"));
+        }
+        if menu.can_train(world, npc) {
+            shortcuts.push(if world.pending_lesson(npc.id).is_some() {
+                tr("Z 수업 계속", "Z resume")
+            } else {
+                tr("Z 보상 교습", "Z lesson")
+            });
         }
         let divider = if shortcuts.is_empty() {
             rule

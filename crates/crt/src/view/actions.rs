@@ -382,14 +382,38 @@ impl Language {
                 actions
             }
             Mode::Community if game.community.field => vec![('.', tr("현장 행동", "Field action"))],
-            Mode::Community if game.community.input == crate::controls::CommunityInput::Teach => {
-                vec![
-                    ('j', tr("다음 기술", "Next skill")),
-                    ('k', tr("이전 기술", "Previous skill")),
-                    ('i', tr("대화", "Talk")),
-                    ('m', tr("의뢰", "Mission")),
-                    ('.', tr("닫기", "Close")),
-                ]
+            Mode::Community
+                if matches!(
+                    game.community.input,
+                    crate::controls::CommunityInput::Teach | crate::controls::CommunityInput::Train
+                ) =>
+            {
+                let training = game.community.input == crate::controls::CommunityInput::Train;
+                let actor = game.community.selected(world);
+                let continuing =
+                    training && actor.is_some_and(|n| world.pending_lesson(n.id).is_some());
+                let mut actions = vec![('i', tr("대화", "Talk")), ('m', tr("의뢰", "Mission"))];
+                if !continuing {
+                    actions.insert(0, ('j', tr("다음 기술", "Next skill")));
+                    actions.insert(1, ('k', tr("이전 기술", "Previous skill")));
+                }
+                if training {
+                    actions.push(('y', tr("기술 목록", "Skill list")));
+                    actions.push((
+                        '.',
+                        if continuing {
+                            tr("수업 계속", "Resume lesson")
+                        } else {
+                            tr("보고하고 배우기", "Report and train")
+                        },
+                    ));
+                } else {
+                    if actor.is_some_and(|n| game.community.can_train(world, n)) {
+                        actions.push(('z', tr("보상 교습", "Reward lesson")));
+                    }
+                    actions.push(('.', tr("닫기", "Close")));
+                }
+                actions
             }
             Mode::Community if game.community.reading() => vec![
                 ('m', tr("의뢰", "Mission")),
@@ -451,6 +475,16 @@ impl Language {
                 if let Some(npc) = game.community.selected(world) {
                     if game.community.can_browse_skills(world, npc) {
                         options.push(('y', tr("배울 수 있는 기술", "Teachable skills")));
+                    }
+                    if game.community.can_train(world, npc) {
+                        options.push((
+                            'z',
+                            if world.pending_lesson(npc.id).is_some() {
+                                tr("수업 계속", "Resume lesson")
+                            } else {
+                                tr("보상 교습", "Reward lesson")
+                            },
+                        ));
                     }
                     if game.community.can_decline(mission, npc) {
                         options.push(('o', tr("제안 거절", "Decline offer")));

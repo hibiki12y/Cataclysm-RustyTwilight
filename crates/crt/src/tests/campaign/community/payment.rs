@@ -204,3 +204,189 @@ fn mission_standing_survives_both_payment_choices() {
         }
     }
 }
+
+/// Switch between the free list and the reward menu before reporting.
+/// Reload both the selected row and the unfinished lesson in both languages.
+#[test]
+fn mission_training_keeps_the_selected_row_and_awards_xp_once() {
+    let mut run = job(
+        CampaignRules::MissionTraining,
+        "MISSION_GET_INHALER",
+        "inhaler",
+    );
+    run.replay("\"a.\"").unwrap();
+    let active = crate::report(&run.mission);
+    run.replay("yk").unwrap();
+    let rows = run.community_info();
+    let last = rows["teachable_skills"].as_array().unwrap().last().unwrap();
+    let skill = last["id"].as_str().unwrap();
+    let student = last["student"].as_u64().unwrap();
+    let index = run.community.index;
+    assert_eq!(rows["can_train"], true);
+    assert_eq!(rows["selected_skill"], skill);
+    assert_eq!(crate::report(&run.mission), active);
+    let mut restarted = resume(&run);
+    restarted.key('r').unwrap();
+    assert_eq!(restarted.mode, crate::controls::Mode::Move);
+    assert_eq!(restarted.mission.world.elapsed_moves(), 0);
+    assert_eq!(restarted.mission.world.npc(1).unwrap().credit, 0);
+    assert!(restarted.mission.world.mission_lessons().is_none());
+    run.replay("zyz").unwrap();
+    let mut run = resume(&run);
+    assert_eq!(run.community.input, CommunityInput::Train);
+    assert_eq!(run.community.index, index);
+    assert_eq!(run.community_info()["selected_skill"], skill);
+    for lang in [Language::Ko, Language::En] {
+        assert!(lang
+            .actions(&run)
+            .1
+            .contains(&('.', lang.text("보고하고 배우기", "Report and train"))));
+        check_panel(
+            &run,
+            lang,
+            lang.text("대체할 신용 150000¢", "Instead of 150000¢"),
+        );
+        check_panel(&run, lang, skill);
+    }
+    let mut paid = resume(&run);
+    let mut free = resume(&run);
+    paid.replay("c.").unwrap();
+    free.replay("u.").unwrap();
+    run.key('.').unwrap();
+    let expected = format!("\"a.\"z{}.", "j".repeat(index));
+    assert_eq!(run.commands(), expected);
+    let run = resume(&run);
+    let w = &run.mission.world;
+    let pending = w.pending_lesson(1).unwrap();
+    assert_eq!(pending.skill, skill);
+    assert_eq!(pending.xp, 0);
+    assert_eq!(w.elapsed_moves(), paid.mission.world.elapsed_moves() + 3000);
+    assert_eq!(w.mission_rewards(), paid.mission.world.mission_rewards());
+    assert_eq!(w.mission_opinions(), paid.mission.world.mission_opinions());
+    assert_eq!(w.npc(1).unwrap().credit, 0);
+    assert_eq!(paid.mission.world.npc(1).unwrap().credit, 150_000);
+    assert!(w.volunteer_opinions().is_none());
+    assert!(free.mission.world.volunteer_opinions().is_some());
+    assert_eq!(
+        run.mission.community_report().unwrap().completed.as_deref(),
+        Some("MISSION_GET_INHALER")
+    );
+    let first_xp = w.training().unwrap().experience;
+    let mut run = run;
+    run.replay("\"z").unwrap();
+    let mut run = resume(&run);
+    let info = run.community_info();
+    assert_eq!(info["selected_skill"], skill);
+    assert_eq!(
+        info["remaining_moves"],
+        run.mission
+            .world
+            .lesson_duration(run.mission.world.pending_lesson(1).unwrap())
+    );
+    for language in [Language::Ko, Language::En] {
+        assert!(language
+            .actions(&run)
+            .1
+            .contains(&('.', language.text("수업 계속", "Resume lesson"))));
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            let frame = View {
+                language,
+                color: false,
+            }
+            .frame(&run, cols, rows);
+            for text in [
+                language.text("수업 계속", "Resume lesson"),
+                skill,
+                language.text("남은 시간", "Time left"),
+                " Q ",
+            ] {
+                assert!(frame.contains(text), "{text} missing in {frame}");
+            }
+            assert!(frame.lines().count() <= usize::from(rows));
+            assert!(frame.lines().all(|r| r.width() <= usize::from(cols)));
+        }
+    }
+    run.key('.').unwrap();
+    for _ in 0..8 {
+        if run.mission.world.pending_lesson(1).is_none() {
+            break;
+        }
+        run.replay("\"z.").unwrap();
+    }
+    let mut run = resume(&run);
+    let w = &run.mission.world;
+    let lesson = &w.mission_lessons().unwrap()[&1];
+    assert_eq!(lesson.finished_at, Some(w.elapsed_moves()));
+    assert_eq!(u64::from(lesson.xp), 100 * (student + 1));
+    assert_eq!(
+        w.training().unwrap().experience,
+        first_xp + u64::from(lesson.xp)
+    );
+    assert_eq!(run.mission.community_report().unwrap().completed, None);
+    let (data, maps) = checkout();
+    let mut forged = resume(&run);
+    forged
+        .mission
+        .campaign
+        .as_mut()
+        .unwrap()
+        .community_report
+        .as_mut()
+        .unwrap()
+        .moves += 1;
+    let invalid = checkpoint::encode(data, &forged).unwrap();
+    assert!(checkpoint::decode_with_maps(&invalid, data, maps).is_err());
+    let mut altered = resume(&run);
+    altered
+        .mission
+        .campaign
+        .as_mut()
+        .unwrap()
+        .community_report
+        .as_mut()
+        .unwrap()
+        .input = CommunityInput::Follow;
+    let invalid = checkpoint::encode(data, &altered).unwrap();
+    assert!(checkpoint::decode_with_maps(&invalid, data, maps).is_err());
+    run.replay("\"l").unwrap();
+    let mut run = resume(&run);
+    let reply = run.community_info();
+    assert_eq!(reply["dialogue"]["topic"], "success");
+    assert_eq!(reply["dialogue"]["mission"], "MISSION_GET_INHALER");
+    run.replay(".\"").unwrap();
+    let finished = crate::report(&run.mission);
+    assert!(run.key('z').is_err());
+    assert_eq!(crate::report(&run.mission), finished);
+}
+
+/// A forged report selection must not upgrade an older campaign or turn
+/// Carlos's scripted trade into an ordinary free lesson.
+#[test]
+fn mission_training_requires_an_active_job_and_supported_reward() {
+    for (rules, mission, item) in [
+        (
+            CampaignRules::CampUpgrades,
+            "MISSION_GET_INHALER",
+            "inhaler",
+        ),
+        (
+            CampaignRules::MissionTraining,
+            "MISSION_ISHERWOOD_CARLOS_1",
+            "anvil",
+        ),
+    ] {
+        let mut run = job(rules, mission, item);
+        run.key('"').unwrap();
+        assert!(run.key('z').is_err());
+        run.replay("a.\"y").unwrap();
+        let mut run = resume(&run);
+        assert!(run.key('z').is_err());
+        assert!(run.community_info().get("can_train").is_none());
+        let mut menu = run.community.clone();
+        menu.input = CommunityInput::Train;
+        assert!(menu.restore(&run.mission, run.mode).is_err());
+        let before = crate::report(&run.mission);
+        run.key('.').unwrap();
+        assert_eq!(before, crate::report(&run.mission));
+    }
+}

@@ -62,6 +62,15 @@ impl CommunityMenu {
         if let Some(id) = &report.completed {
             return Some((game.world.mission_definition(id)?, MissionTopic::Success));
         }
+        if report.input == CommunityInput::Train {
+            // Resuming a lesson does not report a second job. The reply
+            // still belongs to the assignment that paid for this lesson.
+            let lesson = game.world.mission_lessons()?.get(&npc.id)?;
+            return Some((
+                game.world.mission_definition(&lesson.mission)?,
+                MissionTopic::Success,
+            ));
+        }
         let quest = npc.quests().nth(self.quest_index)?;
         let def = game.world.mission_definition(&quest.id)?;
         match report.input {

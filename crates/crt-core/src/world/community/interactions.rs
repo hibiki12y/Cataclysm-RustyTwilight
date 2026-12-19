@@ -15,8 +15,17 @@ pub enum NpcAction {
     Settle,
     Forage,
     Accept,
-    Complete { skills: BTreeMap<String, u8> },
-    Volunteer { skills: BTreeMap<String, u8> },
+    Complete {
+        skills: BTreeMap<String, u8>,
+    },
+    Volunteer {
+        skills: BTreeMap<String, u8>,
+    },
+    Train {
+        skills: BTreeMap<String, u8>,
+        skill: String,
+    },
+    ResumeLesson,
     Abandon,
     Buy(String),
     Sell(u64),
@@ -220,12 +229,27 @@ impl World<'_> {
         if next.has_lua_dialogue() {
             next.lua_close_dialogue(id)?;
         }
+        let resumes = action == NpcAction::ResumeLesson;
+        let trains = matches!(action, NpcAction::Train { .. });
+        ensure!(!resumes || index == 0, "a lesson has no mission slot");
         next.npc_mut(id).select_quest(index)?;
-        next.perform_npc(id, action, &mut report)?;
+        if !resumes {
+            next.perform_npc(id, action, &mut report)?;
+        }
         #[cfg(feature = "lua")]
         next.rpg_dialogue_end(id)?;
         next.npc_mut(id).select_quest(index)?;
-        next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
+        if !resumes {
+            next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
+        }
+        if resumes
+            || (trains
+                && next.can_talk(id).is_ok()
+                && next.damage_taken == 0
+                && next.blocked_damage == 0)
+        {
+            next.study_with(id, trains)?;
+        }
         report.elapsed = next.elapsed_moves - self.elapsed_moves;
         report.credit = next.npc(id).expect("registered").credit;
         *self = next;
@@ -245,6 +269,10 @@ impl World<'_> {
         let zone = npc.zone.clone();
         let faction = npc.faction.clone();
         let unpaid = matches!(action, NpcAction::Volunteer { .. });
+        let lesson = match &action {
+            NpcAction::Train { skill, .. } => Some(self.enroll_for(id, skill)?),
+            _ => None,
+        };
         match action {
             NpcAction::Persuade => self.negotiate(id, super::Approach::Persuade, report)?,
             NpcAction::Intimidate => self.negotiate(id, super::Approach::Intimidate, report)?,
@@ -423,7 +451,10 @@ impl World<'_> {
                 self.mission_event(id, Phase::Accept)?;
                 self.update_objectives()?;
             }
-            NpcAction::Complete { skills } | NpcAction::Volunteer { skills } => {
+            NpcAction::ResumeLesson => unreachable!("handled before the mission transaction"),
+            NpcAction::Complete { skills }
+            | NpcAction::Volunteer { skills }
+            | NpcAction::Train { skills, .. } => {
                 ensure!(
                     !unpaid || self.can_decline_payment(id, 0),
                     "no optional payment"
@@ -443,8 +474,9 @@ impl World<'_> {
                     self.finish_field(id)?;
                 }
                 self.pay_gifts(&def.rewards, report)?;
-                self.record_mission_event(id, Phase::Report, unpaid)?;
-                if !unpaid {
+                let paid = !unpaid && lesson.is_none();
+                self.record_mission_event(id, Phase::Report, unpaid, lesson)?;
+                if paid {
                     self.npc_mut(id).earn(def.value)?;
                 }
                 self.complete_mission(id, &def);

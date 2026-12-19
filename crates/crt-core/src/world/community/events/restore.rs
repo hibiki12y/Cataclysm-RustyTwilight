@@ -33,6 +33,7 @@ impl State {
         c: &Community,
         now: u64,
         starting_factions: &[&str],
+        training: Option<&crate::character::Training>,
     ) -> Result<()> {
         ensure!(
             self.events.is_some() == c.state.events.is_some(),
@@ -54,7 +55,8 @@ impl State {
             .collect();
         let mut contacts: BTreeMap<(u32, &str), BTreeSet<u32>> = BTreeMap::new();
         let mut last = None;
-        for event in &saved.history {
+        let mut awards = BTreeMap::new();
+        for (index, event) in saved.history.iter().enumerate() {
             ensure!(
                 last.map_or(true, |v| v < event.at) && event.at < now,
                 "invalid mission event time"
@@ -78,6 +80,30 @@ impl State {
             let n = actors
                 .get_mut(id.wrapping_sub(1) as usize)
                 .context("invalid mission giver")?;
+            if let Phase::Study(work) = event.phase {
+                ensure!(
+                    !work.after_report
+                        || index.checked_sub(1).is_some_and(|i| {
+                            let s = &saved.history[i];
+                            s.giver == id && s.lesson.is_some() && s.mission == event.mission
+                        }),
+                    "lesson does not follow the report"
+                );
+                let end = replay.study_step(event, work)?;
+                ensure!(end <= now, "unfinished study interval");
+                let lesson = &replay.lessons.as_ref().expect("validated lesson")[&id];
+                work.check_student(lesson, training, &mut awards)?;
+                last = Some(end - 1);
+                continue;
+            }
+            if let Some(lesson) = &event.lesson {
+                ensure!(
+                    event.phase == Phase::Report
+                        && lesson.matches_teacher(c, n)
+                        && lesson.matches_student(training),
+                    "invalid lesson teacher"
+                );
+            }
             if event.phase == Phase::Recruit {
                 ensure!(
                     event.mission.is_empty()
@@ -150,7 +176,7 @@ impl State {
                         event.at,
                     );
                 }
-                Phase::Recruit => unreachable!(),
+                Phase::Recruit | Phase::Study(_) => unreachable!(),
             }
             // Report to the faction in force before the end script. A
             // mission can recruit or dismiss its own giver on completion.
@@ -164,6 +190,13 @@ impl State {
             replay.apply(event, def, &faction, &n.name)?;
             n.select_quest(slot)?;
         }
+        ensure!(
+            awards
+                .values()
+                .try_fold(0u64, |n, &xp| n.checked_add(xp))
+                .is_some_and(|total| total <= training.map_or(0, |t| t.experience)),
+            "missing lesson experience"
+        );
         if let Some(drop) = &self.supply_drop {
             drop.write_variable(&mut replay.variables);
         }
@@ -173,6 +206,7 @@ impl State {
                 && saved.allies == replay.allies
                 && saved.payments == replay.payments
                 && saved.standing == replay.standing
+                && saved.lessons == replay.lessons
                 && saved.rewards == replay.rewards,
             "invalid mission variables"
         );

@@ -594,6 +594,55 @@ def doctor(world):
     submap(world)
 
 
+def farm_lesson(world):
+    """One step onto a farm satisfies two different BN travel predicates."""
+    character(
+        world / "test.sav",
+        turn=43200,
+        active_mission=3,
+        active_missions=[2, 3],
+    )
+    jobs = dict(npc_id=2, player_id=1, status="in_progress", deadline=0)
+    farm = dict(jobs, uid=3, type_id="MISSION_REACH_FARM_HOUSE", value=60000)
+    dairy = dict(
+        jobs,
+        uid=2,
+        type_id="MISSION_ISHERWOOD_BARRY_1",
+        value=20000,
+        target=[98, 100, 0],
+    )
+    write(world / "master.gsav", dict(next_mission_id=4, active_missions=[farm, dairy]))
+    guide = dict(
+        id=2,
+        name="Guide",
+        abs_pos=[2400, 2401, 0],
+        my_fac="no_faction",
+        myclass="NC_DOCTOR",
+        attitude=1,
+        str_max=9,
+        skills={"firstaid": {"level": 12}, "speech": {"level": 5}},
+        chatbin=dict(
+            first_topic="TALK_NPC_EVAC_SURVIVOR",
+            missions_assigned=[2, 3],
+            mission_selected=3,
+        ),
+        inv=[],
+        body=dict(torso=dict(hp_cur=83, hp_max=87)),
+    )
+    layers = [[["field", 180 * 180]]] * 21
+    start = 100 * 180 + 98
+    layers[10] = [
+        ["field", start],
+        ["dairy_farm_isherwood_W_north", 1],
+        ["farm_2_west", 1],
+        ["field", 180 * 180 - start - 2],
+    ]
+    write(world / "o.0.0", dict(layers=layers, npcs=[guide]))
+    submap(world, 200)
+    submap(world, 199)
+    submap(world, 197)
+
+
 def empty_pockets(world):
     """Start next to a doctor with a blood test offer and no storage."""
     character(world / "test.sav", (2404, 2400, 0), turn=43200, worn=[], inv=[])
@@ -889,6 +938,7 @@ def main():
         hunted(dest / "hunt")
         doctor(dest / "doctor")
         empty_pockets(dest / "empty_pockets")
+        farm_lesson(dest / "farm_lesson")
         workstation(dest / "workstation")
         workstation(dest / "border", across_border=True)
         missions(dest / "world", False)

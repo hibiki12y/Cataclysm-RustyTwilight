@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.145.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.146.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2011,6 +2011,21 @@ cargo run --quiet --locked -- --load camp-v145.json --replay 'aeddvag>>>>>>>>d88
 
 [현장 검사](crt-core/src/world/community/field/tests/camp_upgrades.rs)에서 공사할 칸이 막힌 경우 물품과 보상이 그대로 남는지 확인합니다. 첫 방문 전, 머무는 동안, 떠난 뒤에도 완료한 작업만 반영하며 문을 다시 열거나 닫은 기록을 복원합니다.
 
+## 농가에서 화술 수업 이어가기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만듭니다. 농가에 도착한 뒤 **"**로 대화를 열고 **Y**로 수업 목록을 봅니다. **J**로 화술을 고르고 **Z**와 **.**으로 의뢰 보상을 수업으로 받습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/farm_lesson/test.sav --seed 42 --replay 'a"yjz.' --save speech-v146.json
+cargo run --quiet --locked -- --load speech-v146.json --replay '"z."nc.'
+```
+
+첫 30초에 `mission_lessons`의 진행량은 3,000이고 아직 경험치는 없습니다. 다시 대화해 **Z**와 **.**으로 남은 25초를 마치면 화술이 1레벨이 됩니다. 다시 대화를 열고 **N**, **C**, **.**으로 배리의 의뢰를 골라 보고합니다. 이때 신용 20,000을 받습니다.
+
+[수업](crt-core/src/world/community/events/lesson.rs)은 완료한 의뢰와 교습 진행량을 따로 기록합니다. 기본 시간은 60초에 학생 레벨의 30배를 더한 뒤 교사 레벨을 뺀 값입니다. 속도·지능·근접전 레벨에 따라 초당 진행량이 달라집니다. 공격으로 중단된 마지막 틱은 다시 수행해야 합니다. 수업을 마쳐야 현재 레벨에 1을 더한 값의 100배만큼 연습치를 받습니다.
+
+[완료 검사](crt-core/tests/skill_lesson.rs)와 BN의 `ACT_TRAIN` 실측을 비교했습니다. CRT는 매번 최대 30초씩 진행하며 마지막 틱도 1초로 셉니다. 원본에서 같은 턴에 남은 행동 점수와 과거 최고 레벨에 따른 복구 배율은 반영하지 않습니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2589,7 +2604,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.145.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.144.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.146.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.145.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

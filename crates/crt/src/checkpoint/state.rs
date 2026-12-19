@@ -172,7 +172,10 @@ impl MissionState {
             use crate::controls::CommunityInput;
             let npc = game.world.npc(report.id).context("invalid reported NPC")?;
             let unpaid = report.input == CommunityInput::Volunteer;
-            let done = unpaid || report.input == CommunityInput::Complete;
+            let training = report.input == CommunityInput::Train;
+            let done = unpaid
+                || report.input == CommunityInput::Complete
+                || (training && report.completed.is_some());
             let negotiated = report.input.negotiation()
                 && game.world.supply_drop().is_some_and(|drop| {
                     let choice = if report.input == CommunityInput::Persuade {
@@ -204,11 +207,17 @@ impl MissionState {
                 report.message.is_empty()
             } else {
                 match report.input {
-                    CommunityInput::Complete | CommunityInput::Volunteer => report
-                        .completed
-                        .as_deref()
-                        .and_then(|id| game.world.mission_definition(id))
-                        .is_some_and(|d| d.success == report.message),
+                    CommunityInput::Complete
+                    | CommunityInput::Volunteer
+                    | CommunityInput::Train
+                        if done =>
+                    {
+                        report
+                            .completed
+                            .as_deref()
+                            .and_then(|id| game.world.mission_definition(id))
+                            .is_some_and(|d| d.success == report.message)
+                    }
                     CommunityInput::Accept | CommunityInput::Abandon => npc.quests().any(|q| {
                         use crt_core::community::QuestStatus;
                         game.world.mission_definition(&q.id).is_some_and(|d| {
@@ -252,11 +261,16 @@ impl MissionState {
                             }
                         }))
                     && (report.completed.is_some() == done)
+                    && (training || !game.world.just_studied())
+                    && (!training
+                        || now
+                            .checked_sub(report.moves)
+                            .is_some_and(|at| game.world.confirms_lesson(report.id, at, done)))
                     && report.completed.as_deref().map_or(true, |key| now
                         .checked_sub(report.moves)
                         .is_some_and(|at| game
                             .world
-                            .confirms_mission_payment(report.id, key, at, unpaid)))
+                            .confirms_mission_payment(report.id, key, at, unpaid, training)))
                     && report
                         .completed
                         .as_ref()
@@ -270,13 +284,8 @@ impl MissionState {
                         || negotiated
                         || prospectus
                         || writ
-                        || matches!(
-                            report.input,
-                            CommunityInput::Accept
-                                | CommunityInput::Complete
-                                | CommunityInput::Volunteer
-                                | CommunityInput::Buy
-                        )),
+                        || done
+                        || matches!(report.input, CommunityInput::Accept | CommunityInput::Buy)),
                 "invalid community report"
             );
             game.campaign

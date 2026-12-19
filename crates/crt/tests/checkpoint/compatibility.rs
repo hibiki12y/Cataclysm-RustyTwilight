@@ -3056,6 +3056,81 @@ fn mission_payment_can_waive_a_selected_native_followup() {
     );
 }
 
+/// Report the doctor's second assignment for tuition after removing BN.
+/// Resuming from the default slot must finish only the selected lesson.
+#[test]
+fn mission_training_resumes_the_second_native_job_without_its_source() {
+    let crt = Sandbox::new("");
+    let path = doctor_source(&crt);
+    let dir = crt.dir.join("doctor");
+    let file = dir.join("o.-1.0");
+    let text = fs::read_to_string(&file).unwrap();
+    let mut region: Value = serde_json::from_str(text.split_once('\n').unwrap().1).unwrap();
+    region["npcs"][0]["skills"] = json!({"speech":{"level":5}});
+    fs::write(file, format!("# version 30\n{region}")).unwrap();
+    let selected = crt.replay(&[
+        "--import-bn-world",
+        path,
+        "--seed",
+        "317",
+        "--replay",
+        "\"c.\"na.\"nz",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(selected["community"]["selected_skill"], "speech");
+    assert_eq!(selected["community"]["quest"]["native_uid"], 51);
+    assert_eq!(selected["npcs"][0]["credit"], 80_000);
+    fs::remove_dir_all(dir).unwrap();
+    let first = crt.replay(&["--load", SAVE, "--replay", ".", "--save", "lesson.json"]);
+    assert_eq!(first["npcs"][0]["other_quests"][0]["status"], "completed");
+    assert_eq!(
+        first["community_report"]["completed"],
+        "MISSION_GET_ZOMBIE_BLOOD_ANAL"
+    );
+    assert_eq!(first["mission_lessons"]["1"]["xp"], 0);
+    assert_eq!(first["mission_lessons"]["1"]["required"], 5_500);
+    assert!(first["inventory"].get("software_blood_data").is_none());
+    assert_eq!(first["inventory"]["usb_drive"], 2);
+    let done = crt.replay(&[
+        "--load",
+        "lesson.json",
+        "--replay",
+        "\"z.\"l",
+        "--save",
+        "graduated.json",
+    ]);
+    let lesson = &done["mission_lessons"]["1"];
+    assert_eq!(lesson["worked"], 5_500);
+    assert_eq!(lesson["xp"], 100);
+    assert_eq!(done["training"]["skills"]["speech"], 1);
+    assert_eq!(
+        done["community"]["dialogue"]["mission"],
+        "MISSION_GET_ZOMBIE_BLOOD_ANAL"
+    );
+    assert_eq!(done["community"]["dialogue"]["topic"], "success");
+    assert!(done["community_report"]["completed"].is_null());
+    assert!(done.get("volunteer_opinions").is_none());
+    assert_eq!(done["npcs"][0]["credit"], 80_000);
+    for key in ["reputation", "mission_opinions", "inventory", "bn_import"] {
+        assert_eq!(first[key], done[key], "{key}");
+    }
+    assert_eq!(
+        done,
+        crt.replay(&["--load", "graduated.json", "--replay", ""])
+    );
+    let bytes = fs::read(crt.dir.join("graduated.json")).unwrap();
+    crt.reject(&[
+        "--load",
+        "graduated.json",
+        "--replay",
+        ".\"nz.",
+        "--save",
+        "graduated.json",
+    ]);
+    assert_eq!(fs::read(crt.dir.join("graduated.json")).unwrap(), bytes);
+}
+
 /// Cross a saved farm boundary in both directions after deleting the BN
 /// directory. A previously visited tile must not authorize a later report.
 #[test]

@@ -11,7 +11,7 @@ mod dialogue;
 pub use dialogue::MissionTopic;
 pub(in crate::world) mod events;
 pub use events::{
-    MissionEvents, MissionOpinion, MissionRewards, MissionVariables, ResidentRewards,
+    MissionEvents, MissionOpinion, MissionRewards, MissionVariables, ResidentRewards, SkillLesson,
     VolunteerOpinion,
 };
 mod factory;
