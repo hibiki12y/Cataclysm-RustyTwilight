@@ -196,6 +196,7 @@ fn native_followups_old_journal_remains_on_legacy_rules() {
     for (f, expected) in [(doctor(), 1), (uyen_files(), 3)] {
         let mut raw = serde_json::to_value(f.load().unwrap()).unwrap();
         let journal = raw["missions"].as_object_mut().unwrap();
+        journal.remove("native_dogs");
         journal.remove("native_city");
         journal.remove("native_packs");
         journal.remove("native_animals");

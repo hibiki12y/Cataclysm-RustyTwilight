@@ -78,6 +78,7 @@ pub enum Notice {
     Saved,
     SaveFailed,
     MaskPrepared { worn: bool },
+    DogWhistle { responded: usize },
     SectorGate,
 }
 

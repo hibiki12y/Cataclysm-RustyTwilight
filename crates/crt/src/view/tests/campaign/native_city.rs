@@ -17,8 +17,9 @@ enum Block {
 fn city(job: &str, assigned: bool, block: Block) -> Session<'static> {
     let (data, _) = populated_catalog();
     let dir = std::env::temp_dir().join(format!(
-        "crt-city-{job}-{assigned}-{block:?}-{}",
-        std::process::id()
+        "crt-city-{job}-{assigned}-{block:?}-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
     ));
     let maps = dir.join("maps/3.3.0");
     fs::create_dir_all(&maps).unwrap();
@@ -229,4 +230,41 @@ fn the_city_center_label_yields_to_the_target_name_at_the_map_limit() {
             "{row}"
         );
     }
+}
+
+/// The dog is nearby but the keeper is still at home. Follow the saved
+/// road back across three crossings and check when the hand-in appears.
+#[test]
+fn a_dog_found_away_from_its_giver_needs_an_escort_home() {
+    let mut s = city(DOG, false, Block::House);
+    s.replay("\"a.").unwrap();
+    s.replay(&"d".repeat(387)).unwrap();
+    s.replay("..........m").unwrap();
+    shows(
+        &s,
+        &[("개를 의뢰인에게 데려가기", "Lead the dog back to the giver")],
+    );
+    screens(&s, |lang, screen| {
+        assert!(
+            !screen.contains("OMT") && !screen.contains(lang.text("보고 가능", "Report ready")),
+            "{screen}"
+        );
+    });
+    s.replay("m").unwrap();
+    s.replay(&"a".repeat(387)).unwrap();
+    s.replay("m").unwrap();
+    shows(
+        &s,
+        &[(
+            "개와 같은 구역 · 보고 가능",
+            "Dog in this area · Report ready",
+        )],
+    );
+    s.replay("m\"m").unwrap();
+    assert_eq!(s.community_info()["native_objective"], "ready");
+    s.replay("c.").unwrap();
+    assert_eq!(
+        s.mission.community_report().unwrap().completed.as_deref(),
+        Some(DOG)
+    );
 }

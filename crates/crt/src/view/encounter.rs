@@ -195,6 +195,11 @@ impl View {
         }) {
             let (glyph, _, name) = self.live_monster(game, monster);
             let (color, mood) = self.reaction(monster.attitude(here));
+            let mood = if monster.is_docile() {
+                tr("온순", "Docile")
+            } else {
+                mood
+            };
             let direction = offset(self.language, here, monster.position);
             let name = fit_name(name, usize::from(SIDEBAR_COLS) - 2);
             if game.encounter.is_some() {

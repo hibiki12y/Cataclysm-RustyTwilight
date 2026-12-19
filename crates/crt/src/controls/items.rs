@@ -591,11 +591,17 @@ impl Session<'_> {
             }
             ('a', None) if carried && !self.mission.phase.finished() => {
                 let it = selected()?;
-                self.mission.world.prepare_gas_mask(it.id)?;
+                let notice = if world.can_blow_dog_whistle(it.id) {
+                    let responded = self.mission.world.blow_dog_whistle(it.id)?;
+                    super::Notice::DogWhistle { responded }
+                } else {
+                    self.mission.world.prepare_gas_mask(it.id)?;
+                    super::Notice::MaskPrepared { worn: it.equipped }
+                };
                 self.mission.last = None;
                 self.mission.clear_work_reports();
                 self.record_item_work(it.id, "a");
-                self.notice = Some(super::Notice::MaskPrepared { worn: it.equipped });
+                self.notice = Some(notice);
             }
             ('!', None) if world.needs().is_some() && !self.mission.phase.finished() => {
                 self.act(key, Action::Consume(selected()?.id));

@@ -257,7 +257,8 @@ impl<'a> World<'a> {
                 .iter()
                 .enumerate()
                 .filter(|(_, z)| {
-                    z.attitude(self.player) == MonsterAttitude::Attack
+                    !m.is_docile()
+                        && z.attitude(self.player) == MonsterAttitude::Attack
                         && distance(z.position) <= 8
                         && self.sees(at, z.position)
                 })

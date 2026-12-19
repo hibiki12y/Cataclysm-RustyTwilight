@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_dogs()
+                            == (self.campaign_rules >= CampaignRules::NativeDogs)
                         && save.includes_native_city()
                             == (self.campaign_rules >= CampaignRules::NativeCity)
                         && save.includes_native_packs()
@@ -808,6 +810,9 @@ impl Start<'_> {
                             )?;
                         }
                     }
+                }
+                if self.campaign_rules >= CampaignRules::NativeDogs {
+                    game.world.enable_native_rescue_dogs()?;
                 }
             }
             if self.wandering_hordes {

@@ -225,6 +225,7 @@ impl View {
                     .is_some_and(|def| def.container.is_some())
                     || (power_controls && world.battery(it.id).is_some())
                     || world.gas_mask(it.id).is_some()
+                    || (!nearby && world.can_blow_dog_whistle(it.id))
             });
         // Keep the page stable when moving between a meal, a drink and
         // equipment. A serving can expose two effect lines or a safety warning.
@@ -574,6 +575,15 @@ impl View {
                         tr("흡수", "Absorbed"),
                         mask.absorbed
                     );
+                } else if !nearby
+                    && !session.mission.phase.finished()
+                    && selected.is_some_and(|it| world.can_blow_dog_whistle(it.id))
+                {
+                    contents = tr(
+                        "A 개 호루라기 불기 · 온순 상태 전환",
+                        "A blow dog whistle · Toggle docility",
+                    )
+                    .into();
                 } else if let Some(shield) = selected
                     .filter(|it| {
                         world.equipment_blocks_enabled()

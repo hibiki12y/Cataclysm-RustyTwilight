@@ -7,6 +7,7 @@ mod chase;
 mod combat;
 pub mod community;
 mod disease;
+mod dogs;
 mod drops;
 mod encounter;
 mod environment;
@@ -301,6 +302,8 @@ pub struct Monster<'a> {
     mission_pet: Option<Box<community::events::Pet>>,
     // Derived from the generated, clearance-only Hub floor on each reload.
     hub_turret: bool,
+    // Derived from mission placement and retained when a visitor changes slots.
+    rescue_dog: bool,
     pub kind: ZombieKind<'a>,
     pub definition: Option<&'a crate::MonsterDefinition>,
     loot: Vec<(Item, u16)>,
@@ -342,6 +345,7 @@ pub struct World<'a> {
     traps: Option<traps::State>,
     radiation_gear: bool,
     filter_gear: bool,
+    rescue_dogs: bool,
     shield_gear: bool,
     gun_mods_enabled: bool,
     fist_gear: bool,
@@ -418,6 +422,7 @@ impl<'a> World<'a> {
             traps: None,
             radiation_gear: false,
             filter_gear: false,
+            rescue_dogs: false,
             shield_gear: false,
             gun_mods_enabled: false,
             fist_gear: false,
@@ -605,6 +610,7 @@ impl<'a> World<'a> {
             summon: None,
             mission_pet: None,
             hub_turret: false,
+            rescue_dog: false,
             spawn_index: self.next_monster_slot(),
             kind,
             definition,

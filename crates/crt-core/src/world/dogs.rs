@@ -1,0 +1,148 @@
+//! A rescue dog can follow a visible survivor without a whistle. The
+//! whistle only toggles whether friendly animals engage nearby threats.
+use super::{Monster, World, MOVES_PER_TURN};
+use crate::{Distance, MonsterAttitude, Point};
+use anyhow::{ensure, Result};
+
+impl Monster<'_> {
+    fn friendly_animal(&self) -> bool {
+        self.is_rescue_dog()
+            || self.native.as_ref().is_some_and(|m| m.mood.friendly)
+            || self.tamed_by_feeding()
+            || self.mission_pet.is_some()
+            || self.summon.as_ref().is_some_and(|s| s.friendly())
+    }
+
+    pub(super) fn responds_to_whistle(&self) -> bool {
+        self.friendly_animal()
+            && self
+                .definition
+                .is_some_and(|d| d.flags.contains("DOGFOOD") || d.flags.contains("DOG_WHISTLE"))
+    }
+
+    /// The effect toggled by iuse::dog_whistle persists when the animal
+    /// changes maps. Docile animals can still follow their owner.
+    pub fn is_docile(&self) -> bool {
+        self.timers.docile
+    }
+}
+
+impl World<'_> {
+    /// Older campaigns keep stationary friendly animals and inert whistles.
+    pub fn enable_native_rescue_dogs(&mut self) -> Result<()> {
+        ensure!(
+            !self.rescue_dogs && self.elapsed_moves == 0,
+            "prepare dog movement before playing"
+        );
+        self.rescue_dogs = true;
+        Ok(())
+    }
+
+    pub fn can_blow_dog_whistle(&self, id: u64) -> bool {
+        self.rescue_dogs
+            && self.hp > 0
+            && self.oxygen().is_none()
+            && self
+                .instance(id)
+                .filter(|it| it.position.is_none())
+                .and_then(|it| self.item_definition(it.kind))
+                .is_some_and(|d| d.use_actions.contains("DOG_WHISTLE") && d.charges_per_use == 0)
+    }
+
+    /// Both ordinary and wooden whistles are reusable and cost no time.
+    /// Sight does not limit the effect. Parked animals cannot hear it.
+    pub fn blow_dog_whistle(&mut self, id: u64) -> Result<usize> {
+        ensure!(self.can_blow_dog_whistle(id), "cannot use dog whistle");
+        let mut affected = 0;
+        for m in &mut self.zombies {
+            if m.responds_to_whistle() {
+                m.timers.docile = !m.timers.docile;
+                affected += 1;
+            }
+        }
+        Ok(affected)
+    }
+
+    pub(super) fn rescue_dog_follows(&self, uid: i32, dog: &Monster<'_>) -> bool {
+        self.rescue_dogs
+            && uid > 0
+            && dog.friendly_animal()
+            && !dog.native.as_ref().is_some_and(|r| r.stay)
+            && !dog.definition.is_some_and(|d| {
+                d.flags.contains("PET_WONT_FOLLOW") || d.flags.contains("IMMOBILE")
+            })
+    }
+
+    fn dog_threat(&self, index: usize) -> Option<usize> {
+        let dog = &self.zombies[index];
+        if dog.is_docile() {
+            return None;
+        }
+        let from = dog.position;
+        let gap = |p: Point| from.x.abs_diff(p.x).max(from.y.abs_diff(p.y));
+        self.zombies
+            .iter()
+            .enumerate()
+            .filter(|(_, actor)| {
+                actor.attitude(self.player) == MonsterAttitude::Attack
+                    && gap(actor.position) <= 8
+                    && self.sees(from, actor.position)
+            })
+            .min_by_key(|(_, actor)| gap(actor.position))
+            .map(|(i, _)| i)
+    }
+
+    /// Reuse the monster's normal speed, path costs, trap handling and
+    /// short destination memory. Return true if it spent an action.
+    pub(super) fn advance_rescue_dog(&mut self, index: usize, now: u64) -> bool {
+        let dog = &self.zombies[index];
+        let at = dog.position;
+        let dx = u32::from(at.x.abs_diff(self.player.x));
+        let dy = u32::from(at.y.abs_diff(self.player.y));
+        let outside = match self.distance {
+            Distance::Circular => dx * dx + dy * dy >= 7,
+            Distance::Square => dx.max(dy) > 2,
+        };
+        let threat = self.dog_threat(index);
+        let goal = if let Some(i) = threat {
+            let enemy = self.zombies[i].position;
+            if at.x.abs_diff(enemy.x).max(at.y.abs_diff(enemy.y)) <= 1 {
+                let stats = dog.melee_stats();
+                if !self.zombies[index].spend(u32::from(stats.attack_cost).max(1)) {
+                    return false;
+                }
+                let damage = self.roll_melee_dice(stats);
+                if self.zombies[i].hp <= damage {
+                    self.kill_monster(i);
+                } else {
+                    self.zombies[i].hp -= damage;
+                }
+                return true;
+            }
+            Some((enemy, now))
+        } else if outside && self.sees_survivor(dog, now) {
+            Some((
+                self.player,
+                now.saturating_add(5 * u64::from(MOVES_PER_TURN)),
+            ))
+        } else {
+            dog.last_seen.filter(|&(p, until)| {
+                now <= until && p != at && (p != self.player || dx.max(dy) > 1)
+            })
+        };
+        self.zombies[index].last_seen = goal;
+        if let Some((target, _)) = goal {
+            if let Some((next, cost)) = self.pursuit_step(&self.zombies[index], target) {
+                if !self.zombies[index].spend(cost) {
+                    return false;
+                }
+                self.zombies[index].position = next;
+                self.on_monster_trap(index, now);
+                return true;
+            }
+        }
+        self.zombies[index].last_seen = None;
+        self.zombies[index].credit = 0;
+        false
+    }
+}

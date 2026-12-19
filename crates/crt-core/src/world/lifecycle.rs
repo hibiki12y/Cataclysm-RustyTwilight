@@ -125,6 +125,7 @@ impl<'a> Monster<'a> {
             summon: None,
             mission_pet: None,
             hub_turret: false,
+            rescue_dog: false,
             position,
             kind: ZombieKind::Dynamic(&def.id),
             definition: Some(def),

@@ -108,6 +108,8 @@ pub(crate) struct NativeFloor {
     /// Original paired stair and edge masks, in the order used by the importer.
     pub(crate) connections: [u128; 6],
     pub(crate) offsets: std::collections::BTreeMap<(u16, u16), i16>,
+    /// Saved ceiling exposure, one 12-bit row per submap row.
+    pub(crate) sky: std::collections::BTreeMap<(u16, u16), [u16; 12]>,
 }
 
 /// Regenerated from an update_mapgen id. Only the resulting terrain
@@ -217,10 +219,19 @@ impl<'a> Map<'a> {
         self.overhead.get(&(p.x, p.y)).copied()
     }
 
+    pub(crate) fn admits_daylight(&self, p: Point) -> bool {
+        if let Some(rows) = self
+            .native
+            .as_ref()
+            .and_then(|n| n.sky.get(&(p.x / 12, p.y / 12)))
+        {
+            return rows[(p.y % 12) as usize] & (1 << (p.x % 12)) != 0;
+        }
+        self.at(p).is_some_and(|c| c.terrain.roof.is_none())
+    }
+
     pub(crate) fn outdoors(&self, p: Point) -> bool {
-        self.elevation >= 0
-            && self.at(p).is_some_and(|c| c.terrain.roof.is_none())
-            && self.overhead_at(p).is_none()
+        self.elevation >= 0 && self.admits_daylight(p) && self.overhead_at(p).is_none()
     }
 
     pub(crate) fn supported(&self, cell: Cell<'_>) -> bool {

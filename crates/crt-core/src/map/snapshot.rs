@@ -60,6 +60,10 @@ impl<'a> Map<'a> {
         if let Some(src) = &self.native {
             hash.record(&(src.origin, src.offsets.iter().collect::<Vec<_>>()))
                 .expect("native floor origin and temperature");
+            if !src.sky.is_empty() {
+                hash.record(&src.sky.iter().collect::<Vec<_>>())
+                    .expect("saved BN ceilings");
+            }
         }
         if let Some(lab) = self.lab {
             hash.record(&(self.elevation(), lab))

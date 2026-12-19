@@ -1,6 +1,7 @@
 //! BN chooses a house within the closest city before assignment.
 //! Only accepted offers create named zombies or friendly rescue dogs.
-use super::{is_city, Monster, World, DOG, JOBS, MAX_WAVES, MOTHER, PACK_SIZE, START};
+mod escort;
+use super::{is_city, Monster, World, DOG, MOTHER};
 use crate::world::community::QuestStatus;
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -8,10 +9,7 @@ use std::collections::BTreeMap;
 impl Monster<'_> {
     /// BN sets friendly = -1 on the mission dog without applying pet.
     pub(in crate::world) fn is_rescue_dog(&self) -> bool {
-        self.kind.id() == "mon_dog"
-            && self.spawn_index.checked_sub(START).is_some_and(|i| {
-                i % PACK_SIZE == 0 && JOBS.get(i / (MAX_WAVES * PACK_SIZE)) == Some(&DOG)
-            })
+        self.rescue_dog && self.kind.id() == "mon_dog"
     }
 }
 

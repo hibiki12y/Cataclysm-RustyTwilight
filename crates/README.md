@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.176.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.177.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2035,6 +2035,23 @@ cargo run --quiet --locked -- --import-bn-world demo/city_center/test.sav --seed
 
 [도시 의뢰](crt-core/src/world/community/events/horde/packs/city.rs)는 수락 시점에 목표를 공개합니다. 새 표적의 이름은 BN의 여성 이름 목록에서 게임 시드로 뽑습니다. 언어를 바꿔도 이름은 같고, 이미 수락한 의뢰는 진화한 좀비의 원래 이름을 유지합니다. 원본과 난수 추첨 순서는 다를 수 있습니다.
 
+## 유실견과 함께 돌아오기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 첫 명령은 유실견 의뢰를 받고 집까지 걸어가서 개가 다가오기를 기다립니다. **;**로 소지품을 열고 호루라기 번호 **2**와 **A**를 눌러 개가 적을 쫓지 않게 한 뒤 저장합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/city_dog/test.sav --seed 42 --replay-file crates/docs/find-dog.keys --save dog-trip-v177.json
+cargo run --quiet --locked -- --load dog-trip-v177.json --replay-file crates/docs/lead-dog.keys --save dog-home-v177.json
+```
+
+두 번째 명령은 같은 개와 함께 세 구역 경계를 지나 의뢰인에게 돌아가 보고합니다. 개는 생존자를 보면 따라옵니다. 호루라기는 시간을 쓰지 않으며 다시 불면 공격을 허용합니다. 구역을 나설 때 개가 멀리 떨어져 있거나 움직일 수 없으면 먼저 돌아가서 기다려 주세요.
+
+[호루라기와 이동](crt-core/src/world/dogs.rs)은 현재 구역의 우호적인 동물 중 BN의 `DOGFOOD`나 `DOG_WHISTLE` 표식이 있는 개체에 적용됩니다. 시야 밖에서도 명령이 바뀝니다. 물속에 잠겨 있을 때는 사용할 수 없습니다. [구역 이동](crt-core/src/world/community/events/horde/packs/city/escort.rs)은 의뢰에 지정된 개가 도보 출구에서 두 칸 이내이고 다음 지도의 진입 공간이 있을 때만 가능합니다. 위협 선택은 기존 우호적 소환수와 같은 여덟 칸 범위를 사용합니다.
+
+[원본 월드 읽기](crt-core/src/world/bn_save/nearby/actors.rs)는 `monster_map`의 휴면 개체를 활성 개체 뒤에 연결합니다. [채광 계산](crt-core/src/world/bn_save/nearby/daylight.rs)은 위층이 계단으로 연결되지 않아도 그 층과 위쪽 층들의 바닥·천막을 읽어 3×3 범위의 열린 하늘을 검사합니다. 위층 기록이 없으면 지형의 지붕 정보를 사용합니다. 이미 가져온 실외 판정은 저장 시점에 고정됩니다.
+
+[실제 BN 저장](crt-core/tests/bn_world/native_dogs.rs)과 같은 형식으로 음수 좌표와 서브맵 경계, 파손된 기록, 수중 사용과 재개를 검증합니다. BN에서 만든 비 오는 정오 예제는 동쪽으로 384칸 이동한 뒤 여덟 턴을 기다리면 17칸 떨어진 개가 접근합니다. 서쪽으로 384칸 돌아와 보고하면 77,800 행동점이 걸리고 체력은 30으로 유지됩니다. 위의 안내 예제는 별도 월드로 83,418 행동점이 걸립니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3113,7 +3130,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.176.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.175.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.177.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.176.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

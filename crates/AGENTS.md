@@ -635,3 +635,9 @@
   parked vehicle fixtures in `tests/campaign.rs` for older campaigns.
   Check both paths with the original rules and with the current defaults.
   Keep the production check for mixed marker versions in place.
+- For imported daylight, compare the 3×3 tiles on the floor above.
+  In the dog rescue fixture the survivor on t_floor is outside in the rain.
+  Walk 384 squares east, wait eight turns, then return without a detour.
+  Test a tent canopy and a sealed roof without importing their occupants.
+- Give a test survivor enough storage for a whistle before checking its
+  action. A dropped whistle cannot change the orders of friendly dogs.

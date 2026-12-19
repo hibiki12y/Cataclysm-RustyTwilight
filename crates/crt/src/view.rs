@@ -1458,6 +1458,20 @@ impl View {
                         )
                     },
                 ),
+                Some(Notice::DogWhistle { responded: 0 }) => self.paint(
+                    AMBER,
+                    tr(
+                        " 호루라기에 반응한 개가 없습니다.",
+                        " No dogs responded to the whistle.",
+                    ),
+                ),
+                Some(Notice::DogWhistle { responded }) => self.paint(
+                    MINT,
+                    format!(
+                        " {} {responded}",
+                        tr("호루라기에 반응한 개", "Dogs responding to whistle")
+                    ),
+                ),
                 Some(Notice::SaveFailed) => self.paint(
                     DANGER,
                     tr(

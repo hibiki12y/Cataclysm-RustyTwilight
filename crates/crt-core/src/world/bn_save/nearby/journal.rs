@@ -159,6 +159,8 @@ pub(in crate::world) struct Journal {
     native_packs: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_city: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_dogs: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cities: Vec<cities::City>,
     // Preserve the next unused id, including jobs outside the imported area.
@@ -535,6 +537,7 @@ impl Journal {
         self.native_animals = true;
         self.native_packs = true;
         self.native_city = true;
+        self.native_dogs = true;
         let reserved = self
             .contacts
             .values()
@@ -677,6 +680,21 @@ impl Journal {
     pub(in crate::world::bn_save) fn validate(&self, save: &BnSave) -> Result<()> {
         self.avatar.validate()?;
         self.validate_cities(save)?;
+        ensure!(
+            self.native_dogs
+                || save
+                    .native_areas()
+                    .flat_map(|a| &a.actors.states)
+                    .all(|m| !m.archived && !m.docile && !m.stay),
+            "unexpected archived or trained animal in older import"
+        );
+        ensure!(
+            self.native_dogs
+                || save
+                    .native_areas()
+                    .all(|area| area.chunks.iter().all(|c| c.sky.is_none())),
+            "unexpected BN daylight in older import"
+        );
         if let Some(next) = self.next_mission_id {
             ensure!(
                 self.native_targets
@@ -689,6 +707,10 @@ impl Journal {
                 "invalid BN mission id counter"
             );
         }
+        ensure!(
+            !self.native_dogs || self.native_city,
+            "missing BN native dogs baseline"
+        );
         ensure!(
             !self.native_city || self.native_packs,
             "missing BN native city baseline"
@@ -959,6 +981,10 @@ impl BnSave {
                 .insert(t.type_id.clone());
         }
         Some(origin)
+    }
+
+    pub fn includes_native_dogs(&self) -> bool {
+        self.missions.as_ref().is_some_and(|j| j.native_dogs)
     }
 
     pub fn includes_native_city(&self) -> bool {

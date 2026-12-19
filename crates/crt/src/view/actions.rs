@@ -211,6 +211,8 @@ impl Language {
                     let selected = game.menu.index(&rows).map(|index| rows[index]);
                     if selected.is_some_and(|it| world.can_prepare_gas_mask(it.id)) {
                         actions.push(('a', tr("필터 준비", "Prepare filter")));
+                    } else if selected.is_some_and(|it| world.can_blow_dog_whistle(it.id)) {
+                        actions.push(('a', tr("개 호루라기 불기", "Blow dog whistle")));
                     }
                     if let Some(it) = selected.filter(|_| world.gun_mods_enabled()) {
                         if world.gun_mods(it.id).next().is_some()

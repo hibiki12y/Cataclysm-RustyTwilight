@@ -3,6 +3,7 @@
 mod actors;
 mod boarding;
 mod consoles;
+mod daylight;
 mod fixtures;
 mod journal;
 mod lesson;
@@ -51,6 +52,8 @@ pub(super) struct Nearby {
 #[serde(deny_unknown_fields)]
 struct Chunk {
     at: Point,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sky: Option<[u16; SUB as usize]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     consoles: Vec<consoles::Console>,
     #[serde(default, skip_serializing_if = "zero")]
@@ -172,6 +175,11 @@ impl Nearby {
         let mut seen = HashSet::new();
         for c in &self.chunks {
             c.validate_consoles()?;
+            ensure!(
+                c.sky.map_or(true, |rows| (0..10).contains(&self.origin[2])
+                    && rows.into_iter().all(|r| r < 1 << SUB)),
+                "invalid BN daylight mask"
+            );
             ensure!(
                 c.at.x < SIDE
                     && c.at.y < SIDE
@@ -322,6 +330,7 @@ impl Nearby {
                         .collect();
                     let consoles = consoles::read(&sm.computers)?;
                     area.chunks.push(Chunk {
+                        sky: None,
                         consoles,
                         at,
                         terrain,
@@ -428,6 +437,11 @@ impl Nearby {
                     .iter()
                     .fold(0, |mask, c| mask | 1 << (c.at.y / SUB * 10 + c.at.x / SUB)),
                 connections: travel::connections(&map),
+                sky: self
+                    .chunks
+                    .iter()
+                    .filter_map(|c| c.sky.map(|mask| ((c.at.x / SUB, c.at.y / SUB), mask)))
+                    .collect(),
                 offsets: self
                     .chunks
                     .iter()
@@ -479,6 +493,7 @@ impl BnSave {
         let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
             .context("missing BN starting floor")?;
         let mut floors = area.connected_floors(&mut source, &mut inventory)?;
+        daylight::read(&mut source, data, &mut area, &mut floors)?;
         save.wiring = Some(area.read_actors(
             &mut floors,
             &mut source,

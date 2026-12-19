@@ -330,8 +330,10 @@ impl View {
             let hint = game
                 .world
                 .npcs()
-                .flat_map(|n| n.quests())
-                .filter_map(|q| session.native_mission_hint(q))
+                .flat_map(|n| {
+                    n.quests()
+                        .filter_map(move |q| session.native_mission_hint(n, q))
+                })
                 .min_by_key(NativeMissionHint::priority);
             let destination = hint.as_ref().and_then(NativeMissionHint::destination);
             let title = hint.as_ref().map_or_else(String::new, |hint| {

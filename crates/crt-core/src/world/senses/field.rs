@@ -128,20 +128,20 @@ pub(super) struct Light {
 /// Scan the map once when entering or changing a door. Daylight can travel
 /// four squares under a roof. Fixed sources and sunlight both need line of sight.
 pub(super) fn lighting(map: &Map<'_>) -> Vec<Light> {
-    let mut output = vec![Light::default(); usize::from(map.width()) * usize::from(map.height())];
+    let exposed: Vec<_> = points(map).map(|p| map.admits_daylight(p)).collect();
+    let mut output = vec![Light::default(); exposed.len()];
     for p in points(map) {
         let cell = map.at(p).expect("map tile");
         let i = index(map, p) as usize;
         output[i].transparent = cell.transparent();
-        if cell.terrain.roof.is_none() {
+        if exposed[i] {
             output[i].sky = 100;
         } else {
             for q in square(map, p, 4) {
                 let value = 100 - distance(p, q) as u8 * 20;
                 if value > output[i].sky
-                    && map
-                        .at(q)
-                        .is_some_and(|c| c.terrain.roof.is_none() && c.transparent())
+                    && exposed[index(map, q) as usize]
+                    && map.at(q).is_some_and(|c| c.transparent())
                     && map.sees(q, p)
                 {
                     output[i].sky = value;

@@ -50,6 +50,12 @@ pub(in crate::world) struct NativeMonster {
     speed: Option<u16>,
     credit: u32,
     pub(in crate::world) mood: Mood,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) archived: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) docile: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(in crate::world) stay: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) pet: Option<super::super::mounts::Pet>,
     /// The original equipment slot, never inferred from loose inventory.
@@ -116,6 +122,9 @@ impl RawMonster {
             kind: kind.into(),
             speed: self.speed,
             credit,
+            archived: false,
+            docile: false,
+            stay: false,
             mood: Mood {
                 anger: self.anger,
                 morale: self.morale,
@@ -146,6 +155,19 @@ impl RawMonster {
                 return Ok(());
             }
             match id {
+                "docile"
+                    if friendly < 0
+                        && (def.flags.contains("DOG_WHISTLE") || def.flags.contains("DOGFOOD")) =>
+                {
+                    ensure!(
+                        bp == "num_bp" && intensity == 1 && !state.docile,
+                        "invalid BN docile effect"
+                    );
+                    state.docile = true;
+                }
+                "tied" | "pet_wont_follow" if friendly < 0 => {
+                    state.stay = true;
+                }
                 "monster_saddled" | "saddled" | "ridden" => {
                     ensure!(bp == "num_bp" && intensity == 1, "invalid BN mount effect");
                     if id != "ridden" {
@@ -254,6 +276,8 @@ impl NativeMonster {
         self.name.as_ref().map_or(true, |name| {
             !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
         }) && (self.pet.is_none() || self.mood.friendly)
+            && (!(self.stay || self.docile) || self.mood.friendly)
+            && (!self.archived || self.spawn_center.is_none())
             && self.effects.is_some() == imported_effects
             && self.well_fed.map_or(true, |n| (1..=86400).contains(&n))
             && self.tack_index.map_or(true, |i| i < self.items.len())
@@ -316,6 +340,13 @@ impl NativeMonster {
             actor.stats.speed = speed;
         }
         actor.credit = u64::from(self.credit);
+        ensure!(
+            !self.docile
+                || (self.mood.friendly
+                    && (def.flags.contains("DOG_WHISTLE") || def.flags.contains("DOGFOOD"))),
+            "invalid native dog whistle effect"
+        );
+        actor.timers.docile = self.docile;
         actor.bleeding = self.bleeding;
         actor.bleed_seconds = self.bleed_seconds;
         if self.no_extra_death_drops {

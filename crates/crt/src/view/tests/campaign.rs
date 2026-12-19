@@ -20,6 +20,7 @@ mod senses;
 mod tactics;
 mod vehicles;
 mod weather;
+mod whistle;
 
 use super::*;
 use crate::mission::Start;

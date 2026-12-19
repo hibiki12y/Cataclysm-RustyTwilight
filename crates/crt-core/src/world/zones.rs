@@ -238,6 +238,7 @@ impl<'a> World<'a> {
         self.zones.parked.insert(old.clone(), Arc::new(previous));
         self.change_senses_zone(&old, id);
         self.follow_across(&old, departure);
+        self.follow_rescue_dogs(&old, departure);
         self.resolve_resident_webs();
         self.clear_action_feedback();
         self.reset_aim();

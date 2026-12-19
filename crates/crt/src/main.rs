@@ -2849,6 +2849,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     actor["saddled"] = m.saddled().into();
                     actor["ridden"] = (m.position == world.player()).into();
                 }
+                if m.is_docile() {
+                    actor["docile"] = true.into();
+                }
                 if let Some(care) = world.animal_care(m) {
                     actor["animal_care"] = json!(care);
                 }

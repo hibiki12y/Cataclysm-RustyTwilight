@@ -1121,7 +1121,7 @@ impl Session<'_> {
                 }
                 if let Some(target) = q.native_uid.and_then(|uid| world.native_objective(uid)) {
                     info["native_objective"] = json!(target);
-                    match self.native_mission_hint(q) {
+                    match self.native_mission_hint(npc, q) {
                         Some(NativeMissionHint::Tracker { cabin, name, .. }) => {
                             info["native_objective"]["person"]["name"] = json!(name);
                             if let Some(tile) = cabin {

@@ -343,6 +343,10 @@ impl Area {
                     }
                 }
             }
+            ensure!(
+                !restored.is_docile() || (world.rescue_dogs && restored.responds_to_whistle()),
+                "invalid dog whistle effect"
+            );
             monsters.push(restored);
             previous = Some(actor.slot);
         }

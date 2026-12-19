@@ -43,6 +43,8 @@ pub(super) struct Timers {
     pub(super) down_until: u64,
     #[serde(default, skip_serializing_if = "unset")]
     pub(super) disarmed: bool,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub(super) docile: bool,
     #[serde(default, skip_serializing_if = "no_web")]
     pub(super) webbed: u8,
     #[serde(
@@ -78,6 +80,7 @@ impl Timers {
         self.webbed == 0
             && self.care.is_none()
             && !self.disarmed
+            && !self.docile
             && self.holding_until <= now
             && self.stunned_until <= now
             && self.down_until <= now
@@ -89,7 +92,7 @@ impl Timers {
         if self.lua.is_some() {
             return false;
         }
-        self.webbed == 0 && self.care.is_none() && self.native_empty()
+        !self.docile && self.webbed == 0 && self.care.is_none() && self.native_empty()
     }
     // Lua state is validated separately, including outside tactics campaigns.
     fn native_empty(&self) -> bool {

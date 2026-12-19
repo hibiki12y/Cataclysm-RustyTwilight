@@ -158,6 +158,17 @@ impl World<'_> {
             if self.lua_ai_turn(index, now) {
                 return;
             }
+            if self.rescue_dogs && self.zombies[index].kind.id() == "mon_dog" {
+                if let Some(uid) = self.rescue_dog_uid_in(self.active_zone(), &self.zombies[index])
+                {
+                    if self.rescue_dog_follows(uid, &self.zombies[index]) {
+                        if self.advance_rescue_dog(index, now) {
+                            continue;
+                        }
+                        return;
+                    }
+                }
+            }
             if let Some(id) = self.npc_melee_target(index) {
                 let stats = self.zombies[index].melee_stats();
                 if !self.zombies[index].spend(u32::from(stats.attack_cost)) {

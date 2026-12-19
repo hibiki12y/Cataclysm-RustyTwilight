@@ -1,7 +1,7 @@
 //! Share mission progress and verified destinations between the BN map,
 //! selected journal slot and command-line view.
 use super::Session;
-use crt_core::community::{NativeObjective, Quest, QuestStatus};
+use crt_core::community::{NativeObjective, Npc, Quest, QuestStatus};
 
 #[derive(Clone, Copy)]
 pub(crate) enum AnimalJob {
@@ -25,6 +25,7 @@ pub(crate) enum NativeMissionHint<'a> {
         total: usize,
     },
     AnimalReady(AnimalJob),
+    DogEscort,
     CatCarrier {
         cage: u64,
         carried: bool,
@@ -61,6 +62,7 @@ impl NativeMissionHint<'_> {
             | Self::Slain
             | Self::MotherSlain
             | Self::AnimalReady(_)
+            | Self::DogEscort
             | Self::CatAction { .. }
             | Self::CatCarrier { .. } => None,
         }
@@ -70,7 +72,7 @@ impl NativeMissionHint<'_> {
     /// a known destination before showing a search or a pending report.
     pub(crate) fn priority(&self) -> u8 {
         match self {
-            Self::CatAction { .. } | Self::CatCarrier { .. } => 0,
+            Self::CatAction { .. } | Self::CatCarrier { .. } | Self::DogEscort => 0,
             Self::Recruited | Self::Slain | Self::MotherSlain | Self::AnimalReady(_) => 2,
             _ if self.destination().is_some() => 0,
             _ => 1,
@@ -131,7 +133,11 @@ impl Session<'_> {
                 .is_some_and(|save| save.includes_native_tracker())
     }
 
-    pub(crate) fn native_mission_hint(&self, q: &Quest) -> Option<NativeMissionHint<'_>> {
+    pub(crate) fn native_mission_hint(
+        &self,
+        giver: &Npc,
+        q: &Quest,
+    ) -> Option<NativeMissionHint<'_>> {
         if q.status != QuestStatus::Active {
             return None;
         }
@@ -161,6 +167,13 @@ impl Session<'_> {
                 }
             }
             let progress = match world.native_objective(uid)? {
+                NativeObjective::Ready
+                    if matches!(job, AnimalJob::Dog)
+                        && giver.zone != world.active_zone()
+                        && self.mission.bn_world()?.includes_native_dogs() =>
+                {
+                    return Some(NativeMissionHint::DogEscort);
+                }
                 NativeObjective::Ready => return Some(NativeMissionHint::AnimalReady(job)),
                 NativeObjective::Hunt { slain, total } => Some((slain, total)),
                 NativeObjective::Animal => None,

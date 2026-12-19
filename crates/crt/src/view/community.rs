@@ -160,6 +160,12 @@ impl Language {
                 )
             }
             .into(),
+            NativeMissionHint::DogEscort => self
+                .text(
+                    "개를 의뢰인에게 데려가기 · 곁에서 이동",
+                    "Lead the dog back to the giver · Stay close",
+                )
+                .into(),
             NativeMissionHint::AnimalReady(job) => match job {
                 AnimalJob::Wolves => {
                     self.text("늑대 처치 · 보고 가능", "Wolf killed · Report ready")
@@ -1588,7 +1594,7 @@ impl View {
                         )
                     });
                     let native = q.native_uid.and_then(|uid| world.native_objective(uid));
-                    let mut goal = if let Some(hint) = session.native_mission_hint(q) {
+                    let mut goal = if let Some(hint) = session.native_mission_hint(npc, q) {
                         lang.native_mission_goal(&hint, width)
                     } else if let Some(job) = session.native_animal_job(q) {
                         if q.status == QuestStatus::Offered

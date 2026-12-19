@@ -8,12 +8,18 @@ const MOM: &str = "MISSION_KILL_ZOMBIE_MOM";
 const HOUSE: [i32; 3] = [116, 100, 0];
 const NAME: &str = "Tom";
 
+mod escort;
+
 fn source(job: &str) -> BnSave {
+    saved_city(job, false)
+}
+
+fn saved_city(job: &str, assigned_dog: bool) -> BnSave {
     let species = if job == DOG { "mon_dog" } else { "mon_zombie" };
-    let player = json!({"turn":43200,"player":{"id":1,"name":"Scout","abs_pos":[2410,2411,0],
+    let mut player = json!({"turn":43200,"player":{"id":1,"name":"Scout","abs_pos":[2410,2411,0],
         "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,"worn":[{"typeid":"jacket_leather"}]},
         "active_monsters":[{"typeid":species,"unique_name":NAME,"pos_abs":[2787,2404,0],"hp":1,"speed":1}]});
-    let master = json!({"next_mission_id":3,"active_missions":[{"uid":2,"type_id":job,
+    let mut master = json!({"next_mission_id":3,"active_missions":[{"uid":2,"type_id":job,
         "npc_id":2,"player_id":-1,"status":"yet_to_start","deadline":0,
         "target_npc_id":-1,"follow_up":"MISSION_NULL"}]});
     let mut region = json!({"layers":vec![json!([["field",32400]]);21],
@@ -22,6 +28,18 @@ fn source(job: &str) -> BnSave {
         "attitude":1,"str_max":9,"op_of_u":{"trust":40},"inv":[],
         "chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR","missions":[2],"mission_selected":2},
         "body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
+    if assigned_dog {
+        player["player"]["active_mission"] = json!(2);
+        player["player"]["active_missions"] = json!([2]);
+        player["player"]["inv"] = json!([{"typeid":"dog_whistle"}]);
+        player["active_monsters"].as_array_mut().unwrap().push(
+            json!({"typeid":"mon_dog","pos_abs":[2796,2412,0],"mission_id":2,"unique_name":"Rover","hp":17,"friendly":-1}));
+        master["active_missions"][0]["status"] = json!("in_progress");
+        master["active_missions"][0]["player_id"] = json!(1);
+        master["active_missions"][0]["target"] = json!(HOUSE);
+        region["npcs"][0]["chatbin"]["missions"] = json!([]);
+        region["npcs"][0]["chatbin"]["missions_assigned"] = json!([2]);
+    }
     region["layers"][10] = json!([
         ["field", 18105],
         ["house_01_north", 1],
@@ -47,6 +65,10 @@ fn source(job: &str) -> BnSave {
 }
 
 fn city(save: &BnSave, name: Option<&str>) -> World<'static> {
+    game(save, name, false)
+}
+
+fn game(save: &BnSave, name: Option<&str>, travel: bool) -> World<'static> {
     let d = &data().data;
     let sites = save.native_city_sites(42);
     assert_eq!(sites.get(DOG), Some(&HOUSE));
@@ -54,6 +76,10 @@ fn city(save: &BnSave, name: Option<&str>) -> World<'static> {
     let mut w = save.build_nearby(d).unwrap();
     w.enable_lifecycle(42).unwrap();
     w.import_bn_save(save).unwrap();
+    if travel {
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+    }
     w.enable_vehicles(d.vehicle_catalog().unwrap(), save.calendar())
         .unwrap();
     save.populate_nearby(&mut w).unwrap();
@@ -64,6 +90,9 @@ fn city(save: &BnSave, name: Option<&str>) -> World<'static> {
     w.enable_native_packs(Default::default(), 42).unwrap();
     w.enable_native_city_jobs(sites, name.map(str::to_owned), 42)
         .unwrap();
+    if travel {
+        w.enable_native_rescue_dogs().unwrap();
+    }
     w
 }
 

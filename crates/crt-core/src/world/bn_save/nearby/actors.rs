@@ -34,6 +34,8 @@ struct City {
 struct Region {
     #[serde(default)]
     cities: Vec<City>,
+    #[serde(default)]
+    monster_map: Vec<Value>,
     layers: Vec<Vec<(String, u32)>>,
     #[serde(default)]
     npcs: Vec<Value>,
@@ -70,6 +72,51 @@ pub(super) fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> 
 
 fn field<T: serde::de::DeserializeOwned>(row: &Value, key: &str) -> Result<T> {
     serde_json::from_value(row[key].clone()).with_context(|| format!("invalid BN {key}"))
+}
+
+/// An overmap stores alternating local submap keys and individual actors.
+/// Older records give only the position within a 12-square submap. A
+/// creature outside the connected map must not consume an imported slot.
+fn read_archive(
+    [mx, my]: [i32; 2],
+    rows: Vec<Value>,
+    areas: &[&mut Nearby],
+    archived: &mut Vec<Monster>,
+) -> Result<()> {
+    let mut pairs = rows.into_iter();
+    while let Some(key) = pairs.next() {
+        let [sx, sy, z]: Abs = serde_json::from_value(key)?;
+        ensure!(
+            (0..360).contains(&sx) && (0..360).contains(&sy) && (-10..=10).contains(&z),
+            "invalid BN archived monster submap"
+        );
+        let mut row = pairs.next().context("missing BN archived monster")?;
+        let x = (mx * 360 + sx) * 12;
+        let y = (my * 360 + sy) * 12;
+        if !areas
+            .iter()
+            .any(|a| a.saved_actor_position([x, y, z]).is_some())
+        {
+            continue;
+        }
+        if row.get("posx").is_some() && row.get("posy").is_some() {
+            let dx: i32 = field(&row, "posx")?;
+            let dy: i32 = field(&row, "posy")?;
+            row["pos_abs"] =
+                serde_json::to_value([x + dx.rem_euclid(12), y + dy.rem_euclid(12), z])?;
+        }
+        let actor: Monster = serde_json::from_value(row)?;
+        let [ax, ay, az] = actor.pos_abs;
+        ensure!(
+            az == z
+                && ax.div_euclid(12) == x.div_euclid(12)
+                && ay.div_euclid(12) == y.div_euclid(12),
+            "BN archived monster outside its submap"
+        );
+        ensure!(archived.len() < 4096, "too many BN archived monsters");
+        archived.push(actor);
+    }
+    Ok(())
 }
 
 impl Nearby {
@@ -126,11 +173,13 @@ impl Nearby {
                 }
             }
         }
+        let mut archived = Vec::new();
         for (my, mx) in regions {
             let Some(bytes) = source.read(&format!("o.{mx}.{my}"))? else {
                 continue;
             };
             let region: Region = decode(&bytes)?;
+            read_archive([mx, my], region.monster_map, &areas, &mut archived)?;
             for city in region.cities {
                 journal.city([mx, my], [city.x, city.y], city.size)?;
             }
@@ -263,7 +312,8 @@ impl Nearby {
                 );
             }
         }
-        for (index, m) in monsters.into_iter().enumerate() {
+        let active = monsters.len();
+        for (index, m) in monsters.into_iter().chain(archived).enumerate() {
             let Some((area, pos)) = areas
                 .iter_mut()
                 .find_map(|area| area.saved_actor_position(m.pos_abs).map(|pos| (area, pos)))
@@ -282,6 +332,7 @@ impl Nearby {
             let mut state =
                 m.state
                     .read(&m.typeid, pos, m.friendly, rider == Some(index), inventory)?;
+            state.archived = index >= active;
             if let Some(uid) = m.mission_id.filter(|&uid| uid != -1) {
                 ensure!(uid > 0, "invalid BN monster mission");
                 state.mission = Some((uid, m.pos_abs));
