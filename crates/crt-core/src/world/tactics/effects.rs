@@ -33,6 +33,28 @@ impl Affliction {
     }
 }
 
+impl CombatCondition {
+    pub(in crate::world) fn max_seconds(self, data: &Catalog) -> u16 {
+        let kind = self;
+        let mut max = 0;
+        for (attack, profile) in data.monster_definitions().flat_map(|d| &d.tactics.profiles) {
+            let builtin = match (attack, kind) {
+                (SpecialAttack::Boomer, Blinded) => 12,
+                (SpecialAttack::ShriekStun, Dazed) => 120,
+                (SpecialAttack::Lunge, Downed) => 3,
+                _ => 0,
+            };
+            max = max.max(builtin);
+            for &(effect, seconds, chance) in &profile.effects {
+                if chance > 0 && effect.condition() == Some(kind) {
+                    max = max.max(seconds);
+                }
+            }
+        }
+        max
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CombatEffects {
@@ -42,21 +64,7 @@ pub(super) struct CombatEffects {
 impl CombatEffects {
     pub(super) fn validate(&self, now: u64, data: &Catalog) -> Result<()> {
         for (&kind, &until) in &self.conditions {
-            let mut max = 0;
-            for (attack, profile) in data.monster_definitions().flat_map(|d| &d.tactics.profiles) {
-                let builtin = match (attack, kind) {
-                    (SpecialAttack::Boomer, Blinded) => 12,
-                    (SpecialAttack::ShriekStun, Dazed) => 120,
-                    (SpecialAttack::Lunge, Downed) => 3,
-                    _ => 0,
-                };
-                max = max.max(builtin);
-                for &(effect, seconds, chance) in &profile.effects {
-                    if chance > 0 && effect.condition() == Some(kind) {
-                        max = max.max(seconds);
-                    }
-                }
-            }
+            let max = kind.max_seconds(data);
             ensure!(
                 until > now && until - now <= u64::from(max) * SECOND,
                 "invalid combat condition clock"
@@ -84,6 +92,26 @@ impl World<'_> {
         });
         Ok(())
     }
+    pub(in crate::world) fn import_combat_conditions(
+        &mut self,
+        conditions: &BTreeMap<CombatCondition, u16>,
+    ) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self
+                    .combat_effects()
+                    .is_some_and(|e| e.conditions.is_empty())
+                && conditions
+                    .iter()
+                    .all(|(kind, n)| *n > 0 && *n <= kind.max_seconds(self.map.catalog())),
+            "invalid imported BN combat conditions"
+        );
+        for (&kind, &seconds) in conditions {
+            self.inflict(kind, 0, seconds);
+        }
+        Ok(())
+    }
+
     fn combat_effects(&self) -> Option<&CombatEffects> {
         self.tactics.as_ref()?.effects.as_ref()
     }

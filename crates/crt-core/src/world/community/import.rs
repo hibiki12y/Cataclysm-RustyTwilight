@@ -2,7 +2,7 @@
 //! The normal snapshot checks then validate name, faction, strength, mission
 //! chain, stock and credit without changing templates in other campaigns.
 use super::{CommunityCatalog, Duty, Goal, NpcTemplate, QuestStatus, World};
-use crate::{fingerprint::Fingerprint, Point, MOVES_PER_TURN};
+use crate::{character::StartingItem, fingerprint::Fingerprint, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
@@ -22,6 +22,8 @@ pub(in crate::world) struct Resident {
     pub follows: bool,
     pub stock: BTreeMap<String, u16>,
     pub job: Option<(String, Option<u32>)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<ResidentState>,
 }
 
 impl World<'_> {
@@ -91,6 +93,9 @@ impl World<'_> {
                 "invalid BN NPC stock"
             );
             let id = self.spawn_npc(&format!("bn_resident_{}", row.id), row.position)?;
+            if let Some(state) = &row.state {
+                self.install_resident(id, state)?;
+            }
             let npc = self.npc_mut(id);
             npc.stock = row.stock.clone();
             npc.hp = (u32::from(npc.max_hp()) * u32::from(row.health[0]))
@@ -106,5 +111,106 @@ impl World<'_> {
             }
         }
         Ok(())
+    }
+}
+
+/// Serialized native baseline. Gear is issued into the shared physical id
+/// space exactly once. Whole items listed for sale are absent from these lists.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct ResidentState {
+    pub stored_kcal: i32,
+    pub stomach_kcal: i32,
+    pub thirst: i32,
+    pub fatigue: i32,
+    pub sleep_deprivation: i32,
+    pub health: i32,
+    pub stimulant: i32,
+    pub owed: i32,
+    pub weapon: Vec<StartingItem>,
+    pub worn: Vec<StartingItem>,
+    pub carried: Vec<StartingItem>,
+}
+impl ResidentState {
+    pub(in crate::world) fn validate(&self) -> Result<()> {
+        ensure!(
+            (1..=17500).contains(&self.stored_kcal)
+                && (0..=1_000_000).contains(&self.stomach_kcal)
+                && (-100..1200).contains(&self.thirst)
+                && (0..=1_000_000).contains(&self.fatigue)
+                && (0..=8640).contains(&self.sleep_deprivation)
+                && (-200..=200).contains(&self.health)
+                && (-200..=250).contains(&self.stimulant)
+                && self.weapon.len() <= 1,
+            "invalid imported BN resident state"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct NpcGear {
+    pub weapon: Option<u64>,
+    pub worn: Vec<u64>,
+    pub carried: Vec<u64>,
+}
+
+impl NpcGear {
+    pub fn ids(&self) -> impl Iterator<Item = u64> + '_ {
+        self.weapon
+            .into_iter()
+            .chain(self.worn.iter().chain(&self.carried).copied())
+    }
+}
+
+impl World<'_> {
+    fn install_resident(&mut self, id: u32, state: &ResidentState) -> Result<()> {
+        let mut gear = NpcGear::default();
+        let mut equip = |items: &[StartingItem], worn: bool| -> Result<()> {
+            for item in items {
+                let mut ids = self
+                    .place_bn_stack(self.player(), std::slice::from_ref(item))?
+                    .into_iter();
+                let first = ids.next().context("missing BN equipment")?;
+                if worn {
+                    gear.worn.push(first);
+                } else {
+                    gear.weapon = Some(first);
+                }
+                gear.carried.extend(ids);
+            }
+            Ok(())
+        };
+        equip(&state.weapon, false)?;
+        equip(&state.worn, true)?;
+        gear.carried
+            .extend(self.place_bn_stack(self.player(), &state.carried)?);
+        for item in gear.ids() {
+            self.store_cargo(item)?;
+        }
+        let npc = self.npc_mut(id);
+        if gear.ids().next().is_some() {
+            npc.gear = Some(gear);
+        }
+        npc.credit = state.owed.max(0) as u32;
+        npc.debt = state.owed.min(0).unsigned_abs();
+        let needs = &mut npc.needs;
+        needs.stored_kcal = state.stored_kcal;
+        needs.stomach_kcal = state.stomach_kcal;
+        needs.hunger = (needs.healthy_kcal - needs.stored_kcal - needs.stomach_kcal).max(0);
+        needs.thirst = state.thirst;
+        needs.fatigue = state.fatigue;
+        needs.sleep_deprivation = state.sleep_deprivation;
+        needs.health = state.health;
+        needs.stimulant = state.stimulant;
+        needs.validate(npc.hp)
+    }
+
+    pub(super) fn release_resident_gear(&mut self, id: u32) {
+        let npc = self.npc_mut(id);
+        let Some(gear) = npc.gear.take() else { return };
+        let (zone, position) = (npc.zone.clone(), npc.position);
+        self.drop_stored_items(&zone, position, gear.ids());
     }
 }

@@ -17,6 +17,8 @@ impl World<'_> {
             .clone();
         ensure!(state.vehicles.is_empty(), "BN fleet requires a new map");
         state.vehicles = vehicles;
+        // A native name and faction belong to this immutable fleet id.
+        self.fleet.as_mut().expect("enabled").state.vehicles = state.vehicles.clone();
         if self.map.native.is_some() {
             state
                 .populated
@@ -55,6 +57,16 @@ impl World<'_> {
         let data = &fleet.data;
         let mut occupied = HashMap::new();
         let mut cargo = HashSet::new();
+        for id in self
+            .npcs()
+            .filter_map(|n| n.gear.as_ref())
+            .flat_map(|g| g.ids())
+        {
+            ensure!(
+                cargo.insert(id) && self.items.cargo.contains_key(&id),
+                "invalid resident equipment"
+            );
+        }
         let mut boarded = None;
         let mut packages = if saved.assembly.is_some() {
             self.packed_item_ids()?
@@ -67,6 +79,12 @@ impl World<'_> {
             let template = data.prototypes().get(&v.prototype);
             ensure!(
                 v.id as usize == i + 1
+                    && v.identity.as_ref()
+                        == fleet
+                            .state
+                            .vehicles
+                            .get(i)
+                            .and_then(|src| src.identity.as_ref())
                     && (custom || template.is_some_and(|model| !model.parts.is_empty()))
                     && (1..=MAX_PARTS).contains(&v.parts.len())
                     && map.at(v.origin).is_some()

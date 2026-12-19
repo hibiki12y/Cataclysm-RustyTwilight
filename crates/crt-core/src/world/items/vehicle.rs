@@ -126,3 +126,33 @@ impl World<'_> {
         Ok(())
     }
 }
+
+impl World<'_> {
+    /// A resident can starve on a parked floor. Transfer each existing id to
+    /// that floor directly, retaining charges, age, wear and installed magazines.
+    pub(in crate::world) fn drop_stored_items(
+        &mut self,
+        zone: &str,
+        position: crate::Point,
+        ids: impl Iterator<Item = u64>,
+    ) {
+        let parked = (self.active_zone() != zone).then(|| {
+            let floor = self.zones.parked.get_mut(zone).expect("resident floor");
+            &mut std::sync::Arc::make_mut(floor).ground
+        });
+        let (batches, stacks) = match parked {
+            Some(floor) => (&mut floor.batches, &mut floor.stacks),
+            None => (&mut self.items.batches, &mut self.items.ground),
+        };
+        for id in ids {
+            let mut batch = self.items.cargo.remove(&id).expect("resident gear");
+            batch.position = Some(position);
+            super::Items::add_to_stacks(
+                stacks.entry(position).or_default(),
+                batch.kind,
+                batch.count,
+            );
+            batches.insert(id, batch);
+        }
+    }
+}

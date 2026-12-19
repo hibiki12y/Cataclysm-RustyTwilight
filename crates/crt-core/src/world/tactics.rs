@@ -42,6 +42,9 @@ pub(super) struct Timers {
     pub(super) disarmed: bool,
 }
 impl Timers {
+    pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
+        self.ready.insert(kind, u64::from(seconds) * SECOND);
+    }
     pub(super) fn release_grip(&mut self) {
         self.holding_until = 0;
     }
@@ -151,6 +154,11 @@ fn allies(a: &MonsterDefinition, b: &MonsterDefinition) -> bool {
 }
 
 impl Monster<'_> {
+    pub fn special_disabled(&self, attack: SpecialAttack) -> bool {
+        self.native
+            .as_ref()
+            .is_some_and(|row| row.disabled.contains(&attack))
+    }
     pub fn special_ready_at(&self, attack: SpecialAttack) -> Option<u64> {
         self.timers.ready.get(&attack).copied()
     }
@@ -302,9 +310,10 @@ impl<'a> World<'a> {
         def.tactics
             .available(advanced, self.combat_effects_enabled())
             .find_map(|(&kind, timing)| {
-                if actor
-                    .special_ready_at(kind)
-                    .is_some_and(|deadline| deadline > now || deadline == u64::MAX)
+                if actor.special_disabled(kind)
+                    || actor
+                        .special_ready_at(kind)
+                        .is_some_and(|deadline| deadline > now || deadline == u64::MAX)
                 {
                     return None;
                 }

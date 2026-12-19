@@ -1,0 +1,268 @@
+//! Creature::store groups each effect under its legacy body-part index.
+//! Durations are in turns. Bites and infections count up, dressings and
+//! bleeding count down. Never subtract start_turn from the saved duration.
+use super::{BnSave, BodyPart, Catalog, Player, World};
+use crate::world::tactics::CombatCondition;
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+const BODY: [&str; 13] = [
+    "torso", "head", "eyes", "mouth", "arm_l", "arm_r", "hand_l", "hand_r", "leg_l", "leg_r",
+    "foot_l", "foot_r", "num_bp",
+];
+
+#[derive(Deserialize)]
+struct SavedEffect {
+    eff_type: String,
+    bp: Value,
+    duration: i32,
+    intensity: u16,
+    #[serde(default)]
+    permanent: bool,
+}
+
+pub(super) fn effects(
+    table: &Value,
+    mut visit: impl FnMut(&str, &str, u32, u16, bool) -> Result<()>,
+) -> Result<()> {
+    if table.is_null() {
+        return Ok(());
+    }
+    let table = table.as_object().context("invalid BN effects")?;
+    ensure!(table.len() <= 1024, "too many BN effects");
+    for (id, rows) in table {
+        let rows = rows.as_object().context("invalid BN effect table")?;
+        ensure!(
+            rows.len() <= BODY.len() && !id.is_empty() && id.len() <= 256,
+            "invalid BN effect id or count"
+        );
+        for (key, record) in rows {
+            let index = key.parse::<usize>().context("invalid BN body key")?;
+            let name = *BODY.get(index).context("invalid BN body index")?;
+            let row: SavedEffect =
+                serde_json::from_value(record.clone()).context("invalid BN effect")?;
+            ensure!(
+                index.to_string() == *key
+                    && row.eff_type == *id
+                    && (row.bp.as_str() == Some(name) || row.bp.as_u64() == Some(index as u64)),
+                "BN effect identity mismatch"
+            );
+            if row.duration > 0 {
+                ensure!(row.intensity > 0, "invalid BN effect intensity");
+                visit(id, name, row.duration as u32, row.intensity, row.permanent)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Bleed,
+    Bite,
+    Infected,
+    Bandaged,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wound {
+    kind: Kind,
+    part: BodyPart,
+    seconds: u32,
+    intensity: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Actors {
+    wounds: Vec<Wound>,
+    conditions: BTreeMap<CombatCondition, u16>,
+    exercise: BTreeMap<String, u32>,
+    focus: u16,
+}
+
+impl Actors {
+    pub(super) fn read(
+        player: &Player,
+        data: &Catalog,
+        warnings: &mut BTreeSet<String>,
+    ) -> Result<Self> {
+        use CombatCondition::*;
+        let mut result = Self {
+            wounds: vec![],
+            conditions: BTreeMap::new(),
+            exercise: BTreeMap::new(),
+            focus: player.focus_pool.unwrap_or(100).clamp(1, 400) as u16,
+        };
+        if player.focus_pool.is_some_and(|f| !(1..=400).contains(&f)) {
+            warnings.insert("Focus limited to the CRT range.".into());
+        }
+        ensure!(player.skills.len() <= 4096, "too many BN skills");
+        for (id, skill) in &player.skills {
+            if let Some(amount) = skill.get("exercise") {
+                let amount =
+                    serde_json::from_value::<u32>(amount.clone()).context("invalid BN exercise")?;
+                if amount > 0 {
+                    result.exercise.insert(id.clone(), amount);
+                }
+            }
+        }
+        effects(
+            &player.effects,
+            |id, bp, mut seconds, intensity, permanent| {
+                let kind = match id {
+                    "bleed" => Some(Kind::Bleed),
+                    "bite" => Some(Kind::Bite),
+                    "infected" => Some(Kind::Infected),
+                    "bandaged" => Some(Kind::Bandaged),
+                    _ => None,
+                };
+                if let (Some(kind), Some(part)) = (kind, BodyPart::from_id(bp)) {
+                    if matches!(kind, Kind::Bandaged) {
+                        let max = data
+                            .injury_rules()
+                            .treatment()
+                            .context("missing BN dressing rules")?
+                            .duration_seconds;
+                        if seconds > max {
+                            seconds = max;
+                            warnings.insert(
+                                "Strong dressings were limited to the CRT treatment duration."
+                                    .into(),
+                            );
+                        }
+                    }
+                    if matches!(kind, Kind::Bleed) {
+                        let rules = data.injury_rules();
+                        ensure!(
+                            intensity <= u16::from(rules.bleed_max_intensity)
+                                && (rules.bleed_max_seconds == 0
+                                    || seconds <= rules.bleed_max_seconds),
+                            "invalid BN bleeding"
+                        );
+                    }
+                    result.wounds.push(Wound {
+                        kind,
+                        part: part.main(),
+                        seconds,
+                        intensity,
+                    });
+                } else {
+                    let condition = match id {
+                        "downed" => Some(Downed),
+                        "stunned" => Some(Dazed),
+                        "poison" => Some(Poisoned),
+                        "venom_weaken" => Some(Weakened),
+                        "bouldering" => Some(Unsteady),
+                        "boomered" => Some(Blinded),
+                        _ => None,
+                    };
+                    if let Some(condition) = condition.filter(|_| !permanent) {
+                        let max = condition.max_seconds(data);
+                        if max > 0 {
+                            if seconds > u32::from(max) {
+                                warnings.insert(
+                                    "Some combat effects were shortened to their CRT limits."
+                                        .into(),
+                                );
+                            }
+                            let time = result.conditions.entry(condition).or_default();
+                            *time = (*time).max(seconds.min(u32::from(max)) as u16);
+                            return Ok(());
+                        }
+                    }
+                    warnings.insert("Unsupported temporary effects were omitted.".into());
+                }
+                Ok(())
+            },
+        )?;
+        Ok(result)
+    }
+
+    pub(super) fn validate(&self, save: &BnSave) -> Result<()> {
+        let profile = save.profile();
+        ensure!(
+            (1..=400).contains(&self.focus)
+                && self.exercise.len() <= 4096
+                && self.exercise.iter().all(|(id, n)| {
+                    let level = profile.skills.get(id).copied().unwrap_or(0);
+                    !id.is_empty()
+                        && id.len() <= 128
+                        && !id.chars().any(char::is_control)
+                        && *n > 0
+                        && *n < 100 * (1 + u32::from(level)).pow(2)
+                })
+                && self.conditions.values().all(|n| *n > 0)
+                && self.wounds.len() <= 18,
+            "invalid imported BN actor state"
+        );
+        let mut slots = [0_u8; 6];
+        for wound in &self.wounds {
+            let (bit, cap) = match wound.kind {
+                Kind::Bleed => (1, 255),
+                Kind::Bite => (2, 2),
+                Kind::Infected => (2, 3),
+                Kind::Bandaged => (4, 16),
+            };
+            let row = &mut slots[wound.part.main_index()];
+            ensure!(
+                wound.part.main() == wound.part
+                    && *row & bit == 0
+                    && (1..=i32::MAX as u32).contains(&wound.seconds)
+                    && (1..=cap).contains(&wound.intensity),
+                "invalid or duplicate imported BN wound"
+            );
+            *row |= bit;
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply(&self, world: &mut World<'_>, save: &BnSave) -> Result<()> {
+        world.enable_training(save.profile())?;
+        let training = world.training.as_mut().expect("enabled");
+        training.focus = self.focus;
+        training.practice = self.exercise.clone();
+        for (skill, points) in &self.exercise {
+            training.skills.entry(skill.clone()).or_default();
+            training.experience += u64::from(*points);
+        }
+        training.validate(training)?;
+        let injuries = world.injuries.as_mut().expect("equipped");
+        for wound in &self.wounds {
+            let state = injuries.import_part(wound.part);
+            match wound.kind {
+                Kind::Bleed => {
+                    state.bleeding = wound.intensity;
+                    state.bleed_seconds = wound.seconds;
+                }
+                Kind::Bite | Kind::Infected => {
+                    state.bitten = matches!(wound.kind, Kind::Bite);
+                    state.infected = !state.bitten;
+                    state.wound_seconds = wound.seconds;
+                }
+                Kind::Bandaged => {
+                    state.bandaged = true;
+                    state.bandage_seconds = wound.seconds;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl BnSave {
+    pub fn includes_actors(&self) -> bool {
+        self.actors.is_some()
+    }
+    /// Install short-lived attack conditions after the campaign enables their clocks.
+    pub fn apply_combat_conditions(&self, world: &mut World<'_>) -> Result<()> {
+        if let Some(actors) = &self.actors {
+            world.import_combat_conditions(&actors.conditions)?;
+        }
+        Ok(())
+    }
+}

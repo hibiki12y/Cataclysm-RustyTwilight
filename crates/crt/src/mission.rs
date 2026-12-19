@@ -258,6 +258,8 @@ impl Start<'_> {
                     && save.includes_progress() == (self.campaign_rules >= CampaignRules::Heritage)
                     && save.radiation().is_some()
                         == (self.campaign_rules >= CampaignRules::Radiation)
+                    && save.includes_actors()
+                        == (self.campaign_rules >= CampaignRules::NativeActors)
                     && self.character.is_none()
                     && self.ranged_kit.is_none()
                     && self.injury_start.and_then(|start| start.wound).is_none(),
@@ -429,7 +431,12 @@ impl Start<'_> {
                 if self.character.is_some() {
                     game.world.equip_profile(&profile)?;
                 }
-                game.world.enable_training(&profile)?;
+                if !self
+                    .bn_import
+                    .is_some_and(crt_core::BnSave::includes_actors)
+                {
+                    game.world.enable_training(&profile)?;
+                }
                 campaign.character = Some(profile.into());
                 campaign.options = self.character.cloned();
             }
@@ -499,6 +506,11 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::Tactics {
                 game.world.enable_lifecycle(seed)?;
+                if self.campaign_rules >= CampaignRules::NativeActors {
+                    if let Some(save) = self.bn_import {
+                        save.apply_combat_conditions(&mut game.world)?;
+                    }
+                }
                 let styles: Vec<_> = self
                     .bn_import
                     .into_iter()

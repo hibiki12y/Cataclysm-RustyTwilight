@@ -236,7 +236,7 @@ impl World<'_> {
                 );
                 let count = n.stock.entry(name).or_default();
                 *count = count.checked_add(1).context("shop stack full")?;
-                n.credit = n.credit.checked_add(price).context("too much credit")?;
+                n.earn(price)?;
             }
             NpcAction::Buy(name) => {
                 let price = self.npc_buy_price(id, &name).context("not in stock")?;
@@ -318,7 +318,7 @@ impl World<'_> {
                 c.state.recipes.extend(report.learned.iter().cloned());
                 let next = def.followup.filter(|id| c.data.missions().contains_key(id));
                 let n = self.npc_mut(id);
-                n.credit = n.credit.checked_add(def.value).context("too much credit")?;
+                n.earn(def.value)?;
                 n.completed.insert(def.id);
                 if let Some(followup) = next.filter(|id| !n.completed.contains(id)) {
                     n.quest = Some(Quest::offered(followup));

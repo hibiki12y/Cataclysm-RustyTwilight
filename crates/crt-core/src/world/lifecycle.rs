@@ -71,6 +71,9 @@ impl<'a> Monster<'a> {
         self.hp =
             (u32::from(self.hp) * u32::from(def.hp)).div_ceil(u32::from(self.stats.hp)) as u16;
         self.stats = def.stats();
+        if let Some(native) = &mut self.native {
+            std::sync::Arc::make_mut(native).transform();
+        }
         let disarmed = self.disarmed();
         self.timers = Default::default();
         self.timers.disarmed = disarmed;
@@ -87,6 +90,7 @@ impl<'a> Monster<'a> {
             definition: Some(def),
             hp: def.hp.div_ceil(2),
             timers: Default::default(),
+            native: None,
             stats: def.stats(),
             credit: 0,
             last_seen: None,

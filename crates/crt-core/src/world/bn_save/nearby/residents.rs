@@ -1,0 +1,119 @@
+//! A merchant's abstract stock cannot represent wear, a specific load or
+//! a half-empty tool. Such objects stay with the resident as physical gear.
+use super::{Inventory, StartingItem};
+use crate::world::community::ResidentState;
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RawResident {
+    stored_calories: Option<i32>,
+    stomach: Stomach,
+    op_of_u: Opinion,
+    thirst: i32,
+    fatigue: i32,
+    sleep_deprivation: i32,
+    healthy: f64,
+    stim: i32,
+    worn: Vec<Value>,
+    weapon: Option<Value>,
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Opinion {
+    owed: i32,
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Stomach {
+    calories: i32,
+}
+
+impl Inventory<'_> {
+    fn resident_item(&mut self, row: &Value, into: &mut Vec<StartingItem>) -> Result<()> {
+        let name = row["typeid"]
+            .as_str()
+            .context("missing BN resident item id")?;
+        if self.data.item_definition(name).is_none() {
+            self.remaining = self.remaining.checked_sub(1).context("too many BN items")?;
+            self.warnings
+                .insert("Unknown NPC equipment was omitted.".into());
+            return Ok(());
+        }
+        into.push(self.item(row, Some("no_auto_equip"), 0)?);
+        Ok(())
+    }
+}
+
+impl ResidentState {
+    pub(super) fn read(
+        n: &Value,
+        inventory: &mut Inventory<'_>,
+        stock: &mut BTreeMap<String, u16>,
+    ) -> Result<Self> {
+        let raw = RawResident::deserialize(n).context("invalid BN resident needs or gear")?;
+        let kcal = raw.stored_calories.unwrap_or(17400);
+        ensure!(raw.healthy.is_finite(), "invalid BN resident health");
+        if kcal > 17500
+            || raw.thirst < -100
+            || raw.fatigue < 0
+            || !(0..=8640).contains(&raw.sleep_deprivation)
+            || !(-200.0..=200.0).contains(&raw.healthy)
+        {
+            inventory
+                .warnings
+                .insert("Some NPC needs were limited to the CRT range.".into());
+        }
+        let mut state = Self {
+            stored_kcal: kcal.min(17500),
+            stomach_kcal: raw.stomach.calories,
+            thirst: raw.thirst.max(-100),
+            fatigue: raw.fatigue.max(0),
+            sleep_deprivation: raw.sleep_deprivation.clamp(0, 8640),
+            health: raw.healthy.round().clamp(-200., 200.) as i32,
+            stimulant: raw.stim,
+            owed: raw.op_of_u.owed,
+            worn: vec![],
+            weapon: vec![],
+            carried: vec![],
+        };
+        if let Some(item) = raw.weapon.filter(|it| it["typeid"] != "null") {
+            inventory.resident_item(&item, &mut state.weapon)?;
+        }
+        for item in &raw.worn {
+            inventory.resident_item(item, &mut state.worn)?;
+        }
+        for item in n["inv"]
+            .as_array()
+            .context("invalid BN resident inventory")?
+        {
+            let name = item["typeid"]
+                .as_str()
+                .context("missing BN resident item id")?;
+            if inventory.data.item_definition(name).is_some_and(|def| {
+                !def.liquid
+                    && def.price_postapoc.unwrap_or(def.price) > 0
+                    && !def.flags.contains("NO_DROP")
+                    && !def.flags.contains("TRADER_AVOID")
+            }) && ["contents", "charges", "damage", "damaged", "curammo"]
+                .iter()
+                .all(|k| item.get(k).is_none())
+            {
+                inventory.remaining = inventory
+                    .remaining
+                    .checked_sub(1)
+                    .context("too many BN items")?;
+                let units = stock.entry(name.into()).or_default();
+                *units = units
+                    .checked_add(1)
+                    .context("excessive BN merchant inventory")?;
+            } else {
+                inventory.resident_item(item, &mut state.carried)?;
+            }
+        }
+        Ok(state)
+    }
+}

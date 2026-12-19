@@ -75,8 +75,9 @@ pub enum CampaignRules {
     Isometric,
     Traps,
     Radiation,
-    #[default]
     Implants,
+    #[default]
+    NativeActors,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

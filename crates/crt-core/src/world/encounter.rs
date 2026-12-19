@@ -46,8 +46,16 @@ impl Monster<'_> {
                 .x
                 .abs_diff(self.position.x)
                 .max(player.y.abs_diff(self.position.y));
-            def.reaction(self.hp, distance)
+            match &self.native {
+                Some(row) => def.reaction_with_mood(self.hp, distance, row.mood),
+                None => def.reaction(self.hp, distance),
+            }
         })
+    }
+
+    /// The saved base speed of a native creature, excluding temporary modifiers.
+    pub fn native_speed(&self) -> Option<u16> {
+        self.native.as_ref().map(|_| self.stats.speed)
     }
 
     /// The spawn-time draw is part of the checkpoint's rules, even before a kill.

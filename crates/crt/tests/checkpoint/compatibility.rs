@@ -1145,3 +1145,90 @@ fn radiation_scans_resume_with_the_physical_cell_and_initial_body_dose() {
     assert_eq!(all, crt.replay(&["--load", SAVE, "--replay", ""]));
     assert_eq!(original, crt.replay(&["--load", SAVE, "--replay", "r"]));
 }
+
+/// Both native entry points must start with the same wound, practice and
+/// equipment. After BN disappears, a paid turn must advance the saved clocks.
+#[test]
+fn native_actor_clocks_resume_from_both_import_modes() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("injured");
+    fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
+    let file = "injured/source.sav";
+    let original = write_survivor(&crt, file);
+    let mut raw: Value = serde_json::from_str(original.split_once('\n').unwrap().1).unwrap();
+    let p = &mut raw["player"];
+    p["focus_pool"] = json!(73);
+    p["skills"]["electronics"] = json!({"level":2,"exercise":232});
+    p["weapon"] = json!({"typeid":"bat","damaged":3000});
+    p["worn"][0]["damaged"] = json!(2000);
+    p["effects"] = json!({
+        "bleed":{"4":{"eff_type":"bleed","bp":"arm_l","intensity":2,"duration":123}},
+        "bite":{"8":{"eff_type":"bite","bp":"leg_l","intensity":1,"duration":543}},
+        "downed":{"12":{"eff_type":"downed","bp":"num_bp","intensity":1,"duration":2}}
+    });
+    raw["active_monsters"] = json!([{
+        "typeid":"mon_zombie","pos_abs":[-20,61,1],"hp":41,"speed":73,
+        "effects":{"stunned":{"12":{"eff_type":"stunned","bp":"num_bp","intensity":1,"duration":7}},
+        "bleed":{"12":{"eff_type":"bleed","bp":"num_bp","intensity":2,"duration":303}}},
+        "special_attacks":{"GRAB":{"cooldown":0,"enabled":false},"bite":{"cooldown":4,"enabled":true}},
+        "inv":[{"typeid":"bat","damaged":2000}],"no_extra_death_drops":true
+    }]);
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let map = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]],
+        "items":[5,0,[{"typeid":"bat","damaged":1000}]]}]);
+    fs::write(dir.join("maps/-1.0.1/-1.2.1.map"), map.to_string()).unwrap();
+    let mut starts = vec![];
+    for (flag, slot) in [
+        ("--import-bn", "actor.json"),
+        ("--import-bn-world", "world.json"),
+    ] {
+        let start = crt.replay(&[flag, file, "--replay", "", "--save", slot]);
+        assert_eq!(start["training"]["focus"], 73);
+        assert_eq!(start["training"]["practice"]["electronics"], 232);
+        assert_eq!(start["injuries"]["parts"]["leg_l"]["wound_seconds"], 543);
+        assert_eq!(start["injuries"]["parts"]["arm_l"]["bleed_seconds"], 123);
+        assert_eq!(start["tactics"]["conditions"]["downed"], 200);
+        let items = start["item_instances"].as_array().unwrap();
+        assert!(items.iter().any(|it| it["armor"]["damage"] == 2));
+        assert!(items.iter().any(|it| it["weapon_condition"]["damage"] == 3));
+        if flag == "--import-bn-world" {
+            let mon = &start["monsters"][0];
+            assert_eq!(mon["base_speed"], 73);
+            assert_eq!(mon["disabled_attacks"], json!(["grab"]));
+            assert_eq!(mon["combat_status"]["stun_moves"], 700);
+            assert_eq!(mon["special_cooldowns"]["bite"], 400);
+            assert_eq!(mon["bleed_seconds"], 303);
+            assert!(!items.iter().any(|it| it["weapon_condition"]["damage"] == 2));
+            assert!(items.iter().any(
+                |it| it["weapon_condition"]["damage"] == 1 && it["position"] == json!([53, 60])
+            ));
+        }
+        starts.push((slot, start));
+    }
+    fs::remove_dir_all(dir).unwrap();
+    for (slot, start) in starts {
+        let next = crt.replay(&["--load", slot, "--replay", ".", "--save", "after.json"]);
+        let seconds = next["elapsed_moves"].as_u64().unwrap() / 100;
+        assert!(seconds > 0);
+        if slot == "world.json" {
+            let mon = &next["monsters"][0];
+            let moves = next["elapsed_moves"].as_u64().unwrap();
+            assert_eq!(mon["combat_status"]["stun_moves"], 700 - moves);
+            assert_eq!(mon["special_cooldowns"]["bite"], 400 - moves);
+            assert_eq!(mon["bleed_seconds"], 303 - seconds);
+        }
+        assert_eq!(
+            next["injuries"]["parts"]["leg_l"]["wound_seconds"],
+            543 + seconds
+        );
+        assert_eq!(
+            next["injuries"]["parts"]["arm_l"]["bleed_seconds"],
+            123 - seconds
+        );
+        assert_eq!(next, crt.replay(&["--load", "after.json", "--replay", ""]));
+        assert_eq!(
+            start,
+            crt.replay(&["--load", "after.json", "--replay", "r"])
+        );
+    }
+}

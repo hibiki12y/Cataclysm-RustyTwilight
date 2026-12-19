@@ -8,7 +8,8 @@ pub use field::{Download, FieldProgress};
 mod import;
 mod interactions;
 mod objectives;
-pub(super) use import::Resident;
+pub use import::NpcGear;
+pub(super) use import::{Resident, ResidentState};
 mod save;
 mod turns;
 pub use data::{
@@ -108,6 +109,10 @@ pub struct Npc {
     pub completed: BTreeSet<String>,
     /// Positive credit is spendable at this trader, in BN cents.
     pub credit: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub debt: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gear: Option<NpcGear>,
     pub stock: BTreeMap<String, u16>,
     pub kills: u32,
     pub food_kcal: u32,
@@ -115,7 +120,22 @@ pub struct Npc {
     moves: u32,
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
 impl Npc {
+    pub fn balance(&self) -> i64 {
+        i64::from(self.credit) - i64::from(self.debt)
+    }
+    fn earn(&mut self, amount: u32) -> Result<()> {
+        let paid = amount.min(self.debt);
+        self.debt -= paid;
+        self.credit = self
+            .credit
+            .checked_add(amount - paid)
+            .context("too much credit")?;
+        Ok(())
+    }
     pub fn alive(&self) -> bool {
         self.hp > 0
     }
@@ -315,6 +335,8 @@ impl World<'_> {
             quest: rule.mission.clone().map(Quest::offered),
             completed: BTreeSet::new(),
             credit: 0,
+            debt: 0,
+            gear: None,
             stock,
             kills: 0,
             food_kcal: 0,

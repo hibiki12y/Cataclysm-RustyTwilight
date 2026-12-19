@@ -77,6 +77,10 @@ pub struct ItemDefinition {
     /// have their own container and do not depend on this default.
     #[serde(skip)]
     pub default_container: Option<String>,
+    /// A factory-sealed container can preserve its saved liquid without
+    /// becoming an empty, refillable vessel.
+    #[serde(skip)]
+    pub(crate) unseals_into: Option<String>,
     /// Integrated tools keep a charge level independent of their mass.
     #[serde(skip)]
     pub tool_capacity: u32,
@@ -848,6 +852,11 @@ impl Loaded {
             if let Some(data) = record.get("container_data") {
                 ensure!(data.is_object(), "invalid container_data object");
                 slot.apply(data).context("container_data")?;
+            }
+        }
+        for slot in std::iter::once(record).chain(record.get("container_data")) {
+            if let Some(opened) = slot.get("unseals_into").and_then(Value::as_str) {
+                def.unseals_into = (opened != "null" && !opened.is_empty()).then(|| opened.into());
             }
         }
         if let Some(container) = record.get("container").and_then(Value::as_str) {

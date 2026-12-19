@@ -88,6 +88,41 @@ impl World<'_> {
             charges > 0 && charges <= self.remaining_charges(container, liquid),
             "container {container} cannot hold {charges} charges of {liquid:?}"
         );
+        self.insert_liquid(container, liquid, charges)
+    }
+
+    /// Load the contents already inside a BN factory seal. This path is
+    /// never used for pouring or for refilling an empty container.
+    pub(super) fn place_sealed_drink(
+        &mut self,
+        container: u64,
+        liquid: Item,
+        charges: u16,
+    ) -> Result<u64> {
+        let host = self.instance(container).context("missing factory seal")?;
+        let def = self
+            .item_definition(host.kind)
+            .context("missing sealed vessel")?;
+        let content = self
+            .item_definition(liquid)
+            .context("missing sealed drink")?;
+        ensure!(
+            host.position.is_some()
+                && self.contents(container).is_none()
+                && !def.count_by_charges
+                && def.unseals_into.is_some()
+                && content.liquid
+                && content.count_by_charges
+                && charges > 0
+                && def.container.is_some_and(|s| !s.seals
+                    && s.watertight
+                    && content.volume_for(charges) <= s.capacity_ml),
+            "invalid BN factory seal"
+        );
+        self.insert_liquid(container, liquid, charges)
+    }
+
+    fn insert_liquid(&mut self, container: u64, liquid: Item, charges: u16) -> Result<u64> {
         let id = self
             .items
             .last_id

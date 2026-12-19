@@ -232,6 +232,22 @@ impl Outfit {
             let uses = gear
                 .charges
                 .unwrap_or(u32::from(def.default_charges.max(1)));
+            if gear.flags.contains("bn_sealed") {
+                let host = outer.context("missing BN factory-sealed vessel")?;
+                ensure!(
+                    gear.container.is_some()
+                        && gear.contents.is_empty()
+                        && gear.damage.is_none()
+                        && ammo.is_none(),
+                    "invalid sealed contents"
+                );
+                self.issued.liquids.push(world.place_sealed_drink(
+                    host,
+                    kind,
+                    u16::try_from(uses)?,
+                )?);
+                continue;
+            }
             if def.liquid && def.count_by_charges {
                 if let Some(host) = outer {
                     let capacity = world.remaining_charges(host, kind);
@@ -263,6 +279,21 @@ impl Outfit {
             };
             ensure!(count > 0, "empty starting pack");
             let id = self.insert(world, kind, count, gear, outer.is_none())?;
+            if let Some(damage) = gear.damage {
+                let max = data
+                    .combat_durability(kind)
+                    .map_or(0, |d| d.max_damage)
+                    .max(data.armor_profile(kind).map_or(0, |d| d.max_damage));
+                ensure!(
+                    count == 1
+                        && gear.count == 1
+                        && !def.count_by_charges
+                        && outer.is_none()
+                        && (1..=max).contains(&damage),
+                    "invalid starting item wear"
+                );
+                world.items.isolate(id).damage = damage;
+            }
             if let Some(mag) = magazine {
                 let holder = world.insert_items(mag, 1, None)?;
                 world.install_magazine(id, holder);

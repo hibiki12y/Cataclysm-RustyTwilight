@@ -61,40 +61,46 @@ fn attack(row: &Value) -> Option<SpecialAttack> {
     } else {
         row["id"].as_str().or_else(|| row["type"].as_str())
     }?;
-    use SpecialAttack::*;
-    match id {
-        "leap" => Some(Leap),
-        "LUNGE" => Some(Lunge),
-        "RANGED_PULL" => Some(RangedPull),
-        "GRAB_DRAG" => Some(GrabDrag),
-        "TAZER" => Some(Tazer),
-        "BOOMER" => Some(Boomer),
-        "SHRIEK_STUN" => Some(ShriekStun),
-        "hulk_wide_swing" => Some(HulkSwing),
-        "hulk_lift_and_smash" => Some(HulkLift),
-        "impale" => Some(Impale),
-        "impale_lesser" => Some(LesserImpale),
-        "slam" => Some(Slam),
-        "inject" => Some(Inject),
-        "sting" => Some(Sting),
-        "tentacle" => Some(Tentacle),
-        "longswipe" => Some(LongSwipe),
-        "stretch_attack" => Some(Stretch),
-        "cut_throat" => Some(CutThroat),
-        "staggering_blow" => Some(Stagger),
-        "dropkick" => Some(Dropkick),
-        "execute" => Some(Execute),
-        "GRAB" => Some(Grab),
-        "bite" | "BITE" => Some(Bite),
-        "scratch" => Some(Scratch),
-        "SHRIEK" => Some(Shriek),
-        "SHRIEK_ALERT" => Some(ShriekAlert),
-        "HOWL" => Some(Howl),
-        "RATTLE" => Some(Rattle),
-        "ACID" => Some(Acid),
-        "ACID_BARF" => Some(AcidBarf),
-        "SMASH" | "smash" => Some(Smash),
-        _ => None,
+    SpecialAttack::from_bn_id(id)
+}
+
+impl SpecialAttack {
+    pub(crate) fn from_bn_id(id: &str) -> Option<Self> {
+        use SpecialAttack::*;
+        match id {
+            "leap" => Some(Leap),
+            "LUNGE" => Some(Lunge),
+            "RANGED_PULL" => Some(RangedPull),
+            "GRAB_DRAG" => Some(GrabDrag),
+            "TAZER" => Some(Tazer),
+            "BOOMER" => Some(Boomer),
+            "SHRIEK_STUN" => Some(ShriekStun),
+            "hulk_wide_swing" => Some(HulkSwing),
+            "hulk_lift_and_smash" => Some(HulkLift),
+            "impale" => Some(Impale),
+            "impale_lesser" => Some(LesserImpale),
+            "slam" => Some(Slam),
+            "inject" => Some(Inject),
+            "sting" => Some(Sting),
+            "tentacle" => Some(Tentacle),
+            "longswipe" => Some(LongSwipe),
+            "stretch_attack" => Some(Stretch),
+            "cut_throat" => Some(CutThroat),
+            "staggering_blow" => Some(Stagger),
+            "dropkick" => Some(Dropkick),
+            "execute" => Some(Execute),
+            "GRAB" => Some(Grab),
+            "bite" | "BITE" => Some(Bite),
+            "scratch" => Some(Scratch),
+            "SHRIEK" => Some(Shriek),
+            "SHRIEK_ALERT" => Some(ShriekAlert),
+            "HOWL" => Some(Howl),
+            "RATTLE" => Some(Rattle),
+            "ACID" => Some(Acid),
+            "ACID_BARF" => Some(AcidBarf),
+            "SMASH" | "smash" => Some(Smash),
+            _ => None,
+        }
     }
 }
 

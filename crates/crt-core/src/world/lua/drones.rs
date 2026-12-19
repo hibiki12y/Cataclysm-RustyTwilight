@@ -23,6 +23,7 @@ impl<'a> World<'a> {
         Ok(Monster {
             spawn_index: birth.slot,
             timers: Default::default(),
+            native: None,
             held: Vec::new(),
             summon: None,
             spell_effects: vec![],

@@ -1958,6 +1958,10 @@ fn report(game: &Mission) -> serde_json::Value {
                 }
             }
             result["npcs"] = json!(game.world.npcs().collect::<Vec<_>>());
+            if game.world.npcs().any(|n| n.gear.is_some()) {
+                result["npc_items"]=json!(game.world.npcs().flat_map(|n|n.gear.iter().flat_map(move |g|g.ids().map(move |id|(n.id,id))))
+                    .filter_map(|(owner,id)|game.world.cargo_item(id).map(|item|json!({"npc":owner,"instance":id,"id":game.world.item_id(item.kind),"count":item.count}))).collect::<Vec<_>>());
+            }
             result["camps"] = json!(game.world.camps().collect::<Vec<_>>());
             result["reputation"] = json!(game
                 .world
@@ -2351,6 +2355,14 @@ fn report(game: &Mission) -> serde_json::Value {
                                 (attack, left)
                             })
                             .collect::<std::collections::BTreeMap<_, _>>();
+                        if let Some(speed) = m.native_speed() {
+                            actor["base_speed"] = speed.into();
+                            actor["disabled_attacks"] = json!(cooldowns
+                                .keys()
+                                .copied()
+                                .filter(|&k| m.special_disabled(k))
+                                .collect::<Vec<_>>());
+                        }
                         actor["special_cooldowns"] = json!(cooldowns);
                         if world.advanced_tactics_enabled() {
                             let now = world.elapsed_moves();

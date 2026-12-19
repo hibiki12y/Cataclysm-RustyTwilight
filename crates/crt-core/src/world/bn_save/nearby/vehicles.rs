@@ -3,7 +3,7 @@
 use super::super::{children, count};
 use super::{offset, valid_id, Inventory, Point, StartingItem, World};
 use crate::{
-    vehicles::{Vehicle, VehiclePart},
+    vehicles::{Vehicle, VehicleIdentity, VehiclePart},
     Direction,
 };
 use anyhow::{ensure, Context, Result};
@@ -19,6 +19,10 @@ pub(super) struct RawVehicle {
     #[serde(rename = "faceDir")]
     heading: i32,
     parts: Vec<Part>,
+    name: Option<String>,
+    owner: Option<String>,
+    old_owner: Option<String>,
+    theft_time: Option<i64>,
 }
 #[derive(Deserialize)]
 struct Part {
@@ -39,6 +43,8 @@ pub(in crate::world::bn_save) struct Parked {
     parts: Vec<VehiclePart>,
     battery_j: u64,
     pub(in crate::world::bn_save) cargo: Vec<StartingItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) identity: Option<VehicleIdentity>,
 }
 
 impl RawVehicle {
@@ -54,7 +60,26 @@ impl RawVehicle {
             "unknown or empty BN vehicle {}",
             self.prototype
         );
+        let owner = self.owner.filter(|v| v != "NULL");
+        let old_owner = self.old_owner.filter(|v| v != "NULL");
+        let identity = (self.name.is_some()
+            || owner.is_some()
+            || old_owner.is_some()
+            || self.theft_time.is_some())
+        .then_some(VehicleIdentity {
+            name: self.name,
+            owner,
+            old_owner,
+            theft_time: self.theft_time,
+        });
+        if identity
+            .as_ref()
+            .is_some_and(|v| v.owner.is_some() || v.old_owner.is_some())
+        {
+            inventory.warnings.insert("Saved vehicle ownership is displayed. Theft and faction penalties are not simulated.".into());
+        }
         let mut result = Parked {
+            identity,
             prototype: self.prototype,
             origin: offset(at, self.posx, self.posy)?,
             facing: DIR[((self.heading.rem_euclid(360) + 22) / 45) as usize % 8],
@@ -147,6 +172,12 @@ impl Parked {
     pub(super) fn validate(&self, saved: impl Fn(Point) -> bool) -> Result<()> {
         ensure!(
             valid_id(&self.prototype)
+                && self.identity.as_ref().map_or(true, |v| v
+                    .name
+                    .iter()
+                    .chain(v.owner.iter())
+                    .chain(v.old_owner.iter())
+                    .all(|s| valid_id(s)))
                 && saved(self.origin)
                 && (1..=4096).contains(&self.parts.len())
                 && self
@@ -163,6 +194,7 @@ impl Parked {
             world.store_cargo(item)?;
         }
         Ok(Vehicle {
+            identity: self.identity.clone(),
             id,
             prototype: self.prototype.clone(),
             zone: world.active_zone().to_owned(),

@@ -1,0 +1,240 @@
+//! BN keeps the live monster list in the avatar file. Keep initial values
+//! separate from changing attack clocks so they also identify the source
+//! creature after it leaves the imported floor.
+use super::{actors::effects, Inventory, StartingItem};
+use crate::{attitude::Mood, Catalog, Monster, Point, SpecialAttack, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+#[derive(Deserialize)]
+struct RawAttack {
+    cooldown: u32,
+    enabled: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(super) struct RawMonster {
+    speed: Option<u16>,
+    moves: i32,
+    move_credit_remainder: u16,
+    anger: Option<i32>,
+    morale: Option<i32>,
+    aggro_character: Option<bool>,
+    faction_anger: BTreeMap<String, i32>,
+    effects: Value,
+    special_attacks: BTreeMap<String, RawAttack>,
+    no_extra_death_drops: bool,
+    inv: Vec<Value>,
+    tied_item: Option<Value>,
+    tack_item: Option<Value>,
+    armor_item: Option<Value>,
+    storage_item: Option<Value>,
+    battery_item: Option<Value>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct NativeMonster {
+    pub(super) position: Point,
+    kind: String,
+    speed: Option<u16>,
+    credit: u32,
+    pub(in crate::world) mood: Mood,
+    bleeding: u16,
+    bleed_seconds: u32,
+    stunned: u8,
+    downed: u8,
+    cooldowns: BTreeMap<SpecialAttack, u32>,
+    pub(in crate::world) disabled: BTreeSet<SpecialAttack>,
+    no_extra_death_drops: bool,
+    pub(in crate::world) items: Vec<StartingItem>,
+}
+
+impl RawMonster {
+    pub(super) fn read(
+        self,
+        kind: &str,
+        position: Point,
+        friendly: bool,
+        inventory: &mut Inventory<'_>,
+    ) -> Result<NativeMonster> {
+        let def = inventory
+            .data
+            .monster_definition(kind)
+            .context("unknown BN monster")?;
+        ensure!(
+            self.move_credit_remainder < 10000
+                && self.moves <= i32::from(u16::MAX)
+                && self.special_attacks.len() <= 1024
+                && self.faction_anger.len() <= 4096,
+            "invalid BN monster clock or memory"
+        );
+        if self.moves < 0 || self.move_credit_remainder % 100 != 0 {
+            inventory.warnings.insert(
+                "Negative monster moves and fractions below a hundredth of a move were omitted."
+                    .into(),
+            );
+        }
+        let credit = if self.moves < 0 {
+            0
+        } else {
+            self.moves as u32 * MOVES_PER_TURN + u32::from(self.move_credit_remainder / 100)
+        };
+        let mut state = NativeMonster {
+            position,
+            kind: kind.into(),
+            speed: self.speed,
+            credit,
+            mood: Mood {
+                anger: self.anger,
+                morale: self.morale,
+                aggro_character: self.aggro_character,
+                player_anger: self.faction_anger.get("player").copied().unwrap_or(0),
+                friendly,
+            },
+            bleeding: 0,
+            bleed_seconds: 0,
+            stunned: 0,
+            downed: 0,
+            cooldowns: BTreeMap::new(),
+            disabled: BTreeSet::new(),
+            no_extra_death_drops: self.no_extra_death_drops,
+            items: vec![],
+        };
+        effects(&self.effects, |id, _, seconds, intensity, permanent| {
+            match id {
+                "bleed" if !permanent => {
+                    ensure!(state.bleeding == 0, "duplicate BN monster bleeding");
+                    state.bleeding = intensity;
+                    state.bleed_seconds = seconds;
+                }
+                "downed" | "stunned" if !permanent => {
+                    if seconds > 255 {
+                        inventory.warnings.insert(
+                            "Long monster stuns and knockdowns were limited to 255 seconds.".into(),
+                        );
+                    }
+                    let time = if id == "stunned" {
+                        &mut state.stunned
+                    } else {
+                        &mut state.downed
+                    };
+                    *time = (*time).max(seconds.min(255) as u8);
+                }
+                _ => {
+                    inventory
+                        .warnings
+                        .insert("Unsupported monster effects were omitted.".into());
+                }
+            }
+            Ok(())
+        })?;
+        let mut seen = BTreeSet::new();
+        for (id, attack) in self.special_attacks {
+            let Some((kind, timing)) = SpecialAttack::from_bn_id(&id)
+                .and_then(|k| def.tactics.timing(k, true, true).map(|t| (k, t)))
+            else {
+                inventory
+                    .warnings
+                    .insert("Unsupported monster attack timers were omitted.".into());
+                continue;
+            };
+            ensure!(seen.insert(kind), "duplicate BN monster attack");
+            if !attack.enabled {
+                state.disabled.insert(kind);
+            }
+            if attack.cooldown > 0 {
+                if attack.cooldown > timing.cooldown {
+                    inventory.warnings.insert(
+                        "Some monster attack timers were shortened to the current attack period."
+                            .into(),
+                    );
+                }
+                state
+                    .cooldowns
+                    .insert(kind, attack.cooldown.min(timing.cooldown));
+            }
+        }
+        // monster::die first returns equipment to inv, then drops the
+        // inventory even when generated death drops are disabled.
+        for row in self.inv.iter().chain(
+            [
+                self.tack_item,
+                self.armor_item,
+                self.storage_item,
+                self.tied_item,
+                self.battery_item,
+            ]
+            .iter()
+            .flatten(),
+        ) {
+            state
+                .items
+                .push(inventory.item(row, Some("no_auto_equip"), 0)?);
+        }
+        Ok(state)
+    }
+}
+
+impl NativeMonster {
+    pub(super) fn valid(&self, position: Point, kind: &str) -> bool {
+        self.position == position
+            && self.kind == kind
+            && self.credit < (u32::from(u16::MAX) + 1) * MOVES_PER_TURN
+            && (self.bleeding == 0) == (self.bleed_seconds == 0)
+            && self.bleeding <= u16::from(u8::MAX)
+            && self.bleed_seconds <= i32::MAX as u32
+            && self.cooldowns.values().all(|&v| v > 0)
+    }
+
+    pub(super) fn apply(&self, actor: &mut Monster<'_>, data: &Catalog) -> Result<()> {
+        let def = actor.definition.context("missing BN monster definition")?;
+        let rules = data.injury_rules();
+        ensure!(
+            self.bleeding <= u16::from(rules.bleed_max_intensity)
+                && (rules.bleed_max_seconds == 0 || self.bleed_seconds <= rules.bleed_max_seconds),
+            "invalid BN monster bleeding"
+        );
+        for &kind in self.disabled.iter().chain(self.cooldowns.keys()) {
+            let timing = def
+                .tactics
+                .timing(kind, true, true)
+                .context("unknown BN monster attack")?;
+            ensure!(
+                self.cooldowns
+                    .get(&kind)
+                    .map_or(true, |&n| n <= timing.cooldown),
+                "invalid BN monster attack clock"
+            );
+        }
+        for (&kind, &seconds) in &self.cooldowns {
+            actor.timers.start_cooldown(kind, seconds);
+        }
+        actor.timers.stunned_until = u64::from(self.stunned) * u64::from(MOVES_PER_TURN);
+        actor.timers.down_until = u64::from(self.downed) * u64::from(MOVES_PER_TURN);
+        if let Some(speed) = self.speed {
+            actor.stats.speed = speed;
+        }
+        actor.credit = u64::from(self.credit);
+        actor.bleeding = self.bleeding;
+        actor.bleed_seconds = self.bleed_seconds;
+        if self.no_extra_death_drops {
+            actor.loot.clear();
+            actor.held.clear();
+        }
+        actor.native = Some(std::sync::Arc::new(self.clone()));
+        Ok(())
+    }
+
+    /// monster::poly resets species-dependent mood and attacks, but not
+    /// allegiance, faction memory or the physical inventory.
+    pub(in crate::world) fn transform(&mut self) {
+        self.mood.anger = None;
+        self.mood.morale = None;
+        self.mood.aggro_character = None;
+        self.disabled.clear();
+    }
+}

@@ -808,6 +808,10 @@ impl World<'_> {
 }
 
 impl Injuries {
+    pub(super) fn import_part(&mut self, part: BodyPart) -> &mut PartHealth {
+        &mut self.parts[part.main_index()]
+    }
+
     /// Scale a BN health pool onto the local species and strength limits.
     pub(super) fn import_health(&mut self, health: [(u16, u16); 6], pain: u16) {
         self.pain = pain;

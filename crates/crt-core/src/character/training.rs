@@ -218,6 +218,11 @@ impl Training {
                 && (-200..=400).contains(&self.morale)
                 && (1..=10).contains(&self.next_decay)
                 && self.skills.len() <= 4096
+                && self.experience >= initial.experience
+                && initial.practice.iter().all(|(id, xp)| {
+                    self.level(id) > initial.level(id)
+                        || self.practice.get(id).is_some_and(|n| n >= xp)
+                })
                 && initial
                     .skills
                     .iter()

@@ -1,7 +1,8 @@
 //! BN saves active monsters with the avatar, NPCs with the overmap, and
 //! mission ownership in master.gsav. Join those ids before allocating CRT ids.
-use super::{valid_id, Abs, Catalog, Nearby, Point, Source};
-use crate::world::community::Resident;
+use super::super::monsters::{NativeMonster, RawMonster};
+use super::{valid_id, Abs, Inventory, Nearby, Point, Source, StartingItem};
+use crate::world::community::{Resident, ResidentState};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -11,6 +12,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 #[serde(deny_unknown_fields)]
 pub(super) struct Actors {
     pub monsters: Vec<(Point, String, u16)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<NativeMonster>,
     pub residents: Vec<Resident>,
     pub labels: BTreeMap<u8, String>,
 }
@@ -29,6 +32,8 @@ struct Monster {
     hp: i32,
     #[serde(default)]
     friendly: i32,
+    #[serde(flatten)]
+    state: RawMonster,
     #[serde(default)]
     dead: bool,
     #[serde(default)]
@@ -111,16 +116,36 @@ fn assignments(
 }
 
 impl Nearby {
+    pub(in crate::world::bn_save) fn stock_counts(&self) -> impl Iterator<Item = u16> + '_ {
+        self.actors
+            .residents
+            .iter()
+            .flat_map(|r| r.stock.values().copied())
+    }
+    pub(in crate::world::bn_save) fn carried_stacks(
+        &self,
+    ) -> impl Iterator<Item = &[StartingItem]> {
+        self.actors
+            .states
+            .iter()
+            .map(|row| row.items.as_slice())
+            .chain(
+                self.actors
+                    .residents
+                    .iter()
+                    .filter_map(|r| r.state.as_ref())
+                    .flat_map(|s| [s.weapon.as_slice(), s.worn.as_slice(), s.carried.as_slice()]),
+            )
+    }
     pub(super) fn read_actors(
         &mut self,
         floors: &mut [Nearby],
         source: &mut Source,
         body: &Value,
         turn: u32,
-        data: &Catalog,
-        warnings: &mut BTreeSet<String>,
+        inventory: &mut Inventory<'_>,
     ) -> Result<()> {
-        let mut jobs = assignments(source, body, turn, warnings)?;
+        let mut jobs = assignments(source, body, turn, inventory.warnings)?;
         let [ox, oy, start] = self.origin;
         let mut areas = std::iter::once(self)
             .chain(floors.iter_mut())
@@ -173,30 +198,11 @@ impl Nearby {
                     ensure!(cur <= max, "invalid BN resident health");
                     let id: i32 = field(&n, "id")?;
                     let attitude: i32 = field(&n, "attitude")?;
-                    let mut stock = BTreeMap::<String, u16>::new();
-                    for item in n["inv"]
-                        .as_array()
-                        .context("invalid BN resident inventory")?
-                    {
-                        let name: String = field(item, "typeid")?;
-                        if let Some(def) = data.item_definition(&name) {
-                            if !def.liquid
-                                && def.price_postapoc.unwrap_or(def.price) > 0
-                                && !def.flags.contains("NO_DROP")
-                                && !def.flags.contains("TRADER_AVOID")
-                                && item.get("contents").is_none()
-                                && item.get("charges").is_none()
-                            {
-                                let units = stock.entry(name).or_default();
-                                *units = units
-                                    .checked_add(1)
-                                    .context("excessive BN merchant inventory")?;
-                            }
-                        }
-                    }
+                    let mut stock = BTreeMap::new();
+                    let state = ResidentState::read(&n, inventory, &mut stock)?;
                     let follows = attitude == 3 && area.origin[2] == start;
                     if attitude == 3 && !follows {
-                        warnings.insert("Followers on other floors guard their original position until recruited.".into());
+                        inventory.warnings.insert("Followers on other floors guard their original position until recruited.".into());
                     }
                     area.actors.residents.push(Resident {
                         id,
@@ -210,16 +216,19 @@ impl Nearby {
                         hostile: attitude == 10,
                         follows,
                         stock,
+                        state: Some(state),
                         job: jobs.remove(&id),
                     });
                 }
             }
         }
         if !jobs.is_empty() {
-            warnings.insert("BN missions without a local giver were omitted.".into());
+            inventory
+                .warnings
+                .insert("BN missions without a local giver were omitted.".into());
         }
         if areas.iter().any(|area| !area.actors.residents.is_empty()) {
-            warnings.insert("NPCs use torso health, tradeable whole items and active assignments. Other NPC equipment, needs and dialogue progress reset.".into());
+            inventory.warnings.insert("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Dialogue progress resets.".into());
         }
         let monsters: Vec<Monster> = body
             .get("active_monsters")
@@ -236,14 +245,15 @@ impl Nearby {
             if m.dead || m.hallucination {
                 continue;
             }
-            if m.friendly != 0 {
-                warnings.insert("Friendly BN monsters were omitted.".into());
+            if m.friendly > 0 {
+                inventory
+                    .warnings
+                    .insert("Temporarily friendly BN monsters were omitted.".into());
                 continue;
             }
+            let state = m.state.read(&m.typeid, pos, m.friendly < 0, inventory)?;
+            area.actors.states.push(state);
             area.actors.monsters.push((pos, m.typeid, m.hp.try_into()?));
-        }
-        if areas.iter().any(|area| !area.actors.monsters.is_empty()) {
-            warnings.insert("Local active monsters keep their species and health. Effects and attack timers reset.".into());
         }
         Ok(())
     }

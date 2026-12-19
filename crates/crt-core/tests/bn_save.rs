@@ -532,3 +532,142 @@ fn sealed_suit_is_equipped_before_the_first_exposure() {
     assert_eq!(w.exposure().unwrap().radiation, 37);
     w.snapshot().unwrap();
 }
+
+fn wounded() -> Value {
+    let mut raw = fixture();
+    let p = &mut raw["player"];
+    p["focus_pool"] = json!(73);
+    p["skills"]["electronics"] = json!({"level":2,"exercise":232});
+    p["skills"]["cooking"] = json!({"level":0,"exercise":42});
+    p["worn"][0]["damaged"] = json!(2000);
+    p["weapon"] = json!({"typeid":"bat","damaged":3000});
+    p["effects"] = json!({
+        "bleed":{"4":{"eff_type":"bleed","duration":123,"bp":"arm_l","intensity":2,"start_turn":0}},
+        "bite":{"8":{"eff_type":"bite","duration":543,"bp":"leg_l","intensity":1,"start_turn":0}},
+        "infected":{"5":{"eff_type":"infected","duration":234,"bp":"arm_r","intensity":1,"start_turn":0}},
+        "bandaged":{"9":{"eff_type":"bandaged","duration":27001,"bp":"leg_r","intensity":2,"start_turn":0}},
+        "downed":{"12":{"eff_type":"downed","duration":2,"bp":"num_bp","intensity":1,"start_turn":0}}
+    });
+    raw
+}
+
+/// A real version-30 save uses distinct clocks for wounds and dressings.
+/// Exercise the normal treatment, training, equipment and restore paths.
+#[test]
+fn native_wounds_gear_and_training_continue_on_the_world_clock() {
+    use crt_core::{Action, CombatCondition, Outcome};
+    let save = BnSave::parse(&encoded(wounded()), data()).unwrap();
+    let start = || {
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        save.apply_combat_conditions(&mut w).unwrap();
+        w
+    };
+    let mut w = start();
+    let coat = w.armor_instance().unwrap();
+    assert_eq!(w.armor_damage(coat), Some(2));
+    let bat = w.instances().find(|it| it.kind == Item::Bat).unwrap().id;
+    assert_eq!(w.weapon_condition(bat).unwrap().damage, 3);
+    assert_eq!(w.training().unwrap().focus, 73);
+    assert_eq!(w.training().unwrap().practice["electronics"], 232);
+    assert_eq!(w.training().unwrap().practice["cooking"], 42);
+    assert_eq!(w.combat_conditions()[&CombatCondition::Downed], 200);
+    assert_eq!(w.injuries().unwrap().part(BodyPart::ArmL).bleeding, 2);
+    w.advance_time(101).unwrap();
+    let parts = w.injuries().unwrap();
+    assert_eq!(parts.part(BodyPart::ArmL).bleed_seconds, 122);
+    assert_eq!(parts.part(BodyPart::LegR).bandage_seconds, 27000);
+    assert_eq!(parts.part(BodyPart::LegL).wound_seconds, 544);
+    assert!(parts.part(BodyPart::LegL).bitten);
+    assert_eq!(parts.part(BodyPart::ArmR).wound_seconds, 235);
+    assert!(parts.part(BodyPart::ArmR).infected);
+    assert_eq!(w.combat_conditions()[&CombatCondition::Downed], 99);
+    let mut copy = start();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&copy), bytes(&w));
+    copy.advance_time(99).unwrap();
+    assert!(copy.combat_conditions().is_empty());
+    assert_eq!(copy.apply(Action::Treat(BodyPart::ArmL)), Outcome::Bandaged);
+    assert_eq!(copy.count(Item::Bandage), 2);
+    assert!(copy.injuries().unwrap().part(BodyPart::ArmL).bandaged);
+    copy.practice("cooking", 10000, 8);
+    assert_eq!(copy.skill("cooking"), 1);
+    let mut after = start();
+    after
+        .restore_snapshot(&copy.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&after), bytes(&copy));
+}
+
+/// Check the mirrored key and body id, incompatible stages and the live
+/// catalog limits before any damaged item or effect can enter the world.
+#[test]
+fn malformed_native_actors_do_not_partly_equip_the_world() {
+    for (path, val) in [
+        ("/player/effects/bite/8/bp", json!("arm_r")),
+        ("/player/effects/bleed/4/eff_type", json!("bite")),
+        ("/player/effects/bleed/4/intensity", json!(4)),
+        ("/player/skills/electronics/exercise", json!(900)),
+        ("/player/weapon/damaged", json!(999999)),
+    ] {
+        let mut raw = wounded();
+        *raw.pointer_mut(path).unwrap() = val;
+        assert!(BnSave::parse(&encoded(raw), data()).is_err(), "{path}");
+    }
+    let save = BnSave::parse(&encoded(wounded()), data()).unwrap();
+    let mut w = fresh();
+    let initial = bytes(&w);
+    for (path, val) in [
+        ("/actors/focus", json!(401)),
+        ("/actors/exercise/cooking", json!(100)),
+        ("/profile/items/0/damage", json!(99999)),
+        ("/actors/wounds/0/seconds", json!(0)),
+    ] {
+        let mut v = serde_json::to_value(&save).unwrap();
+        *v.pointer_mut(path).unwrap() = val;
+        let bad: BnSave = serde_json::from_value(v).unwrap();
+        assert!(w.import_bn_save(&bad).is_err(), "{path}");
+        assert_eq!(initial, bytes(&w));
+    }
+}
+
+/// BN can start with a full factory-sealed drink even though the empty
+/// can is not resealable. Check both the nested stack and the refill rule.
+#[test]
+fn native_factory_seal_retains_soda_without_permitting_refills() {
+    use crt_core::{Action, Outcome};
+    let mut raw = fixture();
+    raw["player"]["inv"] =
+        json!([{"typeid":"can_drink","contents":{"items":[{"typeid":"colamdew","charges":1}]}}]);
+    let save = BnSave::parse(&encoded(raw.clone()), data()).unwrap();
+    let make = || {
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        w
+    };
+    let w = make();
+    let can = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "can_drink")
+        .unwrap()
+        .id;
+    let soda = w.contents(can).unwrap();
+    assert_eq!(w.item_id(soda.kind), "colamdew");
+    assert_eq!(soda.charges, 1);
+    let mut copy = make();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(copy.contents(can), Some(soda));
+    assert_eq!(
+        copy.apply(Action::Consume(can)),
+        Outcome::Consumed(soda.kind)
+    );
+    assert_eq!(copy.contents(can), None);
+    assert_eq!(copy.remaining_charges(can, soda.kind), 0);
+    raw["player"]["inv"][0]["contents"]["items"][0]["charges"] = json!(2);
+    assert!(BnSave::parse(&encoded(raw), data()).is_err());
+}

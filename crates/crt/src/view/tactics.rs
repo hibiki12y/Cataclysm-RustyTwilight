@@ -203,6 +203,18 @@ impl View {
                         self.live_monster(game, m).2
                     ));
                     if i == menu.index {
+                        if let Some(speed) = m.native_speed() {
+                            let mut summary = format!("{} {speed}", tr("속도", "Speed"));
+                            if m.bleed_seconds > 0 {
+                                summary.push_str(&format!(
+                                    "   {} ×{} {}s",
+                                    tr("출혈", "Bleed"),
+                                    m.bleeding,
+                                    m.bleed_seconds
+                                ));
+                            }
+                            lines.push(line(&summary));
+                        }
                         if world.advanced_tactics_enabled() {
                             if m.armed() {
                                 details.push(tr("무장", "Armed").into());
@@ -230,6 +242,14 @@ impl View {
                                 world.advanced_tactics_enabled(),
                                 world.combat_effects_enabled(),
                             ) {
+                                if m.special_disabled(attack) {
+                                    details.push(format!(
+                                        "{} {}",
+                                        self.language.special(attack),
+                                        tr("비활성", "Disabled")
+                                    ));
+                                    continue;
+                                }
                                 let left = m
                                     .special_ready_at(attack)
                                     .unwrap_or(0)

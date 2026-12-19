@@ -46,7 +46,18 @@ pub struct VehiclePart {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct VehicleIdentity {
+    pub name: Option<String>,
+    pub owner: Option<String>,
+    pub old_owner: Option<String>,
+    pub theft_time: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Vehicle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<VehicleIdentity>,
     pub id: u32,
     pub prototype: String,
     pub zone: String,
@@ -275,6 +286,7 @@ impl World<'_> {
         ensure!(!template.parts.is_empty(), "empty vehicle");
         let id = fleet.state.vehicles.len() as u32 + 1;
         let mut vehicle = Vehicle {
+            identity: None,
             id,
             prototype: prototype.into(),
             zone: self.active_zone().into(),

@@ -928,3 +928,370 @@ fn bad_radiation_pairs_never_reach_a_live_map() {
         .validate()
         .is_err());
 }
+
+fn actors(files: &Files, monsters: Value) {
+    let text = fs::read_to_string(files.0.join("test.sav")).unwrap();
+    let mut raw: Value = serde_json::from_str(text.split_once('\n').unwrap().1).unwrap();
+    raw["active_monsters"] = monsters;
+    files.write("test.sav", raw);
+}
+
+fn tactical(save: &BnSave) -> World<'static> {
+    let mut world = save.build_nearby(data()).unwrap();
+    world.import_bn_save(save).unwrap();
+    world.enable_monster_tactics().unwrap();
+    world.enable_advanced_tactics().unwrap();
+    world.enable_combat_effects().unwrap();
+    world.enable_lifecycle(81).unwrap();
+    world
+        .enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+        .unwrap();
+    save.populate_nearby(&mut world).unwrap();
+    world
+}
+
+/// A stopped zombie cannot spend its movement credit. Its attack deadlines
+/// and blood loss continue while stunned, including across a real restore.
+#[test]
+fn native_monster_clocks_survive_restore_and_attack_disabling() {
+    use crt_core::SpecialAttack::{Bite, Grab, Scratch};
+    let files = Files::new();
+    actors(
+        &files,
+        json!([{
+            "typeid":"mon_zombie","pos_abs":[-6,-6,0],"hp":41,"speed":73,"moves":70,
+            "effects":{"stunned":{"12":{"bp":"num_bp","eff_type":"stunned","duration":7,"intensity":1}},
+                "bleed":{"12":{"bp":"num_bp","eff_type":"bleed","duration":303,"intensity":2}}},
+            "special_attacks":{"GRAB":{"cooldown":0,"enabled":false},"bite":{"cooldown":4,"enabled":true},
+                "scratch":{"cooldown":18,"enabled":true}}
+        }]),
+    );
+    let save = files.load().unwrap();
+    drop(files);
+    let mut w = tactical(&save);
+    w.advance_time(200).unwrap();
+    let m = &w.monsters()[0];
+    assert_eq!(m.native_speed(), Some(73));
+    assert_eq!(m.stunned_until(), 700);
+    assert_eq!(m.special_ready_at(Bite), Some(400));
+    assert_eq!(m.special_ready_at(Scratch), Some(1800));
+    assert_eq!((m.bleeding, m.bleed_seconds), (2, 301));
+    assert!(m.special_disabled(Grab));
+    assert_eq!(w.last_special_attack(), None);
+    let mut copy = tactical(&save);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(copy.monsters(), w.monsters());
+    copy.advance_time(600).unwrap();
+    assert_eq!(copy.last_special_attack(), None);
+    copy.advance_time(100).unwrap();
+    assert_eq!(copy.last_special_attack(), Some(Bite));
+    assert!(!copy.grabbed());
+}
+
+/// Actual carried items drop even when extra generated loot is disabled.
+/// The revived slot must not recreate cargo from the original BN record.
+#[test]
+fn native_monster_inventory_drops_once_even_after_revival() {
+    let files = Files::new();
+    actors(
+        &files,
+        json!([{
+            "typeid":"mon_zombie","pos_abs":[-10,-10,0],"hp":1,"speed":73,
+            "effects":{"stunned":{"12":{"bp":"num_bp","eff_type":"stunned","duration":100,"intensity":1}},
+                "bleed":{"12":{"bp":"num_bp","eff_type":"bleed","duration":100,"intensity":3}}},
+            "inv":[{"typeid":"bat","damaged":2000}],"no_extra_death_drops":true,
+            "battery_item":{"typeid":"light_battery_cell","contents":{"items":[{"typeid":"battery","charges":42}]}}
+        }]),
+    );
+    let save = files.load().unwrap();
+    drop(files);
+    let mut w = tactical(&save);
+    let clubs = |w: &World| {
+        w.instances()
+            .filter(|it| w.item_id(it.kind) == "bat")
+            .collect::<Vec<_>>()
+    };
+    assert!(clubs(&w).is_empty());
+    assert!(w.monsters()[0].death_loot().is_empty());
+    for _ in 0..100 {
+        w.advance_time(100).unwrap();
+        if w.monsters().is_empty() {
+            break;
+        }
+    }
+    assert_eq!(w.kills(), 1);
+    let drops = clubs(&w);
+    assert_eq!(drops.len(), 1);
+    assert_eq!(drops[0].position, Some(Point { x: 62, y: 62 }));
+    assert_eq!(w.weapon_condition(drops[0].id).unwrap().damage, 2);
+    assert!(w
+        .instances()
+        .any(|it| it.position == drops[0].position
+            && w.battery(it.id).is_some_and(|b| b.charges == 42)));
+    let mut copy = tactical(&save);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    let deadline = copy.corpses().next().unwrap().revive_at.unwrap();
+    copy.advance_time((deadline - copy.elapsed_moves()) as u32)
+        .unwrap();
+    assert_eq!(copy.monsters()[0].native_speed(), None);
+    let mut restored = tactical(&save);
+    restored
+        .restore_snapshot(&copy.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(clubs(&restored), drops);
+    assert_eq!(restored.monsters(), copy.monsters());
+}
+
+/// Two robots of the same type remember anger toward different factions.
+/// Permanent friends and a scared animal use their own saved dispositions.
+#[test]
+fn native_faction_memory_and_permanent_friendship_are_individual() {
+    use crt_core::MonsterAttitude::{Attack, Flee, Friend, Ignore};
+    let files = Files::new();
+    actors(
+        &files,
+        json!([
+            {"typeid":"mon_tankbot","pos_abs":[-10,-10,0],"hp":240,"anger":0,"faction_anger":{"player":35}},
+            {"typeid":"mon_tankbot","pos_abs":[-9,-10,0],"hp":240,"anger":0,"faction_anger":{"zombie":35}},
+            {"typeid":"mon_zombie","pos_abs":[-8,-10,0],"hp":45,"friendly":-1},
+            {"typeid":"mon_zombie","pos_abs":[-7,-10,0],"hp":45,"anger":-10,"morale":-20}
+        ]),
+    );
+    let save = files.load().unwrap();
+    let w = tactical(&save);
+    assert_eq!(
+        w.monsters()
+            .iter()
+            .map(|m| m.attitude(w.player()))
+            .collect::<Vec<_>>(),
+        [Attack, Ignore, Friend, Flee]
+    );
+    let mut altered = serde_json::to_value(&save).unwrap();
+    altered["nearby"]["actors"]["states"][0]["mood"]["player_anger"] = json!(0);
+    let mut other = tactical(&serde_json::from_value(altered).unwrap());
+    assert!(other
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
+}
+
+/// Older neighborhoods have no per-creature state. Reject mixed revisions,
+/// expired slots, excess clocks and item injections before accepting a world.
+#[test]
+fn native_monster_ownership_and_legacy_slots_are_checked() {
+    let files = Files::new();
+    let normalized = serde_json::to_value(files.load().unwrap()).unwrap();
+    let mut old = normalized.clone();
+    old.as_object_mut().unwrap().remove("actors");
+    assert!(serde_json::from_value::<BnSave>(old.clone())
+        .unwrap()
+        .validate()
+        .is_err());
+    old["nearby"]["actors"]
+        .as_object_mut()
+        .unwrap()
+        .remove("states");
+    old["nearby"]["actors"]["residents"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("state");
+    let legacy: BnSave = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&legacy).unwrap(), old);
+    assert_eq!(tactical(&legacy).monsters()[0].native_speed(), None);
+    for (key, value) in [
+        ("position", json!({"x":65,"y":66})),
+        ("kind", json!("mon_dog")),
+        ("credit", json!(u32::MAX)),
+        ("bleeding", json!(1)),
+        ("disabled", json!(["howl"])),
+        ("cooldowns", json!({"bite":600})),
+        (
+            "items",
+            json!([{"id":"missing","count":1,"contents":[],"flags":[]}]),
+        ),
+    ] {
+        let mut damaged = normalized.clone();
+        damaged["nearby"]["actors"]["states"][0][key] = value;
+        let save: BnSave = serde_json::from_value(damaged).unwrap();
+        assert!(save.build_nearby(data()).is_err(), "{key}");
+    }
+}
+
+fn outfit(files: &Files, change: impl FnOnce(&mut Value)) {
+    let text = fs::read_to_string(files.0.join("o.-1.-1")).unwrap();
+    let mut raw: Value = serde_json::from_str(text.split_once('\n').unwrap().1).unwrap();
+    let n = &mut raw["npcs"][0];
+    n["sleep_deprivation"] = json!(86);
+    n["stored_calories"] = json!(16000);
+    n["stomach"] = json!({"calories":240});
+    n["thirst"] = json!(48);
+    n["fatigue"] = json!(250);
+    n["op_of_u"] = json!({"owed":4830});
+    n["weapon"] = json!({"typeid":"bat","damaged":2000});
+    n["worn"] = json!([{"typeid":"jacket_leather","damaged":1000}]);
+    n["inv"] = json!([{"typeid":"hammer"},{"typeid":"light_battery_cell",
+        "contents":{"items":[{"typeid":"battery","charges":42}]}}]);
+    change(n);
+    files.write("o.-1.-1", raw);
+}
+
+/// A merchant's signed balance offsets the hand-in exactly once. Keep
+/// equipped and part-used items separate from the stock available for sale.
+#[test]
+fn native_resident_debt_and_equipment_survive_turns_and_hand_in() {
+    for balance in [-2300, 4830] {
+        let f = Files::new();
+        outfit(&f, |n| n["op_of_u"]["owed"] = json!(balance));
+        let save = f.load().unwrap();
+        let mut w = start(&save);
+        let n = w.npc(1).unwrap();
+        assert_eq!(n.balance(), balance);
+        assert_eq!(n.needs.hunger, 1260);
+        assert_eq!(
+            (n.needs.thirst, n.needs.fatigue, n.needs.sleep_deprivation),
+            (48, 250, 86)
+        );
+        assert_eq!(n.stock.len(), 1);
+        assert_eq!(n.stock["hammer"], 1);
+        let gear = n.gear.clone().unwrap();
+        assert_eq!(gear.ids().count(), 3);
+        assert_eq!(
+            w.item_id(w.cargo_item(gear.weapon.unwrap()).unwrap().kind),
+            "bat"
+        );
+        assert!(gear
+            .ids()
+            .all(|id| w.instance(id).is_none() && !w.vehicle(1).unwrap().cargo.contains(&id)));
+        w.interact_npc(
+            1,
+            NpcAction::Complete {
+                skills: Default::default(),
+            },
+        )
+        .unwrap();
+        let mut copy = start(&save);
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        let n = copy.npc(1).unwrap();
+        assert_eq!(n.balance(), balance + 150000);
+        assert_eq!(n.debt, 0);
+        assert_eq!(n.gear.as_ref(), Some(&gear));
+        assert!(copy
+            .interact_npc(
+                1,
+                NpcAction::Complete {
+                    skills: Default::default()
+                }
+            )
+            .is_err());
+    }
+}
+
+/// Death on either the current or an unloaded floor must move the same ids
+/// to the correct tile. A reload cannot return the gear to a dead resident.
+#[test]
+fn native_resident_equipment_drops_on_the_correct_floor() {
+    use crt_core::{overmap::Vertical, Action, Direction, Outcome};
+    for parked in [false, true] {
+        let f = if parked {
+            native_column()
+        } else {
+            Files::new()
+        };
+        outfit(&f, |n| {
+            if parked {
+                n["stored_calories"] = json!(1);
+                n["stomach"]["calories"] = json!(0);
+            } else {
+                n["attitude"] = json!(10);
+                n["body"]["torso"]["hp_cur"] = json!(1);
+            }
+        });
+        let save = f.load().unwrap();
+        let make = || if parked { layered(&save) } else { start(&save) };
+        let mut w = make();
+        let n = w.npc(1).unwrap();
+        let gear = n.gear.clone().unwrap();
+        let at = n.position;
+        if parked {
+            w.advance_time(30000).unwrap();
+            assert!(gear.ids().all(|id| w.instance(id).is_none()));
+        } else {
+            assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Killed);
+        }
+        assert!(w.npc(1).unwrap().gear.is_none());
+        let mut copy = make();
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        if parked {
+            copy.travel_native(Vertical::Down).unwrap();
+        }
+        assert!(!copy.npc(1).unwrap().alive());
+        for id in gear.ids() {
+            assert_eq!(copy.instance(id).unwrap().position, Some(at));
+            assert!(copy.cargo_item(id).is_none());
+        }
+        assert_eq!(copy.battery(gear.carried[0]).unwrap().charges, 42);
+        assert_eq!(
+            copy.weapon_condition(gear.weapon.unwrap()).unwrap().damage,
+            2
+        );
+        assert_eq!(
+            copy.instances()
+                .filter(|it| copy.item_id(it.kind) == "bat")
+                .count(),
+            1
+        );
+    }
+}
+
+/// The source vehicle id owns its faction history and cargo. Reject
+/// replacement owners, cross-owner gear and duplicate or forged NPC ids.
+#[test]
+fn native_vehicle_owner_and_item_ownership_are_immutable() {
+    let f = Files::new();
+    outfit(&f, |_| {});
+    let mut raw = map();
+    let v = &mut raw[0]["vehicles"][0];
+    v["name"] = json!("Road bike");
+    v["owner"] = json!("your_followers");
+    v["old_owner"] = json!("no_faction");
+    v["theft_time"] = json!(83);
+    f.map(&raw);
+    let save = f.load().unwrap();
+    let w = start(&save);
+    let v = w.vehicle(1).unwrap();
+    let identity = v.identity.as_ref().unwrap();
+    assert_eq!(identity.owner.as_deref(), Some("your_followers"));
+    assert_eq!(identity.old_owner.as_deref(), Some("no_faction"));
+    assert_eq!(identity.theft_time, Some(83));
+    let gear = w.npc(1).unwrap().gear.as_ref().unwrap();
+    let snapshot = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    for (pointer, replacement) in [
+        ("/vehicles/vehicles/0/identity/owner", json!("no_faction")),
+        ("/vehicles/vehicles/0/cargo/0", json!(gear.weapon.unwrap())),
+        ("/community/npcs/0/gear/worn/0", json!(v.cargo[0])),
+        (
+            "/community/npcs/0/gear/carried/0",
+            json!(gear.weapon.unwrap()),
+        ),
+        ("/community/npcs/0/gear", Value::Null),
+    ] {
+        let mut damaged = snapshot.clone();
+        *damaged.pointer_mut(pointer).unwrap() = replacement;
+        let mut copy = start(&save);
+        assert!(
+            copy.restore_snapshot(
+                &serde_json::from_value(damaged).unwrap(),
+                |_| unreachable!()
+            )
+            .is_err(),
+            "{pointer}"
+        );
+        assert_eq!(
+            serde_json::to_value(copy.snapshot().unwrap()).unwrap(),
+            snapshot
+        );
+    }
+}

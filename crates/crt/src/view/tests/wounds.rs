@@ -71,6 +71,9 @@ fn treatment_screen_explains_injury_costs_and_cancels_without_acting() {
             ] {
                 assert!(panel.contains(label), "{label}: {panel}");
             }
+            if cols >= 80 {
+                assert!(panel.contains(tr("출혈 남은 시간", "Bleed left")));
+            }
             let world = &session.mission.world;
             let walk = world.elapsed_cost(world.movement_cost(MOVES_PER_TURN, false, false));
             assert!(walk > MOVES_PER_TURN);

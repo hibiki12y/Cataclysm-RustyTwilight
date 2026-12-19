@@ -122,6 +122,7 @@ impl World<'_> {
         next.consume_requirements(recipes, &req, 1)?;
         let id = fleet.state.vehicles.len() as u32 + 1;
         let vehicle = Vehicle {
+            identity: None,
             id,
             prototype: "none".into(),
             zone: self.active_zone().into(),

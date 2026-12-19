@@ -303,7 +303,7 @@ impl World<'_> {
             ensure!(
                 !host.count_by_charges
                     && batch.units() == 1
-                    && slot.seals
+                    && (slot.seals || host.unseals_into.is_some())
                     && slot.watertight
                     && content.liquid
                     && content.count_by_charges

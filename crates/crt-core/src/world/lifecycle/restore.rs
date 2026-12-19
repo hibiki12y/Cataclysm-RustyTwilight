@@ -114,6 +114,7 @@ impl World<'_> {
                 actor.transform(def);
                 actor.loot.clear();
                 actor.held.clear();
+                actor.native = None;
             }
             if let Some(c) = &f.remains {
                 ensure!(

@@ -15,6 +15,9 @@ use crate::{catalog::optional, random::Random, Catalog};
 pub struct StartingItem {
     pub id: String,
     pub count: u32,
+    /// Whole wear increments for a single item from a native save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damage: Option<u32>,
     pub charges: Option<u32>,
     pub ammo: Option<String>,
     /// An existing detachable magazine. Do not substitute another compatible size.

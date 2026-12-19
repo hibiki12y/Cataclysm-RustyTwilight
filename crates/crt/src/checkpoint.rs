@@ -80,6 +80,7 @@ enum Revision {
     Traps,
     Radiation,
     Implants,
+    NativeActors,
 }
 
 impl Revision {
@@ -138,6 +139,7 @@ impl Revision {
             "0.59.0" => Self::Traps,
             "0.60.0" => Self::Radiation,
             "0.61.0" => Self::Implants,
+            "0.62.0" => Self::NativeActors,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -544,6 +546,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Traps => Revision::Traps,
             CampaignRules::Radiation => Revision::Radiation,
             CampaignRules::Implants => Revision::Implants,
+            CampaignRules::NativeActors => Revision::NativeActors,
         };
         ensure!(
             introduced <= revision,

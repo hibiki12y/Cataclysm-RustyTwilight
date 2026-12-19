@@ -19,7 +19,14 @@ impl World<'_> {
         ensure!(
             community.state.npcs.iter().all(|n| {
                 saved.npcs.get(n.id as usize - 1).is_some_and(|saved| {
-                    n.template == saved.template && n.strength == saved.strength
+                    n.template == saved.template
+                        && n.strength == saved.strength
+                        && saved.debt <= n.debt
+                        && if saved.alive() {
+                            saved.gear == n.gear
+                        } else {
+                            saved.gear.is_none()
+                        }
                 })
             }),
             "missing or replaced starting resident"
@@ -55,7 +62,9 @@ impl World<'_> {
                             || saved.challenged(n.id))
                     && (low..=high).contains(&n.strength)
                     && n.hp <= n.max_hp()
-                    && n.moves <= 5_000_000,
+                    && n.moves <= 5_000_000
+                    && (n.credit == 0 || n.debt == 0)
+                    && (i < community.state.npcs.len() || (n.debt == 0 && n.gear.is_none())),
                 "invalid NPC statistics"
             );
             if let Some(mission) = &n.field_role {

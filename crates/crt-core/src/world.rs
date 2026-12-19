@@ -267,6 +267,7 @@ pub struct Monster<'a> {
     /// Original index on this map. Dead monsters leave gaps.
     spawn_index: usize,
     timers: tactics::Timers,
+    native: Option<std::sync::Arc<bn_save::monsters::NativeMonster>>,
     spell_effects: Vec<SpellStatus>,
     summon: Option<magic::Summon>,
     pub kind: ZombieKind<'a>,
@@ -541,6 +542,7 @@ impl<'a> World<'a> {
         self.lua_actor_event(crate::mods::Event::Monster(kind.id(), false))?;
         self.zombies.push(Monster {
             timers: Default::default(),
+            native: None,
             spell_effects: Vec::new(),
             summon: None,
             spawn_index: self.next_monster_slot(),
@@ -973,16 +975,22 @@ impl<'a> World<'a> {
             return true;
         }
         let armed = self.advanced_tactics_enabled() && actor.armed();
-        if !actor.loot.is_empty() || armed {
+        let cargo = actor.native.clone().filter(|row| !row.items.is_empty());
+        if !actor.loot.is_empty() || armed || cargo.is_some() {
+            let position = actor.position;
             let mut loot = actor.loot.clone();
             if armed {
                 loot.extend_from_slice(&actor.held);
             }
-            if self
-                .drop_monster_loot(self.zombies[index].position, &loot)
-                .is_err()
-            {
+            let before = cargo.as_ref().map(|_| self.items.clone());
+            if self.drop_monster_loot(position, &loot).is_err() {
                 return false;
+            }
+            if let (Some(row), Some(before)) = (cargo, before) {
+                if self.place_bn_stack(position, &row.items).is_err() {
+                    self.items = before;
+                    return false;
+                }
             }
         }
         self.leave_corpse(index);

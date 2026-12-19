@@ -193,7 +193,10 @@ impl Items {
     }
 
     fn add_ground(&mut self, pos: Point, item: Item, count: u16) {
-        let stacks = self.ground.entry(pos).or_default();
+        Self::add_to_stacks(self.ground.entry(pos).or_default(), item, count);
+    }
+
+    fn add_to_stacks(stacks: &mut Vec<(Item, u16)>, item: Item, count: u16) {
         match stacks.binary_search_by_key(&item, |&(kind, _)| kind) {
             Ok(index) => stacks[index].1 += count,
             Err(index) => stacks.insert(index, (item, count)),

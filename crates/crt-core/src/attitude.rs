@@ -103,6 +103,18 @@ impl Factions {
     }
 }
 
+/// Dynamic temperament saved on an individual creature, independent of
+/// whether its faction normally attacks the player.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Mood {
+    pub anger: Option<i32>,
+    pub morale: Option<i32>,
+    pub aggro_character: Option<bool>,
+    pub player_anger: i32,
+    pub friendly: bool,
+}
+
 impl MonsterDefinition {
     /// A newly spawned monster is at full health and has no remembered anger.
     pub fn attitude(&self) -> MonsterAttitude {
@@ -110,14 +122,22 @@ impl MonsterDefinition {
     }
 
     pub(crate) fn reaction(&self, hp: u16, distance: u16) -> MonsterAttitude {
+        self.reaction_with_mood(hp, distance, Mood::default())
+    }
+    pub(crate) fn reaction_with_mood(&self, hp: u16, distance: u16, mood: Mood) -> MonsterAttitude {
         use MonsterAttitude::*;
+        if mood.friendly {
+            return Friend;
+        }
+        let base = mood.anger.unwrap_or(self.aggression);
+        let morale = mood.morale.unwrap_or(self.morale);
         let memory = self.flags.contains("FACTION_MEMORY");
         let anger = if !memory {
-            self.aggression
+            base
         } else if self.player_relation == FactionRelation::ByMood {
-            self.aggression.max(0)
+            base.max(mood.player_anger)
         } else {
-            0
+            mood.player_anger
         };
         match self.player_relation {
             FactionRelation::Hate => return Attack,
@@ -125,8 +145,8 @@ impl MonsterDefinition {
             FactionRelation::Neutral if anger < 10 => return Ignore,
             _ => {}
         }
-        if self.morale < 0 {
-            return if self.morale.saturating_add(anger) > 0 && hp > self.hp / 3 {
+        if morale < 0 {
+            return if morale.saturating_add(anger) > 0 && hp > self.hp / 3 {
                 Follow
             } else {
                 Flee
@@ -142,7 +162,7 @@ impl MonsterDefinition {
         if anger < 10 {
             return Follow;
         }
-        if !self.aggro_character && !memory {
+        if !mood.aggro_character.unwrap_or(self.aggro_character) && !memory {
             return Ignore;
         }
         if self.flags.contains("KEEP_DISTANCE") && distance < self.tracking_distance {

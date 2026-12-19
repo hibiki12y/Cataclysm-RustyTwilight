@@ -1,5 +1,7 @@
 //! Import one living survivor from the UTF-8 save written by game::serialize.
 //! The optional nearby importer reads a separate set of local world files.
+mod actors;
+pub(super) mod monsters;
 mod nearby;
 mod progress;
 use super::World;
@@ -45,6 +47,8 @@ pub struct BnSave {
     nearby: Option<nearby::Nearby>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     floors: Option<Vec<nearby::Nearby>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    actors: Option<actors::Actors>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<progress::Progress>,
     warnings: BTreeSet<String>,
@@ -98,6 +102,7 @@ struct Player {
     progress: progress::Native,
     #[serde(default)]
     effects: Value,
+    focus_pool: Option<i32>,
     #[serde(default)]
     martial_arts_data: MartialArts,
     ma_styles: Option<BTreeSet<String>>,
@@ -155,9 +160,43 @@ impl Inventory<'_> {
         if let Some(flag) = flag {
             gear.flags.insert(flag.to_owned());
         }
-        if row["damage"].as_i64().unwrap_or(0) != 0 || row["rot"].as_i64().unwrap_or(0) > 0 {
-            self.warnings
-                .insert(format!("{name}: item wear or age reset"));
+        if let Some(raw) = row.get("damaged").or_else(|| row.get("damage")) {
+            let n = serde_json::from_value::<i32>(raw.clone()).context("invalid BN item damage")?;
+            if n != 0 {
+                let kind = self.data.item_kind(name).context("missing BN item")?;
+                let max = self
+                    .data
+                    .combat_durability(kind)
+                    .map_or(0, |d| d.max_damage)
+                    .max(self.data.armor_profile(kind).map_or(0, |d| d.max_damage));
+                if n < 0 || max == 0 || def.count_by_charges || def.liquid {
+                    self.warnings
+                        .insert("Unsupported item wear or reinforcement was omitted.".into());
+                } else {
+                    let n = n as u32;
+                    let limit = max.checked_mul(1000).context("invalid wear limit")?;
+                    ensure!(n <= limit, "excessive BN item damage");
+                    // Preserve the damage_level tier, then choose the nearest
+                    // whole increment. A tiny nick must not become undamaged.
+                    let level = (3 * u64::from(n - 1) / u64::from(limit - 1) + 1) as u8;
+                    let low = (n / 1000).max(1);
+                    let high = n.div_ceil(1000);
+                    gear.damage = [low, high].into_iter().min_by_key(|&units| {
+                        (
+                            crate::catalog::damage_level(units, max).abs_diff(level),
+                            (units * 1000).abs_diff(n),
+                        )
+                    });
+                    if n % 1000 != 0 {
+                        self.warnings.insert(
+                            "Partial item wear was rounded to whole CRT increments.".into(),
+                        );
+                    }
+                }
+            }
+        }
+        if row["rot"].as_i64().unwrap_or(0) > 0 {
+            self.warnings.insert(format!("{name}: item age reset"));
         }
         let inner = children(row)?;
         if let Some(cell) = def.battery {
@@ -205,6 +244,10 @@ impl Inventory<'_> {
                     );
                     let m = self.item(child, None, depth + 1)?;
                     ensure!(m.contents.is_empty(), "unsupported BN magazine contents");
+                    if m.damage.is_some() {
+                        self.warnings
+                            .insert("Installed magazine wear was omitted.".into());
+                    }
                     gear.magazine = Some(m.id);
                     gear.ammo = m.ammo;
                     gear.charges = m.charges;
@@ -261,11 +304,19 @@ impl Inventory<'_> {
                 let n = u16::try_from(item.charges.context("missing liquid count")?)?;
                 ensure!(
                     n > 0
-                        && slot.seals
+                        && (slot.seals || def.unseals_into.is_some())
                         && slot.watertight
                         && content.volume_for(n) <= slot.capacity_ml,
                     "invalid liquid stack"
                 );
+                if gear.damage.is_some() {
+                    self.warnings
+                        .insert("Liquid container wear was omitted.".into());
+                }
+                if !slot.seals {
+                    item.flags.insert("bn_sealed".into());
+                    self.warnings.insert("Sealed drinks retain their contents but do not change container type when opened.".into());
+                }
                 item.container = Some(name.into());
                 return Ok(item);
             }
@@ -346,9 +397,7 @@ impl BnSave {
                 .to_owned(),
         ]);
         let progress = Some(progress::Progress::read(&mut player, data, &mut warnings)?);
-        if player.effects.as_object().is_some_and(|m| !m.is_empty()) {
-            warnings.insert("Temporary effects are not imported.".into());
-        }
+        let actors = Some(actors::Actors::read(&player, data, &mut warnings)?);
         // BN still reads legacy top-level styles ahead of martial_arts_data.
         let (mut styles, selected) = match player.ma_styles {
             Some(styles) => (styles, player.style_selected),
@@ -470,6 +519,7 @@ impl BnSave {
             version,
             nearby: None,
             floors: None,
+            actors,
             turn,
             name: player.name,
             position: player.abs_pos,
@@ -499,12 +549,20 @@ impl BnSave {
         fn text(value: &str) -> bool {
             !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
         }
-        fn gear(items: &[StartingItem], remaining: &mut usize, depth: u8) -> Result<()> {
+        fn gear(
+            items: &[StartingItem],
+            remaining: &mut usize,
+            depth: u8,
+            native: bool,
+        ) -> Result<()> {
             for item in items {
                 *remaining = remaining.checked_sub(1).context("too many BN items")?;
                 ensure!(
                     depth < 24
                         && item.count == 1
+                        && item
+                            .damage
+                            .map_or(true, |n| native && n > 0 && item.container.is_none())
                         && text(&item.id)
                         && item
                             .ammo
@@ -514,13 +572,15 @@ impl BnSave {
                             .all(|id| text(id))
                         && (item.magazine.is_none() || item.container.is_none())
                         && (item.ammo.is_none() || item.charges.is_some_and(|n| n > 0))
-                        && item
-                            .flags
-                            .iter()
-                            .all(|id| matches!(id.as_str(), "auto_wield" | "no_auto_equip")),
+                        && item.flags.iter().all(|id| matches!(
+                            id.as_str(),
+                            "auto_wield" | "no_auto_equip"
+                        ) || (native
+                            && id == "bn_sealed"
+                            && item.container.is_some())),
                     "invalid imported BN equipment"
                 );
-                gear(&item.contents, remaining, depth + 1)?;
+                gear(&item.contents, remaining, depth + 1, native)?;
             }
             Ok(())
         }
@@ -573,20 +633,33 @@ impl BnSave {
                 && (-200..=250).contains(&self.stimulant),
             "invalid imported BN needs"
         );
+        if let Some(actors) = &self.actors {
+            actors.validate(self)?;
+        }
         self.validate_floor_set()?;
         let mut remaining = nearby::MAX_ITEMS;
         for area in self.native_areas() {
+            if self.includes_actors() {
+                for count in area.stock_counts() {
+                    remaining = remaining
+                        .checked_sub(usize::from(count))
+                        .context("too many BN items")?;
+                }
+            }
+            for stack in area.carried_stacks() {
+                gear(stack, &mut remaining, 0, self.includes_actors())?;
+            }
             for vehicle in &area.fleet {
-                gear(&vehicle.cargo, &mut remaining, 0)?;
+                gear(&vehicle.cargo, &mut remaining, 0, self.includes_actors())?;
             }
             for (_, items) in &area.ground {
-                gear(items, &mut remaining, 0)?;
+                gear(items, &mut remaining, 0, self.includes_actors())?;
             }
         }
         if let Some(progress) = &self.progress {
             progress.validate(self)?;
         }
-        gear(&p.items, &mut 4096, 0)
+        gear(&p.items, &mut 4096, 0, self.includes_actors())
     }
     /// Older CRT imports lack both the initial dose and map readings.
     pub fn radiation(&self) -> Option<u16> {
@@ -643,6 +716,9 @@ impl World<'_> {
         let mut next = self.clone();
         let equipment = next.equip_profile(&save.profile)?;
         next.enable_needs()?;
+        if let Some(actors) = &save.actors {
+            actors.apply(&mut next, save)?;
+        }
         let survivor = next.survivor.as_mut().expect("equipped");
         survivor.stamina = save.stamina;
         survivor.validate(next.map.catalog())?;

@@ -239,6 +239,11 @@ impl View {
             )),
             rule.clone(),
         ];
+        if let Some(identity) = &v.identity {
+            let owner = identity.owner.as_deref().unwrap_or(tr("없음", "None"));
+            let name = identity.name.as_deref().unwrap_or(&v.prototype);
+            lines.push(line(&format!("{} {owner}   {name}", tr("소유", "Owner"))));
+        }
         if menu.input == Drive {
             lines.extend([
                 self.paint(

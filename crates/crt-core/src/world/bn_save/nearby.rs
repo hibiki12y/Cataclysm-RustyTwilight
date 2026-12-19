@@ -3,6 +3,7 @@
 mod actors;
 mod fixtures;
 mod floors;
+mod residents;
 mod source;
 mod vehicles;
 use super::{BnSave, Inventory, StartingItem, World, LIMIT};
@@ -417,14 +418,7 @@ impl BnSave {
         let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
             .context("missing BN starting floor")?;
         let mut floors = area.connected_floors(&mut source, player, &mut inventory)?;
-        area.read_actors(
-            &mut floors,
-            &mut source,
-            &body,
-            save.turn,
-            data,
-            &mut save.warnings,
-        )?;
+        area.read_actors(&mut floors, &mut source, &body, save.turn, &mut inventory)?;
         save.nearby = Some(area);
         save.floors = Some(floors);
         save.validate()?;

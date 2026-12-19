@@ -243,12 +243,27 @@ impl View {
         }
         let hint = if let Some(part) = recommended {
             let healing = world.treatment_healing(part);
-            format!(
+            let state = injuries.part(part);
+            let mut hint = format!(
                 "> {} {}   {} +{healing} HP",
                 tr("추천", "Suggested"),
                 self.language.body_part(part),
                 tr("즉시 회복", "Immediate")
-            )
+            );
+            let timer = if state.bleed_seconds > 0 {
+                Some((tr("출혈 남은 시간", "Bleed left"), state.bleed_seconds))
+            } else if state.wound_seconds > 0 {
+                Some((tr("상처 경과", "Wound age"), state.wound_seconds))
+            } else {
+                None
+            };
+            if let Some((label, n)) = timer {
+                let extra = format!("   {label} {n}s");
+                if hint.width() + extra.width() <= width {
+                    hint.push_str(&extra);
+                }
+            }
+            hint
         } else {
             tr("치료가 필요한 부위가 없습니다.", "No part needs treatment.").to_owned()
         };

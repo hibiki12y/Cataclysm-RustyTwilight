@@ -129,7 +129,7 @@ impl View {
         let detail = if let Some(recipe) = report.learned.first() {
             format!("{} {recipe}", lang.text("학습", "Learned"))
         } else if report.input.trade() {
-            format!("{} {}¢", lang.text("잔액", "Credit"), npc.credit)
+            format!("{} {}¢", lang.text("잔액", "Credit"), npc.balance())
         } else if report.received > 0 {
             format!("{} {}", lang.text("수령", "Received"), report.received)
         } else {
@@ -228,7 +228,7 @@ impl View {
             line(&format!(
                 "{} {}¢   {} {:+}   {} {:+}",
                 tr("잔액", "Credit"),
-                npc.credit,
+                npc.balance(),
                 tr("호감", "Likes"),
                 rep.likes,
                 tr("존중", "Respect"),
@@ -240,7 +240,21 @@ impl View {
             )),
             rule.clone(),
         ];
-        let space = usize::from(rows.saturating_sub(15)).max(1);
+        if let Some(gear) = &npc.gear {
+            let arm = gear
+                .weapon
+                .and_then(|id| world.cargo_item(id))
+                .map_or(tr("맨손", "Unarmed"), |item| world.item_id(item.kind));
+            lines.push(line(&format!(
+                "{} {arm}   {} {}   {} {}",
+                tr("무기", "Weapon"),
+                tr("착용", "Worn"),
+                gear.worn.len(),
+                tr("소지", "Carried"),
+                gear.carried.len()
+            )));
+        }
+        let space = usize::from(rows.saturating_sub(15 + u16::from(npc.gear.is_some()))).max(1);
         if menu.input.trade() {
             let goods = menu.goods(world, npc);
             let start = menu.index / space * space;

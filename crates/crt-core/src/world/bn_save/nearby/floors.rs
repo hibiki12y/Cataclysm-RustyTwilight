@@ -64,11 +64,22 @@ impl Nearby {
         for (pos, items) in &self.ground {
             world.place_bn_stack(*pos, items)?;
         }
-        for (pos, id, hp) in &self.actors.monsters {
+        for (i, (pos, id, hp)) in self.actors.monsters.iter().enumerate() {
             world.spawn_monster(*pos, id)?;
             let actor = world.zombies.last_mut().context("missing BN monster")?;
             ensure!(*hp <= actor.hp, "invalid BN monster health");
             actor.hp = *hp;
+            if let Some(state) = self.actors.states.get(i) {
+                state.apply(actor, world.map.catalog())?;
+            }
+        }
+        // Corrupt cargo must fail at import time, not make a creature
+        // impossible to kill when the first actual drop is attempted.
+        if self.actors.states.iter().any(|row| !row.items.is_empty()) {
+            let mut probe = world.navigation_copy();
+            for row in &self.actors.states {
+                probe.place_bn_stack(row.position, &row.items)?;
+            }
         }
         Ok(world)
     }
@@ -136,7 +147,34 @@ impl BnSave {
                 self.radiation().is_some() || area.chunks.iter().all(|c| c.radiation.is_empty()),
                 "unexpected BN map radiation"
             );
+            let actors = &area.actors;
+            ensure!(
+                if self.includes_actors() {
+                    actors.states.len() == actors.monsters.len()
+                        && actors
+                            .states
+                            .iter()
+                            .zip(&actors.monsters)
+                            .all(|(row, (p, id, _))| row.valid(*p, id))
+                } else {
+                    actors.states.is_empty()
+                },
+                "invalid BN monster state"
+            );
+            for car in &area.fleet {
+                ensure!(
+                    self.includes_actors() || car.identity.is_none(),
+                    "unexpected BN ownership"
+                );
+            }
             for resident in &area.actors.residents {
+                ensure!(
+                    resident.state.is_some() == self.includes_actors(),
+                    "invalid BN resident revision"
+                );
+                if let Some(s) = &resident.state {
+                    s.validate()?;
+                }
                 ensure!(
                     residents.insert(resident.id) && (i == 0 || !resident.follows),
                     "duplicate or invalid BN resident"

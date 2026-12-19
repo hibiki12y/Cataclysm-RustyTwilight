@@ -42,7 +42,7 @@ impl World<'_> {
             .attack_damage()
             .min(self.npc(id).expect("hostile NPC").hp);
         self.damage_dealt = damage;
-        self.npc_mut(id).hp -= damage;
+        self.hurt_npc(id, damage);
         if self.npc(id).expect("hostile NPC").alive() {
             Outcome::Hit
         } else {
@@ -79,6 +79,9 @@ impl World<'_> {
     pub(in crate::world) fn hurt_npc(&mut self, id: u32, damage: u16) {
         let n = self.npc_mut(id);
         n.hp = n.hp.saturating_sub(damage);
+        if !n.alive() {
+            self.release_resident_gear(id);
+        }
     }
 
     pub(in crate::world) fn record_quest_kill(&mut self, kind: ZombieKind<'_>) {
@@ -135,6 +138,7 @@ impl World<'_> {
         let period = u64::from(super::super::needs::TICK);
         let ticks = self.elapsed_moves / period - start / period;
         let rates = self.map.catalog().needs_rates();
+        let mut deceased = Vec::new();
         for n in &mut c.state.npcs {
             for _ in 0..ticks {
                 if !n.alive() {
@@ -153,6 +157,7 @@ impl World<'_> {
                 }
                 if n.needs.death.is_some() {
                     n.hp = 0;
+                    deceased.push(n.id);
                 }
             }
             let dead = !n.alive();
@@ -167,6 +172,9 @@ impl World<'_> {
                     standing.respect = standing.respect.saturating_sub(1);
                 }
             }
+        }
+        for id in deceased {
+            self.release_resident_gear(id);
         }
     }
 

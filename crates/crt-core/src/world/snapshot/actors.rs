@@ -76,6 +76,9 @@ fn fingerprint(actor: &Monster<'_>, data: &Catalog, combat: bool, advanced: bool
     };
     let detailed = def.filter(|_| combat).map(|d| &d.combat);
     hash.record(&(actor.stats, def, detailed, loot))?;
+    if let Some(native) = &actor.native {
+        hash.record(native.as_ref())?;
+    }
     if advanced {
         for &(item, count) in &actor.held {
             hash.record(&(data.item_id(item), count))?;
