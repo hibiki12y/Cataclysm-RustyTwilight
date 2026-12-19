@@ -251,13 +251,17 @@ impl World<'_> {
         aisle
     }
     pub(super) fn vehicle_obstacle(&self, p: Point) -> bool {
-        self.vehicle_at(p).is_some_and(|v| {
+        self.vehicle_mount_flag(p, "OBSTACLE")
+    }
+    pub(super) fn vehicle_mount_flag(&self, p: Point, flag: &str) -> bool {
+        self.vehicle_at(p).is_some_and(|vehicle| {
             let data = &self.fleet.as_ref().expect("active vehicle").data;
-            v.working(data).any(|(part, def)| {
-                v.position(part.offset) == Some(p) && def.flags.contains("OBSTACLE")
+            vehicle.working(data).any(|(part, def)| {
+                vehicle.position(part.offset) == Some(p) && def.flags.contains(flag)
             })
         })
     }
+
     pub fn vehicle_at(&self, p: Point) -> Option<&Vehicle> {
         self.vehicle_in_zone(self.active_zone(), p)
     }

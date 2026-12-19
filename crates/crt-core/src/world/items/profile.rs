@@ -245,7 +245,7 @@ impl Outfit {
             .iter()
             .map(|part| resolve(&part.id))
             .collect::<Result<Vec<_>>>()?;
-        let configured = data.assembled_gun(kind, &parts);
+        let configured = data.assembled_gun(kind, &parts, world.advanced_gun_mods_enabled());
         if !parts.is_empty() {
             ensure!(
                 world.gun_mods_enabled()
@@ -356,7 +356,12 @@ impl Outfit {
                     .combat_durability(kind)
                     .or_else(|| def.fist_weapon.filter(|_| world.fist_gear).map(|(_, d)| d))
                     .map_or(0, |d| d.max_damage)
-                    .max(world.armor_profile(kind).map_or(0, |d| d.max_damage));
+                    .max(world.armor_profile(kind).map_or(0, |d| d.max_damage))
+                    .max(if world.advanced_gun_mods_enabled() {
+                        def.gun_durability.map_or(0, |d| d.max_damage)
+                    } else {
+                        0
+                    });
                 ensure!(
                     count == 1
                         && gear.count == 1

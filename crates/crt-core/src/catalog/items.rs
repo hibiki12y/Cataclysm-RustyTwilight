@@ -117,6 +117,8 @@ pub struct ItemDefinition {
     /// Present only for the concrete weapons supported by this catalog.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub durability: Option<DurabilityStats>,
+    #[serde(skip)]
+    pub(crate) gun_durability: Option<DurabilityStats>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub liquid: bool,
     /// Kept out of the original item hash. Typed combat saves track it explicitly.
@@ -676,6 +678,17 @@ impl Sources {
                         }
                     }
                 }
+            }
+            if def.kind == "GUN" {
+                let components: Vec<_> = loaded
+                    .materials
+                    .iter()
+                    .filter_map(|id| materials.get(id).copied())
+                    .collect();
+                def.gun_durability = Some(DurabilityStats {
+                    max_damage: loaded.max_damage.unwrap_or(4),
+                    chip_resistance: chip_resistance(&components, true),
+                });
             }
             let blade = def.kind == "GENERIC"
                 && def.bashing == 0

@@ -645,3 +645,54 @@ fn gun_mod_menu_preserves_zero_cost_commands_and_rounds() {
     );
     assert_eq!(frame(&copy, Language::Ko), frame(&game, Language::Ko));
 }
+
+/// Render both language variants and replay the real kit key. Free
+/// permanent modifications still charge the selected cell exactly once.
+#[test]
+fn advanced_gun_mod_keys_show_odds_and_keep_the_selected_part() {
+    let mut mission = range().mission;
+    let w = &mut mission.world;
+    w.prepare_gun_mods().unwrap();
+    w.prepare_advanced_gun_mods().unwrap();
+    let mut profile = crt_core::character::CharacterProfile::valley(w.survivor().unwrap(), 15);
+    for (skill, level) in [("pistol", 6), ("mechanics", 5), ("gun", 2)] {
+        profile.skills.insert(skill.into(), level);
+    }
+    w.enable_training(&profile).unwrap();
+    let add = |w: &mut World<'_>, name: &str| {
+        w.give_starting_item(w.map().catalog().item_kind(name).unwrap())
+            .unwrap()
+    };
+    let part = add(w, "tuned_mechanism");
+    let cell = add(w, "medium_battery_cell");
+    w.set_initial_charge(cell, 100).unwrap();
+    add(w, "large_repairkit");
+    let mut game = Session::new(mission);
+    game.replay(&format!("d;1e;{part}")).unwrap();
+    check_views(
+        &game,
+        &[("G 영구 67%", "G Permanent 67%"), ("실패 시 손상", "risk")],
+    );
+    assert!(Language::En
+        .actions(&game)
+        .1
+        .contains(&('n', "Gunsmith kit 25")));
+    let elapsed = game.mission.world.elapsed_moves();
+    game.key('n').unwrap();
+    assert!(matches!(
+        game.mission.last,
+        Some((Outcome::GunModInstalled(_), _))
+    ));
+    assert_eq!(game.mission.world.elapsed_moves(), elapsed);
+    assert_eq!(game.mission.world.battery(cell).unwrap().charges, 75);
+    assert_eq!(game.mission.world.gun_mods(1).next().unwrap().0, part);
+    let mut resumed = Session::new(game.initial.clone());
+    resumed.replay(game.commands()).unwrap();
+    assert_eq!(resumed.mission.world.battery(cell).unwrap().charges, 75);
+    assert_eq!(frame(&resumed, Language::En), frame(&game, Language::En));
+    game.replay(&format!(";1g{part}g")).unwrap();
+    assert_eq!(
+        game.mission.last.unwrap().0,
+        Outcome::GunModBlocked(crt_core::GunModError::Permanent)
+    );
+}

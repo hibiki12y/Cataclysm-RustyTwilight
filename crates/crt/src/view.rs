@@ -953,6 +953,20 @@ impl View {
                 description = format!("{verb}  {}", self.item(game, item).1);
                 &description
             }
+            Outcome::GunModFailed(reason) => match reason {
+                crt_core::GunModFailure::Unchanged => tr(
+                    "장착에 실패했습니다. 부착물은 가방에 있습니다.",
+                    "Installation failed. Part retained.",
+                ),
+                crt_core::GunModFailure::Damaged => tr(
+                    "장착에 실패해 총기가 손상됐습니다.",
+                    "Installation failed. Gun damaged.",
+                ),
+                crt_core::GunModFailure::Destroyed => tr(
+                    "장착에 실패해 총기가 파괴됐습니다.",
+                    "Installation failed. Gun destroyed.",
+                ),
+            },
             Outcome::GunModBlocked(_)
             | Outcome::NoAmmo
             | Outcome::NoMagazine

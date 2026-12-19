@@ -24,6 +24,7 @@ pub use batteries::BatteryState;
 pub use durability::WeaponCondition;
 pub use food::{FoodState, Freshness};
 pub use liquids::LiquidStack;
+pub use modifications::{GunModFailure, GunModKit, GunModOdds};
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use water::WaterPurification;
 pub(super) use zones::Ground;

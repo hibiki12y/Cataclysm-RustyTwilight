@@ -1381,6 +1381,10 @@ fn main() -> Result<()> {
                 fields["gun"] = serde_json::to_value(data.gun_stats(item))?;
                 if let Some(part) = data.gun_mod_stats(item) {
                     fields["gun_mod"] = serde_json::to_value(part)?;
+                    if part.difficult {
+                        fields["gun_mod"]["difficult"] = true.into();
+                        fields["gun_mod"]["supported"] = true.into();
+                    }
                 }
                 fields["ammo"] = serde_json::to_value(data.ammo_stats(item))?;
                 fields["magazine"] = serde_json::to_value(data.magazine_stats(item))?;
@@ -1924,6 +1928,13 @@ fn gun_report(
         value["gun_mods"]=world.gun_mods(id).map(|(part,kind)|serde_json::json!({
             "instance":part,"item":world.item_id(kind),"location":world.map().catalog().gun_mod_stats(kind).map(|m|&m.location)
         })).collect();
+        if world.advanced_gun_mods_enabled() {
+            value["damage_level"] = world.weapon_condition(id).map(|w| w.level).into();
+            if world.bipod_fitted(id) {
+                value["bipod_braced"] =
+                    (world.weapon_instance() == Some(id) && world.gun_support_available()).into();
+            }
+        }
         if let Some(stats) = world.fitted_gun_stats(id) {
             value["sight_dispersion"] = stats.sight_dispersion.into();
         }
@@ -2703,6 +2714,14 @@ fn report(game: &Mission) -> serde_json::Value {
                     let world = &game.world;
                     if let Some(gun) = world.ranged_weapon(it.id) {
                         instance["gun"] = gun_report(world, it.id, gun);
+                    }
+                    if world.advanced_gun_mods_enabled() && world.map().catalog().gun_mod_stats(it.kind).is_some_and(|part|part.difficult) {
+                        instance["installation"] = json!({
+                            "manual":world.gun_mod_odds(it.id,None).ok(),
+                            "firearm":world.gun_mod_odds(it.id,Some(crt_core::GunModKit::Firearm)).ok(),
+                            "gunsmith":world.gun_mod_odds(it.id,Some(crt_core::GunModKit::Gunsmith)).ok(),
+                            "blocked":world.gun_mod_cost(it.id,false).err().and_then(|outcome| if let crt_core::Outcome::GunModBlocked(reason) = outcome { Some(reason) }else{ None }),
+                        });
                     }
                     if let Some(count) = world.loose_rounds(it.id) {
                         instance["rounds"] = count.into();

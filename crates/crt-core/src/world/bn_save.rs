@@ -183,6 +183,7 @@ impl Inventory<'_> {
                     .or_else(|| def.fist_weapon.map(|(_, d)| d))
                     .map_or(0, |d| d.max_damage)
                     .max(self.data.armor_profile(kind).map_or(0, |d| d.max_damage))
+                    .max(def.gun_durability.map_or(0, |d| d.max_damage))
                     .max(
                         self.data
                             .blocking_armor(kind)
@@ -346,7 +347,12 @@ impl Inventory<'_> {
                     );
                     continue;
                 }
-                if gun.is_some() && self.data.gun_mod_stats(k).is_some_and(|m| m.supported) {
+                if gun.is_some()
+                    && self
+                        .data
+                        .gun_mod_stats(k)
+                        .is_some_and(|m| m.supported || m.difficult)
+                {
                     let part = self.item(child, None, depth + 1)?;
                     ensure!(
                         part.contents.is_empty() && part.charges.unwrap_or_default() == 0,
@@ -356,7 +362,7 @@ impl Inventory<'_> {
                     gear.gun_mods.push(part);
                 }
             }
-            let configured = self.data.assembled_gun(kind, &mods);
+            let configured = self.data.assembled_gun(kind, &mods, true);
             ensure!(
                 mods.is_empty() || configured.is_ok(),
                 "incompatible BN gun modifications"

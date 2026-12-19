@@ -196,6 +196,16 @@ impl Language {
                             actions.push(('g', tr("부착물 목록", "Gun mods")));
                         } else if world.map().catalog().gun_mod_stats(it.kind).is_some() {
                             actions.push(('g', tr("부착물 장착", "Install mod")));
+                            if world.advanced_gun_mods_enabled()
+                                && world
+                                    .map()
+                                    .catalog()
+                                    .gun_mod_stats(it.kind)
+                                    .is_some_and(|p| p.difficult)
+                            {
+                                actions.push(('h', tr("화기 수리 도구 100", "Firearm kit 100")));
+                                actions.push(('n', tr("총포 수리 도구 25", "Gunsmith kit 25")));
+                            }
                         }
                     }
                 }

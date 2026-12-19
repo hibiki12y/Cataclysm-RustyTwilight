@@ -361,6 +361,27 @@ impl Session<'_> {
             ('g' | '.', None) if self.menu.gun_mods => {
                 self.act('g', Action::RemoveGunMod(selected()?.id));
             }
+            ('h' | 'n', None)
+                if carried
+                    && world.advanced_gun_mods_enabled()
+                    && !self.mission.phase.finished() =>
+            {
+                let it = selected()?;
+                ensure!(
+                    world
+                        .map()
+                        .catalog()
+                        .gun_mod_stats(it.kind)
+                        .is_some_and(|part| part.difficult),
+                    "select a difficult gun modification"
+                );
+                let kit = if key == 'h' {
+                    crt_core::GunModKit::Firearm
+                } else {
+                    crt_core::GunModKit::Gunsmith
+                };
+                self.act(key, Action::InstallWithKit(it.id, kit));
+            }
             ('g', None)
                 if carried && world.gun_mods_enabled() && !self.mission.phase.finished() =>
             {

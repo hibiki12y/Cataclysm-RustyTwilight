@@ -441,8 +441,9 @@ impl World<'_> {
         match action {
             Action::Reload => Ok((Outcome::Reloaded, self.reload()?)),
             Action::Unload => Ok((Outcome::Unloaded, self.unload()?)),
-            Action::InstallGunMod(id) => self.change_gun_mod(id, false),
-            Action::RemoveGunMod(id) => self.change_gun_mod(id, true),
+            Action::InstallGunMod(id) => self.change_gun_mod(id, false, None),
+            Action::InstallWithKit(id, kit) => self.change_gun_mod(id, false, Some(kit)),
+            Action::RemoveGunMod(id) => self.change_gun_mod(id, true, None),
             Action::Aim(target) => {
                 let shot = self.shot(target)?;
                 if shot.preview.aim_cost == 0 {

@@ -1,6 +1,9 @@
 //! Installed parts leave the loose inventory but retain their ID, damage
 //! and crafting history. A fitted magazine and its rounds have separate IDs.
 
+mod advanced;
+pub use advanced::{GunModFailure, GunModKit, GunModOdds};
+
 use std::borrow::Cow;
 
 use anyhow::{ensure, Result};
@@ -76,7 +79,27 @@ impl<'a> World<'a> {
         if !self.gun_mods_enabled() {
             return data.gun_stats(kind).map(Cow::Borrowed);
         }
-        data.assembled_gun(kind, &self.mod_kinds(id)).ok()
+        let parts = self.mod_kinds(id);
+        let advanced = self.advanced_gun_mods_enabled();
+        let mut gun = data.assembled_gun(kind, &parts, advanced).ok()?;
+        if advanced {
+            let level = self.weapon_condition(id).map_or(0, |w| w.level);
+            if level > 0 {
+                gun.to_mut().wear_level = level;
+            }
+            if self.weapon_instance() == Some(id) && self.gun_support_available() {
+                for part in data.integral_mods(kind).chain(parts) {
+                    if self
+                        .item_definition(part)
+                        .is_some_and(|d| d.flags.contains("BIPOD"))
+                    {
+                        let handling = data.gun_mod_stats(part)?.handling;
+                        gun.to_mut().handling = gun.handling.saturating_add(handling);
+                    }
+                }
+            }
+        }
+        Some(gun)
     }
 
     pub fn loaded_shot(&self, id: u64) -> Option<ShotStats> {
@@ -128,13 +151,15 @@ impl<'a> World<'a> {
             // Keep every dependent optic in the player's possession. Ask for
             // its removal first instead of silently detaching several IDs.
             catalog
-                .assembled_gun(it.kind, &parts)
+                .assembled_gun(it.kind, &parts, self.advanced_gun_mods_enabled())
                 .map_err(|_| err(MountInUse))?;
             destination =
                 self.return_location(self.item_definition(kind).expect("gunmod").volume_for(1))?;
         } else {
             parts.push(kind);
-            catalog.assembled_gun(it.kind, &parts).map_err(err)?;
+            catalog
+                .assembled_gun(it.kind, &parts, self.advanced_gun_mods_enabled())
+                .map_err(err)?;
             if part.skills.iter().any(|(name, &level)| {
                 self.skill(if name == "weapon" { &gun.skill } else { name }) < level
             }) {
@@ -186,6 +211,7 @@ impl<'a> World<'a> {
         &mut self,
         id: u64,
         remove: bool,
+        kit: Option<GunModKit>,
     ) -> Result<(Outcome, u32), Outcome> {
         let Change {
             weapon,
@@ -213,8 +239,13 @@ impl<'a> World<'a> {
             }
             Outcome::GunModRemoved(kind)
         } else {
-            self.install_mod(weapon, id);
-            Outcome::GunModInstalled(kind)
+            let odds = self.installation_odds(weapon, kind, kit)?;
+            if let Some(failure) = self.attempt_installation(weapon, odds) {
+                Outcome::GunModFailed(failure)
+            } else {
+                self.install_mod(weapon, id);
+                Outcome::GunModInstalled(kind)
+            }
         };
         Ok((outcome, moves))
     }

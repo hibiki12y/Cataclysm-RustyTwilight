@@ -31,6 +31,7 @@ pub enum GunModError {
     SkillRequired,
     Permanent,
     MountInUse,
+    ToolRequired,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -83,6 +84,10 @@ pub struct GunModStats {
     pub integral_volume_ml: Option<i64>,
     pub permanent: bool,
     pub supported: bool,
+    /// A difficult, otherwise conventional part. The original supported
+    /// field and old hashes always describe the first gunmod ruleset.
+    #[serde(skip)]
+    pub difficult: bool,
     pub handling: i32,
     pub dispersion: i32,
     pub range: i32,
@@ -217,11 +222,10 @@ impl GunModStats {
 
     pub(super) fn finish(&mut self, def: &ItemDefinition) {
         self.permanent = def.flags.contains("IRREMOVABLE");
-        self.supported = !self.location.is_empty()
+        let passive = !self.location.is_empty()
             && !self.special
             && !def.count_by_charges
             && ![
-                "INSTALL_DIFFICULT",
                 "MELEE_GUNMOD",
                 "IS_ARMOR",
                 "BRASS_CATCHER",
@@ -229,6 +233,8 @@ impl GunModStats {
             ]
             .iter()
             .any(|&flag| def.flags.contains(flag));
+        self.difficult = passive && def.flags.contains("INSTALL_DIFFICULT");
+        self.supported = passive && !self.difficult;
     }
 
     pub(crate) fn conversion(&self) -> bool {
@@ -328,7 +334,18 @@ impl Catalog {
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let mut equipped: Vec<_> = self.default_mods(weapon).collect();
         equipped.extend_from_slice(parts);
-        self.assembled_gun(weapon, &equipped)
+        self.assembled_gun(weapon, &equipped, false)
+    }
+
+    /// Fit parts under advanced campaign rules without changing old callers.
+    pub fn advanced_configured_gun(
+        &self,
+        weapon: Item,
+        parts: &[Item],
+    ) -> Result<Cow<'_, GunStats>, GunModError> {
+        let mut equipped: Vec<_> = self.default_mods(weapon).collect();
+        equipped.extend_from_slice(parts);
+        self.assembled_gun(weapon, &equipped, true)
     }
 
     /// A saved or live weapon carries its detachable factory parts explicitly.
@@ -337,6 +354,7 @@ impl Catalog {
         &self,
         weapon: Item,
         parts: &[Item],
+        advanced: bool,
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         use GunModError::*;
         let base = self.gun_stats(weapon).ok_or(Incompatible)?;
@@ -360,7 +378,7 @@ impl Catalog {
         }
         for &kind in parts {
             let part = self.gun_mod_stats(kind).ok_or(Missing)?;
-            if !part.supported {
+            if !(part.supported || advanced && part.difficult) {
                 return Err(Unsupported);
             }
             if !seen.insert(kind) {
@@ -374,17 +392,43 @@ impl Catalog {
                     .blacklist
                     .iter()
                     .any(|slot| gun.mounts.slots.contains_key(slot))
-                || (part.conversion() && conversion)
+                || (!advanced && part.conversion() && conversion)
             {
                 return Err(Incompatible);
             }
             conversion |= part.conversion();
             part.attach(&mut gun, item);
         }
+        if conversion && advanced {
+            // BN takes the first caliber replacement and first magazine
+            // adapter independently, including those supplied at the factory.
+            let fitted = || {
+                self.integral_mods(weapon)
+                    .chain(parts.iter().copied())
+                    .filter_map(|k| self.gun_mod_stats(k))
+            };
+            if let Some(p) = fitted().find(|p| !p.ammo.is_empty()) {
+                gun.ammo_types.clone_from(&p.ammo);
+            }
+            if let Some(p) = fitted().find(|p| !p.magazines.is_empty()) {
+                gun.magazines.clone_from(&p.magazines);
+                // Speedloaders leave a revolver's cylinder integral.
+                let magazine = gun
+                    .ammo_types
+                    .iter()
+                    .next()
+                    .and_then(|ammo| gun.magazines.get(ammo))
+                    .and_then(|mags| mags.iter().next())
+                    .and_then(|id| self.item_definition(id));
+                if magazine.is_some_and(|m| !m.flags.contains("SPEEDLOADER")) {
+                    gun.clip_size = 0;
+                }
+            }
+        }
         if conversion && !gun.integral() {
             gun.magazines
                 .retain(|ammo, _| gun.ammo_types.contains(ammo));
-            if gun.magazines.is_empty() {
+            if gun.magazines.is_empty() && !advanced {
                 return Err(Incompatible);
             }
         }

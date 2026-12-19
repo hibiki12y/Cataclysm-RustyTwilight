@@ -20,6 +20,7 @@ use super::{
 pub(in crate::catalog) struct Rules {
     default_ammo: BTreeMap<String, String>,
     divider: Option<f64>,
+    wear_dispersion: Option<i32>,
     times: BTreeMap<String, u32>,
     effects: BTreeMap<String, ExplosionStats>,
 }
@@ -46,6 +47,16 @@ impl Rules {
                 let minimum = number(info, "min_time", 0)?;
                 self.times.insert(id.to_owned(), cost.max(minimum));
             }
+        } else if record["name"] == "DISPERSION_PER_GUN_DAMAGE" {
+            ensure!(
+                self.wear_dispersion.is_none() && record["stype"] == "int",
+                "invalid DISPERSION_PER_GUN_DAMAGE"
+            );
+            self.wear_dispersion = Some(i32::try_from(
+                record["value"]
+                    .as_u64()
+                    .context("invalid DISPERSION_PER_GUN_DAMAGE")?,
+            )?);
         } else if record["name"] == "GUN_DISPERSION_DIVIDER" {
             ensure!(self.divider.is_none(), "duplicate GUN_DISPERSION_DIVIDER");
             ensure!(
@@ -170,6 +181,7 @@ impl Slot {
                 ("min_strength", 0),
                 ("sight_dispersion", 30),
                 ("handling", -1),
+                ("durability", 0),
             ],
             "AMMO" => &[("dont_recover_one_in", 1)],
             "MAGAZINE" => &[("reload_time", 100)],
@@ -284,6 +296,9 @@ impl Items {
                         },
                         fire_time: rules.fire_time(skill),
                         handling,
+                        reliability: number(data, "durability", 0)?,
+                        wear_dispersion: rules.wear_dispersion.unwrap_or(30),
+                        wear_level: 0,
                         divider: rules.divider.unwrap_or(18.0),
                         projectile: *slot.projectile.context("missing gun data")?,
                     },

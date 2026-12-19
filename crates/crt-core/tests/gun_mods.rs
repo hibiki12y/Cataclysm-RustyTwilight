@@ -440,3 +440,6 @@ fn category_groups_and_damage_modifiers_follow_bn_order() {
         (15, 985, 16, 6)
     );
 }
+
+#[path = "gun_mods/advanced.rs"]
+mod advanced;

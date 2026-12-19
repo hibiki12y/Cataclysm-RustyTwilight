@@ -405,6 +405,33 @@ impl View {
                 {
                     if let Some(part) = world.map().catalog().gun_mod_stats(it.kind) {
                         let hint = match world.gun_mod_cost(it.id, false) {
+                            Ok(moves) if world.advanced_gun_mods_enabled() && part.difficult => {
+                                let odds = world.gun_mod_odds(it.id, None).expect("checked part");
+                                let label = if part.permanent {
+                                    tr("영구", "Permanent")
+                                } else {
+                                    tr("장착", "Install")
+                                };
+                                let mut hint = format!(
+                                    "G {label} {}%  {} {}%  {}s",
+                                    odds.success,
+                                    tr("실패 시 손상", "risk"),
+                                    odds.damage,
+                                    seconds(u64::from(world.elapsed_cost(moves)))
+                                );
+                                for (key, kit) in [
+                                    ('H', crt_core::GunModKit::Firearm),
+                                    ('N', crt_core::GunModKit::Gunsmith),
+                                ] {
+                                    if let Ok(o) = world.gun_mod_odds(it.id, Some(kit)) {
+                                        hint.push_str(&format!(
+                                            "  {key} {}%/-{}",
+                                            o.success, o.charges
+                                        ));
+                                    }
+                                }
+                                hint
+                            }
                             Ok(moves) => {
                                 let label = if part.permanent {
                                     tr("영구 장착", "install permanently")

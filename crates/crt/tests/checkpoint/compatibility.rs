@@ -2339,3 +2339,51 @@ fn animal_mount_resume_preserves_the_pending_exit_and_escape() {
         fs::read(crt.dir.join("direct.json")).unwrap()
     );
 }
+
+/// Import a skilled survivor, save before the kit choice and finish in a
+/// new process. Keep the actual cell charge, conversion ID and new magazine.
+#[test]
+fn advanced_gun_mod_kit_resumes_before_converting_the_carbine() {
+    let crt = Sandbox::new("");
+    let file = "carbine.sav";
+    let source = write_survivor(&crt, file);
+    let mut data: Value = serde_json::from_str(source.split_once('\n').unwrap().1).unwrap();
+    let player = &mut data["player"];
+    player["skills"] = json!({"rifle":{"level":6},"mechanics":{"level":3}});
+    player["weapon"] = json!({"typeid":"handmade_carbine"});
+    player["worn"] = json!([{"typeid":"backpack"}]);
+    player["inv"] = json!([{"typeid":"retool_hc_223"},{"typeid":"large_repairkit"},
+        {"typeid":"medium_battery_cell","contents":{"items":[{"typeid":"battery","charges":100}]}},
+        {"typeid":"stanag30","contents":{"items":[{"typeid":"556","charges":7}]}}]);
+    fs::write(crt.dir.join(file), format!("# version 30\n{data}")).unwrap();
+    let start = crt.replay(&[
+        "--import-bn",
+        file,
+        "--replay",
+        ";/retool_hc_223.",
+        "--save",
+        SAVE,
+    ]);
+    let get = |name: &str| {
+        start["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|it| it["id"] == name && it["position"].is_null())
+            .unwrap()
+    };
+    let mod_id = &get("retool_hc_223")["instance"];
+    let cell = get("medium_battery_cell")["instance"].as_u64().unwrap();
+    let mag = &get("stanag30")["instance"];
+    let odds = &get("retool_hc_223")["installation"]["gunsmith"];
+    assert_eq!(odds["success"], 100);
+    assert_eq!(odds["source"], cell);
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    let end = crt.replay(&["--load", SAVE, "--replay", "n:", "--save", SAVE]);
+    let gun = &end["equipment"]["ranged"];
+    assert_eq!(gun["gun_mods"][0]["instance"], *mod_id);
+    assert_eq!(gun["magazine_instance"], *mag);
+    assert_eq!(gun["rounds"], 7);
+    assert_eq!(instance(&end, cell)["battery"]["charges"], 75);
+    assert_eq!(end, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

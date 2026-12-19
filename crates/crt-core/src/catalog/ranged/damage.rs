@@ -32,6 +32,12 @@ impl Impact {
         ((self.amount - blocked) * self.damage_multiplier) as u16
     }
 
+    pub(super) fn apply_wear(&mut self, level: u8) {
+        if self.amount > 1.0 {
+            self.amount = (self.amount - 2.0 * f32::from(level)).max(1.0);
+        }
+    }
+
     pub(super) fn unit(&self) -> DamageUnit {
         DamageUnit {
             kind: self.kind,

@@ -311,7 +311,8 @@ impl<'a> Session<'a> {
                 let weapon = self.mission.world.weapon_instance().expect("wielded gun");
                 self.commands.push_str(&format!(";{weapon}g{id}"));
             }
-            Action::InstallGunMod(id)
+            Action::InstallWithKit(id, _)
+            | Action::InstallGunMod(id)
             | Action::ToggleInstance(id)
             | Action::SetShieldSide(id, _) => self.commands.push_str(&format!(";{id}")),
             Action::Drop { id, count, .. } => {
@@ -343,7 +344,10 @@ impl<'a> Session<'a> {
             } else if cost == 0
                 && !matches!(
                     outcome,
-                    Outcome::Dropped(_) | Outcome::GunModInstalled(_) | Outcome::GunModRemoved(_)
+                    Outcome::Dropped(_)
+                        | Outcome::GunModInstalled(_)
+                        | Outcome::GunModRemoved(_)
+                        | Outcome::GunModFailed(_)
                 )
             {
                 return;
@@ -417,6 +421,7 @@ impl<'a> Session<'a> {
                 | Action::Throw { .. }
                 | Action::Pour { .. }
                 | Action::InstallGunMod(_)
+                | Action::InstallWithKit(..)
                 | Action::RemoveGunMod(_)
                 | Action::SetShieldSide(..)
                 | Action::Charge { .. }

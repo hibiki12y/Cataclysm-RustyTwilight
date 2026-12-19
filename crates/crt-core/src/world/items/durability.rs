@@ -21,6 +21,9 @@ impl World<'_> {
                 return Some(durability);
             }
         }
+        if self.advanced_gun_mods_enabled() && self.map.catalog().gun_stats(kind).is_some() {
+            return self.item_definition(kind)?.gun_durability;
+        }
         if self.weapon_attacks_enabled() {
             return self.map.catalog().profiled_durability(kind);
         }

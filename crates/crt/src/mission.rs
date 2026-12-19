@@ -1100,6 +1100,9 @@ impl<'a> Mission<'a> {
         }
         if options.campaign && options.campaign_rules >= CampaignRules::GunMods {
             self.world.prepare_gun_mods()?;
+            if options.campaign_rules >= CampaignRules::AdvancedGunMods {
+                self.world.prepare_advanced_gun_mods()?;
+            }
         }
         if options.campaign && options.campaign_rules >= CampaignRules::ShieldBlocks {
             self.world.prepare_shields()?;

@@ -52,8 +52,9 @@ pub use environment::{
 };
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
-    BatteryState, FoodState, FoodStorage, FoodTemperature, Freshness, Item, ItemInstance,
-    LiquidStack, RangedWeaponState, WaterPurification, WeaponCondition,
+    BatteryState, FoodState, FoodStorage, FoodTemperature, Freshness, GunModFailure, GunModKit,
+    GunModOdds, Item, ItemInstance, LiquidStack, RangedWeaponState, WaterPurification,
+    WeaponCondition,
 };
 pub use lifecycle::{ButcheryReport, Corpse, HordeSighting};
 pub use magic::{SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus};
@@ -97,6 +98,7 @@ pub enum Action {
     Reload,
     Unload,
     InstallGunMod(u64),
+    InstallWithKit(u64, GunModKit),
     RemoveGunMod(u64),
     Open(Direction),
     Close(Direction),
@@ -162,6 +164,7 @@ pub enum Outcome<I = Item> {
     Reloaded,
     Unloaded,
     GunModInstalled(I),
+    GunModFailed(GunModFailure),
     GunModRemoved(I),
     GunModBlocked(crate::GunModError),
     NoMagazine,
@@ -232,6 +235,7 @@ impl<I> Outcome<I> {
             Self::Reloaded => Outcome::Reloaded,
             Self::Unloaded => Outcome::Unloaded,
             Self::GunModInstalled(k) => Outcome::GunModInstalled(map(k)?),
+            Self::GunModFailed(reason) => Outcome::GunModFailed(reason),
             Self::GunModRemoved(k) => Outcome::GunModRemoved(map(k)?),
             Self::GunModBlocked(e) => Outcome::GunModBlocked(e),
             Self::NoMagazine => Outcome::NoMagazine,
@@ -326,6 +330,7 @@ pub struct World<'a> {
     shield_gear: bool,
     gun_mods_enabled: bool,
     fist_gear: bool,
+    advanced_gun_mods: bool,
     mobility: Option<mobility::Mobility>,
     mounts: Option<mounts::Mounts>,
     tactics: Option<tactics::TacticsState>,
@@ -394,6 +399,7 @@ impl<'a> World<'a> {
             shield_gear: false,
             gun_mods_enabled: false,
             fist_gear: false,
+            advanced_gun_mods: false,
             mobility: None,
             mounts: None,
             tactics: None,
@@ -710,6 +716,7 @@ impl<'a> World<'a> {
             | Action::Throw { .. }
             | Action::Reload
             | Action::InstallGunMod(_)
+            | Action::InstallWithKit(..)
             | Action::RemoveGunMod(_)
             | Action::Unload => match self.ranged_action(action) {
                 Ok((outcome, moves)) => {

@@ -295,6 +295,10 @@ impl View {
             Outcome::GunModBlocked(reason) => {
                 use crt_core::GunModError::*;
                 match reason {
+                    ToolRequired => tr(
+                        "수리 도구와 충전된 중형 전지가 필요합니다.",
+                        "Need the repair kit and a charged medium cell.",
+                    ),
                     Missing => tr("부착물을 선택하세요.", "Select a gun modification."),
                     Unsupported => tr(
                         "지원하지 않는 부착물입니다.",
@@ -362,6 +366,16 @@ impl View {
         let gun = world.ranged_weapon(id)?;
         let tr = |ko, en| self.language.text(ko, en);
         let mut text = format!("  #{id}  {}", self.ammo_text(world, &gun, false));
+        if world.advanced_gun_mods_enabled()
+            && world.bipod_fitted(id)
+            && world.weapon_instance() == Some(id)
+        {
+            text.push_str(if world.gun_support_available() {
+                tr("  양각대 거치", "  Bipod braced")
+            } else {
+                tr("  양각대 미거치", "  Bipod free")
+            });
+        }
         if gun.range > 0 {
             text.push_str(&format!("  {} {}", tr("사거리", "Range"), gun.range));
         }

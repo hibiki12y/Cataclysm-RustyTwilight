@@ -36,7 +36,13 @@ pub struct GunStats {
     pub fire_time: u32,
     #[serde(skip)]
     pub(crate) mounts: modifications::Mounts,
-    handling: i32,
+    #[serde(skip)]
+    pub(crate) reliability: u8,
+    #[serde(skip)]
+    pub(crate) wear_dispersion: i32,
+    #[serde(skip)]
+    pub(crate) wear_level: u8,
+    pub(crate) handling: i32,
     divider: f64,
     projectile: Projectile,
 }
@@ -227,14 +233,26 @@ impl Catalog {
                 ammo_damage = &stone;
             }
         }
-        let impacts = damage::combine(&base.damage, ammo_damage, draw);
+        let mut impacts = damage::combine(&base.damage, ammo_damage, draw);
+        if weapon.wear_level > 0 {
+            for unit in &mut impacts {
+                unit.apply_wear(weapon.wear_level);
+            }
+        }
         let damage = impacts
             .iter()
             .map(Impact::unit)
             .filter(|unit| unit.amount > 0)
             .collect();
         let range = base.range.saturating_add(ammo_range).clamp(0, 60);
-        let dispersion = base.dispersion.max(0).saturating_add(load.dispersion);
+        let wear = weapon
+            .wear_dispersion
+            .saturating_mul(i32::from(weapon.wear_level));
+        let dispersion = base
+            .dispersion
+            .saturating_add(wear)
+            .max(0)
+            .saturating_add(load.dispersion);
         let handling = f64::from(weapon.handling) / 10.0;
         let factor = if handling > 1.0 {
             1.0 / handling

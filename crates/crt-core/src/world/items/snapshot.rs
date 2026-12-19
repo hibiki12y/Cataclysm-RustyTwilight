@@ -167,6 +167,9 @@ impl World<'_> {
         let mut hash = Fingerprint::new();
         if self.gun_mods_enabled() {
             hash.record(&"BN gun modifications")?;
+            if self.advanced_gun_mods_enabled() {
+                hash.record(&"BN difficult attachments and mounted recoil")?;
+            }
         }
         if let Some(workshop) = &self.items.workshop {
             // The workshop stream position and original inputs affect the
@@ -241,6 +244,13 @@ impl World<'_> {
                 ))?;
             }
             if self.gun_mods_enabled() {
+                if self.advanced_gun_mods_enabled() {
+                    hash.record(&(
+                        data.gun_stats(kind)
+                            .map(|g| (g.reliability, g.wear_dispersion)),
+                        data.gun_mod_stats(kind).map(|m| m.difficult),
+                    ))?;
+                }
                 hash.record(&(
                     data.gun_mod_stats(kind),
                     data.gun_stats(kind).map(|g| &g.mounts),
@@ -522,7 +532,11 @@ impl World<'_> {
             }
             self.items.ammo.mods.insert(id, mods);
         }
-        let configured = data.assembled_gun(batch.kind, &self.mod_kinds(id));
+        let configured = data.assembled_gun(
+            batch.kind,
+            &self.mod_kinds(id),
+            self.advanced_gun_mods_enabled(),
+        );
         ensure!(
             rec.gun_mods.is_empty() || configured.is_ok(),
             "incompatible gun modifications"

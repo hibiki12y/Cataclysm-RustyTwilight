@@ -118,6 +118,7 @@ enum Revision {
     MartialConditions,
     AnimalMounts,
     MissionRewards,
+    AdvancedGunMods,
 }
 
 impl Revision {
@@ -214,6 +215,7 @@ impl Revision {
             "0.97.0" => Self::MartialConditions,
             "0.98.0" => Self::AnimalMounts,
             "0.99.0" => Self::MissionRewards,
+            "0.100.0" => Self::AdvancedGunMods,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -667,6 +669,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::MartialConditions => Revision::MartialConditions,
             CampaignRules::AnimalMounts => Revision::AnimalMounts,
             CampaignRules::MissionRewards => Revision::MissionRewards,
+            CampaignRules::AdvancedGunMods => Revision::AdvancedGunMods,
         };
         ensure!(
             introduced <= revision,
