@@ -286,6 +286,17 @@ impl World<'_> {
         Ok(kind)
     }
 
+    /// Cattle fodder is INEDIBLE for humans. Edible pet food can instead
+    /// be a partially consumed pack and must lose only one remaining use.
+    pub(in crate::world) fn consume_pet_food(&mut self, id: u64) {
+        if let Some(food) = self.food(id) {
+            self.remove_portion(id, food);
+        } else {
+            self.items.isolate(id);
+            self.items.consume_one(id);
+        }
+    }
+
     pub(in crate::world) fn remove_portion(&mut self, id: u64, food: FoodState) {
         self.open_vessel(id);
         let batch = self.items.isolate(id);

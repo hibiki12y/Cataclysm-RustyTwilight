@@ -372,8 +372,14 @@ impl World<'_> {
                         .any(|i| self.item_id(i.kind) == tool && i.position.is_none()),
                     "carry the rescue equipment"
                 );
-                let slot = self.zombies.remove(index).spawn_index;
+                let animal = self.zombies.remove(index);
+                let slot = animal.spawn_index;
                 let zone = self.active_zone().to_owned();
+                // The rescue records only the animal. Leave any fitted
+                // player-owned equipment at the point of capture.
+                if let Some(tack) = animal.timers.care.and_then(|care| care.tack) {
+                    self.drop_stored_items(&zone, animal.position, std::iter::once(tack));
+                }
                 self.community
                     .as_mut()
                     .expect("community")

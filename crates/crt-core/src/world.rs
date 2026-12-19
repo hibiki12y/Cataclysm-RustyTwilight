@@ -61,6 +61,7 @@ pub use lifecycle::{ButcheryReport, Corpse, HordeSighting};
 pub use magic::{SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus};
 pub use martial::ActiveBuff;
 pub use mobility::Posture;
+pub use mounts::AnimalCare;
 pub use mutations::PurificationPreview;
 pub use needs::{NeedDeath, Needs};
 pub use parasites::Infestation;
@@ -1070,6 +1071,7 @@ impl<'a> World<'a> {
             return true;
         }
         let armed = self.advanced_tactics_enabled() && actor.armed();
+        let care = actor.timers.care.unwrap_or_default();
         let cargo = actor.native.clone().filter(|row| !row.items.is_empty());
         if !actor.loot.is_empty() || armed || cargo.is_some() {
             let position = actor.position;
@@ -1082,11 +1084,22 @@ impl<'a> World<'a> {
                 return false;
             }
             if let (Some(row), Some(before)) = (cargo, before) {
-                if self.place_bn_stack(position, &row.items).is_err() {
+                let gear = if care.tack_removed {
+                    let mut items = row.items.clone();
+                    items.remove(row.tack_index.expect("removed native tack"));
+                    std::borrow::Cow::Owned(items)
+                } else {
+                    std::borrow::Cow::Borrowed(&row.items)
+                };
+                if self.place_bn_stack(position, &gear).is_err() {
                     self.items = before;
                     return false;
                 }
             }
+        }
+        if let Some(id) = care.tack {
+            let zone = self.active_zone().to_owned();
+            self.drop_stored_items(&zone, self.zombies[index].position, std::iter::once(id));
         }
         self.leave_corpse(index);
         let slain = self.zombies.remove(index);

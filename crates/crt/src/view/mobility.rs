@@ -114,14 +114,18 @@ impl View {
         ]);
         if let Some(m) = mounted.or(selected) {
             let skill = if m.saddled() { 1 } else { 4 };
-            let saddle = if m.saddled() {
+            let saddle = if !m.is_animal_mount() {
+                tr("야생", "Wild")
+            } else if m.saddled() {
                 tr("안장", "Saddled")
             } else {
                 tr("맨등", "Bareback")
             };
-            let animal = world
-                .monster_definition(m.kind)
-                .map_or(m.kind.id(), |d| d.name.as_str());
+            let animal = m.pet_name().unwrap_or_else(|| {
+                world
+                    .monster_definition(m.kind)
+                    .map_or(m.kind.id(), |d| d.name.as_str())
+            });
             let ready = mounted.is_some() || menu.direction.is_some_and(|d| world.can_mount(d));
             lines.push(self.paint(
                 if ready { MINT } else { DANGER },
@@ -132,6 +136,71 @@ impl View {
                     skill
                 )),
             ));
+            if let Some(care) = world.animal_care(m) {
+                let note = if care.too_small {
+                    tr("너무 작음", "Too small")
+                } else if care.weight_mg > care.capacity_mg.saturating_mul(4) {
+                    tr("탑승 불가", "Too heavy")
+                } else if care.weight_mg > care.capacity_mg {
+                    tr("과적", "Slower")
+                } else {
+                    ""
+                };
+                let mut weight = format!(
+                    "{} {:.1}/{:.1} kg  {note}",
+                    tr("총중량", "Load"),
+                    care.weight_mg as f64 / 1_000_000.0,
+                    care.capacity_mg as f64 / 1_000_000.0
+                );
+                if care.well_fed_seconds > 0 {
+                    weight.push_str(&format!(
+                        "  {} {}m",
+                        tr("포만", "Fed"),
+                        care.well_fed_seconds.div_ceil(60)
+                    ));
+                }
+                lines.push(line(&weight));
+                if mounted.is_none() {
+                    let food = match care.food_id {
+                        None => tr("맞는 먹이 없음", "No suitable food").to_owned(),
+                        Some(_) if !care.can_feed => {
+                            tr("특성·기술 부족", "Trait/skill needed").to_owned()
+                        }
+                        Some(id) => {
+                            let item = world.instance(id).expect("carried animal feed");
+                            let name = world
+                                .item_definition(item.kind)
+                                .expect("animal feed")
+                                .name
+                                .as_str();
+                            format!(
+                                "{} #{id} {}",
+                                if care.tame {
+                                    tr("먹이", "Feed")
+                                } else {
+                                    tr("길들이기", "Tame")
+                                },
+                                fit_name(name, 18)
+                            )
+                        }
+                    };
+                    let tack = if !care.tame {
+                        tr("먼저 길들이기", "Tame first").to_owned()
+                    } else if care.removable {
+                        tr("안장 벗기기", "Remove tack").to_owned()
+                    } else if m.saddled() {
+                        tr("안장 실물 없음", "No physical tack").to_owned()
+                    } else if world.skill("survival") < 1 {
+                        tr("생존 1 필요", "Survival 1 needed").to_owned()
+                    } else if let Some(id) = care.tack_id {
+                        format!("{} #{id}", tr("안장 얹기", "Saddle"))
+                    } else {
+                        tr("안장 없음", "No tack").to_owned()
+                    };
+                    lines.push(line(&format!("T {food}")));
+                    lines.push(line(&format!("H {tack}")));
+                }
+            }
         } else {
             lines.push(line(tr(
                 "먼저 1–9로 방향을 선택하세요.",

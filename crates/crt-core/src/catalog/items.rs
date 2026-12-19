@@ -103,6 +103,8 @@ pub struct ItemDefinition {
     #[serde(skip)]
     pub(crate) use_actions: BTreeSet<String>,
     #[serde(skip)]
+    pub(crate) petfood: BTreeSet<String>,
+    #[serde(skip)]
     pub(crate) tool_cells: BTreeSet<String>,
     /// Number of charges represented by volume_ml, one for discrete objects.
     pub stack_size: u32,
@@ -1034,6 +1036,7 @@ impl Loaded {
         if let Some(container) = record.get("container").and_then(Value::as_str) {
             def.default_container = (container != "null").then(|| container.to_owned());
         }
+        tags(record, "petfood", &mut def.petfood)?;
         // BN also registers item actions on GENERIC objects, including
         // the non-powered system interface. Battery slots remain tool-only.
         if let Some(actions) = record.get("use_action") {

@@ -144,22 +144,26 @@ fn building_intervals_support_resume_cancel_and_replay() {
     );
 }
 
-/// A loaded pet must show the real survival requirement. Ride it into a
-/// web through replay keys and inspect the terrain, tactics and exit panels.
-#[test]
-fn animal_mount_panels_follow_the_live_horse() {
+/// Build either a wild animal or a saddled BN pet beside the same web.
+fn horse_session(wild: bool) -> Session<'static> {
     use serde_json::json;
     use std::fs;
     let (data, maps) = populated_catalog();
-    let dir = std::env::temp_dir().join(format!("crt-riding-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("crt-riding-{}-{wild}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
-    let player = json!({"turn":43200,"player":{
+    let mut player = json!({"turn":43200,"player":{
         "name":"Explorer","abs_pos":[2,2,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
         "skills":{"survival":1},"stamina":8000},
         "active_monsters":[{"typeid":"mon_horse","pos_abs":[3,2,0],"hp":41,"friendly":-1,
             "tack_item":{"typeid":"horse_tack"},
             "effects":{"monster_saddled":{"12":{"bp":12,"eff_type":"monster_saddled","duration":1,"intensity":1}}}}]});
+    if wild {
+        player["player"]["worn"] = json!([{"typeid": "backpack"}]);
+        player["player"]["inv"] = json!([{"typeid":"cattlefodder"},{"typeid":"horse_tack"}]);
+        player["active_monsters"] =
+            json!([{"typeid":"mon_horse","pos_abs":[3,2,0],"hp":41,"friendly":0}]);
+    }
     let path = dir.join("test.sav");
     fs::write(&path, format!("# version 30\n{player}")).unwrap();
     fs::write(
@@ -177,7 +181,15 @@ fn animal_mount_panels_follow_the_live_horse() {
     }
     .build(data, Some(maps))
     .unwrap();
-    let mut game = Session::new(mission.clone());
+    Session::new(mission)
+}
+
+/// Inspect, ride and free the horse with the same inputs and fields as
+/// the live panel. A command replay must land on the same tile.
+#[test]
+fn animal_mount_panels_follow_the_live_horse() {
+    let mut game = horse_session(false);
+    let mission = game.mission.clone();
     game.replay("_6").unwrap();
     screens(&game, |lang, screen| {
         for (ko, en) in [
@@ -226,5 +238,54 @@ fn animal_mount_panels_follow_the_live_horse() {
     assert_eq!(
         replay.mission.world.elapsed_moves(),
         game.mission.world.elapsed_moves()
+    );
+}
+
+/// Follow one horse through feeding, failed bareback mounting, fitting
+/// a saddle and remounting. Keep every help line visible in both sizes.
+#[test]
+fn animal_care_panel_tracks_food_skill_weight_and_remounted_tack() {
+    let mut game = horse_session(true);
+    let initial = game.mission.clone();
+    game.replay("_6").unwrap();
+    screens(&game, |lang, screen| {
+        for (ko, en) in [
+            ("야생", "Wild"),
+            ("T 길들이기", "T Tame"),
+            ("H 먼저 길들이기", "H Tame first"),
+            ("총중량", "Load"),
+        ] {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        }
+    });
+    game.replay("t_6").unwrap();
+    let elapsed = game.mission.world.elapsed_moves();
+    assert!(game.key('m').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), elapsed);
+    screens(&game, |lang, screen| {
+        for (ko, en) in [
+            ("생존 1/4", "Survival 1/4"),
+            ("포만", "Fed"),
+            ("H 안장 얹기", "H Saddle"),
+        ] {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        }
+    });
+    game.replay("h_6m_2d_8").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("H 안장 벗기기", "H Remove tack")),
+            "{screen}"
+        );
+    });
+    game.replay("h_8h_8m").unwrap();
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    for session in [&replay, &game] {
+        assert!(session.mission.world.ridden_animal().unwrap().saddled());
+    }
+    assert_eq!(
+        game.mission.world.elapsed_moves(),
+        replay.mission.world.elapsed_moves()
     );
 }

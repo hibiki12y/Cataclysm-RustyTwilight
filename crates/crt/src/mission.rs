@@ -676,6 +676,9 @@ impl Start<'_> {
                     game.world.enable_animal_mounts(
                         self.bn_import.and_then(|s| s.base_height()).unwrap_or(175),
                     )?;
+                    if self.campaign_rules >= CampaignRules::AnimalCare {
+                        game.world.enable_animal_care()?;
+                    }
                 }
             }
             return Ok(game);

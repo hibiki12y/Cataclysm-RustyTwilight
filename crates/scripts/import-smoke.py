@@ -44,6 +44,7 @@ CASES = {
     "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
     "mounts": ("_6md", "@gd_2d", ["--seed", "42"]),
+    "taming": ("_6t_6h_6m_2d_8", "h_8h_8m", ["--seed", "42"]),
 }
 
 
@@ -269,6 +270,24 @@ def check_world(binary, data, directory, source):
             and continued["injuries"]["parts"]["arm_l"]["wound_seconds"] < 55
         ):
             raise RuntimeError("treatment or imported disease timers changed")
+    if name == "taming":
+        horse = initial["monsters"][0]
+        before = horse["animal_care"]
+        after = continued["monsters"][0]["animal_care"]
+        if not (
+            horse["saddled"]
+            and not horse["ridden"]
+            and before["tame"]
+            and before["food_id"] is None
+            and before["removable"]
+            and before["tack_id"] == after["tack_id"]
+            and before["tack_id"] is not None
+            and before["weight_mg"] == after["weight_mg"]
+            and 86390 < after["well_fed_seconds"] <= before["well_fed_seconds"] < 86400
+            and continued["movement"]["mount"]["id"] == "mon_horse"
+            and continued["movement"]["mount"]["saddled"]
+        ):
+            raise RuntimeError("taming, tack ownership or remount changed")
     if name == "mounts":
         horse = initial["movement"]["mount"]
         if not (

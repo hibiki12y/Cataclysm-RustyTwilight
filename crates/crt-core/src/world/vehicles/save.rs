@@ -29,6 +29,7 @@ impl World<'_> {
 
     pub(in crate::world) fn restore_vehicles(&mut self, saved: Option<&State>) -> Result<()> {
         let mut cargo = HashSet::new();
+        self.validate_animal_care(&mut cargo)?;
         #[cfg(feature = "lua")]
         for id in self.npcs().filter_map(|n| n.rpg?.interface) {
             ensure!(

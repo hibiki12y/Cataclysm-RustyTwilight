@@ -48,6 +48,14 @@ fn trip(id: &str) -> (World<'static>, Building<'static>, World<'static>) {
 }
 
 fn trip_with_rules(id: &str, events: bool) -> (World<'static>, Building<'static>, World<'static>) {
+    prepared_trip(id, events, |_| {})
+}
+
+fn prepared_trip(
+    id: &str,
+    events: bool,
+    setup: impl FnOnce(&mut World<'static>),
+) -> (World<'static>, Building<'static>, World<'static>) {
     let d = data();
     let (rules, owner) = d
         .data
@@ -61,6 +69,7 @@ fn trip_with_rules(id: &str, events: bool) -> (World<'static>, Building<'static>
     if events {
         start.enable_mission_events(None).unwrap();
     }
+    setup(&mut start);
     let mut world = start.clone();
     let supply = world.interact_npc(1, NpcAction::Accept).unwrap();
     assert!(world.interact_npc(1, report()).is_err());
@@ -224,6 +233,55 @@ fn all_assignments_progress_resume_and_pay_once() {
         count += 1;
     }
     assert_eq!(count, 26);
+}
+
+/// Rescue a fed and saddled dog. The original tack must remain available
+/// after the quest removes the animal and the player reloads the map.
+#[test]
+fn animal_care_rescue_keeps_the_original_tack_at_the_capture_site() {
+    use crate::{character::CharacterProfile, Calendar, Survivor};
+    let (mut w, building, initial) = prepared_trip("MISSION_RESCUE_DOG", false, |w| {
+        let survivor = Survivor::new(&data().data);
+        w.set_survivor(survivor).unwrap();
+        let mut profile = CharacterProfile::valley(survivor, 0);
+        profile.skills.insert("survival".into(), 1);
+        w.enable_training(&profile).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_mobility(0).unwrap();
+        w.enable_environment(Calendar::default(), 42).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_web_fields().unwrap();
+        w.enable_animal_mounts(175).unwrap();
+        w.enable_animal_care().unwrap();
+    });
+    let slot = w.map.assignment.as_ref().unwrap().targets[0];
+    let at = w
+        .monsters()
+        .iter()
+        .find(|m| m.spawn_index == slot)
+        .unwrap()
+        .position;
+    approach(&mut w, at);
+    let dir = Direction::ALL
+        .into_iter()
+        .find(|&d| w.player().neighbor(d) == Some(at))
+        .unwrap();
+    let food = w.place_single_by_id(at, "dogfood").unwrap();
+    let tack = w.place_single_by_id(at, "horse_tack").unwrap();
+    for id in [food, tack] {
+        assert!(matches!(w.pickup(id), Outcome::PickedUp(_)));
+    }
+    w.feed_animal(dir).unwrap();
+    w.toggle_animal_tack(dir).unwrap();
+    assert!(w.cargo_item(tack).is_some());
+    w.interact_field().unwrap();
+    let restored = restore(&w, &building, &initial);
+    assert_eq!(restored.rescued_slot("east"), Some(slot));
+    assert!(restored.cargo_item(tack).is_none());
+    assert_eq!(restored.instance(tack).unwrap().position, Some(at));
 }
 
 /// Losing the assigned dog leaves a dead actor, not captured cargo, and

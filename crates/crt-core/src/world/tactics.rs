@@ -45,6 +45,12 @@ pub(super) struct Timers {
     pub(super) disarmed: bool,
     #[serde(default, skip_serializing_if = "no_web")]
     pub(super) webbed: u8,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) care: Option<super::mounts::Care>,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
@@ -59,6 +65,7 @@ impl Timers {
             return false;
         }
         self.webbed == 0
+            && self.care.is_none()
             && !self.disarmed
             && self.holding_until <= now
             && self.stunned_until <= now
@@ -71,7 +78,7 @@ impl Timers {
         if self.lua.is_some() {
             return false;
         }
-        self.webbed == 0 && self.native_empty()
+        self.webbed == 0 && self.care.is_none() && self.native_empty()
     }
     // Lua state is validated separately, including outside tactics campaigns.
     fn native_empty(&self) -> bool {

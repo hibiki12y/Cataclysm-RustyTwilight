@@ -90,8 +90,10 @@ impl<'a> Monster<'a> {
             std::sync::Arc::make_mut(native).transform();
         }
         let disarmed = self.disarmed();
+        let care = self.timers.care;
         self.timers = Default::default();
         self.timers.disarmed = disarmed;
+        self.timers.care = care;
         self.last_seen = None;
         self.credit = 0;
     }

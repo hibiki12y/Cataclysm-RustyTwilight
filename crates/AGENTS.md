@@ -408,6 +408,8 @@
 - Compare both the animal and rider scent immediately after mounting
   and dismounting with a reload at that same instant. Include a partial
   turn, since a silent step can move the rider without a footstep event.
+- Place test equipment on an accessible neighboring square before pickup.
+  Initial item placement rejects the survivor’s square.
 - When testing mission rewards, reject a second hand-in and compare
   the saved bytes as well as the report. Activate combat before hazard
   fields in tests that ride an animal received as a mission reward.

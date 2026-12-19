@@ -1,6 +1,10 @@
 //! A ridden animal remains a live monster. Its immutable spawn slot survives
 //! removals before it in the vector, and only this slot may share the player
 //! square. Other zones, vehicles and teleporters require dismounting first.
+mod care;
+pub use care::AnimalCare;
+pub(super) use care::Care;
+
 use super::{items::has_flag, Monster, Outcome, Posture, World};
 use crate::{
     character::StartingItem, fingerprint::Fingerprint, Catalog, Direction, MonsterDefinition,
@@ -23,6 +27,12 @@ pub(super) struct Pet {
 pub(super) struct Mounts {
     rules: u64,
     height: u16,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    care: Option<u64>,
     slot: Option<usize>,
 }
 
@@ -71,14 +81,17 @@ fn cargo(data: &Catalog, items: &[StartingItem]) -> u64 {
 impl Monster<'_> {
     fn pet(&self) -> Option<Pet> {
         self.definition.filter(|def| def.animal_mount())?;
-        if self.mission_pet.is_some() {
-            // BN's animal gift does not equip the tack from an earlier job.
-            return Some(Pet {
-                saddled: false,
-                rider: false,
-            });
+        let native = self.native.as_ref().and_then(|n| n.pet);
+        if native.is_none() && self.mission_pet.is_none() && !self.tamed_by_feeding() {
+            return None;
         }
-        self.native.as_ref()?.pet
+        let care = self.timers.care.unwrap_or_default();
+        Some(Pet {
+            saddled: care.tack.is_some()
+                || (!care.tack_removed
+                    && (native.is_some_and(|p| p.saddled) || self.native_tack().is_some())),
+            rider: native.is_some_and(|p| p.rider),
+        })
     }
 
     pub fn is_animal_mount(&self) -> bool {
@@ -132,6 +145,7 @@ impl<'a> World<'a> {
         self.mounts = Some(Mounts {
             rules: hash.finish(),
             height,
+            care: None,
             slot,
         });
         let previous = self.ridden_index().map(|i| {
@@ -178,9 +192,9 @@ impl<'a> World<'a> {
 
     pub fn animal_at(&self, p: Point) -> Option<&Monster<'a>> {
         self.mounts?;
-        self.zombies
-            .iter()
-            .find(|m| m.position == p && m.pet().is_some())
+        self.zombies.iter().find(|m| {
+            m.position == p && (m.pet().is_some() || (self.animal_care_enabled() && m.can_tame()))
+        })
     }
 
     pub fn mount_webbed(&self) -> u8 {
@@ -194,7 +208,7 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn restore_mounts(&mut self, saved: Option<Mounts>) -> Result<()> {
-        let setup = |state: Mounts| (state.height, state.rules);
+        let setup = |state: Mounts| (state.height, state.rules, state.care);
         ensure!(
             self.mounts.map(setup) == saved.map(setup),
             "changed animal mount rules"
@@ -251,7 +265,17 @@ impl<'a> World<'a> {
         } else {
             (cm * cm * 2500).saturating_add(self.load().weight_mg)
         };
-        body.saturating_add(cargo(self.map.catalog(), gear))
+        let data = self.map.catalog();
+        let mut carried = cargo(data, gear);
+        if let Some(care) = m.timers.care {
+            if let Some(tack) = m.native_tack().filter(|_| care.tack_removed) {
+                carried = carried.saturating_sub(cargo(data, std::slice::from_ref(tack)));
+            }
+            if let Some(tack) = care.tack.and_then(|id| self.cargo_item(id)) {
+                carried = carried.saturating_add(self.dimensions(tack).0);
+            }
+        }
+        body.saturating_add(carried)
     }
 
     /// BN game::walk_move charges ceil(terrain × 100 / speed + excess / 5kg).
@@ -294,7 +318,7 @@ impl<'a> World<'a> {
                 .any(|flag| has_flag(cell, flag)))
     }
 
-    fn mount_target(&self, dir: Direction) -> Result<usize> {
+    fn adjacent_animal(&self, dir: Direction) -> Result<usize> {
         ensure!(
             self.hp > 0
                 && self.mounts.is_some()
@@ -317,6 +341,11 @@ impl<'a> World<'a> {
             .iter()
             .position(|m| m.position == p)
             .context("no adjacent animal")?;
+        Ok(i)
+    }
+
+    fn mount_target(&self, dir: Direction) -> Result<usize> {
+        let i = self.adjacent_animal(dir)?;
         let m = &self.zombies[i];
         let pet = m.pet().context("not a tame riding animal")?;
         let def = m.definition.expect("mountable animal");

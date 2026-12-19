@@ -2507,3 +2507,55 @@ fn parasites_resume_mixed_treatment_without_the_bn_source() {
     assert_eq!(instance(&after, pills)["food"]["portions"], 1);
     assert!((16..=48).contains(&after["injuries"]["pain"].as_u64().unwrap()));
 }
+
+/// Remove the native world while the dismounted horse is selected. Retrieve
+/// its tack, equip it again and compare the final report and checkpoint bytes.
+#[test]
+fn animal_care_resume_preserves_the_horse_and_tack_without_the_bn_files() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("paddock");
+    fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
+    let file = "paddock/test.sav";
+    let raw = json!({"turn":43200,"player":{"name":"Rider","abs_pos":[2,2,0],"str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":8000,"skills":{"survival":1},"worn":[{"typeid":"backpack"}],
+        "inv":[{"typeid":"cattlefodder"},{"typeid":"horse_tack"}]},
+        "active_monsters":[{"typeid":"mon_horse","pos_abs":[3,2,0],"hp":60,"friendly":0}]});
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let map = json!([{"coordinates":[0,0,0],"version":30,"terrain":[["t_floor",144]]}]);
+    fs::write(dir.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
+    let args = ["--import-bn-world", file, "--seed", "42", "--replay"];
+    let held = crt.replay(&[&args[..], &["_6t_6h_6m_2d_8", "--save", SAVE]].concat());
+    let horse = &held["monsters"][0];
+    assert_eq!(horse["ridden"], false);
+    assert_eq!(horse["saddled"], true);
+    let care = &horse["animal_care"];
+    assert_eq!(care["tame"], true);
+    assert!(care["tack_id"].is_number() && care["food_id"].is_null());
+    let direct = crt.replay(
+        &[
+            &args[..],
+            &["_6t_6h_6m_2d_8h_8h_8m", "--save", "direct.json"],
+        ]
+        .concat(),
+    );
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), held);
+    let resumed = crt.replay(&[
+        "--load",
+        SAVE,
+        "--replay",
+        "h_8h_8m",
+        "--save",
+        "resumed.json",
+    ]);
+    assert_eq!(resumed, direct);
+    assert_eq!(resumed["movement"]["mount"]["saddled"], true);
+    assert_eq!(
+        resumed["monsters"][0]["animal_care"]["tack_id"],
+        care["tack_id"]
+    );
+    assert_eq!(
+        fs::read(crt.dir.join("resumed.json")).unwrap(),
+        fs::read(crt.dir.join("direct.json")).unwrap()
+    );
+}

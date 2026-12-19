@@ -348,6 +348,7 @@ fn mission_rewards_boris_places_the_laptop_and_bag_together() {
 
 /// An earned cow is a real unsaddled mount. Both its name and occupied
 /// rider square must survive restoration, then separate on dismount.
+/// Give her a physical saddle, remount and recover it after another load.
 #[test]
 fn mission_rewards_allow_riding_a_real_unsaddled_animal() {
     use crate::{character::CharacterProfile, Calendar};
@@ -365,6 +366,7 @@ fn mission_rewards_allow_riding_a_real_unsaddled_animal() {
     initial.enable_hazard_fields().unwrap();
     initial.enable_web_fields().unwrap();
     initial.enable_animal_mounts(175).unwrap();
+    initial.enable_animal_care().unwrap();
     let mut w = initial.clone();
     w.interact_npc(1, NpcAction::Accept).unwrap();
     turn_in(&mut w, "clay_lump", 1000);
@@ -384,5 +386,18 @@ fn mission_rewards_allow_riding_a_real_unsaddled_animal() {
         .find(|&d| at.neighbor(d) == Some(from))
         .unwrap();
     w.dismount_animal(back).unwrap();
-    assert!(!resume(&w, &initial).is_riding());
+    let mut w = resume(&w, &initial);
+    assert!(!w.is_riding());
+    let tack = w.place_single_by_id(at, "horse_tack").unwrap();
+    assert!(matches!(w.pickup(tack), crate::Outcome::PickedUp(_)));
+    w.toggle_animal_tack(direction).unwrap();
+    w.mount_animal(direction).unwrap();
+    let mut w = resume(&w, &initial);
+    let cow = w.ridden_animal().unwrap();
+    assert!(cow.saddled());
+    assert_eq!(cow.pet_name(), Some("Daisy"));
+    assert_eq!(w.animal_care(cow).unwrap().tack_id, Some(tack));
+    w.dismount_animal(back).unwrap();
+    w.toggle_animal_tack(direction).unwrap();
+    assert_eq!(resume(&w, &initial).instance(tack).unwrap().position, None);
 }

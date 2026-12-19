@@ -57,6 +57,7 @@ pub(super) fn effects(
                         || matches!(
                             id.as_str(),
                             "webbed"
+                                | "well_fed"
                                 | "blind"
                                 | "invisibility"
                                 | "fungus"

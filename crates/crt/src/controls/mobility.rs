@@ -98,13 +98,15 @@ impl Session<'_> {
             'c' => world.set_posture(Posture::Crouching),
             'l' => world.set_posture(Posture::Prone),
             's' => world.surface(),
-            'g' | 'v' | 'f' | 'b' | 'm' | 'd' => {
+            'g' | 'v' | 'f' | 'b' | 'm' | 'd' | 't' | 'h' => {
                 let Some(dir) = self.mobility.direction else {
                     self.mobility.blocked = true;
                     bail!("select a direction first");
                 };
                 action.push(step_key(dir));
                 match key {
+                    't' => world.feed_animal(dir),
+                    'h' => world.toggle_animal_tack(dir),
                     'm' => world.mount_animal(dir),
                     'd' => world.dismount_animal(dir),
                     'g' => world.climb(dir),

@@ -477,6 +477,10 @@ impl Language {
                 if world.animal_mounts_enabled() {
                     choices.push(('m', tr("동물 타기", "Mount")));
                 }
+                if world.animal_care_enabled() {
+                    choices.push(('t', tr("먹이 주기", "Feed")));
+                    choices.push(('h', tr("안장", "Tack")));
+                }
                 choices
             }
 

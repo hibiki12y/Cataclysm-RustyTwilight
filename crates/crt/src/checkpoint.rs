@@ -122,6 +122,7 @@ enum Revision {
     NativeModifiers,
     Parasites,
     TechniqueChecks,
+    AnimalCare,
 }
 
 impl Revision {
@@ -222,6 +223,7 @@ impl Revision {
             "0.101.0" => Self::NativeModifiers,
             "0.102.0" => Self::Parasites,
             "0.103.0" => Self::TechniqueChecks,
+            "0.104.0" => Self::AnimalCare,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -679,6 +681,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativeModifiers => Revision::NativeModifiers,
             CampaignRules::Parasites => Revision::Parasites,
             CampaignRules::TechniqueChecks => Revision::TechniqueChecks,
+            CampaignRules::AnimalCare => Revision::AnimalCare,
         };
         ensure!(
             introduced <= revision,

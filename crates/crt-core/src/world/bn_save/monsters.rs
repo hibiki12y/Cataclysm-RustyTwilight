@@ -45,6 +45,19 @@ pub(in crate::world) struct NativeMonster {
     pub(in crate::world) mood: Mood,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) pet: Option<super::super::mounts::Pet>,
+    /// The original equipment slot, never inferred from loose inventory.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) tack_index: Option<usize>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) well_fed: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) effects: Option<Shared>,
     bleeding: u16,
@@ -101,6 +114,8 @@ impl RawMonster {
                 friendly: friendly < 0,
             },
             pet: None,
+            tack_index: self.tack_item.as_ref().map(|_| self.inv.len()),
+            well_fed: None,
             effects: None,
             bleeding: 0,
             bleed_seconds: 0,
@@ -128,6 +143,16 @@ impl RawMonster {
                     } else {
                         ridden = true;
                     }
+                }
+                "well_fed" if !permanent => {
+                    ensure!(
+                        bp == "num_bp"
+                            && intensity == 1
+                            && state.well_fed.is_none()
+                            && (1..=86400).contains(&seconds),
+                        "invalid BN well-fed animal"
+                    );
+                    state.well_fed = Some(seconds);
                 }
                 "bleed" if !permanent => {
                     ensure!(state.bleeding == 0, "duplicate BN monster bleeding");
@@ -214,6 +239,8 @@ impl NativeMonster {
     pub(super) fn valid(&self, position: Point, kind: &str, imported_effects: bool) -> bool {
         (self.pet.is_none() || self.mood.friendly)
             && self.effects.is_some() == imported_effects
+            && self.well_fed.map_or(true, |n| (1..=86400).contains(&n))
+            && self.tack_index.map_or(true, |i| i < self.items.len())
             && self.effects.map_or(true, Shared::valid)
             && self.position == position
             && self.kind == kind
@@ -230,6 +257,22 @@ impl NativeMonster {
             self.pet.is_none() || def.animal_mount(),
             "invalid BN animal mount"
         );
+        if let Some(index) = self.tack_index {
+            let item = self.items.get(index).context("missing BN tack item")?;
+            ensure!(
+                item.count == 1
+                    && item.container.is_none()
+                    && item.contents.is_empty()
+                    && item.magazine.is_none()
+                    && item.ammo.is_none()
+                    && item.gun_mods.is_empty()
+                    && self.pet.map_or(true, |p| p.saddled)
+                    && data
+                        .item_definition(&item.id)
+                        .is_some_and(|d| d.flags.contains("TACK") && !d.count_by_charges),
+                "invalid BN tack item"
+            );
+        }
         let rules = data.injury_rules();
         ensure!(
             self.bleeding <= u16::from(rules.bleed_max_intensity)

@@ -283,6 +283,198 @@ fn animal_mount_death_releases_the_rider_and_drops_tack() {
     assert_eq!(state(&w), state(&copy));
 }
 
+fn wild_animal(kind: &str, food: &str) -> Value {
+    let mut raw = rider();
+    raw["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    raw["player"]["inv"] = json!([{"typeid":food},{"typeid":"horse_tack"}]);
+    raw["active_monsters"] = json!([{"typeid":kind, "friendly":0, "pos_abs":[-6,-7,0],"hp":1}]);
+    raw
+}
+
+fn cared_world(save: &BnSave) -> World<'static> {
+    let mut world = mounted_world(save, true);
+    world.enable_animal_care().unwrap();
+    world
+}
+
+/// Feeding spends one portion. Moving an actual saddle between rider and
+/// horse must conserve their combined mass through a save and a remount.
+#[test]
+fn animal_care_tames_and_remounts_with_the_same_physical_saddle() {
+    let save = native(wild_animal("mon_horse", "cattlefodder")).unwrap();
+    let mut w = cared_world(&save);
+    let info = w.animal_care(&w.monsters()[0]).unwrap();
+    assert!(!info.tame && info.can_feed);
+    let food = info.food_id.unwrap();
+    let tack = info.tack_id.unwrap();
+    let before = state(&w);
+    assert!(w.toggle_animal_tack(East).is_err());
+    assert!(w.mount_animal(East).is_err());
+    assert_eq!(state(&w), before);
+    w.feed_animal(East).unwrap();
+    assert!(w.instance(food).is_none());
+    assert_eq!(
+        w.monsters()[0].attitude(w.player()),
+        crt_core::MonsterAttitude::Friend
+    );
+    let fed = w.animal_care(&w.monsters()[0]).unwrap();
+    assert!(fed.tame && !fed.can_feed);
+    assert_eq!(fed.well_fed_seconds, 86400 - w.elapsed_moves() / 100);
+    assert_eq!(fed.weight_mg + 300_000, info.weight_mg);
+    assert!(!w.can_mount(East));
+    let time = w.elapsed_moves();
+    w.toggle_animal_tack(East).unwrap();
+    assert_eq!(w.elapsed_moves(), time);
+    assert!(w.instance(tack).is_none() && w.cargo_item(tack).is_some());
+    assert_eq!(
+        w.animal_care(&w.monsters()[0]).unwrap().weight_mg,
+        fed.weight_mg
+    );
+    w.mount_animal(East).unwrap();
+    let mut copy = cared_world(&save);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(state(&w), state(&copy));
+    for world in [&mut w, &mut copy] {
+        world.dismount_animal(West).unwrap();
+        world.toggle_animal_tack(East).unwrap();
+        assert_eq!(world.instance(tack).unwrap().position, None);
+        assert!(world.cargo_item(tack).is_none());
+        assert!(!world.can_mount(East));
+        world.toggle_animal_tack(East).unwrap();
+        world.mount_animal(East).unwrap();
+        assert_eq!(
+            world
+                .animal_care(world.ridden_animal().unwrap())
+                .unwrap()
+                .tack_id,
+            Some(tack)
+        );
+    }
+    assert_eq!(state(&w), state(&copy));
+}
+
+/// The BN diet, tamer traits and skill gates must reject the wrong food,
+/// a feral character and an untrained saddler without taking anything.
+#[test]
+fn animal_care_checks_species_traits_and_survival_before_spending() {
+    for (kind, food, mutation, allowed) in [
+        ("mon_horse", "dogfood", None, false),
+        ("mon_horse", "cattlefodder", Some("PROF_FERAL"), false),
+        ("mon_moose", "cattlefodder", None, false),
+        ("mon_moose", "cattlefodder", Some("ANIMALEMPATH"), true),
+        ("mon_dog", "dogfood", None, true),
+        ("mon_zombie", "dogfood", None, false),
+    ] {
+        let mut raw = wild_animal(kind, food);
+        if let Some(id) = mutation {
+            raw["player"]["mutations"] = json!({(id):{}});
+        }
+        raw["player"]["skills"]["survival"] = json!(0);
+        let save = native(raw).unwrap();
+        let mut w = cared_world(&save);
+        let before = state(&w);
+        assert_eq!(w.feed_animal(East).is_ok(), allowed, "{kind} {mutation:?}");
+        if !allowed {
+            assert_eq!(state(&w), before);
+        }
+        let before = state(&w);
+        assert!(w.toggle_animal_tack(East).is_err());
+        assert_eq!(state(&w), before);
+    }
+}
+
+/// Give the horse a loose spare and a distinct worn harness. Removing the
+/// latter and putting it back must leave exactly two items after death.
+#[test]
+fn animal_care_recovers_native_tack_only_once_and_keeps_loose_cargo() {
+    for reattach in [false, true] {
+        let mut raw = rider();
+        raw["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        let m = &mut raw["active_monsters"][0];
+        m["inv"] = json!([{"typeid":"horse_tack"}]);
+        m["hp"] = json!(1);
+        m["effects"] = json!({"well_fed":effect("well_fed",1)});
+        let save = native(raw).unwrap();
+        let mut w = cared_world(&save);
+        let before = w.animal_care(&w.monsters()[0]).unwrap();
+        assert_eq!(before.well_fed_seconds, 1);
+        assert!(before.removable);
+        w.toggle_animal_tack(East).unwrap();
+        let after = w.animal_care(&w.monsters()[0]).unwrap();
+        assert_eq!(before.weight_mg, after.weight_mg);
+        let id = after.tack_id.unwrap();
+        if reattach {
+            w.toggle_animal_tack(East).unwrap();
+        }
+        let mut copy = cared_world(&save);
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        let at = copy.monsters()[0].position;
+        copy.add_field(at, Fire, 3).unwrap();
+        copy.advance_time(100).unwrap();
+        assert!(copy.monsters().is_empty());
+        assert_eq!(
+            copy.instances()
+                .filter(|it| copy.item_id(it.kind) == "horse_tack")
+                .count(),
+            2
+        );
+        assert_eq!(copy.instance(id).unwrap().position, reattach.then_some(at));
+        assert!(copy.cargo_item(id).is_none());
+        let mut done = cared_world(&save);
+        done.restore_snapshot(&copy.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(state(&done), state(&copy));
+    }
+}
+
+/// A flag without physical equipment cannot mint a new saddle. A forged
+/// animal deadline or an orphan cargo id must also fail on an untouched copy.
+#[test]
+fn animal_care_rejects_phantom_tack_and_cross_revision_state() {
+    let mut raw = rider();
+    raw["active_monsters"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("tack_item");
+    let mut w = cared_world(&native(raw).unwrap());
+    let before = state(&w);
+    assert!(w.toggle_animal_tack(East).is_err());
+    assert_eq!(state(&w), before);
+    let save = native(wild_animal("mon_horse", "cattlefodder")).unwrap();
+    let mut w = cared_world(&save);
+    w.feed_animal(East).unwrap();
+    w.toggle_animal_tack(East).unwrap();
+    let snapshot = state(&w);
+    for (path, value) in [
+        ("/mounts/care", json!(0)),
+        ("/zones/0/monsters/0/timers/care/fed_until", json!(99999999)),
+        ("/zones/0/monsters/0/timers/care/fed_until", json!(0)),
+        ("/zones/0/monsters/0/timers/care/tack_removed", json!(true)),
+        ("/zones/0/monsters/0/timers/care/tack", json!(null)),
+        ("/zones/0/monsters/0/timers/care/tack", json!(9999)),
+    ] {
+        let mut row = snapshot.clone();
+        *row.pointer_mut(path).unwrap() = value;
+        let forged: WorldSnapshot = serde_json::from_value(row).unwrap();
+        let mut fresh = cared_world(&save);
+        let before = state(&fresh);
+        assert!(
+            fresh.restore_snapshot(&forged, |_| unreachable!()).is_err(),
+            "{path}"
+        );
+        assert_eq!(state(&fresh), before);
+    }
+    let mut old = mounted_world(&save, true);
+    assert!(old
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
+    let before = state(&old);
+    assert!(old.feed_animal(East).is_err());
+    assert_eq!(state(&old), before);
+}
+
 /// Mounting moves the rider silently. Compare the live field at both
 /// positions with the field rebuilt from a partial-turn checkpoint.
 #[test]

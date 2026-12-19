@@ -562,6 +562,19 @@ def supplies(root):
     )
 
 
+def taming(world):
+    """Tame a wild horse, transfer real tack, dismount and saddle it again."""
+    character(
+        world / "test.sav",
+        turn=43200,
+        skills={"survival": 1},
+        monsters=[dict(typeid="mon_horse", hp=90, friendly=0, pos_abs=[2401, 2400, 0])],
+        worn=[item("backpack")],
+        inv=[item("cattlefodder"), item("horse_tack")],
+    )
+    submap(world)
+
+
 def mounts(world):
     """Ride a trained horse through a web, break free and dismount."""
     horse = dict(
@@ -608,6 +621,7 @@ def main():
         food_truck(dest / "food_truck")
         food_truck(dest / "coolers", second_pair=True)
         mounts(dest / "mounts")
+        taming(dest / "taming")
     except OSError as error:
         parser.error(str(error))
     print(f"Created synthetic BN examples in {dest}")

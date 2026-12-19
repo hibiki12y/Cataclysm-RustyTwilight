@@ -14,6 +14,35 @@ use super::items::{assigned, tags};
 use super::{MonsterCombat, ZombieKind, ZombieStats};
 use crate::{attitude::Factions, FactionRelation};
 
+/// Resolved separately from older campaign monster fingerprints.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub(crate) struct PetFood {
+    pub food: BTreeSet<String>,
+    pub tamer_traits: Vec<BTreeSet<String>>,
+    pub tame_skill: Option<String>,
+    pub tame_min_skill: i32,
+}
+
+impl PetFood {
+    fn apply(&mut self, record: &Value) -> Result<()> {
+        if record["delete"]["petfood"] == "food" {
+            self.food.clear();
+        }
+        if let Some(value) = record.get("petfood") {
+            ensure!(value.is_object(), "invalid monster petfood");
+            tags(value, "food", &mut self.food)?;
+            if let Some(traits) = value.get("tamer_traits") {
+                self.tamer_traits = serde_json::from_value(traits.clone())?;
+            }
+            if let Some(skill) = value.get("tame_skill") {
+                self.tame_skill = Some(serde_json::from_value(skill.clone())?);
+            }
+            number(value, "tame_min_skill", &mut self.tame_min_skill)?;
+        }
+        Ok(())
+    }
+}
+
 /// Resolved spawn-time fields. Noncombatants can be immobile or lack a melee attack.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct MonsterDefinition {
@@ -36,6 +65,8 @@ pub struct MonsterDefinition {
     pub weight_mg: i64,
     #[serde(skip)]
     pub(crate) mount_ratio_millionths: u32,
+    #[serde(skip)]
+    pub(crate) petfood: PetFood,
     #[serde(skip)]
     pub tactics: super::Tactics,
     #[cfg(feature = "lua")]
@@ -90,6 +121,7 @@ impl MonsterDefinition {
             vision_day: 40,
             weight_mg: 0,
             mount_ratio_millionths: 300_000,
+            petfood: PetFood::default(),
             tactics: super::Tactics::default(),
             #[cfg(feature = "lua")]
             lua_ai: Default::default(),
@@ -158,6 +190,7 @@ impl MonsterDefinition {
             self.mount_ratio_millionths = (ratio * 1_000_000.0).round() as u32;
         }
         number(record, "diff", &mut self.difficulty_base)?;
+        self.petfood.apply(record)?;
         self.tactics.apply(record)?;
         #[cfg(feature = "lua")]
         self.lua_ai.apply(record);

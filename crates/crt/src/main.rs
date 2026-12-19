@@ -2603,6 +2603,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     actor["saddled"] = m.saddled().into();
                     actor["ridden"] = (m.position == world.player()).into();
                 }
+                if let Some(care) = world.animal_care(m) {
+                    actor["animal_care"] = json!(care);
+                }
                 if world.monster_tactics_enabled() && world.can_see(m.position) {
                     let blind = m.native_blind_moves(world.elapsed_moves());
                     if blind > 0 {
