@@ -420,6 +420,45 @@ impl CommunityCatalog {
             })
     }
 
+    /// A working lab is inserted before the sarcophagus only on the
+    /// revised route. Existing saves retain their original eastern region.
+    pub fn with_mission_terminals(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        if !matches!(
+            id,
+            "MISSION_GET_FLAG" | "MISSION_GET_BLACK_BOX" | "MISSION_GET_BLACK_BOX_TRANSCRIPT"
+        ) {
+            return self.with_mission_encounters(id, giver, data, maps, seed);
+        }
+        let mut revised = self.clone();
+        let rules = Arc::make_mut(&mut revised.0);
+        let terminal = rules
+            .missions
+            .get_mut("MISSION_GET_BLACK_BOX_TRANSCRIPT")
+            .context("missing transcript job")?;
+        terminal.enable_encounter()?;
+        ensure!(
+            terminal
+                .supplies
+                .iter()
+                .any(|s| s.item == "black_box" && s.count == 1),
+            "missing recorder supply"
+        );
+        if id == "MISSION_GET_FLAG" {
+            // The flag itself has no destination. Reserve the later steps
+            // without auto-accepting them or giving the player a recorder.
+            let flag = rules.missions.get_mut(id).context("missing flag mission")?;
+            flag.enable_terminal_route();
+        }
+        revised.with_mission_sites(id, giver, data, maps, seed)
+    }
+
     /// Enable new start effects only in a selected chain. Earlier rule
     /// revisions retain their old map layouts and fingerprints.
     pub fn with_mission_encounters(

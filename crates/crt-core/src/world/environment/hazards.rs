@@ -112,7 +112,7 @@ impl World<'_> {
         Random(Random(rng.next() ^ second).next() ^ actor)
     }
 
-    pub(super) fn hazard_immune(&self, kind: DamageType) -> bool {
+    pub(in crate::world) fn hazard_immune(&self, kind: DamageType) -> bool {
         if self.spell_immune(kind) || self.implant_immunity(kind) {
             return true;
         }

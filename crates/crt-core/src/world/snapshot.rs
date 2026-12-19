@@ -359,6 +359,7 @@ impl<'a> World<'a> {
         // An earned animal can be living on another map. Recreate it at
         // its original spawn slot before resolving the visitor table.
         generated += next.restore_mission_pets(s.community.as_ref(), &mut generated_zones)?;
+        generated += next.restore_analyzer(s.community.as_ref(), &mut generated_zones)?;
         generated += next.route_original_monsters(&mut generated_zones)?;
         for area in &s.zones {
             let initial = generated_zones

@@ -547,3 +547,62 @@ fn field_assignment_requires_a_matching_giver_and_real_objective() {
         .is_err());
     }
 }
+
+/// Follow normal guide keys into the lab. The paused field screen must show
+/// both rotated coordinates and preserve its selection across a checkpoint.
+#[test]
+fn mission_terminals_lab_panel_names_the_real_console_and_scanner() {
+    let (data, maps) = checkout();
+    let mut run = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor {
+                strength: 20,
+                dexterity: 20,
+                melee: 10,
+                ..Survivor::new(data)
+            }),
+            quest_id: Some("MISSION_GET_BLACK_BOX_TRANSCRIPT"),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    assert!(run.mission.region_exit(Direction::East).is_none());
+    run.replay("\"a.aeddvag").unwrap();
+    let gate = run.mission.region_exit(Direction::East).unwrap();
+    for _ in 0..96 {
+        if run.mission.world.player() == gate {
+            break;
+        }
+        if run.mission.world.grabbed() {
+            run.replay("@g").unwrap();
+        } else {
+            run.key('>').unwrap();
+        }
+    }
+    assert_eq!(run.mission.world.player(), gate);
+    run.key('d').unwrap();
+    let w = &run.mission.world;
+    let analyzer = w.analyzer().unwrap();
+    let before = w.elapsed_moves();
+    run.replay("\"e").unwrap();
+    let mut run = resume(&run);
+    for (language, text) in [(Language::Ko, "파란 칸"), (Language::En, "Blue pad")] {
+        let frame = View {
+            language,
+            color: false,
+        }
+        .frame(&run, 56, 21);
+        assert!(
+            frame.contains("Mk IV Algorithmic Data Analyzer") && frame.contains(text),
+            "{frame}"
+        );
+        for p in [analyzer.scanner, analyzer.console] {
+            assert!(frame.contains(&format!("({},{})", p.x, p.y)), "{frame}");
+        }
+    }
+    assert!(run.key('.').is_err());
+    assert_eq!(run.mission.world.elapsed_moves(), before);
+}

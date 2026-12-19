@@ -14,8 +14,11 @@ pub use import::NpcGear;
 pub(super) use import::{Resident, ResidentState};
 mod save;
 mod sites;
+mod terminal;
 pub(crate) use sites::Encounter;
 pub use sites::ScenarioMission;
+pub(in crate::world) use terminal::ANALYZER_GUARD;
+pub use terminal::{Analyzer, AnalyzerResult};
 mod turns;
 mod webs;
 pub use data::{
@@ -235,6 +238,8 @@ pub(super) struct State {
     events: Option<events::EventState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scenario: Option<ScenarioMission>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    analyzer: Option<terminal::Log>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     web_rolls: Option<Random>,
     npcs: Vec<Npc>,

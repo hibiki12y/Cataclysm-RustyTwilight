@@ -515,3 +515,5 @@ mod rewards;
 mod sites;
 
 mod encounters;
+
+mod terminal;

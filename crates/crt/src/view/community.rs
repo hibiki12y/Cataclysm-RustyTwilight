@@ -189,6 +189,66 @@ impl View {
         }
         if let Some((id, at, total)) = world.field_target() {
             if menu.field || menu.selected(world).is_none() {
+                if let Some(panel) = world.analyzer() {
+                    use crt_core::community::AnalyzerResult;
+                    let pad = panel.scanner;
+                    let message = match panel.last {
+                        Some(AnalyzerResult::Printed) => tr(
+                            "발밑에 기록을 출력했습니다.",
+                            "Transcript printed at your feet.",
+                        ),
+                        Some(AnalyzerResult::DataError) => tr(
+                            "판독 오류. 블랙박스는 온전합니다.",
+                            "Read error. The black box is intact.",
+                        ),
+                        Some(AnalyzerResult::Manhacks(_)) => {
+                            tr("경비 로봇이 작동했습니다.", "Security robots activated.")
+                        }
+                        Some(AnalyzerResult::Shock(_)) => tr(
+                            "단말기에서 전기 충격이 발생했습니다.",
+                            "Console discharged an electric shock.",
+                        ),
+                        None => tr(
+                            "단말기 옆에서 분석하세요.",
+                            "Stand beside the console to scan.",
+                        ),
+                    };
+                    let status = if let Some(until) = panel.blocked_until {
+                        format!(
+                            "{} {}s",
+                            tr("잠금 해제까지", "Locked for"),
+                            seconds(until.saturating_sub(world.elapsed_moves()))
+                        )
+                    } else {
+                        format!(
+                            "{} {}/2",
+                            tr("인증 단계", "Security checks"),
+                            panel.unlocked
+                        )
+                    };
+                    return vec![
+                        title,
+                        rule,
+                        line("Mk IV Algorithmic Data Analyzer"),
+                        line(&format!(
+                            "{} ({},{})   {} ({},{})",
+                            tr("단말기", "Console"),
+                            at.x,
+                            at.y,
+                            tr("파란 칸", "Blue pad"),
+                            pad.x,
+                            pad.y
+                        )),
+                        line(tr(
+                            "파란 칸에 블랙박스 하나만 놓으세요.",
+                            "Drop only the black box on the blue pad.",
+                        )),
+                        line(&status),
+                        line(message),
+                        line(tr("E 분석   . 확정", "E analyze   . confirm")),
+                        close,
+                    ];
+                }
                 return vec![
                     title,
                     rule,

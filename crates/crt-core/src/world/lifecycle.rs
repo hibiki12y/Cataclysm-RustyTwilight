@@ -274,7 +274,7 @@ impl World<'_> {
             .zombies
             .iter()
             .rev()
-            .find(|m| m.summon.is_none() && m.mission_pet.is_none())
+            .find(|m| m.spawn_index < super::community::events::PET_SLOT)
             .map_or(0, |m| m.spawn_index + 1)
             .max(self.after_retired_slot())
             .max(self.rescued_slot(self.active_zone()).map_or(0, |i| i + 1));

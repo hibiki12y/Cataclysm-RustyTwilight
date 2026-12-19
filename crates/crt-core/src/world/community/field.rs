@@ -7,6 +7,7 @@ pub(crate) struct FieldSite {
     pub id: String,
     pub at: Point,
     pub targets: Vec<usize>,
+    pub scanner: Option<Point>,
 }
 impl World<'_> {
     pub(crate) fn set_field_site(&mut self, site: FieldSite) {
@@ -314,8 +315,12 @@ impl World<'_> {
     pub fn interact_field(&mut self) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         let mut next = self.clone();
-        next.perform_field()?;
-        next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
+        if next.analyzer().is_some() {
+            next.run_analyzer()?;
+        } else {
+            next.perform_field()?;
+            next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
+        }
         *self = next;
         Ok(())
     }

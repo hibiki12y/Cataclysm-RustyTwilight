@@ -153,3 +153,40 @@ impl GeneratedMap<'_> {
         Ok(())
     }
 }
+
+impl MapLibrary {
+    /// lab_floorplans.json contains several lab_4side_filler variants. Only
+    /// the Mk IV room pairs its blue scanner with a four-tower console.
+    pub(crate) fn analyzer_room<'a>(
+        &self,
+        data: &'a Catalog,
+        seed: u64,
+    ) -> Result<(GeneratedMap<'a>, Point, Point)> {
+        let mut rng = Random(seed ^ 0x616e_616c_797a_6572);
+        for draw in std::iter::once(seed).chain((0..256).map(|_| rng.next())) {
+            let Ok(lab) = self.build_expedition(data, "lab_4side_filler", draw) else {
+                continue;
+            };
+            let Some(section) = lab.map.section.as_ref() else {
+                continue;
+            };
+            let tile = |x, y| section.translate(Point { x, y });
+            let matches = |x, y, id: &str| {
+                tile(x, y)
+                    .and_then(|p| lab.map.at(p))
+                    .is_some_and(|cell| cell.terrain.id == id)
+            };
+            if matches(11, 7, "t_floor_blue")
+                && matches(11, 8, "t_console")
+                && [(10, 6), (12, 6), (10, 8), (12, 8)]
+                    .into_iter()
+                    .all(|(x, y)| matches(x, y, "t_radio_tower"))
+            {
+                let console = tile(11, 8).context("missing data analyzer")?;
+                let pad = tile(11, 7).context("missing blue scanner")?;
+                return Ok((lab, console, pad));
+            }
+        }
+        anyhow::bail!("no lab analyzer room")
+    }
+}

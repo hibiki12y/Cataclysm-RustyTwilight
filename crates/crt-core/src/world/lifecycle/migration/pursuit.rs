@@ -68,9 +68,11 @@ fn gap(a: Point, b: Point) -> u16 {
 // Field targets have a local spawn id in their mission's evidence.
 // Other actors in the same area can still chase the survivor across it.
 fn field_target(map: &Map<'_>, slot: usize) -> bool {
-    map.assignment
-        .as_ref()
-        .is_some_and(|s| s.targets.contains(&slot))
+    use crate::world::community::ANALYZER_GUARD;
+    map.assignment.as_ref().is_some_and(|s| {
+        s.targets.contains(&slot)
+            || (s.scanner.is_some() && (ANALYZER_GUARD..2 * ANALYZER_GUARD).contains(&slot))
+    })
 }
 fn mobile(actor: &Monster<'_>, goal: Point) -> bool {
     actor.stats.speed > 0

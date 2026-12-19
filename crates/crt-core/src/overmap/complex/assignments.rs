@@ -220,6 +220,7 @@ impl<'a> Building<'a> {
             id: quest.id.clone(),
             at,
             targets,
+            scanner: None,
         });
         let gates = {
             let connected = initial.map().connected_to(entry);
@@ -261,7 +262,7 @@ impl<'a> Building<'a> {
                 use crate::community::Encounter;
                 let mut area = match kind {
                     Encounter::Cabin => Self::cult_cabin(data, maps, &sites, seed)?,
-                    Encounter::Prototype | Encounter::Prison => {
+                    Encounter::Prototype | Encounter::Prison | Encounter::Analyzer => {
                         Self::route_section(data, maps, &sites, step, &step.route_maps()[0], seed)?
                     }
                 };
@@ -346,10 +347,15 @@ impl<'a> Building<'a> {
     ) -> Result<Self> {
         let updates = quest.route_updates();
         use crate::community::Encounter;
-        let mut generated = if quest.encounter() == Some(Encounter::Prototype) {
-            maps.prototype_site(data, updates, seed)?
-        } else {
-            sites.mission_map(data, maps, id, updates, seed)?
+        let mut analyzer = None;
+        let mut generated = match quest.encounter() {
+            Some(Encounter::Prototype) => maps.prototype_site(data, updates, seed)?,
+            Some(Encounter::Analyzer) => {
+                let (lab, console, pad) = maps.analyzer_room(data, seed)?;
+                analyzer = Some((console, pad));
+                lab
+            }
+            _ => sites.mission_map(data, maps, id, updates, seed)?,
         };
         let section = generated
             .map
@@ -359,11 +365,12 @@ impl<'a> Building<'a> {
         if quest.encounter() == Some(Encounter::Prison) {
             generated.prison_update(&section, updates, seed)?;
         }
-        let anchor = match &quest.goal {
-            Goal::Person { at, .. } => {
+        let anchor = match (analyzer, &quest.goal) {
+            (Some((_, pad)), _) => pad,
+            (_, Goal::Person { at, .. }) => {
                 section.translate(*at).context("invalid contact position")?
             }
-            Goal::Item { item, .. } => generated
+            (_, Goal::Item { item, .. }) => generated
                 .spawns
                 .iter()
                 .find(|spawn| spawn.id == *item)
@@ -385,6 +392,18 @@ impl<'a> Building<'a> {
             for _ in 0..spawn.count {
                 place_actor(&mut initial, at, entry, &spawn.id)?;
             }
+        }
+        if let Some((at, pad)) = analyzer {
+            ensure!(
+                initial.map().connected_to(entry)(pad),
+                "unreachable scanner"
+            );
+            initial.set_field_site(FieldSite {
+                id: quest.id.clone(),
+                at,
+                targets: Vec::new(),
+                scanner: Some(pad),
+            });
         }
         let gates = {
             let connected = initial.map().connected_to(entry);

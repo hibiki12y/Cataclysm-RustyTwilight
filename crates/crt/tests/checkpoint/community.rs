@@ -404,3 +404,36 @@ fn mission_encounters_checkpoint_keeps_the_issuer_and_accepted_site() {
         assert_eq!(bytes, fs::read(crt.dir.join(SAVE)).unwrap());
     }
 }
+
+/// The transcript offer issues one physical recorder. Reloading the active
+/// job must preserve its identity, route and unpaid state across processes.
+#[test]
+fn mission_terminals_checkpoint_preserves_the_lab_and_issued_box() {
+    let crt = Sandbox::new("");
+    let id = "MISSION_GET_BLACK_BOX_TRANSCRIPT";
+    let start = crt.replay(&[
+        "--campaign",
+        "--quest-id",
+        id,
+        "--replay",
+        "\"a.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(
+        start["quest_route"],
+        json!([{"map":"lab","region":[1,0]},{"map":"haz_sar_b_1","region":[2,0]}])
+    );
+    assert_eq!(start["community_report"]["received"], 1);
+    assert_eq!(start["npcs"][0]["quest"]["status"], "active");
+    assert_eq!(
+        start["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|it| it["id"] == "black_box" && it["position"] == start["player"])
+            .count(),
+        1
+    );
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

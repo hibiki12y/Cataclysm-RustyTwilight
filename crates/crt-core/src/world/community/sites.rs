@@ -16,6 +16,8 @@ pub(super) struct SitePlan {
     placement: Option<Placement>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encounter: Option<Encounter>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    route: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -42,6 +44,7 @@ impl SitePlan {
         Self {
             placement,
             encounter: None,
+            route: None,
             scenario: effects(&row["origins"])
                 .any(|v| v == "ORIGIN_GAME_START" || v == "ORIGIN_COMPUTER"),
             maps,
@@ -236,6 +239,7 @@ impl MissionDefinition {
     pub fn uses_mission_route(&self) -> bool {
         self.site.placement.is_some()
             || self.site.encounter.is_some()
+            || self.site.route == Some(true)
             || matches!(
                 self.id.as_str(),
                 "MISSION_GET_RECORD_PATIENT"
@@ -397,18 +401,26 @@ impl super::CommunityCatalog {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub(crate) enum Encounter {
+    Analyzer,
     Prototype,
     Cabin,
     Prison,
 }
 
 impl MissionDefinition {
+    pub(super) fn enable_terminal_route(&mut self) {
+        self.site.route = Some(true);
+    }
+
     pub(crate) fn encounter(&self) -> Option<Encounter> {
         self.site.encounter
     }
 
     fn encounter_spec(&self) -> Option<(Encounter, &'static str, &'static str)> {
         Some(match self.id.as_str() {
+            "MISSION_GET_BLACK_BOX_TRANSCRIPT" => {
+                (Encounter::Analyzer, "lab", "black_box_transcript")
+            }
             "MISSION_ROBOFAC_INTERCOM_1" => (Encounter::Prototype, "field", "robofac_test_data"),
             "MISSION_INVESTIGATE_CULT" => (Encounter::Cabin, "cabin_strange", "etched_skull"),
             "MISSION_INVESTIGATE_PRISON_VISIONARY" => {
