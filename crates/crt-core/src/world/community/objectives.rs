@@ -290,6 +290,7 @@ impl World<'_> {
                 .and_then(|n| n.quest.as_ref())
                 .zip(self.npc_quest(giver))
                 .is_some_and(|(q, def)| def.underground_issuer() && q.kills >= def.kills),
+            (Goal::NativeReport, None) => self.native_report_ready(giver),
             (Goal::Item { .. }, _)
                 if self.npc_quest(giver).and_then(|d| d.encounter())
                     == Some(super::Encounter::Hospital) =>

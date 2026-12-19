@@ -1,9 +1,11 @@
 //! A mission type can occur more than once, even for the same resident.
 //! The avatar owns the history. The overmap owns the offers, and master.gsav
 //! owns the identity and terms of each mission instance.
-use super::{actors::decode, valid_id, BnSave, Inventory, Source};
+use super::{actors::decode, valid_id, BnSave, Source};
 use crate::{
-    community::{Goal, MissionDefinition, NativeContact, Quest, QuestStatus, Reputation},
+    community::{
+        Goal, MissionDefinition, NativeContact, NativeReport, Quest, QuestStatus, Reputation,
+    },
     Catalog, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
@@ -105,7 +107,8 @@ struct Terms {
     follow_up: Option<String>,
     monster_type: Option<String>,
     monster_species: Option<String>,
-    monster_kill_goal: Option<u32>,
+    // mission::serialize writes -1 when no counter is in use.
+    monster_kill_goal: Option<i32>,
     kill_count_to_reach: Option<u32>,
 }
 
@@ -129,6 +132,9 @@ pub(in crate::world) struct Journal {
     contacts: BTreeMap<i32, Contact>,
     factions: BTreeMap<String, Reputation>,
     records: BTreeMap<i32, Record>,
+    // Absent in older saves, which retain the former read-only policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_kills: Option<BTreeMap<String, u32>>,
     start: i64,
     turn: u32,
 }
@@ -161,12 +167,107 @@ fn validate_dialogue(values: &BTreeMap<String, String>) -> Result<()> {
 use crate::community::events::local_goal;
 
 impl Record {
+    /// BN game/mission.cpp uses step_complete(1) for these goals and
+    /// ordinarily redirects the marker to the original mission giver.
+    /// No generic step flag can replace a hand-in or a kill counter.
+    fn report(&self, def: &MissionDefinition, save: &BnSave) -> Option<NativeReport> {
+        let t = &self.terms;
+        let target = t.target.filter(|&p| p != [i32::MIN; 3]);
+        let player = save.position()?;
+        match def.native_goal.as_str() {
+            "MGOAL_TALK_TO_NPC"
+            | "MGOAL_ASSASSINATE"
+            | "MGOAL_KILL_MONSTER"
+            | "MGOAL_KILL_NEMESIS"
+            | "MGOAL_KILL_MONSTERS"
+            | "MGOAL_COMPUTER_TOGGLE"
+                if t.step == 1 =>
+            {
+                if def.native_goal == "MGOAL_KILL_MONSTERS" && t.monster_kill_goal != Some(0) {
+                    return None;
+                }
+                if let Some(at) = target.filter(|_| def.native_goal != "MGOAL_KILL_NEMESIS") {
+                    let giver = save.native_areas().find_map(|a| {
+                        let pos = a
+                            .actors
+                            .residents
+                            .iter()
+                            .find(|r| r.id == t.npc_id)?
+                            .position;
+                        Some([
+                            a.origin[0].checked_add(i32::from(pos.x))?,
+                            a.origin[1].checked_add(i32::from(pos.y))?,
+                            a.origin[2],
+                        ])
+                    })?;
+                    if !NativeReport::Tile(at).at(giver) {
+                        return None;
+                    }
+                }
+                Some(NativeReport::Step)
+            }
+            "MGOAL_GO_TO" if t.step == 0 => {
+                let proof = NativeReport::Near(target?);
+                proof.at(player).then_some(proof)
+            }
+            "MGOAL_GO_TO_TYPE" if t.step == 0 => {
+                let Goal::Visit(wanted) = &def.goal else {
+                    return None;
+                };
+                let terrain = save.world_terrain(save.nearby.as_ref()?.local(player)?)?;
+                let matched = terrain == wanted
+                    || ["_north", "_south", "_east", "_west"]
+                        .iter()
+                        .any(|suffix| terrain.strip_suffix(suffix) == Some(wanted.as_str()));
+                let [x, y, z] = player;
+                matched.then_some(NativeReport::Tile([x.div_euclid(24), y.div_euclid(24), z]))
+            }
+            _ => None,
+        }
+    }
+
+    fn kills(&self, journal: &Journal, d: &MissionDefinition, data: &Catalog) -> Result<u32> {
+        if self.status != QuestStatus::Active || d.kills == 0 {
+            return Ok(0);
+        }
+        let kills = journal
+            .source_kills
+            .as_ref()
+            .context("missing BN kill tracker")?;
+        let total = kills
+            .iter()
+            .filter(|(id, _)| match &d.goal {
+                Goal::KillType(kind) => *id == kind,
+                Goal::KillSpecies(species) => data
+                    .monster_definition(id)
+                    .is_some_and(|m| m.species.contains(species)),
+                _ => false,
+            })
+            .try_fold(0u32, |n, (_, count)| n.checked_add(*count))
+            .context("BN kill total out of range")?;
+        let initial = self
+            .terms
+            .kill_count_to_reach
+            .and_then(|t| t.checked_sub(d.kills))
+            .context("invalid BN kill target")?;
+        Ok(total
+            .checked_sub(initial)
+            .context("BN kill tracker precedes assignment")?
+            .min(d.kills))
+    }
+
     fn remaining(&self, journal: &Journal) -> Option<u64> {
         (self.terms.deadline != journal.start)
             .then(|| self.terms.deadline.saturating_sub(i64::from(journal.turn)) as u64)
     }
 
-    fn reason(&self, journal: &Journal, def: Option<&MissionDefinition>) -> Option<&'static str> {
+    fn reason(
+        &self,
+        uid: i32,
+        journal: &Journal,
+        def: Option<&MissionDefinition>,
+        save: &BnSave,
+    ) -> Option<&'static str> {
         use QuestStatus::*;
         if matches!(self.status, Completed | Failed) {
             return Some("history");
@@ -175,13 +276,40 @@ impl Record {
         if !journal.contacts.contains_key(&t.npc_id) {
             return Some("giver outside imported area");
         }
-        if !t.dimension_id.is_empty() || t.target.is_some_and(|v| v != [i32::MIN; 3]) || t.step != 0
-        {
+        let targeted = t.target.is_some_and(|v| v != [i32::MIN; 3]) || t.step != 0;
+        if !t.dimension_id.is_empty() || (targeted && journal.source_kills.is_none()) {
             return Some("world target or scripted progress");
         }
-        let Some(def) = def.filter(|d| local_goal(&d.goal)) else {
+        let Some(def) = def else {
             return Some("unsupported objective");
         };
+        if targeted || !local_goal(&def.goal) {
+            let assigned = journal.contacts[&t.npc_id].missions_assigned.contains(&uid);
+            let local = match &def.goal {
+                Goal::Item { item, count } => {
+                    def.native_goal == "MGOAL_FIND_ITEM"
+                        && t.item_id.as_ref() == Some(item)
+                        && t.item_count == Some(*count)
+                        && (0..=1).contains(&t.step)
+                }
+                Goal::ItemGroup { count, .. } => {
+                    t.item_count == Some(*count) && (0..=1).contains(&t.step)
+                }
+                Goal::KillType(_) | Goal::KillSpecies(_) => t.step == 0,
+                _ => false,
+            };
+            if journal.source_kills.is_none()
+                || !assigned
+                || self.status != Active
+                || (!local && self.report(def, save).is_none())
+            {
+                return Some(if targeted {
+                    "world target or scripted progress"
+                } else {
+                    "unsupported objective"
+                });
+            }
+        }
         if self.status == Active {
             if t.deadline != journal.start && t.deadline < i64::from(journal.turn) {
                 return Some("expired deadline");
@@ -203,9 +331,12 @@ impl Record {
             _ => true,
         };
         if !valid_goal
+            || t.monster_kill_goal.is_some_and(|n| n < -1)
+            || (journal.source_kills.is_some()
+                && t.kill_count_to_reach.is_some_and(|n| n > i32::MAX as u32))
             || t.value.is_some_and(|v| v != def.value)
             || (def.kills > 0
-                && (t.monster_kill_goal != Some(def.kills)
+                && (t.monster_kill_goal.and_then(|n| u32::try_from(n).ok()) != Some(def.kills)
                     || (self.status == Active
                         && t.kill_count_to_reach.unwrap_or_default() < def.kills)))
         {
@@ -216,6 +347,19 @@ impl Record {
 }
 
 impl Journal {
+    fn validate_kills(&self) -> Result<()> {
+        if let Some(kills) = &self.source_kills {
+            ensure!(
+                kills.len() <= MAX_RECORDS
+                    && kills
+                        .iter()
+                        .all(|(id, n)| valid_id(id) && *n <= i32::MAX as u32),
+                "invalid BN kill tracker"
+            );
+        }
+        Ok(())
+    }
+
     pub(in crate::world::bn_save) fn read(root: &Value, turn: u32) -> Result<Self> {
         let mut avatar = Avatar::deserialize(&root["player"])?;
         avatar.active_mission = avatar.active_mission.filter(|&id| id != -1);
@@ -299,7 +443,9 @@ impl Journal {
         &mut self,
         source: &mut Source,
         body: &Value,
-        inv: &mut Inventory<'_>,
+        data: &Catalog,
+        save: &BnSave,
+        warnings: &mut BTreeSet<String>,
     ) -> Result<()> {
         let mut wanted = self.requested()?;
         if self
@@ -308,10 +454,17 @@ impl Journal {
             .iter()
             .any(|id| !self.contacts.contains_key(id))
         {
-            inv.warnings.insert(
+            warnings.insert(
                 "Followers outside the imported area are recorded but cannot accompany you.".into(),
             );
         }
+        let kills = body["kill_tracker"]
+            .get("kills")
+            .map(BTreeMap::<String, u32>::deserialize)
+            .transpose()?
+            .unwrap_or_default();
+        self.source_kills = Some(kills);
+        self.validate_kills()?;
         let Some(bytes) = source.read("master.gsav")? else {
             ensure!(
                 wanted.is_empty(),
@@ -339,13 +492,8 @@ impl Journal {
                 );
             }
         }
-        let catalog = inv.data.community_catalog()?;
+        let catalog = data.community_catalog()?;
         let mut seen = HashSet::new();
-        let kills = body["kill_tracker"]
-            .get("kills")
-            .map(BTreeMap::<String, u32>::deserialize)
-            .transpose()?
-            .unwrap_or_default();
         for row in master["active_missions"]
             .as_array()
             .context("invalid BN master missions")?
@@ -382,42 +530,26 @@ impl Journal {
                 read_only: None,
             };
             let def = catalog.missions().get(&record.terms.type_id);
-            if let Some(reason) = record.reason(self, def) {
+            if let Some(reason) = record.reason(uid, self, def, save) {
                 record.read_only = Some(reason.into());
                 if reason != "history" {
-                    inv.warnings
-                        .insert(format!("BN missions kept as records only ({reason})."));
+                    warnings.insert(format!("BN missions kept as records only ({reason})."));
                 }
             } else if let Some(d) = def {
                 if d.followup.is_some() {
-                    inv.warnings.insert(
+                    warnings.insert(
                         "BN follow-ups requiring new world targets are unavailable.".into(),
                     );
                 }
                 if status == Active && d.kills != 0 {
-                    let total = kills
-                        .iter()
-                        .filter(|(id, _)| match &d.goal {
-                            Goal::KillType(kind) => *id == kind,
-                            Goal::KillSpecies(species) => inv
-                                .data
-                                .monster_definition(id)
-                                .is_some_and(|m| m.species.contains(species)),
-                            _ => false,
-                        })
-                        .fold(0u32, |n, (_, count)| n.saturating_add(*count));
-                    let target = record
-                        .terms
-                        .kill_count_to_reach
-                        .context("missing BN kill target")?;
-                    record.prior_kills = total.saturating_sub(target - d.kills).min(d.kills);
+                    record.prior_kills = record.kills(self, d, data)?;
                 }
             }
             self.records.insert(uid, record);
         }
         ensure!(wanted.is_empty(), "unknown BN mission id");
         if self.records.values().any(|row| row.read_only.is_none()) {
-            inv.warnings.insert("Local missions use CRT item, skill, time and kill checks. Some BN scripts, including map changes, traits and animal rewards, are unavailable.".into());
+            warnings.insert("Local missions use CRT item, skill, time and kill checks. Some BN scripts, including map changes, traits and animal rewards, are unavailable.".into());
         }
         for (&giver, contact) in &mut self.contacts {
             if contact.mission_selected.is_some_and(|uid| {
@@ -427,15 +559,14 @@ impl Journal {
                     .is_some_and(|r| r.terms.npc_id == giver)
             }) {
                 contact.mission_selected = None;
-                inv.warnings
-                    .insert("Unavailable NPC conversation selections were cleared.".into());
+                warnings.insert("Unavailable NPC conversation selections were cleared.".into());
             }
             if contact
                 .missions_assigned
                 .iter()
                 .any(|uid| !self.records.contains_key(uid))
             {
-                inv.warnings.insert(
+                warnings.insert(
                     "NPC assignments outside this survivor's journal are not playable.".into(),
                 );
             }
@@ -445,6 +576,7 @@ impl Journal {
 
     pub(in crate::world::bn_save) fn validate(&self, save: &BnSave) -> Result<()> {
         self.avatar.validate()?;
+        self.validate_kills()?;
         validate_dialogue(&self.dialogue)?;
         for (id, values) in &self.npc_dialogue {
             ensure!(
@@ -470,7 +602,7 @@ impl Journal {
         );
         if !save.has_world() {
             ensure!(
-                self.records.is_empty() && self.factions.is_empty(),
+                self.records.is_empty() && self.factions.is_empty() && self.source_kills.is_none(),
                 "unexpected BN world mission data"
             );
             return Ok(());
@@ -518,17 +650,32 @@ impl Journal {
         Ok(())
     }
 
-    pub(in crate::world) fn check_catalog(&self, catalog: &Catalog) -> Result<()> {
+    pub(in crate::world) fn check_catalog(
+        &self,
+        catalog: &Catalog,
+        save: &BnSave,
+    ) -> Result<Vec<(i32, &str, NativeReport)>> {
         let rules = catalog.community_catalog()?;
-        for row in self.records.values() {
+        let mut reports = Vec::new();
+        for (&uid, row) in &self.records {
             let def = rules.missions().get(&row.terms.type_id);
             ensure!(
-                row.read_only.as_deref() == row.reason(self, def)
+                row.read_only.as_deref() == row.reason(uid, self, def, save)
                     && row.prior_kills <= def.map_or(0, |d| d.kills),
                 "changed BN mission eligibility"
             );
+            if self.source_kills.is_some() && row.read_only.is_none() {
+                let d = def.context("unknown BN mission")?;
+                ensure!(
+                    row.prior_kills == row.kills(self, d, catalog)?,
+                    "changed BN kill progress"
+                );
+                if let Some(report) = row.report(d, save) {
+                    reports.push((uid, row.terms.type_id.as_str(), report));
+                }
+            }
         }
-        Ok(())
+        Ok(reports)
     }
 
     pub(in crate::world) fn factions(&self) -> &BTreeMap<String, Reputation> {
@@ -630,6 +777,12 @@ impl BnSave {
                 .insert(t.type_id.clone());
         }
         Some(origin)
+    }
+
+    pub fn includes_native_progress(&self) -> bool {
+        self.missions
+            .as_ref()
+            .is_some_and(|j| j.source_kills.is_some())
     }
 
     pub fn includes_missions(&self) -> bool {

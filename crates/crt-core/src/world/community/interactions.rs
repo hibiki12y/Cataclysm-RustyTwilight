@@ -467,10 +467,12 @@ impl World<'_> {
                 self.quest_days() >= u64::from(*days),
                 "not enough days have passed"
             ),
-            Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_) => ensure!(
-                self.objective_met(giver, goal),
-                "mission objective not reached"
-            ),
+            Goal::NativeReport | Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_) => {
+                ensure!(
+                    self.objective_met(giver, goal),
+                    "mission objective not reached"
+                )
+            }
             Goal::Skill { skill, level } => ensure!(
                 skills.get(skill).copied().unwrap_or_default() >= *level,
                 "need {skill} {level}"

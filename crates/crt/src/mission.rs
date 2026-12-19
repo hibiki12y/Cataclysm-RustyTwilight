@@ -241,6 +241,8 @@ impl Start<'_> {
             ensure!(
                 nearby.is_none()
                     || (self.campaign_rules >= CampaignRules::Neighborhood
+                        && save.includes_native_progress()
+                            == (self.campaign_rules >= CampaignRules::NativeProgress)
                         && save.includes_conditions()
                             == (self.campaign_rules >= CampaignRules::NativeConditions)
                         && save.includes_floors()

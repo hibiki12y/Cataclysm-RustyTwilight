@@ -59,6 +59,8 @@ pub enum Goal {
     },
     Days(u32),
     Visit(String),
+    /// Confirm a completed BN step or recheck the imported location on report.
+    NativeReport,
     Person {
         action: PersonGoal,
         site: Option<String>,
@@ -98,6 +100,8 @@ pub struct MissionDefinition {
     pub id: String,
     pub name: String,
     pub goal: Goal,
+    #[serde(skip)]
+    pub(in crate::world) native_goal: String,
     pub kills: u32,
     pub value: u32,
     pub followup: Option<String>,
@@ -122,6 +126,8 @@ pub(super) struct Rules {
     pub classes: BTreeMap<String, Class>,
     pub factions: BTreeMap<String, Faction>,
     pub missions: BTreeMap<String, MissionDefinition>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub native_reports: BTreeMap<i32, super::NativeReport>,
     pub greetings: BTreeMap<String, String>,
     pub placements: BTreeMap<String, Vec<(String, Point)>>,
     #[serde(skip)]
@@ -254,6 +260,7 @@ fn mission(id: &str, row: &Value) -> Result<MissionDefinition> {
         id: id.to_owned(),
         name: text(&row["name"]).to_owned(),
         goal,
+        native_goal: text(&row["goal"]).into(),
         kills,
         value: u32::try_from(row["value"].as_u64().context("invalid mission value")?)?,
         followup: optional_text(&row["followup"]),

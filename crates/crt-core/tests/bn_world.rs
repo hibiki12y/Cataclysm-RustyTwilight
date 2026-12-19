@@ -2184,6 +2184,8 @@ fn mission_events_lethal_failure_obeys_the_native_clock() {
 
 #[path = "bn_world/mounts.rs"]
 mod mounts;
+#[path = "bn_world/native_progress.rs"]
+mod native_progress;
 
 /// A newly accepted medical offer consumes only the patient's own stock
 /// and the physical medicine in its gear. Reload must not replace either.

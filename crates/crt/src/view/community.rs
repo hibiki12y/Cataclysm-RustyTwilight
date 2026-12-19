@@ -57,6 +57,7 @@ impl Language {
                 "{} {days}",
                 self.text("대격변 후 경과 일수", "Days since cataclysm")
             ),
+            Goal::NativeReport => self.text("BN 목표 보고", "Report BN objective").into(),
             Goal::Visit(map) => format!("{} {map}", self.text("방문", "Visit")),
             Goal::Person {
                 action,

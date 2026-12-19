@@ -2404,6 +2404,7 @@ fn compare_community(r: &Reference) -> Result<()> {
                     continue;
                 }
             }
+            Goal::NativeReport => anyhow::bail!("native report leaked into the source catalog"),
             Goal::Unsupported => {
                 ensure!(m["goal"] == "MGOAL_NULL", "unhandled BN mission {id}");
                 continue;

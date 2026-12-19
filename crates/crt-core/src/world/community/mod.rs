@@ -17,6 +17,7 @@ mod import;
 mod interactions;
 mod necropolis;
 mod objectives;
+pub(in crate::world) use import::NativeReport;
 pub use import::NpcGear;
 pub(super) use import::{Resident, ResidentState};
 mod ranch;

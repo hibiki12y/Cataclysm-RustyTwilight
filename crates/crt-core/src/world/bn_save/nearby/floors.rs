@@ -238,7 +238,7 @@ impl BnSave {
             .native_areas()
             .flat_map(|area| area.actors.residents.iter().cloned())
             .collect::<Vec<_>>();
-        w.enable_bn_residents(&rows, self.missions.as_ref())?;
+        w.enable_bn_residents(&rows, self.missions.as_ref(), self)?;
         let mut fleet = vec![];
         for (idx, area) in self.native_areas().enumerate() {
             let id = name(area.origin[2], start.origin[2]);

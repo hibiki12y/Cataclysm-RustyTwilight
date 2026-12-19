@@ -2746,3 +2746,57 @@ fn gun_maintenance_resumes_a_partially_cleaned_rifle_and_its_menu() {
         crt.replay(&["--load", "resumed.json", "--replay", ""])
     );
 }
+
+/// BN redirects the completed hunt to its giver and writes -1 for the
+/// unused kill counter. Report once, reload without the source, and verify
+/// that the local follow-up has its own slot and cannot pay a second time.
+#[test]
+fn native_progress_hunt_returns_to_the_giver_after_source_deletion() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("native-progress");
+    fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
+    let path = "native-progress/source.sav";
+    let mut source: Value =
+        serde_json::from_str(write_survivor(&crt, path).split_once('\n').unwrap().1).unwrap();
+    source["player"]["id"] = json!(1);
+    source["player"]["active_mission"] = json!(7);
+    source["player"]["active_missions"] = json!([7]);
+    let region = json!({"layers":vec![json!([["field",32400]]);21],
+        "npcs":[{"id":2,"abs_pos":[-21,60,1],"name":"Neighbor","my_fac":"no_faction","myclass":"NC_SCAVENGER",
+            "attitude":1,"str_max":9,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR",
+            "missions_assigned":[7],"mission_selected":7},"inv":[],
+            "body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
+    let master = json!({"active_missions":[{"uid":7,"type_id":"MISSION_KILL_JABBERWOCK",
+        "npc_id":2,"player_id":1,"status":"in_progress","value":200000,"monster_kill_goal":-1,
+        "kill_count_to_reach":0,"deadline":0,"target":[-1,2,1],"step":1,"follow_up":"MISSION_KILL_100_Z"}]});
+    for (file, row) in [
+        ("source.sav", source),
+        ("o.-1.0", region),
+        ("master.gsav", master),
+    ] {
+        fs::write(dir.join(file), format!("# version 30\n{row}")).unwrap();
+    }
+    let map = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]]}]);
+    fs::write(dir.join("maps/-1.0.1/-1.2.1.map"), map.to_string()).unwrap();
+    let waiting = crt.replay(&["--import-bn-world", path, "--replay", "\"m", "--save", SAVE]);
+    assert_eq!(waiting["community"]["quest"]["native_uid"], 7);
+    assert_eq!(waiting["community"]["quest"]["status"], "active");
+    assert_eq!(waiting["npcs"][0]["credit"], 0);
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(waiting, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let paid = crt.replay(&["--load", SAVE, "--replay", "c.", "--save", "paid.json"]);
+    let n = &paid["npcs"][0];
+    assert_eq!(n["credit"], 200000);
+    assert_eq!(n["quest"]["status"], "completed");
+    assert_eq!(n["other_quests"][0]["id"], "MISSION_KILL_100_Z");
+    assert_eq!(n["other_quests"][0]["status"], "offered");
+    crt.reject(&[
+        "--load",
+        "paid.json",
+        "--replay",
+        "\"c.",
+        "--save",
+        "paid.json",
+    ]);
+    assert_eq!(paid, crt.replay(&["--load", "paid.json", "--replay", ""]));
+}

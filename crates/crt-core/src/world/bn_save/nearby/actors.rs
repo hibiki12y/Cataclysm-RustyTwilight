@@ -171,7 +171,6 @@ impl Nearby {
                 }
             }
         }
-        journal.resolve(source, body, inventory)?;
         if areas.iter().any(|area| !area.actors.residents.is_empty()) {
             inventory.warnings.insert("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.".into());
         }

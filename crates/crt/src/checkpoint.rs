@@ -144,6 +144,7 @@ enum Revision {
     DialogueModifiers,
     StairGuide,
     LabRooms,
+    NativeProgress,
 }
 
 impl Revision {
@@ -266,6 +267,7 @@ impl Revision {
             "0.123.0" => Self::DialogueModifiers,
             "0.124.0" => Self::StairGuide,
             "0.125.0" => Self::LabRooms,
+            "0.126.0" => Self::NativeProgress,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -747,6 +749,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::DialogueModifiers => Revision::DialogueModifiers,
             CampaignRules::StairGuide => Revision::StairGuide,
             CampaignRules::LabRooms => Revision::LabRooms,
+            CampaignRules::NativeProgress => Revision::NativeProgress,
         };
         ensure!(
             introduced <= revision,

@@ -27,16 +27,67 @@ pub(in crate::world) struct Resident {
     pub state: Option<ResidentState>,
 }
 
+/// BN step_complete(1) is durable. A geographic objective must still
+/// match the avatar's live absolute overmap tile when speaking to the giver.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub(in crate::world) enum NativeReport {
+    Step,
+    Near([i32; 3]),
+    Tile([i32; 3]),
+}
+
+impl NativeReport {
+    pub(in crate::world) fn at(self, [x, y, z]: [i32; 3]) -> bool {
+        let here = [x.div_euclid(24), y.div_euclid(24), z];
+        match self {
+            Self::Step => true,
+            // BN's default rl_dist rounds Euclidean distance. The two-axis
+            // diagonal rounds to one, the three-axis diagonal to two.
+            Self::Near(p) => {
+                p.into_iter()
+                    .zip(here)
+                    .map(|(a, b)| a.abs_diff(b).min(2).pow(2))
+                    .sum::<u32>()
+                    <= 2
+            }
+            Self::Tile(p) => p == here,
+        }
+    }
+}
+
 impl World<'_> {
+    pub(super) fn native_report_ready(&self, giver: u32) -> bool {
+        let Some(uid) = self
+            .npc(giver)
+            .and_then(|n| n.quest.as_ref())
+            .and_then(|q| q.native_uid)
+        else {
+            return false;
+        };
+        self.community
+            .as_ref()
+            .and_then(|c| c.data.0.native_reports.get(&uid))
+            .zip(self.map().absolute_position(self.player()))
+            .is_some_and(|(proof, at)| proof.at(at))
+    }
+
     pub(in crate::world) fn enable_bn_residents(
         &mut self,
         rows: &[Resident],
         journal: Option<&Journal>,
+        save: &crate::BnSave,
     ) -> Result<()> {
         let catalog = self.map.catalog();
         let mut rules = (*catalog.community_catalog()?.standard().0).clone();
         if let Some(j) = journal {
-            j.check_catalog(catalog)?;
+            for (uid, id, proof) in j.check_catalog(catalog, save)? {
+                rules
+                    .missions
+                    .get_mut(id)
+                    .context("unknown imported mission")?
+                    .goal = Goal::NativeReport;
+                rules.native_reports.insert(uid, proof);
+            }
             for (id, standing) in j.factions() {
                 if let Some(f) = rules.factions.get_mut(id) {
                     f.likes = standing.likes;

@@ -430,6 +430,13 @@ impl BnSave {
         )?);
         save.nearby = Some(area);
         save.floors = Some(floors);
+        // Join assignments after the signed positions and terrain names
+        // of all imported residents and floors are available.
+        let mut journal = save.missions.take().expect("new import");
+        let mut warnings = std::mem::take(&mut save.warnings);
+        journal.resolve(&mut source, &body, data, &save, &mut warnings)?;
+        save.missions = Some(journal);
+        save.warnings = warnings;
         save.validate()?;
         let mut preview = save.build_nearby(data)?;
         preview.enable_vehicles(data.vehicle_catalog()?, save.calendar())?;
