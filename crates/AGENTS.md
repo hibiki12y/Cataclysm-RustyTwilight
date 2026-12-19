@@ -459,3 +459,10 @@
   before equipping the survivor. Cover fitted clothing and a modified,
   loaded weapon. Reopen the original and the resumed save without the
   BN files and compare the instance ids with the first import.
+- For a vehicle saved in motion, compare the original seat flags and
+  occupant ids with the actors' absolute positions. Use BN's
+  `vehicles::cmps_per_tile` in `vehicle_move.cpp` to check speeds on
+  both sides of ±89/90 cm/s. Verify that a passenger can leave the seat
+  without gaining control after a reload.
+- Check coasting and accelerating separately. Braking from speed three
+  moves the bicycle one tile without drawing power from its battery.

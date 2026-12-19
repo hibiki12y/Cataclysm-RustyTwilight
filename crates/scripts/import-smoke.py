@@ -33,6 +33,8 @@ CASES = {
     "station": ("w", "wd", []),
     "stairs": ("[", "]", []),
     "fitted": ("[", "]", ["--seed", "42"]),
+    "driver": ("", "5", ["--seed", "42"]),
+    "passenger": ("", "$b", ["--seed", "42"]),
     "trap": ("|6y", ".", ["--seed", "8"]),
     "radiation": ("#g", "sb#", []),
     "wounds": ("", ".", []),
@@ -251,6 +253,48 @@ def check_bike_border(initial, continued):
             raise RuntimeError(f"bicycle, passenger, charge or cargo changed in {zone}")
     if continued["elapsed_moves"] - initial["elapsed_moves"] != 400:
         raise RuntimeError("expected one brake and a three-square reverse crossing")
+
+
+def check_seats(initial, continued, driving):
+    """A saved driver can brake. Sitting at the same controls conveys no rights."""
+    (bike,) = initial["vehicles"]
+    (after,) = continued["vehicles"]
+    boarding = initial["bn_import"]["world"]["boarding"]
+    if not (
+        initial["elapsed_moves"] == 0
+        and initial["boarded_vehicle"] == bike["id"] == 1
+        and initial["passengers"] == [initial["npcs"][0]["id"]] == [1]
+        and boarding["controlling"] is driving
+        and boarding["passengers"] == {"2": 6}
+        and initial.get("passenger_only", False) is not driving
+        and bike["engine_on"] is driving
+        and bike["speed"] == (3 if driving else 0)
+        and bike["cargo"] == after["cargo"] == [1]
+        and bike["battery_j"] == 250_000
+    ):
+        raise RuntimeError("saved seat assignments, controls or motion changed")
+    if driving:
+        if not (
+            continued["boarded_vehicle"] == 1
+            and continued["passengers"] == [1]
+            and after["speed"] == 1
+            and after["battery_j"] == bike["battery_j"]
+            and continued["bn_import"]["current_position"] == [2406, 2406, 0]
+            and continued["npcs"][0]["position"]
+            == {"x": continued["player"][0], "y": continued["player"][1] + 1}
+        ):
+            raise RuntimeError(
+                "braking changed the wrong vehicle or lost its passenger"
+            )
+    elif not (
+        continued["boarded_vehicle"] is None
+        and not continued["passengers"]
+        and "passenger_only" not in continued
+        and not after["engine_on"]
+        and after["speed"] == 0
+        and after["battery_j"] == bike["battery_j"]
+    ):
+        raise RuntimeError("a passenger failed to leave the stationary vehicle")
 
 
 def check_world(binary, data, directory, source):
@@ -482,6 +526,8 @@ def check_world(binary, data, directory, source):
             raise RuntimeError("treatment or imported disease timers changed")
     if name == "horse_border":
         check_horse_border(initial, continued)
+    if name in ("driver", "passenger"):
+        check_seats(initial, continued, name == "driver")
     if name == "bike_border":
         check_bike_border(initial, continued)
     if name == "rider":

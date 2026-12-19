@@ -300,7 +300,9 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 AMBER,
             )?;
         }
-        let pace = if let Some(v) = world.boarded_vehicle() {
+        let pace = if world.passenger_only() {
+            tr("동승 중   $B 하차", "Passenger   $B exit").into()
+        } else if let Some(v) = world.boarded_vehicle() {
             let engine = if v.engine_on {
                 tr("시동 켬", "Engine on")
             } else {
@@ -508,10 +510,11 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                     }
                     _ => tr("확인", "Confirm"),
                 };
-                let on_foot = game.mode == Mode::Vehicle
+                let cannot_coast = game.mode == Mode::Vehicle
                     && game.vehicle.input == crate::controls::VehicleInput::Drive
-                    && game.mission.world.boarded_vehicle().is_none();
-                if !game.menu.aiming && !on_foot {
+                    && (game.mission.world.boarded_vehicle().is_none()
+                        || game.mission.world.passenger_only());
+                if !game.menu.aiming && !cannot_coast {
                     commands.push(('.', label));
                 }
             }
@@ -849,6 +852,11 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             tr(
                 "Esc 돌아가기    F1 설정    F2 언어    P 저장    Q 종료",
                 "Esc back    F1 settings    F2 language    P save    Q quit",
+            )
+        } else if game.mode == Mode::Move && game.mission.world.passenger_only() {
+            tr(
+                "본인 클릭 또는 $ 차량    $B 하차    P 저장    Q 종료",
+                "Click yourself or $ for controls    $B exit    P save    Q quit",
             )
         } else if game.mode == Mode::Move && game.mission.world.boarded_vehicle().is_some() {
             tr("↑ 가속    ↓ 감속·후진    ← → 조향    5 제동    . 관성 주행    $ 차량    P 저장    Q 종료", "Up accelerate    Down reverse    Left/Right steer    5 brake    . coast    $ controls    P save    Q quit")

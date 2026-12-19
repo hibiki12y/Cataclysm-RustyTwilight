@@ -184,24 +184,47 @@ def bicycle(*, tandem=False):
     return bike
 
 
+def river(position):
+    return dict(
+        id=2,
+        name="River",
+        abs_pos=position,
+        attitude=3,
+        my_fac="no_faction",
+        myclass="NC_SCAVENGER",
+        str_max=8,
+        chatbin={"first_topic": "TALK_NPC_EVAC_SURVIVOR"},
+        inv=[],
+        body={"torso": {"hp_cur": 83, "hp_max": 87}},
+    )
+
+
+def occupied_bike(world, *, driving):
+    """Seat the two actors using their original BN ids and absolute positions."""
+    character(
+        world / "test.sav",
+        (2405, 2406, 0),
+        turn=43200,
+        in_vehicle=True,
+        controlling_vehicle=driving,
+    )
+    friend = river([2405, 2407, 0])
+    friend.update(in_vehicle=True, controlling_vehicle=False)
+    overmap(world, npcs=[friend])
+    bike = bicycle(tandem=True)
+    bike.update(posx=5, engine_on=driving, velocity=500 if driving else 0)
+    for part, actor in [(1, 1), (6, 2)]:
+        bike["parts"][part].update(flags=1, passenger_id=actor)
+    submap(world, vehicles=[bike])
+
+
 def transport_border(world, *, bike):
     """A saddle on the surface or a powered bicycle and follower underground."""
     z = -1 if bike else 0
     position = (2339, 2405, z)
     if bike:
         character(world / "test.sav", position, turn=43200)
-        friend = dict(
-            id=2,
-            name="River",
-            abs_pos=[2340, 2407, z],
-            attitude=3,
-            my_fac="no_faction",
-            myclass="NC_SCAVENGER",
-            str_max=8,
-            chatbin={"first_topic": "TALK_NPC_EVAC_SURVIVOR"},
-            inv=[],
-            body={"torso": {"hp_cur": 83, "hp_max": 87}},
-        )
+        friend = river([2340, 2407, z])
         overmap(world, npcs=[friend])
     else:
         horse = dict(
@@ -863,6 +886,8 @@ def main():
         taming(dest / "taming")
         transport_border(dest / "horse_border", bike=False)
         transport_border(dest / "bike_border", bike=True)
+        occupied_bike(dest / "driver", driving=True)
+        occupied_bike(dest / "passenger", driving=False)
     except OSError as error:
         parser.error(str(error))
     print(f"Created synthetic BN examples in {dest}")

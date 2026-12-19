@@ -1,9 +1,11 @@
 //! A BN overmap tile is four 12×12 submaps. Retain the original runs and
 //! stack coordinates so restoring a CRT save never depends on the BN world.
 mod actors;
+mod boarding;
 mod consoles;
 mod fixtures;
 mod journal;
+pub(in crate::world) use boarding::Boarding;
 pub(in crate::world) use journal::Journal;
 mod floors;
 mod travel;
@@ -34,6 +36,8 @@ pub(super) struct Nearby {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conditions: Option<Conditions>,
     actors: actors::Actors,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    boarding: Option<boarding::Boarding>,
     pub(super) fleet: Vec<vehicles::Parked>,
     pub(super) ground: Vec<(Point, Vec<StartingItem>)>,
 }
@@ -265,6 +269,7 @@ impl Nearby {
             conditions: None,
             ground: vec![],
             actors: Default::default(),
+            boarding: None,
             fleet: vec![],
         };
         let mut conditions = Conditions::default();
@@ -460,6 +465,9 @@ impl BnSave {
             save.missions.as_mut().expect("new import"),
             &mut inventory,
         )?);
+        let position =
+            area.resolve_boarding(&mut floors, &body["player"], player, &mut inventory)?;
+        save.position = Some(position);
         save.nearby = Some(area);
         save.native_records = true;
         save.floors = Some(floors);
@@ -529,6 +537,9 @@ impl BnSave {
             "assignments":area.actors.residents.iter().filter(|r|r.job.is_some()).count(),
             "overmap":area.actors.labels
         });
+        if let Some(aboard) = &area.boarding {
+            info["boarding"] = json!(aboard);
+        }
         if let Some(wiring) = &self.wiring {
             info["power_nodes"] = json!(wiring.nodes.len());
             info["power_links"] = json!(wiring.links);

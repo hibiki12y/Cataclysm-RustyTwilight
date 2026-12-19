@@ -499,6 +499,9 @@ impl Client {
         let dx = i32::from(pos.x) - i32::from(here.x);
         let dy = i32::from(pos.y) - i32::from(here.y);
         if game.mode == Mode::Move && game.mission.world.boarded_vehicle().is_some() {
+            if game.mission.world.passenger_only() {
+                return (dx == 0 && dy == 0).then_some(Command::Key('$'));
+            }
             return match (dx, dy) {
                 (0, 0) => Some(Command::Key('5')),
                 (0, -1) => Some(Command::Key('w')),

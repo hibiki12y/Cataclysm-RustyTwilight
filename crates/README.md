@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.135.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.136.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1827,7 +1827,7 @@ cargo run --quiet --locked -- --load bike-v133.json --replay '5s'
 
 재개한 뒤 말은 **A**로 서쪽으로 한 걸음 돌아옵니다. 자전거는 **5**로 제동하고 **S**로 후진합니다. 리버와 짐은 자전거에 그대로 있고 배터리는 234 kJ에서 231 kJ로 줄어듭니다.
 
-경계에서는 동서남북 중 한 방향으로 정렬해야 합니다. 말은 계단을 이용할 수 없습니다. 차량은 앞부분이 진입할 위치와 차폭, 전체 이동 경로를 확인합니다. 고속에서 제동 거리가 경계를 넘을 때 통로가 막혀 있으면 경계 안쪽에서 정지합니다. 원본에서 운전 중인 차량은 주차된 상태로 읽습니다. CRT에서 탑승한 뒤에는 승객, 화물과 배터리를 함께 저장합니다. [예제 검사](scripts/import-smoke.py)는 말의 안장 번호와 체력, 자전거의 승객과 짐을 대조합니다.
+경계에서는 동서남북 중 한 방향으로 정렬해야 합니다. 말은 계단을 이용할 수 없습니다. 차량은 앞부분이 진입할 위치와 차폭, 전체 이동 경로를 확인합니다. 고속에서 제동 거리가 경계를 넘을 때 통로가 막혀 있으면 경계 안쪽에서 정지합니다. 원본의 [운전자와 동승자](#주행-중인-자전거에서-이어-하기)를 확인할 수 있으면 시동과 속도도 읽습니다. 승객, 화물과 배터리를 함께 저장합니다. [예제 검사](scripts/import-smoke.py)는 말의 안장 번호와 체력, 자전거의 승객과 짐을 대조합니다.
 
 ## 후속 의뢰 확인과 교역 계약서 전달
 
@@ -1859,6 +1859,23 @@ cargo run --quiet --locked -- --load fitted-v135.json --replay ']'
 [원본 장비 검사](crt-core/tests/bn_world/native_records.rs)는 주민의 옷과 차량에 실은 옷, 다른 층의 물건을 별개로 복원합니다. 총기의 기존 부착물, 장전 상태, 발사 방식과 오염도도 해당 물건에 남습니다. 장비를 지닌 주민이 있어도 생존자보다 먼저 불러오는 지도에서 같은 규칙으로 검사합니다.
 
 실제 BN에서 만든 의사 의뢰 저장 네 건은 각각 25개 구역, 별도 항생제 의뢰 월드는 50개 구역에서 확인했습니다. 예제로 생성하는 `demo/doctor`의 임무 번호는 실물 원본과 다릅니다. BN의 의뢰 평가액과 이미 정산된 거래 잔액은 별도입니다. CRT는 보고할 때 의뢰 평가액을 신용으로 더합니다.
+
+## 주행 중인 자전거에서 이어 하기
+
+`demo/driver`의 생존자는 시속 18km로 이동 중입니다. 키를 누르기 전에 저장한 뒤 **5**로 제동하세요. `demo/passenger`에서는 정지한 자전거의 같은 자리에 앉아 있지만 운전 권한이 없습니다. **$**, **B**로 내리세요.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/driver/test.sav --seed 42 --replay '' --save driver-v136.json
+cargo run --quiet --locked -- --load driver-v136.json --replay '5'
+cargo run --quiet --locked -- --import-bn-world demo/passenger/test.sav --seed 42 --replay '' --save passenger-v136.json
+cargo run --quiet --locked -- --load passenger-v136.json --replay '$b'
+```
+
+첫 예제에서 속도는 3에서 1로 줄고 동쪽으로 한 칸 이동합니다. 리버는 옆 좌석에 남고 짐과 배터리 250,000J가 그대로입니다. 두 번째 예제에서 `passenger_only`는 하차 후 사라집니다.
+
+[탑승 검사](crt-core/tests/bn_world/boarding.rs)는 BN의 인물 번호, 절대 위치, 좌석 점유 표시, 잠금과 조작 장치를 확인합니다. `bn_import.world.boarding`은 가져온 순간의 기록이고 `boarded_vehicle`과 `passengers`는 현재 상태입니다. 초당 178.816cm를 한 칸으로 환산해 반올림하고 전진은 최대 네 칸, 후진은 두 칸으로 제한합니다.
+
+첫 운전석과 같은 차량의 정상 좌석에 탄 우호적인 추종자를 복원합니다. 저장된 연결이 일치하지 않으면 경고하고 안전하게 설 수 있는 칸을 찾습니다. NPC 운전, 원격 조작, 미끄러짐과 순항 제어는 지원하지 않습니다. 이전 CRT 저장에서 이미 사라진 탑승 정보는 원본에서 다시 가져와야 합니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -2438,7 +2455,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.135.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.134.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.136.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.135.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

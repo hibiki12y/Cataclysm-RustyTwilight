@@ -458,7 +458,9 @@ impl View {
         }
         // A bracketed key distinguishes the run command from the bandage map symbol.
         // Paused screens and direction prompts show the mode without suggesting a toggle.
-        let (pace, key, tint) = if game.world.boarded_vehicle().is_some() {
+        let (pace, key, tint) = if game.world.passenger_only() {
+            (tr("동승", "Passenger"), "", WATER)
+        } else if game.world.boarded_vehicle().is_some() {
             (tr("운전", "Driving"), "", WATER)
         } else if game.world.is_running() {
             (
@@ -865,6 +867,9 @@ impl View {
             && !game.phase.finished()
             && game.world.boarded_vehicle().is_some()
         {
+            if game.world.passenger_only() {
+                return tr("$B 하차   $L 조명", "$B exit   $L lights").into();
+            }
             return tr(
                 "$E 시동 전환   $L 조명   $B 하차",
                 "$E engine   $L lights   $B exit",
@@ -1684,10 +1689,17 @@ impl View {
                 );
             } else if session.mode == Mode::Move && game.world.boarded_vehicle().is_some() {
                 lines.push(
-                    tr(
-                        " W/S 가속·후진   A/D 회전   5 제동   . 관성 주행",
-                        " W/S accelerate/reverse   A/D turn   5 brake   . coast",
-                    )
+                    if game.world.passenger_only() {
+                        tr(
+                            " 동승 중   $B 하차   $L 조명",
+                            " Passenger   $B exit   $L lights",
+                        )
+                    } else {
+                        tr(
+                            " W/S 가속·후진   A/D 회전   5 제동   . 관성 주행",
+                            " W/S accelerate/reverse   A/D turn   5 brake   . coast",
+                        )
+                    }
                     .into(),
                 );
                 lines.push(

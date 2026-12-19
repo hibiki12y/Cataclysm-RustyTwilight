@@ -20,6 +20,8 @@ fn data() -> &'static Catalog {
         Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
     })
 }
+#[path = "bn_world/boarding.rs"]
+mod boarding;
 #[path = "bn_world/native_records.rs"]
 mod native_records;
 #[path = "bn_world/travel.rs"]

@@ -1,6 +1,7 @@
 //! Optional grid vehicles. Parts retain BN mount coordinates while the vehicle
 //! rotates. All state, including parked vehicles, belongs to the campaign.
 mod assembly;
+mod boarding;
 mod data;
 mod drive;
 mod hazards;
@@ -97,6 +98,8 @@ pub(super) struct State {
     compartment_cooling: bool,
     vehicles: Vec<Vehicle>,
     boarded: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    passenger_only: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     passengers: BTreeMap<u32, [i16; 2]>,
     populated: BTreeSet<String>,
@@ -108,6 +111,15 @@ pub(super) struct Fleet {
     calendar: Calendar,
     pub(super) sight: vision::VehicleSight,
     pub(super) state: State,
+    /// Only the starting passenger may occupy a non-driving position until exit.
+    native_passenger: Option<NativePassenger>,
+}
+
+#[derive(Clone, Debug)]
+struct NativePassenger {
+    vehicle: u32,
+    position: Point,
+    locked: bool,
 }
 
 impl Vehicle {
@@ -179,7 +191,7 @@ impl Vehicle {
             .fold(0_u64, |n, d| n.saturating_add(d.size_ml))
     }
 }
-fn road(map: &Map<'_>, p: Point) -> bool {
+pub(in crate::world) fn road(map: &Map<'_>, p: Point) -> bool {
     map.standing_cost(p).is_some()
         && map.at(p).is_some_and(|c| {
             !c.terrain.flags.contains("DEEP_WATER") && !c.terrain.flags.contains("NO_FLOOR")
@@ -204,6 +216,7 @@ impl World<'_> {
             data: data.clone(),
             calendar,
             sight: Default::default(),
+            native_passenger: None,
             state: State {
                 rules: hash.finish(),
                 ..State::default()
@@ -267,6 +280,10 @@ impl World<'_> {
     }
     pub(super) fn vehicle_in_zone(&self, zone: &str, p: Point) -> Option<&Vehicle> {
         self.vehicles().find(|v| v.zone == zone && v.occupies(p))
+    }
+    /// BN allows an avatar to sit in a vehicle without taking the controls.
+    pub fn passenger_only(&self) -> bool {
+        self.fleet.as_ref().is_some_and(|f| f.state.passenger_only)
     }
     pub fn boarded_vehicle(&self) -> Option<&Vehicle> {
         self.vehicle(self.fleet.as_ref()?.state.boarded?)

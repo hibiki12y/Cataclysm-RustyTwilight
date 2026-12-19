@@ -265,6 +265,12 @@ impl Language {
                 ('a', tr("이전 조건", "Prev need")),
                 ('d', tr("다음 조건", "Next need")),
             ],
+            Mode::Move if world.passenger_only() && !mission.phase.finished() => vec![
+                ('$', tr("차량", "Vehicle")),
+                ('m', tr("지역 지도", "Overmap")),
+                ('i', tr("소지품", "Inventory")),
+                ('#', tr("날씨", "Weather")),
+            ],
             Mode::Move if world.boarded_vehicle().is_some() && !mission.phase.finished() => vec![
                 ('w', tr("가속", "Accelerate")),
                 ('s', tr("감속·후진", "Reverse")),
@@ -487,6 +493,10 @@ impl Language {
                         })
                 {
                     tabs.insert(4, ('j', tr("냉장·냉동", "Coolers")));
+                }
+                if world.passenger_only() {
+                    tabs.retain(|(key, _)| !matches!(key, 'g' | 'e' | 'm' | 'i' | 'x'));
+                    tabs[0] = ('b', tr("하차", "Exit"));
                 }
                 if world.vehicle_assembly_enabled() && world.boarded_vehicle().is_none() {
                     if crate::controls::VehicleMenu::nearby(world).is_empty() {

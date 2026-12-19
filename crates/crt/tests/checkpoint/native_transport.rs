@@ -135,3 +135,59 @@ fn linked_bn_horse_survives_a_source_free_round_trip() {
     }
     assert_eq!(back, resume(&crt, ""));
 }
+
+/// Start directly on an occupied moving bike, remove every BN file,
+/// then check the follower, battery, controls and physical cargo after restart.
+#[test]
+fn native_boarding_resumes_a_running_bike_without_replaying_board_or_start() {
+    let crt = Sandbox::new("");
+    route(&crt, -1, true);
+    for (file, kind, y) in [(FILE, "player", -6), ("border/o.-1.-1", "npcs", -5)] {
+        let path = crt.dir.join(file);
+        let source = fs::read_to_string(&path).unwrap();
+        let mut record: Value = serde_json::from_str(source.split_once('\n').unwrap().1).unwrap();
+        let driver = kind == "player";
+        let actor = if driver {
+            &mut record[kind]
+        } else {
+            &mut record[kind][0]
+        };
+        actor["abs_pos"] = json!([-61, y, -1]);
+        actor["in_vehicle"] = json!(true);
+        actor["controlling_vehicle"] = json!(driver);
+        fs::write(path, format!("# version 30\n{record}")).unwrap();
+    }
+    let path = crt.dir.join("border/maps/-1.-1.-1/-3.-1.-1.map");
+    let mut map: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let bike = &mut map[0]["vehicles"][0];
+    bike["engine_on"] = json!(true);
+    bike["velocity"] = json!(100);
+    for (index, id) in [(1, 1), (6, 2)] {
+        bike["parts"][index]["flags"] = json!(1);
+        bike["parts"][index]["passenger_id"] = json!(id);
+    }
+    fs::write(path, map.to_string()).unwrap();
+    let before = edge(&crt, "");
+    assert_eq!(before["elapsed_moves"], 0);
+    assert_eq!(
+        before["bn_import"]["current_position"],
+        json!([-61, -6, -1])
+    );
+    assert_eq!(before["boarded_vehicle"], 1);
+    assert_eq!(before["passengers"], json!([1]));
+    assert_eq!(before["vehicles"][0]["speed"], 1);
+    assert_eq!(before["vehicles"][0]["engine_on"], true);
+    let bytes = fs::read(crt.dir.join(SAVE)).unwrap();
+    assert_eq!(before, resume(&crt, ""));
+    assert_eq!(bytes, fs::read(crt.dir.join(SAVE)).unwrap());
+    let moved = resume(&crt, ".");
+    assert_eq!(moved["bn_import"]["current_position"], json!([-60, -6, -1]));
+    assert_eq!(moved["vehicles"][0]["battery_j"], 249000);
+    assert_eq!(moved["npcs"][0]["position"], json!({"x":60,"y":67}));
+    let unloaded = resume(&crt, "5$e$b$t1.");
+    assert!(unloaded["boarded_vehicle"].is_null());
+    assert_eq!(unloaded["passengers"], json!([]));
+    assert_eq!(unloaded["vehicles"][0]["cargo"], json!([]));
+    assert_eq!(instance(&unloaded, 1)["id"], "rock");
+    assert_eq!(unloaded, resume(&crt, ""));
+}

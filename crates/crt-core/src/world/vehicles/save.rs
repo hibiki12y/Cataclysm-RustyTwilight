@@ -8,6 +8,7 @@ impl World<'_> {
     pub(in crate::world) fn import_bn_fleet(
         &mut self,
         vehicles: Vec<super::Vehicle>,
+        boarding: Option<&super::super::bn_save::Boarding>,
     ) -> Result<()> {
         let mut state = self
             .fleet
@@ -17,6 +18,9 @@ impl World<'_> {
             .clone();
         ensure!(state.vehicles.is_empty(), "BN fleet requires a new map");
         state.vehicles = vehicles;
+        if let Some(record) = boarding {
+            self.seat_native_passengers(&mut state, record)?;
+        }
         // A native name and faction belong to this immutable fleet id.
         self.fleet.as_mut().expect("enabled").state.vehicles = state.vehicles.clone();
         if self.map.native.is_some() {
@@ -50,7 +54,17 @@ impl World<'_> {
             return Ok(());
         };
         ensure!(
-            saved.rules == fleet.state.rules
+            (if saved.passenger_only {
+                fleet.native_passenger.as_ref().is_some_and(|p| {
+                    saved.boarded == Some(p.vehicle)
+                        && p.position == self.player
+                        && self.active_zone() == "valley"
+                })
+            } else {
+                fleet.native_passenger.as_ref().map_or(true, |p| {
+                    self.elapsed_moves() > 0 && (!p.locked || saved.boarded != Some(p.vehicle))
+                })
+            }) && saved.rules == fleet.state.rules
                 && saved.assembly == fleet.state.assembly
                 && saved.refrigeration == fleet.state.refrigeration
                 && saved.compartment_cooling == fleet.state.compartment_cooling
@@ -202,7 +216,7 @@ impl World<'_> {
                         && driver
                         && !self.running
                         && !self.grabbed()
-                        && (!v.engine_on || v.seat(data) == Some(player)),
+                        && (!v.engine_on || !saved.passenger_only && v.seat(data) == Some(player)),
                     "invalid vehicle driver"
                 );
                 boarded = Some(v.id);

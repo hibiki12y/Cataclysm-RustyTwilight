@@ -15,6 +15,9 @@ pub(super) struct Actors {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub states: Vec<NativeMonster>,
     pub residents: Vec<Resident>,
+    /// Import only. Seat assignments are resolved before storing this record.
+    #[serde(skip)]
+    pub aboard: std::collections::BTreeSet<i32>,
     pub labels: BTreeMap<u8, String>,
 }
 
@@ -179,6 +182,9 @@ impl Nearby {
                 let attitude: i32 = field(&n, "attitude")?;
                 let mut stock = BTreeMap::new();
                 let state = ResidentState::read(&n, inventory, &mut stock)?;
+                if n["in_vehicle"] == true {
+                    area.actors.aboard.insert(id);
+                }
                 let follows = attitude == 3 && area.origin == start;
                 if attitude == 3 && !follows {
                     inventory.warnings.insert(

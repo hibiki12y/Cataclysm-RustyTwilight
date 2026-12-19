@@ -111,6 +111,7 @@ impl World<'_> {
         self.player = self.exit_square(v, self.player)?;
         let fleet = self.fleet.as_mut().expect("enabled");
         fleet.state.boarded = None;
+        fleet.state.passenger_only = false;
         for (id, offset) in std::mem::take(&mut fleet.state.passengers) {
             let from = v.position(offset).expect("registered seat");
             let to = self.exit_square(v, from)?;

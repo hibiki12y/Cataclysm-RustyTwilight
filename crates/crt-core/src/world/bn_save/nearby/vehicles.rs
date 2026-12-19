@@ -23,6 +23,8 @@ pub(super) struct RawVehicle {
     owner: Option<String>,
     old_owner: Option<String>,
     theft_time: Option<i64>,
+    #[serde(flatten)]
+    motion: super::boarding::Motion,
 }
 #[derive(Deserialize)]
 struct Part {
@@ -34,12 +36,19 @@ struct Part {
     enabled: bool,
     #[serde(default)]
     items: Vec<Value>,
+    #[serde(default)]
+    flags: i32,
+    passenger_id: Option<i32>,
+    #[serde(default)]
+    z_offset: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world::bn_save) struct Parked {
     prototype: String,
+    #[serde(skip)]
+    pub(super) motion: super::boarding::Motion,
     origin: Point,
     facing: Direction,
     parts: Vec<VehiclePart>,
@@ -84,8 +93,15 @@ impl RawVehicle {
         {
             inventory.warnings.insert("Saved vehicle ownership is displayed. Theft and faction penalties are not simulated.".into());
         }
+        // BN stores the submap position at pivot_anchor, not mount (0,0).
+        let (px, py) = match self.motion.pivot.as_deref() {
+            None => (0, 0),
+            Some([x, y] | [x, y, 0]) => (*x, *y),
+            _ => anyhow::bail!("invalid or multi-level BN vehicle pivot"),
+        };
         let mut result = Parked {
             identity,
+            motion: self.motion,
             prototype: self.prototype,
             origin: offset(at, self.posx, self.posy)?,
             facing: DIR[((self.heading.rem_euclid(360) + 22) / 45) as usize % 8],
@@ -129,7 +145,14 @@ impl RawVehicle {
                     as u16;
             let mut part = VehiclePart {
                 part: p.id,
-                offset: [p.mount_dx, p.mount_dy],
+                offset: [
+                    p.mount_dx
+                        .checked_sub(px)
+                        .context("BN vehicle pivot outside chassis")?,
+                    p.mount_dy
+                        .checked_sub(py)
+                        .context("BN vehicle pivot outside chassis")?,
+                ],
                 hp,
                 fuel: None,
                 charges: 0,
@@ -168,6 +191,13 @@ impl RawVehicle {
                     .insert("Non-fuel internal vehicle part contents omitted.".into());
             }
             let index = result.parts.len();
+            // map::unboard_vehicle clears the flag but can leave passenger_id.
+            if p.flags & 1 != 0 {
+                result
+                    .motion
+                    .claims
+                    .push((index, p.passenger_id, p.z_offset));
+            }
             if p.enabled && hp > 0 && def.cooler().is_some() {
                 result.cooling_parts.push(index);
             }
@@ -177,7 +207,7 @@ impl RawVehicle {
             }
             result.parts.push(part);
         }
-        inventory.warnings.insert("Vehicles are parked. Headings use the nearest 45 degrees and engines and lights start off.".into());
+        inventory.warnings.insert("Vehicle headings use the nearest 45 degrees. Lights start off and unattended vehicles are parked.".into());
         Ok(result)
     }
 }
@@ -231,21 +261,30 @@ impl Parked {
             world.store_cargo(item)?;
         }
         Ok(Vehicle {
+            cargo,
+            cargo_parts,
+            cooling_parts,
+            zone: world.active_zone().to_owned(),
+            ..self.chassis(id)
+        })
+    }
+    pub(super) fn chassis(&self, id: u32) -> Vehicle {
+        Vehicle {
             identity: self.identity.clone(),
             id,
             prototype: self.prototype.clone(),
-            zone: world.active_zone().to_owned(),
+            zone: String::new(),
             origin: self.origin,
             facing: self.facing,
             speed: 0,
             engine_on: false,
             lights_on: false,
             parts: self.parts.clone(),
-            cargo,
-            cargo_parts,
-            cooling_parts,
+            cargo: vec![],
+            cargo_parts: vec![],
+            cooling_parts: Default::default(),
             battery_j: self.battery_j,
             folded_item: None,
-        })
+        }
     }
 }

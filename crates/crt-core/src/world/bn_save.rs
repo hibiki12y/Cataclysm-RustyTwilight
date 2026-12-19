@@ -6,7 +6,7 @@ pub(super) mod modifiers;
 pub use modifiers::NativeModifier;
 pub(super) mod monsters;
 mod nearby;
-pub(super) use nearby::{Journal, MAX_AREAS};
+pub(super) use nearby::{Boarding, Journal, MAX_AREAS};
 mod progress;
 use super::World;
 use crate::{

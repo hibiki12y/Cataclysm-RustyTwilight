@@ -153,6 +153,7 @@ enum Revision {
     NativeTransport,
     MissionChains,
     NativeRecords,
+    NativeBoarding,
 }
 
 impl Revision {
@@ -284,6 +285,7 @@ impl Revision {
             "0.133.0" => Self::NativeTransport,
             "0.134.0" => Self::MissionChains,
             "0.135.0" => Self::NativeRecords,
+            "0.136.0" => Self::NativeBoarding,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -774,6 +776,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativeTransport => Revision::NativeTransport,
             CampaignRules::MissionChains => Revision::MissionChains,
             CampaignRules::NativeRecords => Revision::NativeRecords,
+            CampaignRules::NativeBoarding => Revision::NativeBoarding,
         };
         ensure!(
             introduced <= revision,

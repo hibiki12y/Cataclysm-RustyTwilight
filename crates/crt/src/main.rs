@@ -2146,6 +2146,9 @@ fn report(game: &Mission) -> serde_json::Value {
                 }
             }
             result["boarded_vehicle"] = json!(game.world.boarded_vehicle().map(|v| v.id));
+            if game.world.passenger_only() {
+                result["passenger_only"] = json!(true);
+            }
             result["passengers"] = json!(game
                 .world
                 .npcs()

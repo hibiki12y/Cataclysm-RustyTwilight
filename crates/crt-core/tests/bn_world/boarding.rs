@@ -1,0 +1,316 @@
+//! Native vehicle seats link three saved records. The passenger id alone
+//! can outlive an unboarding and must never confer control of the vehicle.
+use super::*;
+use crt_core::vehicles::VehicleAction::{Board, Brake, Drive, Exit, Start, Stop};
+
+fn vehicle() -> Value {
+    let part = |id: &str, item: &str, x, y| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":y});
+    let mut bike = json!({"type":"bicycle_electric","name":"Dawn","posx":5,"posy":5,
+            "faceDir":0,"pivot":[3,1,0],"velocity":358,"engine_on":true,
+            "parts":[part("xlframe_vertical_2","xlframe",3,1),part("saddle_pedal","saddle",3,1),
+                part("foot_pedals","foot_crank",3,1),part("wheel_bicycle","wheel_bicycle",4,1),
+                part("wheel_bicycle_rear","wheel_bicycle",2,1),part("seat","seat",3,2),
+                part("basketsm_bike_rear","bike_basket",2,1),
+                part("engine_electric_tiny","motor_tiny",3,1),part("small_storage_battery","small_storage_battery",3,1)]});
+    for (seat, person) in [(1, 1), (5, 2)] {
+        bike["parts"][seat]["passenger_id"] = json!(person);
+        bike["parts"][seat]["flags"] = json!(1);
+    }
+    bike["parts"][6]["items"] = json!([{"typeid":"rock","charges":1}]);
+    bike["parts"][8]["base"]["charges"] = json!(125);
+    bike
+}
+fn source(vehicle: Value, control: bool, follows: bool) -> Files {
+    let f = Files::new();
+    f.write(
+        "test.sav",
+        json!({"turn":43200,"player":{"id":1,"name":"Driver","abs_pos":[-7,-7,0],
+    "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,"active_missions":[7],
+    "in_vehicle":true,"controlling_vehicle":control}}),
+    );
+    f.write("o.-1.-1",json!({"layers":vec![json!([["field",32400]]);21],"npcs":[{
+        "name":"River","id":2,"abs_pos":[-7,-6,0],"my_fac":"no_faction","myclass":"NC_SCAVENGER",
+        "in_vehicle":true,"controlling_vehicle":false,"attitude":if follows{3}else{1},"str_max":9,
+        "chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"inv":[],"body":{"torso":{"hp_cur":50,"hp_max":88}}}]}));
+    f.map(&json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_floor",144]],"vehicles":[vehicle]}]));
+    f
+}
+fn snapshot(w: &World) -> Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+
+/// Start in motion, then coast with the same follower and actual cargo.
+/// Reconstruct the starting fleet from its serialized baseline without BN.
+#[test]
+fn native_boarding_uses_the_true_pivot_and_seat_and_keeps_the_follower() {
+    let files = source(vehicle(), true, true);
+    let save = files.load().unwrap();
+    let encoded = serde_json::to_vec(&save).unwrap();
+    drop(files);
+    let save: BnSave = serde_json::from_slice(&encoded).unwrap();
+    let mut w = start(&save);
+    let car = w.boarded_vehicle().unwrap();
+    assert_eq!(
+        (car.id, car.engine_on, car.speed, car.battery_j),
+        (1, true, 2, 125000)
+    );
+    assert_eq!(w.player(), car.origin);
+    assert_eq!(car.parts[1].offset, [0, 0]);
+    assert_eq!(car.parts[5].offset, [0, 1]);
+    assert!(!w.passenger_only() && w.is_vehicle_passenger(1));
+    assert_eq!(w.elapsed_moves(), 0);
+    let cargo = car.cargo[0];
+    let before = snapshot(&w);
+    assert!(w.vehicle_action(1, Exit).is_err());
+    assert_eq!(snapshot(&w), before);
+    w.drive_native_vehicle(Drive {
+        steer: 0,
+        throttle: 0,
+    })
+    .unwrap();
+    assert_eq!(save.world_position(w.player()), Some([-5, -7, 0]));
+    assert_eq!(
+        save.world_position(w.npc(1).unwrap().position),
+        Some([-5, -6, 0])
+    );
+    assert_eq!(w.boarded_vehicle().unwrap().battery_j, 124000);
+    let mut restored = start(&save);
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(snapshot(&restored), snapshot(&w));
+    for action in [Brake, Stop, Exit] {
+        restored.vehicle_action(1, action).unwrap();
+    }
+    assert!(!restored.is_vehicle_passenger(1));
+    assert_eq!(restored.vehicle(1).unwrap().cargo, [cargo]);
+    assert_eq!(
+        restored.item_id(restored.cargo_item(cargo).unwrap().kind),
+        "rock"
+    );
+}
+
+/// A passenger sitting at a working steering wheel cannot move the vehicle
+/// until leaving the seat and explicitly boarding as a driver.
+#[test]
+fn native_boarding_never_promotes_an_idle_passenger_on_reload() {
+    let save = source(vehicle(), false, true).load().unwrap();
+    let w = start(&save);
+    assert!(w.passenger_only());
+    let mut altered = snapshot(&w);
+    altered["vehicles"]
+        .as_object_mut()
+        .unwrap()
+        .remove("passenger_only");
+    let mut next = start(&save);
+    assert!(next
+        .restore_snapshot(
+            &serde_json::from_value(altered).unwrap(),
+            |_| unreachable!()
+        )
+        .is_err());
+    assert_eq!(snapshot(&next), snapshot(&w));
+    next.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    let car = next.boarded_vehicle().unwrap();
+    assert_eq!((car.engine_on, car.speed), (false, 0));
+    assert!(next.passenger_only());
+    for action in [
+        Start,
+        Brake,
+        Drive {
+            steer: 0,
+            throttle: 1,
+        },
+    ] {
+        assert!(next.vehicle_action(1, action).is_err());
+        assert_eq!(snapshot(&w), snapshot(&next));
+    }
+    for action in [Exit, Board, Start] {
+        next.vehicle_action(1, action).unwrap();
+    }
+    assert!(!next.passenger_only() && next.boarded_vehicle().unwrap().engine_on);
+    let mut resumed = start(&save);
+    resumed
+        .restore_snapshot(&next.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(snapshot(&next), snapshot(&resumed));
+}
+
+/// A stale id, another rider, a wrong level, a broken seat and duplicated
+/// claims must all leave the original bicycle parked and accessible on foot.
+#[test]
+fn native_boarding_ignores_stale_and_conflicting_passenger_ids() {
+    for (path, value) in [
+        ("/parts/1/flags", json!(0)),
+        ("/parts/1/passenger_id", json!(3)),
+        ("/parts/1/mount_dx", json!(2)),
+        ("/parts/5/passenger_id", json!(1)),
+    ] {
+        let mut bike = vehicle();
+        *bike.pointer_mut(path).unwrap() = value;
+        check_foot(bike);
+    }
+    let mut bike = vehicle();
+    bike["parts"][1]["z_offset"] = json!(1);
+    check_foot(bike);
+    let mut bike = vehicle();
+    bike["parts"][1]["base"]["damaged"] = json!(4000);
+    check_foot(bike);
+}
+fn check_foot(bike: Value) {
+    let save = source(bike, true, true).load().unwrap();
+    assert!(save
+        .warnings()
+        .iter()
+        .any(|s| s.contains("No matching working BN seat")));
+    let w = start(&save);
+    assert!(w.boarded_vehicle().is_none() && !w.is_vehicle_passenger(1));
+    let car = w.vehicle(1).unwrap();
+    assert!(!car.occupies(w.player()) && !car.occupies(w.npc(1).unwrap().position));
+    assert_eq!((car.speed, car.engine_on, car.cargo.len()), (0, false, 1));
+}
+
+/// Exercise both signed speed limits and contradictory saved motion.
+/// A non-follower may not be recruited just because the seat names them.
+#[test]
+fn native_boarding_bounds_motion_and_leaves_unrecruited_people_on_foot() {
+    for (velocity, expected) in [
+        (i32::MIN, -2),
+        (-149, -1),
+        (-90, -1),
+        (-89, 0),
+        (89, 0),
+        (90, 1),
+        (268, 1),
+        (269, 2),
+        (500, 3),
+        (630, 4),
+        (i32::MAX, 4),
+    ] {
+        let mut bike = vehicle();
+        bike["velocity"] = json!(velocity);
+        let save = source(bike, true, false).load().unwrap();
+        let w = start(&save);
+        let car = w.boarded_vehicle().unwrap();
+        assert_eq!(car.speed, expected);
+        assert!(car.engine_on && !w.is_vehicle_passenger(1));
+        assert!(!car.occupies(w.npc(1).unwrap().position));
+    }
+    for (key, value, passenger, engine) in [
+        ("is_locked", true, true, false),
+        ("engine_on", false, false, false),
+        ("skidding", true, false, true),
+    ] {
+        let mut bike = vehicle();
+        bike[key] = json!(value);
+        let save = source(bike, true, true).load().unwrap();
+        let w = start(&save);
+        let car = w.boarded_vehicle().unwrap();
+        assert_eq!(
+            (w.passenger_only(), car.engine_on, car.speed),
+            (passenger, engine, 0)
+        );
+    }
+}
+
+/// Neither a second occupant on the same mount nor a forged motion or
+/// passenger field may slip through the source or live snapshot validator.
+#[test]
+fn native_boarding_rejects_mismatched_sources_and_snapshots() {
+    let save = source(vehicle(), true, true).load().unwrap();
+    for (path, change) in [
+        ("seat", json!(5)),
+        ("vehicle", json!(2)),
+        ("controlling", json!(false)),
+        ("speed", json!(-3)),
+        ("passengers", json!({"2":1})),
+        ("passengers", json!({"77":5})),
+    ] {
+        let mut raw = serde_json::to_value(&save).unwrap();
+        raw["nearby"]["boarding"][path] = change;
+        assert!(
+            serde_json::from_value::<BnSave>(raw)
+                .unwrap()
+                .validate()
+                .is_err(),
+            "{path}"
+        );
+    }
+    let initial = start(&save);
+    for (path, change) in [
+        ("passenger_only", json!(true)),
+        ("passengers", json!({"1":[0,0]})),
+    ] {
+        let mut changed = snapshot(&initial);
+        changed["vehicles"][path] = change;
+        let mut target = start(&save);
+        assert!(target
+            .restore_snapshot(
+                &serde_json::from_value(changed).unwrap(),
+                |_| unreachable!()
+            )
+            .is_err());
+        assert_eq!(snapshot(&target), snapshot(&initial));
+    }
+}
+
+/// Broken links cannot grant a driver or passenger a seat, even if
+/// the part still marks it occupied. No adjacent safe exit means refusal.
+#[test]
+fn native_boarding_checks_actor_flags_and_requires_a_safe_fallback() {
+    let f = source(vehicle(), true, true);
+    for (file, key) in [("test.sav", "player"), ("o.-1.-1", "npcs")] {
+        let row = fs::read_to_string(f.0.join(file)).unwrap();
+        let mut row: Value = serde_json::from_str(row.split_once('\n').unwrap().1).unwrap();
+        if key == "player" {
+            row[key]["in_vehicle"] = json!(false);
+        } else {
+            row[key][0].as_object_mut().unwrap().remove("in_vehicle");
+        }
+        f.write(file, row);
+    }
+    let save = f.load().unwrap();
+    let w = start(&save);
+    assert!(w.boarded_vehicle().is_none() && !w.is_vehicle_passenger(1));
+    let bike = w.vehicle(1).unwrap();
+    assert!(!bike.occupies(w.player()) && !bike.occupies(w.npc(1).unwrap().position));
+    let traps = [(4, 4), (5, 4), (6, 4), (4, 6), (6, 6)].map(|(x, y)| json!([x, y, "tr_beartrap"]));
+    f.map(
+        &json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_floor",144]],
+        "vehicles":[vehicle()],"traps":traps}]),
+    );
+    let error = f.load().unwrap_err();
+    assert!(
+        error.to_string().contains("no safe adjacent exit"),
+        "{error:#}"
+    );
+}
+
+/// A locked driver's seat remains unavailable after a passenger gets out
+/// and reloads. Unknown parts in a serialized source fail before power lookup.
+#[test]
+fn native_boarding_checks_locks_and_part_ids_on_restore() {
+    let mut bike = vehicle();
+    bike["is_locked"] = json!(true);
+    let save = source(bike, true, true).load().unwrap();
+    let mut w = start(&save);
+    assert!(w.passenger_only());
+    w.vehicle_action(1, Exit).unwrap();
+    let mut resumed = start(&save);
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert!(resumed.vehicle_action(1, Board).is_err());
+    assert_eq!(snapshot(&w), snapshot(&resumed));
+
+    let save = source(vehicle(), true, true).load().unwrap();
+    let mut raw = serde_json::to_value(save).unwrap();
+    raw["nearby"]["fleet"][0]["parts"][0]["part"] = json!("missing_native_part");
+    let bad: BnSave = serde_json::from_value(raw).unwrap();
+    let mut w = bad.build_nearby(data()).unwrap();
+    w.import_bn_save(&bad).unwrap();
+    w.enable_vehicles(data().vehicle_catalog().unwrap(), bad.calendar())
+        .unwrap();
+    assert!(bad.populate_nearby(&mut w).is_err());
+}

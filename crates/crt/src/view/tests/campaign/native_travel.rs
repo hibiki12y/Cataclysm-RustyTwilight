@@ -3,6 +3,10 @@ use serde_json::json;
 use std::fs;
 
 fn border(name: &str, riding: bool) -> Session<'static> {
+    border_with_passenger(name, riding, false)
+}
+
+fn border_with_passenger(name: &str, riding: bool, passenger: bool) -> Session<'static> {
     let (data, maps) = populated_catalog();
     let dir = std::env::temp_dir().join(format!("crt-crossing-{name}-{}", std::process::id()));
     let path = dir.join("traveler.sav");
@@ -12,6 +16,10 @@ fn border(name: &str, riding: bool) -> Session<'static> {
         "id":1,"name":"Explorer","abs_pos":[-61,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
         "stamina":8000
     }});
+    if passenger {
+        survivor["player"]["in_vehicle"] = json!(true);
+        survivor["player"]["controlling_vehicle"] = json!(false);
+    }
     if riding {
         survivor["player"]["skills"] = json!({"survival":4});
         survivor["active_monsters"] =
@@ -19,8 +27,13 @@ fn border(name: &str, riding: bool) -> Session<'static> {
     }
     fs::write(&path, format!("# version 30\n{survivor}")).unwrap();
     for x in -3i32..=0 {
-        let cells = json!([{"version":30,"coordinates":[x*2,-1,0],"terrain":[["t_floor",144]]},
+        let mut cells = json!([{"version":30,"coordinates":[x*2,-1,0],"terrain":[["t_floor",144]]},
             {"version":30,"coordinates":[x*2+1,-1,0],"terrain":[["t_floor",144]]}]);
+        if x == -3 && passenger {
+            cells[0]["vehicles"] = json!([{"type":"bicycle_electric","posx":11,"posy":5,"faceDir":0,
+                "parts":[{"id":"saddle_pedal","base":{"typeid":"saddle"},"mount_dx":0,"mount_dy":0,
+                    "flags":1,"passenger_id":1}]}]);
+        }
         fs::write(
             dir.join(format!("maps/{}.-1.0/{x}.-1.0.map", x.div_euclid(32))),
             cells.to_string(),
@@ -133,4 +146,25 @@ fn native_transport_rider_keeps_the_mount_and_correct_return_hint() {
     s.replay("a").unwrap();
     assert!(s.mission.world.is_riding());
     assert_eq!(s.mission.world.active_zone(), "valley");
+}
+
+/// A native passenger must see how to get out at both terminal widths,
+/// even on a seat which normally exposes the driving keys.
+#[test]
+fn native_boarding_passenger_has_exit_instead_of_driving_prompts() {
+    let mut s = border_with_passenger("passenger", false, true);
+    assert!(s.mission.world.passenger_only());
+    screens(&s, |lang, screen| {
+        assert!(screen.contains(lang.text("동승", "Passenger")), "{screen}");
+        assert!(screen.contains(lang.text("$B 하차", "$B exit")), "{screen}");
+        assert!(!screen.contains(lang.text("5 제동", "5 brake")), "{screen}");
+    });
+    s.replay("$").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(screen.contains(lang.text("B 하차", "B exit")), "{screen}");
+        assert!(!screen.contains("W/S"), "{screen}");
+    });
+    s.replay("b").unwrap();
+    assert!(s.mission.world.boarded_vehicle().is_none());
+    assert!(!s.mission.world.passenger_only());
 }

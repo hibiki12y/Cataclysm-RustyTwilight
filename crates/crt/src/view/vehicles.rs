@@ -165,7 +165,11 @@ impl View {
             line(&format!(
                 "{}   {}   {}",
                 tr("차량", "VEHICLE"),
-                lang.vehicle_tab(menu.input),
+                if world.passenger_only() && menu.input == Drive {
+                    tr("동승", "Passenger")
+                } else {
+                    lang.vehicle_tab(menu.input)
+                },
                 tr("일시 정지", "PAUSED")
             )),
         );
@@ -298,33 +302,39 @@ impl View {
                     lines[4] = self.paint(RUST, line(&text));
                 }
             }
-            lines.extend([
-                self.paint(
-                    AMBER,
-                    line(
-                        if world.compartment_cooling_enabled()
-                            && holds.iter().any(|h| h.cooling.is_some())
-                        {
-                            tr(
-                                "B 승하차  E 시동  L 조명  J 냉장·냉동",
-                                "B board/exit  E engine  L lights  J coolers",
-                            )
-                        } else {
-                            tr(
-                                "B 승하차   E 시동 전환   L 조명",
-                                "B board / exit   E engine   L lights",
-                            )
-                        },
+            if world.passenger_only() {
+                lines.push(self.paint(AMBER, line(tr("B 하차   L 조명", "B exit   L lights"))));
+            } else {
+                lines.extend([
+                    self.paint(
+                        AMBER,
+                        line(
+                            if world.compartment_cooling_enabled()
+                                && holds.iter().any(|h| h.cooling.is_some())
+                            {
+                                tr(
+                                    "B 승하차  E 시동  L 조명  J 냉장·냉동",
+                                    "B board/exit  E engine  L lights  J coolers",
+                                )
+                            } else {
+                                tr(
+                                    "B 승하차   E 시동 전환   L 조명",
+                                    "B board / exit   E engine   L lights",
+                                )
+                            },
+                        ),
                     ),
-                ),
-                line(tr(
-                    "W/S 가속·후진   A/D 회전   . 관성 주행",
-                    "W/S accelerate/reverse   A/D turn   . coast",
-                )),
-                line(tr(
-                    "5 제동   정차 후에만 차량 작업 가능",
-                    "5 brake   Stop before working on the vehicle.",
-                )),
+                    line(tr(
+                        "W/S 가속·후진   A/D 회전   . 관성 주행",
+                        "W/S accelerate/reverse   A/D turn   . coast",
+                    )),
+                    line(tr(
+                        "5 제동   정차 후에만 차량 작업 가능",
+                        "5 brake   Stop before working on the vehicle.",
+                    )),
+                ]);
+            }
+            lines.extend([
                 rule.clone(),
                 line(tr(
                     "O 싣기   T 꺼내기   F 주유",
@@ -334,11 +344,13 @@ impl View {
                     "C 차량 → 전지   U 전지 → 차량",
                     "C vehicle → cell   U cell → vehicle",
                 )),
-                line(tr(
+            ]);
+            if !world.passenger_only() {
+                lines.push(line(tr(
                     "M 수리   X 분리   I 설치",
                     "M repair   X remove   I install",
-                )),
-            ]);
+                )));
+            }
             for (kind, label) in [
                 (Cooling::Fridge, tr("Y 냉장", "Y fridge")),
                 (Cooling::Freezer, tr("K 냉동", "K freezer")),
@@ -514,7 +526,12 @@ impl View {
             )));
         } else {
             if menu.input != Drive {
-                lines.push(line(if menu.input == Coolers {
+                lines.push(line(if world.passenger_only() {
+                    tr(
+                        "J/K 선택   숫자 행   . 실행   G 차량",
+                        "J/K select   number row   . confirm   G vehicle",
+                    )
+                } else if menu.input == Coolers {
                     tr(
                         "J/K 선택   숫자 행   . 전원 전환   G 운전",
                         "J/K select   number row   . toggle   G drive",

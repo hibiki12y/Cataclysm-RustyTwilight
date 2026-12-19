@@ -91,6 +91,10 @@ impl World<'_> {
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
         let aboard = self.boarded_vehicle().map(|v| v.id);
         ensure!(
+            !self.passenger_only() || !matches!(action, Start | Stop | Brake | Drive { .. }),
+            "passenger seat has no driving controls"
+        );
+        ensure!(
             !self.grabbed() || matches!(action, Brake | Stop),
             "break the grab first"
         );
@@ -110,6 +114,14 @@ impl World<'_> {
         let mut turns = 1;
         match action {
             Board => {
+                ensure!(
+                    !self
+                        .fleet
+                        .as_ref()
+                        .and_then(|f| f.native_passenger.as_ref())
+                        .is_some_and(|p| p.locked && p.vehicle == id),
+                    "saved vehicle controls are locked"
+                );
                 ensure!(!self.is_riding(), "dismount first");
                 ensure!(self.webbed() == 0, "escape the web first");
                 ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");

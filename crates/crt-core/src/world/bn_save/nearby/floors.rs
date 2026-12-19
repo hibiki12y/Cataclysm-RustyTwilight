@@ -167,6 +167,13 @@ impl BnSave {
                 },
                 "invalid BN monster state"
             );
+            if let Some(record) = &area.boarding {
+                ensure!(
+                    i == 0 && self.includes_floors(),
+                    "unexpected BN vehicle occupants"
+                );
+                record.validate(area, self.position.context("missing driver position")?)?;
+            }
             for car in &area.fleet {
                 ensure!(
                     self.includes_actors() || car.identity.is_none(),
@@ -262,7 +269,7 @@ impl BnSave {
             w.enter_zone("valley", None)?;
         }
         w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
-        w.import_bn_fleet(fleet)?;
+        w.import_bn_fleet(fleet, start.boarding.as_ref())?;
         if let Some(wiring) = &self.wiring {
             w.enable_native_networks(wiring)?;
         }

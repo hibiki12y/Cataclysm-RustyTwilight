@@ -243,6 +243,8 @@ impl Start<'_> {
                     || (self.campaign_rules >= CampaignRules::Neighborhood
                         && save.includes_native_records()
                             == (self.campaign_rules >= CampaignRules::NativeRecords)
+                        && (!save.includes_native_boarding()
+                            || self.campaign_rules >= CampaignRules::NativeBoarding)
                         && save.includes_native_followups()
                             == (self.campaign_rules >= CampaignRules::NativeFollowups)
                         && save.includes_native_targets()

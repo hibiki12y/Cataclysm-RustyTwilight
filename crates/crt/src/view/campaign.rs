@@ -140,6 +140,11 @@ impl View {
         if game.world.senses_enabled() {
             lines.extend(self.senses_hud(&game.world));
         }
+        if game.world.passenger_only() {
+            lines.push(tr("동승 중", "Passenger aboard").into());
+            lines.push(tr("$B 하차", "$B exit").into());
+            return lines;
+        }
         if game.native_driver() {
             lines.push(tr("BN 경계는 동서남북", "N/E/S/W at BN borders").into());
             lines.push(tr("직진 또는 후진", "Forward or reverse").into());
@@ -353,7 +358,9 @@ impl View {
             }
             lines.push(String::new());
             let driving = game.native_driver();
-            if driving {
+            if game.world.passenger_only() {
+                lines.push(tr("동승 중   $B 하차", "Passenger   $B exit").into());
+            } else if driving {
                 lines.push(
                     tr(
                         "저장된 경계는 동서남북으로 직진 또는 후진",
