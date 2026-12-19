@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.179.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.180.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2082,6 +2082,23 @@ cargo run --quiet --locked -- --load pup-v179.json --replay . --save dog-v179.js
 
 [구역 재개](crt-core/src/world/lifecycle/native.rs)에서는 휴면 중 지난 기한을 따라 여러 번 진화할 수 있습니다. 같은 종이 다시 뽑혀도 다음 기한을 누적합니다. 처음 불러올 때 체력이 0으로 줄어든 개체도 원래 슬롯을 보존합니다. 난수는 원래 위치와 기한을 바탕으로 개체별로 계산하므로 BN의 전역 난수 순서와 다를 수 있습니다. [회귀 시험](crt-core/tests/bn_world/evolution.rs)은 설정이 없을 때와 진화를 끈 경우, 첫 활성화와 자정, 저장 직후의 중복 처리를 확인합니다.
 
+## 이미 잡은 고양이 데려오기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 클레어의 고양이가 이미 닭장 안에 있습니다. 아래 명령으로 산장 앞에서 저장한 뒤 클레어에게 돌아갑니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/cats_caged/test.sav --seed 42 --replay '' --save held-v180.json
+cargo run --quiet --locked -- --load held-v180.json --replay-file crates/docs/bring-cat.keys --save home-v180.json
+```
+
+첫 번째 결과의 `item_instances`에서 2번 닭장의 `caged_cat`을 보세요. 고양이의 체력은 12이며 닭장을 합쳐 4.25kg입니다. 두 번째 결과에서는 고양이가 클레어 옆에 있고 빈 닭장은 250g입니다. 고양이와 닭장의 부피를 따로 더하지 않습니다.
+
+[원본 닭장 읽기](crt-core/src/world/bn_save/cages.rs)는 생존자의 최상위 소지품에 있는 `chicken_cage`와 그 안의 `item_vars.contained_json`을 연결합니다. 현재 지원하는 대상은 진행 중인 클레어의 고양이 구조 의뢰와 연결된 살아 있는 `mon_cat`입니다. 불러올 때 원래 위치, 임무 번호나 체력이 잘못됐거나 같은 개체가 지도에 남아 있으면 거부합니다.
+
+[운반과 방생](crt-core/src/world/community/events/horde/packs/carrier/contained.rs)은 물건 번호를 따라갑니다. 표시용 무게 대신 몸무게와 실제 장비 무게를 사용합니다. 원본과 같이 밧줄과 전지는 장비 무게에서 제외합니다. 방패를 든 채 한 손으로 잡은 닭장이 너무 무거워질 때는 다른 빈 닭장을 찾습니다. 예제에서 돌아와 보고하기까지 28,500 행동점이 듭니다.
+
+[파손과 소모 검사](crt-core/src/world/community/field/tests/claims/animals/carriers/payload.rs)는 제작과 납품에서 빈 닭장을 먼저 고릅니다. CRT에서는 가득 찬 닭장이 무기로 쓰이다가 부서지면 추가 시간을 쓰지 않고 같은 고양이가 인접한 빈칸으로 나옵니다. 주위가 전부 막혀 있으면 나올 곳이 생길 때까지 닭장을 최대 손상 상태로 유지합니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3160,7 +3177,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.179.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.178.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.180.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.179.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

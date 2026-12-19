@@ -99,6 +99,11 @@ impl World<'_> {
             }
             return Some(false);
         }
+        if let Some((uid, _)) = self.caged_cat(id) {
+            // If every adjacent square is blocked, leave the occupied
+            // carrier at maximum damage until there is room to escape.
+            self.spill_caged_cat(uid)?;
+        }
         if self.items.weapon == Some(id) {
             self.items.equip_weapon(None);
         }

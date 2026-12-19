@@ -15,6 +15,8 @@ from tempfile import TemporaryDirectory
 
 GENERATOR = Path(__file__).resolve().with_name("demo-worlds.py")
 
+CAT_RETURN = "w" * 10 + "a" * 273 + '"e."c.'
+
 # Loaded characters and unfinished menus from the player guide. Replay the
 # second part in a fresh process with no access to the original BN world.
 # Each entry specifies keys before saving, keys after loading and start options.
@@ -62,14 +64,15 @@ CASES = {
     "wolves_road": ('"m', '""a."m', ["--seed", "42"]),
     "cats_road": (
         '"a.' + "d" * 273 + "s" * 10 + '"e.',
-        "w" * 10 + "a" * 273 + '"e."c.',
+        CAT_RETURN,
         ["--seed", "42"],
     ),
     "cats_assigned": (
         "d" * 273 + "s" * 10 + '"e.',
-        "w" * 10 + "a" * 273 + '"e."c.',
+        CAT_RETURN,
         ["--seed", "42"],
     ),
+    "cats_caged": ("", CAT_RETURN, ["--seed", "42"]),
     "wolves": ('"m', '"d"mc."n', ["--seed", "317"]),
     "cats": ('"m', "c.", ["--seed", "317"]),
     "dog": ('"m', "u.", ["--seed", "317"]),
@@ -1161,26 +1164,31 @@ def check_world(binary, data, directory, source):
             and not continued["monsters"]
         ):
             raise RuntimeError("the forest hunt should only begin on acceptance")
-    if name in {"cats_road", "cats_assigned"}:
-        # The imported assignment has a single pending spawn and no acceptance turn.
-        assigned = name == "cats_assigned"
+    if name in {"cats_road", "cats_assigned", "cats_caged"}:
+        # All three paths leave the cabin with one cat. A BN checkpoint
+        # that already includes a full cage spends no turn on capture.
+        elapsed = {"cats_road": 28500, "cats_assigned": 28400, "cats_caged": 0}[name]
         (cat,) = continued["monsters"]
 
         def cage(state):
-            return [
-                i["instance"]
-                for i in state["item_instances"]
-                if i["id"] == "chicken_cage"
-            ]
+            (carrier,) = (
+                i for i in state["item_instances"] if i["id"] == "chicken_cage"
+            )
+            return carrier
 
+        full, empty = cage(initial), cage(continued)
         if not (
             initial["bn_import"]["current_position"] == [2683, 2421, 0]
-            and initial["elapsed_moves"] == (28400 if assigned else 28500)
-            and len(initial["monsters"]) == (0 if assigned else 5)
+            and initial["elapsed_moves"] == elapsed
+            and len(initial["monsters"]) == (5 if name == "cats_road" else 0)
             and all(m["id"] == "mon_cat" for m in initial["monsters"])
-            and cage(initial) == cage(continued) == [2]
+            and full["instance"] == empty["instance"] == 2
+            and full["caged_cat"] == {"id": "mon_cat", "native_uid": 7, "hp": 12}
+            and full["weight_mg"] == 4250000
+            and "caged_cat" not in empty
+            and empty["weight_mg"] == 250000
             and continued["bn_import"]["current_position"] == [2410, 2411, 0]
-            and continued["elapsed_moves"] == (56900 if assigned else 57000)
+            and continued["elapsed_moves"] == elapsed + 28500
             and cat["id"] == "mon_cat"
             and cat["hp"] == 12
             and continued["npcs"][0]["quest"]["native_uid"] == 7

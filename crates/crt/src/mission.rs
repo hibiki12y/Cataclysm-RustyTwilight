@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_cages()
+                            == (self.campaign_rules >= CampaignRules::NativeCages)
                         && save.includes_native_evolution()
                             == (self.campaign_rules >= CampaignRules::NativeEvolution)
                         && save.includes_native_carriers()
@@ -818,8 +820,13 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::NativeDogs {
                     game.world.enable_native_rescue_dogs()?;
                 }
-                if self.campaign_rules >= CampaignRules::NativeCarriers && nearby.is_some() {
-                    game.world.enable_native_cat_carriers()?;
+                if let Some(save) = nearby {
+                    if self.campaign_rules >= CampaignRules::NativeCarriers {
+                        game.world.enable_native_cat_carriers()?;
+                    }
+                    if self.campaign_rules >= CampaignRules::NativeCages {
+                        game.world.enable_native_caged_animals(save)?;
+                    }
                 }
             }
             if self.wandering_hordes {

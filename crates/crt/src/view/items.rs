@@ -13,8 +13,12 @@ use crate::mission::Mission;
 impl View {
     /// A loose pack and a detached magazine are each one physical object.
     /// Show their actual remaining rounds in both inventory lists.
+    /// Label a caged cat only on the carrier that currently holds it.
     pub(super) fn item_quantity(&self, game: &Mission, it: ItemInstance) -> String {
         let world = &game.world;
+        if world.caged_cat(it.id).is_some() {
+            return self.language.text("고양이 1마리", "1 cat").into();
+        }
         if world.ranged_enabled() {
             if let Some((ammo, rounds)) = world.magazine_load(it.id) {
                 return format!("{} ×{rounds}", fit_name(world.item_id(ammo), 10));
@@ -225,6 +229,7 @@ impl View {
                     .is_some_and(|def| def.container.is_some())
                     || (power_controls && world.battery(it.id).is_some())
                     || world.gas_mask(it.id).is_some()
+                    || world.caged_cat(it.id).is_some()
                     || (!nearby && world.can_blow_dog_whistle(it.id))
             });
         // Keep the page stable when moving between a meal, a drink and
@@ -543,7 +548,14 @@ impl View {
                 .and_then(|it| self.liquid_label(&session.mission, it.id))
                 .unwrap_or_default();
             if menu.pour_from.is_none() && !menu.editing && !menu.aiming {
-                if let Some((it, mask)) = selected.and_then(|it| Some((it, world.gas_mask(it.id)?)))
+                if let Some((uid, hp)) = selected.and_then(|it| world.caged_cat(it.id)) {
+                    contents = format!(
+                        "{} · HP {hp} · {} #{uid}",
+                        tr("닭장에 고양이 있음", "Cat in cage"),
+                        tr("의뢰", "Mission")
+                    );
+                } else if let Some((it, mask)) =
+                    selected.and_then(|it| Some((it, world.gas_mask(it.id)?)))
                 {
                     let preview;
                     let status = if mask.active && it.equipped {
@@ -722,6 +734,14 @@ impl View {
                 .unwrap_or_default();
             source = format!("{} #{from}   {contents}", tr("출발 용기", "From"));
             &source
+        } else if !menu.editing
+            && !menu.aiming
+            && selected.is_some_and(|it| world.caged_cat(it.id).is_some())
+        {
+            tr(
+                "닭장을 분해하거나 수리하려면 먼저 방생하세요.",
+                "Release the cat before dismantling or repair.",
+            )
         } else if let Some((key, moves)) = pending {
             source = format!(
                 "{key} {} {:.2}s",

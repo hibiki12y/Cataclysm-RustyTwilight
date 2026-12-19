@@ -1,5 +1,6 @@
 //! A carrier keeps one living member of Claire's litter outside both
 //! populations. Its original quest tag survives release in another area.
+mod contained;
 mod originals;
 use super::{State, World, CATS, PACK_SIZE};
 use crate::{
@@ -41,6 +42,8 @@ struct Release {
     )]
     zone: Option<String>,
     when: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    broken: bool,
 }
 
 impl CatTrip {
@@ -74,9 +77,16 @@ impl State {
     pub(in crate::world::community) fn check_cat_cages(&self, world: &World<'_>) -> Result<()> {
         for trip in self.cat_trips.values() {
             ensure!(
-                world
-                    .mission_item_kind(trip.cage)
-                    .map_or(trip.released.is_some(), |id| id == CAGE),
+                if trip.released.as_ref().is_some_and(|r| r.broken) {
+                    self.events
+                        .as_ref()
+                        .is_some_and(|e| e.contained_rules.is_some())
+                        && world.mission_item_kind(trip.cage).is_none()
+                } else {
+                    world
+                        .mission_item_kind(trip.cage)
+                        .map_or(trip.released.is_some(), |id| id == CAGE)
+                },
                 "invalid cat carrier"
             );
         }
@@ -107,15 +117,6 @@ impl<'a> World<'a> {
         {
             return None;
         }
-        let cage = self
-            .instances()
-            .find(|i| {
-                i.position.is_none()
-                    && self.item_id(i.kind) == CAGE
-                    && self.conjuration(i.id).is_none()
-                    && !self.occupied_carrier(i.id)
-            })?
-            .id;
         self.monsters().iter().enumerate().find_map(|(index, m)| {
             if m.kind.id() != "mon_cat"
                 || distance(m.position, self.player) != 1
@@ -131,6 +132,7 @@ impl<'a> World<'a> {
                 return None;
             }
             let (uid, origin) = self.animal_tag(&c.state, self.active_zone(), m)?;
+            let cage = self.empty_cat_carrier(uid, origin)?;
             if m.native.is_some() {
                 let cat = c.original_cats.as_ref()?.get(&(uid, origin))?;
                 if cat.zone != self.active_zone() || cat.slot != m.spawn_index {
@@ -201,40 +203,58 @@ impl<'a> World<'a> {
                 );
             }
             Move::Release => {
-                let trip = c.state.cat_trips.get_mut(&uid).expect("captured cat");
-                let original = c
-                    .original_cats
-                    .as_ref()
-                    .and_then(|cats| cats.get(&(uid, trip.origin)));
-                let mut actor = if let Some(cat) = original {
-                    let mut actor = cat.actor(self.map.catalog(), at)?;
-                    if cat.zone != zone {
-                        self.lifecycle
-                            .as_mut()
-                            .context("missing cat migration")?
-                            .migrate(&cat.zone, &zone, &mut actor);
-                    }
-                    actor
-                } else {
-                    let site = c.pack_sites.get(CATS).context("missing cat site")?;
-                    let wave = (trip.slot - site.slots.first) / PACK_SIZE;
-                    site.actors(self.map.catalog(), wave)?
-                        .into_iter()
-                        .find(|m| m.spawn_index == trip.slot)
-                        .context("missing cat")?
-                };
-                actor.hp = trip.hp;
-                actor.position = at;
-                if let Some(timers) = &trip.timers {
-                    actor.timers.clone_from(timers);
-                }
-                super::super::place(&mut self.zombies, vec![actor])?;
-                trip.released = Some(Release {
-                    zone: original.is_none().then_some(zone),
-                    when: self.elapsed_moves,
-                });
+                self.release_carried_cat(uid, at, &zone, false)?;
             }
         }
+        Ok(())
+    }
+
+    /// Destruction is part of the strike, so spilling the occupant
+    /// must not advance the clock again or require a conversation.
+    pub(in crate::world) fn spill_caged_cat(&mut self, uid: i32) -> Option<()> {
+        let at = self.near_free(self.player, 1)?;
+        let zone = self.active_zone().to_owned();
+        let mut next = self.clone();
+        next.release_carried_cat(uid, at, &zone, true).ok()?;
+        *self = next;
+        Some(())
+    }
+
+    fn release_carried_cat(&mut self, uid: i32, at: Point, zone: &str, broken: bool) -> Result<()> {
+        let c = self.community.as_mut().expect("native cat");
+        let trip = c.state.cat_trips.get_mut(&uid).expect("captured cat");
+        let original = c
+            .original_cats
+            .as_ref()
+            .and_then(|cats| cats.get(&(uid, trip.origin)));
+        let mut actor = if let Some(cat) = original {
+            let mut actor = cat.actor(self.map.catalog(), at)?;
+            if cat.zone != zone {
+                self.lifecycle
+                    .as_mut()
+                    .context("missing cat migration")?
+                    .migrate(&cat.zone, zone, &mut actor);
+            }
+            actor
+        } else {
+            let site = c.pack_sites.get(CATS).context("missing cat site")?;
+            let wave = (trip.slot - site.slots.first) / PACK_SIZE;
+            site.actors(self.map.catalog(), wave)?
+                .into_iter()
+                .find(|m| m.spawn_index == trip.slot)
+                .context("missing cat")?
+        };
+        actor.hp = trip.hp;
+        actor.position = at;
+        if let Some(timers) = &trip.timers {
+            actor.timers.clone_from(timers);
+        }
+        super::super::place(&mut self.zombies, vec![actor])?;
+        trip.released = Some(Release {
+            zone: original.is_none().then(|| zone.to_owned()),
+            when: self.elapsed_moves,
+            broken,
+        });
         Ok(())
     }
 
@@ -256,6 +276,7 @@ impl<'a> World<'a> {
                 .original_cats
                 .as_ref()
                 .and_then(|cats| cats.get(&(uid, trip.origin)));
+            let imported = original.is_some_and(|cat| cat.initial.is_some());
             let (zone, accepted) = if let Some(cat) = original {
                 ensure!(cat.slot == trip.slot, "incorrect original cat");
                 (cat.zone.as_str(), 0)
@@ -269,8 +290,9 @@ impl<'a> World<'a> {
                 (site.zone.as_str(), offer.at)
             };
             ensure!(
-                trip.caught_at < self.elapsed_moves
-                    && events.no_earlier_report(uid, trip.caught_at + 1)
+                (imported
+                    || (trip.caught_at < self.elapsed_moves
+                        && events.no_earlier_report(uid, trip.caught_at + 1)))
                     && trip.cage > 0
                     && trip.cage <= self.items.last_id
                     && saved
@@ -300,8 +322,9 @@ impl<'a> World<'a> {
             self.check_cat_timers(trip, source, actor)?;
             if let Some(release) = &trip.released {
                 ensure!(
-                    trip.caught_at < release.when
-                        && release.when < self.elapsed_moves
+                    (imported || trip.caught_at < release.when)
+                        && (release.when < self.elapsed_moves
+                            || (release.broken && release.when == self.elapsed_moves))
                         && release.zone.is_none() == original.is_some(),
                     "invalid cat release"
                 );

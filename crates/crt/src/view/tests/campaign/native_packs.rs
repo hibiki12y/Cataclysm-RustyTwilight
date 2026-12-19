@@ -7,6 +7,7 @@ enum Loadout {
     Empty,
     Backpack,
     AssignedCat,
+    CagedCat,
 }
 
 /// The giver offers one job. The only saved forest is 16 tiles away
@@ -39,10 +40,23 @@ fn pack_session(job: &str, complete: bool, loadout: Loadout) -> Session<'static>
     let mut master = json!({"next_mission_id":8,"active_missions":[{"uid":7,
         "type_id":job,"npc_id":2,"player_id":-1,"status":"yet_to_start",
         "deadline":0,"target_npc_id":-1}]});
-    let assigned = matches!(loadout, Loadout::AssignedCat);
-    if assigned {
+    if matches!(loadout, Loadout::AssignedCat | Loadout::CagedCat) {
         source["player"]["active_missions"] = json!([7]);
         source["player"]["inv"] = json!([{"typeid":"chicken_cage"}]);
+        if matches!(loadout, Loadout::CagedCat) {
+            source["player"]["abs_pos"] = json!([2683, 2421, 0]);
+            let cat = json!({"typeid":"mon_cat","mission_id":7,"pos_abs":[2684,2422,0],
+                "hp":9,"speed":150,"friendly":0,"dead":false,"inv":[],
+                "special_attacks":{"scratch":{"cooldown":0,"enabled":true}}});
+            source["player"]["inv"].as_array_mut().unwrap().push(json!({
+                "typeid":"chicken_cage","item_vars":{"contained_json":cat.to_string(),
+                "contained_name":"shorthair cat","name":"chicken cage holding shorthair cat",
+                "weight":"4250000"}}));
+            source["player"]["inv"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"typeid":"hacksaw"}));
+        }
         region["npcs"][0]["chatbin"] = json!({"first_topic":"TALK_NPC_EVAC_SURVIVOR",
             "missions_assigned":[7],"mission_selected":7});
         let record = &mut master["active_missions"][0];
@@ -66,7 +80,7 @@ fn pack_session(job: &str, complete: bool, loadout: Loadout) -> Session<'static>
             chunks.push(json!({"version":30,"coordinates":[2*x+i%2,200+i/2,0],
                 "terrain":[["t_floor",144]]}));
         }
-        if assigned && x == 111 {
+        if matches!(loadout, Loadout::AssignedCat) && x == 111 {
             chunks[3]["spawns"] = json!([["mon_cat", 1, 8, 10, -1, 7, false, "NONE"]]);
         }
         fs::write(
@@ -234,4 +248,91 @@ fn carry_cat_home(mut s: Session<'static>) {
     );
     s.replay("c.").unwrap();
     assert_eq!(s.mission.community_report().unwrap().received, 1);
+}
+
+fn cannot_dismantle_full_cage(game: &mut Session) {
+    screens(game, |lang, page| {
+        assert!(!lang.actions(game).1.iter().any(|(key, _)| *key == 'z'));
+        assert!(
+            page.contains(lang.text("먼저 방생하세요.", "Release the cat before dismantling")),
+            "{page}"
+        );
+    });
+    let before = game.mission.world.elapsed_moves();
+    assert!(game.key('z').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert_eq!(game.mission.world.caged_cat(3), Some((7, 9)));
+}
+
+/// Bring an injured cat from a BN cage. Only the full carrier shows the
+/// cat in either item list, even after a reload with the cage on the floor.
+#[test]
+fn an_imported_cat_stays_with_its_own_cage_until_release() {
+    let (data, maps) = populated_catalog();
+    let mut s = pack_session("MISSION_ISHERWOOD_CLAIRE_3", true, Loadout::CagedCat);
+    let label = (
+        "닭장에 고양이 있음 · HP 9 · 의뢰 #7",
+        "Cat in cage · HP 9 · Mission #7",
+    );
+    s.replay("m").unwrap();
+    shows(&s, &[("고양이 든 닭장 #3", "Cat in cage #3")]);
+    s.replay("m;2").unwrap();
+    screens(&s, |lang, page| {
+        assert!(!page.contains(lang.text(label.0, label.1)), "{page}");
+    });
+    // A hacksaw makes the empty lookalike a valid disassembly target.
+    let bytes = crate::checkpoint::encode(data, &s).unwrap();
+    let mut spare = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    spare.replay("z").unwrap();
+    assert!(spare.mission.world.instance(2).is_none());
+    assert_eq!(spare.mission.world.caged_cat(3), Some((7, 9)));
+    s.replay("s").unwrap();
+    cannot_dismantle_full_cage(&mut s);
+    shows(&s, &[label, ("고양이 1마리", "1 cat"), ("> #3", "> #3")]);
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    s.replay(".m").unwrap();
+    shows(
+        &s,
+        &[("고양이가 든 닭장 회수 #3", "Retrieve the cat in cage #3")],
+    );
+    s.replay("m,3").unwrap();
+    shows(&s, &[label]);
+    let bytes = crate::checkpoint::encode(data, &s).unwrap();
+    let mut resumed = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    for game in [&mut s, &mut resumed] {
+        shows(game, &[label]);
+        cannot_dismantle_full_cage(game);
+        let report = crate::report(&game.mission);
+        let cages: Vec<_> = report["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|it| it["id"] == "chicken_cage")
+            .collect();
+        assert_eq!(cages.len(), 2);
+        assert!(cages
+            .iter()
+            .any(|it| it["instance"] == 2 && it.get("caged_cat").is_none()));
+        assert!(cages.iter().any(|it| it["instance"] == 3
+            && it["caged_cat"] == json!({"id":"mon_cat","native_uid":7,"hp":9})));
+        game.replay(".").unwrap();
+        game.replay(&"w".repeat(10)).unwrap();
+        game.replay(&"a".repeat(273)).unwrap();
+        game.replay("\"e.;3").unwrap();
+        screens(game, |lang, page| {
+            assert!(!page.contains(lang.text("고양이 1마리", "1 cat")), "{page}");
+            assert!(!page.contains(lang.text(label.0, label.1)), "{page}");
+        });
+        let report = crate::report(&game.mission);
+        assert!(report["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|it| it.get("caged_cat").is_none()));
+        assert_eq!(report["monsters"][0]["hp"], 9);
+    }
+    assert_eq!(
+        crate::checkpoint::encode(data, &s).unwrap(),
+        crate::checkpoint::encode(data, &resumed).unwrap()
+    );
 }

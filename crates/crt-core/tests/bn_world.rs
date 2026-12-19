@@ -118,6 +118,10 @@ fn map() -> Value {
 /// Represent the journal and actors as they appeared before native
 /// evolution clocks. Strip both sides so mixed revisions stay invalid.
 fn before_evolution(save: &mut Value) {
+    save.as_object_mut()
+        .unwrap()
+        .remove("caged_animals")
+        .unwrap();
     save["missions"]
         .as_object_mut()
         .unwrap()
@@ -1160,6 +1164,10 @@ fn native_monster_ownership_and_legacy_slots_are_checked() {
     let files = Files::new();
     let normalized = serde_json::to_value(files.load().unwrap()).unwrap();
     let mut old = normalized.clone();
+    old.as_object_mut()
+        .unwrap()
+        .remove("caged_animals")
+        .unwrap();
     old.as_object_mut().unwrap().remove("actors");
     old.as_object_mut().unwrap().remove("missions");
     old.as_object_mut().unwrap().remove("wiring");

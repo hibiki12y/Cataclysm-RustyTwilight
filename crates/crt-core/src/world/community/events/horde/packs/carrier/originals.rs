@@ -15,9 +15,11 @@ use std::{collections::BTreeMap, sync::Arc};
 
 pub(in crate::world::community) type OriginalCats = BTreeMap<(i32, [i32; 3]), OriginalCat>;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(in crate::world::community) struct OriginalCat {
+    pub(super) initial: Option<Box<CatTrip>>,
     pub(super) zone: String,
+    pub(super) carried_mg: u64,
     pub(super) slot: usize,
     native: Arc<NativeMonster>,
     stats: ZombieStats,
@@ -26,6 +28,34 @@ pub(in crate::world::community) struct OriginalCat {
 }
 
 impl OriginalCat {
+    pub(super) fn read(
+        m: &Monster<'_>,
+        zone: &str,
+        world: &World<'_>,
+        hash: &mut Fingerprint,
+    ) -> Result<Self> {
+        let data = world.map.catalog();
+        let native = m.native.as_ref().context("missing original cat identity")?;
+        let carried_mg = native.carried_weight(world)?;
+        hash.record(&(zone, m.spawn_index, native.as_ref(), m.stats, m.hp))?;
+        for draw in [&m.loot, &m.held] {
+            hash.record(&draw.len())?;
+            for &(item, n) in draw {
+                hash.record(&(data.item_id(item), n))?;
+            }
+        }
+        Ok(Self {
+            initial: None,
+            carried_mg,
+            zone: zone.into(),
+            slot: m.spawn_index,
+            native: native.clone(),
+            stats: m.stats,
+            loot: m.loot.clone(),
+            held: m.held.clone(),
+        })
+    }
+
     pub(super) fn actor<'a>(&self, data: &'a Catalog, at: Point) -> Result<Monster<'a>> {
         let def = data
             .monster_definition("mon_cat")
@@ -85,21 +115,7 @@ impl World<'_> {
                 {
                     continue;
                 }
-                let cat = OriginalCat {
-                    zone: zone.into(),
-                    slot: m.spawn_index,
-                    native: native.clone(),
-                    stats: m.stats,
-                    loot: m.loot.clone(),
-                    held: m.held.clone(),
-                };
-                hash.record(&(zone, cat.slot, native.as_ref(), m.stats, m.hp))?;
-                for draw in [&m.loot, &m.held] {
-                    hash.record(&draw.len())?;
-                    for &(item, n) in draw {
-                        hash.record(&(self.item_id(item), n))?;
-                    }
-                }
+                let cat = OriginalCat::read(m, zone, self, &mut hash)?;
                 ensure!(
                     cats.insert((uid, origin), cat).is_none(),
                     "duplicate original cat"

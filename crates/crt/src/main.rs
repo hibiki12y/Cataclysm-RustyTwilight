@@ -3041,6 +3041,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     instance["weight_mg"] = weight.into();
                     instance["volume_ml"] = volume.into();
                 }
+                if let Some((uid, hp)) = game.world.caged_cat(it.id) {
+                    instance["caged_cat"] = json!({"id":"mon_cat", "native_uid":uid, "hp":hp});
+                }
                 if let Some(recipe) = game.world.crafted_from(it.id) {
                     instance["crafted_from"] = json!(recipe);
                 }

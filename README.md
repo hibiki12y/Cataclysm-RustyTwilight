@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.179.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.180.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -15,6 +15,7 @@ cargo run --release --locked -- --campaign --lang en --save twilight.json
 - [Check a fungal infection](#check-and-treat-a-fungal-infection), [share vehicle power](#share-power-between-vehicles) or [siphon a tank](#fill-and-siphon-vehicle-tanks).
 - [Block a hit](#block-a-hit-with-a-riot-shield), [fit a garment](#fit-one-garment) or [refrigerate food](#load-apples-into-a-food-truck).
 - [Recruit the cabin tracker](#recruit-the-tracker-at-the-cabin) and [find the horde master](#find-the-horde-master).
+- [Bring home a cat already in its cage](#bring-home-a-cat-already-in-its-cage).
 - [Watch a puppy grow at midnight](#watch-a-puppy-grow-at-midnight).
 - [Resume an assigned cat rescue](#resume-an-assigned-cat-rescue).
 - [Lead the lost dog home](#lead-the-lost-dog-home).
@@ -1679,6 +1680,17 @@ cargo run --quiet --locked -- --load pup-v179.json --replay . --save dog-v179.js
 
 The first command saves without advancing time. The second waits one turn. The pet becomes an adult dog with 11 HP. The other puppy stays a puppy. Compare `id`, `hp` and `evolution` for the two entries in `monsters`.
 
+## Bring home a cat already in its cage
+
+Run `python3 crates/scripts/demo-worlds.py demo`. Claire’s cat is already inside a chicken cage. Save outside the cabin, then take the cat back to Claire.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/cats_caged/test.sav --seed 42 --replay '' --save held-v180.json
+cargo run --quiet --locked -- --load held-v180.json --replay-file crates/docs/bring-cat.keys --save home-v180.json
+```
+
+In the first report, look for `caged_cat` on item 2 in `item_instances`. The cat has 12 HP. The loaded cage weighs 4.25 kg. In the second report the cat is beside Claire and the empty cage weighs 250 g. The cage takes up the same space either way.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2550,7 +2562,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.179.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.180.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

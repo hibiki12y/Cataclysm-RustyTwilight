@@ -162,6 +162,9 @@ struct Quantities {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Items {
     pub(super) native_inventory: bool,
+    /// Construction only. A profile slot can allocate several objects,
+    /// so the original cage ID cannot be inferred from inventory order.
+    pub(super) profile_cages: BTreeMap<usize, super::bn_save::PendingCage>,
     /// A stable initial object ID is never reused after sale or consumption.
     pub(super) native_tags: BTreeMap<u64, Vec<(i32, Item, Item)>>,
     /// Ordinary BN analysis files have no mission_id. Preserve the media
@@ -771,15 +774,29 @@ impl World<'_> {
         {
             return false;
         }
-        let Some((&first, _)) = self
+        // consume_one removes the last physical unit. Preserve that
+        // ordering, skipping any occupied copies in the same batch.
+        let Some((first, last, id)) = self
             .items
             .batches
             .iter()
-            .find(|(&id, b)| b.carried(item) && !self.items.equipped(id))
+            .filter(|(&first, b)| b.carried(item) && !self.items.equipped(first))
+            .find_map(|(&first, b)| {
+                let last = first + u64::from(b.units() - 1);
+                (first..=last)
+                    .rev()
+                    .find(|&id| self.caged_cat(id).is_none())
+                    .map(|id| (first, last, id))
+            })
         else {
             return false;
         };
-        self.items.consume_one(first);
+        if id == last {
+            self.items.consume_one(first);
+        } else {
+            self.items.isolate(id);
+            self.items.consume_one(id);
+        }
         true
     }
 

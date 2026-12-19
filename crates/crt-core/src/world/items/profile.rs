@@ -66,8 +66,24 @@ impl World<'_> {
             candidates: Vec::new(),
             issued: StartingEquipment::default(),
         };
-        for item in &profile.items {
+        for (index, item) in profile.items.iter().enumerate() {
+            let first = outfit.candidates.len();
             outfit.place(&mut next, item, 0)?;
+            if next.items.profile_cages.contains_key(&index) {
+                let row = outfit
+                    .candidates
+                    .get(first)
+                    .context("missing BN chicken cage")?;
+                ensure!(
+                    next.item_id(row.item.kind) == item.id,
+                    "changed BN cage slot"
+                );
+                next.items
+                    .profile_cages
+                    .get_mut(&index)
+                    .expect("initial cage")
+                    .instance = Some(row.item.id);
+            }
         }
         let issued = outfit.equip(&mut next);
         *self = next;

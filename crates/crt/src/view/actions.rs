@@ -187,6 +187,8 @@ impl Language {
             ],
             Mode::Carried | Mode::Nearby => {
                 let carried = game.mode == Mode::Carried;
+                let rows = game.menu.rows(world, game.mode);
+                let selected = game.menu.index(&rows).map(|index| rows[index]);
                 let mut actions = if carried {
                     vec![
                         ('e', tr("착용·해제", "Equip")),
@@ -207,8 +209,6 @@ impl Language {
                     actions.push(('@', tr("던지기", "Throw")));
                 }
                 if carried && !mission.phase.finished() {
-                    let rows = game.menu.rows(world, game.mode);
-                    let selected = game.menu.index(&rows).map(|index| rows[index]);
                     if selected.is_some_and(|it| world.can_prepare_gas_mask(it.id)) {
                         actions.push(('a', tr("필터 준비", "Prepare filter")));
                     } else if selected.is_some_and(|it| world.can_blow_dog_whistle(it.id)) {
@@ -236,17 +236,15 @@ impl Language {
                         }
                     }
                 }
-                if world.gun_maintenance_enabled() && !mission.phase.finished() {
-                    let rows = game.menu.rows(world, game.mode);
-                    if game
-                        .menu
-                        .index(&rows)
-                        .is_some_and(|i| !world.gun_maintenance_options(rows[i].id).is_empty())
-                    {
-                        actions.push(('l', tr("총기 정비", "Gun maintenance")));
-                    }
+                if world.gun_maintenance_enabled()
+                    && !mission.phase.finished()
+                    && selected.is_some_and(|it| !world.gun_maintenance_options(it.id).is_empty())
+                {
+                    actions.push(('l', tr("총기 정비", "Gun maintenance")));
                 }
-                if mission.recipes().is_some() {
+                if mission.recipes().is_some()
+                    && !selected.is_some_and(|it| world.caged_cat(it.id).is_some())
+                {
                     actions.extend([
                         ('b', tr("읽기", "Read")),
                         ('m', tr("수선", "Mend")),

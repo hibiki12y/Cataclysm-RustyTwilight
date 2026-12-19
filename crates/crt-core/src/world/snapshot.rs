@@ -431,6 +431,15 @@ impl<'a> World<'a> {
             next.validate_native_floors()?;
         }
         next.restore_community(s.community.as_ref(), self.training())?;
+        // A carried animal may have been caught or released since import.
+        // Use the restored carrier contents for the two-hand check.
+        ensure!(
+            !next.hands_restricted()
+                || !self
+                    .weapon_instance()
+                    .is_some_and(|id| next.is_two_handed(id)),
+            "invalid two-handed loadout"
+        );
         next.check_surgery_assistants()?;
         next.validate_conjurations()?;
         next.restore_vehicles(s.vehicles.as_ref())?;

@@ -645,3 +645,13 @@
   advances and that reloading the first checkpoint does not apply an
   archived monster's initial catch-up twice. Compare a pet and a friendly
   animal across midnight and keep old saves free of new clock fields.
+- Check a full chicken cage with a hacksaw and an empty spare. Try the
+  occupied cage both on the floor and in the pack. Dismantling the spare
+  must leave the cat and its physical carrier intact after a reload.
+- Include a cage's occupant when equipping the initial survivor and when
+  restoring a shield. A carrier can cross the two-hand limit during play.
+  Try a spare and release the animal before equipping the shield again.
+- With an occupied carrier and an empty copy, test consumption by
+  type, crafting and NPC hand-in. Break the occupied copy as a weapon,
+  then reload immediately. Check the animal's original gear, health and
+  mission identity as well as the remaining physical item numbers.

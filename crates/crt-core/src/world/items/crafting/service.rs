@@ -32,6 +32,10 @@ impl World<'_> {
         );
         let it = self.instance(item).context("missing work item")?;
         ensure!(
+            self.caged_cat(item).is_none(),
+            "release the cat before working on its cage"
+        );
+        ensure!(
             it.position.map_or(true, |p| self.can_access_items(p)),
             "work item is out of reach"
         );

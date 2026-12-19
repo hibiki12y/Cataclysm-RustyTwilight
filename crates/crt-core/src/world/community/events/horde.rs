@@ -402,6 +402,7 @@ impl<'a> World<'a> {
         ) {
             generated += self.restore_spawn_book(job, book, events, zones)?;
         }
+        generated += self.restore_initial_cats(saved, zones)?;
         generated
             .checked_sub(self.restore_cat_trips(saved, zones)?)
             .context("incorrect carrier count")

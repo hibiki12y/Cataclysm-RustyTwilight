@@ -962,10 +962,35 @@ def east_road(world, end, *, cat_cabin=None):
         map_tile(world, x, 100, 0, cells)
 
 
+def captured_cat():
+    """BN stores the full monster as a JSON string in the carrier's item variables."""
+    cat = dict(
+        typeid="mon_cat",
+        mission_id=7,
+        pos_abs=[2684, 2422, 0],
+        hp=12,
+        speed=150,
+        friendly=0,
+        dead=False,
+        special_attacks=dict(scratch=dict(cooldown=0, enabled=True)),
+        inv=[],
+    )
+    return item(
+        "chicken_cage",
+        item_vars=dict(
+            contained_json=json.dumps(cat),
+            contained_name="shorthair cat",
+            name="chicken cage holding shorthair cat",
+            weight="4250000",
+        ),
+    )
+
+
 def road_job(
-    world, mission, keeper, surface, *, follow_up="NULL", cities=(), cat_cabin=None
+    world, mission, keeper, surface, *, follow_up="NULL", cities=(), cat_stage=None
 ):
     """A reserved job or an accepted cat rescue along the same walkable road."""
+    start = (2683, 2421, 0) if cat_stage == "caged" else (2410, 2411, 0)
     player = dict(worn=[item("backpack")])
     job = dict(
         uid=7,
@@ -991,17 +1016,18 @@ def road_job(
         ),
         body=dict(torso=dict(hp_cur=43, hp_max=87)),
     )
-    if cat_cabin is not None:
-        player.update(active_mission=7, active_missions=[7], inv=[item("chicken_cage")])
-        job.update(player_id=1, status="in_progress", target=[cat_cabin, 100, 0])
+    if cat_stage is not None:
+        cage = captured_cat() if cat_stage == "caged" else item("chicken_cage")
+        player.update(active_mission=7, active_missions=[7], inv=[cage])
+        job.update(player_id=1, status="in_progress", target=[111, 100, 0])
         chat = contact["chatbin"]
         chat["missions_assigned"] = chat.pop("missions")
-    character(world / "test.sav", (2410, 2411, 0), turn=43200, **player)
+    character(world / "test.sav", start, turn=43200, **player)
     write(world / "master.gsav", dict(next_mission_id=8, active_missions=[job]))
     layers = [[["field", 180 * 180]]] * 21
     layers[10] = surface
     write(world / "o.0.0", dict(layers=layers, npcs=[contact], cities=cities))
-    east_road(world, 116, cat_cabin=cat_cabin)
+    east_road(world, 116, cat_cabin=111 if cat_stage == "assigned" else None)
 
 
 def pack_jobs(dest):
@@ -1014,9 +1040,14 @@ def pack_jobs(dest):
         ["field", 14283],
     ]
     road_job(dest / "cats_road", "ISHERWOOD_CLAIRE_3", "Claire", surface)
-    road_job(
-        dest / "cats_assigned", "ISHERWOOD_CLAIRE_3", "Claire", surface, cat_cabin=111
-    )
+    for stage in ("assigned", "caged"):
+        road_job(
+            dest / f"cats_{stage}",
+            "ISHERWOOD_CLAIRE_3",
+            "Claire",
+            surface,
+            cat_stage=stage,
+        )
     road_job(
         dest / "wolves_road",
         "ISHERWOOD_JESSE_1",

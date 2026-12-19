@@ -313,7 +313,7 @@ impl World<'_> {
 
     /// BN's item::is_two_handed for a medium human. Include liquid and
     /// compare the same integer number of 113 gram units as the engine.
-    pub(super) fn needs_two_hands(&self, it: ItemInstance, weight_mg: u64) -> bool {
+    pub(in crate::world) fn needs_two_hands(&self, it: ItemInstance, weight_mg: u64) -> bool {
         let strength = self.survivor().map_or(8, |s| s.strength);
         self.item_definition(it.kind)
             .is_some_and(|def| def.flags.contains("ALWAYS_TWOHAND"))

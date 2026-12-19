@@ -1,6 +1,8 @@
 //! Import one living survivor from the UTF-8 save written by game::serialize.
 //! The optional nearby importer reads a separate set of local world files.
 mod actors;
+mod cages;
+pub(super) use cages::PendingCage;
 pub(super) mod effects;
 mod evolution;
 pub(super) use evolution::NativeEvolution;
@@ -76,6 +78,12 @@ pub struct BnSave {
     spell_study: Option<NativeSpellStudy>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_inventory: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    caged_animals: Option<Vec<cages::Occupied>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -257,6 +265,11 @@ impl Inventory<'_> {
     fn item(&mut self, row: &Value, flag: Option<&str>, depth: u8) -> Result<StartingItem> {
         self.remaining = self.remaining.checked_sub(1).context("too many BN items")?;
         ensure!(depth < 24, "BN item nesting too deep");
+        ensure!(
+            row["item_vars"].get("contained_json").is_none()
+                && row["item_vars"].get("contained_name").is_none(),
+            "occupied BN carriers require a top-level player slot and world import"
+        );
         let name = row["typeid"].as_str().context("missing BN item typeid")?;
         let def = self
             .data
@@ -829,8 +842,9 @@ impl BnSave {
             remaining: 4096,
         };
         let mut items = vec![];
+        let mut cages = Vec::new();
         for row in &player.worn {
-            let mut item = inventory.item(row, None, 0)?;
+            let mut item = inventory.profile_item(row, None, items.len(), &mut cages)?;
             if data
                 .item_kind(&item.id)
                 .and_then(|kind| data.shield_gear(kind))
@@ -854,10 +868,20 @@ impl BnSave {
             items.push(item);
         }
         if let Some(weapon) = player.weapon.filter(|w| w["typeid"] != "null") {
-            items.push(inventory.item(&weapon, Some("auto_wield"), 0)?);
+            items.push(inventory.profile_item(
+                &weapon,
+                Some("auto_wield"),
+                items.len(),
+                &mut cages,
+            )?);
         }
         for row in &player.inv {
-            items.push(inventory.item(row, Some("no_auto_equip"), 0)?);
+            items.push(inventory.profile_item(
+                row,
+                Some("no_auto_equip"),
+                items.len(),
+                &mut cages,
+            )?);
         }
         let stamina = player.stamina.min(data.stamina_rules().maximum);
         if stamina != player.stamina {
@@ -910,8 +934,9 @@ impl BnSave {
         {
             warnings.insert("Survival needs limited to CRT ranges.".into());
         }
-        let save = Self {
+        let mut save = Self {
             version,
+            caged_animals: None,
             native_inventory: true,
             native_records: false,
             native_provision: false,
@@ -946,6 +971,9 @@ impl BnSave {
             warnings,
         };
         save.validate()?;
+        // The saved jobs and their original tags are resolved by load_world.
+        // Do not advertise the new rules on survivor-only imports.
+        save.caged_animals = native_world.then_some(cages);
         Ok(save)
     }
 
@@ -1153,9 +1181,20 @@ impl BnSave {
         if let Some(progress) = &self.progress {
             progress.validate(self)?;
         }
+        let mut profile_budget = 4096;
+        self.validate_cages()?;
+        for entry in self.caged_animals.iter().flatten() {
+            gear(
+                &entry.cat.state.items,
+                &mut profile_budget,
+                0,
+                self.includes_actors(),
+                self.native_inventory,
+            )?;
+        }
         gear(
             &p.items,
-            &mut 4096,
+            &mut profile_budget,
             0,
             self.includes_actors(),
             self.native_inventory,
@@ -1165,6 +1204,11 @@ impl BnSave {
         let tainted =
             |items: &[StartingItem]| items.iter().any(StartingItem::contains_poisoned_water);
         tainted(&self.profile.items)
+            || self
+                .caged_animals
+                .iter()
+                .flatten()
+                .any(|entry| tainted(&entry.cat.state.items))
             || self.native_areas().any(|area| {
                 area.carried_stacks().any(tainted)
                     || area.fleet.iter().any(|v| tainted(&v.cargo))
@@ -1182,6 +1226,11 @@ impl BnSave {
             })
         }
         contains_mask(&self.profile.items)
+            || self
+                .caged_animals
+                .iter()
+                .flatten()
+                .any(|entry| contains_mask(&entry.cat.state.items))
             || self.native_areas().any(|area| {
                 area.carried_stacks().any(contains_mask)
                     || area.fleet.iter().any(|v| contains_mask(&v.cargo))
@@ -1247,6 +1296,7 @@ impl World<'_> {
         let mut next = self.clone();
         next.base_speed = save.base_speed;
         next.items.native_inventory = save.native_inventory;
+        next.prepare_profile_cages(save)?;
         let equipment = next.equip_profile(&save.profile)?;
         next.enable_needs()?;
         if let Some(actors) = &save.actors {

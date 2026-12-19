@@ -936,6 +936,14 @@ impl Journal {
         jobs
     }
 
+    pub(in crate::world::bn_save) fn active_cat_job(&self, uid: i32) -> bool {
+        self.records.get(&uid).is_some_and(|r| {
+            r.status == QuestStatus::Active
+                && r.terms.type_id == "MISSION_ISHERWOOD_CLAIRE_3"
+                && r.read_only.is_none()
+        })
+    }
+
     pub(super) fn active_count(&self) -> usize {
         self.records
             .values()

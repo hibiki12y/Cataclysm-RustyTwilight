@@ -1,6 +1,7 @@
 //! A BN overmap tile is four 12×12 submaps. Retain the original runs and
 //! stack coordinates so restoring a CRT save never depends on the BN world.
 mod actors;
+pub(super) use actors::ContainedCat;
 mod boarding;
 mod consoles;
 mod daylight;
@@ -689,5 +690,14 @@ impl BnSave {
         }
         *world = next;
         Ok(())
+    }
+}
+
+impl Nearby {
+    pub(super) fn occupied_origin(&self, uid: i32, origin: Abs) -> bool {
+        self.actors
+            .states
+            .iter()
+            .any(|m| m.mission == Some((uid, origin)))
     }
 }

@@ -3,8 +3,17 @@
 use super::*;
 use crate::SpecialAttack;
 
+mod contained;
+
 fn game(far: bool) -> World<'static> {
-    let save = rescue_save(CATS, far, NONE, |player| {
+    let save = source(far, |_| {});
+    let mut w = before_carriers(&save);
+    w.enable_native_cat_carriers().unwrap();
+    w
+}
+
+fn source(far: bool, edit: impl FnOnce(&mut serde_json::Value)) -> BnSave {
+    rescue_save(CATS, far, NONE, |player| {
         player["player"]["worn"] = json!([{"typeid":"backpack"}]);
         player["player"]["inv"] = json!([{"typeid":"chicken_cage"}]);
         let target = &mut player["active_monsters"][1];
@@ -14,17 +23,22 @@ fn game(far: bool) -> World<'static> {
         target["inv"] = json!([{"typeid":"rock"}]);
         target["armor_item"] = json!({"typeid":"bandana"});
         target["special_attacks"] = json!({"scratch":{"cooldown":8,"enabled":true}});
-    });
+        edit(player);
+    })
+}
+
+fn before_carriers(save: &BnSave) -> World<'static> {
     let d = &data().data;
     let mut w = save.build_nearby(d).unwrap();
     w.enable_lifecycle(42).unwrap();
-    w.import_bn_save(&save).unwrap();
+    w.import_bn_save(save).unwrap();
     w.enable_monster_tactics().unwrap();
     w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
     w.enable_vehicles(d.vehicle_catalog().unwrap(), save.calendar())
         .unwrap();
     save.populate_nearby(&mut w).unwrap();
-    rules(&mut w, Some(&save), 42);
+    rules(&mut w, Some(save), 42);
     w.enable_mission_claims().unwrap();
     w.enable_native_tracker(None).unwrap();
     w.enable_native_horde(None, 42).unwrap();
@@ -32,7 +46,6 @@ fn game(far: bool) -> World<'static> {
     w.enable_native_city_jobs(Default::default(), None, 42)
         .unwrap();
     w.enable_native_rescue_dogs().unwrap();
-    w.enable_native_cat_carriers().unwrap();
     w
 }
 
@@ -198,3 +211,5 @@ fn native_carrier_accounts_for_each_death_once() {
     );
     assert!(w.interact_npc(1, report()).is_err());
 }
+
+mod payload;

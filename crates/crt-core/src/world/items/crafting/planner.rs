@@ -348,6 +348,7 @@ impl World<'_> {
                 let loaded =
                     self.items.ammo.loads.contains_key(&id) || self.items.ammo.has_attachments(id);
                 let component = !self.items.equipped(id)
+                    && self.caged_cat(id).is_none()
                     && self.conjuration(id).is_none()
                     && !loaded
                     && placed.contents.is_none()

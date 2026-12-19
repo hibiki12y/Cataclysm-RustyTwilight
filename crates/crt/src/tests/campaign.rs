@@ -19,6 +19,13 @@ fn imported_for_rules(
 ) -> crt_core::BnSave {
     use crate::mission::CampaignRules;
     let mut source = serde_json::to_value(save).unwrap();
+    if rules < CampaignRules::NativeCages {
+        source
+            .as_object_mut()
+            .unwrap()
+            .remove("caged_animals")
+            .unwrap();
+    }
     if rules < CampaignRules::NativeEvolution {
         source["missions"]
             .as_object_mut()

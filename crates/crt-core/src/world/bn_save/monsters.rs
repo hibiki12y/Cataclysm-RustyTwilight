@@ -112,6 +112,14 @@ pub(in crate::world) struct NativeMonster {
     pub(in crate::world) disabled: BTreeSet<SpecialAttack>,
     no_extra_death_drops: bool,
     pub(in crate::world) items: Vec<StartingItem>,
+    /// BN releases ropes and batteries as loot but omits both from
+    /// monster::get_carried_weight when an animal goes into a cage.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    unweighed_attachments: Option<u8>,
 }
 
 impl RawMonster {
@@ -155,7 +163,10 @@ impl RawMonster {
             evolution.valid(inventory.turn),
             "invalid BN monster evolution dates"
         );
+        let attachments =
+            u8::from(self.tied_item.is_some()) + u8::from(self.battery_item.is_some());
         let mut state = NativeMonster {
+            unweighed_attachments: (kind == "mon_cat" && attachments != 0).then_some(attachments),
             evolution: None,
             mission: None,
             spawn_center: None,
@@ -318,6 +329,28 @@ impl RawMonster {
 }
 
 impl NativeMonster {
+    /// Validate portable gear through the same item loader as an actual
+    /// drop. Its weight contributes to a carrier, with no change in volume.
+    pub(in crate::world) fn carried_weight(&self, world: &super::World<'_>) -> Result<u64> {
+        let gear = self.carried_items();
+        Ok(if gear.is_empty() {
+            0
+        } else {
+            let mut probe = world.navigation_copy();
+            let ids = probe.place_bn_stack(world.player(), gear)?;
+            ids.into_iter().try_fold(0u64, |sum, id| {
+                let item = probe.instance(id).context("missing contained BN gear")?;
+                sum.checked_add(probe.dimensions(item).0)
+                    .context("excessive BN cat gear weight")
+            })?
+        })
+    }
+
+    pub(in crate::world) fn carried_items(&self) -> &[StartingItem] {
+        let excluded = usize::from(self.unweighed_attachments.unwrap_or_default());
+        &self.items[..self.items.len().saturating_sub(excluded)]
+    }
+
     pub(super) fn apply_spawn_form(&mut self, def: &crate::MonsterDefinition) {
         self.kind.clone_from(&def.id);
         self.transform();
@@ -340,7 +373,12 @@ impl NativeMonster {
             && (!self.archived || self.spawn_center.is_none())
             && self.effects.is_some() == imported_effects
             && self.well_fed.map_or(true, |n| (1..=86400).contains(&n))
-            && self.tack_index.map_or(true, |i| i < self.items.len())
+            && self.unweighed_attachments.map_or(true, |n| {
+                kind == "mon_cat" && (1..=2).contains(&n) && usize::from(n) <= self.items.len()
+            })
+            && self
+                .tack_index
+                .map_or(true, |i| i < self.carried_items().len())
             && self.effects.map_or(true, Shared::valid)
             && self.position == position
             && self.kind == kind

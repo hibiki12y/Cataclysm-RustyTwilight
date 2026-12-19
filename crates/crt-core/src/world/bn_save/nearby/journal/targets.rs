@@ -352,6 +352,16 @@ impl Record {
                 let targets: Vec<_> = save
                     .native_areas()
                     .flat_map(|a| &a.actors.states)
+                    .chain(
+                        save.caged_animals
+                            .iter()
+                            .flatten()
+                            .filter(|_| {
+                                goal == "MGOAL_FIND_MONSTER"
+                                    && t.type_id == "MISSION_ISHERWOOD_CLAIRE_3"
+                            })
+                            .map(|entry| &entry.cat.state),
+                    )
                     .filter_map(|m| m.mission.filter(|(id, _)| *id == uid).map(|(_, p)| p))
                     .collect();
                 match goal {

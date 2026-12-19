@@ -796,13 +796,6 @@ impl World<'_> {
         if let Some(side) = saved.shield_side {
             self.set_shield_side(self.shield_instance().context("missing shield")?, side);
         }
-        ensure!(
-            !self.hands_restricted()
-                || !self
-                    .weapon_instance()
-                    .is_some_and(|id| self.is_two_handed(id)),
-            "invalid two-handed loadout"
-        );
         Ok(())
     }
 }

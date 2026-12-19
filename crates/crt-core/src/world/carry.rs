@@ -106,7 +106,10 @@ impl World<'_> {
                 return size;
             }
         }
-        let base = self.batch_dimensions(kind, count, contents);
+        let mut base = self.batch_dimensions(kind, count, contents);
+        if self.item_id(kind) == "chicken_cage" {
+            base.0 = base.0.saturating_add(self.carried_cat_weight(id, count));
+        }
         self.ammunition_dimensions(id, kind, base)
     }
 
