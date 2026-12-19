@@ -58,9 +58,10 @@ impl World<'_> {
         }
     }
     pub(super) fn swap_spell_position(&mut self, p: Point) -> Result<()> {
-        if let Some(m) = self.zombies.iter_mut().find(|m| m.position == p) {
-            m.position = self.player;
-            m.timers.release_grip();
+        if let Some(i) = self.zombies.iter().position(|m| m.position == p) {
+            self.zombies[i].position = self.player;
+            self.zombies[i].timers.release_grip();
+            self.enter_monster_web(i);
         }
         ensure!(self.free_square(p), "invalid spell landing");
         self.arrive(p);
@@ -132,6 +133,7 @@ impl World<'_> {
                 break;
             }
             self.zombies[i].position = q;
+            self.enter_monster_web(i);
             self.zombies[i].timers.release_grip();
             left = left.saturating_sub(1);
         }

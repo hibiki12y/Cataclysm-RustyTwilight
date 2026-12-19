@@ -584,3 +584,33 @@ fn a_roof_and_four_sides_change_fire_and_gas_contact() {
         assert_eq!(w.exposure().unwrap().poison, 4);
     }
 }
+
+/// A parked saddle shields its rider while leaving the web intact. Drive
+/// across two squares in one command to verify both contacts tear the silk.
+#[test]
+fn only_moving_riders_tear_webs() {
+    use crate::FieldKind::Web;
+    let mut w = plain(32, p(9, 9), &[]);
+    enable(&mut w, 42, true);
+    w.enable_environment(Calendar::default(), 42).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.spawn_vehicle("bicycle", p(10, 10), East, 0).unwrap();
+    start(&mut w);
+    let seat = w.player();
+    w.add_field(seat, Web, 2).unwrap();
+    w.advance_time(100).unwrap();
+    assert_eq!(w.field_exposure(Web), 0);
+    assert_eq!(w.field_at(seat, Web), 2);
+    assert_eq!(drive(&mut w, 1), 1);
+    let along = w.player().neighbor(East).unwrap();
+    let end = along.neighbor(East).unwrap();
+    w.add_field(along, Web, 2).unwrap();
+    w.add_field(end, Web, 3).unwrap();
+    assert_eq!(drive(&mut w, 1), 2);
+    assert_eq!(w.player(), end);
+    assert_eq!(w.field_at(along, Web), 0);
+    assert_eq!(w.field_at(end, Web), 0);
+    assert_eq!(w.webbed(), 0);
+}

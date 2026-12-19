@@ -145,6 +145,7 @@ impl World<'_> {
             return penalties;
         }
         for i in (0..self.zombies.len()).rev() {
+            self.enter_monster_web(i);
             let contact = self.monster_contact(i, second, second - first_second - 1);
             let actor = &mut self.zombies[i];
             if contact.damage >= actor.hp {

@@ -45,6 +45,9 @@ impl World<'_> {
     }
     pub(in crate::world) fn civilian_action(&mut self, index: usize, action: CivilianTurn) {
         let actor = &self.zombies[index];
+        if actor.webbed() > 0 {
+            return;
+        }
         let from = actor.position;
         match action {
             CivilianTurn::Pulp(slot) => {
@@ -71,6 +74,7 @@ impl World<'_> {
                                 .credit
                                 .saturating_sub(u64::from(cost) * 100);
                             self.zombies[index].position = p;
+                            self.enter_monster_web(index);
                         }
                     }
                 }

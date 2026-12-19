@@ -311,3 +311,25 @@ fn a_kick_cannot_displace_a_guard_or_a_vehicle() {
         assert_eq!(save(&original), save(&w));
     }
 }
+
+/// A roundhouse can drive a monster into webs without a pursuit step.
+/// The target should carry the effect and the cleared tile should be visible.
+#[test]
+fn roundhouse_knockback_triggers_web_contact() {
+    use crt_core::{Calendar, FieldKind::Web};
+    let mut w = setup(".....", 5, 42);
+    w.spawn_monster(p(2), "actor").unwrap();
+    w.enable_environment(Calendar::default(), 42).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.add_field(p(3), Web, 3).unwrap();
+    assert!(!w.can_see(p(4)));
+    w.set_martial_style(Some("style_karate")).unwrap();
+    w.set_technique(Some("tec_karate_roundhouse")).unwrap();
+    assert_eq!(w.apply(Step(East)), Outcome::Hit);
+    assert_eq!(w.monsters()[0].position, p(3));
+    assert_eq!(w.monsters()[0].webbed(), 3);
+    assert_eq!(w.field_at(p(3), Web), 0);
+    assert!(w.can_see(p(4)));
+}

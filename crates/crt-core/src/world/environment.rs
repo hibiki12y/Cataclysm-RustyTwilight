@@ -7,6 +7,7 @@ mod physiology;
 mod radiation;
 pub use radiation::{RadiationProtection, RadiationReading, Scan};
 mod thermal;
+mod webs;
 pub use thermal::{BodyTemperature, ThermalClothing, ThermalPart};
 
 use super::{
@@ -39,6 +40,8 @@ pub(super) struct Environment {
     radiation: Option<radiation::Radiation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hazards: Option<hazards::Hazards>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    webs: Option<webs::Webs>,
     here: Fields,
     parked: BTreeMap<String, Fields>,
 }
@@ -72,6 +75,7 @@ impl World<'_> {
             exposure: Exposure::default(),
             radiation: None,
             hazards: None,
+            webs: None,
             here: Fields::new(&self.map),
             parked: BTreeMap::new(),
         });
@@ -270,6 +274,16 @@ impl World<'_> {
             "incompatible body temperature model"
         );
         self.check_hazards(saved)?;
+        ensure!(
+            e.webs.is_some() == saved.webs.is_some()
+                && saved
+                    .webs
+                    .as_ref()
+                    .map_or(true, |state| state.intensity <= 3
+                        && (state.intensity == 0
+                            || (!self.running && self.boarded_vehicle().is_none()))),
+            "invalid web contact state"
+        );
         saved.exposure.validate()?;
         self.check_radiation(saved)?;
         saved.exposure.validate_parts(self.elapsed_moves)?;

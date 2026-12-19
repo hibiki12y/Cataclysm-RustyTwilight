@@ -381,3 +381,137 @@ fn utilities_real_weather_reaches_only_unsheltered_funnels() {
     assert_eq!(saved(&w), saved(&resumed));
     reload(&w, base);
 }
+
+/// A working pad moves the weaver before contact. A blocked pad leaves
+/// them on the silk. Reload before entry and check both clocks and deposits.
+#[test]
+fn telepad_web_contact_uses_the_final_square() {
+    use crate::FieldKind::{Acid, Web};
+    for open in [true, false] {
+        let mut w = if open {
+            world(catalog(), "t_floor", &[], 24)
+        } else {
+            world(
+                catalog(),
+                "t_floor",
+                &[(0, "t_wall"), (3, "t_wall"), (6, "t_wall")],
+                3,
+            )
+        };
+        w.enable_needs().unwrap();
+        w.enable_mutations(&["WEB_WEAVER"]).unwrap();
+        w.enable_mutation_progression().unwrap();
+        w.enable_mutation_powers().unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_web_fields().unwrap();
+        let base = w.clone();
+        deploy(&mut w, EAST, "telepad");
+        w.use_mutation("WEB_WEAVER").unwrap();
+        w.add_field(EAST, Web, 3).unwrap();
+        w.add_field(EAST, Acid, 1).unwrap();
+        let mut loaded = reload(&w, base.clone());
+        for game in [&mut w, &mut loaded] {
+            let before = game.elapsed_moves();
+            assert_eq!(game.apply(Action::Step(East)), Outcome::Moved);
+            assert_eq!(game.elapsed_moves() - before, 100);
+            assert_eq!(game.trap_event().unwrap().outcome, TrapOutcome::Triggered);
+            assert_eq!(game.player != EAST, open);
+            assert_eq!(game.webbed(), if open { 0 } else { 3 });
+            assert_eq!(game.field_at(EAST, Web), if open { 3 } else { 1 });
+            assert_eq!(game.field_at(game.player, Web), 1);
+            assert_eq!(game.field_at(EAST, Acid), 1);
+            assert_eq!(game.damage_taken() == 0, open);
+            assert_eq!(game.web_speed_penalty(), if open { 0 } else { 30 });
+        }
+        assert_eq!(saved(&w), saved(&loaded));
+        reload(&w, base);
+    }
+}
+
+/// A teleported pursuer leaves the source web for another actor. Let an
+/// actual zombie walk onto the pad and compare its position after reload.
+#[test]
+fn telepad_web_contact_follows_the_surviving_monster() {
+    use crate::FieldKind::Web;
+    let mut w = trapped("tr_telepad", 8);
+    w.enable_settlement(Calendar::default()).unwrap();
+    w.enable_environment(Calendar::default(), 8).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_trap_deployment(catalog().recipe_catalog().unwrap())
+        .unwrap();
+    w.enable_trap_effects(0).unwrap();
+    w.enable_web_fields().unwrap();
+    w.spawn_monster(BEYOND, "mon_zombie").unwrap();
+    let base = w.clone();
+    w.add_field(EAST, Web, 1).unwrap();
+    for _ in 0..5 {
+        w.apply(Action::Wait);
+        if w.trap_event().is_some() {
+            break;
+        }
+    }
+    assert_eq!(w.trap_event().unwrap().effect, Some(TrapEffect::Teleported));
+    assert_ne!(w.monsters()[0].position, EAST);
+    assert_eq!(w.monsters()[0].webbed(), 0);
+    assert_eq!(w.field_at(EAST, Web), 1);
+    reload(&w, base);
+}
+
+/// A nailboard cuts the survivor once. A web on that same square
+/// slows the next action, and escaping must not trigger the board again.
+#[test]
+fn nailboard_web_contact_charges_separate_actions() {
+    use crate::FieldKind::Web;
+    let mut w = trapped("tr_nailboard", 8);
+    w.enable_environment(Calendar::default(), 42).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    let base = w.clone();
+    let mut plain = w.clone();
+    w.add_field(EAST, Web, 1).unwrap();
+    for game in [&mut plain, &mut w] {
+        assert_eq!(game.apply(Action::Step(East)), Outcome::Moved);
+        assert_eq!(game.trap_event().unwrap().outcome, TrapOutcome::Triggered);
+        assert_eq!(game.elapsed_moves(), 100);
+    }
+    assert_eq!(w.damage_taken(), plain.damage_taken());
+    assert_eq!(w.speed() + 20, plain.speed());
+    assert_eq!(w.field_at(EAST, Web), 0);
+    let mut resumed = reload(&w, base);
+    for game in [&mut w, &mut resumed] {
+        let moves = game.elapsed_cost(100);
+        assert!(game.break_grab().unwrap());
+        assert_eq!(game.elapsed_moves(), 100 + u64::from(moves));
+        assert!(game.trap_event().is_none());
+        assert_eq!(game.webbed(), 0);
+        assert_eq!(game.player(), EAST);
+    }
+    assert_eq!(saved(&w), saved(&resumed));
+}
+
+/// The dissector kills the advancing zombie. The web should still cover
+/// the trap because the zombie did not survive to contact the field.
+#[test]
+fn lethal_trap_does_not_spend_the_web() {
+    use crate::FieldKind::Web;
+    let mut w = trapped("tr_dissector", 8);
+    w.enable_environment(Calendar::default(), 42).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.spawn_monster(BEYOND, "mon_zombie").unwrap();
+    w.enable_lifecycle(42).unwrap();
+    w.add_field(EAST, Web, 1).unwrap();
+    for _ in 0..4 {
+        w.apply(Action::Wait);
+        if w.trap_event().is_some() {
+            break;
+        }
+    }
+    assert_eq!(w.kills(), 1);
+    assert_eq!(w.corpses().next().unwrap().position, EAST);
+    assert_eq!(w.field_at(EAST, Web), 1);
+}

@@ -57,6 +57,7 @@ impl Walk {
         if game.mode != Mode::Move
             || game.mission.phase.finished()
             || world.boarded_vehicle().is_some()
+            || world.webbed() > 0
             || world.grabbed()
             || world.player().neighbor(direction) != Some(pos)
             || world.senses_enabled() && !world.can_see(pos)
@@ -90,6 +91,7 @@ impl Walk {
             && !world.trap_alert()
             && world.damage_taken() == 0
             && world.last_hit_part().is_none()
+            && world.webbed() == 0
             && !world.grabbed()
             && matches!(
                 game.mission.last,

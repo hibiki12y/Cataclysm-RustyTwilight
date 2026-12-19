@@ -303,7 +303,11 @@ impl<'a> World<'a> {
     }
     fn native_landing(&self, dir: Vertical) -> Option<(String, Point)> {
         self.map.native.as_ref()?;
-        if !self.can_start_vertical(dir) || self.grabbed() || self.mutation_powered("SHELL2") {
+        if !self.can_start_vertical(dir)
+            || self.webbed() > 0
+            || self.grabbed()
+            || self.mutation_powered("SHELL2")
+        {
             return None;
         }
         let start = self.zone_map("valley")?.native.as_ref()?.origin[2];

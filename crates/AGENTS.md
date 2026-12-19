@@ -333,3 +333,9 @@
   work spends no supplies until the attempt completes. After reloading,
   compare remaining moves and the outcome under the same seed. Reject
   edits to the attempt count even with a fresh outer checksum.
+- Put a web and a trap on one tile. Resolve escape, teleportation
+  and death before applying contact at the actor's final location.
+  Look monsters up by spawn id after a trap can change the actor list.
+- Load a magazine after interrupting its disassembly. Check the
+  pending job while it is inside the gun, after unloading, and after
+  finishing only the remaining work. Account for every loose round.

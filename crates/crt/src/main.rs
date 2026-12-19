@@ -302,7 +302,8 @@ The first enemy in that direction is hit. A wall or closed door stops the attack
 Select gear to equip or switch it. Select it again to put it away. Press f to bandage.
 These keys also work from the inventory. Gear changes cost 1 s at normal speed.
 Below 25% stamina, attacks take longer. Wait to recover. Check costs with i.
-In new campaigns, @ opens tactics. @G attempts to break free when grabbed.
+In new campaigns, @ opens tactics. @G attempts to break free from grabs or webs.
+Stepping into a web consumes it. A step or wait also spends a turn trying to escape.
 @V shows visible threats and their attack cooldowns. Use [ and ] to change tabs.
 Use @C then X to pulp or B to butcher a nearby corpse with a carried butcher tool.
 @M selects a carried manual, @S a style and @T an attack. Confirm with Enter or .
@@ -2293,6 +2294,10 @@ fn report(game: &Mission) -> serde_json::Value {
                 "corpses":world.corpses().filter(|body| world.can_see(body.position)).collect::<Vec<_>>(),
                 "report":game.campaign.as_ref().and_then(|c| c.tactics_report)
             });
+            if world.webbed() > 0 {
+                result["tactics"]["webbed"] = world.webbed().into();
+                result["tactics"]["web_speed_penalty"] = world.web_speed_penalty().into();
+            }
             if world.advanced_tactics_enabled() {
                 if world.combat_effects_enabled() {
                     result["tactics"]["buffs"] = json!(world.martial_buffs());
@@ -2466,6 +2471,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     actor["scent"] = world.scent_at(m.position).into();
                 }
                 if world.monster_tactics_enabled() && world.can_see(m.position) {
+                    if m.webbed() > 0 {
+                        actor["webbed"] = m.webbed().into();
+                    }
                     if let Some(def) = world.monster_definition(m.kind) {
                         let cooldowns = def
                             .tactics

@@ -178,7 +178,19 @@ impl View {
                 )
             }),
         ];
-        let hold = if world.grabbed() {
+        let hold = if world.webbed() > 0 {
+            self.paint(
+                DANGER,
+                line(&format!(
+                    "{} ×{}   {} -{}   {}",
+                    tr("거미줄 얽힘", "Webbed"),
+                    world.webbed(),
+                    tr("속도", "Speed"),
+                    world.web_speed_penalty(),
+                    tr("G 탈출 시도", "G attempt escape")
+                )),
+            )
+        } else if world.grabbed() {
             self.paint(
                 DANGER,
                 line(&format!(
@@ -246,6 +258,13 @@ impl View {
                         self.live_monster(game, m).2
                     ));
                     if i == menu.index {
+                        if m.webbed() > 0 {
+                            details.push(format!(
+                                "{} ×{}",
+                                tr("거미줄 얽힘", "Webbed"),
+                                m.webbed()
+                            ));
+                        }
                         if let Some(speed) = m.native_speed() {
                             let mut summary = format!("{} {speed}", tr("속도", "Speed"));
                             if m.bleed_seconds > 0 {

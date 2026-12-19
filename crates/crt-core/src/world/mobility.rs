@@ -277,6 +277,7 @@ impl World<'_> {
 
     fn cross_obstacle(&mut self, direction: Direction, vault: bool) -> Result<()> {
         ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
+        ensure!(self.webbed() == 0, "escape the web first");
         ensure!(!self.grabbed(), "break the grab first");
         ensure!(
             self.hp > 0

@@ -619,6 +619,9 @@ impl Start<'_> {
                     game.world.enable_trap_effects(seed)?;
                 }
             }
+            if self.campaign_rules >= CampaignRules::WebFields {
+                game.world.enable_web_fields()?;
+            }
             return Ok(game);
         }
         ensure!(

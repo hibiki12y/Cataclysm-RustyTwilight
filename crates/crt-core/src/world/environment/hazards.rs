@@ -238,6 +238,7 @@ impl World<'_> {
         }
         let seated = self.boarded_vehicle().is_some();
         let blocked = match kind {
+            FieldKind::Web if self.web_fields_enabled() => seated,
             Acid => {
                 seated
                     || self.hazard_immune(DamageType::Acid)

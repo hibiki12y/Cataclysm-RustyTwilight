@@ -1,6 +1,46 @@
 //! Cross-process tests of changing weather, physical hazards and protection.
 use super::*;
 
+/// Save a failed escape with the tactics panel open. Reload in a fresh
+/// process, then compare the successful attempt with one continuous replay.
+#[test]
+fn web_resume_keeps_the_field_consumed_and_the_next_escape_roll() {
+    let crt = Sandbox::new("");
+    let trapped = crt.replay(&[
+        "--campaign",
+        "--seed",
+        "9",
+        "--hazard",
+        "fd_web:3",
+        "--replay",
+        ".@",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(trapped["tactics"]["webbed"], 3);
+    assert_eq!(trapped["tactics"]["web_speed_penalty"], 30);
+    assert!(trapped["fields"].get("fd_web").is_none());
+    let escaped = crt.replay(&["--load", SAVE, "--replay", "g", "--save", SAVE]);
+    assert!(escaped["tactics"].get("webbed").is_none());
+    assert_eq!(trapped["elapsed_moves"], 143);
+    assert_eq!(escaped["elapsed_moves"], 286);
+    assert_eq!(escaped["player"], trapped["player"]);
+    assert_eq!(escaped["tactics"]["report"]["complete"], true);
+    assert_eq!(
+        escaped,
+        crt.replay(&[
+            "--campaign",
+            "--seed",
+            "9",
+            "--hazard",
+            "fd_web:3",
+            "--replay",
+            ".@g"
+        ])
+    );
+    assert_eq!(escaped, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
 /// The weather screen is free. Preserve its forecast and terrain memory
 /// across an immediate reload and check the forecast again three hours later.
 #[test]

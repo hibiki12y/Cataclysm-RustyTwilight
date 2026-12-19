@@ -313,6 +313,7 @@ impl World<'_> {
     /// Only the actual starting tile should reveal its surroundings.
     pub fn finish_start_observation(&mut self) -> Result<()> {
         ensure!(self.elapsed_moves == 0, "start already played");
+        self.resolve_start_webs();
         self.cancel_pursuits();
         if let Some(s) = &mut self.senses {
             for trace in s.parked.values_mut() {

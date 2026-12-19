@@ -106,6 +106,7 @@ impl World<'_> {
             "blocked Lua device destination"
         );
         self.player = dest;
+        self.enter_player_web();
         self.running = false;
         self.reset_aim();
         self.refresh_senses();

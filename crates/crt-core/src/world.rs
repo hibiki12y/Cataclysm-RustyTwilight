@@ -662,7 +662,12 @@ impl<'a> World<'a> {
         // speed shown in its preview and use new injuries on the next action.
         let speed = self.speed_with_load(load);
         let mut cost = MOVES_PER_TURN;
+        let struggle = self.webbed() > 0 && matches!(action, Action::Step(_) | Action::Wait);
         let result = match action {
+            _ if struggle => {
+                self.struggle_web();
+                Outcome::Waited
+            }
             Action::Wait => Outcome::Waited,
             Action::ToggleLight => match self.toggle_light() {
                 Ok(light) => light,
@@ -836,7 +841,7 @@ impl<'a> World<'a> {
             cost = cost.saturating_add(self.stumble_cost());
         }
         let elapsed = movement::elapsed_at_speed(cost, speed);
-        if explicit_wait && action == Action::Wait {
+        if explicit_wait && action == Action::Wait && !struggle {
             self.search_traps();
             let now = self.elapsed_moves;
             self.trigger_buffs(

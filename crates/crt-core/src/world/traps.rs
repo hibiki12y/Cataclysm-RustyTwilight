@@ -349,6 +349,15 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn on_player_trap(&mut self) {
+        // BN's movement-only field pass handles slipping. Web contact
+        // occurs after traps, on the square where the survivor ended up.
+        self.resolve_player_trap();
+        if self.hp > 0 {
+            self.enter_player_web();
+        }
+    }
+
+    fn resolve_player_trap(&mut self) {
         if !self.traps.as_ref().is_some_and(|s| !s.preview) || self.boarded_vehicle().is_some() {
             return;
         }
@@ -372,6 +381,18 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn on_monster_trap(&mut self, i: usize, now: u64) {
+        let slot = self.zombies[i].spawn_index;
+        self.resolve_monster_trap(i, now);
+        // A blast can remove the victim or shift its index. Apply contact
+        // only to the original actor, including after a successful teleport.
+        if self.web_fields_enabled() {
+            if let Ok(index) = self.zombies.binary_search_by_key(&slot, |m| m.spawn_index) {
+                self.enter_monster_web(index);
+            }
+        }
+    }
+
+    fn resolve_monster_trap(&mut self, i: usize, now: u64) {
         if !self.traps.as_ref().is_some_and(|s| !s.preview) {
             return;
         }

@@ -787,6 +787,14 @@ impl View {
             | Mode::Combat
             | Mode::Aim => {}
         }
+        if session.mode == Mode::Move && !game.phase.finished() && game.world.webbed() > 0 {
+            return format!(
+                "{} ×{}   {}",
+                tr("거미줄 얽힘", "Webbed"),
+                game.world.webbed(),
+                tr(". / 이동 / @G 탈출 시도", ". / step / @G to break free")
+            );
+        }
         if session.mode == Mode::Move && !game.phase.finished() && game.world.grabbed() {
             return tr(
                 "붙잡힘! @G 탈출 시도 · 적 방향으로 공격",

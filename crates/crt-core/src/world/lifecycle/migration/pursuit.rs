@@ -84,6 +84,7 @@ fn field_target(map: &Map<'_>, slot: usize) -> bool {
 }
 fn mobile(actor: &Monster<'_>, goal: Point) -> bool {
     actor.stats.speed > 0
+        && actor.webbed() == 0
         && actor.attitude(goal) == MonsterAttitude::Attack
         && !actor.definition.is_some_and(|d| {
             ["IMMOBILE", "STATIONARY", "RIDEABLE_MECH", "ID_CARD_DESPAWN"]

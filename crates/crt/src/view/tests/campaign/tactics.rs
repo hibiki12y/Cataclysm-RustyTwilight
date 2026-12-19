@@ -652,3 +652,42 @@ fn automatic_and_manual_techniques_share_the_live_menu() {
         assert!(!screen.contains(lang.text("기술 자동 선택", "Auto technique")))
     });
 }
+
+/// Show the trapped survivor's next control on both terminal sizes. The
+/// tactics preview should be free, and G should spend exactly one action.
+#[test]
+fn web_status_shows_how_to_escape_in_both_languages() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        hazard: Some((crt_core::FieldKind::Web, 3)),
+        ..Default::default()
+    };
+    let mut s = Session::new(start.build(data, Some(maps)).unwrap());
+    let here = s.mission.world.player();
+    let time = s.mission.world.elapsed_cost(100);
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("거미줄 얽힘 ×3", "Webbed ×3")),
+            "{screen}"
+        );
+        assert!(screen.contains("@G"), "{screen}");
+    });
+    s.key('@').unwrap();
+    screens(&s, |lang, screen| {
+        for label in [
+            lang.text("거미줄 얽힘 ×3", "Webbed ×3"),
+            lang.text("속도 -30", "Speed -30"),
+            lang.text("G 탈출 시도", "G attempt escape"),
+        ] {
+            assert!(screen.contains(label), "{screen}");
+        }
+    });
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    s.key('g').unwrap();
+    assert_eq!(s.mission.world.elapsed_moves(), u64::from(time));
+    assert_eq!(s.mission.world.player(), here);
+    assert_eq!(s.mission.world.webbed(), 0);
+}

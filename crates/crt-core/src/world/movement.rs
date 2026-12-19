@@ -135,7 +135,8 @@ impl World<'_> {
     }
 
     pub fn can_run(&self) -> bool {
-        !self.mutation_powered("SHELL2")
+        self.webbed() == 0
+            && !self.mutation_powered("SHELL2")
             && self.survivor.is_some_and(|s| s.can_run(self.stamina_max()))
             && self.injuries.as_ref().map_or(true, Injuries::can_run)
     }
@@ -146,7 +147,7 @@ impl World<'_> {
     }
 
     pub(super) fn toggle_run(&mut self) -> Outcome {
-        if self.boarded_vehicle().is_some() {
+        if self.boarded_vehicle().is_some() || self.webbed() > 0 {
             return Outcome::Blocked;
         }
         if self.running {
@@ -193,6 +194,7 @@ impl World<'_> {
             .saturating_add_signed(self.lua_stats.map_or(0, |s| i32::from(s.speed_bonus)))
             .saturating_add_signed(self.current_bonuses().speed)
             .saturating_sub(self.combat_speed_penalty())
+            .saturating_sub(u32::from(self.web_speed_penalty()))
             .saturating_sub(pain + needs + self.exposure().map_or(0, |e| e.speed_penalty()));
         #[cfg(feature = "lua")]
         let speed = speed
@@ -225,6 +227,9 @@ impl World<'_> {
     /// Omit a square from the search without changing terrain, supplies or
     /// monster movement. The player can always walk off the starting square.
     pub fn walking_route_avoiding(&self, to: Point, avoid: Option<Point>) -> Option<Route> {
+        if self.webbed() > 0 {
+            return None;
+        }
         let load = self.load();
         let speed = self.speed_with_load(load);
         if self.boarded_vehicle().is_some() || self.mutation_powered("SHELL2") {

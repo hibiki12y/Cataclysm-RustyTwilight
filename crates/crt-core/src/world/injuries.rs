@@ -736,7 +736,7 @@ impl World<'_> {
         }
         self.clear_action_feedback();
         let load = self.load();
-        if landing && self.traps_enabled() {
+        if landing && (self.traps_enabled() || self.web_fields_enabled()) {
             let speed = self.speed_with_load(load);
             self.on_player_trap();
             self.search_traps();

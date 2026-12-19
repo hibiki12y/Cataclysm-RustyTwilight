@@ -223,6 +223,9 @@ impl<'a> World<'a> {
                 continue;
             };
             let m = &self.zombies[i];
+            if m.webbed() > 0 {
+                continue;
+            }
             let at = m.position;
             let distance = |p: Point| at.x.abs_diff(p.x).max(at.y.abs_diff(p.y));
             let threat = self
@@ -265,6 +268,7 @@ impl<'a> World<'a> {
                 .min_by_key(|&p| gap(p));
             if let Some(p) = next {
                 self.zombies[i].position = p;
+                self.enter_monster_web(i);
             }
         }
     }

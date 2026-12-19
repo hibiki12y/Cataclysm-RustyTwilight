@@ -17,6 +17,9 @@ const RALLY: u64 = 60 * SECOND;
 fn zero(value: &u64) -> bool {
     *value == 0
 }
+fn no_web(value: &u8) -> bool {
+    *value == 0
+}
 fn unset(value: &bool) -> bool {
     !value
 }
@@ -40,6 +43,8 @@ pub(super) struct Timers {
     pub(super) down_until: u64,
     #[serde(default, skip_serializing_if = "unset")]
     pub(super) disarmed: bool,
+    #[serde(default, skip_serializing_if = "no_web")]
+    pub(super) webbed: u8,
 }
 impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
@@ -53,7 +58,8 @@ impl Timers {
         if self.lua.is_some() {
             return false;
         }
-        !self.disarmed
+        self.webbed == 0
+            && !self.disarmed
             && self.holding_until <= now
             && self.stunned_until <= now
             && self.down_until <= now
@@ -65,7 +71,7 @@ impl Timers {
         if self.lua.is_some() {
             return false;
         }
-        self.native_empty()
+        self.webbed == 0 && self.native_empty()
     }
     // Lua state is validated separately, including outside tactics campaigns.
     fn native_empty(&self) -> bool {
@@ -269,6 +275,10 @@ impl<'a> World<'a> {
     /// One escape attempt takes a turn, successful or not. An attacker that
     /// has died or moved away cannot continue to hold the player.
     pub fn break_grab(&mut self) -> Result<bool> {
+        if self.hp > 0 && self.webbed() > 0 {
+            self.apply_action(Action::Wait, false);
+            return Ok(self.webbed() == 0 && !self.grabbed());
+        }
         ensure!(self.hp > 0 && self.grabbed(), "not held");
         let survivor = self.survivor.expect("combat survivor");
         let force = u64::from(survivor.strength) + u64::from(survivor.dexterity) / 2;

@@ -18,6 +18,8 @@ fn fixture(material: &str, cold: i16, water: &str) -> Catalog {
         {"type":"terrain","id":"t_water_sh","copy-from":"t_dirt","flags":["TRANSPARENT","SWIMMABLE"]},
         {"type":"MONSTER","abstract":"target","hp":200,"speed":100,"melee_dice":1,"melee_dice_sides":1,"flags":["IMMOBILE"],"material":material},
         {"type":"MONSTER","id":"walking","copy-from":"target"},
+        {"type":"MONSTER","id":"spider","copy-from":"target","flags":["IMMOBILE","WEBWALK"]},
+        {"type":"MONSTER","id":"brute","copy-from":"hunter","melee_dice":3,"melee_dice_sides":6},
         {"type":"MONSTER","id":"hunter","copy-from":"target","aggression":100,"morale":100,
          "vision_day":10,"vision_night":10,"flags":["SEES"]},
         {"type":"MONSTER","id":"cautious","copy-from":"hunter","flags":["SEES","AVOID_DANGER_2"]},
@@ -500,4 +502,144 @@ fn hazard_fingerprint_keeps_pre_trap_campaigns_compatible() {
     let modern = save(&game(data(), "...", 25, true));
     assert!(restore(&mut start(&other_water, true), &modern).is_err());
     assert!(restore(&mut start(data(), false), &modern).is_err());
+}
+
+/// Tear only the web on entry. A paid escape cannot also walk, and the
+/// original speed returns once the survivor has freed their feet.
+#[test]
+fn web_entry_and_escape_use_the_speed_before_each_action() {
+    for (level, penalty) in [(1, 20), (2, 25), (3, 30)] {
+        let mut w = game(data(), "....", 1, true);
+        w.enable_web_fields().unwrap();
+        w.add_field(p(1), Web, level).unwrap();
+        assert_eq!(w.can_see(p(2)), level < 3);
+        w.add_field(p(1), ColdAir, 1).unwrap();
+        let relaxed = w.speed();
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(w.webbed(), level);
+        assert_eq!(w.field_at(p(1), Web), 0);
+        assert_eq!(w.field_at(p(1), ColdAir), 1);
+        assert_eq!(w.speed(), relaxed - penalty);
+        assert!(w.walking_route(p(2)).is_none());
+        assert_eq!(w.apply(Action::ToggleRun), Outcome::Blocked);
+        let before = w.elapsed_moves();
+        let escape = w.elapsed_cost(100);
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Waited);
+        assert_eq!(w.elapsed_moves() - before, u64::from(escape));
+        assert_eq!(w.player(), p(1));
+        assert_eq!(w.webbed(), 0);
+        assert_eq!(w.speed(), relaxed);
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(w.player(), p(2));
+        assert!(w.can_see(p(0)));
+    }
+}
+
+/// Start already stuck, then save after a failed wait. A resumed attempt
+/// must use the next roll even if the same button is pressed differently.
+#[test]
+fn web_escape_rolls_resume_after_failure_and_reject_invalid_state() {
+    let fresh = || {
+        let mut w = game(data(), "...", 9, true);
+        w.add_field(p(0), Web, 3).unwrap();
+        w.enable_web_fields().unwrap();
+        w
+    };
+    let mut w = fresh();
+    assert_eq!(w.field_at(p(0), Web), 0);
+    assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+    assert_eq!(w.webbed(), 3);
+    assert!(w.enter_zone("road", Some(bare(data(), "..."))).is_err());
+    let saved = save(&w);
+    let mut resumed = fresh();
+    restore(&mut resumed, &saved).unwrap();
+    assert!(resumed.break_grab().unwrap());
+    assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+    assert_eq!(w.webbed(), 0);
+    assert_eq!(save(&w), save(&resumed));
+    let old = game(data(), "...", 9, true);
+    assert!(save(&old)["environment"].get("webs").is_none());
+    assert!(restore(&mut fresh(), &save(&old)).is_err());
+    assert!(restore(&mut old.clone(), &saved).is_err());
+    let mut bad = saved;
+    bad["environment"]["webs"]["intensity"] = json!(4);
+    let mut target = fresh();
+    let before = save(&target);
+    assert!(restore(&mut target, &bad).is_err());
+    assert_eq!(save(&target), before);
+}
+
+/// A weaver can stand on its own freshly deposited silk. Walk out and
+/// re-enter with and without BN's WEB_WALKER to distinguish the immunity.
+#[test]
+fn web_walker_leaves_the_field_for_other_actors() {
+    for walker in [true, false] {
+        let mut w = game(bn(), "...", 42, true);
+        if walker {
+            w.enable_mutations(&["WEB_WALKER"]).unwrap();
+        }
+        w.enable_web_fields().unwrap();
+        w.add_field(p(0), Web, 3).unwrap();
+        w.apply(Action::Wait);
+        assert_eq!(w.field_at(p(0), Web), 3);
+        assert_eq!(w.webbed(), 0);
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Moved);
+        assert_eq!(w.webbed(), if walker { 0 } else { 3 });
+        assert_eq!(w.field_at(p(0), Web), if walker { 3 } else { 0 });
+    }
+}
+
+/// Flying does not protect against webs. Compare it to two true monster
+/// immunities, then check saved actor state and the old rule boundary.
+#[test]
+fn web_contact_distinguishes_flight_from_webwalk_and_digging() {
+    let fresh = |enabled| {
+        let mut w = game(data(), ".....", 42, true);
+        for (x, id) in [(1, "spider"), (2, "digging"), (3, "flier"), (4, "walking")] {
+            w.spawn_monster(p(x), id).unwrap();
+            w.add_field(p(x), Web, 2).unwrap();
+        }
+        if enabled {
+            w.enable_web_fields().unwrap();
+        }
+        w
+    };
+    let w = fresh(true);
+    for (i, actor) in w.monsters().iter().enumerate() {
+        let immune = i < 2;
+        assert_eq!(actor.webbed(), if immune { 0 } else { 2 });
+        assert_eq!(w.field_at(actor.position, Web), if immune { 2 } else { 0 });
+    }
+    let mut saved = save(&w);
+    let mut resumed = fresh(true);
+    restore(&mut resumed, &saved).unwrap();
+    assert_eq!(save(&resumed), saved);
+    saved["zones"][0]["monsters"][2]["timers"]["webbed"] = json!(4);
+    assert!(restore(&mut resumed, &saved).is_err());
+    let mut old = fresh(false);
+    let mut forged = save(&old);
+    forged["zones"][0]["monsters"][2]["timers"]["webbed"] = json!(1);
+    assert!(restore(&mut old, &forged).is_err());
+}
+
+/// A 3d6 pursuer always frees itself at strength three. Advance to the
+/// exact moment it can pay 100 moves at speed 70, then allow the next step.
+#[test]
+fn webbed_monster_spends_a_full_action_to_escape_before_pursuing() {
+    let mut w = game(data(), ".....", 42, true);
+    w.spawn_monster(p(4), "brute").unwrap();
+    w.enable_web_fields().unwrap();
+    w.add_field(p(3), Web, 1).unwrap();
+    w.advance_time(100).unwrap();
+    assert_eq!(w.monsters()[0].position, p(3));
+    assert_eq!(w.monsters()[0].webbed(), 1);
+    w.add_field(p(3), Web, 2).unwrap();
+    w.advance_time(142).unwrap();
+    assert_eq!(w.monsters()[0].webbed(), 3);
+    w.advance_time(1).unwrap();
+    assert_eq!(w.monsters()[0].webbed(), 0);
+    assert_eq!(w.monsters()[0].position, p(3));
+    w.advance_time(100).unwrap();
+    assert_eq!(w.monsters()[0].position, p(2));
 }

@@ -196,7 +196,10 @@ impl<'a> World<'a> {
             }
             self.zombies[i].spend(100);
             match order {
-                DroneOrder::Move(p) if self.free_drone_tile(i, p) => self.zombies[i].position = p,
+                DroneOrder::Move(p) if self.free_drone_tile(i, p) => {
+                    self.zombies[i].position = p;
+                    self.enter_monster_web(i);
+                }
                 DroneOrder::Attack => {
                     if self.combat_enabled() {
                         self.monster_strike(i, now, None);

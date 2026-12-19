@@ -303,6 +303,11 @@ impl Area {
                 );
                 initial.zombies.push(restored);
             }
+            ensure!(
+                actor.timers.webbed <= 3
+                    && (actor.timers.webbed == 0 || world.web_fields_enabled()),
+                "invalid monster webbing"
+            );
             world.validate_spell_effects(&actor.spell_effects, false)?;
             let restored = actor.restore(
                 &initial,

@@ -71,9 +71,10 @@ impl World<'_> {
             while index < self.zombies.len() {
                 let slot = self.zombies[index].spawn_index;
                 let actor = &self.zombies[index];
-                let mut speed = actor.spell_speed(self.map.catalog());
+                let mut speed = actor.web_speed(actor.spell_speed(self.map.catalog()));
                 let web = self.field_at(actor.position, crate::FieldKind::Web);
-                if web > 0
+                if !self.web_fields_enabled()
+                    && web > 0
                     && !actor
                         .definition
                         .or_else(|| self.monster_definition(actor.kind))
@@ -140,6 +141,13 @@ impl World<'_> {
             if self.zombies[index].disabled_until() > now {
                 self.zombies[index].credit = 0;
                 return;
+            }
+            if self.zombies[index].webbed() > 0 {
+                if !self.zombies[index].spend(MOVES_PER_TURN) {
+                    return;
+                }
+                self.struggle_monster_web(index);
+                continue;
             }
             #[cfg(feature = "lua")]
             if self.lua_ai_turn(index, now) {

@@ -165,6 +165,7 @@ impl World<'_> {
                 break;
             }
             self.player = to;
+            self.enter_player_web();
         }
         if old != self.player {
             for actor in &mut self.zombies {

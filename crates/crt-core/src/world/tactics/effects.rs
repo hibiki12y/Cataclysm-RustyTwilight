@@ -349,9 +349,9 @@ impl World<'_> {
         match kind {
             Leap => {
                 let dest = self.leap_target(from, def, profile).expect("eligible leap");
-                let actor = &mut self.zombies[index];
-                actor.position = dest;
-                actor.timers.release_grip();
+                self.zombies[index].position = dest;
+                self.zombies[index].timers.release_grip();
+                self.enter_monster_web(index);
                 return;
             }
             Lunge if range > 1 => {
@@ -420,6 +420,8 @@ impl World<'_> {
             }) {
                 self.zombies[index].position = to;
                 self.player = from;
+                self.enter_monster_web(index);
+                self.enter_player_web();
             }
         } else {
             let power = (u32::from(def.melee_dice) * u32::from(def.melee_dice_sides) / 10)
@@ -436,6 +438,7 @@ impl World<'_> {
                     break;
                 }
                 self.player = p;
+                self.enter_player_web();
             }
         }
         if old != self.player {

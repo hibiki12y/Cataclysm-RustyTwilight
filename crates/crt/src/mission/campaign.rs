@@ -97,8 +97,9 @@ pub enum CampaignRules {
     FoodTemperature,
     RpgScaling,
     WaterSources,
-    #[default]
     RepairOutcomes,
+    #[default]
+    WebFields,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

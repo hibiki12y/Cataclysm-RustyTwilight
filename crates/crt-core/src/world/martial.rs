@@ -492,6 +492,7 @@ impl<'a> World<'a> {
             return false;
         }
         self.zombies[index].position = next;
+        self.enter_monster_web(index);
         self.zombies[index].timers.release_grip();
         true
     }
