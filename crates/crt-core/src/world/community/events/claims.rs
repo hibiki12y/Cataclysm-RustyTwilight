@@ -227,12 +227,13 @@ impl EventState {
         match &def.goal {
             Goal::KillSpecies(_) | Goal::KillType(_) if input.kills < def.kills => {}
             Goal::NativeReport
-                if matches!(
-                    c.data.0.native_reports.get(&q.native_uid?),
-                    Some(NativeReport::Target(
-                        NativeTarget::Hunt(_) | NativeTarget::Eliminate(_)
-                    ))
-                ) => {}
+                if self.has_horde(q.native_uid?)
+                    || matches!(
+                        c.data.0.native_reports.get(&q.native_uid?),
+                        Some(NativeReport::Target(
+                            NativeTarget::Hunt(_) | NativeTarget::Eliminate(_)
+                        ))
+                    ) => {}
             Goal::Assignment(task)
                 if matches!(
                     task.action,
@@ -427,10 +428,9 @@ impl World<'_> {
             .as_ref()?
             .claim_record(c, n, q, self.elapsed_moves, input)?;
         let done = match (&c.data.missions()[&q.id].goal, &q.evidence) {
-            (Goal::NativeReport, _) => match c.data.0.native_reports.get(&q.native_uid?)? {
-                NativeReport::Target(t) => self.native_ready(q.native_uid?, t),
-                _ => return None,
-            },
+            (Goal::NativeReport, _) => {
+                self.native_ready(q.native_uid?, self.target(q.native_uid?)?)
+            }
             (Goal::Assignment(task), Some(QuestEvidence::Field { zone, progress })) => {
                 self.field_ready(task, zone, progress)
             }

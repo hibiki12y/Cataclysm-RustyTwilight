@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_horde()
+                            == (self.campaign_rules >= CampaignRules::NativeHorde)
                         && save.includes_native_tracker()
                             == (self.campaign_rules >= CampaignRules::NativeTracker)
                         && save.includes_native_mission_world()
@@ -784,6 +786,10 @@ impl Start<'_> {
                     if let Some(save) = nearby {
                         game.world
                             .enable_native_tracker(save.native_tracker_cabin(data, seed)?)?;
+                        if self.campaign_rules >= CampaignRules::NativeHorde {
+                            game.world
+                                .enable_native_horde(save.native_horde_forest(data, seed)?, seed)?;
+                        }
                     }
                 }
             }

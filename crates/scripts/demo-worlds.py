@@ -781,7 +781,81 @@ def unfinished_hunt(world):
     overmap(world, npcs=[giver])
 
 
-def tracker(world):
+def horde(world):
+    """Two injured masters share a name. Only the southern one has the job UID."""
+    monsters = [
+        dict(
+            typeid="mon_zombie_master",
+            pos_abs=position,
+            hp=1,
+            speed=1,
+            mission_id=uid,
+            unique_name="Demonic Soul",
+        )
+        for uid, position in [(-1, [2406, 2405, 0]), (7, [2405, 2406, 0])]
+    ]
+    character(
+        world / "test.sav",
+        (2405, 2405, 0),
+        monsters=monsters,
+        turn=43200,
+        str_max=12,
+        dex_max=12,
+        skills=dict(melee=6, unarmed=6),
+        active_mission=7,
+        active_missions=[7],
+    )
+    job = dict(
+        uid=7,
+        type_id="MISSION_KILL_HORDE_MASTER",
+        npc_id=2,
+        player_id=1,
+        status="in_progress",
+        deadline=0,
+        value=250000,
+        target=[100, 100, 0],
+        step=0,
+        follow_up="MISSION_NULL",
+    )
+    write(world / "master.gsav", dict(next_mission_id=8, active_missions=[job]))
+    hunter = dict(
+        id=2,
+        name="Hunter",
+        abs_pos=[2404, 2405, 0],
+        my_fac="your_followers",
+        myclass="NC_SCAVENGER",
+        attitude=3,
+        str_max=9,
+        inv=[],
+        chatbin=dict(
+            first_topic="TALK_NPC_EVAC_SURVIVOR",
+            missions_assigned=[7],
+            mission_selected=7,
+        ),
+        body=dict(torso=dict(hp_cur=82, hp_max=82)),
+    )
+    layers = [[["field", 180 * 180]]] * 21
+    layers[10] = [["field", 18100], ["forest", 1], ["field", 14299]]
+    write(world / "o.0.0", dict(layers=layers, npcs=[hunter]))
+    submap(world)
+
+
+def east_road(world, end):
+    """Keep both edges of each saved neighborhood passable on the way east."""
+    for x in range(100, end + 1):
+        cells = [
+            dict(
+                version=30,
+                coordinates=[2 * x + dx, 200 + dy, 0],
+                terrain=[["t_floor", 144]],
+            )
+            for dy in (0, 1)
+            for dx in (0, 1)
+        ]
+        map_tile(world, x, 100, 0, cells)
+
+
+def tracker(world, *, forest=False):
     """The next free id belongs to a gunslinger who is not on the map yet."""
     character(
         world / "test.sav",
@@ -821,8 +895,12 @@ def tracker(world):
     layers = [[["field", 180 * 180]]] * 21
     tile = 100 * 180 + 100
     layers[10] = [["field", tile], ["cabin_north", 1], ["field", 180 * 180 - tile - 1]]
+    if forest:
+        layers[10][-1:] = [["field", 10], ["forest", 1], ["field", 14288]]
+        east_road(world, 111)
+    else:
+        submap(world)
     write(world / "o.0.0", dict(layers=layers, npcs=[hunter]))
-    submap(world)
 
 
 def doctor(world):
@@ -1397,6 +1475,8 @@ def main():
         hunted(dest / "hunt")
         unfinished_hunt(dest / "unfinished_hunt")
         tracker(dest / "tracker")
+        tracker(dest / "tracker_road", forest=True)
+        horde(dest / "horde")
         doctor(dest / "doctor")
         empty_pockets(dest / "empty_pockets")
         saved_lesson(dest / "recover_lesson", recovery=True)

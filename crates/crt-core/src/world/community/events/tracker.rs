@@ -37,7 +37,7 @@ impl EventState {
         if q.native_uid.is_some() {
             match q.id.as_str() {
                 RECRUIT => return self.tracker.as_ref().is_some_and(|t| t.cabin.is_some()),
-                HORDE => return false,
+                HORDE => return self.hordes.is_some(),
                 _ => {}
             }
         }
@@ -203,7 +203,8 @@ impl World<'_> {
             return self.npc_square_free(at);
         }
         self.zones.parked.get(zone).is_some_and(|floor| {
-            floor.map.standing_cost(at).is_some()
+            floor.player != at
+                && floor.map.standing_cost(at).is_some()
                 && floor
                     .map
                     .at(at)
@@ -243,6 +244,9 @@ impl World<'_> {
         };
         if let Some(uid) = q.native_uid.filter(|_| q.id == RECRUIT) {
             return self.available_cabin(uid).is_some();
+        }
+        if let Some(uid) = q.native_uid.filter(|_| q.id == HORDE) {
+            return self.horde_offer_available(uid);
         }
         e.can_accept_native(q, def)
     }

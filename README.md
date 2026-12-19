@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.172.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.173.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -14,7 +14,8 @@ cargo run --release --locked -- --campaign --lang en --save twilight.json
 - [Recruit a companion](#travel-with-a-survivor), [take a job](#visit-a-mission-site-and-report-back), [bluff on a hunt](#make-a-false-report-on-a-hunt) or [drive](#drive-and-service-a-vehicle).
 - [Check a fungal infection](#check-and-treat-a-fungal-infection), [share vehicle power](#share-power-between-vehicles) or [siphon a tank](#fill-and-siphon-vehicle-tanks).
 - [Block a hit](#block-a-hit-with-a-riot-shield), [fit a garment](#fit-one-garment) or [refrigerate food](#load-apples-into-a-food-truck).
-- [Recruit the cabin tracker](#recruit-the-tracker-at-the-cabin), [check a mission chain](#check-a-mission-chain-and-deliver-a-trade-agreement) or [cross a saved border](#cross-a-saved-border-on-horseback-or-by-e-bike).
+- [Recruit the cabin tracker](#recruit-the-tracker-at-the-cabin) and [find the horde master](#find-the-horde-master).
+- [Check a mission chain](#check-a-mission-chain-and-deliver-a-trade-agreement) or [cross a saved border](#cross-a-saved-border-on-horseback-or-by-e-bike).
 - [Bring a BN survivor and load mods](#bring-a-bn-survivor-and-load-mods) or [try the shorter survival mission](#play-survival-mode).
 
 In **Dusk Valley survival mode**, guide the survivor `@` to the battery `*` at the depot,
@@ -1592,6 +1593,18 @@ cargo run --quiet --locked -- --load cabin-v172.json --replay '""]a."c."]c."n' -
 
 The first command saves with the cabin marked. The second closes and reopens the conversation, selects the tracker with **]** and accepts the badge job. The tracker joins you immediately. Report the recruitment to the hunter, then give the tracker the one deputy badge you started with. Press **N** in the hunter’s conversation to see the next offer.
 
+## Find the horde master
+
+Run `python3 crates/scripts/demo-worlds.py demo`. The `tracker_road` example adds a road east of the cabin and a forest. Recruit the tracker, deliver the deputy badge and accept the hunter’s next offer. The map shows your current overmap tile beside the forest destination.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/tracker_road/test.sav --seed 317 --replay '"a."]a."c."]c."na."nm' --save forest-v173.json
+cargo run --quiet --locked -- --import-bn-world demo/horde/test.sav --seed 317 --replay 'd"m' --save decoy-v173.json
+cargo run --quiet --locked -- --load decoy-v173.json --replay '"s"mc.' --save reported-v173.json
+```
+
+The first command marks (111, 100) while you are at (100, 100). The last two commands use a separate example in the forest. Two wounded monsters share the name `Demonic Soul`. Kill the decoy to the east and open the journal. It still shows 0/1. The last command closes the journal, kills the assigned target to the south and reports back.
+
 ## Continue a trip from a BN world
 
 Check the destinations for two jobs. The farmhouse visit requires the current terrain to be `farm_2`. Escorting Barry home requires a position within one overmap tile of the saved dairy farm target.
@@ -2463,7 +2476,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.172.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.173.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

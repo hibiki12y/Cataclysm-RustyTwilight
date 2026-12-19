@@ -321,6 +321,7 @@ pub(super) struct State {
 pub(super) struct Community {
     data: CommunityCatalog,
     teacher_seed: Option<u64>,
+    horde_site: Option<std::sync::Arc<events::horde::Site>>,
     origin: Option<std::sync::Arc<events::Origin>>,
     // Native residents are placed before the campaign chooses its web rules.
     imported_webs: Vec<(u32, u8, bool)>,
@@ -352,6 +353,7 @@ impl World<'_> {
         self.community = Some(Community {
             data: data.clone(),
             teacher_seed: None,
+            horde_site: None,
             origin: None,
             imported_webs: Vec::new(),
             medicine: BTreeMap::new(),

@@ -350,6 +350,7 @@ impl State {
                 && saved.private == replay.private
                 && saved.claims == replay.claims
                 && saved.tracker == replay.tracker
+                && saved.hordes == replay.hordes
                 && saved.rewards == replay.rewards,
             "invalid mission variables"
         );

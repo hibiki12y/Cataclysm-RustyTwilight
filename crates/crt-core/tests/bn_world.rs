@@ -26,6 +26,8 @@ mod boarding;
 mod fungus;
 #[path = "bn_world/native_records.rs"]
 mod native_records;
+#[path = "bn_world/native_spawns.rs"]
+mod native_spawns;
 #[path = "bn_world/native_tracker.rs"]
 mod native_tracker;
 #[path = "bn_world/native_training.rs"]
@@ -2025,6 +2027,14 @@ fn event_start(save: &BnSave) -> World<'static> {
     let mut world = start(save);
     world.enable_mission_events(Some(save)).unwrap();
     world
+}
+
+fn restored(save: &BnSave, world: &World) -> World<'static> {
+    let mut other = event_start(save);
+    other
+        .restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    other
 }
 
 fn uyen_files() -> Files {

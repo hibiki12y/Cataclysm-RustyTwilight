@@ -17,6 +17,7 @@ struct RawAttack {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(super) struct RawMonster {
+    pub(super) unique_name: String,
     speed: Option<u16>,
     moves: i32,
     move_credit_remainder: u16,
@@ -39,6 +40,10 @@ pub(super) struct RawMonster {
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct NativeMonster {
     pub(super) position: Point,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::world) name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) spawn_center: Option<Point>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) mission: Option<(i32, [i32; 3])>,
     kind: String,
@@ -105,6 +110,8 @@ impl RawMonster {
         };
         let mut state = NativeMonster {
             mission: None,
+            spawn_center: None,
+            name: (!self.unique_name.is_empty()).then_some(self.unique_name),
             position,
             kind: kind.into(),
             speed: self.speed,
@@ -240,7 +247,9 @@ impl RawMonster {
 
 impl NativeMonster {
     pub(super) fn valid(&self, position: Point, kind: &str, imported_effects: bool) -> bool {
-        (self.pet.is_none() || self.mood.friendly)
+        self.name.as_ref().map_or(true, |name| {
+            !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
+        }) && (self.pet.is_none() || self.mood.friendly)
             && self.effects.is_some() == imported_effects
             && self.well_fed.map_or(true, |n| (1..=86400).contains(&n))
             && self.tack_index.map_or(true, |i| i < self.items.len())

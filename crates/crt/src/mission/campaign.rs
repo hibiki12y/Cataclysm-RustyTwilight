@@ -185,8 +185,9 @@ pub enum CampaignRules {
     VehicleCables,
     TankLiquids,
     MissionClaims,
-    #[default]
     NativeTracker,
+    #[default]
+    NativeHorde,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

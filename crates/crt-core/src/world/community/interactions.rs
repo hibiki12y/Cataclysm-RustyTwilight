@@ -541,6 +541,7 @@ impl World<'_> {
                 let supplies = def.supplies.clone();
                 let native = quest.native_uid.is_some();
                 self.issue_tracker(id)?;
+                self.issue_native_horde(id)?;
                 if native
                     && self
                         .community

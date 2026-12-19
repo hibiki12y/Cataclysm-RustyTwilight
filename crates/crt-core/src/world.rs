@@ -1138,6 +1138,7 @@ impl<'a> World<'a> {
         if let Some((uid, origin)) = slain.native.as_ref().and_then(|m| m.mission) {
             self.record_native_kill(uid, origin);
         }
+        self.record_horde_kill(&slain);
         self.record_field_kill(slain.spawn_index);
         self.record_quest_kill(slain.kind);
         self.kills += 1;

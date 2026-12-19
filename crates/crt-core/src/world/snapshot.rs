@@ -382,6 +382,7 @@ impl<'a> World<'a> {
         generated += next.restore_mission_pets(s.community.as_ref(), &mut generated_zones)?;
         generated += next.restore_analyzer(s.community.as_ref(), &mut generated_zones)?;
         generated += next.restore_cabin_population(s.community.as_ref(), &mut generated_zones)?;
+        generated += next.restore_native_hordes(s.community.as_ref(), &mut generated_zones)?;
         generated += next.restore_spores(&mut generated_zones)?;
         generated += next.route_original_monsters(&mut generated_zones)?;
         next.restore_back_bay(s.community.as_ref(), &mut generated_zones)?;

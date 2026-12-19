@@ -45,8 +45,14 @@ impl CommunityCatalog {
 
 impl World<'_> {
     /// Resolve an active monster against its regenerated source map.
-    pub fn mission_monster_name(&self, monster: &Monster<'_>) -> Option<&str> {
+    pub fn mission_monster_name<'m>(&'m self, monster: &'m Monster<'_>) -> Option<&'m str> {
+        if let Some(name) = monster.native.as_ref().and_then(|m| m.name.as_deref()) {
+            return Some(name);
+        }
         let (zone, slot) = self.monster_origin(monster);
+        if let Some(name) = self.horde_leader_name(zone, slot) {
+            return Some(name);
+        }
         self.zone_map(zone)?
             .assignment
             .as_ref()?

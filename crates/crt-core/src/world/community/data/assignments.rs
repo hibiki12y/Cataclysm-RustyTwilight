@@ -14,6 +14,10 @@ pub struct Assignment {
     pub at: Point,
     pub action: Objective,
     pub(crate) updates: Vec<Value>,
+    /// The overmap search belongs to new native imports. Keep the earlier
+    /// local map and assignment fingerprints unchanged.
+    #[serde(skip)]
+    pub(crate) native_range: Option<[u16; 2]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) extra: Option<super::super::StartSite>,
 }
@@ -256,7 +260,16 @@ impl Assignment {
             }
             _ => return None,
         };
+        let search = &start["assign_mission_target"];
+        let native_range = (search["random"] == true && search["z"] == 0)
+            .then(|| {
+                let lo = u16::try_from(search["min_distance"].as_u64()?).ok()?;
+                let hi = u16::try_from(search["search_range"].as_u64()?).ok()?;
+                (lo <= hi && hi > 0).then_some([lo, hi])
+            })
+            .flatten();
         (!map.is_empty()).then_some(Self {
+            native_range,
             giver,
             map,
             at,

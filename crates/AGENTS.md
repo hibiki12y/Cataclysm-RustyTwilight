@@ -619,6 +619,10 @@
 - Accepting the tracker’s badge job makes the recruit follow immediately.
   Report to the original giver before handing over the badge, then check
   both jobs and the next unused mission ID after restarting.
+- Kill an untagged monster with the same name and type as the leader
+  before the assigned one. Reload between those attacks. In a deferred
+  submap spawn, distinguish the saved center from a member's final square.
+  Check the original mission UID on that member after entering the map.
 - When adding a versioned BN journal marker, update the teacher and
   parked vehicle fixtures in `tests/campaign.rs` for older campaigns.
   Check both paths with the original rules and with the current defaults.

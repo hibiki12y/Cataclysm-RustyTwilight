@@ -55,6 +55,8 @@ CASES = {
     "empty_pockets": ('"a', ".", ["--seed", "42"]),
     "hunt": ('"m', "c.", ["--seed", "42"]),
     "unfinished_hunt": ('"!', '."l', ["--seed", "42"]),
+    "horde": ('d"m', '"s"mc.', ["--seed", "317"]),
+    "tracker_road": ('"a."]a."c."]c."n', 'a."nm', ["--seed", "317"]),
     "tracker": ('"a."m', '""]a."c."]c."n', ["--seed", "317"]),
     "workstation": ('"e.', '"c.', ["--seed", "42"]),
     "border": ('g>d"e.', "a" * 61 + '"c.', ["--seed", "42"]),
@@ -1083,6 +1085,43 @@ def check_world(binary, data, directory, source):
             and initial["bn_import"]["missions"] == continued["bn_import"]["missions"]
         ):
             raise RuntimeError("the doctor's second assignment or payment changed")
+    if name == "horde":
+        (actor,) = initial["monsters"]
+        menu = initial["community"]
+        (hunter,) = continued["npcs"]
+        if not (
+            initial["kills"] == 1
+            and actor["id"] == "mon_zombie_master"
+            and actor["name"] == menu["horde_name"] == "Demonic Soul"
+            and menu["quest"]["native_uid"] == 7
+            and menu["horde_target"] == [100, 100, 0]
+            and menu["native_objective"] == {"hunt": {"slain": 0, "total": 1}}
+            and continued["kills"] == 2
+            and continued["monsters"] == []
+            and hunter["quest"]["status"] == "completed"
+            and hunter["credit"] == 0
+            and continued["community_report"]["completed"]
+            == "MISSION_KILL_HORDE_MASTER"
+            and continued["community_report"]["received"] == 0
+        ):
+            raise RuntimeError("only the designated master may complete the hunt")
+    if name == "tracker_road":
+        offer = initial["community"]["quest"]
+        menu = continued["community"]
+        job = menu["quest"]
+        if not (
+            offer["native_uid"] == job["native_uid"] == 5
+            and offer["status"] == "offered"
+            and job["status"] == "active"
+            and job["followup_of"] == 3
+            and "horde_target" not in initial["community"]
+            and menu["horde_target"] == [111, 100, 0]
+            and menu["horde_name"] == "Demonic Soul"
+            and menu["native_objective"] == {"hunt": {"slain": 0, "total": 1}}
+            and continued["elapsed_moves"] == 500
+            and continued["monsters"] == []
+        ):
+            raise RuntimeError("missing or prematurely revealed the forest assignment")
     if name == "tracker":
         hunter, tracker = continued["npcs"]
         offer = continued["community"]["quest"]

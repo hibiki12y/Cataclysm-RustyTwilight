@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, HashSet};
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Actors {
+    #[serde(skip)]
+    pub pending: Vec<super::spawns::Marker>,
     pub monsters: Vec<(Point, String, u16)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub states: Vec<NativeMonster>,

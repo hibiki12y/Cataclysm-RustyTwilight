@@ -5,6 +5,7 @@ pub use claims::ClaimResult;
 mod companion;
 mod dave;
 mod definition;
+pub(super) mod horde;
 mod private;
 pub use private::{TrainingAccount, TrainingRequest};
 mod lesson;
@@ -85,6 +86,8 @@ pub(super) struct EventState {
     claims: Option<claims::Claims>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tracker: Option<tracker::Tracker>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hordes: Option<horde::Book>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -226,6 +229,7 @@ impl EventState {
     ) -> Result<Option<Duty>> {
         let id = step.giver;
         let phase = step.phase;
+        self.log_horde(step)?;
         if phase == Phase::Report {
             self.mission_success(id, faction, def.value)?;
         }
@@ -359,6 +363,7 @@ impl World<'_> {
             private: None,
             claims: None,
             tracker: None,
+            hordes: None,
         };
         for n in &c.state.npcs {
             if let Some(flags) = origin.residents.get(&n.template) {

@@ -73,10 +73,8 @@ fn download(log: &[Action]) -> Option<u64> {
 
 impl World<'_> {
     pub(super) fn target(&self, uid: i32) -> Option<&NativeTarget> {
-        match self.community.as_ref()?.data.0.native_reports.get(&uid)? {
-            NativeReport::Target(t) => Some(t),
-            _ => None,
-        }
+        let c = self.community.as_ref()?;
+        c.target_in(&c.state, uid)
     }
 
     fn jobs(&self) -> impl Iterator<Item = (i32, &Quest, &NativeTarget)> {
@@ -106,6 +104,12 @@ impl World<'_> {
                 .npcs()
                 .flat_map(Npc::quests)
                 .find(|q| q.native_uid == Some(uid) && q.status == QuestStatus::Active)?;
+            if matches!(
+                self.community.as_ref()?.data.0.native_reports.get(&uid),
+                Some(NativeReport::Step)
+            ) {
+                return Some(O::Ready);
+            }
             if let Some(proof @ NativeReport::Visit { terrain, .. }) =
                 self.community.as_ref()?.data.0.native_reports.get(&uid)
             {
@@ -420,13 +424,15 @@ impl World<'_> {
     /// submap console positions and physical IDs come from the fresh import.
     pub(super) fn validate_native_actions(&self, saved: &State) -> Result<()> {
         use NativeTarget::*;
+        let c = self.community.as_ref().context("community disabled")?;
         let unique = saved
             .npcs
             .iter()
             .flat_map(Npc::quests)
             .filter(|q| {
                 self.native_analysis(q)
-                    || q.native_uid.is_some_and(|uid| self.target(uid).is_some())
+                    || q.native_uid
+                        .is_some_and(|uid| c.target_in(saved, uid).is_some())
             })
             .filter_map(|q| q.native_uid)
             .collect::<BTreeSet<_>>();
@@ -476,7 +482,9 @@ impl World<'_> {
                 ensure!(valid, "invalid BN analysis delivery");
                 continue;
             }
-            let Some(t) = self.target(uid) else { continue };
+            let Some(t) = c.target_in(saved, uid) else {
+                continue;
+            };
             ensure!(
                 log.iter().all(|a| a.when <= self.elapsed_moves
                     && q.deadline.map_or(true, |end| a.when <= end))
@@ -487,6 +495,7 @@ impl World<'_> {
             let done = q.status == QuestStatus::Completed && !claimed;
             let valid = match t {
                 Hunt(origins) => {
+                    self.validate_horde_kill(saved, q, log.first().map(|a| a.when))?;
                     let mut seen = BTreeSet::new();
                     kills += log.len();
                     (!done || log.len() == origins.len())

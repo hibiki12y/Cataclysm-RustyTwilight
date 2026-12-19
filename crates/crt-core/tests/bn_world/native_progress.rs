@@ -136,6 +136,7 @@ fn current_coordinates_and_terrain_can_certify_a_visit() {
     );
     let mut old = serde_json::to_value(&save).unwrap();
     let journal = &mut old["missions"];
+    journal.as_object_mut().unwrap().remove("native_horde");
     journal.as_object_mut().unwrap().remove("native_tracker");
     journal
         .as_object_mut()
@@ -183,14 +184,6 @@ fn a_visit_cannot_be_reported_on_a_different_floor() {
 
 fn target_job(id: &str) -> Value {
     json!({"uid":7,"type_id":id,"npc_id":2,"player_id":1,"status":"in_progress","deadline":0,"step":0,"target":[-1,-1,0],"monster_kill_goal":-1})
-}
-
-fn restored(save: &BnSave, world: &World) -> World<'static> {
-    let mut other = event_start(save);
-    other
-        .restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
-        .unwrap();
-    other
 }
 
 /// A file inside a ground USB device keeps the original mission UID after
@@ -241,6 +234,10 @@ fn native_targets_only_the_tagged_software_can_be_delivered() {
     );
     assert!(w.interact_npc(1, complete()).is_err());
     let mut legacy = serde_json::to_value(&save).unwrap();
+    legacy["missions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("native_horde");
     legacy["missions"]
         .as_object_mut()
         .unwrap()
@@ -618,6 +615,10 @@ fn native_mission_world_keeps_legacy_eligibility_and_rejects_changed_destination
     let f = destination_files();
     let s = f.load().unwrap();
     let mut raw = serde_json::to_value(&s).unwrap();
+    raw["missions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("native_horde");
     raw["missions"]
         .as_object_mut()
         .unwrap()

@@ -1,7 +1,7 @@
 //! Show the exact physical trade row and faction balance before an action.
 
 use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
-use crate::controls::{CommunityInput, CommunityMenu, Session, TrackerHint};
+use crate::controls::{CommunityInput, CommunityMenu, NativeMissionHint, Session};
 use crate::mission::Mission;
 use crt_core::{
     community::{
@@ -83,35 +83,52 @@ impl Language {
         }
     }
 
-    pub(super) fn tracker_goal(self, hint: &TrackerHint<'_>) -> String {
-        let TrackerHint::Search { cabin, name, badge } = hint else {
-            return self
+    pub(super) fn native_mission_goal(self, hint: &NativeMissionHint<'_>, width: usize) -> String {
+        use unicode_width::UnicodeWidthStr;
+        let location = |site: &str| match hint.destination() {
+            Some([x, y, z]) => format!("{site} OMT ({x},{y}) Z{z:+}  "),
+            None => String::new(),
+        };
+        match hint {
+            NativeMissionHint::Recruited => self
                 .text(
                     "추적자 합류 · 보고 가능",
                     "Tracker recruited · Report ready",
                 )
-                .into();
-        };
-        let action = if *badge {
-            self.text("배지 의뢰 수락", "Accept badge job")
-        } else {
-            self.text("추적자 영입", "Recruit tracker")
-        };
-        let mut goal = match cabin {
-            Some([x, y, z]) => format!(
-                "{} OMT ({x},{y}) Z{z:+}  {action}",
-                self.text("산장", "Cabin")
-            ),
-            None => action.to_owned(),
-        };
-        if let Some(name) = name {
-            let label = match *name {
-                "tracker_gunslinger" => self.text("추적자", "Tracker"),
-                name => name,
-            };
-            goal.push_str(&format!(" · {label}"));
+                .into(),
+            NativeMissionHint::Slain => self
+                .text(
+                    "호드 우두머리 처치 · 보고 가능",
+                    "Horde master killed · Report ready",
+                )
+                .into(),
+            NativeMissionHint::Horde {
+                name, slain, total, ..
+            } => {
+                let site = location(self.text("숲", "Forest"));
+                let prefix = self.text("", "Kill ");
+                let suffix = format!("{} {slain}/{total}", self.text(" 처치", ""));
+                let space = width.saturating_sub(site.width() + prefix.width() + suffix.width());
+                format!("{site}{prefix}{}{suffix}", fit_name(name, space))
+            }
+            NativeMissionHint::Tracker { name, badge, .. } => {
+                let mut action = if *badge {
+                    self.text("배지 의뢰 수락", "Accept badge job")
+                } else {
+                    self.text("추적자 영입", "Recruit tracker")
+                }
+                .to_owned();
+                if let Some(name) = name {
+                    let label = match *name {
+                        "tracker_gunslinger" => self.text("추적자", "Tracker"),
+                        name => name,
+                    };
+                    action.push_str(&format!(" · {label}"));
+                }
+                let site = location(self.text("산장", "Cabin"));
+                format!("{site}{action}")
+            }
         }
-        goal
     }
 
     fn native_goal(self, objective: &NativeObjective<'_>) -> String {
@@ -1406,8 +1423,10 @@ impl View {
                         )
                     });
                     let native = q.native_uid.and_then(|uid| world.native_objective(uid));
-                    let mut goal = if let Some(hint) = session.tracker_hint(q) {
-                        lang.tracker_goal(&hint)
+                    let mut goal = if let Some(hint) = session.native_mission_hint(q) {
+                        lang.native_mission_goal(&hint, width)
+                    } else if session.native_horde_job(q) {
+                        tr("호드 우두머리 처치", "Kill the horde master").into()
                     } else if session.native_tracker_job(q) {
                         tr("추적자 영입", "Recruit tracker").into()
                     } else if let Some(target) = &native {

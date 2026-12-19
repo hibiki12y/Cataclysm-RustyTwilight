@@ -25,25 +25,40 @@ pub(super) fn matches_terrain(terrain: &str, wanted: &str) -> bool {
 }
 
 impl BnSave {
-    /// Only reveal the original overmap marker of an assigned tracker.
-    /// The recruit may already have followed the survivor away from it.
+    pub(in crate::world) fn native_horde_destinations(&self) -> BTreeMap<i32, [i32; 3]> {
+        if !self.includes_native_horde() {
+            return BTreeMap::new();
+        }
+        self.assigned_sites("MISSION_KILL_HORDE_MASTER", "forest")
+    }
+
     pub(in crate::world) fn native_tracker_destinations(&self) -> BTreeMap<i32, [i32; 3]> {
-        let Some(journal) = self.missions.as_ref().filter(|j| j.native_tracker) else {
+        if !self.includes_native_tracker() {
+            return BTreeMap::new();
+        }
+        self.assigned_sites("MISSION_RECRUIT_TRACKER", "cabin")
+    }
+
+    /// Reveal only a verified overmap marker. The actual target may
+    /// already have moved away from the site in the original game.
+    fn assigned_sites(&self, job: &str, terrain: &str) -> BTreeMap<i32, [i32; 3]> {
+        let Some(journal) = &self.missions else {
             return BTreeMap::new();
         };
+        let sites: std::collections::BTreeSet<_> = self
+            .saved_surface_sites(terrain)
+            .map(|(_, tile)| tile)
+            .collect();
         journal
             .records
             .iter()
             .filter_map(|(&uid, record)| {
-                let terms = &record.terms;
-                let tile = terms.target?;
+                let tile = record.terms.target?;
                 (record.status == super::QuestStatus::Active
                     && record.read_only.is_none()
-                    && terms.type_id == "MISSION_RECRUIT_TRACKER"
-                    && terms.target_npc_id.is_some_and(|id| id > 0)
-                    && self
-                        .saved_surface_sites("cabin")
-                        .any(|(_, site)| site == tile))
+                    && record.terms.type_id == job
+                    && record.terms.step == 0
+                    && sites.contains(&tile))
                 .then_some((uid, tile))
             })
             .collect()
@@ -73,6 +88,43 @@ impl BnSave {
                     Some((area, [tx, ty, 0]))
                 })
             })
+    }
+
+    /// Pick a loaded forest using the mission's overmap range. The four
+    /// quadrants hold both the leader and its escorts, so require all four
+    /// before allowing a new assignment to modify the map.
+    pub fn native_horde_forest(&self, data: &Catalog, seed: u64) -> Result<Option<[i32; 3]>> {
+        let Some([x, y, _]) = self.position().filter(|_| self.includes_native_horde()) else {
+            return Ok(None);
+        };
+        let catalog = data.community_catalog()?;
+        let Some(Goal::Assignment(task)) = catalog
+            .missions()
+            .get("MISSION_KILL_HORDE_MASTER")
+            .map(|d| &d.goal)
+        else {
+            return Ok(None);
+        };
+        let Some([lo, hi]) = task.native_range.filter(|_| task.map == "forest") else {
+            return Ok(None);
+        };
+        let mut sites = self
+            .saved_surface_sites(&task.map)
+            .filter_map(|(area, tile @ [tx, ty, _])| {
+                let distance = tx
+                    .abs_diff(x.div_euclid(24))
+                    .max(ty.abs_diff(y.div_euclid(24)));
+                ((u32::from(lo)..=u32::from(hi)).contains(&distance)
+                    && [(0, 0), (12, 0), (0, 12), (12, 12)]
+                        .into_iter()
+                        .all(|(dx, dy)| {
+                            area.saved_actor_position([tx * 24 + dx, ty * 24 + dy, 0])
+                                .is_some()
+                        }))
+                .then_some(tile)
+            })
+            .collect::<Vec<_>>();
+        Ok(choose_site(&mut sites, seed ^ 0x686f_7264_6500_0000))
     }
 
     /// Resolve the nearest saved cabin from the imported survivor's overmap
@@ -115,13 +167,16 @@ impl BnSave {
             }
             nearest.push(point);
         }
-        if nearest.is_empty() {
-            return Ok(None);
-        }
-        nearest.sort_unstable();
-        let mut rng = Random(seed ^ 0x7472_6163_6b65_7200);
-        Ok(Some(nearest[rng.below(nearest.len() as u64) as usize]))
+        Ok(choose_site(&mut nearest, seed ^ 0x7472_6163_6b65_7200))
     }
+}
+
+fn choose_site(sites: &mut [[i32; 3]], seed: u64) -> Option<[i32; 3]> {
+    if sites.is_empty() {
+        return None;
+    }
+    sites.sort_unstable();
+    Some(sites[Random(seed).below(sites.len() as u64) as usize])
 }
 
 impl Record {

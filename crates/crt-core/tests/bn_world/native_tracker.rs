@@ -104,6 +104,11 @@ fn native_tracker_legacy_offer_cannot_be_unlocked_by_changing_its_status() {
     raw["missions"]
         .as_object_mut()
         .unwrap()
+        .remove("native_horde")
+        .unwrap();
+    raw["missions"]
+        .as_object_mut()
+        .unwrap()
         .remove("native_tracker")
         .unwrap();
     let changed: BnSave = serde_json::from_value(raw.clone()).unwrap();

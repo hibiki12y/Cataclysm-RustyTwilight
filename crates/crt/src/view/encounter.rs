@@ -60,7 +60,7 @@ impl View {
     pub(super) fn live_monster<'a>(
         &self,
         game: &'a Mission,
-        monster: &Monster,
+        monster: &'a Monster,
     ) -> (char, u8, &'a str) {
         let (symbol, tint, name) = self.enemy(game, monster.kind);
         let color = if monster.definition.is_some() {

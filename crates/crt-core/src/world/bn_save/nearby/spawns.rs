@@ -1,0 +1,161 @@
+//! Before visiting a map, BN keeps concrete monster placements in each
+//! submap. Once actors exist, only the ordinary native actor list is saved.
+use super::super::monsters::RawMonster;
+use super::{offset, valid_id, Abs, Inventory, Nearby, Point, SIDE, SUB};
+use crate::{random::Random, SpawnKind};
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use std::collections::HashSet;
+
+/// savegame_json.cpp writes an eight-element sequence in this order.
+/// The legacy faction number is read but ignored by spawn_monsters_submap.
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct Marker {
+    kind: String,
+    count: u16,
+    x: u16,
+    y: u16,
+    _faction: i32,
+    mission: i32,
+    friendly: bool,
+    name: String,
+}
+
+impl Nearby {
+    pub(super) fn queue_spawns(&mut self, at: Point, rows: Vec<Marker>) -> Result<()> {
+        ensure!(
+            self.actors.pending.len() + rows.len() <= 4096,
+            "too many BN spawn points"
+        );
+        for mut row in rows {
+            let p = offset(at, row.x, row.y)?;
+            ensure!(
+                valid_id(&row.kind)
+                    && (1..=4096).contains(&row.count)
+                    && (row.mission == -1 || row.mission > 0)
+                    && (row.name.is_empty() || valid_id(&row.name)),
+                "invalid BN spawn point"
+            );
+            row.x = p.x;
+            row.y = p.y;
+            self.actors.pending.push(row);
+        }
+        Ok(())
+    }
+
+    /// Resolve saved actors, passengers and vehicle parts before trying a
+    /// spawn point. A duplicate rolls a free square in the three-tile box.
+    pub(super) fn place_queued_spawns(
+        &mut self,
+        player: Abs,
+        inventory: &mut Inventory<'_>,
+        remaining: &mut usize,
+    ) -> Result<()> {
+        let mut rows = std::mem::take(&mut self.actors.pending);
+        let count: usize = rows.iter().map(|r| usize::from(r.count)).sum();
+        *remaining = remaining
+            .checked_sub(count + self.actors.monsters.len())
+            .context("too many native actors and spawn points")?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        // BN traverses submaps west to east, then north to south. Within
+        // each 12×12 square keep the original order, including ties.
+        rows.sort_by_key(|r| (r.y / SUB, r.x / SUB));
+        let data = inventory.data;
+        let map = self.map(data, true)?;
+        let mut occupied: HashSet<Point> = self
+            .actors
+            .residents
+            .iter()
+            .map(|n| n.position)
+            .chain(self.actors.monsters.iter().map(|m| m.0))
+            .chain(self.local(player))
+            .collect();
+        for car in &self.fleet {
+            let chassis = car.chassis(0);
+            for part in &chassis.parts {
+                occupied.insert(
+                    chassis
+                        .position(part.offset)
+                        .context("invalid BN spawn vehicle")?,
+                );
+            }
+        }
+        let [ox, oy, z] = self.origin;
+        let mut rng = Random(
+            (u64::from(ox as u32) << 32 | u64::from(oy as u32))
+                ^ u64::from(z as u32).rotate_left(17)
+                ^ u64::from(inventory.turn),
+        );
+        for row in rows {
+            let def = data
+                .monster_definition(&row.kind)
+                .with_context(|| format!("unknown BN spawn monster {}", row.kind))?;
+            ensure!(
+                def.hp > 0
+                    && def.attack_cost > 0
+                    && data.spawn_enabled(SpawnKind::Monster, &row.kind),
+                "invalid BN spawn monster {}",
+                row.kind
+            );
+            let center = Point { x: row.x, y: row.y };
+            for _ in 0..row.count {
+                let open = |p| {
+                    !occupied.contains(&p)
+                        && map.standing_cost(p).is_some()
+                        && map.at(p).is_some_and(|c| def.allows_water_depth(c))
+                };
+                let Some(at) = choose(center, open, &mut rng) else {
+                    inventory.warnings.insert(
+                        "Some BN spawn points had no free tile within three squares.".into(),
+                    );
+                    break;
+                };
+                let mut state = RawMonster::default().read(
+                    &row.kind,
+                    at,
+                    if row.friendly { -1 } else { 0 },
+                    false,
+                    inventory,
+                )?;
+                if row.name != "NONE" && !row.name.is_empty() {
+                    state.name = Some(row.name.clone());
+                }
+                if row.mission > 0 {
+                    state.mission =
+                        Some((row.mission, [ox + i32::from(at.x), oy + i32::from(at.y), z]));
+                }
+                state.spawn_center = Some(center);
+                occupied.insert(at);
+                self.actors.monsters.push((at, row.kind.clone(), def.hp));
+                self.actors.states.push(state);
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(in crate::world) fn choose(
+    center: Point,
+    open: impl Fn(Point) -> bool,
+    rng: &mut Random,
+) -> Option<Point> {
+    if open(center) {
+        return Some(center);
+    }
+    let mut chosen = None;
+    let mut available = 0;
+    for y in center.y.saturating_sub(3)..=(center.y + 3).min(SIDE - 1) {
+        for x in center.x.saturating_sub(3)..=(center.x + 3).min(SIDE - 1) {
+            let p = Point { x, y };
+            if open(p) {
+                available += 1;
+                if rng.below(available) == 0 {
+                    chosen = Some(p);
+                }
+            }
+        }
+    }
+    chosen
+}

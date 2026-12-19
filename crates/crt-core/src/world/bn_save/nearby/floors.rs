@@ -151,7 +151,9 @@ impl BnSave {
                             .iter()
                             .zip(&actors.monsters)
                             .all(|(row, (p, id, _))| {
-                                row.valid(*p, id, self.includes_imported_effects())
+                                (self.includes_native_horde()
+                                    || (row.name.is_none() && row.spawn_center.is_none()))
+                                    && row.valid(*p, id, self.includes_imported_effects())
                                     && row.pet.map_or(true, |pet| {
                                         self.base_height.is_some()
                                             && pet.rider

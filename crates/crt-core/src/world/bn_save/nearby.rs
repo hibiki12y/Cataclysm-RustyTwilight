@@ -16,6 +16,8 @@ mod travel;
 pub(in crate::world) use travel::MAX_AREAS;
 mod residents;
 mod source;
+mod spawns;
+pub(in crate::world) use spawns::choose as choose_spawn;
 mod vehicles;
 mod wiring;
 use super::{BnSave, Inventory, StartingItem, World, LIMIT};
@@ -92,6 +94,8 @@ struct Raw {
     computers: Value,
     #[serde(default)]
     vehicles: Vec<vehicles::RawVehicle>,
+    #[serde(default)]
+    spawns: Vec<spawns::Marker>,
     #[serde(default)]
     fields: Vec<Value>,
     #[serde(default)]
@@ -241,6 +245,12 @@ impl Nearby {
         self.actors.validate(saved)?;
         for m in &self.actors.states {
             ensure!(
+                m.spawn_center.map_or(true, |center| saved(center)
+                    && center.x.abs_diff(m.position.x) <= 3
+                    && center.y.abs_diff(m.position.y) <= 3),
+                "invalid BN monster spawn center"
+            );
+            ensure!(
                 m.mission.map_or(true, |(uid, p)| uid > 0
                     && self.local(p) == Some(m.position)),
                 "invalid BN monster mission position"
@@ -320,6 +330,7 @@ impl Nearby {
                         furniture: sm.furniture,
                         traps: sm.traps,
                     });
+                    area.queue_spawns(at, sm.spawns)?;
                     for vehicle in sm.vehicles {
                         area.fleet.push(vehicle.parse(at, inventory)?);
                     }
@@ -477,6 +488,10 @@ impl BnSave {
         )?);
         let position =
             area.resolve_boarding(&mut floors, &body["player"], player, &mut inventory)?;
+        let mut remaining = 4096;
+        for current in std::iter::once(&mut area).chain(&mut floors) {
+            current.place_queued_spawns(position, &mut inventory, &mut remaining)?;
+        }
         save.position = Some(position);
         save.nearby = Some(area);
         save.native_records = true;

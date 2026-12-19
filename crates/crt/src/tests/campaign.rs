@@ -20,11 +20,13 @@ fn imported_for_rules(
     use crate::mission::CampaignRules;
     let mut source = serde_json::to_value(save).unwrap();
     let journal = source["missions"].as_object_mut().unwrap();
-    if rules < CampaignRules::NativeTracker {
-        assert_eq!(
-            journal.remove("native_tracker"),
-            Some(serde_json::Value::Bool(true))
-        );
+    for (introduced, key) in [
+        (CampaignRules::NativeTracker, "native_tracker"),
+        (CampaignRules::NativeHorde, "native_horde"),
+    ] {
+        if rules < introduced {
+            assert_eq!(journal.remove(key), Some(serde_json::Value::Bool(true)));
+        }
     }
     serde_json::from_value(source).unwrap()
 }

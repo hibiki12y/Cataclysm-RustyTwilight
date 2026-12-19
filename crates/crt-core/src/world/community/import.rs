@@ -72,14 +72,14 @@ impl World<'_> {
         else {
             return false;
         };
+        if let Some(target) = self.target(uid) {
+            return self.native_ready(uid, target);
+        }
         self.community
             .as_ref()
             .and_then(|c| c.data.0.native_reports.get(&uid))
             .zip(self.map().absolute_position(self.player()))
-            .is_some_and(|(proof, at)| match proof {
-                NativeReport::Target(t) => self.native_ready(uid, t),
-                _ => proof.at(at),
-            })
+            .is_some_and(|(proof, at)| proof.at(at))
     }
 
     pub(in crate::world) fn enable_bn_residents(
@@ -92,6 +92,7 @@ impl World<'_> {
         let mut rules = (*catalog.community_catalog()?.standard().0).clone();
         rules.native_provision = save.includes_native_provision();
         rules.native_tracker_destinations = save.native_tracker_destinations();
+        rules.native_horde_destinations = save.native_horde_destinations();
         if let Some(j) = journal {
             for (uid, id, proof) in j.check_catalog(catalog, save)? {
                 rules

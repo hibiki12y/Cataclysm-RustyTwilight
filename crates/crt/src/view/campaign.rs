@@ -12,7 +12,7 @@ use super::{
     valley::{arrow, offset},
     Guide, Language, View, AMBER, DIM, MINT, PALE, RUST, SIDEBAR_COLS, WATER,
 };
-use crate::controls::{Session, TrackerHint};
+use crate::controls::{NativeMissionHint, Session};
 use crate::mission::{Mission, SIDES};
 
 pub(super) struct Exit {
@@ -327,25 +327,31 @@ impl View {
         let here = game.region_coord();
         let player = game.world.player();
         if let Some(save) = game.bn_world() {
-            let tracker = game
+            let hint = game
                 .world
                 .npcs()
                 .flat_map(|n| n.quests())
-                .filter_map(|q| session.tracker_hint(q))
-                .min_by_key(|hint| matches!(hint, TrackerHint::Report));
-            let cabin = match &tracker {
-                Some(TrackerHint::Search { cabin, .. }) => *cabin,
-                _ => None,
-            };
-            let title = tracker.as_ref().map_or_else(String::new, |hint| {
-                let mark = if cabin.is_some() { "* " } else { "" };
-                let text = format!("{mark}{}", self.language.tracker_goal(hint));
-                self.paint(AMBER, fit_name(&text, usize::from(cols)))
+                .filter_map(|q| session.native_mission_hint(q))
+                .min_by_key(NativeMissionHint::priority);
+            let destination = hint.as_ref().and_then(NativeMissionHint::destination);
+            let title = hint.as_ref().map_or_else(String::new, |hint| {
+                let mark = if destination.is_some() { "* " } else { "" };
+                let space = usize::from(cols).saturating_sub(mark.len());
+                let goal = self.language.native_mission_goal(hint, space);
+                self.paint(AMBER, format!("{mark}{}", fit_name(&goal, space)))
             });
-            let mut lines = vec![
-                self.paint(RUST, fit_name(&self.region_title(game), usize::from(cols))),
-                title,
-            ];
+            // The regular BN title uses map squares. Put the player's
+            // overmap address next to it when the goal uses that scale.
+            let current = destination
+                .and_then(|_| game.world.map().absolute_position(player))
+                .map_or_else(String::new, |[x, y, _]| {
+                    format!("  @ OMT ({},{})", x.div_euclid(24), y.div_euclid(24))
+                });
+            let region = fit_name(
+                &self.region_title(game),
+                usize::from(cols).saturating_sub(current.len()),
+            );
+            let mut lines = vec![self.paint(RUST, format!("{region}{current}")), title];
             let width = (usize::from(cols) / 5).clamp(3, 20);
             for y in 0..5 {
                 let mut line = String::new();
@@ -356,7 +362,7 @@ impl View {
                         y: y * 24,
                     };
                     let label = save.terrain_on_map(at, game.world.map()).unwrap_or("?");
-                    let target = cabin.is_some_and(|tile| {
+                    let target = destination.is_some_and(|tile| {
                         game.world
                             .map()
                             .absolute_position(at)

@@ -66,7 +66,16 @@ impl Lifecycle {
 impl<'a> World<'a> {
     /// Expose the regeneration identity, independent of current turn order.
     pub fn monster_origin(&self, actor: &Monster<'_>) -> (&str, usize) {
-        let id = self.active_zone();
+        self.monster_origin_in(self.active_zone(), actor)
+    }
+
+    /// A parked actor can be a visitor too. Look up its slot in the
+    /// population of its current map before testing a mission target.
+    pub(in crate::world) fn monster_origin_in<'b>(
+        &'b self,
+        id: &'b str,
+        actor: &Monster<'_>,
+    ) -> (&'b str, usize) {
         self.lifecycle
             .as_ref()
             .and_then(|s| s.zones.get(id))

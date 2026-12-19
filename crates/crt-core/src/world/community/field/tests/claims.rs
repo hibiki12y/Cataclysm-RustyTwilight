@@ -32,12 +32,22 @@ fn native(seed: u64, aggression: i8, anger: i32, kills: u32) -> World<'static> {
     imported(&fixture(player, master, region), seed)
 }
 
+mod horde;
 mod tracker;
 
 fn fixture(
     player: serde_json::Value,
     master: serde_json::Value,
     region: serde_json::Value,
+) -> BnSave {
+    fixture_with_maps(player, master, region, |_| {})
+}
+
+fn fixture_with_maps(
+    player: serde_json::Value,
+    master: serde_json::Value,
+    region: serde_json::Value,
+    extra: impl FnOnce(&Path),
 ) -> BnSave {
     use std::{
         fs,
@@ -62,6 +72,7 @@ fn fixture(
         r#"[{"version":30,"coordinates":[200,200,0],"terrain":[["t_floor",144]]}]"#,
     )
     .unwrap();
+    extra(&root);
     let d = &data().data;
     let parsed = BnSave::load_world(&root.join("test.sav"), d);
     fs::remove_dir_all(root).unwrap();

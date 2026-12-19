@@ -150,6 +150,8 @@ pub(in crate::world) struct Journal {
     // Earlier imports retained unassigned trackers as read-only history.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_tracker: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_horde: bool,
     // Preserve the next unused id, including jobs outside the imported area.
     // The first value beyond i32::MAX means all positive IDs were reserved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -517,6 +519,7 @@ impl Journal {
         self.native_targets = true;
         self.native_mission_world = true;
         self.native_tracker = true;
+        self.native_horde = true;
         let reserved = self
             .contacts
             .values()
@@ -670,6 +673,10 @@ impl Journal {
                 "invalid BN mission id counter"
             );
         }
+        ensure!(
+            !self.native_horde || self.native_tracker,
+            "missing BN horde mission baseline"
+        );
         ensure!(
             !self.native_tracker || (self.native_mission_world && self.next_mission_id.is_some()),
             "missing BN recruitment baseline"
@@ -924,6 +931,10 @@ impl BnSave {
                 .insert(t.type_id.clone());
         }
         Some(origin)
+    }
+
+    pub fn includes_native_horde(&self) -> bool {
+        self.missions.as_ref().is_some_and(|j| j.native_horde)
     }
 
     pub fn includes_native_tracker(&self) -> bool {
