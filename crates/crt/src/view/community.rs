@@ -627,6 +627,7 @@ impl View {
                                 tr("물류센터", "Logistics")
                             }
                             "lab_security_z-5" => tr("보안동", "Security"),
+                            "office_tower_collapse_b_a0" => tr("무너진 빌딩", "Collapsed tower"),
                             _ => return None,
                         };
                         let z = campaign.field_route.values().find_map(|site| {
@@ -645,6 +646,7 @@ impl View {
                     let delivery = def
                         .mission_item_site()
                         .filter(|_| world.mission_rewards().is_some())
+                        .map(|site| (site, 0))
                         .or_else(|| {
                             let campaign = session.mission.campaign.as_ref()?;
                             if underground.is_some()
@@ -654,26 +656,29 @@ impl View {
                             {
                                 return None;
                             }
-                            campaign
-                                .field_route
-                                .values()
-                                .find(|site| {
-                                    def.route_maps().contains(&site.id)
-                                        || (def.encounter_map().is_some()
-                                            && site.sections(0).is_some_and(|sections| {
-                                                sections.iter().any(|section| {
-                                                    def.route_maps().contains(&section.map)
-                                                })
-                                            }))
+                            campaign.field_route.values().find_map(|site| {
+                                if def.route_maps().contains(&site.id) {
+                                    return Some((site.id.as_str(), 0));
+                                }
+                                def.encounter_map()?;
+                                site.elevations().find_map(|z| {
+                                    site.sections(z)?
+                                        .iter()
+                                        .any(|section| def.route_maps().contains(&section.map))
+                                        .then_some((site.id.as_str(), z))
                                 })
-                                .map(|site| site.id.as_str())
+                            })
                         });
                     if def.underground_issuer() {
                         if let Some(map) = def.encounter_map() {
                             goal.push_str(&format!(" @ {map} (z=-2)"));
                         }
-                    } else if let Some(map) = delivery {
-                        goal.push_str(&format!(" @ {map}"));
+                    } else if let Some((map, z)) = delivery {
+                        if z != 0 {
+                            goal.push_str(&format!(" @ Z{z:+} {map}"));
+                        } else {
+                            goal.push_str(&format!(" @ {map}"));
+                        }
                     }
                     let prefix = if menu.quest_index == 0 && world.quest_ready(npc.id) {
                         tr("보고 가능  ", "Report ready  ")

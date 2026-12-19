@@ -372,7 +372,7 @@ fn mission_encounters_checkpoint_keeps_the_issuer_and_accepted_site() {
         (
             "MISSION_ROBOFAC_INTERCOM_1",
             "robofac_intercom",
-            json!([{"map":"field","region":[1,0]},{"map":"road_ew","region":[2,0]},{"map":"hub_01","region":[3,0]}]),
+            json!([{"map":"field","region":[1,0]},{"map":"road_ew","region":[2,0]},{"map":"hub_01","region":[3,0]},{"map":"office_tower_collapsed","region":[4,0]}]),
         ),
         (
             "MISSION_INVESTIGATE_CULT",
@@ -592,4 +592,33 @@ fn convoy_checkpoint_keeps_the_kit_and_card_until_the_report() {
         crt.reject(&["--load", SAVE, "--replay", keys, "--save", SAVE]);
         assert_eq!(bytes, fs::read(crt.dir.join(SAVE)).unwrap());
     }
+}
+
+/// A direct intercom offer reserves its eastern tower. Reloading the
+/// accepted job cannot grant an earlier reward or a free template.
+#[test]
+fn photonics_checkpoint_preserves_the_unvisited_tower() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&[
+        "--campaign",
+        "--quest-id",
+        "MISSION_ROBOFAC_INTERCOM_3",
+        "--replay",
+        "\"a.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(start["quest_giver"], "robofac_intercom");
+    assert_eq!(
+        start["quest_route"][0],
+        json!({"map":"office_tower_collapsed","region":[1,0]})
+    );
+    assert_eq!(start["npcs"][0]["quest"]["status"], "active");
+    assert_eq!(start["community_report"]["received"], 0);
+    assert!(start["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["id"] != "template_photonics" && i["id"] != "RobofacCoin"));
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
 }

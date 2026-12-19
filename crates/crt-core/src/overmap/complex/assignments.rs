@@ -282,6 +282,7 @@ impl<'a> Building<'a> {
                         current = rules.radio_assignment();
                         continue;
                     }
+                    Encounter::Photonics => Self::photonics(data, maps, &sites, step, seed)?,
                     Encounter::Hospital => Self::hospital_site(data, maps, &sites, step, seed)?,
                     Encounter::Cabin => Self::cult_cabin(data, maps, &sites, seed)?,
                     Encounter::SupplyDrop
@@ -298,7 +299,10 @@ impl<'a> Building<'a> {
                     step.id.clone(),
                 ));
                 route.push(area);
-                if kind == Encounter::Convoy {
+                if kind == Encounter::Convoy
+                    || (kind == Encounter::Photonics
+                        && !route.iter().any(|site| site.id == "hub_01"))
+                {
                     route.push(Self::from_site(
                         &sites.hub_surface()?,
                         data,
@@ -566,6 +570,56 @@ impl<'a> Building<'a> {
             id: id.into(),
             seed,
             floors: BTreeMap::from([(0, ground)]),
+            gates,
+            encounter: None,
+        })
+    }
+}
+
+impl<'a> Building<'a> {
+    fn photonics(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        sites: &SiteCatalog,
+        quest: &MissionDefinition,
+        seed: u64,
+    ) -> Result<Self> {
+        use crate::overmap::Vertical;
+        let make = |z| -> Result<Floor<'a>> {
+            let f = sites.collapsed_floor(data, maps, z, quest.route_updates(), seed)?;
+            Ok(Floor {
+                offset: f.offset,
+                sections: f.sections,
+                initial: World::from_ruin(f.generated, seed)?,
+            })
+        };
+        let ground = make(0)?;
+        let lower = make(-1)?;
+        let stairs = Point { x: 59, y: 27 };
+        let gates = {
+            let surface = ground.initial.map();
+            ensure!(
+                surface
+                    .at(stairs)
+                    .is_some_and(|c| Vertical::Down.available(c))
+                    && lower
+                        .initial
+                        .map()
+                        .at(stairs)
+                        .is_some_and(|c| Vertical::Up.available(c)),
+                "missing tower stairs"
+            );
+            let connected = surface.connected_to(stairs);
+            SIDES.map(|dir| gate(&ground.initial, dir, &connected))
+        };
+        ensure!(
+            gates[3].is_some() && gates[1].is_some(),
+            "disconnected tower entrances"
+        );
+        Ok(Self {
+            id: "office_tower_collapsed".into(),
+            seed,
+            floors: BTreeMap::from([(0, ground), (-1, lower)]),
             gates,
             encounter: None,
         })

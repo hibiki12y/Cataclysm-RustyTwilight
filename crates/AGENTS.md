@@ -426,3 +426,6 @@
 - Use the same seed to initialize both worlds before restoring a zero-move
   BN save. Check that a different seed fails the initial symptom check.
   After firing, compare the actual chamber state, ammunition and elapsed time.
+- Exercise mission turn-ins with a real pickup from an adjacent free
+  square. The tower template must enter inventory before the intercom
+  report, including on returning from a previously visited headquarters.

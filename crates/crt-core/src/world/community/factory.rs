@@ -10,7 +10,8 @@ use std::{collections::BTreeMap, sync::Arc};
 const CAMP: &str = "robofachq_surface_b0";
 const ENTRY: &str = "robofachq_surface_entrance";
 const CONVOY: &str = super::convoy::JOB;
-const UPDATES: &[&str] = &[CONVOY];
+const LIGHT: &str = "MISSION_ROBOFAC_INTERCOM_3";
+const UPDATES: &[&str] = &[CONVOY, LIGHT];
 
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct Change {
@@ -43,6 +44,56 @@ fn coord(v: &Value) -> Result<Point> {
 }
 
 impl MissionDefinition {
+    /// Read the permanent door and elevator changes from the intercom's
+    /// actual completion record. Do not apply an earlier camp reward here.
+    pub(super) fn prepare_photonics(&mut self, data: &Catalog) -> Result<()> {
+        let end = self
+            .site
+            .factory_end
+            .clone()
+            .context("missing photonics report")?;
+        let rows = end["update_mapgen"]
+            .as_array()
+            .context("missing entrance changes")?;
+        let [row] = rows.as_slice() else {
+            anyhow::bail!("ambiguous entrance changes")
+        };
+        ensure!(row["om_terrain"] == ENTRY, "unexpected factory entrance");
+        let mut update = Change {
+            sector: ENTRY.into(),
+            tiles: vec![],
+            traps: vec![],
+            stock: vec![],
+            staff: vec![],
+        };
+        let edits = row["set"].as_array().context("missing entrance tiles")?;
+        let mut expected = BTreeMap::from([
+            ((16, 15), "t_door_metal_c"),
+            ((17, 15), "t_door_metal_c"),
+            ((14, 19), "t_elevator_control"),
+            ((14, 22), "t_elevator_control"),
+        ]);
+        for edit in edits {
+            let at = coord(edit)?;
+            let id = edit["id"].as_str().context("missing entrance terrain")?;
+            ensure!(
+                edit["point"] == "terrain"
+                    && expected.remove(&(at.x, at.y)) == Some(id)
+                    && data.terrain(id).is_some(),
+                "invalid entrance terrain"
+            );
+            update.tiles.push(Tile {
+                at,
+                terrain: Some(id.into()),
+                furniture: None,
+            });
+        }
+        ensure!(expected.is_empty(), "incomplete factory entrance");
+        self.site.hub.push(update);
+        self.site.report = Some(end);
+        Ok(())
+    }
+
     pub(super) fn prepare_camp(
         &mut self,
         data: &Catalog,

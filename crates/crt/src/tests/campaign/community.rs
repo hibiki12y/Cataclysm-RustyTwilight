@@ -864,3 +864,40 @@ fn convoy_field_menu_resumes_with_the_correct_target_and_cost() {
         .download
         .is_none());
 }
+
+/// The offer names a basement section, so a ground-floor-only search
+/// would lose both the building and the direction from the shelter.
+#[test]
+fn photonics_offer_displays_the_basement_in_both_languages() {
+    let (data, maps) = checkout();
+    let mut s = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            quest_id: Some("MISSION_ROBOFAC_INTERCOM_3"),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    s.replay("\"m").unwrap();
+    for (language, direction) in [(Language::Ko, "동쪽"), (Language::En, "East")] {
+        for (width, height) in [(56, 21), (80, 24)] {
+            let frame = View {
+                language,
+                color: false,
+            }
+            .frame(&s, width, height);
+            for expected in [
+                direction,
+                "template_photonics",
+                "B1",
+                language.text("무너진 빌딩", "Collapsed tower"),
+            ] {
+                assert!(frame.contains(expected), "{frame}");
+            }
+        }
+    }
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+}

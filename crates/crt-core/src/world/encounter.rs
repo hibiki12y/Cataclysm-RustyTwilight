@@ -90,13 +90,15 @@ fn combat_definition<'a>(data: &'a Catalog, id: &str) -> Result<&'a MonsterDefin
 
 /// A generated marker can land inside a NOITEM wall. Use BN's two-tile
 /// overflow radius, while keeping items in legitimate sealed storage.
-fn item_position(map: &Map<'_>, passable: &[Point], item: &Spawn) -> Result<Point> {
+fn item_position(map: &Map<'_>, passable: &[Point], item: &Spawn, ruin: bool) -> Result<Point> {
     let pos = item.position;
     let cell = map
         .at(pos)
         .context("item placement outside encounter map")?;
     if map.supported(cell)
-        && (!has_flag(cell, "NOITEM") || cell.terrain.cost > 0 || has_flag(cell, "PLACE_ITEM"))
+        && (cell.terrain.cost > 0
+            || has_flag(cell, "PLACE_ITEM")
+            || (!ruin && !has_flag(cell, "NOITEM")))
     {
         return Ok(pos);
     }
@@ -119,6 +121,7 @@ fn item_position(map: &Map<'_>, passable: &[Point], item: &Spawn) -> Result<Poin
 enum Start {
     Encounter,
     Sector,
+    Ruin,
     Frontier(Point),
     Vault,
 }
@@ -195,6 +198,12 @@ impl<'a> World<'a> {
         Self::from_populated(generated, seed, Start::Vault)
     }
 
+    /// Original office loot rectangles overlap solid rock in the ruin.
+    /// Keep BN's overflow radius and discard only impossible placements.
+    pub(crate) fn from_ruin(generated: GeneratedMap<'a>, seed: u64) -> Result<Self> {
+        Self::from_populated(generated, seed, Start::Ruin)
+    }
+
     /// Place packs and supplies before checking the requested entrance.
     /// Routes into a site must agree on actor order and their seeded drops.
     pub fn from_frontier(generated: GeneratedMap<'a>, seed: u64, arrival: Point) -> Result<Self> {
@@ -210,6 +219,14 @@ impl<'a> World<'a> {
             .collect();
         let mut groups = Vec::new();
         let mut occupied = HashSet::new();
+        if matches!(start, Start::Ruin) {
+            use crate::overmap::Vertical;
+            // Crowded basement packs must not occupy an unseen landing.
+            occupied.extend(passable.iter().copied().filter(|&p| {
+                map.at(p)
+                    .is_some_and(|c| Vertical::Up.available(c) || Vertical::Down.available(c))
+            }));
+        }
         for group in spawns.iter().filter(|s| s.kind == SpawnKind::Monster) {
             // Validate even a group that will be entirely crowded out.
             let def = combat_definition(map.catalog(), &group.id)?;
@@ -259,19 +276,24 @@ impl<'a> World<'a> {
         );
         // Random rectangles in the vault can hit solid rock. An item with
         // no legal destination in the BN overflow radius does not spawn.
+        let ruin = matches!(start, Start::Ruin);
         for item in spawns.iter_mut().filter(|s| s.kind == SpawnKind::Item) {
-            match item_position(&map, &passable, item) {
-                Ok(position) => {
-                    item.position = position;
-                    occupied.insert(position);
+            match item_position(&map, &passable, item, ruin) {
+                Ok(at) => {
+                    item.position = at;
+                    occupied.insert(at);
                 }
-                Err(_) if matches!(start, Start::Vault) && map.at(item.position).is_some() => {
+                Err(_)
+                    if (matches!(start, Start::Vault)
+                        || (ruin && item.id != "template_photonics"))
+                        && map.at(item.position).is_some() =>
+                {
                     item.count = 0;
                 }
                 Err(error) => return Err(error),
             }
         }
-        if matches!(start, Start::Vault) {
+        if matches!(start, Start::Ruin | Start::Vault) {
             spawns.retain(|s| s.kind != SpawnKind::Item || s.count > 0);
         }
         // Starting on a supply would silently skip automatic pickup.

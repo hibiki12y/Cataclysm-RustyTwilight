@@ -179,6 +179,39 @@ impl SiteCatalog {
         })
     }
 
+    /// Match the two complete source grids to the overmap special before
+    /// applying the mission-only nested update in the basement.
+    pub(crate) fn collapsed_floor<'a>(
+        &self,
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        z: i8,
+        updates: &[serde_json::Value],
+        seed: u64,
+    ) -> Result<SiteFloor<'a>> {
+        let plan = self
+            .plans
+            .get("office_tower_collapsed")
+            .and_then(|floors| floors.get(&z))
+            .context("missing collapsed tower")?;
+        let floor = maps.tower_floor(data, z, updates, seed)?;
+        ensure!(
+            !plan.duplicate
+                && plan.cells.len() == floor.sections.len()
+                && floor.sections.iter().all(|s| {
+                    let pos = (
+                        i32::from(s.origin.x / SECTOR_SIZE),
+                        i32::from(s.origin.y / SECTOR_SIZE),
+                    );
+                    plan.cells
+                        .get(&pos)
+                        .is_some_and(|p| p.map == s.map && p.facing == 0)
+                }),
+            "unexpected collapsed tower footprint"
+        );
+        Ok(floor)
+    }
+
     /// Candidate building IDs. Actual entrances depend on the generated ground floor.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.plans

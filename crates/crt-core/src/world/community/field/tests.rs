@@ -528,3 +528,5 @@ mod necropolis;
 mod hospital;
 
 mod convoy;
+
+mod hub;

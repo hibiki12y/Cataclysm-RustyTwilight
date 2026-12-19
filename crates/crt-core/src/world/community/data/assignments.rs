@@ -426,6 +426,46 @@ impl CommunityCatalog {
             })
     }
 
+    /// Direct intercom starts receive only the selected job. The tower
+    /// belongs exclusively to the new campaign rules.
+    pub fn with_photonics(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        use super::super::convoy::{JOB, PROTOTYPE};
+        const LIGHT: &str = "MISSION_ROBOFAC_INTERCOM_3";
+        if !matches!(id, PROTOTYPE | JOB | LIGHT) {
+            return self.with_hospital_blood(id, giver, data, maps, seed);
+        }
+        let mut revised = self.clone();
+        let rules = Arc::make_mut(&mut revised.0);
+        let task = rules
+            .missions
+            .get_mut(LIGHT)
+            .context("missing photonics job")?;
+        task.enable_encounter()?;
+        ensure!(
+            task.rewards
+                .iter()
+                .any(|s| s.item == "RobofacCoin" && s.count == 4),
+            "missing intercom reward"
+        );
+        task.prepare_photonics(data)?;
+        if id == LIGHT {
+            revised.with_mission_sites(id, giver, data, maps, seed)
+        } else {
+            ensure!(
+                rules.missions.get(JOB).and_then(|m| m.followup.as_deref()) == Some(LIGHT),
+                "invalid photonics follow-up"
+            );
+            revised.with_robofac_convoy(id, giver, data, maps, seed)
+        }
+    }
+
     /// The convoy follows the prototype. Keep the pre-convoy revision
     /// on its original one-stop route, even for continued saves.
     pub fn with_robofac_convoy(
@@ -838,6 +878,7 @@ impl CommunityCatalog {
                     break;
                 };
                 step.enable_encounter()?;
+                // This revision included only the first intercom field.
                 if key == "MISSION_ROBOFAC_INTERCOM_1" {
                     break;
                 }
@@ -880,7 +921,9 @@ impl CommunityCatalog {
                 .or_else(|| match id {
                     // NPC_ROBOFAC_INTERCOM.json assigns this via add_mission
                     // in the offer topic, not via mission_offered.
-                    "MISSION_ROBOFAC_INTERCOM_1" | "MISSION_ROBOFAC_INTERCOM_2"
+                    "MISSION_ROBOFAC_INTERCOM_1"
+                    | "MISSION_ROBOFAC_INTERCOM_2"
+                    | "MISSION_ROBOFAC_INTERCOM_3"
                         if def.encounter().is_some() =>
                     {
                         Some("robofac_intercom")

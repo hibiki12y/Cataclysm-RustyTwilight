@@ -1,5 +1,6 @@
 //! Index standalone BN maps and their supported nested dependencies.
 
+mod collapsed;
 mod levels;
 
 use std::collections::BTreeMap;
@@ -12,7 +13,7 @@ use serde_json::Value;
 use super::{nested, start, weights::Weighted, GeneratedMap, MapSpec, NamedPalette};
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
 
-#[derive(Clone, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
 enum Targets {
     Single(String),
@@ -61,6 +62,7 @@ pub struct MapLibrary {
     lab_methods: std::collections::BTreeSet<String>,
     security: BTreeMap<String, Value>,
     levels: levels::Levels,
+    collapsed: BTreeMap<i8, (Targets, Value)>,
 }
 
 #[derive(Default, Debug)]
@@ -435,6 +437,19 @@ impl MapLibrary {
         }
         let targets: Targets = serde_json::from_value(entry["om_terrain"].take())
             .context("invalid om_terrain id, list or grid")?;
+        if self.starts.is_some() {
+            if let Targets::Grid(rows) = &targets {
+                let z = match rows.first().and_then(|row| row.first()).map(String::as_str) {
+                    Some("office_tower_collapse_a0") => Some(0),
+                    Some("office_tower_collapse_b_a0") => Some(-1),
+                    _ => None,
+                };
+                if let Some(z) = z {
+                    self.collapsed
+                        .insert(z, (targets.clone(), entry["object"].clone()));
+                }
+            }
+        }
         let Some(object) = entry["object"].as_object() else {
             return Ok(());
         };

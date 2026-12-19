@@ -138,6 +138,7 @@ enum Revision {
     LabRoutes,
     HospitalBlood,
     RobofacConvoy,
+    Photonics,
 }
 
 impl Revision {
@@ -254,6 +255,7 @@ impl Revision {
             "0.117.0" => Self::LabRoutes,
             "0.118.0" => Self::HospitalBlood,
             "0.119.0" => Self::RobofacConvoy,
+            "0.120.0" => Self::Photonics,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -727,6 +729,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::LabRoutes => Revision::LabRoutes,
             CampaignRules::HospitalBlood => Revision::HospitalBlood,
             CampaignRules::RobofacConvoy => Revision::RobofacConvoy,
+            CampaignRules::Photonics => Revision::Photonics,
         };
         ensure!(
             introduced <= revision,

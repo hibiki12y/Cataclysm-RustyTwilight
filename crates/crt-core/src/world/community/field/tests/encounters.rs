@@ -367,3 +367,134 @@ fn office_tower_parking_survives_stairs_and_restore() {
     assert_eq!(copy.vehicles().count(), chairs.len() + cars.len());
     assert_eq!(copy.player(), stair);
 }
+
+const LIGHT: &str = "MISSION_ROBOFAC_INTERCOM_3";
+
+fn photonics(seed: u64) -> (World<'static>, Building<'static>) {
+    let d = data();
+    let (rules, owner) = d
+        .data
+        .community_catalog()
+        .unwrap()
+        .with_photonics(LIGHT, None, &d.data, &d.maps, seed)
+        .unwrap();
+    assert_eq!(owner.as_deref(), Some("robofac_intercom"));
+    let mut route = Building::mission_route(&d.data, &d.maps, &rules, LIGHT, seed)
+        .unwrap_or_else(|e| panic!("seed {seed}: {e:#}"));
+    let b = route.remove(0);
+    assert_eq!(b.id, "office_tower_collapsed");
+    let mut w = base(&rules, "robofac_intercom");
+    w.set_manual_pickup(true);
+    w.enable_mission_events(None).unwrap();
+    w.enable_mission_rewards().unwrap();
+    (w, b)
+}
+
+fn tower_resume(w: &World<'_>, b: &Building<'static>, initial: &World<'static>) -> World<'static> {
+    let mut copy = initial.clone();
+    let bytes = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+    copy.restore_snapshot(&serde_json::from_slice(&bytes).unwrap(), |zone| {
+        b.fresh(LevelCoord::from_zone_id(zone).unwrap().z)
+    })
+    .unwrap();
+    assert_eq!(
+        bytes,
+        serde_json::to_vec(&copy.snapshot().unwrap()).unwrap()
+    );
+    copy
+}
+
+/// Prior intercom jobs must not implicitly gain the tower. The new
+/// assignment rejects unrelated residents and leaves both road exits open.
+#[test]
+fn photonics_is_versioned_and_has_real_stairs_and_one_template() {
+    let d = data();
+    let book = d.data.community_catalog().unwrap();
+    assert!(book
+        .with_hospital_blood(LIGHT, None, &d.data, &d.maps, 42)
+        .is_err());
+    assert!(book
+        .with_photonics(LIGHT, Some("science_rep"), &d.data, &d.maps, 42)
+        .is_err());
+    let (old, _) = book
+        .with_mission_encounters(ROBOT, None, &d.data, &d.maps, 42)
+        .unwrap();
+    assert!(!old.missions()[LIGHT].uses_mission_route());
+    for seed in [42, 0, 1, 3, 17] {
+        let (w, b) = photonics(seed);
+        assert!(!b.available(&w));
+        assert!(b.gate(Direction::East).is_some());
+        assert_eq!(b.elevations().collect::<Vec<_>>(), [-1, 0]);
+        let surface = b.fresh(0).unwrap();
+        let lower = b.fresh(-1).unwrap();
+        for z in [-1, 0] {
+            assert_eq!(b.sections(z).unwrap().len(), 6);
+        }
+        let target = Point { x: 10, y: 22 };
+        let stair = Point { x: 59, y: 27 };
+        assert_eq!(lower.map().at(target).unwrap().terrain.id, "t_metal_floor");
+        assert!(lower.monsters().iter().all(|m| m.position != stair));
+        assert!(ground(&surface, "template_photonics").is_empty());
+        let items = ground(&lower, "template_photonics");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].1, target);
+        assert!(surface
+            .map()
+            .route(b.gate(Direction::West).unwrap(), stair, w.distance)
+            .is_some());
+        assert!(lower.map().route(stair, target, w.distance).is_some());
+        assert!(lower
+            .monsters()
+            .iter()
+            .any(|m| m.kind.id() == "mon_talon_m202a1"));
+    }
+}
+
+/// Follow both floors after clearing the generated enemies, reload at the
+/// item, and verify that reporting consumes it and pays exactly once.
+#[test]
+fn photonics_retrieval_round_trip_consumes_the_template_and_pays_once() {
+    let (initial, b) = photonics(42);
+    let mut w = initial.clone();
+    enter(&mut w, &b);
+    assert!(!w.quest_ready(1));
+    while !w.monsters().is_empty() {
+        assert!(w.kill_monster(0));
+    }
+    walk(&mut w, 59, 27);
+    b.travel(&mut w, Vertical::Down).unwrap();
+    w.populate_residents(b.sections(-1), 42).unwrap();
+    assert_eq!(w.elevation(), -1);
+    let mut w = tower_resume(&w, &b, &initial);
+    while !w.monsters().is_empty() {
+        assert!(w.kill_monster(0));
+    }
+    walk(&mut w, 10, 22);
+    let mut w = tower_resume(&w, &b, &initial);
+    let id = ground(&w, "template_photonics")[0].0;
+    assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
+    walk(&mut w, 59, 27);
+    b.travel(&mut w, Vertical::Up).unwrap();
+    w.populate_residents(b.sections(0), 42).unwrap();
+    let gate = b.gate(Direction::West).unwrap();
+    walk(&mut w, gate.x, gate.y);
+    w.enter_zone("valley", None).unwrap();
+    w.populate_residents(None, 42).unwrap();
+    assert!(w.quest_ready(1));
+    let receipt = w.interact_npc(1, report()).unwrap();
+    assert_eq!(receipt.credit, 1000);
+    assert_eq!(receipt.received.len(), 4);
+    assert!(receipt
+        .received
+        .iter()
+        .all(|&i| w.item_id(w.instance(i).unwrap().kind) == "RobofacCoin"));
+    assert!(w.instance(id).is_none());
+    let mut w = tower_resume(&w, &b, &initial);
+    assert_eq!(
+        w.mission_variables().unwrap().player
+            ["npctalk_var_dialogue_intercom_completed_robofac_intercom_3"],
+        "yes"
+    );
+    assert_eq!(w.npc_quest(1).unwrap().id, "MISSION_ROBOFAC_INTERCOM_4");
+    assert!(w.interact_npc(1, report()).is_err());
+}
