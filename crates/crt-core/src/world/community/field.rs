@@ -14,6 +14,9 @@ impl World<'_> {
         self.map.assignment = Some(std::sync::Arc::new(site));
     }
     pub fn field_target(&self) -> Option<(&str, Point, usize)> {
+        if self.can_collect_sample() {
+            return Some((super::hospital::JOB, self.player, 1));
+        }
         let s = self.map.assignment.as_ref()?;
         Some((&s.id, s.at, s.targets.len()))
     }
@@ -315,7 +318,10 @@ impl World<'_> {
     pub fn interact_field(&mut self) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         let mut next = self.clone();
-        if next.analyzer().is_some() {
+        if next.can_collect_sample() || next.hospital_console().is_some() {
+            next.hospital_action()?;
+            next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
+        } else if next.analyzer().is_some() {
             next.run_analyzer()?;
         } else {
             next.perform_field()?;

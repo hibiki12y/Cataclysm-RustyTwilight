@@ -426,6 +426,52 @@ impl CommunityCatalog {
             })
     }
 
+    /// BN selects the hospital follow-up at software assignment time
+    /// from the actual issuer's class. Other clients keep their own file.
+    pub fn with_hospital_blood(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        const JOB: &str = "MISSION_GET_ZOMBIE_BLOOD_ANAL";
+        let doctor = |name: &str| {
+            self.templates()
+                .get(name)
+                .is_some_and(|t| t.class == "NC_DOCTOR")
+        };
+        if id != JOB && !(id == "MISSION_GET_SOFTWARE" && giver.is_some_and(doctor)) {
+            return self.with_lab_routes(id, giver, data, maps, seed);
+        }
+        let owner = giver.unwrap_or("science_rep");
+        ensure!(doctor(owner), "hospital assignment requires a doctor");
+        let mut revised = self.clone();
+        let rules = Arc::make_mut(&mut revised.0);
+        let hospital = rules
+            .missions
+            .get_mut(JOB)
+            .context("missing hospital mission")?;
+        hospital.enable_encounter()?;
+        ensure!(
+            ["usb_drive", "vacutainer"].iter().all(|&id| hospital
+                .supplies
+                .iter()
+                .any(|g| g.item == id && g.count == 1))
+                && data
+                    .item_definition("software_blood_data")
+                    .is_some_and(|d| d.flags.contains("DIGITAL")),
+            "missing hospital supplies"
+        );
+        if id != JOB {
+            let software = rules.missions.get_mut(id).context("missing software job")?;
+            software.enable_chain_route();
+            software.followup = Some(JOB.into());
+        }
+        revised.with_mission_sites(id, Some(owner), data, maps, seed)
+    }
+
     /// The field encounter and its dialogue are enabled together. Starting
     /// at either lab retains its existing assignment without a field visit.
     pub fn with_supply_drop(
@@ -776,6 +822,16 @@ impl CommunityCatalog {
         let (mut catalog, owner) = if def.scenario_goal() {
             ensure!(giver.is_none(), "starting mission has no quest giver");
             (self.standard(), None)
+        } else if def.encounter() == Some(super::super::Encounter::Hospital) {
+            let owner = giver.context("missing hospital issuer")?;
+            ensure!(
+                self.templates()
+                    .get(owner)
+                    .is_some_and(|t| t.class == "NC_DOCTOR"),
+                "invalid hospital issuer"
+            );
+            let (rules, g) = self.with_chain(id, owner)?;
+            (rules, Some(g))
         } else if def.uses_mission_route() && matches!(def.goal, Goal::Assignment(_)) {
             let (rules, owner) = self.with_assignment(id, giver)?;
             (rules, Some(owner))

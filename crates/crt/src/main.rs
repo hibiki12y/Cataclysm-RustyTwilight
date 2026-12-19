@@ -2166,6 +2166,12 @@ fn report(game: &Mission) -> serde_json::Value {
             if let Some(variables) = game.world.mission_variables() {
                 result["mission_variables"] = json!(variables);
             }
+            if let Some(hospital) = game.world.hospital_progress() {
+                result["hospital_analysis"] = json!(hospital);
+            }
+            if let Some((console, machine)) = game.world.hospital_console() {
+                result["hospital_console"] = json!({"console":console,"machine":machine});
+            }
             if let Some(drop) = game.world.supply_drop() {
                 result["supply_drop"] = json!(drop);
             }

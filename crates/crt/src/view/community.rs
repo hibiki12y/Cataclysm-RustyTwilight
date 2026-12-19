@@ -198,6 +198,40 @@ impl View {
         }
         if let Some((id, at, total)) = world.field_target() {
             if menu.field || menu.selected(world).is_none() {
+                if id == "MISSION_GET_ZOMBIE_BLOOD_ANAL" {
+                    let mut lines = vec![title, rule, line(tr("병원 의뢰", "Hospital assignment"))];
+                    if world.can_collect_sample() {
+                        lines.push(line(tr("E 키트 사용   . 확정", "E use kit   . confirm")));
+                    } else if let Some((console, machine)) = world.hospital_console() {
+                        lines.push(line(&format!(
+                            "{} ({},{})   {} ({},{})",
+                            tr("단말기", "Console"),
+                            console.x,
+                            console.y,
+                            tr("장비", "Machine"),
+                            machine.x,
+                            machine.y
+                        )));
+                        let message = match world.hospital_progress() {
+                            Some(p) if p.download.is_some() => tr(
+                                "기록된 USB를 의사에게 전달하세요.",
+                                "Bring the recorded USB drive to the doctor.",
+                            ),
+                            Some(_) => tr(
+                                "임무 아이템과 빈 USB가 필요합니다.",
+                                "Requires the mission item and a blank USB drive.",
+                            ),
+                            None => tr(
+                                "좀비 시체 칸에서 키트를 사용하세요.",
+                                "Use the kit on a zombie corpse tile.",
+                            ),
+                        };
+                        lines.push(line(message));
+                        lines.push(line(tr("E 단말기   . 확정", "E terminal   . confirm")));
+                    }
+                    lines.push(close);
+                    return lines;
+                }
                 if let Some(panel) = world.analyzer() {
                     use crt_core::community::AnalyzerResult;
                     let pad = panel.scanner;

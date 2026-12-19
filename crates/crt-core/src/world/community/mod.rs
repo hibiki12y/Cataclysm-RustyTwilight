@@ -7,6 +7,8 @@ pub use events::{MissionEvents, MissionRewards, MissionVariables, ResidentReward
 mod field;
 pub(crate) use field::FieldSite;
 pub use field::{Download, FieldProgress};
+mod hospital;
+pub use hospital::HospitalProgress;
 mod import;
 mod interactions;
 mod necropolis;
@@ -250,6 +252,8 @@ pub(super) struct State {
     ranch: Option<Ranch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     supply_drop: Option<SupplyDrop>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hospital: Option<HospitalProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     web_rolls: Option<Random>,
     npcs: Vec<Npc>,

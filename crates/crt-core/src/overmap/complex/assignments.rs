@@ -282,6 +282,7 @@ impl<'a> Building<'a> {
                         current = rules.radio_assignment();
                         continue;
                     }
+                    Encounter::Hospital => Self::hospital_site(data, maps, &sites, step, seed)?,
                     Encounter::Cabin => Self::cult_cabin(data, maps, &sites, seed)?,
                     Encounter::SupplyDrop
                     | Encounter::Ranch
@@ -369,6 +370,51 @@ impl<'a> Building<'a> {
             ensure!(area.floors.contains_key(&-1), "missing office garage");
         }
         Ok(area)
+    }
+
+    fn hospital_site(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        sites: &SiteCatalog,
+        quest: &MissionDefinition,
+        seed: u64,
+    ) -> Result<Self> {
+        let mut building = Self::new(sites, data, maps, "hospital", seed)?;
+        let ground = building
+            .floors
+            .get_mut(&0)
+            .context("missing hospital floor")?;
+        ensure!(
+            ground.sections.iter().any(|s| s.map == "hospital_2"),
+            "missing hospital entrance"
+        );
+        let section = ground
+            .sections
+            .iter()
+            .find(|s| s.map == "hospital_5")
+            .context("missing hospital laboratory")?;
+        let console = section
+            .translate(Point { x: 5, y: 16 })
+            .context("invalid hospital console")?;
+        let pad = section
+            .translate(Point { x: 5, y: 17 })
+            .context("invalid hospital machine")?;
+        let map = ground.initial.map();
+        ensure!(
+            map.at(console).is_some_and(|c| c.terrain.id == "t_console")
+                && map
+                    .at(pad)
+                    .and_then(|c| c.furniture)
+                    .is_some_and(|f| f.id == "f_centrifuge"),
+            "missing hospital console"
+        );
+        ground.initial.set_field_site(FieldSite {
+            id: quest.id.clone(),
+            at: console,
+            targets: vec![],
+            scanner: Some(pad),
+        });
+        Ok(building)
     }
 
     fn cult_cabin(

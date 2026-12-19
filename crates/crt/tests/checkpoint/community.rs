@@ -525,3 +525,27 @@ fn lab_routes_checkpoint_preserves_the_scientist_and_three_cards() {
     crt.reject(&["--load", SAVE, "--replay", "\"a.", "--save", SAVE]);
     assert_eq!(bytes, fs::read(crt.dir.join(SAVE)).unwrap());
 }
+
+/// Use a separate process to check the accepted hospital assignment,
+/// including the two issued items and the still-unvisited destination.
+#[test]
+fn hospital_blood_checkpoint_preserves_the_issued_items_and_route() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&[
+        "--campaign",
+        "--quest-id",
+        "MISSION_GET_ZOMBIE_BLOOD_ANAL",
+        "--replay",
+        "\"a.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(
+        start["quest_route"],
+        json!([{"map":"hospital","region":[1,0]}])
+    );
+    assert_eq!(start["community_report"]["received"], 2);
+    assert_eq!(start["npcs"][0]["quest"]["status"], "active");
+    assert!(start.get("hospital_analysis").is_none());
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

@@ -136,6 +136,7 @@ enum Revision {
     SupplyDrop,
     Necropolis,
     LabRoutes,
+    HospitalBlood,
 }
 
 impl Revision {
@@ -250,6 +251,7 @@ impl Revision {
             "0.115.0" => Self::SupplyDrop,
             "0.116.0" => Self::Necropolis,
             "0.117.0" => Self::LabRoutes,
+            "0.118.0" => Self::HospitalBlood,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -721,6 +723,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::SupplyDrop => Revision::SupplyDrop,
             CampaignRules::Necropolis => Revision::Necropolis,
             CampaignRules::LabRoutes => Revision::LabRoutes,
+            CampaignRules::HospitalBlood => Revision::HospitalBlood,
         };
         ensure!(
             introduced <= revision,

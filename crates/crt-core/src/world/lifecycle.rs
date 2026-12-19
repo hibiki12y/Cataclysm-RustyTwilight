@@ -262,6 +262,19 @@ impl World<'_> {
             .filter_map(|life| life.remains.as_ref())
     }
 
+    pub(super) fn corpse_history(&self, zone: &str, slot: usize, died: u64, monster: &str) -> bool {
+        self.lifecycle
+            .as_ref()
+            .and_then(|s| s.zones.get(zone))
+            .and_then(|p| p.changed.get(&slot))
+            .is_some_and(|f| {
+                f.revivals > 0
+                    || (f.dead
+                        && f.remains
+                            .as_ref()
+                            .map_or(true, |body| body.died_at == died && body.monster == monster))
+            })
+    }
     pub(super) fn quest_revival(&self, zone: &str, slot: usize) -> bool {
         self.lifecycle
             .as_ref()

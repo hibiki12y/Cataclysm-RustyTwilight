@@ -524,3 +524,5 @@ mod ranch;
 mod supply;
 
 mod necropolis;
+
+mod hospital;

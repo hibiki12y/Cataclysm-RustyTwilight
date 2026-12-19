@@ -431,6 +431,12 @@ impl World<'_> {
         kills: bool,
     ) -> Result<()> {
         match goal {
+            Goal::Item { .. }
+                if self.npc_quest(giver).and_then(|d| d.encounter())
+                    == Some(super::Encounter::Hospital) =>
+            {
+                self.hand_in_hospital()?;
+            }
             Goal::Item { item, count } => self.hand_in(item, *count)?,
             Goal::ItemGroup {
                 group,

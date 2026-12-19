@@ -416,6 +416,7 @@ pub(crate) enum Encounter {
     Logistics,
     Security,
     Office,
+    Hospital,
     SupplyDrop,
     Ranch,
     Analyzer,
@@ -436,6 +437,9 @@ impl MissionDefinition {
 
     fn encounter_spec(&self) -> Option<(Encounter, &'static str, &'static str)> {
         Some(match self.id.as_str() {
+            "MISSION_GET_ZOMBIE_BLOOD_ANAL" => {
+                (Encounter::Hospital, "hospital_2", "software_blood_data")
+            }
             "MISSION_SCIENCE_REP_1" => (Encounter::SupplyDrop, "field", "microcentrifuge"),
             "MISSION_FREE_MERCHANTS_EVAC_3" => {
                 (Encounter::Ranch, "ranch_camp_67", "commune_prospectus")

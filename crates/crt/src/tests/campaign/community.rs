@@ -794,3 +794,28 @@ fn lab_routes_bilingual_destination_survives_reload() {
         }
     }
 }
+
+/// Reopen the hospital menu after a campaign trip and a save. Both
+/// languages must show the real device pair before the task is ready.
+#[test]
+fn hospital_blood_prompt_resumes_at_the_real_device_pair() {
+    let mut s = field_assignment("MISSION_GET_ZOMBIE_BLOOD_ANAL");
+    let before = s.mission.world.elapsed_moves();
+    s.replay("\"e").unwrap();
+    let mut s = resume(&s);
+    for (language, text) in [
+        (Language::Ko, "병원 의뢰"),
+        (Language::En, "Hospital assignment"),
+    ] {
+        let frame = View {
+            language,
+            color: false,
+        }
+        .frame(&s, 72, 27);
+        for expected in [text, "(29,40)", "(29,41)"] {
+            assert!(frame.contains(expected), "{frame}");
+        }
+    }
+    assert!(s.key('.').is_err());
+    assert_eq!(s.mission.world.elapsed_moves(), before);
+}

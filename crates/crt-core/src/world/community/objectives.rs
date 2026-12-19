@@ -290,6 +290,12 @@ impl World<'_> {
                 .and_then(|n| n.quest.as_ref())
                 .zip(self.npc_quest(giver))
                 .is_some_and(|(q, def)| def.underground_issuer() && q.kills >= def.kills),
+            (Goal::Item { .. }, _)
+                if self.npc_quest(giver).and_then(|d| d.encounter())
+                    == Some(super::Encounter::Hospital) =>
+            {
+                self.hospital_drive().is_some()
+            }
             (Goal::Item { item, count: 1 }, _)
                 if self
                     .npc_quest(giver)

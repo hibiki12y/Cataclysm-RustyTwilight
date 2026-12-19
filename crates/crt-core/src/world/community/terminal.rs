@@ -88,6 +88,9 @@ fn failure(seed: u64, index: usize, computer: u8, intelligence: u8) -> Option<An
 impl<'a> World<'a> {
     pub fn analyzer(&self) -> Option<Analyzer> {
         let site = self.map.assignment.as_ref()?;
+        if site.id != JOB {
+            return None;
+        }
         let scanner = site.scanner?;
         let log = self.community.as_ref()?.state.analyzer.as_ref();
         Some(Analyzer {
