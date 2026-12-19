@@ -8,6 +8,7 @@ mod monster_placement;
 mod nested;
 mod paint;
 mod palette;
+mod radiation;
 mod region;
 mod sites;
 mod spawn;

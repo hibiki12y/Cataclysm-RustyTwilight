@@ -33,6 +33,8 @@ pub struct BnSave {
     health: [(u16, u16); 6],
     stamina: u32,
     pain: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    radiation: Option<u16>,
     stored_kcal: i32,
     stomach_kcal: i32,
     thirst: i32,
@@ -64,6 +66,8 @@ struct Player {
     stamina: u32,
     #[serde(default)]
     pain: u16,
+    #[serde(default)]
+    radiation: u16,
     #[serde(default)]
     thirst: i32,
     #[serde(default)]
@@ -475,6 +479,7 @@ impl BnSave {
             progress,
             health,
             pain: player.pain,
+            radiation: Some(player.radiation),
             stamina,
             stored_kcal: stored.min(17500),
             stomach_kcal: stomach,
@@ -582,6 +587,10 @@ impl BnSave {
             progress.validate(self)?;
         }
         gear(&p.items, &mut 4096, 0)
+    }
+    /// Older CRT imports lack both the initial dose and map readings.
+    pub fn radiation(&self) -> Option<u16> {
+        self.radiation
     }
     pub fn version(&self) -> u8 {
         self.version

@@ -305,9 +305,14 @@ impl<'a> World<'a> {
         }
         let data = self.map.catalog();
         if !self.surgery_enabled() {
-            return data.bionic(&def.id).filter(|b| b.supported());
+            return data
+                .bionic(&def.id)
+                .filter(|b| b.supported() && (b.id != "bio_geiger" || self.radiation_enabled()));
         }
         let name = def.cbm_id.as_ref().unwrap_or(&def.id);
+        if name == "bio_geiger" && !self.radiation_enabled() {
+            return None;
+        }
         data.bionic(name)
             .filter(|b| b.surgical() && difficulty(data, &def.id).is_ok())
     }

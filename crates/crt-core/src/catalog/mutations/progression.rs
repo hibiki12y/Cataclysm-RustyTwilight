@@ -148,8 +148,9 @@ impl Default for MutationModifiers {
 impl Mutation {
     pub(super) fn read_extras(&mut self, row: &Value) -> Result<()> {
         let mut e: MutationModifiers = serde_json::from_value(row.clone())?;
-        self.non_thresh =
-            super::super::string_set(&row["flags"]).is_ok_and(|s| s.contains("NON_THRESH"));
+        let flags = super::super::string_set(&row["flags"]).unwrap_or_default();
+        self.non_thresh = flags.contains("NON_THRESH");
+        self.no_radiation = flags.contains("NO_RADIATION");
         self.threshold_tier = row
             .get("threshold_tier")
             .map(|v| serde_json::from_value(v.clone()))

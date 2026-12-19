@@ -551,8 +551,28 @@ impl<'a> Session<'a> {
             return self.begin_community();
         }
         if self.mode == Mode::Weather && key != 'r' {
-            ensure!(key == '#', "close weather with #");
-            self.cancel();
+            if key == '#' {
+                self.cancel();
+                return Ok(());
+            }
+            let scan = match key {
+                'g' => crt_core::Scan::Ground,
+                's' => crt_core::Scan::Body,
+                'b' => crt_core::Scan::Implant,
+                _ => bail!("close weather with #"),
+            };
+            ensure!(!self.mission.phase.finished(), "campaign has ended");
+            self.mission.world.scan_radiation(scan)?;
+            self.mission.last = None;
+            self.mission.clear_work_reports();
+            self.legacy_pickup = None;
+            self.commands.truncate(self.committed);
+            self.commands.extend(['#', key, '#']);
+            self.commit_commands();
+            if self.mission.world.hp() == 0 {
+                self.mission.phase = crate::mission::Phase::Dead;
+                self.cancel();
+            }
             return Ok(());
         }
         if self.mode == Mode::Move && key == '#' && self.mission.world.weather().is_some() {

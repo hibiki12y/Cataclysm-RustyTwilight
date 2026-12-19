@@ -435,6 +435,10 @@ impl Catalog {
             .or_else(|| self.items.garments.get(&item).copied())
     }
 
+    pub(crate) fn radiation_suit(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
+        self.items.radiation_suits.get(&item).copied()
+    }
+
     pub(crate) fn mask(&self, item: Item) -> Option<(ArmorStats, ArmorProfile, u16)> {
         self.items.masks.get(&item).copied()
     }

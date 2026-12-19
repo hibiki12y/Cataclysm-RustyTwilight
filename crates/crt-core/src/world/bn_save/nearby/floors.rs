@@ -132,6 +132,10 @@ impl BnSave {
                 self.includes_floors() || area.chunks.iter().all(|c| c.temperature == 0),
                 "unexpected BN submap temperature"
             );
+            ensure!(
+                self.radiation().is_some() || area.chunks.iter().all(|c| c.radiation.is_empty()),
+                "unexpected BN map radiation"
+            );
             for resident in &area.actors.residents {
                 ensure!(
                     residents.insert(resident.id) && (i == 0 || !resident.follows),

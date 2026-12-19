@@ -71,6 +71,8 @@ pub struct Mutation {
     #[serde(skip)]
     pub non_thresh: bool,
     #[serde(skip)]
+    pub(crate) no_radiation: bool,
+    #[serde(skip)]
     pub threshold_tier: u8,
 }
 

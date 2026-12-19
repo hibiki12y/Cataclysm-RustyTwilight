@@ -183,6 +183,8 @@ const HELP: &str =
                    or N to descend a ledge. Check drop height before confirming with .
   --hazard FIELD:INTENSITY   Start a new campaign in fd_fire, fd_smoke, fd_toxic_gas
                    or fd_nuke_gas at intensity 1-3. Use # for weather and exposure.
+                   G/S scan the ground/self with a Geiger counter and light cell.
+                   B reads an implanted dosimeter. # closes the panel.
                    Try --campaign --hazard fd_smoke:2 --replay '~1#'
   --start-day N    Campaign day offset from the first spring (0-65535, default 15)
   --start-hour N   Campaign starting hour (0-23, default 8)
@@ -1891,6 +1893,12 @@ fn report(game: &Mission) -> serde_json::Value {
                 result["local_temperature_c"] = json!(game.world.local_temperature_c());
             }
             result["exposure"] = json!(game.world.exposure());
+            if let Some(level) = game.world.radiation_at(point) {
+                result["radiation"] = json!({"ground":level,"items":game.world.item_radiation(),
+                    "protection":game.world.radiation_protection(),"reading":game.world.radiation_reading(),
+                    "meter_cost":game.world.scan_cost(crt_core::Scan::Ground),
+                    "implant_j":game.world.scan_cost(crt_core::Scan::Implant)});
+            }
             result["sheltered"] = json!(game.world.sheltered(point));
             result["fields"] = json!(game
                 .world

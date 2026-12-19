@@ -503,3 +503,32 @@ fn smart_shot_removes_only_imported_leaves() {
         .is_err());
     assert_eq!(bytes(&fresh), before);
 }
+
+/// Preserve the native body dose and a full suit through character import.
+/// Old profile rules keep their earlier equipment and exposure behavior.
+#[test]
+fn sealed_suit_is_equipped_before_the_first_exposure() {
+    let mut body = fixture();
+    body["player"]["worn"] = json!([{"typeid":"hazmat_suit"}]);
+    for bad in [json!(-1), json!(65536), json!("9")] {
+        body["player"]["radiation"] = bad;
+        assert!(BnSave::parse(&encoded(body.clone()), data()).is_err());
+    }
+    body["player"]["radiation"] = json!(37);
+    let import = BnSave::parse(&encoded(body), data()).unwrap();
+    assert_eq!(import.radiation(), Some(37));
+    let mut old = fresh();
+    assert!(old.import_bn_save(&import).unwrap().worn.is_empty());
+    let mut w = fresh();
+    w.prepare_radiation_gear().unwrap();
+    assert_eq!(w.import_bn_save(&import).unwrap().worn.len(), 1);
+    assert!(w.snapshot().is_err());
+    w.enable_environment(import.calendar(), 42).unwrap();
+    w.enable_radiation(import.radiation().unwrap()).unwrap();
+    assert_eq!(
+        w.radiation_protection(),
+        crt_core::RadiationProtection::Immune
+    );
+    assert_eq!(w.exposure().unwrap().radiation, 37);
+    w.snapshot().unwrap();
+}

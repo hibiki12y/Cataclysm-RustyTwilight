@@ -73,8 +73,9 @@ pub enum CampaignRules {
     NativeFloors,
     Arcana,
     Isometric,
-    #[default]
     Traps,
+    #[default]
+    Radiation,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

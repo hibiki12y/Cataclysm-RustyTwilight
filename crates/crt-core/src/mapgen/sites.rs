@@ -188,6 +188,7 @@ impl SiteCatalog {
         let mut tiles = vec![None; area];
         let mut sections = Vec::new();
         let mut spawns = Vec::new();
+        let mut radiation = crate::map::radiation::Radiation::default();
         let mut fields = Vec::new();
         let mut traps = Vec::new();
         for (&(x, y), part) in &plan.cells {
@@ -214,6 +215,7 @@ impl SiteCatalog {
                 fields.len() + local.map.initial_fields.len() <= 1 << 20,
                 "too many floor fields"
             );
+            radiation.append(origin, &local.map);
             traps.extend(
                 local
                     .map
@@ -244,6 +246,7 @@ impl SiteCatalog {
             .collect::<Option<Vec<_>>>()
             .context("missing floor cell")?;
         let mut map = Map::from_cells(data, width, height, tiles);
+        map.radiation = radiation;
         map.initial_fields = fields;
         map.initial_traps = traps;
         map.floor_sections = sections.clone().into();

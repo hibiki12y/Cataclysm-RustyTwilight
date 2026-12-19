@@ -233,6 +233,16 @@
   after an unsupported id, a fuelled fire with negative age and a mature
   cloud. Check the live grid before and after reloading two partly charged
   banks. Mapgen placement age is separate from a native field's saved age.
+- Keep the real `gfx` folder accessible beside `data` in an isolated
+  workspace. The SDL tests load all shipped tile manifests from that root.
+- Compare imported radiation against a non-diagonal BN submap square.
+  Its runs are alternating strength and length in row order. Check both
+  the first measurement and the next dose after resuming a partial second.
+- An imported hazmat suit has no pockets. Carry a separate pack when
+  checking powered tools and price actions at the actual survivor speed.
+- Test a real BN hazmat suit both in the pack and worn. Its hands, feet
+  and mouth do not add extra melee targets or prevent wearing the suit.
+  Select gear rules before importing the survivor and gate legacy saves.
 - Load CRT Expansion when changing mutation costs. Vampire and Wendigo
   serum both reduce fatigue. Keep all four IV costs signed and check
   the needs bounds after injecting and restoring a rested survivor.

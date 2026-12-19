@@ -292,6 +292,10 @@ impl MapLibrary {
         cropped
             .initial_traps
             .retain_mut(|t| inside(&mut t.position));
+        cropped.radiation = result
+            .map
+            .radiation
+            .transform(|mut p| inside(&mut p).then_some(p));
         cropped.initial_fields = std::mem::take(&mut result.map.initial_fields);
         cropped
             .initial_fields

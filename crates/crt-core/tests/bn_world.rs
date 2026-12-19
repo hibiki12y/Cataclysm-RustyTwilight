@@ -850,3 +850,81 @@ fn imported_traps_keep_their_location_and_reject_bad_rows() {
         Some([-11, -12, 0])
     );
 }
+
+/// BN uses the x coordinate first inside each row, even across negative
+/// submap boundaries. Check two asymmetric cells in the native and CRT saves.
+#[test]
+fn ground_radiation_runs_follow_rows_not_columns() {
+    let files = Files::new();
+    let mut row = map();
+    let missing = files.load().unwrap();
+    row[0]["radiation"] = json!([0, 144]);
+    files.map(&row);
+    assert_eq!(
+        serde_json::to_value(files.load().unwrap()).unwrap(),
+        serde_json::to_value(missing).unwrap()
+    );
+    row[0]["radiation"] = json!([0, 14, 612, 1, 0, 50, 88, 1, 0, 78]);
+    files.map(&row);
+    let save = files.load().unwrap();
+    let bytes = serde_json::to_vec(&save).unwrap();
+    drop(files);
+    let save: BnSave = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        save.world_info().unwrap()["irradiated_squares"],
+        json!({"0":2})
+    );
+    let mut w = in_atmosphere(&save);
+    w.enable_radiation(37).unwrap();
+    assert_eq!(w.radiation_at(w.player()), Some(88));
+    assert_eq!(w.radiation_at(Point { x: 62, y: 61 }), Some(612));
+    assert_eq!(w.radiation_at(Point { x: 61, y: 62 }), Some(0));
+    assert_eq!(w.exposure().unwrap().radiation, 37);
+    let live = w.snapshot().unwrap();
+    let mut body = serde_json::to_value(&save).unwrap();
+    body["nearby"]["chunks"][0]["radiation"][2] = json!(611);
+    let changed: BnSave = serde_json::from_value(body).unwrap();
+    let mut world = in_atmosphere(&changed);
+    world.enable_radiation(37).unwrap();
+    assert!(world.restore_snapshot(&live, |_| unreachable!()).is_err());
+    assert_eq!(world.radiation_at(Point { x: 62, y: 61 }), Some(611));
+}
+
+/// Reject incomplete or excessive arrays before expanding a run, and
+/// recheck the same limits when the values come from a saved CRT origin.
+#[test]
+fn bad_radiation_pairs_never_reach_a_live_map() {
+    let files = Files::new();
+    let mut row = map();
+    let mut baseline = serde_json::to_value(files.load().unwrap()).unwrap();
+    for bad in [
+        json!([]),
+        json!(null),
+        json!([0]),
+        json!([9, 144, 0]),
+        json!([3, 0, 9, 144]),
+        json!([2, 143]),
+        json!([1, 145]),
+        json!([8, -1]),
+        json!([-1, 144]),
+        json!([u32::MAX, 144]),
+        json!([8, u32::MAX]),
+        json!(vec![1; 290]),
+    ] {
+        row[0]["radiation"] = bad.clone();
+        files.map(&row);
+        assert!(files.load().is_err(), "{bad}");
+        if bad == json!([]) {
+            continue;
+        }
+        baseline["nearby"]["chunks"][0]["radiation"] = bad.clone();
+        if let Ok(forged) = serde_json::from_value::<BnSave>(baseline.clone()) {
+            assert!(forged.validate().is_err(), "{bad}");
+        }
+    }
+    baseline["nearby"]["chunks"][0]["radiation"] = json!([0, 144]);
+    assert!(serde_json::from_value::<BnSave>(baseline)
+        .unwrap()
+        .validate()
+        .is_err());
+}

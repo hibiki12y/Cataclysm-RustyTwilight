@@ -86,6 +86,7 @@ pub(super) struct Template {
     spec: MapSpec,
     ops: Operations,
     fixtures: Vec<Fixture>,
+    radiation: Vec<super::radiation::Stroke>,
     pub(super) clip: bool,
 }
 
@@ -93,6 +94,11 @@ impl Template {
     /// Extract the extra layers before decoding the ordinary MapSpec. Keeping
     /// them separate preserves the strict standalone format used in missions.
     pub(super) fn read(mut value: Value, root_size: Option<Size>, projected: bool) -> Option<Self> {
+        let radiation = if projected {
+            super::radiation::take(&mut value)?
+        } else {
+            Vec::new()
+        };
         let fixtures = if projected {
             start::project(&mut value)?
         } else {
@@ -165,6 +171,7 @@ impl Template {
             spec,
             ops,
             fixtures: fixtures.coordinates,
+            radiation,
             clip: false,
         })
     }
@@ -197,6 +204,7 @@ impl Template {
             .fixtures
             .iter()
             .any(|f| f.check(Some(self.size), catalog).is_err())
+            || self.radiation.iter().any(|s| s.check(self.size).is_err())
             || self.ops.paint.check(self.size, catalog).is_err()
             || self.spec.palette.validate(catalog).is_err()
             || self
@@ -318,6 +326,8 @@ impl Library {
             chunks: &self.chunks,
             palettes: self.palettes.as_ref().unwrap_or(&catalog.palettes),
             rng: Random(seed),
+            radiation: Random(seed ^ 0x7261_6469_6174_696f),
+            radiation_budget: 1 << 20,
             fixtures: Random(seed ^ 0x6669_7874_7572_6501),
             fields: start::FieldRolls {
                 traps: Random(seed ^ 0x7472_6170_7300_0001),
@@ -335,6 +345,7 @@ impl Library {
             size: root.size,
             tiles: vec![
                 Tile {
+                    radiation: 0,
                     terrain: root
                         .spec
                         .fill_ter
@@ -357,12 +368,19 @@ impl Library {
                 })
             })
             .collect();
+        let mut radiation = crate::map::radiation::Radiation::default();
+        for (p, tile) in points(root.size).zip(&canvas.tiles) {
+            if tile.radiation != 0 {
+                radiation.set(p, tile.radiation);
+            }
+        }
         let cells = canvas
             .tiles
             .into_iter()
             .map(Tile::cell)
             .collect::<Result<_>>()?;
         let mut map = Map::from_cells(catalog, width, height, cells);
+        map.radiation = radiation;
         map.initial_fields = run.fields.placements;
         map.initial_traps = traps;
         run.rolls
@@ -389,6 +407,8 @@ struct Run<'a> {
     palettes: &'a BTreeMap<String, Palette>,
     rng: Random,
     fixtures: Random,
+    radiation: Random,
+    radiation_budget: usize,
     fields: start::FieldRolls,
     streams: Streams,
     rolls: SpawnRolls,
@@ -417,6 +437,9 @@ impl Run<'_> {
             &mut self.fields.traps,
             &mut self.budget,
         )?;
+        for stroke in &template.radiation {
+            stroke.apply(canvas, &mut self.radiation, &mut self.radiation_budget)?;
+        }
         // BN sorts all objects by phase. Even explicit terrain must precede
         // the furniture from a row when a wall replaces the old furniture.
         for (at, key) in
@@ -527,6 +550,7 @@ impl Run<'_> {
                                 canvas.tiles[index(q, width)]
                             } else {
                                 Tile {
+                                    radiation: 0,
                                     terrain: parent_fill,
                                     trap: None,
                                     furniture: None,
@@ -589,7 +613,12 @@ pub(super) fn rotate_section(result: &mut GeneratedMap, turns: u16) -> Result<()
     for field in &mut fields {
         field.position = rotate(field.position, size, turns);
     }
+    let radiation = result
+        .map
+        .radiation
+        .transform(|p| Some(rotate(p, size, turns)));
     result.map = Map::from_cells(result.map.catalog(), size.0, size.1, cells);
+    result.map.radiation = radiation;
     result.map.initial_fields = fields;
     result.map.initial_traps = traps;
     for spawn in &mut result.spawns {

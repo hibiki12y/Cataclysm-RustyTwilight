@@ -102,7 +102,7 @@ impl Bionic {
     pub fn supported(&self) -> bool {
         self.switchable()
             || self.capacity_j > 0
-            || self.id == "bio_batteries"
+            || matches!(self.id.as_str(), "bio_batteries" | "bio_geiger")
             || self.lift_mg > 0
             || self.storage_ml > 0
             || self.speed_bonus != 0.

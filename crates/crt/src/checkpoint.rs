@@ -78,6 +78,7 @@ enum Revision {
     Arcana,
     Isometric,
     Traps,
+    Radiation,
 }
 
 impl Revision {
@@ -134,6 +135,7 @@ impl Revision {
             "0.57.0" => Self::Arcana,
             "0.58.0" => Self::Isometric,
             "0.59.0" => Self::Traps,
+            "0.60.0" => Self::Radiation,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -538,6 +540,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Arcana => Revision::Arcana,
             CampaignRules::Isometric => Revision::Isometric,
             CampaignRules::Traps => Revision::Traps,
+            CampaignRules::Radiation => Revision::Radiation,
         };
         ensure!(
             introduced <= revision,
@@ -866,6 +869,10 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     ensure!(
         keys.chars()
             .all(|key| "0123456789wasdhjklyubnoc.,;*".contains(key)
+                || (game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::Radiation)
+                    && key == '#')
                 || (vehicles && matches!(key, '$' | 'e'))
                 || (game.powers.smart_purifier && key == 'p')
                 || (game

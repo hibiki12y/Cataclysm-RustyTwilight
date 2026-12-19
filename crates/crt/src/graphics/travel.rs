@@ -62,6 +62,7 @@ impl Walk {
             || world.senses_enabled() && !world.can_see(pos)
             || world.dangerous_trap(pos)
             || world.fields_at(pos).next().is_some()
+            || world.radiation_at(pos).is_some_and(|n| n > 0)
             || world.map().at(pos)?.terrain.flags.contains("DEEP_WATER")
             || world.npc_at(pos).is_some()
             || world.vehicle_at(pos).is_some()
@@ -182,6 +183,21 @@ mod tests {
             .build(data, None)
             .unwrap(),
         )
+    }
+
+    /// A saved BN map can have a hot square without a visible gas cloud.
+    /// A click may preview the route but must stop before committing the step.
+    #[test]
+    fn auto_walk_stops_before_lingering_radiation() {
+        let game = crate::tests::traps::imported_hazards(None, 230, 42);
+        let w = &game.mission.world;
+        let target = w.player().neighbor(Direction::East).unwrap();
+        let safe = w.player().neighbor(Direction::West).unwrap();
+        assert_eq!(w.radiation_at(target), Some(230));
+        assert!(w.fields_at(target).next().is_none());
+        assert_eq!(Walk::plan(&game, safe).unwrap().next(&game), Some('4'));
+        assert_eq!(Walk::plan(&game, target).unwrap().next(&game), None);
+        assert!(game.commands().is_empty());
     }
 
     /// Preview and cancellation spend no turns. A partially completed walk

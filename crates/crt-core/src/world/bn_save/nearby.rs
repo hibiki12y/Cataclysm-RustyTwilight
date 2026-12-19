@@ -36,6 +36,9 @@ struct Chunk {
     at: Point,
     #[serde(default, skip_serializing_if = "zero")]
     temperature: i16,
+    // Preserve the original run lengths, omitting maps with no hot squares.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    radiation: Vec<u32>,
     terrain: Vec<(String, u16)>,
     furniture: Vec<(u16, u16, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -57,6 +60,8 @@ fn zero(n: &i16) -> bool {
 struct Raw {
     #[serde(default)]
     temperature: i16,
+    #[serde(default, deserialize_with = "read_radiation")]
+    radiation: Vec<u32>,
     version: u8,
     coordinates: Abs,
     terrain: Vec<Run>,
@@ -72,6 +77,40 @@ struct Raw {
     fields: Vec<Value>,
     #[serde(default)]
     active_furniture: Vec<Value>,
+}
+
+/// A BN submap serializes radiation as alternating intensity and count,
+/// independently of the terrain runs. Validate before expanding any count.
+fn radiation_length(runs: &[u32]) -> Result<u32> {
+    ensure!(
+        runs.len() <= 2 * usize::from(SUB * SUB) && runs.len() % 2 == 0,
+        "invalid BN radiation pairs"
+    );
+    let mut remaining = u32::from(SUB * SUB);
+    let mut nonzero = 0;
+    for pair in runs.chunks_exact(2) {
+        let (strength, count) = (pair[0], pair[1]);
+        ensure!(
+            strength <= i32::MAX as u32 && count > 0 && count <= remaining,
+            "invalid BN radiation run"
+        );
+        remaining -= count;
+        if strength > 0 {
+            nonzero += count;
+        }
+    }
+    ensure!(remaining == 0, "incomplete BN radiation");
+    Ok(nonzero)
+}
+
+fn read_radiation<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<u32>, D::Error> {
+    let runs = Vec::<u32>::deserialize(d)?;
+    match radiation_length(&runs).map_err(serde::de::Error::custom)? {
+        0 => Ok(Vec::new()),
+        _ => Ok(runs),
+    }
 }
 
 fn origin([x, y, z]: Abs) -> Result<Abs> {
@@ -117,6 +156,12 @@ impl Nearby {
                     && seen.insert(c.at),
                 "invalid or duplicate BN submap"
             );
+            if !c.radiation.is_empty() {
+                ensure!(
+                    radiation_length(&c.radiation)? > 0,
+                    "empty BN radiation layer"
+                );
+            }
             let mut remaining = SUB * SUB;
             for (id, n) in &c.terrain {
                 ensure!(valid_id(id) && *n > 0, "invalid BN terrain run");
@@ -231,6 +276,7 @@ impl Nearby {
                         at,
                         terrain,
                         temperature: sm.temperature,
+                        radiation: sm.radiation,
                         furniture: sm.furniture,
                         traps: sm.traps,
                     });
@@ -279,7 +325,20 @@ impl Nearby {
             usize::from(SIDE).pow(2)
         ];
         let mut traps = Vec::new();
+        let mut radiation = crate::map::radiation::Radiation::default();
         for chunk in &self.chunks {
+            let mut local = 0u16;
+            for run in chunk.radiation.chunks_exact(2) {
+                let stop = local
+                    .checked_add(u16::try_from(run[1])?)
+                    .context("invalid radiation length")?;
+                if run[0] > 0 {
+                    for n in local..stop {
+                        radiation.set(offset(chunk.at, n % SUB, n / SUB)?, run[0]);
+                    }
+                }
+                local = stop;
+            }
             let mut i = 0;
             for (id, count) in &chunk.terrain {
                 let terrain = data
@@ -321,6 +380,7 @@ impl Nearby {
             }));
         }
         map.initial_traps = traps;
+        map.radiation = radiation;
         if let Some(state) = &self.conditions {
             map.set_conditions(state)?;
         }
@@ -424,6 +484,22 @@ impl BnSave {
             info["fields"] = json!(initial.fields.len());
             info["batteries"] = json!(initial.batteries.len());
             info["stored_kj"] = json!(initial.stored_kj());
+        }
+        if self.radiation().is_some() {
+            let counts = self
+                .native_areas()
+                .map(|floor| {
+                    let total = floor
+                        .chunks
+                        .iter()
+                        .flat_map(|c| c.radiation.chunks_exact(2))
+                        .filter(|r| r[0] > 0)
+                        .map(|r| u64::from(r[1]))
+                        .sum::<u64>();
+                    (floor.origin[2], total)
+                })
+                .collect::<std::collections::BTreeMap<_, _>>();
+            info["irradiated_squares"] = json!(counts);
         }
         if self.includes_floors() {
             info["floors"] = json!(self.floor_heights());

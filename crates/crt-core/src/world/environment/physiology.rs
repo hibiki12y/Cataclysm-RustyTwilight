@@ -117,6 +117,11 @@ impl World<'_> {
         let toxic = self.field_at(p, ToxicGas);
         let nuclear = self.field_at(p, NuclearGas);
         let fire = self.field_at(p, Fire);
+        let shield = if nuclear > 0 && self.radiation_enabled() {
+            self.radiation_protection()
+        } else {
+            Default::default()
+        };
         let mut damage = 0;
         let rules = &self.map.catalog().climate.fields;
         let e = self.environment.as_mut().expect("enabled");
@@ -133,13 +138,17 @@ impl World<'_> {
                 damage += 2 * u16::from(toxic);
             }
         }
-        if nuclear > 0 && !gear.sealed {
+        if nuclear > 0 && !gear.sealed && shield != super::RadiationProtection::Immune {
             let i = usize::from(nuclear - 1);
             let spec = &rules[&NuclearGas];
             let (lo, hi) = spec.burns[i];
-            exp.radiation = exp
-                .radiation
-                .saturating_add(e.rolls.below(1 + u64::from(spec.radiation[i])) as u16);
+            let mut incident = e.rolls.below(1 + u64::from(spec.radiation[i])) as u16;
+            if shield == super::RadiationProtection::Resistant {
+                if let Some(r) = &mut e.radiation {
+                    incident = r.resisted(incident);
+                }
+            }
+            exp.radiation = exp.radiation.saturating_add(incident);
             if hi > 0 {
                 damage = damage.saturating_add(lo + e.rolls.below(1 + u64::from(hi - lo)) as u16);
             }
@@ -202,6 +211,9 @@ impl World<'_> {
         exp.body_temp_centi_c += (delta.signum() * ((delta.abs() + 29) / 30)) as i16;
         exp.smoke = exp.smoke.saturating_sub(15);
         exp.poison = exp.poison.saturating_sub(10);
+        if e.radiation.is_some() && second % 900 == 0 {
+            exp.radiation = exp.radiation.min(2000);
+        }
         if second % 3600 == 0 {
             exp.radiation = exp.radiation.saturating_sub(1);
         }

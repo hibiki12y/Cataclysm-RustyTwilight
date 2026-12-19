@@ -87,10 +87,8 @@ pub struct ItemDefinition {
     pub firestarter_moves: Option<u32>,
     #[serde(skip)]
     pub charges_per_use: u32,
-    #[cfg(feature = "lua")]
     #[serde(skip)]
     pub(crate) use_actions: BTreeSet<String>,
-    #[cfg(feature = "lua")]
     #[serde(skip)]
     pub(crate) tool_cells: BTreeSet<String>,
     /// Number of charges represented by volume_ml, one for discrete objects.
@@ -188,6 +186,7 @@ pub(super) struct ItemCatalog {
     pub(super) weapons: BTreeMap<Item, WeaponStats>,
     pub(super) armor: BTreeMap<Item, ArmorStats>,
     pub(super) garments: BTreeMap<Item, ArmorStats>,
+    pub(super) radiation_suits: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     pub(super) masks: BTreeMap<Item, (ArmorStats, ArmorProfile, u16)>,
     pub(super) profiles: BTreeMap<Item, ArmorProfile>,
     pub(super) blades: BTreeMap<Item, (WeaponStats, DurabilityStats)>,
@@ -272,6 +271,9 @@ impl Catalog {
                 }
                 if let Some(stats) = extra.garments.remove(&old) {
                     self.items.garments.insert(key, stats);
+                }
+                if let Some(suit) = extra.radiation_suits.remove(&old) {
+                    self.items.radiation_suits.insert(key, suit);
                 }
                 if let Some(profile) = extra.profiles.remove(&old) {
                     self.items.profiles.insert(key, profile);
@@ -538,6 +540,12 @@ impl Sources {
                 .get(&item)
                 .or_else(|| catalog.garments.get(&item))
                 .or(mask.as_ref());
+            let suit = if armor.is_none() && matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") {
+                ArmorStats::radiation_suit(def, &loaded.slot)?
+            } else {
+                None
+            };
+            let armor = armor.or(suit.as_ref());
             let blade = def.kind == "GENERIC"
                 && def.bashing == 0
                 && def.cutting > 0
@@ -577,7 +585,9 @@ impl Sources {
                     let profile =
                         ArmorProfile::read(stats, def, &loaded.slot, &components, max_damage)
                             .with_context(|| format!("{}: {id}", loaded.location))?;
-                    if mask.is_some() {
+                    if suit.is_some() {
+                        catalog.radiation_suits.insert(item, (stats, profile));
+                    } else if mask.is_some() {
                         let filter = loaded
                             .slot
                             .get("environmental_protection_with_filter")
@@ -845,7 +855,6 @@ impl Loaded {
         }
         // BN also registers item actions on GENERIC objects, including
         // the non-powered system interface. Battery slots remain tool-only.
-        #[cfg(feature = "lua")]
         if let Some(actions) = record.get("use_action") {
             def.use_actions = actions
                 .as_array()
@@ -856,7 +865,6 @@ impl Loaded {
                 .collect();
         }
         if matches!(kind, "TOOL" | "TOOL_ARMOR") {
-            #[cfg(feature = "lua")]
             if let Some(mags) = record.get("magazines").and_then(Value::as_array) {
                 def.tool_cells = mags
                     .iter()

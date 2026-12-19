@@ -43,7 +43,7 @@ pub use combat::{
     ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, HitResult,
     WeaponAttackUse,
 };
-pub use environment::Exposure;
+pub use environment::{Exposure, RadiationProtection, RadiationReading, Scan};
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
     BatteryState, FoodState, Freshness, Item, ItemInstance, LiquidStack, RangedWeaponState,
@@ -305,6 +305,7 @@ pub struct World<'a> {
     settlement: Option<settlement::Settlement>,
     environment: Option<environment::Environment>,
     traps: Option<traps::State>,
+    radiation_gear: bool,
     mobility: Option<mobility::Mobility>,
     tactics: Option<tactics::TacticsState>,
     lifecycle: Option<lifecycle::Lifecycle>,
@@ -367,6 +368,7 @@ impl<'a> World<'a> {
             settlement: None,
             environment: None,
             traps: None,
+            radiation_gear: false,
             mobility: None,
             tactics: None,
             lifecycle: None,

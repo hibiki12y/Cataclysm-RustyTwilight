@@ -12,7 +12,7 @@ use FieldKind::{Fire, Smoke};
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Cloud {
-    intensity: u8,
+    pub(super) intensity: u8,
     age: i64,
 }
 

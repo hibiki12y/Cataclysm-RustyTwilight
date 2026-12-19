@@ -1,7 +1,7 @@
 //! Weather, personal exposure and visible hazards share the simulation's
 //! calendar. A forecast is a read-only query, never a step of the world.
 
-use crt_core::{FieldKind, Point, World};
+use crt_core::{FieldKind, Point, RadiationProtection, Scan, World};
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
@@ -196,6 +196,49 @@ impl View {
                 )),
             ),
         ];
+        if world.radiation_enabled() {
+            let protection = match world.radiation_protection() {
+                RadiationProtection::Immune => tr("차단", "Shielded"),
+                RadiationProtection::Resistant => tr("저항 ¼", "Resist ¼"),
+                RadiationProtection::None => tr("보호 없음", "Unshielded"),
+            };
+            let mut hints = Vec::new();
+            if let Some(cost) = world.scan_cost(Scan::Ground) {
+                hints.push(format!("{} −{cost}", tr("G 지면 S 몸", "G ground S body")));
+            }
+            if let Some(cost) = world.scan_cost(Scan::Implant) {
+                hints.push(format!("{} −{cost}J", tr("B 체내", "B implant")));
+            }
+            if hints.is_empty() {
+                hints.push(tr("측정기와 전력 필요", "Need a powered meter").into());
+            }
+            lines.insert(8, line(&format!("☢ {protection}  {}", hints.join("  "))));
+            if let Some(reading) = world.radiation_reading() {
+                let level = reading.level;
+                let text = match reading.scan {
+                    Scan::Ground => format!(
+                        "{} {level} mSv/h  ({},{})",
+                        tr("지면", "Ground"),
+                        reading.position.x,
+                        reading.position.y
+                    ),
+                    Scan::Body => format!(
+                        "{} {level} mSv   {} {} mSv",
+                        tr("몸", "Body"),
+                        tr("물품", "Items"),
+                        reading.items.unwrap_or_default()
+                    ),
+                    Scan::Implant => format!("{} {level} mSv", tr("체내 선량계", "Dosimeter")),
+                };
+                lines.insert(
+                    9,
+                    self.paint(
+                        if level > 0 { AMBER } else { MINT },
+                        line(&format!("{}  {text}", tr("최근", "Last"))),
+                    ),
+                );
+            }
+        }
         for entry in game.forecast() {
             let hours = entry.hours;
             let time = entry.at.reading;

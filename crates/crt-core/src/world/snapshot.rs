@@ -146,6 +146,10 @@ impl WorldSnapshot {
 impl<'a> World<'a> {
     /// Capture current state without drawing randomness or taking a turn.
     pub fn snapshot(&self) -> Result<WorldSnapshot> {
+        ensure!(
+            self.radiation_gear == self.radiation_enabled(),
+            "unfinished radiation setup"
+        );
         let tiles = std::iter::once(&self.map)
             .chain(self.zones.parked.values().map(|z| &z.map))
             .try_fold(0usize, |total, map| {

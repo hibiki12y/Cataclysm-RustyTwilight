@@ -23,6 +23,10 @@ fn checkout() -> &'static (Catalog, MapLibrary) {
 }
 
 pub(crate) fn imported(id: &str, seed: u64) -> Session<'static> {
+    imported_hazards(Some(id), 0, seed)
+}
+
+pub(crate) fn imported_hazards(trap: Option<&str>, ground: u32, seed: u64) -> Session<'static> {
     static N: AtomicUsize = AtomicUsize::new(0);
     let (data, maps) = checkout();
     let root = std::env::temp_dir().join(format!(
@@ -33,7 +37,8 @@ pub(crate) fn imported(id: &str, seed: u64) -> Session<'static> {
     fs::create_dir(&root).unwrap();
     fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
     let character = json!({"turn":123,"player":{"id":1,"name":"Kai","abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000}});
-    let map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_floor",144]],"traps":[[6,5,id]]}]);
+    let traps: Vec<_> = trap.into_iter().map(|id| json!([6, 5, id])).collect();
+    let map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_floor",144]],"traps":traps,"radiation":[0,66,ground,1,0,77]}]);
     let path = root.join("test.sav");
     fs::write(&path, format!("# version 30\n{character}")).unwrap();
     fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();

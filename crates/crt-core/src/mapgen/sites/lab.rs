@@ -104,6 +104,7 @@ fn layout<'a>(
     let mut cells = Vec::new();
     let mut stairs = Vec::new();
     let mut spawns = Vec::new();
+    let mut radiation = crate::map::radiation::Radiation::default();
     let mut fields = Vec::new();
     let mut traps = Vec::new();
     let boundary = |p: Point| p.x == 0 || matches!(p.y, 0 | 23) || p.x % SECTOR_SIZE == 23;
@@ -127,6 +128,7 @@ fn layout<'a>(
                 .map(|t| t.offset(origin))
                 .filter(|t| !boundary(t.position)),
         );
+        radiation.append(origin, &room.map);
         fields.extend(room.map.initial_fields.iter().map(|f| f.offset(origin)));
         cells.push(room.map);
     }
@@ -164,6 +166,7 @@ fn layout<'a>(
         data.terrain("t_stairs_up").context("missing lab stairs")?;
     traps.retain(|t| t.position != at);
     let mut map = Map::from_cells(data, width, SECTOR_SIZE, tiles);
+    map.radiation = radiation;
     map.initial_fields = fields;
     map.initial_traps = traps;
     Ok(GeneratedMap { map, spawns })

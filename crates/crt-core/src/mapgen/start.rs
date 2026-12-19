@@ -142,13 +142,6 @@ pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
     ] {
         object.remove(name);
     }
-    if let Some(set) = object.get_mut("set").and_then(Value::as_array_mut) {
-        set.retain(|op| {
-            !["point", "line", "square"]
-                .iter()
-                .any(|key| matches!(op[*key].as_str(), Some("radiation")))
-        });
-    }
     // A scenario is embedded in the standalone valley, with no neighboring BN
     // mapgen ids. Use only the explicit fallback of a neighbor-dependent chunk.
     if let Some(nests) = object.get_mut("place_nested").and_then(Value::as_array_mut) {

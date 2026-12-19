@@ -3,6 +3,8 @@
 
 mod fields;
 mod physiology;
+mod radiation;
+pub use radiation::{RadiationProtection, RadiationReading, Scan};
 
 use super::{
     settlement::{index, point},
@@ -30,6 +32,8 @@ pub(super) struct Environment {
     rules: u64,
     rolls: Random,
     exposure: Exposure,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    radiation: Option<radiation::Radiation>,
     here: Fields,
     parked: BTreeMap<String, Fields>,
 }
@@ -61,6 +65,7 @@ impl World<'_> {
             rules: data.environment_hash(calendar, seed)?,
             rolls: Random(seed ^ 0x656e_765f_6669_656c),
             exposure: Exposure::default(),
+            radiation: None,
             here: Fields::new(&self.map),
             parked: BTreeMap::new(),
         });
@@ -96,7 +101,9 @@ impl World<'_> {
         let Some(e) = &self.environment else {
             return moves;
         };
-        let tick = if e.here.cells.contains_key(&index(&self.map, self.player)) {
+        let tick = if e.here.cells.contains_key(&index(&self.map, self.player))
+            || self.radiation_tick_needed()
+        {
             SECOND
         } else {
             MINUTE
@@ -132,11 +139,15 @@ impl World<'_> {
                 .environment
                 .as_ref()
                 .is_some_and(|e| e.here.cells.contains_key(&index(&self.map, self.player)));
-            let tick = if occupied {
+            let radiation = self.radiation_tick_needed();
+            let tick = if occupied || radiation {
                 previous + 1
             } else {
                 (previous / 60 + 1) * 60
             };
+            if radiation {
+                self.irradiate();
+            }
             if occupied {
                 self.breathe(tick);
             }
@@ -190,6 +201,11 @@ impl World<'_> {
         let Some(e) = &mut self.environment else {
             return;
         };
+        if let Some(r) = &mut e.radiation {
+            if !e.parked.contains_key(new) {
+                r.visit(new, &self.map);
+            }
+        }
         let mut next = e
             .parked
             .remove(new)
@@ -218,6 +234,7 @@ impl World<'_> {
             "weather, field or protection rules changed"
         );
         saved.exposure.validate()?;
+        self.check_radiation(saved)?;
         ensure!(
             saved.parked.keys().eq(self.zones.parked.keys()),
             "invalid parked atmosphere"

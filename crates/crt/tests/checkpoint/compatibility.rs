@@ -1085,3 +1085,63 @@ fn bn_world_keeps_a_below_ground_start_and_connected_surface() {
     assert_eq!(back["elapsed_moves"], 200);
     assert_eq!(start, crt.replay(&["--load", "back.json", "--replay", "r"]));
 }
+
+/// Pay once for each type of reading across process boundaries. The BN
+/// source may be deleted, and a failed scan must leave the last slot intact.
+#[test]
+fn radiation_scans_resume_with_the_physical_cell_and_initial_body_dose() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("world");
+    fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
+    let path = "world/source.sav";
+    let mut source: Value =
+        serde_json::from_str(write_survivor(&crt, path).split_once('\n').unwrap().1).unwrap();
+    let p = &mut source["player"];
+    p["radiation"] = json!(37);
+    p["my_bionics"] = json!([{"id":"bio_power_storage"},{"id":"bio_geiger"}]);
+    p["power_level"] = json!("100 J");
+    p["max_power_level"] = json!("100 kJ");
+    p["worn"] = json!([{"typeid":"hazmat_suit"},{"typeid":"backpack"}]);
+    p["inv"] = json!([{"typeid":"geiger_off"},{"typeid":"light_battery_cell","contents":{"items":[{"typeid":"battery","charges":2}]}},{"typeid":"cobalt_60"}]);
+    let bytes = format!("# version 30\n{source}");
+    fs::write(crt.dir.join(path), &bytes).unwrap();
+    let map = json!([{"version":30,"coordinates":[-2,5,1],"terrain":[["t_floor",144]],"radiation":[0,4,88,1,0,139]}]);
+    fs::write(dir.join("maps/-1.0.1/-1.2.1.map"), map.to_string()).unwrap();
+    let original = crt.replay(&["--import-bn-world", path, "--replay", ""]);
+    assert_eq!(original["radiation"]["ground"], 88);
+    assert_eq!(original["radiation"]["protection"], "immune");
+    assert_eq!(original["exposure"]["radiation"], 37);
+    let all = crt.replay(&[
+        "--import-bn-world",
+        path,
+        "--replay",
+        "#gsb#",
+        "--save",
+        "all.json",
+    ]);
+    let g = crt.replay(&["--import-bn-world", path, "--replay", "#g", "--save", SAVE]);
+    assert_eq!(g["radiation"]["reading"]["level"], 88);
+    assert_eq!(g["radiation"]["reading"]["spent"], 1);
+    // This survivor moves at speed 99. Each handheld reading costs 102.
+    assert_eq!(g["elapsed_moves"], 102);
+    assert_eq!(fs::read_to_string(crt.dir.join(path)).unwrap(), bytes);
+    fs::remove_dir_all(dir).unwrap();
+    // The ground scan saved the open weather panel. Continue in it.
+    let s = crt.replay(&["--load", SAVE, "--replay", "s#", "--save", SAVE]);
+    assert_eq!(s["radiation"]["reading"]["level"], 37);
+    assert_eq!(s["radiation"]["reading"]["items"], 1);
+    assert!(s["radiation"]["meter_cost"].is_null());
+    let b = crt.replay(&["--load", SAVE, "--replay", "#b#", "--save", SAVE]);
+    assert_eq!(b["elapsed_moves"], 204);
+    assert_eq!(b["powers"]["power_j"], 0);
+    assert_eq!(b["radiation"]["reading"]["scan"], "implant");
+    assert_eq!(b, all);
+    let slot = fs::read(crt.dir.join(SAVE)).unwrap();
+    assert_eq!(slot, fs::read(crt.dir.join("all.json")).unwrap());
+    for scan in ["#g", "#s", "#b", "#x"] {
+        crt.reject(&["--load", SAVE, "--replay", scan, "--save", SAVE]);
+        assert_eq!(slot, fs::read(crt.dir.join(SAVE)).unwrap());
+    }
+    assert_eq!(all, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(original, crt.replay(&["--load", SAVE, "--replay", "r"]));
+}

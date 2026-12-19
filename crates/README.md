@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.59.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.60.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -772,6 +772,20 @@ cargo run --quiet --locked -- --load disarm-v059.json --replay '.'
 
 BN의 함정 정의 77개를 읽습니다. 시드 42로 지도 5,661개를 생성해 지형 자체에 속한 함정을 제외하고 지도 61개에 함정 389개가 배치됨을 확인했습니다. [배치 검사](crt-core/tests/trap_maps.rs)는 선분과 팔레트, 중첩 지도의 좌표를 확인합니다. 특수 함정의 보조 효과 중 일부와 연쇄 폭발은 단순화했습니다.
 
+## 주변과 몸의 방사선량 측정하기
+
+**#** 으로 날씨 화면을 열고 **G**로 발밑, **S**로 몸과 소지품을 측정합니다. **B**는 체내 선량계를 사용하고 **#** 은 화면을 닫습니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --profession hazmat_unit --hazard fd_nuke_gas:2 --replay '..'
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'radiation/#Q1JUIEV4cGxvcmVy.sav' --replay '#g' --save meter-v060.json
+cargo run --quiet --locked -- --load meter-v060.json --replay 'sb#'
+```
+
+첫 예제에서는 방호복을 입은 대원이 핵가스에 노출됩니다. 다음 두 줄은 휴대 측정기와 체내 선량계가 있는 BN 캐릭터용입니다. 실제 파일 경로로 바꿔 실행하세요. 저장할 때 열어 둔 날씨 화면에서 바로 측정을 이어갈 수 있습니다.
+
+휴대 측정은 전지 한 회분과 기본 100점을 쓰며 속도에 따라 시간이 달라집니다. 체내 측정은 시간 경과 없이 100J를 씁니다. [판독 검사](crt-core/tests/radiation.rs)는 구역과 층별 오염도, 물품의 누출과 방호복 착용 여부를 다룹니다. 누적·회복과 장기 후유증은 BN 규칙을 일부만 반영합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1350,7 +1364,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.59.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.58.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.60.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.59.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

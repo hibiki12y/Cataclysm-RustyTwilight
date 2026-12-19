@@ -100,3 +100,44 @@ fn fire_and_smoke_are_visible_in_the_site_menu() {
         assert!(!screen.contains(lang.text("불 1", "Fire 1")), "{screen}");
     });
 }
+
+/// Keep both meter costs, the last reading and the exit on the smallest
+/// screen. Reopen the panel after using the final charge in a real BN cell.
+#[test]
+fn weather_panel_keeps_the_last_reading_and_exit_visible() {
+    let mut game = climate();
+    let w = &mut game.mission.world;
+    if !w.radiation_enabled() {
+        w.enable_radiation(0).unwrap();
+    }
+    let data = w.map().catalog();
+    w.give_starting_item(data.item_kind("geiger_off").unwrap())
+        .unwrap();
+    let cell = w
+        .give_starting_item(data.item_kind("light_battery_cell").unwrap())
+        .unwrap();
+    w.set_initial_charge(cell, 2).unwrap();
+    game.replay("#g").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            lang.text("G 지면 S 몸", "G ground S body"),
+            lang.text("지면 0 mSv/h", "Ground 0 mSv/h"),
+            "+3h",
+            lang.text("# / Esc 닫기", "# / Esc back"),
+        ] {
+            assert!(screen.contains(label), "{label}: {screen}");
+        }
+    });
+    game.replay("s##").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            lang.text("몸 0 mSv", "Body 0 mSv"),
+            lang.text("물품 0 mSv", "Items 0 mSv"),
+            lang.text("측정기와 전력 필요", "Need a powered meter"),
+        ] {
+            assert!(screen.contains(label), "{label}: {screen}");
+        }
+    });
+    assert_eq!(game.commands(), "#g##s#");
+    assert_eq!(game.mission.world.elapsed_moves(), 200);
+}

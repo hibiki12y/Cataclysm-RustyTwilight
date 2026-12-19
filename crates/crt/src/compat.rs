@@ -269,6 +269,9 @@ impl Compatibility {
                 "version":save.version(), "name":save.name(),
                 "position":save.position(), "warnings":save.warnings()
             });
+            if let Some(dose) = save.radiation() {
+                state["bn_import"]["radiation"] = json!(dose);
+            }
             if let Some(info) = save.world_info() {
                 state["bn_import"]["world"] = info;
             }

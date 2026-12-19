@@ -249,6 +249,8 @@ impl Start<'_> {
                 self.campaign
                     && self.campaign_rules >= CampaignRules::Compatibility
                     && save.includes_progress() == (self.campaign_rules >= CampaignRules::Heritage)
+                    && save.radiation().is_some()
+                        == (self.campaign_rules >= CampaignRules::Radiation)
                     && self.character.is_none()
                     && self.ranged_kit.is_none()
                     && self.injury_start.and_then(|start| start.wound).is_none(),
@@ -277,6 +279,11 @@ impl Start<'_> {
                             .bionics
                             .iter()
                             .filter(|id| {
+                                if id.as_str() == "bio_geiger"
+                                    && self.campaign_rules < CampaignRules::Radiation
+                                {
+                                    return false;
+                                }
                                 data.bionic(id).is_some_and(|b| {
                                     if self.powers.surgery_kit {
                                         b.surgical()
@@ -466,6 +473,13 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::Environment {
                 game.world.enable_environment(campaign.calendar, seed)?;
+                if self.campaign_rules >= CampaignRules::Radiation {
+                    let dose = self
+                        .bn_import
+                        .and_then(crt_core::BnSave::radiation)
+                        .unwrap_or_default();
+                    game.world.enable_radiation(dose)?;
+                }
                 campaign.hazard = self.hazard;
                 if !campaign.starts_away() {
                     if let Some((kind, level)) = self.hazard {
@@ -954,6 +968,9 @@ impl<'a> Mission<'a> {
             .or_else(|| combat.then(InjuryStart::default));
         let baseline =
             (start.is_some() && self.valley.is_some() && !options.campaign).then(|| self.clone());
+        if options.campaign && options.campaign_rules >= CampaignRules::Radiation {
+            self.world.prepare_radiation_gear()?;
+        }
         if let Some(save) = options.bn_import {
             self.world
                 .import_bn_with_implants(save, options.powers.kit_implants())?;

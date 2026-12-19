@@ -278,6 +278,25 @@ impl ArmorStats {
         Self::from_fields(record, None)
     }
 
+    /// A sealed suit may also cover extremities that have no separate
+    /// same-size hit weight. Keep its actual target parts and leave glove
+    /// and boot slots alone. Do not reinterpret modular armor as a suit.
+    pub(super) fn radiation_suit(def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {
+        if !def.flags.contains("RAD_PROOF") && !def.flags.contains("RAD_RESIST") {
+            return Ok(None);
+        }
+        let Ok(mut parts) = string_set(&record["covers"]) else {
+            return Ok(None);
+        };
+        if !parts.contains("torso") {
+            return Ok(None);
+        }
+        parts.retain(|p| !matches!(p.as_str(), "hands" | "feet" | "mouth"));
+        let mut suit = record.clone();
+        suit["covers"] = serde_json::to_value(parts)?;
+        Self::garment(def, &suit)
+    }
+
     /// Mouth protection has no melee hit weight. Do not turn a filter mask
     /// into a helmet or give it any eye coverage that was not in the definition.
     pub(super) fn respirator(record: &Value) -> Result<Option<Self>> {

@@ -1,4 +1,5 @@
 pub(crate) mod conditions;
+pub(crate) mod radiation;
 mod route;
 mod snapshot;
 
@@ -110,6 +111,7 @@ pub struct Map<'a> {
     catalog: &'a Catalog,
     width: u16,
     height: u16,
+    pub(crate) radiation: radiation::Radiation,
     pub(crate) initial_fields: Vec<FieldPlacement>,
     pub(crate) initial_traps: Vec<TrapPlacement<'a>>,
     pub(crate) conditions: Option<std::sync::Arc<conditions::Conditions>>,
@@ -139,6 +141,7 @@ impl<'a> Map<'a> {
         assert_eq!(cells.len(), usize::from(width) * usize::from(height));
         Self {
             catalog,
+            radiation: Default::default(),
             initial_fields: Vec::new(),
             initial_traps: Vec::new(),
             conditions: None,
@@ -216,6 +219,7 @@ impl<'a> Map<'a> {
             section.origin = origin;
             section
         });
+        self.radiation.stamp(origin, site);
         let outside = |p: Point| {
             p.x < origin.x
                 || p.y < origin.y

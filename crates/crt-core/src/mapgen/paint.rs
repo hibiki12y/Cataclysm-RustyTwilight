@@ -18,6 +18,16 @@ enum Layer {
     Trap,
 }
 
+/// BN orders each axis before drawing a line or square.
+pub(super) fn order_endpoints(first: &mut Point, last: &mut Point) {
+    if first.x > last.x {
+        std::mem::swap(&mut first.x, &mut last.x);
+    }
+    if first.y > last.y {
+        std::mem::swap(&mut first.y, &mut last.y);
+    }
+}
+
 pub(super) fn index(at: Point, width: u16) -> usize {
     usize::from(at.y) * usize::from(width) + usize::from(at.x)
 }
@@ -87,6 +97,7 @@ pub(super) struct Paint {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Tile<'a> {
+    pub(super) radiation: u32,
     pub(super) terrain: Option<&'a Definition>,
     pub(super) furniture: Option<&'a Definition>,
     pub(super) trap: Option<&'a str>,
@@ -220,13 +231,7 @@ impl Stroke {
                     x: x2.pick(rng),
                     y: y2.pick(rng),
                 };
-                // BN orders each axis before drawing a line or square.
-                if first.x > last.x {
-                    std::mem::swap(&mut first.x, &mut last.x);
-                }
-                if first.y > last.y {
-                    std::mem::swap(&mut first.y, &mut last.y);
-                }
+                order_endpoints(&mut first, &mut last);
                 if matches!(self.shape, Shape::Line { .. }) {
                     // JMAPGEN_SETMAP_LINE_TRAP uses line_to directly. Only
                     // a zero-length line includes the sorted start point.
