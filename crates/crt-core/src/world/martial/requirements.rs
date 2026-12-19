@@ -27,8 +27,10 @@ impl World<'_> {
             starting
         }
     }
-    pub(super) fn technique_supported(&self, t: &Technique) -> bool {
-        if self.martial_techniques_enabled() {
+    pub(in crate::world) fn technique_supported(&self, t: &Technique) -> bool {
+        if self.martial_selection_enabled() {
+            t.supported_for_selection()
+        } else if self.martial_techniques_enabled() {
             t.supported_with_requirements()
         } else {
             t.supported_in(self.advanced_tactics_enabled())
@@ -39,6 +41,8 @@ impl World<'_> {
             && !t.dodge_counter
             && !t.block_counter
             && !t.grab_break
+            && (!self.martial_selection_enabled()
+                || !t.selection.defensive && !t.selection.miss_recovery)
             && t.cost_percent > 0
     }
     /// Return the remembered choice, including a move whose timed buff expired.
@@ -145,5 +149,8 @@ impl World<'_> {
         let target = &self.zombies[index];
         (!t.requirements.downed_target || target.down_until() > now)
             && (!t.requirements.stunned_target || target.stunned_until() > now)
+            && (!self.martial_selection_enabled()
+                || t.effects.down == 0
+                || target.down_until() <= now)
     }
 }

@@ -540,6 +540,9 @@ impl Start<'_> {
                     .enable_martial_arts(game.world.skill("unarmed"), &styles)?;
                 if self.campaign_rules >= CampaignRules::MartialTechniques {
                     game.world.enable_martial_techniques()?;
+                    if self.campaign_rules >= CampaignRules::MartialSelection {
+                        game.world.enable_martial_selection()?;
+                    }
                 }
                 if let Some(style) = self.bn_import.and_then(crt_core::BnSave::selected_style) {
                     game.world.set_martial_style(Some(style))?;

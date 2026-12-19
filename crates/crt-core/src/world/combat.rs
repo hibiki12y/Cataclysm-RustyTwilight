@@ -70,7 +70,7 @@ pub struct WeaponAttackUse {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttackReport {
-    /// The technique that actually connected, after target and critical checks.
+    /// The resolved move, including an eligible feint on a paid miss.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub technique: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

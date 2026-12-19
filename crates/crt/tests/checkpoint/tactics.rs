@@ -220,3 +220,40 @@ fn capoeira_selection_survives_expiry_and_a_second_process() {
         crt.replay(&[&start[..], &["w;21e@m.@s2.s@t3....w@t"]].concat())
     );
 }
+
+/// Resume at the automatic row, fight the valley zombie, and compare its
+/// rolls, damage, statuses and move cost with an uninterrupted campaign.
+#[test]
+fn automatic_techniques_resume_in_the_middle_of_the_valley_fight() {
+    let crt = Sandbox::new("");
+    let start = [
+        "--campaign",
+        "--freeform",
+        "--skill",
+        "unarmed:5",
+        "--shelter-item",
+        "manual_capoeira",
+        "--replay",
+    ];
+    let menu = crt.replay(&[&start[..], &["w;21e@m.@s2.s@tk", "--save", SAVE]].concat());
+    assert_eq!(menu["tactics"]["automatic_techniques"], false);
+    assert_eq!(menu["tactics"]["miss_recovery"], "tec_capoeira_feint");
+    let first = crt.replay(&["--load", SAVE, "--replay", ".g>>", "--save", SAVE]);
+    assert_eq!(first["tactics"]["automatic_techniques"], true);
+    assert!(first["tactics"]["selected_technique"].is_null());
+    let attack = &first["combat_report"]["attacks"][0];
+    assert!(
+        attack["technique"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("tec_capoeira_")),
+        "{attack}"
+    );
+    let resumed = crt.replay(&["--load", SAVE, "--replay", ">"]);
+    assert_eq!(
+        resumed,
+        crt.replay(&[&start[..], &["w;21e@m.@s2.s@tk.g>>>"]].concat())
+    );
+    let basic = crt.replay(&["--load", SAVE, "--replay", "@t1."]);
+    assert_eq!(basic["tactics"]["automatic_techniques"], false);
+    assert_eq!(first["elapsed_moves"], basic["elapsed_moves"]);
+}

@@ -470,18 +470,38 @@ impl<'a> World<'a> {
             for attack in &report.attacks {
                 if let Some(id) = &attack.technique {
                     let t = data.technique(id).context("unknown reported technique")?;
+                    let hit = matches!(
+                        attack.result,
+                        crate::HitResult::Hit | crate::HitResult::Critical
+                    );
+                    let critical = attack.result == crate::HitResult::Critical;
+                    let valid_roll = if self.martial_selection_enabled() {
+                        if t.selection.miss_recovery {
+                            !hit
+                        } else if t.dodge_counter || t.block_counter {
+                            hit && t.permits_hit(false)
+                        } else {
+                            hit && self.technique_is_attack(t) && t.permits_hit(critical)
+                        }
+                    } else {
+                        hit && (critical || !t.effects.critical_only)
+                    };
+                    let known = self.known_styles().any(|s| s.techniques.contains(id))
+                        || self.martial_selection_enabled()
+                            && data.has_weapon_technique(
+                                id,
+                                attack.weapon_attack.as_ref().map(|a| a.weapon.as_str()),
+                            );
                     ensure!(
                         self.martial_techniques_enabled()
-                            && self.known_styles().any(|s| s.techniques.contains(id))
-                            && t.supported_with_requirements()
+                            && known
+                            && valid_roll
+                            && self.technique_supported(t)
                             && !t.grab_break
                             && attack.attacker == crate::Combatant::Player
                             && matches!(attack.defender, crate::Combatant::Monster(_))
                             && attack.source == crate::AttackSource::Melee
-                            && !attack.retaliation
-                            && (attack.result == crate::HitResult::Critical
-                                || !t.effects.critical_only
-                                    && attack.result == crate::HitResult::Hit),
+                            && !attack.retaliation,
                         "invalid reported technique"
                     );
                 }

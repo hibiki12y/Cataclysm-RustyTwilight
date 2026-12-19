@@ -22,6 +22,7 @@ fn catalog() -> &'static Catalog {
             json!({"type":"terrain","id":"t_wall","name":"wall","move_cost":0,"symbol":"#","flags":["WALL"]}),
             json!({"type":"MONSTER","id":"target","hp":1500,"speed":0,"vision_day":10,"vision_night":10,"aggression":100,"morale":100,"melee_skill":50,"melee_dice":3,"melee_dice_sides":1,"flags":["SEES"]}),
             json!({"type":"MONSTER","id":"attacker","copy-from":"target","speed":100}),
+            json!({"type":"MONSTER","id":"unsteady","copy-from":"attacker","melee_skill":2}),
             json!({"type":"MONSTER","id":"agile","copy-from":"target","dodge":100}),
             json!({"type":"GENERIC","id":"baton","weapon_category":["BATONS"],"weight":"100 g","volume":"50 ml","attacks":[
              {"id":"BASH","damage":{"damage_type":"bash","amount":8}},
@@ -419,3 +420,6 @@ fn changing_a_prerequisite_invalidates_only_new_campaigns() {
         assert_eq!(before, save(&changed));
     }
 }
+
+#[path = "martial_techniques/selection.rs"]
+mod selection;

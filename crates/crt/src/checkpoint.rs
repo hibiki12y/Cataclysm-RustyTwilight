@@ -92,6 +92,7 @@ enum Revision {
     LinkedDevices,
     RpgProgression,
     TrapDeployment,
+    MartialSelection,
 }
 
 impl Revision {
@@ -162,6 +163,7 @@ impl Revision {
             "0.71.0" => Self::LinkedDevices,
             "0.72.0" => Self::RpgProgression,
             "0.73.0" => Self::TrapDeployment,
+            "0.74.0" => Self::MartialSelection,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -589,6 +591,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::LinkedDevices => Revision::LinkedDevices,
             CampaignRules::RpgProgression => Revision::RpgProgression,
             CampaignRules::TrapDeployment => Revision::TrapDeployment,
+            CampaignRules::MartialSelection => Revision::MartialSelection,
         };
         ensure!(
             introduced <= revision,

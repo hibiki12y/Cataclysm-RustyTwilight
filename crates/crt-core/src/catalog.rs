@@ -44,7 +44,10 @@ pub use injury::{BandageTreatment, InjuryRules};
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};
 pub use magic::{Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape};
-pub use martial::{AttackArea, MartialStyle, Technique, TechniqueEffects, TechniqueRequirements};
+pub use martial::{
+    AttackArea, MartialStyle, Technique, TechniqueEffects, TechniqueRequirements,
+    TechniqueSelection,
+};
 pub(crate) use martial::{Buff, BuffEvent, BuffStat, Scaling};
 pub use monsters::MonsterDefinition;
 pub use mutations::{

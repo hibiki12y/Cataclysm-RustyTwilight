@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.73.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.74.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -957,6 +957,19 @@ cargo run --quiet --locked -- --load board-v073.json --replay '.|2y.'
 
 [설치 검사](crt/src/tests/traps.rs)는 도구 하나만 소모하는지, 발밑의 깔개와 매설할 곰덫, 미발견 지뢰와 회전 칼날의 범위를 확인합니다. 숨은 함정이 먼저 발동하면 설치하려던 도구는 소모되지 않습니다.
 
+## 카포에라 기술을 자동으로 고르기
+
+교본을 읽고 이동한 뒤 **@ T K**로 자동 선택 행을 가리킵니다. **.** 으로 확정한 뒤 적에게 다가갑니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --freeform --skill unarmed:5 --shelter-item manual_capoeira --replay 'w;21e@m.@s2.s@tk' --save auto-v074.json
+cargo run --quiet --locked -- --load auto-v074.json --replay '.g>>'
+```
+
+재개 후 공격 결과의 `combat_report.attacks`에서 선택된 기술을 볼 수 있습니다. **@ T 1 .** 으로 기본 공격을 선택하면 자동 선택이 꺼집니다.
+
+[자동 무술 검사](crt/tests/checkpoint/tactics.rs)는 반격, 치명타, 빗나감 회복과 공격의 비용을 확인합니다. 37개 유파와 실물 무기가 참조하는 고유 기술 173개 중 167개의 조건을 판정합니다. 방어용 표식 세 개, 디버그 기술 두 개, 원본 반격 조건과 모순되는 기술 한 개는 자동 후보에서 빠집니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1535,7 +1548,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.73.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.72.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.74.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.73.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

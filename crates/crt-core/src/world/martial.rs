@@ -4,8 +4,10 @@
 mod buffs;
 mod effects;
 mod requirements;
+mod selection;
 pub use buffs::ActiveBuff;
 pub(super) use buffs::Bonuses;
+pub(super) use selection::Trigger;
 fn no_guards(n: &u16) -> bool {
     *n == 0
 }
@@ -22,6 +24,8 @@ pub(super) struct Arts {
     rules: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     requirements: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selection: Option<selection::Selection>,
     unarmed: u8,
     known: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -62,6 +66,7 @@ impl<'a> World<'a> {
         self.arts = Some(Arts {
             rules: data.art_hash()?,
             requirements: None,
+            selection: None,
             known,
             manuals: BTreeSet::new(),
             unarmed,
@@ -139,6 +144,9 @@ impl<'a> World<'a> {
         }
         arts.style = id.map(str::to_owned);
         arts.attack = None;
+        if let Some(selection) = &mut arts.selection {
+            selection.automatic = false;
+        }
         arts.last_counter = None;
         self.reset_aim();
         Ok(())
@@ -202,7 +210,14 @@ impl<'a> World<'a> {
     }
 
     pub fn available_techniques(&self) -> impl Iterator<Item = &'a Technique> + '_ {
+        // Preserve saved row numbers when recovery moves and additional
+        // critical-only attacks first become available.
         self.techniques_at(self.elapsed_moves)
+            .filter(|t| t.supported_with_requirements())
+            .chain(
+                self.techniques_at(self.elapsed_moves)
+                    .filter(|t| !t.supported_with_requirements()),
+            )
     }
     fn techniques_at(&self, now: u64) -> impl Iterator<Item = &'a Technique> + '_ {
         let data = self.map.catalog();
@@ -231,7 +246,13 @@ impl<'a> World<'a> {
                     })
                 })
             });
-        self.available_techniques().chain(locked)
+        self.available_techniques()
+            .filter(|t| t.supported_with_requirements())
+            .chain(locked)
+            .chain(
+                self.available_techniques()
+                    .filter(|t| !t.supported_with_requirements()),
+            )
     }
 
     /// Select an ordinary attack. Counters and grip breaks are automatic.
@@ -243,7 +264,11 @@ impl<'a> World<'a> {
                     .any(|t| t.id == id && self.technique_is_attack(t))),
             "unavailable attack"
         );
-        self.arts.as_mut().context("martial arts disabled")?.attack = id.map(str::to_owned);
+        let arts = self.arts.as_mut().context("martial arts disabled")?;
+        arts.attack = id.map(str::to_owned);
+        if let Some(selection) = &mut arts.selection {
+            selection.automatic = false;
+        }
         Ok(())
     }
 
@@ -342,24 +367,57 @@ impl<'a> World<'a> {
         {
             return;
         }
-        let Some(t) = self.techniques_at(now).find(|t| {
-            if !self.technique_target(t, index, now) {
-                return false;
+        let mut before = None;
+        let selected = if self.martial_selection_enabled() {
+            if self
+                .survivor
+                .is_some_and(|s| s.stamina < self.stamina_max() / 3)
+            {
+                return;
             }
-            if self.advanced_tactics_enabled() && t.effects.disarm && !self.zombies[index].armed() {
-                return false;
-            }
-            if dodged {
-                t.dodge_counter
+            let mut rolls = self.combat_state().rolls;
+            before = Some(rolls);
+            let trigger = if dodged {
+                Trigger::Dodge
             } else {
-                t.block_counter
-            }
-        }) else {
+                Trigger::Block
+            };
+            let t = self.pick_technique(
+                trigger,
+                index,
+                now,
+                self.weapon().and_then(|w| self.preview_weapon_attack(w)),
+                &mut rolls,
+            );
+            self.combat_state().rolls = rolls;
+            t
+        } else {
+            self.techniques_at(now).find(|t| {
+                if !self.technique_target(t, index, now) {
+                    return false;
+                }
+                if self.advanced_tactics_enabled()
+                    && t.effects.disarm
+                    && !self.zombies[index].armed()
+                {
+                    return false;
+                }
+                if dodged {
+                    t.dodge_counter
+                } else {
+                    t.block_counter
+                }
+            })
+        };
+        let Some(t) = selected else {
             return;
         };
         let load = self.load();
         let outcome = self.strike_with_technique(index, Some(t), now, None);
         if outcome == Outcome::Blocked {
+            if let Some(rolls) = before {
+                self.combat_state().rolls = rolls;
+            }
             return;
         }
         let arts = self.arts.as_mut().expect("enabled");
@@ -393,20 +451,40 @@ impl<'a> World<'a> {
             let Some(next) = self.zombies[index].position.neighbor(dir) else {
                 break;
             };
-            let Some(tile) = self.map.at(next) else { break };
-            if tile.move_cost().is_none()
-                || self.npc_at(next).is_some()
-                || self.vehicle_at(next).is_some()
-                || self.zombies.iter().any(|z| z.position == next)
-                || self.zombies[index]
-                    .definition
-                    .is_some_and(|d| !d.allows_water_depth(tile))
-            {
+            if !self.shift_opponent(index, next) {
                 break;
             }
-            self.zombies[index].position = next;
-            self.zombies[index].timers.release_grip();
         }
+    }
+
+    pub(super) fn switch_side(&mut self, index: usize) {
+        let actor = &self.zombies[index];
+        let opposite = Direction::ALL
+            .into_iter()
+            .find(|&dir| actor.position.neighbor(dir) == Some(self.player))
+            .and_then(|dir| self.player.neighbor(dir));
+        if let Some(next) = opposite {
+            self.shift_opponent(index, next);
+        }
+    }
+
+    fn shift_opponent(&mut self, index: usize, next: crate::Point) -> bool {
+        let Some(tile) = self.map.at(next) else {
+            return false;
+        };
+        if tile.move_cost().is_none()
+            || self.npc_at(next).is_some()
+            || self.vehicle_at(next).is_some()
+            || self.zombies.iter().any(|z| z.position == next)
+            || self.zombies[index]
+                .definition
+                .is_some_and(|d| d.flags.contains("IMMOBILE") || !d.allows_water_depth(tile))
+        {
+            return false;
+        }
+        self.zombies[index].position = next;
+        self.zombies[index].timers.release_grip();
+        true
     }
 
     pub(super) fn restore_arts(&mut self, saved: Option<&Arts>) -> Result<()> {
@@ -436,7 +514,9 @@ impl<'a> World<'a> {
             saved.known == known
                 && saved.unarmed == initial.unarmed
                 && saved.rules == initial.rules
-                && saved.requirements == initial.requirements,
+                && saved.requirements == initial.requirements
+                && saved.selection.map(|s| s.rules) == initial.selection.map(|s| s.rules)
+                && !(saved.attack.is_some() && saved.selection.is_some_and(|s| s.automatic)),
             "changed martial arts"
         );
         let turn = self.elapsed_moves / u64::from(MOVES_PER_TURN);
@@ -460,7 +540,10 @@ impl<'a> World<'a> {
             let Some(id) = id else { continue };
             let t = data.technique(id).context("unknown technique")?;
             ensure!(
-                style.is_some_and(|s| s.techniques.contains(id))
+                (style.is_some_and(|s| s.techniques.contains(id))
+                    || counter
+                        && self.martial_selection_enabled()
+                        && data.has_weapon_technique(id, None))
                     && self.technique_supported(t)
                     && t.unarmed <= self.technique_skill(saved.unarmed)
                     && self.survivor.is_some_and(|s| s.melee >= t.melee)

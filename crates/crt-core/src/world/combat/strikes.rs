@@ -424,26 +424,7 @@ impl<'a> World<'a> {
             .active_technique()
             .filter(|t| self.technique_target(t, index, self.elapsed_moves))
             .filter(|t| !t.effects.disarm || self.zombies[index].armed());
-        let extra = technique
-            .and_then(|t| t.effects.area)
-            .map(|area| self.area_targets(index, area))
-            .unwrap_or_default();
-        let outcome = self.strike_with_technique(index, technique, self.elapsed_moves, Some(cost));
-        if matches!(outcome, Outcome::Hit | Outcome::Killed) && !extra.is_empty() {
-            let critical = self
-                .combat_report()
-                .and_then(|log| log.attacks.last())
-                .is_some_and(|r| r.result == HitResult::Critical);
-            let connected = !self.martial_techniques_enabled()
-                || self
-                    .combat_report()
-                    .and_then(|log| log.attacks.last())
-                    .is_some_and(|r| r.technique.is_some());
-            if connected && (critical || !technique.is_some_and(|t| t.effects.critical_only)) {
-                self.additional_strikes(&extra);
-            }
-        }
-        outcome
+        self.strike_with_technique(index, technique, self.elapsed_moves, Some(cost))
     }
 
     pub(in crate::world) fn strike_with_technique(
@@ -458,7 +439,7 @@ impl<'a> World<'a> {
         let Some(weapon) = self.pick_melee_attack(index, technique, now, &buffs) else {
             return Outcome::Blocked;
         };
-        let technique = technique.filter(|t| {
+        let mut technique = technique.filter(|t| {
             self.weapon()
                 .map_or(true, |kind| self.technique_profile(t, kind, weapon.profile))
         });
@@ -494,6 +475,8 @@ impl<'a> World<'a> {
                 range: self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y)),
             });
         }
+        let mut extra = Vec::new();
+        let primary = cost.is_some();
         let outcome = if report.result == HitResult::Hit {
             let crit = critical(
                 &mut rolls,
@@ -506,7 +489,30 @@ impl<'a> World<'a> {
             if crit {
                 report.result = HitResult::Critical;
             }
-            let active = technique.filter(|t| crit || !t.effects.critical_only);
+            if self.martial_selection_enabled() && primary {
+                technique = if self.automatic_techniques() {
+                    self.pick_technique(
+                        crate::world::martial::Trigger::Strike { critical: crit },
+                        index,
+                        now,
+                        weapon.profile,
+                        &mut rolls,
+                    )
+                } else {
+                    technique.filter(|t| {
+                        t.permits_hit(crit) && self.valid_for_strike(t, index, now, weapon.profile)
+                    })
+                };
+            }
+            // The counter was chosen with critical_hit=false before it was
+            // forced. Its own critical roll still increases the base damage.
+            let active = technique
+                .filter(|t| self.martial_selection_enabled() || crit || !t.effects.critical_only);
+            if primary {
+                if let Some(area) = active.and_then(|t| t.effects.area) {
+                    extra = self.area_targets(index, area);
+                }
+            }
             if self.martial_techniques_enabled() {
                 report.technique = active.map(|t| t.id.clone());
             }
@@ -518,15 +524,24 @@ impl<'a> World<'a> {
             }
             self.damage_monster(index, &mut report)
         } else {
+            if self.martial_selection_enabled() && primary {
+                technique = None;
+                report.technique = self.miss_recovery().map(|t| t.id.clone());
+            }
             self.last_target = Some(kind);
             Outcome::Missed
         };
         if outcome == Outcome::Hit {
-            if let Some(t) = technique
-                .filter(|t| !t.effects.critical_only || report.result == HitResult::Critical)
-            {
+            if let Some(t) = technique.filter(|t| {
+                self.martial_selection_enabled()
+                    || !t.effects.critical_only
+                    || report.result == HitResult::Critical
+            }) {
                 if self.advanced_tactics_enabled() {
                     self.martial_effects(index, t.effects, now, &mut rolls);
+                }
+                if self.martial_selection_enabled() && t.selection.side_switch {
+                    self.switch_side(index);
                 }
                 self.martial_knockback(index, t.knockback);
             }
@@ -539,10 +554,18 @@ impl<'a> World<'a> {
                 if self.martial_techniques_enabled() {
                     let rate = technique
                         .filter(|t| {
-                            !t.effects.critical_only || report.result == HitResult::Critical
+                            self.martial_selection_enabled()
+                                || !t.effects.critical_only
+                                || report.result == HitResult::Critical
                         })
                         .map_or(100, |t| t.cost_percent);
                     *cost = self.attack_cost_at_rate(self.weapon(), rate);
+                    if self.martial_selection_enabled() && outcome == Outcome::Missed {
+                        *cost = cost.saturating_add(self.stumble_cost());
+                        if report.technique.is_some() {
+                            *cost = (*cost / 2).max(1);
+                        }
+                    }
                 }
                 now.saturating_add(u64::from(self.elapsed_cost(*cost)))
             } else {
@@ -563,6 +586,9 @@ impl<'a> World<'a> {
             let state = self.combat_state();
             state.rolls = rolls;
             state.record(report);
+            if !extra.is_empty() {
+                self.additional_strikes(&extra);
+            }
         }
         outcome
     }

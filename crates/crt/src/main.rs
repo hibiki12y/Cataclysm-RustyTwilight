@@ -302,6 +302,7 @@ In new campaigns, @ opens tactics. @G attempts to break free when grabbed.
 @V shows visible threats and their attack cooldowns. Use [ and ] to change tabs.
 Use @C then X to pulp or B to butcher a nearby corpse with a carried butcher tool.
 @M selects a carried manual, @S a style and @T an attack. Confirm with Enter or .
+Use @TK. for weighted automatic techniques or @T1. for basic attacks.
 Counters and defensive techniques respond automatically when eligible.
 The @T list shows conditional attacks and their requirements. Move for Capoeira
 momentum, or wait a turn in Tai Chi. A dormant selection resumes with its buff.
@@ -2296,6 +2297,23 @@ fn report(game: &Mission) -> serde_json::Value {
                                 "cost_percent": t.cost_percent,
                                 "conditions":t.requirements
                             })
+                        })
+                        .collect();
+                }
+                if world.martial_selection_enabled() {
+                    result["tactics"]["automatic_techniques"] = json!(world.automatic_techniques());
+                    result["tactics"]["weapon_techniques"] =
+                        json!(world.weapon_techniques().map(|t| &t.id).collect::<Vec<_>>());
+                    result["tactics"]["miss_recovery"] =
+                        json!(world.miss_recovery().map(|t| &t.id));
+                    result["tactics"]["selection_rules"] = world
+                        .technique_choices()
+                        .chain(world.weapon_techniques())
+                        .map(|t| {
+                            json!({"id": t.id, "weighting":t.selection.weighting,
+                                "normal": t.permits_hit(false), "critical":t.permits_hit(true),
+                                "miss_recovery": t.selection.miss_recovery,
+                                "dodge_counter": t.dodge_counter, "block_counter": t.block_counter})
                         })
                         .collect();
                 }

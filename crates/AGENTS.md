@@ -271,6 +271,12 @@
 - Exercise wiring and trap installation in the same homestead menu. Keep
   the water extinguishing hint visible in both languages. Test floor
   hazards with both loose tools and ground radiation in the import helper.
+- Use `Catalog::load` when a combat test spawns a real monster with a death
+  drop group. `Catalog::load_for_mission` omits the group even if the test
+  stops before the killing blow. Restore into the initial world at zero
+  moves, before equipping the weapon with a paid action.
+- When adding martial technique details, check that requirements, attack
+  cost, weighting and the quit key remain visible together at 56×21.
 - Distinguish an imported tool without a charge count from a newly
   spawned tool. Verify that an empty reader rejects the scan and that a
   charged one pays ten units per book just once across a restart.

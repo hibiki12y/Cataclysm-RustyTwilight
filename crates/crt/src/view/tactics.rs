@@ -7,6 +7,29 @@ use crate::{
     mission::Mission,
 };
 use crt_core::SpecialAttack;
+use unicode_width::UnicodeWidthStr;
+
+/// Reserve space for each condition before paging the choices. A category
+/// list can wrap at a slash without splitting a BN id.
+fn technique_details(details: &[String], width: usize) -> Vec<String> {
+    let mut lines = Vec::<String>::new();
+    for detail in details {
+        let mut separator = "   ";
+        for part in detail.split_inclusive('/') {
+            if let Some(line) = lines
+                .last_mut()
+                .filter(|s| s.width() + separator.len() + part.width() <= width)
+            {
+                line.push_str(separator);
+                line.push_str(part);
+            } else {
+                lines.push(part.to_owned());
+            }
+            separator = "";
+        }
+    }
+    lines
+}
 
 impl Language {
     fn tactic(self, page: TacticsPage) -> &'static str {
@@ -100,6 +123,7 @@ impl View {
                 WeaponAttack => w
                     .selected_weapon_attack()
                     .map_or(tr("자동 선택", "Auto select"), |a| a.id.as_str()),
+                Technique if w.automatic_techniques() => tr("기술 자동 선택", "Auto technique"),
                 Technique => w
                     .active_technique()
                     .map_or(tr("기본 공격", "Basic attack"), |t| t.id.as_str()),
@@ -171,9 +195,13 @@ impl View {
         let style = world
             .martial_style()
             .map_or(tr("유파 없음", "No style"), |s| s.id.as_str());
-        let move_id = world
-            .active_technique()
-            .map_or(tr("기본 공격", "Basic attack"), |t| t.id.as_str());
+        let move_id = if world.automatic_techniques() {
+            tr("기술 자동 선택", "Auto technique")
+        } else {
+            world
+                .active_technique()
+                .map_or(tr("기본 공격", "Basic attack"), |t| t.id.as_str())
+        };
         if let Some(t) = world
             .selected_technique()
             .filter(|_| world.martial_techniques_enabled() && world.active_technique().is_none())
@@ -377,6 +405,8 @@ impl View {
                         && !world.available_techniques().any(|ready| ready.id == t.id);
                     let kind = if locked {
                         tr("조건 미충족", "Locked")
+                    } else if world.martial_selection_enabled() && t.selection.miss_recovery {
+                        tr("빗나감 회복", "Miss recovery")
                     } else if t.dodge_counter {
                         tr("회피 반격", "Dodge counter")
                     } else if t.block_counter {
@@ -435,7 +465,9 @@ impl View {
                                     .into(),
                                 );
                             }
-                            if e.critical_only {
+                            if e.critical_only
+                                && !(world.martial_selection_enabled() && t.selection.crit_ok)
+                            {
                                 details.push(tr("치명타 시", "Critical hits only").into());
                             }
                             if e.disarm {
@@ -447,6 +479,26 @@ impl View {
                             ] {
                                 if n > 0 {
                                     details.push(format!("{name} {n}s"));
+                                }
+                            }
+                        }
+                        if world.martial_selection_enabled() {
+                            if t.selection.miss_recovery {
+                                details
+                                    .push(tr("빗나가면 시간 절반", "Half time on a miss").into());
+                            } else if !t.selection.defensive {
+                                if !t.effects.critical_only && !t.selection.crit_ok {
+                                    details.push(tr("일반 명중 시", "Normal hits only").into());
+                                }
+                                let n = t.selection.weighting;
+                                if n < 0 {
+                                    details.push(format!(
+                                        "{} 1/{}",
+                                        tr("자동 확률", "Auto chance"),
+                                        n.unsigned_abs()
+                                    ));
+                                } else if n > 1 {
+                                    details.push(format!("{} {n}", tr("가중치", "Weight")));
                                 }
                             }
                         }
@@ -463,10 +515,34 @@ impl View {
                         });
                     }
                 }
-                tr(
-                    ". 공격 선택 · 무기와 실력에 따라 달라집니다.",
-                    ". choose attack · depends on weapon and skill",
-                )
+                if world.martial_selection_enabled() {
+                    choices.push(tr("기술 자동 선택", "Auto technique").into());
+                    if menu.index + 1 == choices.len() {
+                        details.push(
+                            tr(
+                                "적중 후 조건과 가중치로 선택",
+                                "Weighted choice after a hit",
+                            )
+                            .into(),
+                        );
+                        let ids = world
+                            .weapon_techniques()
+                            .map(|t| t.id.as_str())
+                            .collect::<Vec<_>>();
+                        if !ids.is_empty() {
+                            details.push(format!("{} {}", tr("무기", "Weapon"), ids.join("/")));
+                        }
+                    }
+                    tr(
+                        ". 선택 · 1 기본 공격 · 마지막 행 자동 선택",
+                        ". select · 1 basic attack · last row auto",
+                    )
+                } else {
+                    tr(
+                        ". 공격 선택 · 무기와 실력에 따라 달라집니다.",
+                        ". choose attack · depends on weapon and skill",
+                    )
+                }
             }
             Weapons => {
                 let selected = world.selected_weapon_attack();
@@ -573,7 +649,19 @@ impl View {
                 count
             )),
         ));
-        let page = usize::from(rows.saturating_sub(15)).max(1);
+        let full = menu.page == Techniques && world.martial_selection_enabled();
+        let details = if full {
+            technique_details(&details, width)
+        } else {
+            details.chunks(2).take(2).map(|p| p.join("   ")).collect()
+        };
+        let page = if full {
+            // The HUD and footer each use three rows.
+            let reserved = 6 + lines.len() + details.len() + usize::from(menu.blocked);
+            usize::from(rows).saturating_sub(reserved).max(1)
+        } else {
+            usize::from(rows.saturating_sub(15)).max(1)
+        };
         if choices.is_empty() {
             lines.push(line(tr("선택할 대상이 없습니다.", "No eligible entries.")));
         } else {
@@ -591,9 +679,7 @@ impl View {
                 lines.push(self.paint(color, line(&format!("{marker} {}   {label}", i + 1))));
             }
         }
-        for pair in details.chunks(2).take(2) {
-            lines.push(line(&pair.join("   ")));
-        }
+        lines.extend(details.iter().map(|detail| line(detail)));
         if menu.blocked {
             lines.push(self.paint(
                 DANGER,

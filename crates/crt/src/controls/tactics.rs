@@ -134,7 +134,9 @@ impl TacticsMenu {
             TacticsPage::Threats => Self::visible(w).len(),
             TacticsPage::Corpses => Self::bodies(w).len(),
             TacticsPage::Styles => 1 + w.known_styles().count(),
-            TacticsPage::Techniques => 1 + w.technique_choices().count(),
+            TacticsPage::Techniques => {
+                1 + w.technique_choices().count() + usize::from(w.martial_selection_enabled())
+            }
             TacticsPage::Manuals => Self::manuals(w).len(),
             TacticsPage::Weapons => 1 + w.weapon_attacks().count(),
         }
@@ -194,6 +196,12 @@ impl TacticsMenu {
                     .transpose()?;
                 next.set_martial_style(style.map(|s| s.id.as_str()))?;
                 Style
+            }
+            (TacticsPage::Techniques, '.')
+                if next.martial_selection_enabled() && self.index + 1 == self.len(&next) =>
+            {
+                next.select_automatic_techniques()?;
+                Technique
             }
             (TacticsPage::Techniques, '.') => {
                 let technique = self

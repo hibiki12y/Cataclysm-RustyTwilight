@@ -832,7 +832,7 @@ impl<'a> World<'a> {
         if !matches!(result, Outcome::Aimed | Outcome::Fired | Outcome::Waited) {
             self.reset_aim();
         }
-        if result == Outcome::Missed {
+        if result == Outcome::Missed && !self.martial_selection_enabled() {
             cost = cost.saturating_add(self.stumble_cost());
         }
         let elapsed = movement::elapsed_at_speed(cost, speed);

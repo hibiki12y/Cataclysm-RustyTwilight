@@ -25,8 +25,8 @@ pub use catalog::{
     MutationAction, MutationCategory, MutationCost, MutationEffects, MutationModifiers,
     MutationPower, NeedsRates, Seed, ShotStats, Side, SiteRules, SpecialAttack, Spell, SpellEffect,
     SpellEnergy, SpellRules, SpellShape, StaminaRules, StatModifier, Tactics, Technique,
-    TechniqueEffects, TechniqueRequirements, Trap, TrapDrop, TrapSetup, TrapTool, Upgrade,
-    VehicleTrap, WeaponStats, Weather, WheelDrop, ZombieKind, ZombieStats,
+    TechniqueEffects, TechniqueRequirements, TechniqueSelection, Trap, TrapDrop, TrapSetup,
+    TrapTool, Upgrade, VehicleTrap, WeaponStats, Weather, WheelDrop, ZombieKind, ZombieStats,
 };
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route, TrapPlacement};

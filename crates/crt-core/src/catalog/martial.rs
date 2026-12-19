@@ -2,10 +2,12 @@
 
 mod buffs;
 mod requirements;
+mod selection;
 use super::{Catalog, DamageType};
 use anyhow::{ensure, Context, Result};
 pub(crate) use buffs::{Buff, BuffEvent, BuffStat, Scaling};
 pub use requirements::TechniqueRequirements;
+pub use selection::TechniqueSelection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,6 +59,8 @@ pub struct Technique {
     pub effects: TechniqueEffects,
     #[serde(skip)]
     pub requirements: TechniqueRequirements,
+    #[serde(skip)]
+    pub selection: TechniqueSelection,
     pub id: String,
     pub melee: u8,
     pub unarmed: u8,
@@ -118,6 +122,7 @@ impl Technique {
             .and_then(|v| u16::try_from(v[0]["min"].as_u64()?).ok());
         let mut t = Self {
             requirements: TechniqueRequirements::read(row)?,
+            selection: TechniqueSelection::read(row)?,
             effects: TechniqueEffects {
                 area,
                 stun: u8::try_from(row["stun_dur"].as_u64().unwrap_or(0))?,

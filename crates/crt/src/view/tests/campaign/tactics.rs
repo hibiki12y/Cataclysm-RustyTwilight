@@ -553,3 +553,90 @@ fn momentum_controls_the_sweep_in_the_live_technique_menu() {
     replay.replay(s.commands()).unwrap();
     assert_eq!(state(&s.mission.world), state(&replay.mission.world));
 }
+
+/// Select a style and the last technique row through live input. Returning to
+/// manual or basic attacks must keep the same clock, hints and replay history.
+#[test]
+fn automatic_and_manual_techniques_share_the_live_menu() {
+    let mut initial = dojo(&["manual_capoeira"], false);
+    let w = &mut initial.world;
+    w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
+    w.enable_weapon_attacks().unwrap();
+    w.enable_martial_techniques().unwrap();
+    let old = initial.clone();
+    initial.world.enable_martial_selection().unwrap();
+    let mut s = Session::new(initial.clone());
+    s.replay("@m.").unwrap();
+    let style = s
+        .mission
+        .world
+        .known_styles()
+        .position(|a| a.id == "style_capoeira")
+        .unwrap()
+        + 2;
+    s.replay(&format!("@s{style}.d@tk")).unwrap();
+    let start = s.mission.world.elapsed_moves();
+    assert_eq!(s.tactics.index + 1, s.tactics.len(&s.mission.world));
+    assert!(s.tactics.valid(&s.mission, s.mode));
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("기술 자동 선택", "Auto technique")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text(
+                "적중 후 조건과 가중치로 선택",
+                "Weighted choice after a hit"
+            )),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text("마지막 행 자동 선택", "last row auto")),
+            "{screen}"
+        );
+    });
+    s.replay(".@t3").unwrap();
+    assert!(s.mission.world.automatic_techniques());
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("기술 자동 선택", "Auto technique")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text("가중치 2", "Weight 2")),
+            "{screen}"
+        );
+        assert!(screen.contains("tec_capoeira_sweepkick"), "{screen}");
+        assert!(
+            screen.contains(lang.text("시간 75%", "Cost 75%")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text(
+                "필요 효과 buff_capoeira_onmove",
+                "Requires buff_capoeira_onmove"
+            )),
+            "{screen}"
+        );
+    });
+    s.key('.').unwrap();
+    assert!(!s.mission.world.automatic_techniques());
+    assert_eq!(
+        s.mission.world.selected_technique().unwrap().id,
+        "tec_capoeira_sweepkick"
+    );
+    s.replay("@tk.@t1.").unwrap();
+    assert!(!s.mission.world.automatic_techniques());
+    assert!(s.mission.world.selected_technique().is_none());
+    assert_eq!(s.mission.world.elapsed_moves(), start);
+    let mut replay = Session::new(initial);
+    replay.replay(s.commands()).unwrap();
+    assert_eq!(state(&s.mission.world), state(&replay.mission.world));
+    let mut previous = Session::new(old);
+    previous.replay("@tk").unwrap();
+    assert_eq!(previous.tactics.index, 0);
+    screens(&previous, |lang, screen| {
+        assert!(!screen.contains(lang.text("기술 자동 선택", "Auto technique")))
+    });
+}
