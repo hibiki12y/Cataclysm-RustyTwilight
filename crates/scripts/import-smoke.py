@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Verify generated BN inputs, continued play without BN, and deterministic saves.
+
+Build with `cargo build --release --locked --features lua` and run this file
+from the checkout. It only writes to a temporary directory.
+"""
+
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+GENERATOR = Path(__file__).resolve().with_name("demo-worlds.py")
+
+# Loaded characters and unfinished menus from the player guide. Replay the
+# second part in a fresh process with no access to the original BN world.
+# Each entry specifies keys before saving, keys after loading and start options.
+CASES = {
+    "player": ("", ".r", ["--site", "hospital"]),
+    "glock_19": ("", ".", []),
+    "powers": ("", "..", ["--magical-nights"]),
+    "world": ("", ".", []),
+    "station": ("w", "wd", []),
+    "stairs": ("[", "]", []),
+    "trap": ("|6y", ".", ["--seed", "8"]),
+    "radiation": ("#g", "sb#", []),
+    "wounds": ("", ".", []),
+    "badge": ('."n', "c.", []),
+    "circuit": ("", ".|w*4", []),
+    "wheel": ("$b$ew", "$b", ["--seed", "8"]),
+    "pantry": ("", ".;11!", []),
+    "hatch": ("|6o", ".d", ["--seed", "8"]),
+    "effects": (".", ".", ["--seed", "9"]),
+}
+
+
+def files_under(folder):
+    """Include all maps and metadata when checking for writes to BN input."""
+    return {
+        p.relative_to(folder): hashlib.sha256(p.read_bytes()).digest()
+        for p in folder.rglob("*")
+        if p.is_file()
+    }
+
+
+def check_world(binary, data, directory, source):
+    """Resume one example and compare both the report and saved game to direct play."""
+    folder = directory / "demo"
+    is_world = source.parent != folder
+    name = source.parent.name if is_world else source.stem
+    first, second, options = CASES[name]
+    approval = ["--lua-mods", "bn"] if name == "hatch" else []
+    origin = ["--import-bn-world" if is_world else "--import-bn", source, *options]
+    slot = directory / f"{name}.json"
+
+    def replay(start, keys, dest):
+        result = subprocess.run(
+            [binary, "--data-dir", data, *start, *approval, "--replay", keys, "--save", dest],
+            cwd=directory,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=120,
+        )
+        if result.returncode:
+            raise RuntimeError(
+                f"{name} failed for {keys!r}: {result.stderr.decode(errors='replace')}"
+            )
+        return json.loads(result.stdout)
+
+    initial = replay(origin, first, slot)
+    resumed = directory / f"{name}-resumed.json"
+    direct = directory / f"{name}-direct.json"
+    hidden = folder.rename(directory / "unavailable")
+    try:
+        restored = replay(["--load", slot], "", resumed)
+        if restored != initial or resumed.read_bytes() != slot.read_bytes():
+            raise RuntimeError(f"{name} changed on reload")
+        if approval:
+            # A checkpoint identifies its mods but cannot approve running them.
+            denied = subprocess.run(
+                [
+                    binary,
+                    "--data-dir",
+                    data,
+                    "--load",
+                    resumed,
+                    "--replay",
+                    second,
+                    "--save",
+                    resumed,
+                ],
+                cwd=directory,
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=120,
+            )
+            if denied.returncode != 1 or b"--lua-mods" not in denied.stderr:
+                raise RuntimeError(f"{name} did not require explicit Lua approval")
+            if (
+                resumed.read_bytes() != slot.read_bytes()
+                or resumed.with_suffix(".json.bak").exists()
+            ):
+                raise RuntimeError(f"{name} overwrote a slot without Lua approval")
+        continued = replay(["--load", resumed], second, resumed)
+    finally:
+        hidden.rename(folder)
+    if replay(origin, first + second, direct) != continued:
+        raise RuntimeError(f"{name} diverged after resuming {second!r}")
+    if direct.read_bytes() != resumed.read_bytes():
+        raise RuntimeError(f"{name} produced different checkpoints after resuming")
+    print(f"Verified {source.relative_to(folder)}", flush=True)
+    return name
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", nargs="?", type=Path, default=Path("target/release/crt"))
+    parser.add_argument("data", nargs="?", type=Path, default=Path("data/json"))
+    args = parser.parse_args()
+    binary, data = args.binary.resolve(strict=True), args.data.resolve(strict=True)
+    with TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        folder = directory / "demo"
+        generate = [sys.executable, GENERATOR, folder.name]
+        subprocess.run(generate, cwd=directory, check=True)
+        before = files_under(folder)
+        # Refusing an existing directory protects saves even if all names are unused.
+        existing = directory / "existing"
+        existing.mkdir()
+        if (
+            subprocess.run(
+                [*generate[:-1], existing.name], cwd=directory, capture_output=True
+            ).returncode
+            != 2
+        ):
+            raise RuntimeError("generator accepted an existing directory")
+        if any(existing.iterdir()):
+            raise RuntimeError("generator modified an existing directory")
+        seen = {
+            check_world(binary, data, directory, path) for path in sorted(folder.rglob("*.sav"))
+        }
+        if seen != CASES.keys():
+            raise RuntimeError(f"missing sample saves for {sorted(CASES.keys() - seen)}")
+        if files_under(folder) != before:
+            raise RuntimeError("an import changed the source world")
+        print(f"Checked {len(seen)} examples and preserved {len(before)} source files.")
+
+
+if __name__ == "__main__":
+    main()

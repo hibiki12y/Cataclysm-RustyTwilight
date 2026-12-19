@@ -270,6 +270,8 @@ impl Start<'_> {
                         == (self.campaign_rules >= CampaignRules::Radiation)
                     && save.includes_actors()
                         == (self.campaign_rules >= CampaignRules::NativeActors)
+                    && save.includes_imported_effects()
+                        == (self.campaign_rules >= CampaignRules::ImportedEffects)
                     && save.includes_missions()
                         == (self.campaign_rules >= CampaignRules::NativeMissions)
                     && save.includes_native_inventory()

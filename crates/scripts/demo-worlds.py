@@ -27,7 +27,7 @@ def write(path, data):
         output.write("\n")
 
 
-def character(path, position=(2400, 2400, 0), monsters=(), **traits):
+def character(path, position=(2400, 2400, 0), monsters=(), turn=0, **traits):
     player = dict(
         id=1,
         name="CRT Explorer",
@@ -39,7 +39,7 @@ def character(path, position=(2400, 2400, 0), monsters=(), **traits):
         stamina=8000,
         **traits,
     )
-    write(path, dict(turn=0, player=player, active_monsters=monsters))
+    write(path, dict(turn=turn, player=player, active_monsters=monsters))
 
 
 def submap(world, x=200, y=200, z=0, terrain=(("t_floor", 144),), **features):
@@ -136,6 +136,45 @@ def zombie():
             "bite": dict(cooldown=4, enabled=True),
         },
     )
+
+
+def effects(world):
+    """An adjacent zombie stays visible during blindness but cannot act while stunned."""
+
+    def effect(name, duration, intensity=1, bp="num_bp", index=12):
+        return {
+            str(index): dict(
+                eff_type=name, bp=bp, duration=duration, intensity=intensity, start_turn=1234
+            )
+        }
+
+    monster = dict(
+        typeid="mon_zombie",
+        pos_abs=[3, 2, 0],
+        hp=41,
+        speed=73,
+        effects=dict(
+            webbed=effect("webbed", 1, 3),
+            blind=effect("blind", 5),
+            stunned=effect("stunned", 20),
+            smoke=effect("smoke", 4),
+        ),
+    )
+    character(
+        world / "test.sav",
+        (2, 2, 0),
+        monsters=[monster],
+        turn=43200,
+        effects=dict(
+            webbed=effect("webbed", 1, 2),
+            blind=effect("blind", 2),
+            invisibility=effect("invisibility", 4),
+            corroding=effect("corroding", 9, 2, "hand_l", 6),
+            fungus=effect("fungus", 60, 2),
+            deaf=effect("deaf", 5),
+        ),
+    )
+    submap(world, 0, 0)
 
 
 def missions(world, badge):
@@ -306,6 +345,7 @@ def main():
         buildings(dest)
         supplies(dest)
         traps(dest)
+        effects(dest / "effects")
     except OSError as error:
         parser.error(str(error))
     print(f"Created synthetic BN examples in {dest}")

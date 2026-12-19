@@ -1,0 +1,147 @@
+//! BN stores remaining turns, even for effects that started before the save.
+//! Keep sight deadlines relative to import so that off-floor monsters and
+//! the survivor use the same clock through floor changes and restores.
+use super::World;
+use crate::{Monster, ThermalPart, MOVES_PER_TURN};
+use anyhow::{ensure, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct Shared {
+    pub(in crate::world) webbed: u8,
+    blind: u16,
+}
+
+impl Shared {
+    pub(super) fn read(
+        &mut self,
+        id: &str,
+        bp: &str,
+        seconds: u32,
+        intensity: u16,
+        permanent: bool,
+    ) -> Result<bool> {
+        match id {
+            // The effect definition is permanent, so a current BN save omits
+            // the legacy permanent flag. Its one-turn duration never ticks.
+            "webbed" => {
+                ensure!(
+                    bp == "num_bp" && self.webbed == 0 && intensity <= 3,
+                    "invalid BN webbed effect"
+                );
+                self.webbed = intensity as u8;
+            }
+            "blind" if !permanent => {
+                ensure!(
+                    matches!(bp, "num_bp" | "eyes")
+                        && self.blind == 0
+                        && seconds <= 1800
+                        && intensity == 1,
+                    "invalid BN blindness"
+                );
+                self.blind = seconds as u16;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    pub(super) fn valid(self) -> bool {
+        self.webbed <= 3 && self.blind <= 1800
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world) struct SurvivorEffects {
+    pub(in crate::world) shared: Shared,
+    invisible: u32,
+    pub(in crate::world) fungus: u8,
+    pub(in crate::world) corrosion: [u8; 11],
+}
+
+impl SurvivorEffects {
+    pub(super) fn read(
+        &mut self,
+        id: &str,
+        bp: &str,
+        seconds: u32,
+        intensity: u16,
+        permanent: bool,
+        warnings: &mut BTreeSet<String>,
+    ) -> Result<bool> {
+        match id {
+            "invisibility" if !permanent => {
+                ensure!(
+                    bp == "num_bp" && self.invisible == 0 && intensity == 1,
+                    "invalid BN invisibility"
+                );
+                self.invisible = seconds;
+            }
+            "fungus" => {
+                ensure!(
+                    bp == "num_bp" && self.fungus == 0 && intensity <= 3,
+                    "invalid BN fungal infection"
+                );
+                self.fungus = intensity as u8;
+                warnings.insert(
+                    "Fungal infection retains its speed penalty and treatment only.".into(),
+                );
+            }
+            "corroding" if !permanent => {
+                ensure!(seconds <= 30 && intensity <= 5, "invalid BN corrosion");
+                if matches!(bp, "mouth" | "eyes" | "num_bp") {
+                    return Ok(false);
+                }
+                let part: ThermalPart = serde_json::from_value(bp.into())?;
+                self.corrosion[part as usize] = seconds as u8;
+                if (seconds / 5).clamp(1, 5) != u32::from(intensity) {
+                    warnings.insert("Corrosion intensity follows the remaining CRT timer.".into());
+                }
+            }
+            _ => return self.shared.read(id, bp, seconds, intensity, permanent),
+        }
+        Ok(true)
+    }
+
+    pub(super) fn valid(self) -> bool {
+        self.shared.valid()
+            && self.invisible <= i32::MAX as u32
+            && self.fungus <= 3
+            && self.corrosion[ThermalPart::Mouth as usize] == 0
+            && self.corrosion.iter().all(|&n| n <= 30)
+    }
+}
+
+fn remaining(seconds: u32, now: u64) -> u64 {
+    (u64::from(seconds) * u64::from(MOVES_PER_TURN)).saturating_sub(now)
+}
+
+impl World<'_> {
+    /// Remaining imported blindness, independent of bile and spell effects.
+    pub fn native_blind_moves(&self) -> u64 {
+        remaining(
+            self.imported_effects
+                .map_or(0, |e| u32::from(e.shared.blind)),
+            self.elapsed_moves,
+        )
+    }
+
+    pub fn native_invisible_moves(&self) -> u64 {
+        self.native_invisible_at(self.elapsed_moves)
+    }
+
+    pub(in crate::world) fn native_invisible_at(&self, now: u64) -> u64 {
+        remaining(self.imported_effects.map_or(0, |e| e.invisible), now)
+    }
+}
+
+impl Monster<'_> {
+    /// Use the action's simulation time, which may precede the end of a wait.
+    pub fn native_blind_moves(&self, now: u64) -> u64 {
+        let effects = self.native.as_ref().and_then(|m| m.effects);
+        remaining(effects.map_or(0, |e| u32::from(e.blind)), now)
+    }
+}

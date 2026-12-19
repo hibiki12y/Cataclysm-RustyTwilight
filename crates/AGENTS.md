@@ -339,3 +339,6 @@
 - Load a magazine after interrupting its disassembly. Check the
   pending job while it is inside the gun, after unloading, and after
   finishing only the remaining work. Account for every loose round.
+- Let imported blindness expire while standing still. Even with no
+  change of light or position, compare known tiles immediately, after
+  saving and after a fresh process reloads the same map.

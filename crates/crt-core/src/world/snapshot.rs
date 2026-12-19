@@ -71,6 +71,8 @@ pub struct WorldSnapshot {
     item_rules: u64,
     survivor: Option<Survivor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    imported_effects: Option<super::bn_save::effects::SurvivorEffects>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     training: Option<crate::character::Training>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     needs: Option<super::Needs>,
@@ -178,6 +180,7 @@ impl<'a> World<'a> {
             inventory: self.save_inventory(),
             item_rules: self.item_rules()?,
             survivor: self.survivor,
+            imported_effects: self.imported_effects,
             training: self.training.clone(),
             needs: self.needs.clone(),
             senses: self.save_senses()?,
@@ -253,6 +256,10 @@ impl<'a> World<'a> {
         ensure!(
             s.mods == self.map.catalog().mod_hash(),
             "changed BN mod identities, order or content"
+        );
+        ensure!(
+            s.imported_effects == self.imported_effects,
+            "changed initial BN effects"
         );
         ensure!(
             s.lua == self.lua_stats,

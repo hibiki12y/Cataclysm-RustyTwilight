@@ -52,9 +52,23 @@ impl World<'_> {
         );
         let e = self.environment.as_mut().expect("hazard fields");
         e.webs = Some(Webs {
-            intensity: 0,
+            intensity: self.imported_effects.map_or(0, |e| e.shared.webbed),
             rolls: Random(e.seed ^ 0x7765_625f_6669_656c),
         });
+        // Imported floors are preloaded before the field rules. Never leave
+        // a monster struggling in a bare world with no escape roll stream.
+        if self.imported_effects.is_some() {
+            let parked = self
+                .zones
+                .parked
+                .values_mut()
+                .flat_map(|z| &mut std::sync::Arc::make_mut(z).monsters);
+            for actor in self.zombies.iter_mut().chain(parked) {
+                if let Some(effects) = actor.native.as_ref().and_then(|m| m.effects) {
+                    actor.timers.webbed = effects.webbed;
+                }
+            }
+        }
         self.resolve_start_webs();
         Ok(())
     }

@@ -1,6 +1,7 @@
 //! Creature::store groups each effect under its legacy body-part index.
 //! Durations are in turns. Bites and infections count up, dressings and
 //! bleeding count down. Never subtract start_turn from the saved duration.
+use super::effects::SurvivorEffects;
 use super::{BnSave, BodyPart, Catalog, Player, World};
 use crate::world::tactics::CombatCondition;
 use anyhow::{ensure, Context, Result};
@@ -49,6 +50,14 @@ pub(super) fn effects(
                     && (row.bp.as_str() == Some(name) || row.bp.as_u64() == Some(index as u64)),
                 "BN effect identity mismatch"
             );
+            ensure!(
+                row.duration >= 0
+                    || !matches!(
+                        id.as_str(),
+                        "webbed" | "blind" | "invisibility" | "fungus" | "corroding"
+                    ),
+                "invalid BN effect duration"
+            );
             if row.duration > 0 {
                 ensure!(row.intensity > 0, "invalid BN effect intensity");
                 visit(id, name, row.duration as u32, row.intensity, row.permanent)?;
@@ -79,6 +88,8 @@ struct Wound {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Actors {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    effects: Option<SurvivorEffects>,
     wounds: Vec<Wound>,
     conditions: BTreeMap<CombatCondition, u16>,
     exercise: BTreeMap<String, u32>,
@@ -93,6 +104,7 @@ impl Actors {
     ) -> Result<Self> {
         use CombatCondition::*;
         let mut result = Self {
+            effects: None,
             wounds: vec![],
             conditions: BTreeMap::new(),
             exercise: BTreeMap::new(),
@@ -111,9 +123,13 @@ impl Actors {
                 }
             }
         }
+        let mut imported = SurvivorEffects::default();
         effects(
             &player.effects,
             |id, bp, mut seconds, intensity, permanent| {
+                if imported.read(id, bp, seconds, intensity, permanent, warnings)? {
+                    return Ok(());
+                }
                 let kind = match id {
                     "bleed" => Some(Kind::Bleed),
                     "bite" => Some(Kind::Bite),
@@ -180,13 +196,15 @@ impl Actors {
                 Ok(())
             },
         )?;
+        result.effects = Some(imported);
         Ok(result)
     }
 
     pub(super) fn validate(&self, save: &BnSave) -> Result<()> {
         let profile = save.profile();
         ensure!(
-            (1..=400).contains(&self.focus)
+            self.effects.map_or(true, SurvivorEffects::valid)
+                && (1..=400).contains(&self.focus)
                 && self.exercise.len() <= 4096
                 && self.exercise.iter().all(|(id, n)| {
                     let level = profile.skills.get(id).copied().unwrap_or(0);
@@ -222,6 +240,7 @@ impl Actors {
     }
 
     pub(super) fn apply(&self, world: &mut World<'_>, save: &BnSave) -> Result<()> {
+        world.imported_effects = self.effects;
         world.enable_training(save.profile())?;
         let training = world.training.as_mut().expect("enabled");
         training.focus = self.focus;
@@ -255,6 +274,10 @@ impl Actors {
 }
 
 impl BnSave {
+    pub fn includes_imported_effects(&self) -> bool {
+        self.actors.as_ref().is_some_and(|a| a.effects.is_some())
+    }
+
     pub fn includes_actors(&self) -> bool {
         self.actors.is_some()
     }

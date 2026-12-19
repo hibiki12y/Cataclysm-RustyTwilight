@@ -1853,3 +1853,123 @@ fn native_inventory_ages_parked_floors_without_the_source() {
         10800 + resumed.elapsed_moves() / 100
     );
 }
+
+/// Read actual monster slots including the numeric legacy body id. Changing
+/// or removing just one source effect must not silently rebind a checkpoint.
+#[test]
+fn imported_effects_validate_and_restore_monster_slots() {
+    let start = |save: &BnSave| {
+        let mut w = tactical(save);
+        w.enable_environment(save.calendar(), 9).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_web_fields().unwrap();
+        w
+    };
+    let files = Files::new();
+    let mut raw = json!([{
+        "typeid":"mon_zombie","pos_abs":[-10,-10,0],"hp":41,
+        "effects":{
+            "stunned":{"12":{"bp":"num_bp","eff_type":"stunned","duration":7,"intensity":1}},
+            "webbed":{"12":{"bp":12,"eff_type":"webbed","duration":1,"intensity":2}},
+            "blind":{"12":{"bp":"num_bp","eff_type":"blind","duration":3,"intensity":1}}
+        }
+    }]);
+    actors(&files, raw.clone());
+    let save = files.load().unwrap();
+    assert!(!save
+        .warnings()
+        .iter()
+        .any(|s| s.contains("monster effects")));
+    let mut w = start(&save);
+    assert_eq!(w.monsters()[0].webbed(), 2);
+    w.advance_time(127).unwrap();
+    let mut copy = start(&save);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        copy.monsters()[0].native_blind_moves(copy.elapsed_moves()),
+        173
+    );
+    copy.advance_time(173).unwrap();
+    assert_eq!(
+        copy.monsters()[0].native_blind_moves(copy.elapsed_moves()),
+        0
+    );
+    assert_eq!(copy.monsters()[0].webbed(), 2);
+    raw[0]["effects"]["blind"]["12"]["duration"] = json!(2);
+    actors(&files, raw.clone());
+    assert!(start(&files.load().unwrap())
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
+    raw[0]["effects"]["blind"]["12"]["duration"] = json!(1801);
+    actors(&files, raw.clone());
+    assert!(files.load().is_err());
+    raw[0]["effects"]["blind"]["12"]["duration"] = json!(2);
+    raw[0]["effects"]["blind"]["12"]["permanent"] = json!(true);
+    actors(&files, raw);
+    let partial = files.load().unwrap();
+    assert!(partial
+        .warnings()
+        .contains("Unsupported monster effects were omitted."));
+    assert_eq!(tactical(&partial).monsters()[0].native_blind_moves(0), 0);
+    let mut normalized = serde_json::to_value(save).unwrap();
+    for value in [
+        Value::Null,
+        json!({"webbed":4,"blind":1}),
+        json!({"webbed":1,"blind":1801}),
+    ] {
+        normalized["nearby"]["actors"]["states"][0]["effects"] = value;
+        assert!(serde_json::from_value::<BnSave>(normalized.clone())
+            .unwrap()
+            .validate()
+            .is_err());
+    }
+    normalized["nearby"]["actors"]["states"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("effects");
+    normalized["actors"]
+        .as_object_mut()
+        .unwrap()
+        .remove("effects");
+    let legacy: BnSave = serde_json::from_value(normalized.clone()).unwrap();
+    legacy.validate().unwrap();
+    assert!(!legacy.includes_imported_effects());
+    assert_eq!(serde_json::to_value(&legacy).unwrap(), normalized);
+    assert_eq!(tactical(&legacy).monsters()[0].webbed(), 0);
+}
+
+/// No hearing or scent layer is active here. A zombie three squares away
+/// must lose two of three actions if either side prevents visual contact.
+#[test]
+fn imported_effects_expire_on_the_monster_action_clock() {
+    for effect in ["invisibility", "blind"] {
+        let files = Files::new();
+        files.map(&json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_floor",144]]}]));
+        let mut raw = json!({"turn":43200, "player":{
+            "id":1,"name":"Explorer","abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,
+            "int_max":8,"per_max":8,"stamina":8000
+        },"active_monsters":[{"typeid":"mon_zombie","pos_abs":[-7,-10,0],"hp":41,"speed":100}]});
+        let actor = if effect == "blind" {
+            &mut raw["active_monsters"][0]
+        } else {
+            &mut raw["player"]
+        };
+        actor["effects"][effect]["12"] = json!({
+            "eff_type":effect,"bp":"num_bp","duration":3,"intensity":1,"start_turn":43200
+        });
+        files.write("test.sav", raw);
+        let save = files.load().unwrap();
+        let mut combined = save.build_nearby(data()).unwrap();
+        combined.import_bn_save(&save).unwrap();
+        let mut split = combined.clone();
+        let original = split.monsters()[0].position;
+        split.advance_time(200).unwrap();
+        assert_eq!(split.monsters()[0].position, original, "{effect}");
+        split.advance_time(100).unwrap();
+        assert_ne!(split.monsters()[0].position, original, "{effect}");
+        combined.advance_time(300).unwrap();
+        assert_eq!(split.monsters(), combined.monsters(), "{effect}");
+    }
+}

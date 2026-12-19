@@ -1006,3 +1006,131 @@ fn native_temperature_applies_only_after_unsealing_and_preserves_imported_rot() 
         .unwrap();
     assert_eq!(bytes(&game), bytes(&copy));
 }
+
+fn afflicted() -> Value {
+    let mut raw = fixture();
+    raw["player"]["effects"] = json!({
+        "webbed":{"12":{"eff_type":"webbed","bp":"num_bp","duration":1,"intensity":2}},
+        "blind":{"2":{"eff_type":"blind","bp":"eyes","duration":2,"intensity":1,"start_turn":5}},
+        "invisibility":{"12":{"eff_type":"invisibility","bp":12,"duration":3,"intensity":1}},
+        "fungus":{"12":{"eff_type":"fungus","bp":"num_bp","duration":123,"intensity":3}},
+        "corroding":{
+            "6":{"eff_type":"corroding","bp":"hand_l","duration":9,"intensity":2},
+            "11":{"eff_type":"corroding","bp":11,"duration":30,"intensity":5}
+        }
+    });
+    raw
+}
+
+/// Sight timers must retain fractional turns after restoring. A web and
+/// infection persist, while the left hand and right foot corrode separately.
+#[test]
+fn imported_effects_keep_distinct_clocks_across_a_snapshot() {
+    use crt_core::{FieldKind, ThermalPart};
+    let source = BnSave::parse(&encoded(afflicted()), data()).unwrap();
+    assert!(source.includes_imported_effects());
+    for prefix in ["Corrosion intensity", "Fungal infection"] {
+        assert!(source.warnings().iter().any(|s| s.starts_with(prefix)));
+    }
+    assert!(!source
+        .warnings()
+        .iter()
+        .any(|s| s.contains("temporary effects")));
+    let start = || {
+        let mut w = fresh();
+        w.import_bn_save(&source).unwrap();
+        w.enable_environment(source.calendar(), 9).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.add_field(w.player(), FieldKind::Web, 2).unwrap();
+        w.enable_web_fields().unwrap();
+        w.enable_senses(source.calendar()).unwrap();
+        w
+    };
+    let mut w = start();
+    assert_eq!(w.webbed(), 3);
+    assert_eq!(w.field_at(w.player(), FieldKind::Web), 0);
+    assert_eq!(w.exposure().unwrap().fungal_penalty, 10);
+    assert_eq!(w.corrosion_seconds(ThermalPart::HandL), 9);
+    assert_eq!(w.corrosion_seconds(ThermalPart::ArmL), 0);
+    let beyond = Point { x: 3, y: 0 };
+    assert!(!w.can_see(beyond));
+    assert!(w.remembered(beyond).is_none());
+    w.advance_time(199).unwrap();
+    assert_eq!(w.native_blind_moves(), 1);
+    assert_eq!(w.native_invisible_moves(), 101);
+    let mut restored = start();
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&restored), bytes(&w));
+    restored.advance_time(1).unwrap();
+    assert!(restored.can_see(beyond));
+    assert!(restored.remembered(beyond).is_some());
+    assert_eq!(restored.native_invisible_moves(), 100);
+    restored.advance_time(700).unwrap();
+    assert_eq!(restored.native_invisible_moves(), 0);
+    assert_eq!(restored.webbed(), 3);
+    assert_eq!(restored.corrosion_seconds(ThermalPart::HandL), 0);
+    assert_eq!(restored.corrosion_seconds(ThermalPart::FootR), 21);
+    assert_eq!(restored.exposure().unwrap().fungal_penalty, 10);
+    let mut wrong = serde_json::to_value(restored.snapshot().unwrap()).unwrap();
+    wrong["imported_effects"]["shared"]["blind"] = json!(1);
+    let wrong = serde_json::from_value(wrong).unwrap();
+    assert!(start()
+        .restore_snapshot(&wrong, |_| unreachable!())
+        .is_err());
+}
+
+/// Validate both native records and the normalized checkpoint. An expired
+/// effect is harmless, while unsupported permanent blindness must be reported.
+#[test]
+fn imported_effects_validate_clocks_intensities_and_body_parts() {
+    for (key, value) in [
+        ("/webbed/12/intensity", json!(4)),
+        ("/webbed/12/duration", json!(-1)),
+        ("/blind/2/intensity", json!(2)),
+        ("/blind/2/duration", json!(1801)),
+        ("/invisibility/12/intensity", json!(0)),
+        ("/invisibility/12/duration", json!(2147483648_u32)),
+        ("/fungus/12/intensity", json!(4)),
+        ("/corroding/6/intensity", json!(6)),
+        ("/corroding/11/duration", json!(31)),
+    ] {
+        let mut raw = afflicted();
+        *raw["player"]["effects"].pointer_mut(key).unwrap() = value;
+        assert!(BnSave::parse(&encoded(raw), data()).is_err(), "{key}");
+    }
+    let mut raw = afflicted();
+    raw["player"]["effects"]["blind"]["12"] = json!({
+        "eff_type":"blind","bp":"num_bp","duration":1,"intensity":1
+    });
+    assert!(BnSave::parse(&encoded(raw.clone()), data()).is_err());
+    raw["player"]["effects"]["blind"]["12"]["duration"] = json!(0);
+    raw["player"]["effects"]["blind"]["2"]["permanent"] = json!(true);
+    raw["player"]["effects"]["webbed"]["12"]["permanent"] = json!(true);
+    let save = BnSave::parse(&format!("# version 29\n{raw}"), data()).unwrap();
+    let mut w = fresh();
+    w.import_bn_save(&save).unwrap();
+    assert_eq!(w.native_blind_moves(), 0);
+    assert!(save
+        .warnings()
+        .contains("Unsupported temporary effects were omitted."));
+    let normalized = serde_json::to_value(save).unwrap();
+    for (key, value) in [
+        ("/shared/webbed", json!(4)),
+        ("/shared/blind", json!(1801)),
+        ("/fungus", json!(4)),
+        ("/invisible", json!(u32::MAX)),
+        ("/corrosion/6", json!(1)),
+        ("/corrosion/10", json!(31)),
+    ] {
+        let mut raw = normalized.clone();
+        *raw["actors"]["effects"].pointer_mut(key).unwrap() = value;
+        let invalid: BnSave = serde_json::from_value(raw).unwrap();
+        let mut target = fresh();
+        let before = bytes(&target);
+        assert!(target.import_bn_save(&invalid).is_err(), "{key}");
+        assert_eq!(bytes(&target), before);
+    }
+}

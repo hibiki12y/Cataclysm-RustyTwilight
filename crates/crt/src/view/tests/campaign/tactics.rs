@@ -363,9 +363,13 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
     let dir = std::env::temp_dir().join(format!("crt-threats-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
-    let player = json!({"turn":43200,"player":{"name":"Explorer","id":1,"active_missions":[23,24],"abs_pos":[2,2,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000},
+    let player = json!({"turn":43200,"player":{"name":"Explorer","id":1,"active_missions":[23,24],"abs_pos":[2,2,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+        "effects":{"blind":{"12":{"bp":"num_bp","eff_type":"blind","duration":3,"intensity":1}},
+            "invisibility":{"12":{"bp":"num_bp","eff_type":"invisibility","duration":8,"intensity":1}}}},
         "active_monsters":[{"typeid":"mon_zombie","pos_abs":[3,2,0],"hp":41,"speed":73,
             "effects":{"bleed":{"12":{"bp":"num_bp","eff_type":"bleed","duration":303,"intensity":2}},
+                "blind":{"12":{"bp":"num_bp","eff_type":"blind","duration":5,"intensity":1}},
+                "webbed":{"12":{"bp":"num_bp","eff_type":"webbed","duration":1,"intensity":2}},
                 "stunned":{"12":{"bp":"num_bp","eff_type":"stunned","duration":7,"intensity":1}}},
             "special_attacks":{"GRAB":{"enabled":false,"cooldown":0},"bite":{"enabled":true,"cooldown":4}}}]});
     let path = dir.join("test.sav");
@@ -406,6 +410,10 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
     session.key('@').unwrap();
     screens(&session, |lang, screen| {
         for (ko, en) in [
+            ("실명 3.00s", "Blind 3.00s"),
+            ("투명화 8.00s", "Invisible 8.00s"),
+            ("실명 5.00s", "Blind 5.00s"),
+            ("거미줄 얽힘 ×2", "Webbed ×2"),
             ("속도 73", "Speed 73"),
             ("출혈 ×2 303s", "Bleed ×2 303s"),
             ("기절 7.00s", "Stunned 7.00s"),

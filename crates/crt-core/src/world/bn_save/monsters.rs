@@ -1,7 +1,7 @@
 //! BN keeps the live monster list in the avatar file. Keep initial values
 //! separate from changing attack clocks so they also identify the source
 //! creature after it leaves the imported floor.
-use super::{actors::effects, Inventory, StartingItem};
+use super::{actors::effects, effects::Shared, Inventory, StartingItem};
 use crate::{attitude::Mood, Catalog, Monster, Point, SpecialAttack, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,8 @@ pub(in crate::world) struct NativeMonster {
     speed: Option<u16>,
     credit: u32,
     pub(in crate::world) mood: Mood,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::world) effects: Option<Shared>,
     bleeding: u16,
     bleed_seconds: u32,
     stunned: u8,
@@ -95,6 +97,7 @@ impl RawMonster {
                 player_anger: self.faction_anger.get("player").copied().unwrap_or(0),
                 friendly,
             },
+            effects: None,
             bleeding: 0,
             bleed_seconds: 0,
             stunned: 0,
@@ -104,7 +107,11 @@ impl RawMonster {
             no_extra_death_drops: self.no_extra_death_drops,
             items: vec![],
         };
-        effects(&self.effects, |id, _, seconds, intensity, permanent| {
+        let mut imported = Shared::default();
+        effects(&self.effects, |id, bp, seconds, intensity, permanent| {
+            if imported.read(id, bp, seconds, intensity, permanent)? {
+                return Ok(());
+            }
             match id {
                 "bleed" if !permanent => {
                     ensure!(state.bleeding == 0, "duplicate BN monster bleeding");
@@ -132,6 +139,7 @@ impl RawMonster {
             }
             Ok(())
         })?;
+        state.effects = Some(imported);
         let mut seen = BTreeSet::new();
         for (id, attack) in self.special_attacks {
             let Some((kind, timing)) = SpecialAttack::from_bn_id(&id)
@@ -180,8 +188,10 @@ impl RawMonster {
 }
 
 impl NativeMonster {
-    pub(super) fn valid(&self, position: Point, kind: &str) -> bool {
-        self.position == position
+    pub(super) fn valid(&self, position: Point, kind: &str, imported_effects: bool) -> bool {
+        self.effects.is_some() == imported_effects
+            && self.effects.map_or(true, Shared::valid)
+            && self.position == position
             && self.kind == kind
             && self.credit < (u32::from(u16::MAX) + 1) * MOVES_PER_TURN
             && (self.bleeding == 0) == (self.bleed_seconds == 0)

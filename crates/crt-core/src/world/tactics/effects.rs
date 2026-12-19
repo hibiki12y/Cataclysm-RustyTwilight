@@ -315,7 +315,7 @@ impl World<'_> {
             || (kind != Leap && !(profile.range[0]..=profile.range[1]).contains(&range))
             || (profile.requires_grab && (range != 1 || actor.timers.holding_until <= now))
             || self.boarded_vehicle().is_some()
-            || !self.sees_survivor(actor)
+            || !self.sees_survivor(actor, now)
             || !actor
                 .position
                 .line_to(self.player)

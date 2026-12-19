@@ -1,6 +1,7 @@
 //! Import one living survivor from the UTF-8 save written by game::serialize.
 //! The optional nearby importer reads a separate set of local world files.
 mod actors;
+pub(super) mod effects;
 pub(super) mod monsters;
 mod nearby;
 pub(super) use nearby::Journal;

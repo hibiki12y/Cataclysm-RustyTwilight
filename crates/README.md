@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.84.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.85.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1107,7 +1107,28 @@ cargo run --quiet --locked -- --load silk-v084.json --replay 'g'
 
 처음에는 거미줄이 바닥에서 사라지고 속도가 30 낮아집니다. 이동력 143을 쓴 뒤에도 몸에 거미줄이 남아 있습니다. 재개한 뒤 **G**로 벗어나면 총 286을 쓴 상태로 같은 칸에 서 있습니다.
 
-[거미줄 접촉 검사](crt-core/tests/hazard_fields.rs)는 별도의 탈출 난수열, 면역, 몬스터의 이동과 차량의 좌석을 확인합니다. 얽힘의 강도에 따라 속도가 20·25·30 낮아집니다. 이동, 대기 또는 **@ G**로 한 차례 탈출을 시도합니다. `WEB_WEAVER`로 방금 만든 거미줄은 다시 밟을 때까지 바닥에 남습니다. v0.83.0까지의 저장은 이전 필드 규칙을 따릅니다. 주민 NPC와 동물 탈것, BN에서 이미 걸려 있던 얽힘 상태의 가져오기는 지원하지 않습니다.
+[거미줄 접촉 검사](crt-core/tests/hazard_fields.rs)는 별도의 탈출 난수열, 면역, 몬스터의 이동과 차량의 좌석을 확인합니다. 얽힘의 강도에 따라 속도가 20·25·30 낮아집니다. 이동, 대기 또는 **@ G**로 한 차례 탈출을 시도합니다. `WEB_WEAVER`로 방금 만든 거미줄은 다시 밟을 때까지 바닥에 남습니다. v0.83.0까지의 저장은 이전 필드 규칙을 따릅니다. 주민 NPC와 동물 탈것의 얽힘은 지원하지 않습니다.
+
+## 실명과 거미줄이 남은 생존자 불러오기
+
+앞에서 생성한 `demo/effects/test.sav`에 거미줄에 걸린 생존자와 좀비가 있습니다. 이동력 200만큼 실명한 상태로 시작합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world 'demo/effects/test.sav' --seed 9 --replay '' --save effects-v085.json
+cargo run --quiet --locked -- --load effects-v085.json --replay '.' --save blink-v085.json
+cargo run --quiet --locked -- --load blink-v085.json --replay '.'
+```
+
+한 번 기다리면 생존자는 거미줄을 벗어나고 실명은 46만큼 남습니다. 다시 불러와 한 번 더 기다리면 제자리에서 시야가 돌아옵니다. 옆 좀비는 여전히 거미줄에 묶여 있습니다. **@**에서 남은 실명과 투명화 시간을 확인하세요.
+
+[BN 월드 검사](crt-core/tests/bn_world.rs)는 생존자와 몬스터가 이미 걸린 거미줄, 실명의 남은 시간과 다른 층의 상태를 대조합니다. 생존자의 투명화와 부위별 부식, 곰팡이 감염도 읽습니다. 부식 강도는 남은 시간으로 다시 계산하고 곰팡이 감염은 감속과 치료만 적용합니다. 불러올 수 없는 효과는 `bn_import.warnings`에 표시합니다.
+
+예제 전체를 검사하려면 저장소 최상위에서 다음 명령을 실행하세요. [검사 스크립트](scripts/import-smoke.py)는 임시 폴더를 만들고 원본을 숨긴 채 이어서 플레이합니다. 결과와 저장 파일을 연속 실행과 대조하고 Lua 모드를 허용하지 않았을 때 저장 파일이 보호되는지 확인합니다.
+
+```sh
+cargo build --release --locked --features lua
+python3 crates/scripts/import-smoke.py
+```
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -1687,7 +1708,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.84.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.83.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.85.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.84.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

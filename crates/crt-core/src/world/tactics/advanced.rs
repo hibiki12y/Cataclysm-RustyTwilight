@@ -111,7 +111,7 @@ impl World<'_> {
         def: &MonsterDefinition,
     ) -> bool {
         let actor = &self.zombies[index];
-        if !self.sees_survivor(actor) {
+        if !self.sees_survivor(actor, now) {
             return false;
         }
         match kind {

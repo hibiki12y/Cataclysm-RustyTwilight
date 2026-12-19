@@ -2294,6 +2294,12 @@ fn report(game: &Mission) -> serde_json::Value {
                 "corpses":world.corpses().filter(|body| world.can_see(body.position)).collect::<Vec<_>>(),
                 "report":game.campaign.as_ref().and_then(|c| c.tactics_report)
             });
+            if world.native_blind_moves() > 0 {
+                result["tactics"]["blind_moves"] = world.native_blind_moves().into();
+            }
+            if world.native_invisible_moves() > 0 {
+                result["tactics"]["invisible_moves"] = world.native_invisible_moves().into();
+            }
             if world.webbed() > 0 {
                 result["tactics"]["webbed"] = world.webbed().into();
                 result["tactics"]["web_speed_penalty"] = world.web_speed_penalty().into();
@@ -2471,6 +2477,10 @@ fn report(game: &Mission) -> serde_json::Value {
                     actor["scent"] = world.scent_at(m.position).into();
                 }
                 if world.monster_tactics_enabled() && world.can_see(m.position) {
+                    let blind = m.native_blind_moves(world.elapsed_moves());
+                    if blind > 0 {
+                        actor["blind_moves"] = blind.into();
+                    }
                     if m.webbed() > 0 {
                         actor["webbed"] = m.webbed().into();
                     }

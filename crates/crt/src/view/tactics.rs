@@ -43,9 +43,10 @@ impl Language {
             Weapons => self.text("무기 공격", "Weapon attacks"),
         }
     }
-    fn conditions(self, game: &Mission) -> String {
+    fn conditions(self, game: &Mission) -> Vec<String> {
         use crt_core::CombatCondition::*;
-        game.world
+        let mut conditions = game
+            .world
             .combat_conditions()
             .into_iter()
             .map(|(kind, remaining)| {
@@ -59,8 +60,19 @@ impl Language {
                 };
                 format!("{name} {}s", seconds(remaining))
             })
-            .collect::<Vec<_>>()
-            .join("  ")
+            .collect::<Vec<_>>();
+        for (name, moves) in [
+            (self.text("실명", "Blind"), game.world.native_blind_moves()),
+            (
+                self.text("투명화", "Invisible"),
+                game.world.native_invisible_moves(),
+            ),
+        ] {
+            if moves > 0 {
+                conditions.push(format!("{name} {}s", seconds(moves)));
+            }
+        }
+        conditions
     }
     fn special(self, attack: SpecialAttack) -> &'static str {
         match attack {
@@ -104,11 +116,7 @@ impl View {
         use TacticsAction::*;
         let tr = |ko, en| self.language.text(ko, en);
         let w = &game.world;
-        let mut text = Vec::new();
-        let conditions = self.language.conditions(game);
-        if !conditions.is_empty() {
-            text.push(conditions);
-        }
+        let mut text = self.language.conditions(game);
         if let Some(report) = game.campaign.as_ref()?.tactics_report {
             let action = match report.action {
                 Escape if report.complete => tr("탈출 성공", "Broke free"),
@@ -204,9 +212,8 @@ impl View {
             self.paint(MINT, line(tr("붙잡히지 않음", "Free to move")))
         };
         lines.push(hold);
-        let conditions = self.language.conditions(game);
-        if !conditions.is_empty() {
-            lines.push(self.paint(DANGER, line(&conditions)));
+        for condition in technique_details(&self.language.conditions(game), width) {
+            lines.push(self.paint(DANGER, line(&condition)));
         }
         let style = world
             .martial_style()
@@ -258,6 +265,10 @@ impl View {
                         self.live_monster(game, m).2
                     ));
                     if i == menu.index {
+                        let blind = m.native_blind_moves(world.elapsed_moves());
+                        if blind > 0 {
+                            details.push(format!("{} {}s", tr("실명", "Blind"), seconds(blind)));
+                        }
                         if m.webbed() > 0 {
                             details.push(format!(
                                 "{} ×{}",
@@ -675,7 +686,8 @@ impl View {
                 count
             )),
         ));
-        let full = menu.page == Techniques && world.martial_selection_enabled();
+        let full =
+            menu.page == Threats || menu.page == Techniques && world.martial_selection_enabled();
         let details = if full {
             technique_details(&details, width)
         } else {

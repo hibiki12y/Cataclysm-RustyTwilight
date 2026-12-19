@@ -103,6 +103,7 @@ enum Revision {
     WaterSources,
     RepairOutcomes,
     WebFields,
+    ImportedEffects,
 }
 
 impl Revision {
@@ -184,6 +185,7 @@ impl Revision {
             "0.82.0" => Self::WaterSources,
             "0.83.0" => Self::RepairOutcomes,
             "0.84.0" => Self::WebFields,
+            "0.85.0" => Self::ImportedEffects,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -622,6 +624,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::WaterSources => Revision::WaterSources,
             CampaignRules::RepairOutcomes => Revision::RepairOutcomes,
             CampaignRules::WebFields => Revision::WebFields,
+            CampaignRules::ImportedEffects => Revision::ImportedEffects,
         };
         ensure!(
             introduced <= revision,

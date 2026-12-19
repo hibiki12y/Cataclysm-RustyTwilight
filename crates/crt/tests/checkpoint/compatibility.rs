@@ -1939,3 +1939,76 @@ fn rpg_scaling_survives_a_saved_nested_menu() {
     );
     assert_eq!(resumed["lua_rpg"], off["lua_rpg"]);
 }
+
+/// Import the same blinded actor with and without a BN world. Check both
+/// live clocks after a paid escape and restart without the original files.
+#[test]
+fn imported_effects_resume_and_restart_after_removing_the_world() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("effects");
+    fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
+    let file = "effects/test.sav";
+    let raw = json!({"turn":43200,"player":{
+        "name":"Explorer","abs_pos":[2,2,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+        "effects":{
+            "webbed":{"12":{"eff_type":"webbed","bp":"num_bp","intensity":1,"duration":1}},
+            "blind":{"12":{"eff_type":"blind","bp":"num_bp","intensity":1,"duration":2}},
+            "invisibility":{"12":{"eff_type":"invisibility","bp":"num_bp","intensity":1,"duration":4}}
+        }
+    },"active_monsters":[{
+        "typeid":"mon_zombie","pos_abs":[4,2,0],"hp":41,
+        "effects":{
+            "stunned":{"12":{"eff_type":"stunned","bp":"num_bp","intensity":1,"duration":20}},
+            "blind":{"12":{"eff_type":"blind","bp":12,"intensity":1,"duration":5}},
+            "webbed":{"12":{"eff_type":"webbed","bp":12,"intensity":3,"duration":1}}
+        }
+    }]});
+    fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
+    let map = json!([{"coordinates":[0,0,0],"version":30,"terrain":[["t_floor",144]]}]);
+    fs::write(dir.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
+    let mut runs = vec![];
+    for (flag, slot) in [
+        ("--import-bn", "player.json"),
+        ("--import-bn-world", "world.json"),
+    ] {
+        let start = crt.replay(&[flag, file, "--seed", "9", "--replay", "", "--save", slot]);
+        assert_eq!(start["tactics"]["webbed"], 1);
+        assert_eq!(start["tactics"]["blind_moves"], 200);
+        assert_eq!(start["tactics"]["invisible_moves"], 400);
+        if flag == "--import-bn-world" {
+            let m = &start["monsters"][0];
+            assert_eq!(m["visible"], false);
+            assert!(m.get("blind_moves").is_none() && m.get("webbed").is_none());
+        }
+        let direct = crt.replay(&[flag, file, "--seed", "9", "--replay", ".."]);
+        runs.push((slot, start, direct));
+    }
+    fs::remove_dir_all(dir).unwrap();
+    for (slot, start, direct) in runs {
+        let after = crt.replay(&["--load", slot, "--replay", ".", "--save", "after.json"]);
+        assert!(after["tactics"].get("webbed").is_none());
+        let elapsed = after["elapsed_moves"].as_u64().unwrap();
+        assert!(elapsed > 0 && elapsed < 200);
+        assert_eq!(after["tactics"]["blind_moves"], 200 - elapsed);
+        assert_eq!(after["tactics"]["invisible_moves"], 400 - elapsed);
+        assert_eq!(after, crt.replay(&["--load", "after.json", "--replay", ""]));
+        assert_eq!(
+            start,
+            crt.replay(&["--load", "after.json", "--replay", "r"])
+        );
+        let next = crt.replay(&["--load", "after.json", "--replay", "."]);
+        assert_eq!(next, direct);
+        assert!(next["tactics"].get("blind_moves").is_none());
+        if slot == "world.json" {
+            assert!(
+                next["senses"]["known_tiles"].as_u64().unwrap()
+                    > start["senses"]["known_tiles"].as_u64().unwrap()
+            );
+            let moves = next["elapsed_moves"].as_u64().unwrap();
+            let monster = &next["monsters"][0];
+            assert_eq!(monster["visible"], true);
+            assert_eq!(monster["blind_moves"], 500 - moves);
+            assert_eq!(monster["webbed"], 3);
+        }
+    }
+}

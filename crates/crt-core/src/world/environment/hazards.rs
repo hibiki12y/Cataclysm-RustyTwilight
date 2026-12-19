@@ -59,8 +59,11 @@ impl World<'_> {
         );
         self.environment.as_mut().expect("body climate").hazards = Some(Hazards {
             rules: self.map.catalog().hazard_fields_hash(include_water)?,
-            corrosion: [0; 11],
+            corrosion: self.imported_effects.map_or([0; 11], |e| e.corrosion),
         });
+        if self.imported_effects.is_some_and(|e| e.fungus > 0) {
+            self.apply_fungal_infection();
+        }
         Ok(())
     }
 
@@ -383,17 +386,21 @@ impl World<'_> {
             return;
         }
         if penetrates(&mut rng, 4, mouth) || penetrates(&mut rng, 4, eyes) {
-            let penalty = if self.has_mutation("POISRESIST") {
-                5
-            } else {
-                10
-            };
-            self.environment
-                .as_mut()
-                .expect("enabled")
-                .exposure
-                .fungal_penalty = penalty;
+            self.apply_fungal_infection();
         }
+    }
+
+    fn apply_fungal_infection(&mut self) {
+        let penalty = if self.has_mutation("POISRESIST") {
+            5
+        } else {
+            10
+        };
+        self.environment
+            .as_mut()
+            .expect("enabled")
+            .exposure
+            .fungal_penalty = penalty;
     }
 
     pub(super) fn contact_fields(&mut self, second: u64) {

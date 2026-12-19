@@ -155,7 +155,9 @@ impl BnSave {
                             .states
                             .iter()
                             .zip(&actors.monsters)
-                            .all(|(row, (p, id, _))| row.valid(*p, id))
+                            .all(|(row, (p, id, _))| {
+                                row.valid(*p, id, self.includes_imported_effects())
+                            })
                 } else {
                     actors.states.is_empty()
                 },

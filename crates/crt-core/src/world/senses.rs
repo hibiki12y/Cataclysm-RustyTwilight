@@ -73,8 +73,8 @@ pub(super) struct Senses {
     scent: Arc<Field>,
     old_scent: Arc<Field>,
     scent_at: u64,
-    /// A stationary survivor only needs to rescan when the light changes.
-    observed: Option<(Point, bool, u8)>,
+    /// Sight can return without a move or a change of light.
+    observed: Option<(Point, bool, u8, bool)>,
 }
 
 fn points(map: &Map<'_>) -> impl Iterator<Item = Point> {
@@ -276,7 +276,9 @@ struct Sight {
 impl World<'_> {
     fn sight(&self) -> Sight {
         Sight {
-            blinded: self.bile_blinded() || self.conjured_blindness(),
+            blinded: self.bile_blinded()
+                || self.conjured_blindness()
+                || self.native_blind_moves() > 0,
             player: self.player,
             implant: self
                 .implant_light()
@@ -431,7 +433,9 @@ impl World<'_> {
         }
         self.senses.as_ref().map_or_else(
             || {
-                (!(self.bile_blinded() || self.conjured_blindness())
+                (!(self.bile_blinded()
+                    || self.conjured_blindness()
+                    || self.native_blind_moves() > 0)
                     || distance(self.player, p) <= 1)
                     && self.sees(self.player, p)
                     && self
@@ -645,6 +649,14 @@ impl World<'_> {
     /// boundaries include full daylight even on the shortest winter day.
     pub(super) fn until_light_tick(&self, moves: u32) -> u32 {
         let Some(s) = &self.senses else { return moves };
+        // If a lamp runs out later in a long wait, remember what became
+        // visible as soon as the imported blindness expired.
+        let blind = self.native_blind_moves();
+        let moves = if blind > 0 {
+            u64::from(moves).min(blind) as u32
+        } else {
+            moves
+        };
         let moves = if s.light_on {
             moves.min(s.battery_moves)
         } else {
@@ -685,7 +697,7 @@ impl World<'_> {
             return;
         }
 
-        let key = (self.player, s.light_on, sky);
+        let key = (self.player, s.light_on, sky, sight.blinded);
         if s.observed == Some(key) {
             return;
         }
@@ -715,7 +727,7 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn sees_survivor(&self, actor: &Monster<'_>) -> bool {
+    pub(super) fn sees_survivor(&self, actor: &Monster<'_>, now: u64) -> bool {
         // Creature::sees handles adjacent actors even for a blind monster.
         let pos = actor.position;
         let d = distance(pos, self.player);
@@ -723,6 +735,8 @@ impl World<'_> {
             return true;
         }
         let seen = !actor.blinded(self.map.catalog())
+            && actor.native_blind_moves(now) == 0
+            && self.native_invisible_at(now) == 0
             && !self.has_spell_effect("invisibility")
             && !self.bionic_active("bio_cloak");
         let Some(s) = &self.senses else {
@@ -769,7 +783,7 @@ impl World<'_> {
     }
 
     pub(super) fn perceived_target(&self, actor: &Monster<'_>, now: u64) -> Option<Point> {
-        if self.sees_survivor(actor) {
+        if self.sees_survivor(actor, now) {
             return Some(self.player);
         }
         let pos = actor.position;
