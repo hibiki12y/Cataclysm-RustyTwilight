@@ -296,6 +296,8 @@ pub struct Monster<'a> {
     spell_effects: Vec<SpellStatus>,
     summon: Option<magic::Summon>,
     mission_pet: Option<Box<community::events::Pet>>,
+    // Derived from the generated, clearance-only Hub floor on each reload.
+    hub_turret: bool,
     pub kind: ZombieKind<'a>,
     pub definition: Option<&'a crate::MonsterDefinition>,
     loot: Vec<(Item, u16)>,
@@ -595,6 +597,7 @@ impl<'a> World<'a> {
             spell_effects: Vec::new(),
             summon: None,
             mission_pet: None,
+            hub_turret: false,
             spawn_index: self.next_monster_slot(),
             kind,
             definition,

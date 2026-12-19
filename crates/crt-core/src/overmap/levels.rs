@@ -229,6 +229,10 @@ impl World<'_> {
         for coord in coords.iter().filter(|c| c.z != 0) {
             let map = self.zone_map(&coord.zone_id()).context("missing floor")?;
             if let Some(z) = map.lift_level(Vertical::Up) {
+                ensure!(
+                    map.hub_stop().is_none() || self.hub_clearance(),
+                    "unauthorized Hub floor"
+                );
                 let upper = LevelCoord { z, ..*coord };
                 let surface = self
                     .zone_map(&upper.zone_id())

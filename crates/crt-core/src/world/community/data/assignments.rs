@@ -446,6 +446,30 @@ impl CommunityCatalog {
         revised.with_anomaly(id, giver, data, maps, seed)
     }
 
+    /// Keep previous intercom routes surface-only. Include the lift in
+    /// the site fingerprint before preparing either the full or direct job.
+    pub fn with_hub_elevator(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        use super::super::convoy::{JOB, PROTOTYPE};
+        const LIGHT: &str = "MISSION_ROBOFAC_INTERCOM_3";
+        let mut revised = self.clone();
+        if matches!(id, PROTOTYPE | JOB | LIGHT) {
+            Arc::make_mut(&mut revised.0)
+                .missions
+                .get_mut(LIGHT)
+                .context("missing Hub clearance job")?
+                .site
+                .hub_elevator = true;
+        }
+        revised.with_lab_rooms(id, giver, data, maps, seed)
+    }
+
     /// Direct intercom starts receive only the selected job. The tower
     /// belongs exclusively to the new campaign rules.
     pub fn with_photonics(

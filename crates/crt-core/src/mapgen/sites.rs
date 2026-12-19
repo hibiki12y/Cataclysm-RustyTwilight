@@ -181,6 +181,37 @@ impl SiteCatalog {
         })
     }
 
+    /// Keep the rectangular Hub wings in their original OMT positions.
+    /// The two station rows touch the main building. The separate rail
+    /// connector beyond them belongs to the microlab network.
+    pub(crate) fn hub_floor<'a>(
+        &self,
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        z: i8,
+        seed: u64,
+    ) -> Result<SiteFloor<'a>> {
+        let source = self
+            .plans
+            .get("hub_01")
+            .and_then(|levels| levels.get(&z))
+            .context("missing Hub floor")?;
+        let mut plan = Plan::default();
+        let top = if matches!(z, -2 | -4) { -1 } else { 0 };
+        ensure!(!source.duplicate, "ambiguous Hub floor");
+        for y in top..=1 {
+            for x in 0..4 {
+                let section = source.cells.get(&(x, y)).context("incomplete Hub floor")?;
+                ensure!(
+                    section.map.starts_with("robofachq_") && section.facing == 0,
+                    "unexpected Hub section"
+                );
+                plan.cells.insert((x, y), section.clone());
+            }
+        }
+        plan.assemble(data, maps, "hub_01", z, seed)
+    }
+
     /// Match the two complete source grids to the overmap special before
     /// applying the mission-only nested update in the basement.
     pub(crate) fn collapsed_floor<'a>(

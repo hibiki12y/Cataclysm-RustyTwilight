@@ -30,6 +30,8 @@ pub(super) struct SitePlan {
     pub(super) factory: Option<super::convoy::FactoryPlan>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) hub: Vec<super::factory::Change>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) hub_elevator: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) dialogue: Option<super::supply::DialogueModifiers>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -64,6 +66,7 @@ impl SitePlan {
             negotiation: None,
             factory: None,
             hub: vec![],
+            hub_elevator: false,
             factory_end: matches!(
                 row["id"].as_str(),
                 Some("MISSION_ROBOFAC_INTERCOM_2" | "MISSION_ROBOFAC_INTERCOM_3")

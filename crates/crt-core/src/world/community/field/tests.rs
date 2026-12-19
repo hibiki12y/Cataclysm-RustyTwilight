@@ -516,6 +516,7 @@ mod sites;
 
 mod encounters;
 
+mod hub_elevator;
 mod laboratory;
 mod terminal;
 

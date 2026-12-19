@@ -24,6 +24,10 @@ fn initial(saved: &Npc, source: Option<&Npc>, catalog: &CommunityCatalog) -> Npc
 }
 
 impl State {
+    pub(in crate::world::community) fn recruited(&self, id: u32) -> bool {
+        self.events.as_ref().is_some_and(|e| e.allies.contains(&id))
+    }
+
     pub(in crate::world::community) fn validate_events(
         &self,
         c: &Community,

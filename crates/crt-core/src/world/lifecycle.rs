@@ -103,6 +103,7 @@ impl<'a> Monster<'a> {
             spell_effects: Vec::new(),
             summon: None,
             mission_pet: None,
+            hub_turret: false,
             position,
             kind: ZombieKind::Dynamic(&def.id),
             definition: Some(def),

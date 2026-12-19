@@ -419,7 +419,12 @@ impl World<'_> {
             .get(template)
             .context("unknown NPC template")?;
         let class = &c.data.classes()[&rule.class];
-        let faction = &c.data.factions()[&rule.faction];
+        let faction_id = c.state.initial_faction(rule, &self.map);
+        let faction = c
+            .data
+            .factions()
+            .get(faction_id)
+            .context("unknown NPC faction")?;
         let id = c.state.npcs.len() as u32 + 1;
         let mut rolls = Random(seed ^ 0x6e70_635f_7370_6177 ^ u64::from(id));
         let [low, high] = class.strength.map(i32::from);
@@ -453,7 +458,7 @@ impl World<'_> {
             template: template.into(),
             name: rule.name.clone(),
             zone: self.active_zone().into(),
-            faction: rule.faction.clone(),
+            faction: faction_id.to_owned(),
             position: at,
             hp: 60 + 3 * strength,
             strength,

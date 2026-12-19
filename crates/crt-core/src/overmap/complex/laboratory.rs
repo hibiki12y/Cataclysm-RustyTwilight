@@ -166,6 +166,9 @@ impl crate::Map<'_> {
     // B6 has two independent shafts. Match both the section and direction
     // before translating the player's local square to the next landing.
     fn lift_section(&self, dir: Vertical) -> Option<(&crate::overmap::SiteSection, i8)> {
+        if let Some(stop) = self.hub_stop() {
+            return self.next_hub_stop(stop, dir);
+        }
         use Vertical::{Down, Up};
         self.floor_sections.iter().find_map(|s| {
             let z = match (self.elevation(), s.map.as_str(), dir) {
@@ -185,7 +188,7 @@ impl crate::Map<'_> {
         Some(self.lift_section(dir)?.1)
     }
 
-    fn working_lift(&self, p: Point) -> bool {
+    pub(super) fn working_lift(&self, p: Point) -> bool {
         self.at(p).is_some_and(|c| c.terrain.id == "t_elevator")
             && self.standing_cost(p).is_some()
             && crate::Direction::ALL
@@ -206,6 +209,7 @@ impl crate::Map<'_> {
         let (src, z) = self.lift_section(dir)?;
         let (to, back) = dest.lift_section(dir.opposite())?;
         if !self.working_lift(p)
+            || self.hub_stop().is_some() != dest.hub_stop().is_some()
             || z != dest.elevation()
             || back != self.elevation()
             || src.turns != to.turns
@@ -220,6 +224,10 @@ impl crate::Map<'_> {
             x: axis(p.x, src.origin.x, to.origin.x)?,
             y: axis(p.y, src.origin.y, to.origin.y)?,
         };
-        dest.working_lift(q).then_some(q)
+        if self.hub_stop().is_some() {
+            dest.hub_landing(q)
+        } else {
+            dest.working_lift(q).then_some(q)
+        }
     }
 }

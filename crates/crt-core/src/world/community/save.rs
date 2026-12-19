@@ -51,6 +51,13 @@ impl World<'_> {
             saved.populated.iter().all(|id| self.zone_map(id).is_some()),
             "unknown settlement zone"
         );
+        // A guard who followed the survivor upstairs retains the faction
+        // assigned on arrival. Recruitment is checked by event replay.
+        let hub = saved
+            .populated
+            .iter()
+            .filter_map(|id| self.zone_map(id))
+            .find(|m| m.hub_stop().is_some_and(|stop| stop > 0));
         let mut occupied = HashSet::new();
         let mut recipes = std::collections::BTreeSet::new();
         let mut kills = 0_u64;
@@ -59,13 +66,17 @@ impl World<'_> {
                 .templates()
                 .get(&n.template)
                 .context("unknown NPC template")?;
+            let map = self.zone_map(&n.zone).context("unknown NPC zone")?;
+            let guard_home =
+                hub.filter(|_| i >= community.state.npcs.len() && saved.recruited(n.id));
+            let initial = saved.initial_faction(template, guard_home.unwrap_or(map));
             let [low, high] = data.classes()[&template.class]
                 .strength
                 .map(|v| (8 + i32::from(v)).clamp(1, 40) as u16);
             ensure!(
                 n.id as usize == i + 1
                     && template.name == n.name
-                    && n.faction == saved.expected_faction(n.id, &template.faction)
+                    && n.faction == saved.expected_faction(n.id, initial)
                     && n.hostile
                         == (template.hostile
                             || data.factions()[&n.faction].hostile
@@ -95,7 +106,6 @@ impl World<'_> {
             );
             n.needs.validate(n.hp)?;
             kills += u64::from(n.kills);
-            let map = self.zone_map(&n.zone).context("unknown NPC zone")?;
             ensure!(
                 map.at(n.position).is_some()
                     && (!n.alive() || map.standing_cost(n.position).is_some()),

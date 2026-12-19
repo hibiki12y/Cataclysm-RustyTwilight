@@ -274,7 +274,7 @@ impl<'a> Building<'a> {
                                     i32::try_from(route.len() + 1)?,
                                     0,
                                 ),
-                                step.id.clone(),
+                                Some(step.id.clone()),
                             ));
                         }
                         route.push(vault);
@@ -297,21 +297,22 @@ impl<'a> Building<'a> {
                 };
                 area.encounter = Some((
                     crate::overmap::RegionCoord::new(i32::try_from(route.len() + 1)?, 0),
-                    step.id.clone(),
+                    Some(step.id.clone()),
                 ));
                 route.push(area);
                 if kind == Encounter::Convoy
                     || (kind == Encounter::Photonics
                         && !route.iter().any(|site| site.id == "hub_01"))
                 {
-                    route.push(Self::from_site(
-                        &sites.hub_surface()?,
-                        data,
-                        maps,
-                        "hub_01",
-                        seed,
-                        true,
-                    )?);
+                    let mut hub =
+                        Self::from_site(&sites.hub_surface()?, data, maps, "hub_01", seed, true)?;
+                    if rules.hub_elevator() {
+                        let region =
+                            crate::overmap::RegionCoord::new(i32::try_from(route.len() + 1)?, 0);
+                        hub.encounter = Some((region, None));
+                        hub.add_hub_floors(&sites, data, maps)?;
+                    }
+                    route.push(hub);
                 }
                 if kind == Encounter::Ranch {
                     route.push(Self::route_section(

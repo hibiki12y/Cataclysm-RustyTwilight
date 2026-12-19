@@ -1,6 +1,7 @@
 //! A connected, multi-section BN building can occupy the region east of
 //! the valley. Use the original floor offsets when pairing its stairwells.
 mod assignments;
+mod hub;
 mod laboratory;
 mod shaft;
 
@@ -32,7 +33,8 @@ pub struct Building<'a> {
     pub seed: u64,
     floors: BTreeMap<i8, Floor<'a>>,
     gates: [Option<Point>; 4],
-    encounter: Option<(RegionCoord, String)>,
+    // Some route sites remain open without an active assignment.
+    encounter: Option<(RegionCoord, Option<String>)>,
 }
 
 fn gate(world: &World<'_>, dir: Direction, connected: &impl Fn(Point) -> bool) -> Option<Point> {
@@ -179,6 +181,7 @@ impl<'a> Building<'a> {
     /// open after the job is abandoned, reported or its resident dies.
     pub fn available(&self, world: &World<'_>) -> bool {
         self.encounter.as_ref().map_or(true, |(at, job)| {
+            let Some(job) = job else { return true };
             world.zone_map(&at.zone_id()).is_some()
                 || world.npcs().any(|n| {
                     n.quests()
@@ -211,7 +214,7 @@ impl<'a> Building<'a> {
     fn destination(&self, world: &World<'a>, dir: Vertical) -> Option<(LevelCoord, Point)> {
         let at = world.level_coord()?;
         let region = self.encounter.as_ref().map_or(Self::REGION, |(at, _)| *at);
-        if at.region != region {
+        if at.region != region || (self.id == "hub_01" && !world.hub_clearance()) {
             return None;
         }
         if !world.can_travel_vertical(dir) {

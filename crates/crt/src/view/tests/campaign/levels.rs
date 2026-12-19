@@ -173,3 +173,71 @@ fn stair_guide_cycles_the_roof_without_changing_old_campaigns() {
     assert!(old.key('g').is_err());
     assert_eq!(old.mission.world.elapsed_moves(), 100);
 }
+
+/// Ride from the actual Hub entrance to B7 and back with the normal keys.
+/// The sidebar must name both directions where either one is available.
+#[test]
+fn hub_elevator_keys_show_both_directions_only_at_intermediate_stops() {
+    use crt_core::{community::NpcAction, overmap::RegionCoord};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let (data, maps) = &Catalog::load_with_start_maps(&root).unwrap();
+    let mut game = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        quest_id: Some("MISSION_ROBOFAC_INTERCOM_3"),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let region = RegionCoord::new(2, 0);
+    let site = &game.campaign.as_ref().unwrap().field_route[&region];
+    game.world
+        .give_starting_item(data.item_kind("template_photonics").unwrap())
+        .unwrap();
+    game.world.interact_npc(1, NpcAction::Accept).unwrap();
+    game.world
+        .interact_npc(
+            1,
+            NpcAction::Complete {
+                skills: Default::default(),
+            },
+        )
+        .unwrap();
+    game.world
+        .enter_zone_at(
+            &region.zone_id(),
+            Some(site.fresh(0).unwrap()),
+            Point { x: 39, y: 20 },
+        )
+        .unwrap();
+    game.world.populate_residents(site.sections(0), 42).unwrap();
+    if game.world.vehicles_enabled() {
+        game.world
+            .populate_vehicle_sections(site.sections(0), 42)
+            .unwrap();
+    }
+    let mut session = Session::new(game);
+    session.key('[').unwrap();
+    assert_eq!(session.mission.world.elevation(), -2);
+    screens(&session, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("[ 승강기 하강  ] 상승", "[ lift down  ] up")),
+            "{screen}"
+        );
+    });
+    session.replay("[[[[").unwrap();
+    assert_eq!(session.mission.world.elevation(), -7);
+    let before = session.mission.world.elapsed_moves();
+    assert!(session.key('[').is_err());
+    assert_eq!(session.mission.world.elapsed_moves(), before);
+    screens(&session, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("] 승강기 상승", "] lift up")),
+            "{screen}"
+        );
+    });
+    session.replay("]]]]]").unwrap();
+    assert_eq!(session.mission.world.elevation(), 0);
+    assert_eq!(session.commands(), "[[[[[]]]]]");
+}

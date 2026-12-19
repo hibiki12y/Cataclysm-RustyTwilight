@@ -289,6 +289,7 @@ impl View {
             game.can_travel_vertical(Vertical::Down),
             game.can_travel_vertical(Vertical::Up),
         ) {
+            (true, true) if lift => Some(tr("[ 승강기 하강  ] 상승", "[ lift down  ] up")),
             (true, true) => Some(tr("[ 아래로  ] 위로", "[ down   ] up")),
             (true, false) if lift => Some(tr("[ 승강기 하강", "[ lift down")),
             (false, true) if lift => Some(tr("] 승강기 상승", "] lift up")),

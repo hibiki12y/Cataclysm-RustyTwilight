@@ -41,7 +41,9 @@ impl<'a> Mission<'a> {
                 "field assignment needs its own site"
             );
             campaign.quest_id = Some(id.into());
-            if campaign.rules >= super::CampaignRules::LabRooms {
+            if campaign.rules >= super::CampaignRules::HubElevator {
+                rules.with_hub_elevator(id, quest_giver, data, campaign.maps, initial_seed)?
+            } else if campaign.rules >= super::CampaignRules::LabRooms {
                 rules.with_lab_rooms(id, quest_giver, data, campaign.maps, initial_seed)?
             } else if campaign.rules >= super::CampaignRules::DialogueModifiers {
                 rules.with_dialogue_modifiers(id, quest_giver, data, campaign.maps, initial_seed)?

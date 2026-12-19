@@ -27,6 +27,7 @@ impl<'a> World<'a> {
             held: Vec::new(),
             summon: None,
             mission_pet: None,
+            hub_turret: false,
             spell_effects: vec![],
             kind: ZombieKind::Dynamic(&def.id),
             definition: Some(def),
