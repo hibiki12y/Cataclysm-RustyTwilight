@@ -81,6 +81,8 @@ pub struct Bionic {
     pub remote_j: u32,
     #[serde(skip)]
     pub(crate) food_poison_immune: bool,
+    #[serde(skip)]
+    pub(crate) food_parasite_immune: bool,
 }
 impl Bionic {
     pub fn generator(&self) -> bool {
@@ -203,7 +205,10 @@ impl Implants {
         ensure!(!b.id.is_empty(), "missing bionic id");
         b.capacity_j = joules(&row["capacity"])?;
         b.remote_j = joules(&row["remote_fuel_draw"])?;
-        b.food_poison_immune = super::food::poison_immunity(&row["bio_enchantments"]);
+        let food_enchantments = &row["bio_enchantments"];
+        b.food_poison_immune = super::food::food_immunity(food_enchantments, "FOOD_POISON_IMMUNE");
+        b.food_parasite_immune =
+            super::food::food_immunity(food_enchantments, "FOOD_PARASITE_IMMUNE");
         b.activation_j = joules(&row["act_cost"])?;
         b.upkeep_j = joules(&row["react_cost"])?;
         b.trigger_j = joules(&row["trigger_cost"])?;

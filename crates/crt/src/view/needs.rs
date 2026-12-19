@@ -29,6 +29,12 @@ impl Language {
             (true, true) => self.text("식중독·기생충", "Sick + parasites"),
             (true, false) => self.text("식중독", "Food poisoning"),
             (false, true) => self.text("기생충", "Parasites"),
+            (false, false) if needs.infestation.is_some_and(|p| p.nausea_seconds > 0) => {
+                self.text("메스꺼움", "Nausea")
+            }
+            (false, false) if needs.infestation.is_some_and(|p| p.blind_seconds > 0) => {
+                self.text("일시적 실명", "Temporarily blind")
+            }
             (false, false) if needs.disease.is_some_and(|d| d.recover_seconds > 0) => {
                 self.text("회복 중", "Recovering")
             }
@@ -59,7 +65,7 @@ impl Language {
 impl View {
     pub(super) fn needs_hud(&self, n: &Needs) -> String {
         let tr = |ko, en| self.language.text(ko, en);
-        let ill = n.sickness_seconds > 0 || n.parasites;
+        let ill = n.ill();
         let mut text = format!(
             "{} {}  {} {}",
             tr("갈증", "Thirst"),
@@ -112,11 +118,7 @@ impl View {
         if n.bloated_seconds > 0 {
             condition.push_str(&format!("   {} {}s", tr("포만", "Full"), n.bloated_seconds));
         }
-        let color = if n.sickness_seconds > 0 || n.parasites {
-            DANGER
-        } else {
-            MINT
-        };
+        let color = if n.ill() { DANGER } else { MINT };
         let mut rows = vec![
             self.paint(WATER, line(&self.needs_summary(n))),
             line(&format!(
@@ -137,6 +139,43 @@ impl View {
             )),
             self.paint(color, line(&condition)),
         ];
+        if let Some(p) = n.infestation {
+            let mut labels = Vec::new();
+            for (present, name) in [
+                (p.tapeworm, tr("촌충", "Tapeworm")),
+                (p.bloodworms, tr("혈액 기생충", "Bloodworms")),
+                (p.brainworms, tr("뇌 기생충", "Brainworms")),
+                (p.paincysts, tr("근육 낭종", "Pain cysts")),
+            ] {
+                if present {
+                    labels.push(name);
+                }
+            }
+            if !labels.is_empty() {
+                rows.push(self.paint(DANGER, line(&labels.join("  "))));
+            }
+            for (name, seconds, color) in [
+                (
+                    tr("메스꺼움", "Nausea"),
+                    u32::from(p.nausea_seconds),
+                    DANGER,
+                ),
+                (
+                    tr("일시적 실명", "Blindness"),
+                    u32::from(p.blind_seconds),
+                    DANGER,
+                ),
+                (
+                    tr("기침 억제", "Cough relief"),
+                    p.cough_suppress_seconds,
+                    MINT,
+                ),
+            ] {
+                if seconds > 0 {
+                    rows.push(self.paint(color, line(&format!("{name} {seconds}s"))));
+                }
+            }
+        }
         if let Some(d) = n.disease {
             let mut text = String::new();
             for (label, left) in [
@@ -248,8 +287,14 @@ impl View {
                         Medicine::WeakAntibiotic => {
                             tr("항생제 +12시간 · ¼속도", "Antibiotic +12h · ¼ speed")
                         }
-                        Medicine::Antiparasitic if n.parasites && !world.has_mutation("NOPAIN") => {
-                            tr("기생충 제거 · 통증 +8~24", "Cure parasites · pain +8–24")
+                        Medicine::Antiparasitic
+                            if n.treatment_pain_rolls() > 0 && !world.has_mutation("NOPAIN") =>
+                        {
+                            if n.treatment_pain_rolls() == 2 {
+                                tr("기생충 제거 · 통증 +16~48", "Cure parasites · pain +16–48")
+                            } else {
+                                tr("기생충 제거 · 통증 +8~24", "Cure parasites · pain +8–24")
+                            }
                         }
                         Medicine::Antiparasitic if n.parasites => {
                             tr("기생충 제거", "Cure parasites")
@@ -288,6 +333,9 @@ impl View {
             ));
         }
         let mut warnings = Vec::new();
+        if stats.effective_kcal() > 0 && n.infestation.is_some_and(|i| i.nausea_seconds > 0) {
+            warnings.push(tr("메스꺼움 · 구토 위험", "Nausea · vomiting risk").into());
+        }
         if stats.unsafe_to_eat {
             warnings.push(tr("위험", "Unsafe").into());
         }

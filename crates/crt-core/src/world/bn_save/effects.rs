@@ -55,9 +55,25 @@ impl Shared {
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct ImportedParasites {
+    pub(super) bloodworms: bool,
+    pub(super) brainworms: bool,
+    pub(super) paincysts: bool,
+    pub(super) nausea_seconds: u16,
+    pub(super) cough_suppress_seconds: u32,
+}
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Illness {
     pub(super) health: i32,
-    phase: u8,
+    phase: u16,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) parasites: Option<ImportedParasites>,
     pub(super) foodpoison: u32,
     pub(super) tapeworm: bool,
     pub(super) timers: crate::Disease,
@@ -88,7 +104,8 @@ impl SurvivorEffects {
         Ok(Self {
             illness: Some(Illness {
                 health,
-                phase: (turn % 4) as u8,
+                phase: (turn % 600) as u16,
+                parasites: Some(ImportedParasites::default()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -105,6 +122,30 @@ impl SurvivorEffects {
         warnings: &mut BTreeSet<String>,
     ) -> Result<bool> {
         match id {
+            "bloodworms" | "brainworms" | "paincysts" | "nausea" | "cough_suppress" => {
+                let state = self
+                    .illness
+                    .as_mut()
+                    .and_then(|d| d.parasites.as_mut())
+                    .expect("native survivor");
+                ensure!(
+                    bp == "num_bp"
+                        && intensity <= if id == "nausea" { 3 } else { 1 }
+                        && (!permanent || !matches!(id, "nausea" | "cough_suppress")),
+                    "invalid BN {id} effect"
+                );
+                match id {
+                    "bloodworms" => state.bloodworms = true,
+                    "brainworms" => state.brainworms = true,
+                    "paincysts" => state.paincysts = true,
+                    "nausea" => {
+                        ensure!(seconds <= 900, "invalid BN nausea duration");
+                        state.nausea_seconds = seconds as u16;
+                    }
+                    "cough_suppress" => state.cough_suppress_seconds = seconds,
+                    _ => unreachable!(),
+                }
+            }
             "foodpoison" | "tapeworm" | "weak_antibiotic" | "antibiotic" | "strong_antibiotic"
             | "recover" => {
                 ensure!(
@@ -122,9 +163,6 @@ impl SurvivorEffects {
                     "antibiotic" => illness.timers.antibiotic_seconds = seconds,
                     "strong_antibiotic" => illness.timers.strong_antibiotic_seconds = seconds,
                     _ => unreachable!(),
-                }
-                if matches!(id, "foodpoison" | "tapeworm" | "recover") {
-                    warnings.insert("Disease affects speed, nutrition and wound recovery. Other symptoms are omitted.".into());
                 }
             }
             "invisibility" if !permanent => {
@@ -167,7 +205,10 @@ impl SurvivorEffects {
     pub(super) fn valid(self, turn: u32) -> bool {
         self.shared.valid()
             && self.illness.map_or(true, |n| {
-                u32::from(n.phase) == turn % 4
+                u32::from(n.phase) == turn % if n.parasites.is_some() { 600 } else { 4 }
+                    && n.parasites.map_or(true, |p| {
+                        p.nausea_seconds <= 900 && p.cough_suppress_seconds <= i32::MAX as u32
+                    })
                     && (-200..=200).contains(&n.health)
                     && n.foodpoison <= 86400
                     && n.timers.valid()

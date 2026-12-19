@@ -394,3 +394,48 @@ fn disease_cure_preview_follows_the_selected_parasite_treatment() {
     game.replay("!i").unwrap();
     shows(&game, &[("질병 없음", "No illness")]);
 }
+
+/// Inspect the mixed infection, select the real tablet and check the meal
+/// preview on both sides of treatment through normal inventory navigation.
+#[test]
+fn parasites_inventory_names_and_double_pain_fit_both_languages() {
+    let (data, maps) = populated_catalog();
+    let mut source = serde_json::json!({"turn":43199,"player":{"name":"Lin",
+        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+        "worn":[{"typeid":"backpack"}],
+        "inv":[{"typeid":"antiparasitic","charges":2},{"typeid":"apple"}]}});
+    for id in ["tapeworm", "bloodworms", "brainworms", "paincysts"] {
+        source["player"]["effects"][id]["12"] =
+            serde_json::json!({"eff_type":id,"bp":12,"duration":1,"intensity":1});
+    }
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{source}"), data).unwrap();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    game.key('i').unwrap();
+    shows(
+        &game,
+        &[
+            ("촌충", "Tapeworm"),
+            ("혈액 기생충", "Bloodworms"),
+            ("뇌 기생충", "Brainworms"),
+            ("근육 낭종", "Pain cysts"),
+        ],
+    );
+    game.replay("i;/apple.").unwrap();
+    shows(&game, &[("+47 kcal", "+47 kcal")]);
+    game.replay(";;/antiparasitic.").unwrap();
+    shows(
+        &game,
+        &[("기생충 제거 · 통증 +16~48", "Cure parasites · pain +16–48")],
+    );
+    game.replay("!;/apple.").unwrap();
+    shows(&game, &[("+95 kcal", "+95 kcal")]);
+}

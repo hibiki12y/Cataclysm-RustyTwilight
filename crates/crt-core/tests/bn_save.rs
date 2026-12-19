@@ -1319,3 +1319,6 @@ fn martial_conditions_import_worn_brass_knuckles() {
 
 #[path = "bn_save/modifiers.rs"]
 mod modifiers;
+
+#[path = "bn_save/parasites.rs"]
+mod parasites;

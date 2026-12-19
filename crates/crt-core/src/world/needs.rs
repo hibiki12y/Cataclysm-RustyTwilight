@@ -44,6 +44,12 @@ pub struct Needs {
         skip_serializing_if = "Option::is_none"
     )]
     pub disease: Option<super::Disease>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub infestation: Option<super::Infestation>,
     pub death: Option<NeedDeath>,
     rolls: Random,
     #[serde(skip)]
@@ -73,6 +79,7 @@ impl Needs {
             bloated_seconds: 0,
             parasites: false,
             disease: None,
+            infestation: None,
             death: None,
             rolls: Random(seed ^ NEEDS_SEED),
             sleeping: false,
@@ -81,13 +88,29 @@ impl Needs {
 
     pub(super) fn reseed(&mut self, seed: u64) {
         self.rolls = Random(seed ^ NEEDS_SEED);
+        if let Some(i) = &mut self.infestation {
+            i.reseed(seed);
+        }
     }
 
     pub(super) fn validate(&self, hp: u16) -> Result<()> {
-        self.validate_patient(hp, false)
+        self.validate_patient(hp, false, false, 0)
     }
 
-    pub(super) fn validate_patient(&self, hp: u16, disease: bool) -> Result<()> {
+    pub(super) fn validate_patient(
+        &self,
+        hp: u16,
+        disease: bool,
+        parasites: bool,
+        elapsed: u64,
+    ) -> Result<()> {
+        ensure!(
+            self.infestation.is_some() == parasites
+                && self
+                    .infestation
+                    .map_or(true, |i| disease && i.valid(self.parasites, elapsed)),
+            "invalid foodborne disease state"
+        );
         ensure!(
             self.disease.is_some() == disease && self.disease.map_or(true, super::Disease::valid),
             "invalid disease state"
@@ -166,7 +189,7 @@ impl Needs {
 
     pub(super) fn absorb(&mut self, stats: FoodStats, no_bloat: bool) {
         let mut kcal = stats.effective_kcal();
-        if self.parasites {
+        if self.infestation.map_or(self.parasites, |i| i.tapeworm) {
             kcal /= 2;
         }
         self.stomach_kcal = self.stomach_kcal.saturating_add(kcal).max(0);
@@ -195,7 +218,7 @@ impl Needs {
     pub(super) fn ingest(&mut self, stats: FoodStats, no_bloat: bool, rates: NeedsRates) {
         self.absorb(stats, no_bloat);
         if stats.parasites > 0 && self.rolls.below(u64::from(stats.parasites)) == 0 {
-            self.parasites = true;
+            self.catch_parasite();
         }
         if stats.contamination > 0
             && self.rolls.below(100) < u64::from(stats.contamination)
@@ -303,7 +326,12 @@ impl World<'_> {
         if self.needs.is_none() && self.community.is_none() {
             return moves;
         }
-        moves.min(TICK - (self.elapsed_moves % u64::from(TICK)) as u32)
+        let period = if self.needs().is_some_and(Needs::needs_symptom_checks) {
+            MOVES_PER_TURN
+        } else {
+            TICK
+        };
+        moves.min(period - (self.elapsed_moves % u64::from(period)) as u32)
     }
 
     pub(super) fn woke_up(&self) -> bool {
@@ -328,6 +356,14 @@ impl World<'_> {
         let ticks = self.elapsed_moves / period - start / period;
         let seconds = (self.elapsed_moves / u64::from(MOVES_PER_TURN)
             - start / u64::from(MOVES_PER_TURN)) as u32;
+        if seconds > 0 && self.parasites_enabled() {
+            self.advance_symptoms(start);
+            if self.hp == 0 {
+                return;
+            }
+        } else if let Some(state) = &mut self.needs {
+            state.sickness_seconds = state.sickness_seconds.saturating_sub(seconds);
+        }
         let bedding = if ticks > 0 && self.needs.as_ref().is_some_and(|n| n.sleeping) {
             self.bedding_bonus()
         } else {
@@ -354,7 +390,6 @@ impl World<'_> {
                     .map(|m| m.selection.fatigue_regen_modifier)
                     .sum::<f32>());
         let state = self.needs.as_mut().expect("needs enabled");
-        state.sickness_seconds = state.sickness_seconds.saturating_sub(seconds);
         state.bloated_seconds = state.bloated_seconds.saturating_sub(seconds);
         for _ in 0..ticks {
             state.tick(rates, pain, slow_thirst, bedding, recovery);

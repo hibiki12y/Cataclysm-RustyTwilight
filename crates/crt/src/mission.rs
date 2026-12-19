@@ -278,6 +278,8 @@ impl Start<'_> {
                         == (self.campaign_rules >= CampaignRules::DiseaseProgression)
                     && save.includes_native_modifiers()
                         == (self.campaign_rules >= CampaignRules::NativeModifiers)
+                    && save.includes_parasites()
+                        == (self.campaign_rules >= CampaignRules::Parasites)
                     && save.includes_missions()
                         == (self.campaign_rules >= CampaignRules::NativeMissions)
                     && save.includes_native_inventory()
@@ -475,6 +477,9 @@ impl Start<'_> {
                     game.world.enable_needs()?;
                     if self.campaign_rules >= CampaignRules::DiseaseProgression {
                         game.world.enable_disease_progression()?;
+                    }
+                    if self.campaign_rules >= CampaignRules::Parasites {
+                        game.world.enable_parasites()?;
                     }
                 }
                 if nearby.is_none() && campaign.start_site.is_none() {

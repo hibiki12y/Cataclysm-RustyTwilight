@@ -2172,6 +2172,12 @@ fn report(game: &Mission) -> serde_json::Value {
                 .as_object_mut()
                 .expect("needs object")
                 .remove("rolls");
+            if let Some(state) = visible
+                .get_mut("infestation")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                state.remove("rolls");
+            }
             visible["speed_penalty"] = needs.speed_penalty().into();
             result["needs"] = visible;
         }
@@ -2707,6 +2713,21 @@ fn report(game: &Mission) -> serde_json::Value {
                                 "health":next.health,
                                 "thirst":next.thirst,
                             });
+                            if let Some(i) = next.infestation {
+                                value["after_dose"]["infestation"] = json!({
+                                    "tapeworm": i.tapeworm, "bloodworms": i.bloodworms,
+                                    "brainworms": i.brainworms, "paincysts": i.paincysts,
+                                });
+                                if medicine == crt_core::Medicine::Antiparasitic {
+                                    let count = if game.world.has_mutation("NOPAIN") {
+                                        0
+                                    } else {
+                                        game.world.needs().expect("medicine").treatment_pain_rolls()
+                                    };
+                                    value["after_dose"]["pain_range"] =
+                                        json!([8 * count, 24 * count]);
+                                }
+                            }
                         }
                     }
                     if let Some(plan) = game.world.water_purification(it.id) {

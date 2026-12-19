@@ -993,7 +993,12 @@ impl World<'_> {
         needs.fatigue = save.fatigue;
         needs.sleep_deprivation = save.sleep_deprivation;
         needs.stimulant = save.stimulant;
-        needs.validate_patient(next.hp, save.includes_disease_progression())?;
+        needs.validate_patient(
+            next.hp,
+            save.includes_disease_progression(),
+            save.includes_parasites(),
+            0,
+        )?;
         if let Some(abilities) = &save.progress {
             abilities.apply(save, &mut next, extras)?;
         }

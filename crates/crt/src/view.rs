@@ -1208,7 +1208,14 @@ impl View {
             | Outcome::Removed(_)
             | Outcome::MissingGear(_) => unreachable!("incompatible equipment and outcome"),
         };
-        let (color, effect) = if let Some(kind) = game
+        let since =
+            game.world.elapsed_moves().saturating_sub(cost) / u64::from(crt_core::MOVES_PER_TURN);
+        let symptoms = game.world.needs().and_then(|n| n.infestation);
+        let (color, effect) = if symptoms.is_some_and(|p| p.last_vomit_turn > since) {
+            (DANGER, tr("  구토", "  Vomited").to_owned())
+        } else if symptoms.is_some_and(|p| p.last_cough_turn > since) {
+            (AMBER, tr("  기침", "  Coughed").to_owned())
+        } else if let Some(kind) = game
             .world
             .last_target()
             .filter(|_| outcome != Outcome::Missed)

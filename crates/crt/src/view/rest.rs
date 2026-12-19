@@ -160,7 +160,7 @@ impl View {
                             tr("수면 부채 회복", "Sleep debt relief")
                         );
                     }
-                    if n.sickness_seconds > 0 || n.parasites {
+                    if n.ill() {
                         summary.push_str(tr("   질병", "   Sick"));
                     }
                     self.paint(MINT, line(&summary))

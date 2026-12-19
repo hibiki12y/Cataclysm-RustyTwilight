@@ -400,6 +400,9 @@
   move of its follow-up. A later dose must not extend the time shown
   before that dose starts. Inspect the last page of conditions at 56×21
   and reopen a checkpoint while the user is selecting a condition.
+- With an imported start in the middle of a minute, compare live and
+  restored weather just before and after the first calendar boundary.
+  Check exposure separately across the first 60 seconds of play.
 - Test a mount with only its native monster_saddled effect and with
   only its tack_item. Remove both when checking an unsaddled horse.
 - Compare both the animal and rider scent immediately after mounting

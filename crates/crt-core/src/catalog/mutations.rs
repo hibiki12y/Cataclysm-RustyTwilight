@@ -112,6 +112,8 @@ pub struct Mutation {
     #[serde(skip)]
     pub(crate) food_poison_immune: bool,
     #[serde(skip)]
+    pub(crate) food_parasite_immune: bool,
+    #[serde(skip)]
     pub threshold_tier: u8,
 }
 
@@ -236,7 +238,11 @@ pub(super) fn resolve(
         }
         let mut branch: Mutation = serde_json::from_value(row.clone())?;
         branch.read_extras(&row)?;
-        branch.food_poison_immune = super::food::poison_immunity(&row["mut_enchantments"]);
+        let food_enchantments = &row["mut_enchantments"];
+        branch.food_poison_immune =
+            super::food::food_immunity(food_enchantments, "FOOD_POISON_IMMUNE");
+        branch.food_parasite_immune =
+            super::food::food_immunity(food_enchantments, "FOOD_PARASITE_IMMUNE");
         #[cfg(feature = "lua")]
         {
             branch.perks = perks::Perks::read(&row)?;

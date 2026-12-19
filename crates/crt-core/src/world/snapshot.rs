@@ -461,13 +461,19 @@ impl<'a> World<'a> {
             );
         }
         if let Some(needs) = &s.needs {
-            needs.validate_patient(s.hp, self.disease_progression_enabled())?;
+            needs.validate_patient(
+                s.hp,
+                self.disease_progression_enabled(),
+                self.parasites_enabled(),
+                s.elapsed_moves,
+            )?;
             if s.elapsed_moves == 0 && needs.disease.is_some() {
                 let initial = self.needs.as_ref().context("missing initial needs")?;
                 ensure!(
                     needs.disease == initial.disease
                         && needs.sickness_seconds == initial.sickness_seconds
-                        && needs.parasites == initial.parasites,
+                        && needs.parasites == initial.parasites
+                        && needs.infestation == initial.infestation,
                     "changed initial disease state"
                 );
             }

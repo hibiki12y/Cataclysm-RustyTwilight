@@ -337,8 +337,10 @@ impl<'a> World<'a> {
         if name == "bio_geiger" && !self.radiation_enabled() {
             return None;
         }
-        data.bionic(name)
-            .filter(|b| data.surgical_bionic(b) && difficulty(data, &def.id).is_ok())
+        data.bionic(name).filter(|b| {
+            (data.surgical_bionic(b) || self.parasites_enabled() && b.food_parasite_immune)
+                && difficulty(data, &def.id).is_ok()
+        })
     }
 
     pub fn at_autodoc(&self) -> bool {

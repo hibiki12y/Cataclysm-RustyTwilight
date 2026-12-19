@@ -71,7 +71,9 @@ impl Bionics {
             ensure!(
                 (test_module(b)
                     || if surgical {
-                        data.surgical_bionic(b)
+                        // The parasite rules fingerprint this extra passive
+                        // capability separately from the legacy implant hash.
+                        data.surgical_bionic(b) || b.food_parasite_immune
                     } else {
                         b.supported()
                     })
@@ -221,6 +223,13 @@ impl<'a> World<'a> {
             slots: BTreeMap::new(),
         };
         for &id in installed {
+            let data = self.map.catalog();
+            if let Some(b) = data.bionic(id).filter(|b| b.food_parasite_immune) {
+                ensure!(
+                    self.parasites_enabled() || data.surgical_bionic(b),
+                    "unsupported digestive implant"
+                );
+            }
             let count = state.installed.entry(id.into()).or_default();
             *count = count.checked_add(1).context("too many implants")?;
         }

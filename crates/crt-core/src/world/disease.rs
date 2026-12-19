@@ -1,9 +1,8 @@
 //! Survivor-only disease timers. BN's player_hardcoded_effects.cpp checks
 //! wound age before adjusting it. All limbs share the same active doses.
 //! Each dose from iuse.cpp adds twelve hours (Creature::add_effect).
-//! Food poisoning uses CRT's speed penalty. Tapeworm uses half meal energy.
-//! Random symptomatic stat changes, vomiting rolls and other parasites are
-//! outside this projection. Health uses CRT's integer nutrition scale.
+//! Acute symptoms and foodborne parasites live in parasites.rs.
+//! Health uses CRT's integer nutrition scale.
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -45,17 +44,17 @@ impl Disease {
 }
 
 impl Needs {
-    /// True only when removing a tapeworm can cause pain. Preview never rolls.
-    pub(super) fn take_medicine(&mut self, medicine: Medicine) -> bool {
+    /// Return the number of independent pain rolls. Preview never rolls.
+    pub(super) fn take_medicine(&mut self, medicine: Medicine) -> u8 {
         let timers = self.disease.as_mut().expect("disease enabled");
         let timer = match medicine {
-            Medicine::Antiparasitic => return std::mem::take(&mut self.parasites),
+            Medicine::Antiparasitic => return self.clear_parasites(),
             Medicine::WeakAntibiotic => &mut timers.weak_antibiotic_seconds,
             Medicine::Antibiotic => &mut timers.antibiotic_seconds,
             Medicine::StrongAntibiotic => &mut timers.strong_antibiotic_seconds,
         };
         *timer = timer.saturating_add(DOSE).min(MAX);
-        false
+        0
     }
 }
 

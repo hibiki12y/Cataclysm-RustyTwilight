@@ -63,6 +63,11 @@ pub(super) fn effects(
                                 | "corroding"
                                 | "foodpoison"
                                 | "tapeworm"
+                                | "bloodworms"
+                                | "brainworms"
+                                | "paincysts"
+                                | "nausea"
+                                | "cough_suppress"
                                 | "recover"
                                 | "weak_antibiotic"
                                 | "antibiotic"
@@ -292,6 +297,17 @@ impl Actors {
             needs.sickness_seconds = initial.foodpoison;
             needs.parasites = initial.tapeworm;
             needs.disease = Some(initial.timers);
+            if let Some(imported) = initial.parasites {
+                world.enable_parasites()?;
+                let n = world.needs.as_mut().expect("survival needs");
+                let state = n.infestation.as_mut().expect("parasites enabled");
+                state.bloodworms = imported.bloodworms;
+                state.brainworms = imported.brainworms;
+                state.paincysts = imported.paincysts;
+                state.nausea_seconds = imported.nausea_seconds;
+                state.cough_suppress_seconds = imported.cough_suppress_seconds;
+                n.parasites = state.any();
+            }
         }
         world.enable_training(save.profile())?;
         let training = world.training.as_mut().expect("enabled");
@@ -328,6 +344,13 @@ impl Actors {
 impl BnSave {
     pub fn includes_native_modifiers(&self) -> bool {
         self.actors.as_ref().is_some_and(|a| a.modifiers.is_some())
+    }
+
+    pub fn includes_parasites(&self) -> bool {
+        self.actors
+            .as_ref()
+            .and_then(|a| a.effects?.illness?.parasites)
+            .is_some()
     }
 
     pub fn includes_disease_progression(&self) -> bool {

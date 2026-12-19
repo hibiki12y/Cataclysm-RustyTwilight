@@ -192,6 +192,15 @@ impl World<'_> {
         if self.needs.is_some() {
             hash.record(&data.needs_rates())?;
         }
+        if self.parasites_enabled() {
+            hash.record(&"BN foodborne parasites")?;
+            for m in data.mutations().filter(|m| m.food_parasite_immune) {
+                hash.record(&("mutation", &m.id))?;
+            }
+            for b in data.bionics().filter(|b| b.food_parasite_immune) {
+                hash.record(&("bionic", &b.id))?;
+            }
+        }
         if self.disease_progression_enabled() {
             // An empty pack may already have disappeared. Its action, dose,
             // flags and serving stats still matter when resuming an illness.

@@ -22,6 +22,7 @@ mod mounts;
 mod movement;
 mod mutations;
 mod needs;
+mod parasites;
 mod ranged;
 mod senses;
 mod settlement;
@@ -62,6 +63,7 @@ pub use martial::ActiveBuff;
 pub use mobility::Posture;
 pub use mutations::PurificationPreview;
 pub use needs::{NeedDeath, Needs};
+pub use parasites::Infestation;
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
 pub use senses::Visibility;
 pub use settlement::{BuildActivity, BuildReport, Crop, CropStage, GridPower, WirePlan};
@@ -984,6 +986,14 @@ impl<'a> World<'a> {
             self.cancel_pursuits();
         }
         self.observe();
+        // A normal action also pays for the interruption. Explicit waits
+        // already account for world time, and work stops at the symptom.
+        if cost != 0 && self.hp > 0 {
+            let delay = self.symptom_cost_since(start);
+            if delay > 0 {
+                self.advance_clock(Outcome::Waited, 0, self.elapsed_cost(delay), self.load());
+            }
+        }
     }
 
     /// A reach attack stops at the first enemy and never opens doors or crosses obstacles.

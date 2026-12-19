@@ -135,12 +135,15 @@ impl World<'_> {
         let (kind, child) = batch
             .contents
             .map_or((batch.kind, None), |l| (l.kind, Some(l)));
-        let stats = self.map.catalog().food_stats(kind).copied().or_else(|| {
+        let mut stats = self.map.catalog().food_stats(kind).copied().or_else(|| {
             if !for_survivor || !self.disease_progression_enabled() {
                 return None;
             }
             self.item_definition(kind)?.medicine.map(|(_, stats)| stats)
         })?;
+        if for_survivor && stats.parasites > 0 && self.immune_to_food_parasites() {
+            stats.parasites = 0;
+        }
         let portions = child.map_or_else(
             || {
                 self.items
@@ -264,9 +267,11 @@ impl World<'_> {
                 .as_mut()
                 .expect("needs enabled")
                 .take_medicine(medicine);
-            if treated && !self.has_mutation("NOPAIN") {
-                let pain = 8 + self.injury_rolls.below(17);
-                self.spell_pain(-(pain as i64));
+            if !self.has_mutation("NOPAIN") {
+                for _ in 0..treated {
+                    let pain = 8 + self.injury_rolls.below(17);
+                    self.spell_pain(-(pain as i64));
+                }
             }
         }
         self.needs.as_mut().expect("needs enabled").ingest(

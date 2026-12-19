@@ -99,7 +99,10 @@ impl Progress {
         }
         for module in input.my_bionics {
             ensure!(valid_id(&module.id), "invalid BN implant id");
-            let Some(b) = data.bionic(&module.id).filter(|b| data.surgical_bionic(b)) else {
+            let Some(b) = data
+                .bionic(&module.id)
+                .filter(|b| data.surgical_bionic(b) || b.food_parasite_immune)
+            else {
                 warnings.insert("Unsupported bionic modules were omitted.".into());
                 continue;
             };

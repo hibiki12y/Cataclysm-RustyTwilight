@@ -320,6 +320,23 @@ def modifiers(world):
         submap(world, 0, 0, z, terrain=[["t_floor", 26], stairs, ["t_floor", 117]])
 
 
+def parasites(world):
+    """Cross the bloodworm thirst tick, treat four species, then eat an apple."""
+    character(
+        world / "test.sav",
+        (2, 2, 0),
+        turn=43199,
+        thirst=30,
+        worn=[item("backpack")],
+        inv=[item("antiparasitic", charges=2), item("apple")],
+        effects={
+            name: {"12": dict(eff_type=name, bp=12, duration=1, intensity=1)}
+            for name in ("tapeworm", "bloodworms", "brainworms", "paincysts")
+        },
+    )
+    submap(world, 0, 0)
+
+
 def illness(world):
     """Follow overlapping doses and a tapeworm through a two-floor clinic."""
 
@@ -586,6 +603,7 @@ def main():
         effects(dest / "effects")
         illness(dest / "illness")
         modifiers(dest / "modifiers")
+        parasites(dest / "parasites")
         shield(dest / "shield")
         food_truck(dest / "food_truck")
         food_truck(dest / "coolers", second_pair=True)

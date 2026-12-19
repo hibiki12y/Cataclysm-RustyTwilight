@@ -39,6 +39,7 @@ CASES = {
     "effects": (".", ".", ["--seed", "9"]),
     "illness": ("];2", "!;3![", ["--seed", "42"]),
     "modifiers": ("]@e3", "@..[@e", ["--seed", "42"]),
+    "parasites": (".;2", "!;3!", ["--seed", "42"]),
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
     "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
@@ -232,6 +233,25 @@ def check_world(binary, data, directory, source):
             == 6300 - continued["elapsed_moves"]
         ):
             raise RuntimeError("antitoxin expiry or adrenaline comedown changed")
+    if name == "parasites":
+        before, after = initial["needs"], continued["needs"]
+        species = ("tapeworm", "bloodworms", "brainworms", "paincysts")
+        pills = next(
+            i["food"] for i in initial["item_instances"] if i["id"] == "antiparasitic"
+        )
+        if not (
+            before["thirst"] == 31
+            and before["parasites"]
+            and all(before["infestation"][s] for s in species)
+            and "rolls" not in before["infestation"]
+            and pills["after_dose"]["pain_range"] == [16, 48]
+            and not any(pills["after_dose"]["infestation"].values())
+            and not after["parasites"]
+            and not any(after["infestation"][s] for s in species)
+            and after["stomach_kcal"] == 95
+            and 16 <= continued["injuries"]["pain"] <= 48
+        ):
+            raise RuntimeError("mixed infection, treatment or meal energy changed")
     if name == "illness":
         before = initial["needs"]
         after = continued["needs"]

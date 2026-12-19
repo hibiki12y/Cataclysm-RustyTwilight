@@ -783,13 +783,16 @@ impl World<'_> {
             let slice = self.until_revival(slice);
             let slice = self.until_horde_tick(slice);
             let slice = self.until_detonation(self.elapsed_moves, slice);
+            let start = self.elapsed_moves;
             self.advance_clock(Outcome::Waited, 0, slice, load);
             moves -= slice;
             let nearby = |p: crate::Point| {
                 p.x.abs_diff(self.player.x).max(p.y.abs_diff(self.player.y)) <= 5 && self.can_see(p)
             };
+            let symptoms = self.symptom_cost_since(start);
             let interrupted = working
-                && (self.damage_taken > 0
+                && (symptoms > 0
+                    || self.damage_taken > 0
                     || self.trap_alert()
                     || self.blocked_damage > 0
                     || self.npcs().any(|n| {
@@ -799,7 +802,7 @@ impl World<'_> {
                         m.attitude(self.player) == crate::MonsterAttitude::Attack
                             && nearby(m.position)
                     }));
-            if self.woke_up() || interrupted {
+            if self.woke_up() || interrupted || self.vomit_woke_sleeper(start) {
                 break;
             }
         }

@@ -229,6 +229,23 @@ impl World<'_> {
             }
             previous = tick;
         }
+        // An imported clock need not start on a minute boundary. The
+        // forecast uses the calendar minute, whereas fields and exposure
+        // age only after a full minute of play. Keep the live weather in
+        // sync with restore_environment without charging an extra tick.
+        let e = self.environment.as_mut().expect("enabled");
+        let sampled = start.max(self.elapsed_moves / MINUTE * MINUTE);
+        if e.calendar.ticks_between(sampled, self.elapsed_moves, 60) > 0 {
+            let next = self
+                .map
+                .catalog()
+                .weather_at(e.calendar, e.seed, self.elapsed_moves);
+            let changed = e.current.as_ref().is_some_and(|old| old.id != next.id);
+            e.current = Some(next);
+            if changed {
+                self.invalidate_visibility();
+            }
+        }
     }
 
     pub(super) fn enter_environment(&mut self, old: &str, new: &str, paused_at: u64) {

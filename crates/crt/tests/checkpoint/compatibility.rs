@@ -2429,3 +2429,81 @@ fn native_modifiers_survive_pending_selection_and_restart() {
     assert_eq!(expired, crt.replay(&["--load", SAVE, "--replay", ""]));
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", "r@e2"]));
 }
+
+/// Save four live parasites just before the next bloodworm thirst tick.
+/// Remove BN's file and compare the cure, meal and RNG state to direct play.
+#[test]
+fn parasites_resume_mixed_treatment_without_the_bn_source() {
+    let crt = Sandbox::new("");
+    let path = "parasites.sav";
+    let mut raw = json!({"turn":43199,"player":{"name":"Sam","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":8000,"thirst":30,"worn":[{"typeid":"backpack"}],
+        "inv":[{"typeid":"antiparasitic","charges":2},{"typeid":"apple"}]}});
+    let names = ["tapeworm", "bloodworms", "brainworms", "paincysts"];
+    for id in names {
+        raw["player"]["effects"][id]["12"] =
+            json!({"eff_type":id,"bp":12,"duration":1,"intensity":1});
+    }
+    fs::write(crt.dir.join(path), format!("# version 30\n{raw}")).unwrap();
+    let run = |keys: &str, dst: &str| {
+        crt.replay(&[
+            "--import-bn",
+            path,
+            "--seed",
+            "42",
+            "--replay",
+            keys,
+            "--save",
+            dst,
+        ])
+    };
+    let original = run("", "initial.json");
+    let item = |name: &str| {
+        original["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|it| it["id"] == name && it["position"].is_null())
+            .unwrap()["instance"]
+            .as_u64()
+            .unwrap()
+    };
+    let (pills, apple) = (item("antiparasitic"), item("apple"));
+    let first = format!(".;{pills}");
+    let second = format!("!;{apple}!");
+    let start = run(&first, "pending.json");
+    let direct = run(&format!("{first}{second}"), "expected.json");
+    fs::remove_file(crt.dir.join(path)).unwrap();
+    let pre = &start["needs"]["infestation"];
+    assert!(names.iter().all(|id| pre[id] == true));
+    assert!(pre.get("rolls").is_none());
+    assert_eq!(start["needs"]["thirst"], 31);
+    assert_eq!(
+        instance(&start, pills)["food"]["after_dose"]["pain_range"],
+        json!([16, 48])
+    );
+    assert_eq!(
+        start,
+        crt.replay(&["--load", "pending.json", "--replay", ""])
+    );
+    let after = crt.replay(&[
+        "--load",
+        "pending.json",
+        "--replay",
+        &second,
+        "--save",
+        "after.json",
+    ]);
+    assert_eq!(direct, after);
+    assert_eq!(
+        fs::read(crt.dir.join("expected.json")).unwrap(),
+        fs::read(crt.dir.join("after.json")).unwrap()
+    );
+    assert!(names
+        .iter()
+        .all(|id| after["needs"]["infestation"][id] == false));
+    assert_eq!(after["needs"]["parasites"], false);
+    assert_eq!(after["needs"]["stomach_kcal"], 95);
+    assert_eq!(instance(&after, pills)["food"]["portions"], 1);
+    assert!((16..=48).contains(&after["injuries"]["pain"].as_u64().unwrap()));
+}

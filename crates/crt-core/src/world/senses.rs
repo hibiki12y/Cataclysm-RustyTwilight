@@ -278,7 +278,8 @@ impl World<'_> {
         Sight {
             blinded: self.bile_blinded()
                 || self.conjured_blindness()
-                || self.native_blind_moves() > 0,
+                || self.native_blind_moves() > 0
+                || self.parasite_blind(),
             player: self.player,
             implant: self
                 .implant_light()
@@ -435,7 +436,8 @@ impl World<'_> {
             || {
                 (!(self.bile_blinded()
                     || self.conjured_blindness()
-                    || self.native_blind_moves() > 0)
+                    || self.native_blind_moves() > 0
+                    || self.parasite_blind())
                     || distance(self.player, p) <= 1)
                     && self.sees(self.player, p)
                     && self
