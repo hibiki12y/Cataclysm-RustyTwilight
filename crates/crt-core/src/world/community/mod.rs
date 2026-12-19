@@ -45,7 +45,7 @@ mod solar_array;
 mod supply;
 mod teachers;
 pub use supply::{Approach, Negotiation, SupplyDrop};
-pub use teachers::TeacherSkill;
+pub use teachers::{TeacherSkill, TeacherStyle};
 mod terminal;
 pub(crate) use sites::Encounter;
 pub use sites::ScenarioMission;

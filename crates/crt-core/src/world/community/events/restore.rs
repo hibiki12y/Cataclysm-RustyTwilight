@@ -207,6 +207,7 @@ impl State {
                 && saved.payments == replay.payments
                 && saved.standing == replay.standing
                 && saved.lessons == replay.lessons
+                && saved.taught_styles == replay.taught_styles
                 && saved.rewards == replay.rewards,
             "invalid mission variables"
         );

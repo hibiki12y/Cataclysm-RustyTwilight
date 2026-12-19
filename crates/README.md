@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.150.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.151.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2088,6 +2088,21 @@ cargo run --quiet --locked -- --load roof-v150.json --replay ''
 
 [조작 검사](crt/src/tests/campaign/community/solar_array.rs)에서는 납품 재료를 준비해 두고 보고, 문 파괴, 계단 이동과 저장을 확인합니다. 패널마다 일사량과 날씨를 반영해 발전량을 계산합니다. 같은 시각에 패널 하나를 철거하고 전력망을 다시 조사해 발전량이 줄었는지 검사합니다.
 
+## 유도 자세를 유지하며 가라테 배우기
+
+예제 월드 `demo/style_lesson`에서 농가로 이동하고 대화합니다. **Y**로 수업을 살펴보고 **J**로 두 번째 무술인 가라테를 골라 **Z**와 **.**으로 수련을 시작하세요. 이후에는 **"**로 다시 대화를 열고 **Z**와 **.**으로 최대 60초씩 수련합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/style_lesson/test.sav --seed 42 --replay 'a"yjz."z."z."z."z."z."z."z."z."z."z."z."z."z."z.' --save karate-v151.json
+cargo run --quiet --locked -- --load karate-v151.json --replay '"z."z."z."z."z."z."z."z."z."z."z."z."z."z."z."z."z."z."z."z."z."y'
+```
+
+첫 명령은 15분이 지난 지점에서 저장합니다. 영하의 날씨 때문에 이때까지의 진행량은 83,760입니다. 남은 20분 34초를 마치면 `tactics.styles`에 `style_karate`가 추가됩니다. 유도가 계속 선택되어 있고 교본 한 권과 기존 경험치 88은 그대로 남습니다. 교사가 가르칠 수 있는 다른 무술은 영춘권과 합기도입니다.
+
+[교습 목록](crt-core/src/world/community/teachers.rs)은 BN 주민이 배운 순서대로 무술을 기술 앞에 표시합니다. 기존 `ma_styles` 배열이 있으면 중첩 기록보다 먼저 읽습니다. 중복 항목, 기본 자세와 이미 알거나 수련 중인 무술은 제외합니다.
+
+[수련 검사](crt-core/tests/bn_world/style_training.rs)에서 중간에 같은 교본을 읽는 동작을 거절하고, 두 번의 수업으로 배운 무술과 원래 선택을 재개 후 대조합니다. 명목상 30분인 수련에도 기술 교습과 같은 속도·지능·근접전 보정을 적용합니다. 마지막 틱 이전에는 무술을 얻을 수 없습니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2666,7 +2681,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.150.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.149.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.151.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.150.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

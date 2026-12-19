@@ -490,6 +490,9 @@
 - Check new menu shortcuts through Session::key and both live clients.
   R restarts play even in a conversation. Save with a reward selected,
   then use Z to resume the lesson and verify that R still restarts.
+- Compare elapsed time and completed work separately for long lessons.
+  A lightly dressed student can lose speed in the cold. Verify both the
+  partial progress and the last tick through the normal campaign controls.
 - Place test donations on an accessible neighboring square. Initial
   item placement rejects the player's square. Pick up the physical item
   before donating it and verify the recipient's faction after loading.

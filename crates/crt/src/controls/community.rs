@@ -5,7 +5,7 @@ mod dialogue;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
-    community::{Npc, NpcAction},
+    community::{Npc, NpcAction, TeacherSkill, TeacherStyle},
     Freshness, World,
 };
 use dialogue::Reading;
@@ -140,6 +140,23 @@ fn wrap(text: &str, out: &mut Vec<String>) {
     }
 }
 
+/// The displayed rows, command replay and JSON all share one index.
+/// Native styles precede skills and keep the instructor's original order.
+pub(crate) struct LessonList<'a> {
+    pub styles: Vec<TeacherStyle<'a>>,
+    pub skills: Vec<TeacherSkill<'a>>,
+}
+
+impl LessonList<'_> {
+    pub fn len(&self) -> usize {
+        self.styles.len() + self.skills.len()
+    }
+
+    pub fn skill(&self, index: usize) -> Option<&TeacherSkill<'_>> {
+        self.skills.get(index.checked_sub(self.styles.len())?)
+    }
+}
+
 impl CommunityMenu {
     pub fn neighbors<'a>(world: &'a World) -> impl Iterator<Item = &'a Npc> {
         world.npcs().filter(move |npc| {
@@ -271,12 +288,19 @@ impl CommunityMenu {
                 || world.offers_lesson(npc.id, self.quest_index))
     }
 
+    pub(crate) fn lessons<'a>(world: &'a World, npc: &Npc) -> LessonList<'a> {
+        LessonList {
+            styles: world.teachable_styles(npc.id).unwrap_or_default(),
+            skills: world.teachable_skills(npc.id).unwrap_or_default(),
+        }
+    }
+
     fn len(&self, game: &Mission, npc: &Npc) -> usize {
         let world = &game.world;
         if self.input == CommunityInput::Train && world.pending_lesson(npc.id).is_some() {
             1
         } else if matches!(self.input, CommunityInput::Teach | CommunityInput::Train) {
-            world.teachable_skills(npc.id).map_or(0, |rows| rows.len())
+            Self::lessons(world, npc).len()
         } else if self.input.trade() {
             self.goods(world, npc).len()
         } else {
@@ -414,12 +438,19 @@ impl CommunityMenu {
                     .map(|t| t.skills.clone())
                     .unwrap_or_default();
                 if self.input == Train {
-                    let skill = game
-                        .world
-                        .teachable_skills(npc.id)
-                        .and_then(|rows| rows.get(self.index).map(|r| r.id.to_owned()))
-                        .context("no selected skill")?;
-                    NpcAction::Train { skills, skill }
+                    let list = Self::lessons(&game.world, npc);
+                    if let Some(row) = list.styles.get(self.index) {
+                        NpcAction::TrainStyle {
+                            skills,
+                            style: row.id.to_owned(),
+                        }
+                    } else {
+                        let row = list.skill(self.index).context("no selected lesson")?;
+                        NpcAction::Train {
+                            skills,
+                            skill: row.id.to_owned(),
+                        }
+                    }
                 } else if self.input == Volunteer {
                     NpcAction::Volunteer { skills }
                 } else {
@@ -786,12 +817,24 @@ impl Session<'_> {
             }
             if menu.input == CommunityInput::Train && world.pending_lesson(npc.id).is_some() {
                 let lesson = world.pending_lesson(npc.id).expect("pending");
-                info["selected_skill"] = json!(lesson.skill);
+                let key = if lesson.is_style() {
+                    "selected_style"
+                } else {
+                    "selected_skill"
+                };
+                info[key] = json!(lesson.subject_id());
                 info["remaining_moves"] = json!(world.lesson_duration(lesson));
             } else if matches!(menu.input, CommunityInput::Teach | CommunityInput::Train) {
-                let rows = world.teachable_skills(npc.id).unwrap_or_default();
-                info["selected_skill"] = json!(rows.get(menu.index).map(|row| row.id));
-                info["teachable_skills"] = json!(rows);
+                let list = CommunityMenu::lessons(world, npc);
+                if let Some(row) = list.styles.get(menu.index) {
+                    info["selected_style"] = json!(row.id);
+                } else {
+                    info["selected_skill"] = json!(list.skill(menu.index).map(|r| r.id));
+                }
+                if !list.styles.is_empty() {
+                    info["teachable_styles"] = json!(list.styles);
+                }
+                info["teachable_skills"] = json!(list.skills);
             }
             if menu.input.trade() {
                 info["goods"] = json!(menu.goods(world, npc));

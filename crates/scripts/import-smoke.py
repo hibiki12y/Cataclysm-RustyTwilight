@@ -24,6 +24,7 @@ CASES = {
     "powers": ("", "..", ["--magical-nights"]),
     "world": ("", ".", []),
     "followup": ('"c', '."na.', ["--seed", "42"]),
+    "style_lesson": ('a"yjz.' + '"z.' * 14, '"z.' * 21 + '"y', ["--seed", "42"]),
     "farm_lesson": ('a"yjz.', '"z."nc.', ["--seed", "42"]),
     "doctor": ('"c."n', 'a."nc.', ["--seed", "42"]),
     "empty_pockets": ('"a', ".", ["--seed", "42"]),
@@ -335,6 +336,36 @@ def check_farm_lesson(initial, continued):
         raise RuntimeError("farm lesson, second payment or faction changed on reload")
 
 
+def check_style_lesson(initial, continued):
+    """Finish karate after removing BN, preserving the active stance and manual."""
+    before, after = (frame["mission_lessons"]["1"] for frame in (initial, continued))
+    if not (
+        before["style"] == after["style"] == "style_karate"
+        # The cold slows the survivor during the first fifteen minutes.
+        and before["worked"] == 83760
+        and before["last_rate"] == 78
+        and before["finished_at"] is None
+        and after["worked"] == after["required"] == 180000
+        and after["finished_at"] == continued["elapsed_moves"] == 213600
+        and after["xp"] == 0
+        and "style_karate" not in initial["tactics"]["styles"]
+        and "style_karate" in continued["tactics"]["styles"]
+        and initial["tactics"]["style"] == continued["tactics"]["style"] == "style_judo"
+        and initial["inventory"]["manual_karate"]
+        == continued["inventory"]["manual_karate"]
+        == 1
+        and initial["training"]["experience"]
+        == continued["training"]["experience"]
+        == 88
+        and [row["id"] for row in continued["community"]["teachable_styles"]]
+        == ["style_wingchun", "style_aikido"]
+        and initial["npcs"][0]["credit"] == continued["npcs"][0]["credit"] == 0
+    ):
+        raise RuntimeError(
+            "style lesson, stance, instructor or inventory changed on reload"
+        )
+
+
 def check_world(binary, data, directory, source):
     """Resume one example and compare both the report and saved game to direct play."""
     folder = directory / "demo"
@@ -435,6 +466,8 @@ def check_world(binary, data, directory, source):
             )
         ):
             raise RuntimeError("overflowing medical supplies missed the floor")
+    if name == "style_lesson":
+        check_style_lesson(initial, continued)
     if name == "farm_lesson":
         check_farm_lesson(initial, continued)
     if name == "doctor":

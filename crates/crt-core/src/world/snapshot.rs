@@ -296,7 +296,7 @@ impl<'a> World<'a> {
         next.restore_mounts(s.mounts)?;
         next.restore_magic(s.magic.as_ref())?;
         next.restore_bionics(s.bionics.as_ref(), s.inventory.last_id)?;
-        next.restore_arts(s.arts.as_ref())?;
+        next.restore_arts(s.arts.as_ref(), s.community.as_ref())?;
         next.restore_tactics(s.tactics.as_ref())?;
         let revivals = next.restore_lifecycle(s.lifecycle.as_ref(), s.visited_zones())?;
         next.restore_settlement(s.settlement.as_ref(), s.visited_zones())?;

@@ -65,6 +65,8 @@ pub(super) struct EventState {
     standing: Option<standing::Standing>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lessons: Option<BTreeMap<u32, SkillLesson>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    taught_styles: Option<BTreeSet<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -321,6 +323,7 @@ impl World<'_> {
             payments: None,
             standing: None,
             lessons: None,
+            taught_styles: None,
         };
         for n in &c.state.npcs {
             if let Some(flags) = origin.residents.get(&n.template) {

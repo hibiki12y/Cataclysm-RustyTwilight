@@ -17,6 +17,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct MartialStyle {
     #[serde(skip)]
     pub(crate) buffs: Vec<Buff>,
+    /// Display text does not alter combat rules or earlier save fingerprints.
+    #[serde(skip)]
+    pub name: String,
     pub id: String,
     pub techniques: Vec<String>,
     #[serde(skip_serializing)]
@@ -242,6 +245,11 @@ impl MartialArts {
             self.techniques.insert(t.id.clone(), t);
         } else {
             let mut style: MartialStyle = serde_json::from_value(row.clone())?;
+            style.name = row["name"]
+                .as_str()
+                .or_else(|| row["name"]["str"].as_str())
+                .unwrap_or(&style.id)
+                .to_owned();
             style.read_buffs(&row)?;
             ensure!(!style.id.is_empty(), "missing martial art id");
             if let Some([requirement]) = row["autolearn"].as_array().map(Vec::as_slice) {

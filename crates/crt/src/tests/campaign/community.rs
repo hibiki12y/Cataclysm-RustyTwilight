@@ -9,6 +9,7 @@ mod mission_dialogue;
 mod payment;
 mod ranch_works;
 mod solar_array;
+mod style_training;
 mod teacher_skills;
 
 use super::*;

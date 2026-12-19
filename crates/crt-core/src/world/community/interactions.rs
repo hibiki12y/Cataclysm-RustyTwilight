@@ -25,6 +25,10 @@ pub enum NpcAction {
         skills: BTreeMap<String, u8>,
         skill: String,
     },
+    TrainStyle {
+        skills: BTreeMap<String, u8>,
+        style: String,
+    },
     ResumeLesson,
     Abandon,
     Buy(String),
@@ -230,7 +234,10 @@ impl World<'_> {
             next.lua_close_dialogue(id)?;
         }
         let resumes = action == NpcAction::ResumeLesson;
-        let trains = matches!(action, NpcAction::Train { .. });
+        let trains = matches!(
+            action,
+            NpcAction::Train { .. } | NpcAction::TrainStyle { .. }
+        );
         ensure!(!resumes || index == 0, "a lesson has no mission slot");
         next.npc_mut(id).select_quest(index)?;
         if !resumes {
@@ -271,6 +278,7 @@ impl World<'_> {
         let unpaid = matches!(action, NpcAction::Volunteer { .. });
         let lesson = match &action {
             NpcAction::Train { skill, .. } => Some(self.enroll_for(id, skill)?),
+            NpcAction::TrainStyle { style, .. } => Some(self.enroll_style(id, style)?),
             _ => None,
         };
         match action {
@@ -454,7 +462,8 @@ impl World<'_> {
             NpcAction::ResumeLesson => unreachable!("handled before the mission transaction"),
             NpcAction::Complete { skills }
             | NpcAction::Volunteer { skills }
-            | NpcAction::Train { skills, .. } => {
+            | NpcAction::Train { skills, .. }
+            | NpcAction::TrainStyle { skills, .. } => {
                 ensure!(
                     !unpaid || self.can_decline_payment(id, 0),
                     "no optional payment"

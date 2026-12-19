@@ -681,6 +681,9 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::MissionTraining {
                     game.world.enable_mission_training()?;
                 }
+                if self.campaign_rules >= CampaignRules::StyleTraining {
+                    game.world.enable_style_training()?;
+                }
             }
             if self.wandering_hordes {
                 game.world.enable_hordes()?;

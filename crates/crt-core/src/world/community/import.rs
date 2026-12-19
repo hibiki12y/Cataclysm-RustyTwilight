@@ -137,11 +137,15 @@ impl World<'_> {
                 .context("unknown BN NPC class")?
                 .clone();
             class.shop = None;
+            let state = row.state.as_ref();
+            let styles = state.map_or(&[][..], |s| s.styles.as_slice());
+            ensure!(
+                styles.iter().all(|id| catalog.martial_style(id).is_some()),
+                "missing resident martial art"
+            );
             class.teacher = super::teachers::Teacher::saved(
-                row.state
-                    .as_ref()
-                    .map(|s| s.skills.clone())
-                    .unwrap_or_default(),
+                state.map(|s| s.skills.clone()).unwrap_or_default(),
+                styles.to_vec(),
             );
             class.strength = [i16::try_from(row.strength)? - 8; 2];
             ensure!(
@@ -251,6 +255,8 @@ pub(in crate::world) struct ResidentState {
     pub owed: i32,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skills: BTreeMap<String, u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub styles: Vec<String>,
     pub weapon: Vec<StartingItem>,
     pub worn: Vec<StartingItem>,
     pub carried: Vec<StartingItem>,
@@ -267,6 +273,17 @@ impl ResidentState {
                 && (-200..=200).contains(&self.health)
                 && (-200..=250).contains(&self.stimulant)
                 && self.weapon.len() <= 1
+                && self.styles.len() <= 4096
+                && self
+                    .styles
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    == self.styles.len()
+                && self
+                    .styles
+                    .iter()
+                    .all(|id| !matches!(id.as_str(), "style_none" | "style_kicks"))
                 && self.skills.len() <= 4096
                 && self.skills.iter().all(|(id, level)| {
                     !id.is_empty()

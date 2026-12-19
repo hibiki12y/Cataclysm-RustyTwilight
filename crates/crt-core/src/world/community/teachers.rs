@@ -53,12 +53,15 @@ pub(super) struct Teacher {
     bonus: BTreeMap<String, Distribution>,
     // Even an empty imported list supersedes the class and barter rolls.
     saved: Option<BTreeMap<String, u8>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    styles: Vec<String>,
 }
 
 impl Teacher {
-    pub(super) fn saved(levels: BTreeMap<String, u8>) -> Self {
+    pub(super) fn saved(levels: BTreeMap<String, u8>, styles: Vec<String>) -> Self {
         Self {
             saved: Some(levels),
+            styles,
             ..Self::default()
         }
     }
@@ -115,6 +118,14 @@ pub struct TeacherSkill<'a> {
     pub student: u8,
 }
 
+/// BN offers unlearned styles before ordinary skills, in the order in
+/// which the resident learned them. A style has no numeric skill level.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct TeacherStyle<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+}
+
 impl World<'_> {
     pub fn enable_teacher_skills(&mut self, seed: u64) -> Result<()> {
         let c = self.community.as_mut().context("community disabled")?;
@@ -137,6 +148,25 @@ impl World<'_> {
             .as_ref()
             .and_then(|c| c.teacher_seed)
             .is_some()
+    }
+
+    pub fn teachable_styles(&self, id: u32) -> Option<Vec<TeacherStyle<'_>>> {
+        let c = self.community.as_ref()?;
+        self.can_talk(id).ok()?;
+        if !self.style_training_enabled() {
+            return None;
+        }
+        Some(
+            c.teacher_styles(self.npc(id)?)?
+                .iter()
+                .filter(|id| !self.knows_style(id) && !self.studying_style(id))
+                .filter_map(|id| self.map.catalog().martial_style(id))
+                .map(|s| TeacherStyle {
+                    id: &s.id,
+                    name: &s.name,
+                })
+                .collect(),
+        )
     }
 
     /// Match npc::skills_offered_to. Never substitute a class for an
@@ -162,6 +192,12 @@ impl World<'_> {
 }
 
 impl super::Community {
+    pub(super) fn teacher_styles(&self, npc: &super::Npc) -> Option<&[String]> {
+        self.teacher_seed?;
+        let class = &self.data.templates().get(&npc.template)?.class;
+        Some(&self.data.classes().get(class)?.teacher.styles)
+    }
+
     /// The live menu and the event validator must draw every skill in the
     /// same order, including entries hidden after the student levels up.
     pub(super) fn teacher_levels(

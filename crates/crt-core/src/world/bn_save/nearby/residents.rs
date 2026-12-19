@@ -71,6 +71,39 @@ fn resident_skills(row: &Value) -> Result<BTreeMap<String, u8>> {
     Ok(skills)
 }
 
+/// The legacy array wins even when empty. Keep the teacher's order and
+/// omit the two built-in stances that are already available to everyone.
+fn resident_styles(row: &Value, inventory: &mut Inventory<'_>) -> Result<Vec<String>> {
+    let Some(raw) = row
+        .get("ma_styles")
+        .or_else(|| row["martial_arts_data"].get("ma_styles"))
+    else {
+        return Ok(Vec::new());
+    };
+    let rows = raw.as_array().context("invalid BN resident martial arts")?;
+    ensure!(rows.len() <= 4096, "too many BN resident martial arts");
+    let mut seen = std::collections::BTreeSet::new();
+    let mut styles = Vec::new();
+    for entry in rows {
+        let id = entry.as_str().context("invalid BN resident martial art")?;
+        ensure!(
+            !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control),
+            "invalid BN resident martial art id"
+        );
+        if matches!(id, "style_none" | "style_kicks") || !seen.insert(id) {
+            continue;
+        }
+        if inventory.data.martial_style(id).is_some() {
+            styles.push(id.to_owned());
+        } else {
+            inventory
+                .warnings
+                .insert("Unknown NPC martial arts were omitted.".into());
+        }
+    }
+    Ok(styles)
+}
+
 impl ResidentState {
     pub(super) fn read(
         n: &Value,
@@ -113,6 +146,7 @@ impl ResidentState {
             stimulant: raw.stim,
             owed: raw.op_of_u.owed,
             skills: resident_skills(n)?,
+            styles: resident_styles(n, inventory)?,
             worn: vec![],
             weapon: vec![],
             carried: vec![],

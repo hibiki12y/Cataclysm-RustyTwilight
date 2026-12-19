@@ -96,6 +96,24 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    pub(super) fn knows_style(&self, id: &str) -> bool {
+        self.arts
+            .as_ref()
+            .is_some_and(|arts| arts.known.contains(id))
+    }
+
+    /// ACT_TRAIN adds the style without selecting it, consuming a book
+    /// or resetting the current attack and stance.
+    pub(super) fn finish_style_lesson(&mut self, id: &str) -> Result<()> {
+        ensure!(
+            self.map.catalog().martial_style(id).is_some(),
+            "unknown martial art"
+        );
+        let arts = self.arts.as_mut().context("martial arts disabled")?;
+        ensure!(arts.known.insert(id.to_owned()), "style already known");
+        Ok(())
+    }
+
     /// Read a carried manual for one chapter. An interrupted chapter
     /// advances the clock but never grants the style or consumes the book.
     pub fn study_martial_manual(&mut self, id: u64) -> Result<bool> {
@@ -117,6 +135,10 @@ impl<'a> World<'a> {
         ensure!(
             self.hp > 0 && !arts.known.contains(&style.id),
             "style already known"
+        );
+        ensure!(
+            !self.studying_style(&style.id),
+            "already studying this style with a teacher"
         );
         let timed = self.rpg_traits_enabled();
         let moves = u32::from(def.study_minutes.unwrap_or(10))
@@ -547,7 +569,11 @@ impl<'a> World<'a> {
         true
     }
 
-    pub(super) fn restore_arts(&mut self, saved: Option<&Arts>) -> Result<()> {
+    pub(super) fn restore_arts(
+        &mut self,
+        saved: Option<&Arts>,
+        community: Option<&super::community::State>,
+    ) -> Result<()> {
         let Some(saved) = saved else {
             ensure!(self.arts.is_none(), "missing martial art state");
             return Ok(());
@@ -585,6 +611,10 @@ impl<'a> World<'a> {
                 minutes * 60 * u64::from(MOVES_PER_TURN)
             };
             spent = spent.checked_add(cost).context("study time overflow")?;
+        }
+        if let Some(c) = community {
+            let study = c.restore_taught_styles(&mut known, data)?;
+            spent = spent.checked_add(study).context("study time overflow")?;
         }
         ensure!(
             spent <= self.elapsed_moves,

@@ -163,8 +163,9 @@ pub enum CampaignRules {
     FarmWorksites,
     LumbermillWorksites,
     RanchWorks,
-    #[default]
     SolarArray,
+    #[default]
+    StyleTraining,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

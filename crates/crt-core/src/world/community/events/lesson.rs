@@ -1,20 +1,25 @@
-//! A reward lesson uses the giver's live skill, completes the selected
+//! A reward lesson uses a skill or style the giver knows, completes the selected
 //! assignment once and consumes activity time. A later study period only
 //! advances that lesson. It never reports the replacement quest.
 use super::{EventState, MissionDefinition, Phase, Step, World};
 use crate::{character::Training, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SESSION: u32 = 30 * MOVES_PER_TURN;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(in crate::world::community) struct Enrollment {
-    skill: String,
-    student: u8,
-    teacher: u8,
+#[serde(untagged, deny_unknown_fields)]
+pub(in crate::world::community) enum Enrollment {
+    Skill {
+        skill: String,
+        student: u8,
+        teacher: u8,
+    },
+    Style {
+        style: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -32,12 +37,10 @@ pub(in crate::world::community) struct Study {
 /// Work is measured in activity moves. Wall time is charged separately
 /// according to the survivor's speed, intelligence and melee skill.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct SkillLesson {
     pub mission: String,
-    pub skill: String,
-    pub teacher: u8,
-    pub student: u8,
+    #[serde(flatten, serialize_with = "Enrollment::write_progress")]
+    subject: Enrollment,
     pub required: u32,
     pub worked: u32,
     pub xp: u32,
@@ -48,24 +51,58 @@ pub struct SkillLesson {
 }
 
 impl Enrollment {
+    // The event and progress records in v0.146 wrote the two levels in
+    // opposite orders. Preserve both byte sequences for save checksums.
+    fn write_progress<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        match self {
+            Self::Skill {
+                skill,
+                teacher,
+                student,
+            } => {
+                let mut map = serializer.serialize_map(Some(3))?;
+                map.serialize_entry("skill", skill)?;
+                map.serialize_entry("teacher", teacher)?;
+                map.serialize_entry("student", student)?;
+                map.end()
+            }
+            Self::Style { .. } => self.serialize(serializer),
+        }
+    }
+
     fn required(&self) -> Option<u32> {
-        if self.student >= self.teacher || self.student >= 10 {
+        let Self::Skill {
+            student, teacher, ..
+        } = *self
+        else {
+            return Some(30 * 60 * MOVES_PER_TURN);
+        };
+        if student >= teacher || student >= 10 {
             return None;
         }
-        (60 + 30 * u32::from(self.student))
-            .checked_sub(u32::from(self.teacher))
+        (60 + 30 * u32::from(student))
+            .checked_sub(u32::from(teacher))
             .filter(|&s| s > 0)
             .map(|s| s * MOVES_PER_TURN)
     }
 
     pub(super) fn matches_student(&self, training: Option<&Training>) -> bool {
-        training.is_some_and(|t| self.student <= t.level(&self.skill))
+        training.is_some_and(|t| match self {
+            Self::Skill { student, skill, .. } => *student <= t.level(skill),
+            Self::Style { .. } => true,
+        })
     }
 
     pub(super) fn matches_teacher(&self, c: &super::super::Community, npc: &super::Npc) -> bool {
-        c.teacher_levels(npc).is_some_and(|mut rows| {
-            rows.any(|(id, _, level)| id == self.skill && level == self.teacher)
-        })
+        match self {
+            Self::Skill { teacher, skill, .. } => c.teacher_levels(npc).is_some_and(|mut rows| {
+                rows.any(|(id, _, level)| id == skill && level == *teacher)
+            }),
+            Self::Style { style } => c
+                .teacher_styles(npc)
+                .is_some_and(|list| list.contains(style)),
+        }
     }
 }
 
@@ -80,7 +117,14 @@ impl Study {
         awards: &mut BTreeMap<(String, u8), u64>,
     ) -> Result<()> {
         let student = training.context("lesson without training")?;
-        let level = student.level(&lesson.skill);
+        let Enrollment::Skill { skill, .. } = &lesson.subject else {
+            ensure!(
+                self.level == 0 && self.melee <= student.level("melee") && lesson.xp == 0,
+                "invalid martial arts lesson"
+            );
+            return Ok(());
+        };
+        let level = student.level(skill);
         ensure!(
             self.level <= level && self.melee <= student.level("melee"),
             "lesson exceeds current skills"
@@ -88,9 +132,7 @@ impl Study {
         if lesson.xp > 0 {
             // Earlier levels already contributed to a promotion. At the
             // current level, exercise from every lesson must still be present.
-            let awarded = awards
-                .entry((lesson.skill.clone(), self.level))
-                .or_default();
+            let awarded = awards.entry((skill.clone(), self.level)).or_default();
             *awarded = awarded
                 .checked_add(u64::from(lesson.xp))
                 .context("lesson XP overflow")?;
@@ -98,7 +140,7 @@ impl Study {
                 ensure!(
                     student
                         .practice
-                        .get(&lesson.skill)
+                        .get(skill)
                         .is_some_and(|&xp| u64::from(xp) >= *awarded),
                     "missing lesson exercise"
                 );
@@ -109,6 +151,25 @@ impl Study {
 }
 
 impl SkillLesson {
+    pub fn subject_id(&self) -> &str {
+        match &self.subject {
+            Enrollment::Skill { skill, .. } => skill,
+            Enrollment::Style { style } => style,
+        }
+    }
+
+    pub fn is_style(&self) -> bool {
+        matches!(self.subject, Enrollment::Style { .. })
+    }
+
+    fn session_limit(&self) -> u32 {
+        if self.is_style() {
+            60 * MOVES_PER_TURN
+        } else {
+            SESSION
+        }
+    }
+
     pub fn remaining(&self) -> u32 {
         self.required.saturating_sub(self.worked)
     }
@@ -134,12 +195,15 @@ impl SkillLesson {
 
     fn apply(&mut self, at: u64, work: Study) -> Result<()> {
         let rate = Self::rate(work.speed, work.intelligence, work.melee);
-        let limit = self.duration(rate).min(SESSION);
+        let limit = self.duration(rate).min(self.session_limit());
+        let valid_level = match self.subject {
+            Enrollment::Skill { student, .. } => (student..=10).contains(&work.level),
+            Enrollment::Style { .. } => work.level == 0,
+        };
         ensure!(
             self.finished_at.is_none()
                 && at > self.started_at
-                && work.level >= self.student
-                && work.level <= 10
+                && valid_level
                 && work.speed > 0
                 && work.speed <= 100_000
                 && (1..=20).contains(&work.intelligence)
@@ -161,7 +225,7 @@ impl SkillLesson {
                 at.checked_add(u64::from(work.elapsed))
                     .context("invalid training time")?,
             );
-            if work.level < 10 {
+            if !self.is_style() && work.level < 10 {
                 self.xp = 100 * (u32::from(work.level) + 1);
             }
         }
@@ -184,11 +248,22 @@ impl EventState {
                     .map_or(true, |l| l.finished_at.is_some()),
             "no training reward"
         );
+        if let Enrollment::Style { style } = choice {
+            let learned = self
+                .taught_styles
+                .as_ref()
+                .context("style training disabled")?;
+            ensure!(
+                !learned.contains(style)
+                    && !lessons
+                        .values()
+                        .any(|l| l.is_style() && l.subject_id() == style),
+                "duplicate martial art lesson"
+            );
+        }
         let lesson = SkillLesson {
             mission: def.id.clone(),
-            skill: choice.skill.clone(),
-            teacher: choice.teacher,
-            student: choice.student,
+            subject: choice.clone(),
             required: choice.required().context("invalid lesson")?,
             worked: 0,
             xp: 0,
@@ -216,6 +291,15 @@ impl EventState {
             "invalid lesson owner"
         );
         lesson.apply(event.at, work)?;
+        if lesson.is_style() && lesson.finished_at.is_some() {
+            ensure!(
+                self.taught_styles
+                    .as_mut()
+                    .context("style training disabled")?
+                    .insert(lesson.subject_id().to_owned()),
+                "duplicate martial art"
+            );
+        }
         event
             .at
             .checked_add(u64::from(work.elapsed))
@@ -238,6 +322,53 @@ impl World<'_> {
         );
         events.lessons = c.data.0.training_reward.then(BTreeMap::new);
         Ok(())
+    }
+
+    pub fn enable_style_training(&mut self) -> Result<()> {
+        ensure!(
+            self.arts.is_some() && self.elapsed_moves == 0 && self.teacher_skills_enabled(),
+            "missing martial arts instructors"
+        );
+        let state = &mut self.community.as_mut().expect("instructors enabled").state;
+        let events = state.events.as_mut().context("missing mission events")?;
+        ensure!(
+            events.history.is_empty() && events.taught_styles.is_none(),
+            "invalid style lesson setup"
+        );
+        events.taught_styles = events.lessons.is_some().then(BTreeSet::new);
+        Ok(())
+    }
+
+    pub(in crate::world::community) fn style_training_enabled(&self) -> bool {
+        self.community
+            .as_ref()
+            .and_then(|c| c.state.events.as_ref())
+            .is_some_and(|e| e.taught_styles.is_some())
+    }
+
+    pub(in crate::world) fn studying_style(&self, style: &str) -> bool {
+        self.lessons().is_some_and(|lessons| {
+            lessons
+                .values()
+                .any(|l| l.finished_at.is_none() && l.is_style() && l.subject_id() == style)
+        })
+    }
+
+    pub(in crate::world::community) fn enroll_style(
+        &self,
+        id: u32,
+        style: &str,
+    ) -> Result<Enrollment> {
+        ensure!(
+            self.offers_lesson(id, 0)
+                && self
+                    .teachable_styles(id)
+                    .is_some_and(|rows| rows.iter().any(|s| s.id == style)),
+            "unavailable style lesson"
+        );
+        Ok(Enrollment::Style {
+            style: style.to_owned(),
+        })
     }
 
     fn lessons(&self) -> Option<&BTreeMap<u32, SkillLesson>> {
@@ -276,11 +407,14 @@ impl World<'_> {
             && self
                 .npc_quest_at(id, index)
                 .is_some_and(|d| d.generic_rewards)
-            && self.teachable_skills(id).is_some_and(|rows| {
-                rows.iter().any(|r| {
-                    r.student < 10 && 60 + 30 * u32::from(r.student) > u32::from(r.teacher)
-                })
-            })
+            && (self
+                .teachable_styles(id)
+                .is_some_and(|rows| !rows.is_empty())
+                || self.teachable_skills(id).is_some_and(|rows| {
+                    rows.iter().any(|r| {
+                        r.student < 10 && 60 + 30 * u32::from(r.student) > u32::from(r.teacher)
+                    })
+                }))
     }
 
     pub(in crate::world::community) fn enroll_for(
@@ -293,7 +427,7 @@ impl World<'_> {
             .teachable_skills(id)
             .and_then(|rows| rows.into_iter().find(|r| r.id == skill))
             .context("unknown teacher skill")?;
-        let choice = Enrollment {
+        let choice = Enrollment::Skill {
             skill: skill.to_owned(),
             student: row.student,
             teacher: row.teacher,
@@ -311,7 +445,7 @@ impl World<'_> {
     ) -> Result<()> {
         self.can_talk(id)?;
         let lesson = self.pending_lesson(id).context("no unfinished lesson")?;
-        let skill = lesson.skill.clone();
+        let subject = lesson.subject.clone();
         let mission = lesson.mission.clone();
         let speed = self.speed();
         let intelligence = self.effective_intelligence(
@@ -325,7 +459,7 @@ impl World<'_> {
         let melee = self.skill("melee");
         let moves = lesson
             .duration(SkillLesson::rate(speed, intelligence, melee))
-            .min(SESSION);
+            .min(lesson.session_limit());
         let at = self.elapsed_moves;
         self.reset_aim();
         self.running = false;
@@ -334,7 +468,10 @@ impl World<'_> {
             elapsed: u32::try_from(self.elapsed_moves - at)?,
             speed,
             intelligence,
-            level: self.skill(&skill),
+            level: match &subject {
+                Enrollment::Skill { skill, .. } => self.skill(skill),
+                Enrollment::Style { .. } => 0,
+            },
             melee,
             interrupted: !finished,
             after_report,
@@ -359,8 +496,14 @@ impl World<'_> {
             .expect("lesson");
         events.study_step(&step, work)?;
         events.history.push(step);
-        if self.pending_lesson(id).is_none() && work.level < 10 {
-            self.finish_skill_lesson(&skill, work.level)?;
+        if self.pending_lesson(id).is_none() {
+            match subject {
+                Enrollment::Style { style } => self.finish_style_lesson(&style)?,
+                Enrollment::Skill { skill, .. } if work.level < 10 => {
+                    self.finish_skill_lesson(&skill, work.level)?;
+                }
+                Enrollment::Skill { .. } => {}
+            }
         }
         Ok(())
     }
@@ -413,12 +556,55 @@ impl World<'_> {
     }
 }
 
+impl super::super::State {
+    /// Membership is checked again by replaying every report and study
+    /// interval. Retain earlier awards when a teacher starts another class.
+    pub(in crate::world) fn restore_taught_styles(
+        &self,
+        known: &mut BTreeSet<String>,
+        data: &crate::Catalog,
+    ) -> Result<u64> {
+        let Some(events) = &self.events else {
+            return Ok(0);
+        };
+        if let Some(styles) = &events.taught_styles {
+            for style in styles {
+                ensure!(
+                    data.martial_style(style).is_some() && known.insert(style.clone()),
+                    "unknown or duplicate taught style"
+                );
+            }
+            if let Some(lessons) = &events.lessons {
+                for pending in lessons
+                    .values()
+                    .filter(|l| l.is_style() && l.finished_at.is_none())
+                {
+                    ensure!(
+                        !known.contains(pending.subject_id()),
+                        "pending style already known"
+                    );
+                }
+            }
+        }
+        // Manual study and an instructor's session cannot occupy the same time.
+        events
+            .history
+            .iter()
+            .try_fold(0u64, |total, event| match event.phase {
+                Phase::Study(work) => total
+                    .checked_add(u64::from(work.elapsed))
+                    .context("excessive lesson time"),
+                _ => Ok(total),
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn lesson(student: u8) -> SkillLesson {
-        let enrollment = Enrollment {
+        let enrollment = Enrollment::Skill {
             skill: "speech".into(),
             student,
             teacher: 5,
@@ -426,9 +612,7 @@ mod tests {
         SkillLesson {
             mission: "job".into(),
             required: enrollment.required().unwrap(),
-            skill: enrollment.skill,
-            teacher: enrollment.teacher,
-            student,
+            subject: enrollment,
             worked: 0,
             xp: 0,
             started_at: 0,
@@ -436,6 +620,68 @@ mod tests {
             finished_at: None,
             last_rate: None,
         }
+    }
+
+    /// A new reader must reserialize both legacy records in their original
+    /// byte order. Mixing a style and a skill cannot stand for either one.
+    #[test]
+    fn style_training_preserves_legacy_lesson_checksums() {
+        let original = lesson(1);
+        let text = r#"{"mission":"job","skill":"speech","teacher":5,"student":1,"required":8500,"worked":0,"xp":0,"started_at":0,"last_session":null,"finished_at":null,"last_rate":null}"#;
+        assert_eq!(serde_json::to_string(&original).unwrap(), text);
+        assert_eq!(serde_json::from_str::<SkillLesson>(text).unwrap(), original);
+        assert_eq!(
+            serde_json::to_string(&original.subject).unwrap(),
+            r#"{"skill":"speech","student":1,"teacher":5}"#
+        );
+        for extra in [r#""style":"style_judo","#, r#""bad":true,"#] {
+            let mixed = text.replacen('{', &format!("{{{extra}"), 1);
+            assert!(serde_json::from_str::<SkillLesson>(&mixed).is_err());
+        }
+        let mut style = original;
+        style.subject = Enrollment::Style {
+            style: "style_karate".into(),
+        };
+        style.required = style.subject.required().unwrap();
+        assert_eq!(style.required, 180000);
+        let row = serde_json::to_value(&style).unwrap();
+        assert_eq!(row["style"], "style_karate");
+        for field in ["skill", "teacher", "student"] {
+            assert!(row.get(field).is_none());
+        }
+        assert_eq!(serde_json::from_value::<SkillLesson>(row).unwrap(), style);
+    }
+
+    /// The final interrupted tick gives neither a style nor skill XP.
+    /// Repeating just that tick completes the thirty-minute activity.
+    #[test]
+    fn style_training_waits_for_the_last_native_tick() {
+        let mut l = lesson(0);
+        l.subject = Enrollment::Style {
+            style: "style_wingchun".into(),
+        };
+        l.required = l.subject.required().unwrap();
+        let mut work = Study {
+            elapsed: 6000,
+            speed: 100,
+            intelligence: 8,
+            level: 0,
+            melee: 0,
+            interrupted: false,
+            after_report: false,
+        };
+        for period in 0..29 {
+            l.apply(100 + period * 6000, work).unwrap();
+            assert_eq!(l.finished_at, None);
+        }
+        work.interrupted = true;
+        l.apply(174100, work).unwrap();
+        assert_eq!((l.remaining(), l.finished_at, l.xp), (100, None, 0));
+        work.elapsed = 100;
+        work.interrupted = false;
+        l.apply(180100, work).unwrap();
+        assert_eq!((l.remaining(), l.finished_at, l.xp), (0, Some(180200), 0));
+        assert!(l.apply(180200, work).is_err());
     }
 
     /// Replay the 16 do_turn measurements from BN ACT_TRAIN with a

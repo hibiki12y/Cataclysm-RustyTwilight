@@ -258,7 +258,7 @@ fn mission_training_keeps_the_selected_row_and_awards_xp_once() {
     let run = resume(&run);
     let w = &run.mission.world;
     let pending = w.pending_lesson(1).unwrap();
-    assert_eq!(pending.skill, skill);
+    assert_eq!(pending.subject_id(), skill);
     assert_eq!(pending.xp, 0);
     assert_eq!(w.elapsed_moves(), paid.mission.world.elapsed_moves() + 3000);
     assert_eq!(w.mission_rewards(), paid.mission.world.mission_rewards());

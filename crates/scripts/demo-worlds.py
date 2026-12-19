@@ -594,13 +594,27 @@ def doctor(world):
     submap(world)
 
 
-def farm_lesson(world):
+def farm_lesson(world, *, martial=False):
     """One step onto a farm satisfies two different BN travel predicates."""
+    student = {}
+    if martial:
+        student.update(
+            martial_arts_data=dict(
+                ma_styles=["style_none", "style_kicks", "style_judo"],
+                style_selected="style_judo",
+            ),
+            skills=dict(
+                melee=dict(level=0, exercise=27), unarmed=dict(level=0, exercise=61)
+            ),
+            worn=[item("backpack")],
+            inv=[item("manual_karate")],
+        )
     character(
         world / "test.sav",
         turn=43200,
         active_mission=3,
         active_missions=[2, 3],
+        **student,
     )
     jobs = dict(npc_id=2, player_id=1, status="in_progress", deadline=0)
     farm = dict(jobs, uid=3, type_id="MISSION_REACH_FARM_HOUSE", value=60000)
@@ -629,6 +643,18 @@ def farm_lesson(world):
         inv=[],
         body=dict(torso=dict(hp_cur=83, hp_max=87)),
     )
+    if martial:
+        guide["martial_arts_data"] = dict(
+            ma_styles=[
+                "style_none",
+                "style_kicks",
+                "style_wingchun",
+                "style_judo",
+                "style_karate",
+                "style_aikido",
+            ],
+            style_selected="style_karate",
+        )
     layers = [[["field", 180 * 180]]] * 21
     start = 100 * 180 + 98
     layers[10] = [
@@ -939,6 +965,7 @@ def main():
         doctor(dest / "doctor")
         empty_pockets(dest / "empty_pockets")
         farm_lesson(dest / "farm_lesson")
+        farm_lesson(dest / "style_lesson", martial=True)
         workstation(dest / "workstation")
         workstation(dest / "border", across_border=True)
         missions(dest / "world", False)
