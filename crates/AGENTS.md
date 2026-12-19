@@ -310,3 +310,13 @@
 - Place test food on a neighboring ground square. To compare a carried
   serving with a frozen one, pick up just one vessel and include the
   pickup's actual elapsed moves in the expected rot.
+- Test actual arrow events on a homestead tile and a number ending
+  in zero in Lua menus. Preserve P for saving and try both 0Y and
+  legacy 0p for the targeted purifier.
+- On a field assignment near a resident, keep J and K out of the hidden
+  dialogue. Verify an affected save still reopens after resaving.
+- When testing a full mana bar, clear its saved remainder. A full
+  reserve with fractional regeneration is invalid.
+- Test cancellation after a numeric choice on both a short Lua menu
+  and a list with ten or more entries. Check the on-screen hint, then
+  enter row 10 and cancel without committing a command or spending time.

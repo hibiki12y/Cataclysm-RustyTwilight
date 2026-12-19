@@ -199,6 +199,7 @@ impl World<'_> {
             r.shared_kills = None;
             r.trait_rules = None;
             r.traits = None;
+            r.level_scaling = None;
         }
         Ok(())
     }
@@ -212,6 +213,7 @@ impl World<'_> {
         if let Some(r) = self.lua_session.as_mut().and_then(|s| s.rpg.as_mut()) {
             r.trait_rules = None;
             r.traits = None;
+            r.level_scaling = None;
         }
         Ok(())
     }
@@ -224,7 +226,20 @@ impl World<'_> {
         );
         if let Some(r) = self.lua_session.as_mut().and_then(|s| s.rpg.as_mut()) {
             r.traits = None;
+            r.level_scaling = None;
             r.trait_rules = Some(self.map.catalog().rpg_trait_rules()?);
+        }
+        Ok(())
+    }
+
+    /// Keep the original menu and full level bonuses in older campaigns.
+    pub fn use_legacy_rpg_scaling(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0,
+            "RPG rules require an unmodified start"
+        );
+        if let Some(r) = self.lua_session.as_mut().and_then(|s| s.rpg.as_mut()) {
+            r.level_scaling = None;
         }
         Ok(())
     }

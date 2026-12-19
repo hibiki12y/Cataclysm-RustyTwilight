@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Create small, synthetic BN v30 inputs for the CRT README examples.
+
+Run from the checkout with a new output path, for example
+    python3 crates/scripts/demo-worlds.py demo
+    cargo run --locked -- --import-bn demo/player.sav --character-info
+    cargo run --locked -- --import-bn-world demo/trap/test.sav --seed 8 --replay '|6y.'
+The examples use ordinary map files and require no SQLite database or BN installation.
+Keep CRT checkpoints outside the generated worlds.
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+
+CHARACTER = "#Q1JUIEV4cGxvcmVy.sav"  # BN's encoded filename for CRT Explorer
+
+
+def write(path, data):
+    """Only write new files. BN version headers belong to saves and overmaps."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as output:
+        if path.suffix != ".map":
+            output.write("# version 30\n")
+        json.dump(data, output, ensure_ascii=False)
+        output.write("\n")
+
+
+def character(path, position=(2400, 2400, 0), monsters=(), **traits):
+    player = dict(
+        id=1,
+        name="CRT Explorer",
+        abs_pos=position,
+        str_max=8,
+        dex_max=8,
+        int_max=8,
+        per_max=8,
+        stamina=8000,
+        **traits,
+    )
+    write(path, dict(turn=0, player=player, active_monsters=monsters))
+
+
+def submap(world, x=200, y=200, z=0, terrain=(("t_floor", 144),), **features):
+    """Each example needs at most one 12×12 submap per 24×24 overmap tile."""
+    tile_x, tile_y = x // 2, y // 2
+    folder = world / "maps" / f"{tile_x // 32}.{tile_y // 32}.{z}"
+    chunk = dict(version=30, coordinates=[x, y, z], terrain=terrain, **features)
+    write(folder / f"{tile_x}.{tile_y}.{z}.map", [chunk])
+
+
+def overmap(world, **features):
+    write(world / "o.0.0", dict(layers=[[["field", 180 * 180]]] * 21, **features))
+
+
+def item(name, content=None, **properties):
+    if content is not None:
+        properties["contents"] = {"items": [content]}
+    return dict(typeid=name, **properties)
+
+
+def survivors(root):
+    for name in ["player.sav", "glock_19.sav"]:
+        character(
+            root / name,
+            weapon=item("glock_19", item("glockmag", item("9mm", charges=7))),
+            martial_arts_data=dict(ma_styles=["style_boxing"], style_selected="style_boxing"),
+        )
+    character(
+        root / "powers.sav",
+        traits=["QUICK"],
+        mutations={"QUICK": {}, "NIGHTVISION": {}},
+        my_bionics=[
+            dict(id="bio_power_storage"),
+            dict(id="bio_power_storage"),
+            dict(id="bio_batteries"),
+            dict(id="bio_flashlight", powered=True, charge=1),
+        ],
+        power_level="12 kJ",
+        max_power_level="200 kJ",
+        learned_recipes=["cattail_jelly"],
+        magic=dict(mana=613, spellbook=[dict(id="magic_missile", xp=5332)]),
+    )
+
+
+def bicycle():
+    def part(name, base, dx=0, **extra):
+        return dict(id=name, base=item(base), mount_dx=dx, mount_dy=0, **extra)
+
+    return dict(
+        type="bicycle",
+        owner="your_followers",
+        posx=5,
+        posy=6,
+        faceDir=0,
+        parts=[
+            part("xlframe_vertical_2", "xlframe"),
+            part("saddle_pedal", "saddle"),
+            part("foot_pedals", "foot_crank"),
+            part("wheel_bicycle", "wheel_bicycle", 1),
+            part("wheel_bicycle_rear", "wheel_bicycle", -1),
+            part("basketsm_bike_rear", "bike_basket", -1, items=[item("rock", charges=1)]),
+        ],
+    )
+
+
+def traps(root):
+    for name in ["trap", "wheel", "hatch"]:
+        world = root / name
+        inventory = {}
+        if name == "hatch":
+            inventory = dict(worn=[item("backpack")], inv=[item("manhack_hatch")])
+        character(world / "test.sav", (-7, -7, 0), **inventory)
+    submap(root / "trap", -1, -1, traps=[[6, 5, "tr_nailboard"]])
+    submap(
+        root / "wheel",
+        -1,
+        -1,
+        terrain=[["t_pavement", 144]],
+        vehicles=[bicycle()],
+        traps=[[7, 6, "tr_nailboard"]],
+    )
+    submap(root / "hatch", -1, -1, terrain=[["t_dirt", 144]])
+
+
+def zombie():
+    return dict(
+        typeid="mon_zombie",
+        pos_abs=[2400, 2401, 0],
+        effects={"stunned": {"12": dict(eff_type="stunned", bp="num_bp", duration=7, intensity=1)}},
+        hp=41,
+        speed=73,
+        special_attacks={
+            "GRAB": dict(cooldown=0, enabled=False),
+            "bite": dict(cooldown=4, enabled=True),
+        },
+    )
+
+
+def missions(world, badge):
+    """Link avatar history, NPC assignments and master records using BN mission ids."""
+
+    def job(uid, name, status="in_progress", deadline=0):
+        return dict(
+            uid=uid,
+            type_id="MISSION_" + name,
+            status=status,
+            npc_id=2,
+            player_id=-1 if status == "yet_to_start" else 1,
+            deadline=deadline,
+        )
+
+    # A timed mission without a deadline is imported as history only.
+    jobs = [job(2, "GET_ANTIBIOTICS", deadline=4_002_126)]
+    assigned = [2]
+    extra = {}
+    if badge:
+        assigned.append(3)
+        jobs.extend(
+            [
+                job(1, "LEARN_ABOUT_CATTAIL_JELLY", "yet_to_start"),
+                job(3, "GET_DEPUTY_BADGE"),
+                job(4, "GET_BLACK_BOX", "success"),
+                job(5, "EVAC_SMOKER_GET_CIGARETTES", "failure"),
+            ]
+        )
+        extra = dict(
+            completed_missions=[4],
+            failed_missions=[5],
+            worn=[item("backpack")],
+            inv=[item("badge_deputy")],
+        )
+    character(
+        world / CHARACTER,
+        active_mission=2,
+        active_missions=assigned,
+        monsters=[] if badge else [zombie()],
+        **extra,
+    )
+    submap(world, vehicles=[] if badge else [bicycle()])
+    write(world / "master.gsav", dict(active_missions=jobs))
+    chat = dict(
+        first_topic="TALK_NPC_EVAC_SURVIVOR",
+        missions_assigned=assigned,
+        missions=[1] if badge else [],
+        mission_selected=assigned[-1],
+    )
+    resident = dict(
+        id=2,
+        name="Neighbor",
+        abs_pos=[2401, 2400, 0],
+        my_fac="no_faction",
+        myclass="NC_SCAVENGER",
+        attitude=1,
+        str_max=9,
+        inv=[],
+        chatbin=chat,
+        body=dict(torso=dict(hp_cur=83, hp_max=87)),
+        op_of_u=dict(owed=4830),
+    )
+    overmap(world, npcs=[resident])
+
+
+def batteries(*banks):
+    furniture, active = [], []
+    for x, y, charge in banks:
+        furniture.append([x, y, "f_battery"])
+        active.extend([[x, y], ["battery", dict(stored=charge, max_stored=10000)]])
+    return dict(furniture=furniture, active_furniture=active)
+
+
+def buildings(root):
+    station = root / "station"
+    character(station / CHARACTER, (2405, 2405, 0))
+    fields = [6, 3, ["fd_fire", 2, -13, "fd_smoke", 1, 15]]
+    for y in range(3, 7):
+        fields.extend([8, y, ["fd_smoke", 1, 0]])
+    submap(station, **batteries((1, 1, 734)), fields=fields)
+
+    for name in ["stairs", "circuit"]:
+        world = root / name
+        character(world / CHARACTER)
+        submap(
+            world,
+            terrain=["t_stairs_down", ["t_floor", 143]],
+            furniture=[[1, 0, "f_recharge_station"]],
+        )
+        submap(
+            world,
+            z=-1,
+            terrain=["t_floor", "t_stairs_up", ["t_floor", 142]],
+            temperature=-18,
+            **batteries((3, 0, 133)),
+        )
+
+    # Connections are relative offsets and must exist in both directions.
+    circuit = root / "circuit"
+    submap(circuit, x=199, **batteries((10, 2, 211), (11, 1, 734)))
+    submap(circuit, y=199, **batteries((2, 9, 517)))
+    overmap(
+        circuit,
+        electric_grid_connections=[
+            [[100, 100, 0], [-1, 0, 0], [0, 0, -1]],
+            [[99, 100, 0], [1, 0, 0]],
+            [[100, 100, -1], [0, 0, 1]],
+        ],
+    )
+
+
+def supplies(root):
+    world = root / "radiation"
+    character(
+        world / CHARACTER,
+        radiation=37,
+        worn=[item("backpack")],
+        my_bionics=[dict(id="bio_power_storage"), dict(id="bio_geiger")],
+        power_level="2 kJ",
+        max_power_level="100 kJ",
+        inv=[item("geiger_off"), item("light_battery_cell", item("battery", charges=2))],
+    )
+    submap(world, radiation=[88, 1, 0, 143])
+
+    world = root / "wounds"
+    character(
+        world / CHARACTER,
+        monsters=[zombie()],
+        effects={
+            "bleed": {"4": dict(eff_type="bleed", bp="arm_l", intensity=2, duration=123)},
+            "downed": {"12": dict(eff_type="downed", bp="num_bp", intensity=1, duration=2)},
+        },
+    )
+    submap(world, vehicles=[bicycle()])
+
+    world = root / "pantry"
+    # Four objects on the floor precede the worn gear, bat and food.
+    # The sealed jar and its milk therefore become instances 11 and 12.
+    submap(
+        world, items=[4, 4, [item(name) for name in ("hammer", "rock", "wrench", "screwdriver")]]
+    )
+    character(
+        world / CHARACTER,
+        worn=[item("jacket_leather"), item("backpack")],
+        weapon=item("bat"),
+        inv=[
+            item("apple", charges=1, rot=579600),
+            item("bottle_plastic", item("milk", charges=2, rot=79200)),
+            item("jar_glass_sealed", item("milk", charges=2, rot=25200)),
+        ],
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("output", type=Path, help="new directory in an existing parent folder")
+    dest = parser.parse_args().output
+    try:
+        if any(parent.is_symlink() for parent in dest.parents):
+            parser.error("choose a path without symbolic links")
+        dest.mkdir(mode=0o700)
+        survivors(dest)
+        missions(dest / "world", False)
+        missions(dest / "badge", True)
+        buildings(dest)
+        supplies(dest)
+        traps(dest)
+    except OSError as error:
+        parser.error(str(error))
+    print(f"Created synthetic BN examples in {dest}")
+
+
+if __name__ == "__main__":
+    main()

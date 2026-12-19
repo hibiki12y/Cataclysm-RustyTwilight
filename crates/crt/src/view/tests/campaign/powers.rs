@@ -564,7 +564,17 @@ fn smart_shot_cost_selection_and_replay() {
     .unwrap();
     let mut s = Session::new(initial.clone());
     let before = state(&s.mission.world);
-    s.replay("0p").unwrap();
+    s.key('0').unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("Y 선택 정화", "Y purify")),
+            "{screen}"
+        );
+        let (_, actions) = lang.actions(&s);
+        assert!(actions.contains(&('y', lang.text("선택 정화", "Purify"))));
+        assert!(!actions.iter().any(|(key, _)| *key == 'p'));
+    });
+    s.key('y').unwrap();
     assert!(s.key('.').is_err());
     screens(&s, |lang, screen| {
         for word in [
@@ -576,7 +586,7 @@ fn smart_shot_cost_selection_and_replay() {
     });
     s.key('0').unwrap();
     assert_eq!(before, state(&s.mission.world));
-    s.replay("0d.0pj").unwrap();
+    s.replay("0d.0yj").unwrap();
     screens(&s, |lang, screen| {
         for word in [
             "purifier_smart_shot",
@@ -596,6 +606,7 @@ fn smart_shot_cost_selection_and_replay() {
     s.key('.').unwrap();
     assert!(s.mission.world.has_mutation("QUICK"));
     assert_eq!(s.mission.world.last_purified(), Some("WEAKSTOMACH"));
+    assert!(s.commands().ends_with("0p2."));
     replayed(initial, &s);
     let after = state(&s.mission.world);
     s.replay("0p").unwrap();
@@ -733,8 +744,15 @@ fn rpg_abandonment_warns_before_charging_and_shows_the_effect_clock() {
             assert!(screen.contains(text), "{text} in {screen}");
         }
     });
+    // A typed 3 must still allow the advertised cancellation. No class
+    // penalty, move or replay command can be applied until confirmation.
+    let commands = s.commands().to_owned();
+    s.key('0').unwrap();
+    assert_eq!(s.mode, crate::controls::Mode::Move);
+    assert_eq!(s.commands(), commands);
+    assert_eq!(s.mission.world.damaged_soul_remaining(), 0);
     assert_eq!(s.mission.world.elapsed_moves(), before);
-    s.replay(".0u1.").unwrap();
+    s.replay("0u1.1.3.0u1.").unwrap();
     assert!(s.mission.world.damaged_soul_remaining() > 0);
     screens(&s, |lang, screen| {
         assert!(
@@ -766,18 +784,90 @@ fn rpg_traits_show_the_highlighted_description_and_the_reset_price() {
         );
     });
     assert_eq!(s.mission.world.elapsed_moves(), 0);
-    s.replay(".0u1.2.28").unwrap();
+    s.replay(".0u1.2.10").unwrap();
+    assert_eq!(s.mode, crate::controls::Mode::Powers);
+    assert_eq!(s.powers.index, 9);
+    let elapsed = s.mission.world.elapsed_moves();
+    let commands = s.commands().to_owned();
+    s.cancel();
+    assert_eq!(s.mode, crate::controls::Mode::Move);
+    assert_eq!(s.commands(), commands);
+    assert_eq!(s.mission.world.elapsed_moves(), elapsed);
+    s.replay("0u1.2.28").unwrap();
     assert_eq!(s.mission.world.damaged_soul_remaining(), 0);
     screens(&s, |lang, screen| {
         for text in [
             lang.text("특성 선택  1/1", "Select Trait  1/1"),
             lang.text("슬롯 유지", "keep slots"),
             lang.text("72시간", "72h"),
-            lang.text("0 취소", "0 cancel"),
+            lang.text("Esc 취소", "Esc cancel"),
         ] {
             assert!(screen.contains(text), "{text} in {screen}");
         }
     });
     s.key('.').unwrap();
     assert!(s.mission.world.damaged_soul_remaining() > 0);
+}
+
+/// Follow the same keys as a player at both terminal sizes. Check the
+/// progress rules, all four paths and the current value after a real change.
+#[cfg(feature = "lua")]
+#[test]
+fn rpg_help_and_scaling_fit_the_live_device_panel() {
+    let mut s = rpg_session();
+    s.replay("0u1.").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("도움말 및 배율 설정", "Help and level scaling")),
+            "{screen}"
+        );
+    });
+    s.replay("3.").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("시스템 안내", "About the System")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text("현재 배율  100%", "Current scaling  100%")),
+            "{screen}"
+        );
+    });
+    s.replay("1.").unwrap();
+    screens(&s, |lang, screen| {
+        for text in [
+            "IB-73758-R",
+            "Stats through Kills",
+            lang.text("10레벨", "level 10"),
+            lang.text("전사 → 광전사", "Warrior → Berserker"),
+            lang.text("마법사 → 신비술사", "Mage → Mystic"),
+            lang.text("도적 → 곡예사", "Rogue → Acrobat"),
+            lang.text("정찰병 → 레인저", "Scout → Ranger"),
+            lang.text("← 뒤로", "← Back"),
+        ] {
+            assert!(screen.contains(text), "{text} in {screen}");
+        }
+    });
+    s.replay("0").unwrap();
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    s.replay("0u1.3.2.").unwrap();
+    screens(&s, |lang, screen| {
+        for text in [
+            lang.text("레벨 보너스 배율 조정", "Adjust Level Scaling"),
+            "✓ 100%",
+            "50%",
+            "0%",
+            lang.text("직접 배분한 능력치", "Assigned stats"),
+            lang.text("최소 1 HP", "at least 1 HP"),
+        ] {
+            assert!(screen.contains(text), "{text} in {screen}");
+        }
+    });
+    s.replay("2.0u1.3.2.").unwrap();
+    screens(&s, |_, screen| {
+        assert!(screen.contains("✓ 50%"), "{screen}");
+        assert!(!screen.contains("✓ 100%"), "{screen}");
+    });
+    assert_eq!(s.mission.world.lua_rpg().unwrap().level_scaling, Some(50));
+    assert_eq!(s.mission.world.elapsed_moves(), 100);
 }

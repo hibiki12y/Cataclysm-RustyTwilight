@@ -244,6 +244,7 @@ pub(super) struct Player {
     pub(super) health: u8,
     pub(super) heal: u16,
     pub(super) extended: bool,
+    pub(super) scaling_enabled: bool,
     pub(super) can_abandon: bool,
     pub(super) abandoned: bool,
     damaged_soul: bool,
@@ -272,7 +273,7 @@ impl UserData for Player {
         });
         m.add_method("get_thirst", |_, p, ()| Ok(p.thirst));
         m.add_method_mut("mod_thirst", |_, p, n: i32| {
-            if p.id != 0 || p.relief != 0 || !(-8..=-1).contains(&n) {
+            if p.id != 0 || p.relief != 0 || !(-8..=0).contains(&n) {
                 return Err(Error::runtime("invalid RPG thirst change"));
             }
             p.relief = n;
@@ -395,7 +396,7 @@ impl UserData for Player {
             Ok(())
         });
         m.add_method_mut("mod_rad", |_, p, n: i32| {
-            if p.id != 0 || p.radiation != 0 || !(-20..=-1).contains(&n) {
+            if p.id != 0 || p.radiation != 0 || !(-20..=0).contains(&n) {
                 return Err(Error::runtime("invalid radiation change"));
             }
             p.radiation = (-n) as u16;
@@ -455,6 +456,7 @@ pub(super) fn avatar(
             health: 0,
             heal: 0,
             extended: r.shared_kills.is_some(),
+            scaling_enabled: r.level_scaling.is_some(),
             can_abandon: r.shared_kills.is_some()
                 && world.is_some_and(|w| w.map().catalog().damaged_soul),
             abandoned: false,
@@ -510,6 +512,7 @@ pub(super) fn project_npc<'a>(
         health: 0,
         heal: 0,
         extended: true,
+        scaling_enabled: false,
         can_abandon: false,
         abandoned: false,
         damaged_soul: false,

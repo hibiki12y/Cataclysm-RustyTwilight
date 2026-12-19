@@ -89,6 +89,11 @@ pub struct RpgProgress {
     pub points: u8,
     pub assigned: [u8; 4],
     pub class: Option<String>,
+    /// Only campaigns with the information menu store a percentage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level_scaling: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    class_origin: Option<classes::ClassOrigin>,
     pub slots: u8,
     #[serde(skip)]
     pub(crate) bonus: [u8; 5],
@@ -139,9 +144,7 @@ impl RpgProgress {
             );
         }
         ensure!(self.interface > 0, "missing RPG interface");
-        if let Some(id) = self.class.as_deref() {
-            ensure!(self.eligible(lua, world, id)?, "invalid RPG class");
-        }
+        self.validate_class(lua, world)?;
         self.validate_traits(lua, world)?;
         self.validate_party(world)
     }
@@ -151,7 +154,10 @@ impl RpgProgress {
             ("rpg_exp".into(), self.experience().to_string()),
             ("rpg_stat_points".into(), self.points.to_string()),
             ("rpg_max_traits".into(), self.slots.to_string()),
-            ("rpg_level_scaling".into(), "100".into()),
+            (
+                "rpg_level_scaling".into(),
+                self.level_scaling.unwrap_or(100).to_string(),
+            ),
             (
                 "rpg_num_traits".into(),
                 self.selected_traits().count().to_string(),
@@ -245,6 +251,7 @@ impl Session {
                 shared_kills: Some(0),
                 trait_rules: Some(world.map().catalog().rpg_selection_rules()?),
                 traits: Some(Vec::new()),
+                level_scaling: Some(100),
                 ..Default::default()
             }
         } else {
@@ -262,7 +269,8 @@ impl Session {
             ensure!(
                 old.shared_kills.is_some() == r.shared_kills.is_some()
                     && old.trait_rules == r.trait_rules
-                    && old.traits.is_some() == r.traits.is_some(),
+                    && old.traits.is_some() == r.traits.is_some()
+                    && old.level_scaling.is_some() == r.level_scaling.is_some(),
                 "RPG rules changed"
             );
         }
@@ -315,17 +323,18 @@ impl Session {
         checked(timer.call::<_, ()>(()))?;
         let who = checked(avatar.borrow::<bindings::Player>())?;
         r.check_projection(&who)?;
+        let scaled = u16::from(r.level) * u16::from(r.level_scaling.unwrap_or(100));
         let relief = if ranger && random > 0.75 {
-            (-0.05 * f64::from(r.level) * 4.).floor() as i32
+            (-0.05 * f64::from(r.level) * r.scale() * 4.).floor() as i32
         } else {
             0
         };
         ensure!(
             who.relief == relief
-                && who.stamina == u32::from(warrior) * 150 * u32::from(r.level)
-                && who.power_j == u32::from(power) * 2000 * u32::from(r.level)
-                && who.radiation == u16::from(blood) * u16::from(r.level).div_ceil(2)
-                && who.health == u8::from(health) * 2 * r.level
+                && who.stamina == u32::from(warrior) * 150 * u32::from(scaled) / 100
+                && who.power_j == u32::from(power) * 2000 * u32::from(scaled) / 100
+                && who.radiation == u16::from(blood) * scaled.div_ceil(200)
+                && who.health == u8::from(health) * (scaled / 50) as u8
                 && who.heal == 0,
             "unexpected periodic RPG changes"
         );

@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.80.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.81.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -332,13 +332,19 @@ cargo run --quiet --locked -- --campaign --freeform --profession bionic_worker -
 
 ## BN 생존자를 데려오고 모드 사용하기
 
-BN 버전 29·30 형식의 `.sav`를 읽습니다. 아래 `player.sav`는 원하는 캐릭터 파일로 바꾸세요.
+아래 예제에서 사용할 BN 형식의 저장 파일을 저장소 최상위 폴더에서 한 번 생성하세요. Python 3가 `demo` 폴더를 새로 만듭니다. 이미 있는 경로는 덮어쓰지 않습니다.
+
+```sh
+python3 crates/scripts/demo-worlds.py demo
+```
+
+예제는 장면마다 필요한 구역만 담습니다. 일부 구역이 없거나 체력을 최댓값으로 설정했다는 경고는 정상입니다. 자신의 캐릭터를 쓰려면 `demo/player.sav` 대신 BN 버전 29·30 형식의 `.sav`를 지정하세요.
 `--character-info`로 먼저 이름, 시각, 능력치, 장비와 경고를 확인하세요. `--site hospital`을 빼면 대피소에서 시작합니다.
 이후에는 CRT 저장 하나로 재개하거나 **R**로 처음 가져온 상태로 돌아갈 수 있습니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn player.sav --character-info
-cargo run --quiet --locked -- --import-bn player.sav --site hospital --replay '' --save survivor-v035.json
+cargo run --quiet --locked -- --import-bn demo/player.sav --character-info
+cargo run --quiet --locked -- --import-bn demo/player.sav --site hospital --replay '' --save survivor-v035.json
 cargo run --quiet --locked -- --load survivor-v035.json --replay '.r'
 cargo run --quiet --locked -- --list-mods
 cargo run --quiet --locked -- --mod-info aftershock
@@ -467,12 +473,12 @@ cargo run --quiet --locked -- --load pursuit-v045.json --replay '.......'
 
 ## BN 월드에서 이어서 생존하기
 
-BN을 닫은 뒤 아래 경로를 월드 폴더 안의 실제 캐릭터 파일로 바꾸세요. `--character-info`로 좌표와 주변 지형, 경고를 먼저 확인합니다.
+본인의 월드를 가져오려면 BN을 닫은 뒤 월드 폴더 안의 캐릭터 파일을 지정하세요. `--character-info`로 좌표와 주변 지형, 경고를 먼저 확인합니다.
 `--import-bn-world`는 생존자 주변 5×5개 지역에서 계단·사다리로 이어진 저장된 층을 함께 읽습니다. CRT 저장 경로는 BN 월드 폴더 밖으로 지정하세요.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'world/#Q1JUIEV4cGxvcmVy.sav' --character-info
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'world/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save neighborhood-v046.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/world/#Q1JUIEV4cGxvcmVy.sav' --character-info
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/world/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save neighborhood-v046.json
 cargo run --quiet --locked -- --load neighborhood-v046.json --replay '.'
 ```
 
@@ -481,12 +487,12 @@ cargo run --quiet --locked -- --load neighborhood-v046.json --replay '.'
 
 ## 기존 생존자의 기술과 주문 확인하기
 
-`powers.sav`를 실제 캐릭터 파일로 바꾸세요. Magical Nights를 사용했던 캐릭터라면 가져올 때 `--magical-nights`를 지정하세요.
+Magical Nights를 사용했던 캐릭터라면 가져올 때 `--magical-nights`를 지정하세요.
 미리보기의 `progress`와 `warnings`에서 이식할 능력과 제외되는 항목을 확인합니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn powers.sav --magical-nights --character-info
-cargo run --quiet --locked -- --import-bn powers.sav --magical-nights --replay '' --save powers-v047.json
+cargo run --quiet --locked -- --import-bn demo/powers.sav --magical-nights --character-info
+cargo run --quiet --locked -- --import-bn demo/powers.sav --magical-nights --replay '' --save powers-v047.json
 cargo run --quiet --locked -- --load powers-v047.json --replay '..'
 ```
 
@@ -557,10 +563,10 @@ cargo run --quiet --locked -- --load cross-v052.json --replay '.'
 
 ## 필요 없는 변이 하나만 정화하기
 
-`--smart-purifier`로 선택 정화 주사제를 한 개 받습니다. 알파 혈청을 투여한 뒤 **0 P**에서 두 번째 항목인 `WEAKSTOMACH`을 가리킨 채 저장합니다.
+`--smart-purifier`로 선택 정화 주사제를 한 개 받습니다. 알파 혈청을 투여한 뒤 **0 Y**에서 두 번째 항목인 `WEAKSTOMACH`을 가리킨 채 저장합니다. 직접 플레이할 때는 **P**로 저장하고 **Esc**로 선택을 취소합니다. 기존 `0p` 리플레이도 실행할 수 있습니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --mutation-kit --smart-purifier --replay '0d.0p2' --save select-v053.json
+cargo run --quiet --locked -- --campaign --mutation-kit --smart-purifier --replay '0d.0y2' --save select-v053.json
 cargo run --quiet --locked -- --load select-v053.json --replay '.'
 ```
 
@@ -579,10 +585,10 @@ cargo run --quiet --locked -- --load staff-v054.json --replay '.'
 
 ## 저장된 불과 연기 확인하기
 
-`station`을 BN 월드 폴더로, 파일 이름을 실제 생존자의 것으로 바꾸세요. 아래 예제는 북쪽 두 칸과 동쪽 한 칸에 불과 연기가 함께 있는 월드에서 실행했습니다.
+아래 예제는 북쪽 두 칸과 동쪽 한 칸에 불과 연기가 함께 있는 월드에서 실행했습니다.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'station/#Q1JUIEV4cGxvcmVy.sav' --replay 'w' --save smoke-v055.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/station/#Q1JUIEV4cGxvcmVy.sav' --replay 'w' --save smoke-v055.json
 cargo run --quiet --locked -- --load smoke-v055.json --replay 'wd'
 ```
 
@@ -593,7 +599,7 @@ cargo run --quiet --locked -- --load smoke-v055.json --replay 'wd'
 생존자가 계단 위에 있고 반대편 층도 저장된 BN 월드를 사용하세요. **[** 로 내려간 뒤 지하에서 저장하고 **]** 로 돌아옵니다.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'stairs/#Q1JUIEV4cGxvcmVy.sav' --replay '[' --save stairs-v056.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/stairs/#Q1JUIEV4cGxvcmVy.sav' --replay '[' --save stairs-v056.json
 cargo run --quiet --locked -- --load stairs-v056.json --replay ']'
 ```
 
@@ -621,10 +627,10 @@ cargo run --release --locked --features graphics -- --graphics --campaign --seed
 
 ## 못판을 찾아 해체하기
 
-경로를 실제 BN 저장 파일에 맞게 바꾸세요. 아래 예제는 생존자 바로 동쪽에 못판이 있는 BN 저장을 사용합니다. **| 6**으로 동쪽 칸을 조사하고 **Y**로 해체 확인 화면을 엽니다.
+아래 예제는 생존자 바로 동쪽에 못판이 있는 BN 저장을 사용합니다. **| 6**으로 동쪽 칸을 조사하고 **Y**로 해체 확인 화면을 엽니다.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'trap/test.sav' --seed 8 --replay '|6y' --save disarm-v059.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/trap/test.sav' --seed 8 --replay '|6y' --save disarm-v059.json
 cargo run --quiet --locked -- --load disarm-v059.json --replay '.'
 ```
 
@@ -636,11 +642,11 @@ cargo run --quiet --locked -- --load disarm-v059.json --replay '.'
 
 ```sh
 cargo run --quiet --locked -- --campaign --profession hazmat_unit --hazard fd_nuke_gas:2 --replay '..'
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'radiation/#Q1JUIEV4cGxvcmVy.sav' --replay '#g' --save meter-v060.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/radiation/#Q1JUIEV4cGxvcmVy.sav' --replay '#g' --save meter-v060.json
 cargo run --quiet --locked -- --load meter-v060.json --replay 'sb#'
 ```
 
-첫 예제에서는 방호복을 입은 대원이 핵가스에 노출됩니다. 다음 두 줄은 휴대 측정기와 체내 선량계가 있는 BN 캐릭터용입니다. 실제 파일 경로로 바꿔 실행하세요. 저장할 때 열어 둔 날씨 화면에서 바로 측정을 이어갈 수 있습니다.
+첫 예제에서는 방호복을 입은 대원이 핵가스에 노출됩니다. 다음 두 줄은 휴대 측정기와 체내 선량계가 있는 BN 캐릭터용입니다. 저장할 때 열어 둔 날씨 화면에서 바로 측정을 이어갈 수 있습니다.
 
 ## 체내 발전기 돌리기
 
@@ -655,10 +661,10 @@ cargo run --quiet --locked -- --load implant-v061.json --replay '...0b'
 
 ## 저장한 인물의 남은 회복 시간 확인하기
 
-아래 경로를 실제 BN 월드의 캐릭터 파일로 바꾸세요. 첫 명령은 가져온 직후, 두 번째 명령은 한 번 기다린 뒤의 상태를 표시합니다.
+첫 명령은 가져온 직후, 두 번째 명령은 한 번 기다린 뒤의 상태를 표시합니다.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'wounds/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save wounds-v062.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/wounds/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save wounds-v062.json
 cargo run --quiet --locked -- --load wounds-v062.json --replay '.'
 ```
 
@@ -678,10 +684,10 @@ cargo run --quiet --locked -- --load noise-v063.json --replay '~3'
 
 ## 주민의 여러 의뢰 중 하나를 완료하기
 
-`badge/`는 BN의 월드 폴더 예시입니다. 이 예에서는 부관 배지를 들고 있으며 같은 주민에게 진행 중인 의뢰 둘과 새 제안 하나가 있습니다. 파일 이름은 본인의 생존자 저장 이름으로 바꾸세요.
+이 예에서는 부관 배지를 들고 있으며 같은 주민에게 진행 중인 의뢰 둘과 새 제안 하나가 있습니다.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'badge/#Q1JUIEV4cGxvcmVy.sav' --replay '."n' --save badge-v064.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/badge/#Q1JUIEV4cGxvcmVy.sav' --replay '."n' --save badge-v064.json
 cargo run --quiet --locked -- --load badge-v064.json --replay 'c.'
 ```
 
@@ -700,10 +706,10 @@ cargo run --quiet --locked -- --load crystal-v065.json --replay '.'
 
 ## 연결된 배터리의 잔량 확인하기
 
-`circuit/`에는 서쪽 건물과 지하가 배선으로 연결된 BN 월드를 둡니다. 저장 이름은 실제 생존자의 파일 이름으로 바꾸세요.
+`demo/circuit/` 예제에서는 서쪽 건물과 지하가 배선으로 연결되어 있습니다.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'circuit/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save grid-v066.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/circuit/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save grid-v066.json
 cargo run --quiet --locked -- --load grid-v066.json --replay '.|w*4'
 ```
 
@@ -722,10 +728,10 @@ cargo run --quiet --locked -- --load boots-v067.json --replay '#~2#'
 
 ## 자전거 바퀴가 못판을 밟았을 때
 
-`wheel/test.sav`는 자전거의 앞바퀴가 다음 칸에서 못판을 밟도록 배치한 BN 월드의 예입니다.
+`demo/wheel/test.sav`는 자전거의 앞바퀴가 다음 칸에서 못판을 밟도록 배치한 BN 월드의 예입니다.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'wheel/test.sav' --seed 8 --replay '$b$ew' --save wheel-v068.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/wheel/test.sav' --seed 8 --replay '$b$ew' --save wheel-v068.json
 cargo run --quiet --locked -- --load wheel-v068.json --replay ''
 ```
 
@@ -733,10 +739,10 @@ cargo run --quiet --locked -- --load wheel-v068.json --replay ''
 
 ## 밀봉된 우유를 열고 다시 저장하기
 
-`pantry/`의 BN 월드에는 상한 사과와 병에 든 우유, 밀봉 우유가 있습니다. 첫 결과에서 `item_instances`의 `jar_glass_sealed` 번호를 찾으세요. 이 예제의 번호는 11입니다.
+`demo/pantry/`의 BN 월드에는 상한 사과와 병에 든 우유, 밀봉 우유가 있습니다. 첫 결과에서 `item_instances`의 `jar_glass_sealed` 번호를 찾으세요. 이 예제의 번호는 11입니다.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'pantry/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save milk-v069.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/pantry/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save milk-v069.json
 cargo run --quiet --locked -- --load milk-v069.json --replay '.;11!'
 ```
 
@@ -811,10 +817,10 @@ cargo run --quiet --locked -- --load acid-v075.json --replay '#.#'
 
 ## 해치에서 아군 맨핵 꺼내기
 
-아래 예제는 동쪽에 맨핵 해치를 설치할 수 있는 BN 저장을 사용합니다. `hatch/test.sav`를 실제 월드의 생존자 경로로 바꾸세요. **| 6 O**로 동쪽을 지정한 채 저장합니다.
+아래 예제는 동쪽에 맨핵 해치를 설치할 수 있는 BN 저장을 사용합니다. **| 6 O**로 동쪽을 지정한 채 저장합니다.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite,lua -- --import-bn-world 'hatch/test.sav' --seed 8 --lua-mods bn --replay '|6o' --save hatch-v076.json
+cargo run --quiet --locked --features bn-sqlite,lua -- --import-bn-world 'demo/hatch/test.sav' --seed 8 --lua-mods bn --replay '|6o' --save hatch-v076.json
 cargo run --quiet --locked --features lua -- --load hatch-v076.json --lua-mods bn --replay '.d'
 ```
 
@@ -863,6 +869,18 @@ cargo run --quiet --locked -- --load cold-v080.json --replay '!'
 ```
 
 `item_instances`의 16번 사과는 영하 19도에서 부패가 멈춥니다. `food.temperature.rot_per_hour`는 0이고 남은 시간은 `null`입니다. 재개한 뒤 **!** 로 먹으면 위에 95kcal가 들어갑니다.
+
+## RPG 레벨 보정 바꾸기
+
+**0 U**로 단말기를 열고 도움말에서 레벨 보정 메뉴를 고릅니다. 첫 명령은 100%가 선택된 화면을 저장합니다.
+
+```sh
+cargo run --quiet --locked --features lua -- --campaign --include-obsolete --lua-mods rpg_system --replay '0u1.3.2.' --save scale-v081.json
+cargo run --quiet --locked --features lua -- --load scale-v081.json --lua-mods rpg_system --replay '2.0u1.3.2.' --save half-v081.json
+cargo run --quiet --locked --features lua -- --load half-v081.json --lua-mods rpg_system --replay '1.'
+```
+
+재개해 50%로 낮추면 `lua_rpg.level_scaling`이 50이 되고 체크 표시가 두 번째 줄로 이동합니다. 다음에는 0%로 낮춥니다. 변경할 때마다 이동력 100을 씁니다. 경험치, 이미 선택한 직업과 특성은 유지됩니다.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -1340,7 +1358,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.80.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.81.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

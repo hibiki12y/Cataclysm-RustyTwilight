@@ -399,13 +399,8 @@ fn hostile_target_uses_one_permanent_resident_id() {
     turn_in(&mut s, "MISSION_OLD_GUARD_REP_1", 50_000);
 }
 
-/// Use normal shelter, route and field controls for a complete mission.
-/// Saving beside the console must preserve the selected action and the
-/// follow-up at a different station must survive the return trip.
-#[test]
-fn field_terminal_commits_once_and_queues_the_next_station() {
+fn field_assignment(id: &str) -> Session<'static> {
     let (data, maps) = checkout();
-    let id = "MISSION_OLD_GUARD_NEC_COMMO_2";
     let mut s = Session::new(
         Start {
             campaign: true,
@@ -426,7 +421,75 @@ fn field_terminal_commits_once_and_queues_the_next_station() {
         s.key('>').unwrap();
     }
     s.key('d').unwrap();
-    let mut s = resume(&s);
+    resume(&s)
+}
+
+/// The first guard has a two-line greeting. Scroll on the field prompt
+/// next to him, then load both a present save and a former hidden cursor.
+#[test]
+fn field_scrolling_keeps_a_reopenable_checkpoint() {
+    let mut s = field_assignment("MISSION_BEGGAR_2_PERMISSION");
+    let (data, maps) = checkout();
+    let guard = s
+        .mission
+        .world
+        .npcs()
+        .find(|n| n.zone == s.mission.world.active_zone() && n.template == "guard")
+        .unwrap()
+        .id;
+    walk(&mut s, Some(guard));
+    s.replay("\"e").unwrap();
+    assert!(s.community.field);
+    let resident = s.community.selected(&s.mission.world).unwrap();
+    assert_eq!(resident.id, guard);
+    let count = s.community.dialogue(&s.mission.world, resident).len();
+    assert!(count > 1);
+    let canonical = checkpoint::encode(data, &s).unwrap();
+    for key in ['j', 'k'] {
+        s.key(key).unwrap();
+        assert_eq!(checkpoint::encode(data, &s).unwrap(), canonical);
+    }
+    // Reproduce the old on-disk state, including its real checksum.
+    s.community.index = 1;
+    let repaired = resume(&s);
+    assert_eq!(checkpoint::encode(data, &repaired).unwrap(), canonical);
+    assert_eq!(
+        checkpoint::encode(data, &resume(&repaired)).unwrap(),
+        canonical
+    );
+    // Ordinary dialogue must keep its real reading position. No other
+    // changes to the field prompt can be explained by the old scroll keys.
+    let mut talk = s.community.clone();
+    talk.field = false;
+    assert_eq!(talk.clone().restore(&s.mission, s.mode).unwrap(), talk);
+    for name in ["npc", "quest_index", "typing"] {
+        let mut value = serde_json::to_value(&s.community).unwrap();
+        value[name] = if name == "typing" {
+            true.into()
+        } else {
+            1.into()
+        };
+        let altered: crate::controls::CommunityMenu = serde_json::from_value(value).unwrap();
+        assert!(altered.restore(&s.mission, s.mode).is_err(), "{name}");
+    }
+    for (index, input) in [
+        (count, crate::controls::CommunityInput::Talk),
+        (1, crate::controls::CommunityInput::Mission),
+    ] {
+        s.community.index = index;
+        s.community.input = input;
+        let invalid = checkpoint::encode(data, &s).unwrap();
+        assert!(checkpoint::decode_with_maps(&invalid, data, maps).is_err());
+    }
+}
+
+/// Use normal shelter, route and field controls for a complete mission.
+/// Saving beside the console must preserve the selected action and the
+/// follow-up at a different station must survive the return trip.
+#[test]
+fn field_terminal_commits_once_and_queues_the_next_station() {
+    let id = "MISSION_OLD_GUARD_NEC_COMMO_2";
+    let mut s = field_assignment(id);
     assert_eq!(s.mission.region_name(), "shelter_2");
     let (quest, console, _) = s.mission.world.field_target().unwrap();
     assert_eq!(quest, id);

@@ -13,6 +13,10 @@ pub(crate) struct Selection {
     level: u8,
     class: Option<String>,
     assigned: [u8; 4],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scaling: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    class_origin: Option<super::classes::ClassOrigin>,
 }
 
 pub(super) fn no_fraction(n: &u8) -> bool {
@@ -31,7 +35,7 @@ impl RpgProgress {
         ensure!(
             self.health_fraction == 0
                 || (self.health_fraction < 100
-                    && self.health_fraction % 2 == 0
+                    && (self.level_scaling.is_some() || self.health_fraction % 2 == 0)
                     && self.traits.is_some()
                     && self.level >= 5
                     && world.elapsed_moves() >= 300 * u64::from(crate::MOVES_PER_TURN)),
@@ -52,6 +56,7 @@ impl RpgProgress {
             ensure!(
                 ids.insert(&item.id)
                     && item.id.starts_with("RPG_TRAIT_")
+                    && item.scaling.is_some() == self.level_scaling.is_some()
                     && world
                         .map()
                         .catalog()
@@ -72,12 +77,10 @@ impl RpgProgress {
             let mut then = self.clone();
             then.level = item.level;
             then.assigned = item.assigned;
-            if let Some(class) = &item.class {
-                ensure!(
-                    then.eligible(lua, world, class)?,
-                    "ineligible class at trait selection"
-                );
-            }
+            then.class.clone_from(&item.class);
+            then.class_origin = item.class_origin;
+            then.level_scaling = item.scaling;
+            then.validate_class(lua, world)?;
             ensure!(
                 then.requirements_met(lua, world, &item.id, item.class.as_deref())?,
                 "ineligible RPG trait"
@@ -131,6 +134,8 @@ impl RpgProgress {
                     level: self.level,
                     class: self.class.clone(),
                     assigned: self.assigned,
+                    scaling: self.level_scaling,
+                    class_origin: self.class_origin,
                 };
                 self.traits.as_mut().expect("enabled").push(new);
             }

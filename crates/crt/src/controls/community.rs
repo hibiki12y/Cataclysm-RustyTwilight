@@ -218,6 +218,26 @@ impl CommunityMenu {
         }
     }
 
+    /// A former field prompt let scroll keys move the first neighbor's
+    /// hidden greeting. Repair only a cursor that those keys could reach.
+    pub(crate) fn restore(mut self, game: &Mission, mode: Mode) -> Result<Self> {
+        let hidden_cursor = Self {
+            field: true,
+            index: self.index,
+            ..Self::default()
+        };
+        if self.index > 0
+            && self == hidden_cursor
+            && self
+                .selected(&game.world)
+                .is_some_and(|npc| self.index < self.dialogue(&game.world, npc).len())
+        {
+            self.index = 0;
+        }
+        ensure!(self.valid(game, mode), "invalid community selection");
+        Ok(self)
+    }
+
     pub fn valid(&self, game: &Mission, mode: Mode) -> bool {
         if mode != Mode::Community {
             return *self == Self::default();
@@ -403,6 +423,9 @@ impl Session<'_> {
                 field: true,
                 ..Default::default()
             };
+            return Ok(());
+        }
+        if menu.field && matches!(key, 'j' | 'k') {
             return Ok(());
         }
         if menu.field && key == '.' {

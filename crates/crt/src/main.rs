@@ -103,7 +103,7 @@ const HELP: &str =
                    M_BLOOM, NAUSEA, SHELL2, VINES3, VOMITOUS, WEB_ROPE,
                    WEB_WEAVER or WINGS_INSECT. Can be combined with --mutation-kit.
   --smart-purifier Carry one prefilled syringe. Enable mutation conflicts, clothing
-                   restrictions and selective purification. Use 0P, select a trait
+                   restrictions and selective purification. Use 0Y, select a trait
                    and press . to remove it. Try --mutation-kit --replay '0d.0p.'.
   --mutation-kit   Carry a syringe, alpha and beast serums, generic serum and purifier.
                    Open 0D, select a test tube and press . to inject one dose.

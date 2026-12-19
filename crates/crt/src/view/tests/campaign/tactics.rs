@@ -430,6 +430,10 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
     });
     session.key('m').unwrap();
     screens(&session, |lang, screen| {
+        assert!(lang
+            .actions(&session)
+            .1
+            .contains(&('n', lang.text("다음 의뢰", "Next mission"))));
         assert!(
             screen.contains(lang.text("N 다음 1/2", "N next 1/2")),
             "{screen}"
@@ -580,6 +584,14 @@ fn automatic_and_manual_techniques_share_the_live_menu() {
     assert_eq!(s.tactics.index + 1, s.tactics.len(&s.mission.world));
     assert!(s.tactics.valid(&s.mission, s.mode));
     screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("W 무기", "W weapons")),
+            "{screen}"
+        );
+        assert!(lang
+            .actions(&s)
+            .1
+            .contains(&('w', lang.text("무기 공격", "Weapons"))));
         assert!(
             screen.contains(lang.text("기술 자동 선택", "Auto technique")),
             "{screen}"

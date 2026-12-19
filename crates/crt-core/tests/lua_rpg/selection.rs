@@ -11,7 +11,7 @@ fn rows(w: &mut World) -> crt_core::mods::LuaMenu {
         .0;
     w.lua_use_device(1, &[*id]).unwrap().unwrap()
 }
-fn pick(w: &mut World, name: &str) {
+pub(super) fn pick(w: &mut World, name: &str) {
     let index = rows(w)
         .options
         .into_iter()
@@ -69,7 +69,7 @@ fn slot_and_reset_are_committed_only_by_the_original_menu() {
 use super::traits::{promote, refuse, restore, trained};
 use crt_core::{BodyPart, InjuryKind};
 
-fn progress(save: &Value) -> Value {
+pub(super) fn progress(save: &Value) -> Value {
     serde_json::from_str(save["lua_storage"][ID]["avatar"]["text"].as_str().unwrap()).unwrap()
 }
 
@@ -187,14 +187,14 @@ fn selected_passives_apply_to_real_skills_combat_and_movement() {
     assert_eq!(w.mutation_modifiers().butchering_quality, 40);
 }
 
-fn periodic_start() -> World<'static> {
+pub(super) fn periodic_start() -> World<'static> {
     let mut w = roster(false);
     w.enable_bionics(&["bio_power_storage"], 0).unwrap();
     w.enable_environment(Calendar::default(), 42).unwrap();
     w.enable_radiation(14).unwrap();
     w
 }
-fn load_periodic(value: Value) -> World<'static> {
+pub(super) fn load_periodic(value: Value) -> World<'static> {
     let mut w = periodic_start();
     w.restore_snapshot(
         &serde_json::from_value(value.clone()).unwrap(),
@@ -256,6 +256,10 @@ fn vampiric_kill_heals_each_injured_part_once() {
     promote(&mut w, 4, 1);
     pick(&mut w, "Vampiric");
     assert!(w.lua_rpg().unwrap().has_rpg_trait("RPG_TRAIT_VAMPIRIC"));
+    check_vampiric_kill(w, 5);
+}
+
+pub(super) fn check_vampiric_kill(mut w: World, heal: u16) {
     w.spawn_zombie(
         pos(2, 1),
         ZombieStats {
@@ -286,10 +290,10 @@ fn vampiric_kill_heals_each_injured_part_once() {
         w.lua_messages().collect::<Vec<_>>()
     );
     w.advance_time(100).unwrap();
-    assert_eq!(w.injuries().unwrap().part(BodyPart::ArmR).hp, 5);
+    assert_eq!(w.injuries().unwrap().part(BodyPart::ArmR).hp, heal);
     for p in [BodyPart::ArmL, BodyPart::LegL] {
         let part = w.injuries().unwrap().part(p);
-        assert_eq!(part.max_hp - part.hp, 5);
+        assert_eq!(part.max_hp - part.hp, 10 - heal);
     }
 }
 

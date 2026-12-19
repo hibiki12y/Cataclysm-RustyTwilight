@@ -150,8 +150,8 @@ impl View {
                 )
             } else if w.smart_purification_enabled() {
                 tr(
-                    "V 변이  A 능동  D 투약  P 선택 정화  [ ] 이동",
-                    "V traits A abilities D doses P purify [ ] tabs",
+                    "V 변이  A 능동  D 투약  Y 선택 정화  [ ] 이동",
+                    "V traits A abilities D doses Y purify [ ] tabs",
                 )
             } else if w.mutation_powers_enabled() {
                 tr(
@@ -210,7 +210,120 @@ impl View {
                 {
                     lines[1] = line(&title);
                     entries = rows;
-                    if title.starts_with("=== Select Trait (") {
+                    if title == "=== [System] Database Entry ===" {
+                        lines.truncate(1);
+                        lines.push(self.paint(
+                            AMBER,
+                            line(tr(
+                                "시스템 안내 · IB-73758-R",
+                                "About the System · IB-73758-R",
+                            )),
+                        ));
+                        for (ko, en) in [
+                            (
+                                "10레벨에 상위 직업이 열립니다.",
+                                "Prestige classes unlock at level 10.",
+                            ),
+                            (
+                                "2레벨마다 능력치 포인트 1점을 얻습니다.",
+                                "Gain one stat point every 2 levels.",
+                            ),
+                            (
+                                "5레벨마다 특성 슬롯이 하나 늘어납니다.",
+                                "Gain one trait slot every 5 levels.",
+                            ),
+                            (
+                                "약 25점 가치로 후반에 더 강해집니다.",
+                                "Worth about 25 points, stronger later on.",
+                            ),
+                            (
+                                "Stats through Kills와 함께 쓰지 마세요.",
+                                "Avoid combining with Stats through Kills.",
+                            ),
+                        ] {
+                            lines.push(line(self.language.text(ko, en)));
+                        }
+                        lines.push(self.paint(MINT, line(tr("상위 직업 경로", "Prestige paths"))));
+                        for (ko, en) in [
+                            "전사 → 광전사 / 수호자",
+                            "마법사 → 신비술사 / 학자",
+                            "도적 → 곡예사 / 암살자",
+                            "정찰병 → 레인저 / 장인",
+                        ]
+                        .into_iter()
+                        .zip(description.lines().filter(|s| s.contains('→')))
+                        {
+                            lines.push(line(self.language.text(ko, en)));
+                        }
+                        lines.push(self.paint(
+                            AMBER,
+                            line(tr(
+                                "> 1   ← 뒤로   . 선택   0 취소",
+                                "> 1   ← Back   . select   0 cancel",
+                            )),
+                        ));
+                        lines.push(line(tr(
+                            "P 저장   R 재시작   Q 종료",
+                            "P save   R restart   Q quit",
+                        )));
+                        return lines;
+                    } else if title == "=== [System] Information ===" {
+                        lines[1] = line(tr("시스템 도움말", "System information"));
+                        for (entry, ko) in entries.iter_mut().zip([
+                            "시스템 안내",
+                            "레벨 보너스 배율 조정",
+                            "← 뒤로",
+                        ]) {
+                            *entry = self.language.text(ko, entry).to_owned();
+                        }
+                        if let Some(scale) = w.lua_rpg().and_then(|r| r.level_scaling) {
+                            details
+                                .push(format!("{}  {scale}%", tr("현재 배율", "Current scaling")));
+                        }
+                    } else if title == "=== Adjust Level Scaling ===" {
+                        let scale = w.lua_rpg().and_then(|r| r.level_scaling).unwrap_or(100);
+                        lines[1] = line(&format!(
+                            "{}  {scale}%",
+                            tr("레벨 보너스 배율 조정", "Adjust Level Scaling")
+                        ));
+                        for (entry, ko) in entries.iter_mut().zip([
+                            "0% (끄기)",
+                            "50% (절반)",
+                            "100% (기본)",
+                            "← 뒤로",
+                        ]) {
+                            let mark = if entry.starts_with("✓ ") {
+                                "✓ "
+                            } else {
+                                ""
+                            };
+                            *entry = format!(
+                                "{mark}{}",
+                                self.language.text(ko, entry.trim_start_matches("✓ "))
+                            );
+                        }
+                        details.push(
+                            tr(
+                                "직업 보너스와 5분마다 받는 효과에 적용",
+                                "Affects class bonuses and 5-minute effects.",
+                            )
+                            .into(),
+                        );
+                        details.push(
+                            tr(
+                                "직접 배분한 능력치와 고정 효과는 유지",
+                                "Assigned stats and fixed effects stay unchanged.",
+                            )
+                            .into(),
+                        );
+                        details.push(
+                            tr(
+                                "흡혈 특성은 0%에서도 최소 1 HP 회복",
+                                "Vampiric still heals at least 1 HP at 0%.",
+                            )
+                            .into(),
+                        );
+                    } else if title.starts_with("=== Select Trait (") {
                         if let Some(r) = w.lua_rpg() {
                             lines[1] = line(&format!(
                                 "{}  {}/{}",
@@ -260,7 +373,14 @@ impl View {
                     } else if title.starts_with("[System]") {
                         if let Some(r) = w.lua_rpg() {
                             for entry in &mut entries {
-                                if entry.starts_with("Assign Traits (") || entry == "Manage Traits"
+                                if entry == "Help" {
+                                    *entry = format!(
+                                        "{}  ·  {}%",
+                                        tr("도움말 및 배율 설정", "Help and level scaling"),
+                                        r.level_scaling.unwrap_or(100)
+                                    );
+                                } else if entry.starts_with("Assign Traits (")
+                                    || entry == "Manage Traits"
                                 {
                                     *entry = format!(
                                         "{}  {}/{}",
@@ -309,8 +429,8 @@ impl View {
                     }
                 }
                 tr(
-                    ". 장치 사용 또는 항목 선택 · 0 취소",
-                    ". use device or select option · 0 cancel",
+                    ". 장치 사용 또는 항목 선택",
+                    ". use device or select option",
                 )
             }
             #[cfg(feature = "lua")]
@@ -326,12 +446,9 @@ impl View {
                         tr("소요 시간", "Duration"),
                         seconds(w.elapsed_cost(18_000).into())
                     ));
-                    tr(". 외형 변경 · 0 취소", ". change appearance · 0 cancel")
+                    tr(". 외형 변경", ". change appearance")
                 } else {
-                    tr(
-                        ". 도구 또는 항목 선택 · 0 취소",
-                        ". select tool or category · 0 cancel",
-                    )
+                    tr(". 도구 또는 항목 선택", ". select tool or category")
                 }
             }
             Mutations => {
@@ -1171,6 +1288,17 @@ impl View {
                 )),
             ));
         }
+        #[cfg(feature = "lua")]
+        let lua_help = (menu.device.is_some() || menu.hair.is_some()).then(|| {
+            let cancel = if menu.short_lua_list(count) {
+                tr("0 취소", "0 cancel")
+            } else {
+                tr("Esc 취소", "Esc cancel")
+            };
+            format!("{help} · {cancel}")
+        });
+        #[cfg(feature = "lua")]
+        let help = lua_help.as_deref().unwrap_or(help);
         lines.push(self.paint(MINT, line(help)));
         lines.push(line(tr(
             "[ ] 페이지   J/K 또는 번호 선택   Esc 닫기",

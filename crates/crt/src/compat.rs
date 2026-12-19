@@ -369,6 +369,12 @@ pub fn activate(
                 .is_some_and(|c| c.rules < crate::mission::CampaignRules::RpgTraitSelection)
             {
                 game.world.use_legacy_rpg_trait_selection()?;
+            } else if game
+                .campaign
+                .as_ref()
+                .is_some_and(|c| c.rules < crate::mission::CampaignRules::RpgScaling)
+            {
+                game.world.use_legacy_rpg_scaling()?;
             }
             if ids.contains(&"teleportation_tech")
                 && game

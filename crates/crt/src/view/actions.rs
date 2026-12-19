@@ -281,7 +281,7 @@ impl Language {
                     tabs.push(('a', tr("능동 변이", "Abilities")));
                 }
                 if world.smart_purification_enabled() {
-                    tabs.push(('p', tr("선택 정화", "Purify")));
+                    tabs.push(('y', tr("선택 정화", "Purify")));
                 }
                 if world.surgery_enabled() {
                     tabs.extend([('x', tr("제거", "Remove")), ('g', tr("전력망", "Grid"))]);
@@ -306,16 +306,22 @@ impl Language {
                 }
                 tabs
             }
-            Mode::Tactics => vec![
-                ('v', tr("위협", "Threats")),
-                ('c', tr("시체", "Corpses")),
-                ('s', tr("유파", "Styles")),
-                ('t', tr("기술", "Techniques")),
-                ('m', tr("교본", "Manuals")),
-                ('g', tr("탈출", "Break free")),
-                ('x', tr("시체 파괴", "Pulp")),
-                ('b', tr("도축", "Butcher")),
-            ],
+            Mode::Tactics => {
+                let mut actions = vec![
+                    ('v', tr("위협", "Threats")),
+                    ('c', tr("시체", "Corpses")),
+                    ('s', tr("유파", "Styles")),
+                    ('t', tr("기술", "Techniques")),
+                    ('m', tr("교본", "Manuals")),
+                    ('g', tr("탈출", "Break free")),
+                    ('x', tr("시체 파괴", "Pulp")),
+                    ('b', tr("도축", "Butcher")),
+                ];
+                if world.weapon_attacks_enabled() {
+                    actions.push(('w', tr("무기 공격", "Weapons")));
+                }
+                actions
+            }
             Mode::Community if game.community.field => vec![('.', tr("현장 행동", "Field action"))],
             Mode::Community => {
                 let mut options = vec![
@@ -332,6 +338,13 @@ impl Language {
                     ('s', tr("판매", "Sell")),
                     ('d', tr("기부", "Donate")),
                 ];
+                if game
+                    .community
+                    .selected(world)
+                    .is_some_and(|n| n.quests().count() > 1)
+                {
+                    options.insert(2, ('n', tr("다음 의뢰", "Next mission")));
+                }
                 if world.field_target().is_some() {
                     options.insert(0, ('e', tr("현장 행동", "Field action")));
                 }

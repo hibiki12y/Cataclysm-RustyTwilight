@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.80.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.81.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -338,13 +338,19 @@ Move north into the light to study. The magic example saves while aiming a newly
 
 ## Bring a BN survivor and load mods
 
-Use a BN `.sav` in save format 29 or 30. Replace `player.sav` with your character file.
+Generate the sample saves used throughout this guide once from the repository root. Python 3 creates a new `demo` directory and refuses to overwrite an existing path.
+
+```sh
+python3 crates/scripts/demo-worlds.py demo
+```
+
+These small examples only include the map sections needed for each scene. Warnings about missing submaps or starting at full health are expected. To use your own character, substitute a BN `.sav` in save format 29 or 30 for `demo/player.sav`.
 Check the name, time, attributes, equipment and warnings with `--character-info` first.
 Omit `--site hospital` to start in the shelter. From then on the CRT save is enough to resume or restart with **R**.
 
 ```sh
-cargo run --quiet --locked -- --import-bn player.sav --character-info
-cargo run --quiet --locked -- --import-bn player.sav --site hospital --replay '' --save survivor-v035.json
+cargo run --quiet --locked -- --import-bn demo/player.sav --character-info
+cargo run --quiet --locked -- --import-bn demo/player.sav --site hospital --replay '' --save survivor-v035.json
 cargo run --quiet --locked -- --load survivor-v035.json --replay '.r'
 cargo run --quiet --locked -- --list-mods
 cargo run --quiet --locked -- --mod-info aftershock
@@ -473,12 +479,12 @@ If grabbed, use **@ G** to break free before moving on. Some martial techniques 
 
 ## Continue in a BN neighborhood
 
-Close BN and replace the sample path with the character file inside your world directory. Preview the coordinates, surrounding terrain and warnings with `--character-info`.
+To load your own world, close BN and point the command at the character file inside that world. Preview the coordinates, surrounding terrain and warnings with `--character-info`.
 `--import-bn-world` reads a 5×5 neighborhood of overmap tiles, including saved floors connected by stairs or ladders. Save outside the BN world directory.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'world/#Q1JUIEV4cGxvcmVy.sav' --character-info
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'world/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save neighborhood-v046.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/world/#Q1JUIEV4cGxvcmVy.sav' --character-info
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/world/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save neighborhood-v046.json
 cargo run --quiet --locked -- --load neighborhood-v046.json --replay '.'
 ```
 
@@ -487,12 +493,12 @@ Use **M** to inspect the neighborhood and **R** to return to the time of import.
 
 ## Inspect a returning survivor's abilities
 
-Replace `powers.sav` with your character file. Add `--magical-nights` on import if the character used Magical Nights.
+Add `--magical-nights` on import if the character used Magical Nights.
 Read `progress` and `warnings` in the preview to see which abilities carry over.
 
 ```sh
-cargo run --quiet --locked -- --import-bn powers.sav --magical-nights --character-info
-cargo run --quiet --locked -- --import-bn powers.sav --magical-nights --replay '' --save powers-v047.json
+cargo run --quiet --locked -- --import-bn demo/powers.sav --magical-nights --character-info
+cargo run --quiet --locked -- --import-bn demo/powers.sav --magical-nights --replay '' --save powers-v047.json
 cargo run --quiet --locked -- --load powers-v047.json --replay '..'
 ```
 
@@ -563,10 +569,10 @@ The first result lists one passive effect in `tactics.buffs`. Confirm the cross 
 
 ## Remove one unwanted mutation
 
-`--smart-purifier` gives you a single smart purifier. Inject the alpha serum, then select the second entry, `WEAKSTOMACH`, under **0 P**. Save before injecting it.
+`--smart-purifier` gives you a single smart purifier. Inject the alpha serum, then select the second entry, `WEAKSTOMACH`, under **0 Y**. Save before injecting it. In live play **P** saves and **Esc** cancels the selection. Older replays using `0p` still work.
 
 ```sh
-cargo run --quiet --locked -- --campaign --mutation-kit --smart-purifier --replay '0d.0p2' --save select-v053.json
+cargo run --quiet --locked -- --campaign --mutation-kit --smart-purifier --replay '0d.0y2' --save select-v053.json
 cargo run --quiet --locked -- --load select-v053.json --replay '.'
 ```
 
@@ -585,10 +591,10 @@ Confirm with **.** and check `equipment.weapon_attacks.selected` for `BASH_REACH
 
 ## Check a saved fire and its smoke
 
-Replace the `station` directory and character filename with yours. In the test world, fire and smoke share a square two steps north and one step east.
+In the test world, fire and smoke share a square two steps north and one step east.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'station/#Q1JUIEV4cGxvcmVy.sav' --replay 'w' --save smoke-v055.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/station/#Q1JUIEV4cGxvcmVy.sav' --replay 'w' --save smoke-v055.json
 cargo run --quiet --locked -- --load smoke-v055.json --replay 'wd'
 ```
 
@@ -599,7 +605,7 @@ Read intensity in `fields` and age in `field_ages`. The test square has intensit
 Use a BN save with your survivor standing on stairs and the destination floor already saved. Descend with **[**, save below ground, then return with **]**.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'stairs/#Q1JUIEV4cGxvcmVy.sav' --replay '[' --save stairs-v056.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/stairs/#Q1JUIEV4cGxvcmVy.sav' --replay '[' --save stairs-v056.json
 cargo run --quiet --locked -- --load stairs-v056.json --replay ']'
 ```
 
@@ -627,10 +633,10 @@ Click once to preview a route, then click the same destination again to move. **
 
 ## Inspect and disarm a nailboard
 
-The test save has a visible nailboard immediately east of the survivor. Use **| 6** to inspect the square and **Y** to prepare the disarm action. Replace the sample path with your own BN save.
+The test save has a visible nailboard immediately east of the survivor. Use **| 6** to inspect the square and **Y** to prepare the disarm action.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'trap/test.sav' --seed 8 --replay '|6y' --save disarm-v059.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/trap/test.sav' --seed 8 --replay '|6y' --save disarm-v059.json
 cargo run --quiet --locked -- --load disarm-v059.json --replay '.'
 ```
 
@@ -642,11 +648,11 @@ Open the weather panel with **#**. Press **G** to scan the ground, **S** for you
 
 ```sh
 cargo run --quiet --locked -- --campaign --profession hazmat_unit --hazard fd_nuke_gas:2 --replay '..'
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'radiation/#Q1JUIEV4cGxvcmVy.sav' --replay '#g' --save meter-v060.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/radiation/#Q1JUIEV4cGxvcmVy.sav' --replay '#g' --save meter-v060.json
 cargo run --quiet --locked -- --load meter-v060.json --replay 'sb#'
 ```
 
-The first example exposes a hazmat responder to radioactive gas. The next two commands use a BN survivor with a handheld meter and an implanted dosimeter. Substitute your own save path. The weather panel stays open when you reload.
+The first example exposes a hazmat responder to radioactive gas. The next two commands use a BN survivor with a handheld meter and an implanted dosimeter. The weather panel stays open when you reload.
 
 ## Run an implanted generator
 
@@ -661,10 +667,10 @@ Reload and wait three seconds. The first second warms up the generator. The next
 
 ## Check injury timers after importing a survivor
 
-Use a character file from your own BN world. The first command reports the initial state. The second waits once and reports the resulting state.
+The first command reports the initial state. The second waits once and reports the resulting state.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'wounds/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save wounds-v062.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/wounds/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save wounds-v062.json
 cargo run --quiet --locked -- --load wounds-v062.json --replay '.'
 ```
 
@@ -684,10 +690,10 @@ Wait quietly for one hour, then repeat the experiment on the same seed with a si
 
 ## Hand in one of several jobs from a resident
 
-Use your own BN world directory and character filename in place of the example under `badge/`. This survivor has a deputy badge, two active jobs and a new offer from the same resident.
+This survivor has a deputy badge, two active jobs and a new offer from the same resident.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'badge/#Q1JUIEV4cGxvcmVy.sav' --replay '."n' --save badge-v064.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/badge/#Q1JUIEV4cGxvcmVy.sav' --replay '."n' --save badge-v064.json
 cargo run --quiet --locked -- --load badge-v064.json --replay 'c.'
 ```
 
@@ -706,10 +712,10 @@ Confirm the cast to create one charge of `crystallized_mana`. The entry for `man
 
 ## Follow a circuit across buildings and floors
 
-Use a BN world with wires running west and downstairs. Replace `circuit/` and the filename below with your own world and survivor.
+In `demo/circuit/`, wires connect the building to the west and the floor below.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'circuit/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save grid-v066.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/circuit/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save grid-v066.json
 cargo run --quiet --locked -- --load grid-v066.json --replay '.|w*4'
 ```
 
@@ -728,10 +734,10 @@ Under this roof, the boots keep both feet at 37.96°C while bare hands reach 35.
 
 ## Ride a bicycle onto a nailboard
 
-In this example, `wheel/test.sav` belongs to a BN world with a nailboard one square ahead of the front wheel.
+In this example, `demo/wheel/test.sav` belongs to a BN world with a nailboard one square ahead of the front wheel.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'wheel/test.sav' --seed 8 --replay '$b$ew' --save wheel-v068.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/wheel/test.sav' --seed 8 --replay '$b$ew' --save wheel-v068.json
 cargo run --quiet --locked -- --load wheel-v068.json --replay ''
 ```
 
@@ -739,10 +745,10 @@ Board the bicycle and move east. The wheel drops from 40 HP to zero and the bicy
 
 ## Open sealed milk from a BN save
 
-The sample BN world under `pantry/` contains a rotten apple, bottled milk and sealed milk. Find the instance number of `jar_glass_sealed` in the first report. This survivor carries it as number 11.
+The sample BN world under `demo/pantry/` contains a rotten apple, bottled milk and sealed milk. Find the instance number of `jar_glass_sealed` in the first report. This survivor carries it as number 11.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'pantry/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save milk-v069.json
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'demo/pantry/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save milk-v069.json
 cargo run --quiet --locked -- --load milk-v069.json --replay '.;11!'
 ```
 
@@ -817,10 +823,10 @@ On resuming, close the panel with **#**, wait once and reopen it. Both feet now 
 
 ## Release a friendly manhack
 
-This example uses a BN survivor carrying a manhack hatch with room to deploy it to the east. Substitute the path to your own survivor for `hatch/test.sav`. Open the deployment menu with **| 6 O** and save.
+This example uses a BN survivor carrying a manhack hatch with room to deploy it to the east. Open the deployment menu with **| 6 O** and save.
 
 ```sh
-cargo run --quiet --locked --features bn-sqlite,lua -- --import-bn-world 'hatch/test.sav' --seed 8 --lua-mods bn --replay '|6o' --save hatch-v076.json
+cargo run --quiet --locked --features bn-sqlite,lua -- --import-bn-world 'demo/hatch/test.sav' --seed 8 --lua-mods bn --replay '|6o' --save hatch-v076.json
 cargo run --quiet --locked --features lua -- --load hatch-v076.json --lua-mods bn --replay '.d'
 ```
 
@@ -869,6 +875,18 @@ cargo run --quiet --locked -- --load cold-v080.json --replay '!'
 ```
 
 Apple 16 in `item_instances` is at −19 °C. Its `food.temperature.rot_per_hour` is zero and the remaining time is `null` while spoilage is paused. Press **!** after loading to eat it. The stomach now contains 95 kcal.
+
+## Adjust RPG level scaling
+
+Open the device with **0 U** and choose Adjust Level Scaling under Help. The first command saves the menu with 100% checked.
+
+```sh
+cargo run --quiet --locked --features lua -- --campaign --include-obsolete --lua-mods rpg_system --replay '0u1.3.2.' --save scale-v081.json
+cargo run --quiet --locked --features lua -- --load scale-v081.json --lua-mods rpg_system --replay '2.0u1.3.2.' --save half-v081.json
+cargo run --quiet --locked --features lua -- --load half-v081.json --lua-mods rpg_system --replay '1.'
+```
+
+After loading, set the bonus to 50%. The check mark moves to the second row and `lua_rpg.level_scaling` becomes 50. Load again and set it to 0%. Each change costs 100 moves. The survivor keeps their experience, class and traits.
 
 ## Take a side trip
 
@@ -1361,7 +1379,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.80.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.81.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

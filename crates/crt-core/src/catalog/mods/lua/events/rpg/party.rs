@@ -160,7 +160,7 @@ impl Session {
         }
         let heal = checked(avatar.borrow::<bindings::Player>())?.heal;
         let expected = if killer.is_none() && r.has_rpg_trait("RPG_TRAIT_VAMPIRIC") {
-            ((f64::from(hp) * (0.5 * f64::from(r.level) / 100.)).floor() as u16).max(1)
+            ((f64::from(hp) * (0.5 * f64::from(r.level) * r.scale() / 100.)).floor() as u16).max(1)
         } else {
             0
         };

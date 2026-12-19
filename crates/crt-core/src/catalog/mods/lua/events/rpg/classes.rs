@@ -34,7 +34,58 @@ fn definition<'a>(lua: &'a Lua, id: &str) -> Result<Table<'a>> {
     checked(defs.raw_get(id))
 }
 
+/// Level, allocated points, and percentage at the time of promotion.
+/// Store the tuple compactly so all nine trait histories fit in Lua storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct ClassOrigin(u8, [u8; 4], u8);
+
 impl RpgProgress {
+    pub(super) fn scale(&self) -> f64 {
+        f64::from(self.level_scaling.unwrap_or(100)) / 100.
+    }
+
+    pub(super) fn origin(&self) -> Option<ClassOrigin> {
+        self.level_scaling
+            .map(|scale| ClassOrigin(self.level, self.assigned, scale))
+    }
+
+    /// A later change of scale can lower stats below a prestige requirement.
+    /// Check the actual promotion with the bonuses available at that time.
+    pub(super) fn validate_class(&self, lua: &Lua, world: &World) -> Result<()> {
+        ensure!(
+            matches!(self.level_scaling, None | Some(0 | 50 | 100))
+                && self.class_origin.is_some()
+                    == (self.class.is_some() && self.level_scaling.is_some()),
+            "invalid RPG scaling or class history"
+        );
+        let Some(id) = self.class.as_deref() else {
+            return Ok(());
+        };
+        if let Some(ClassOrigin(level, assigned, scale)) = self.class_origin {
+            ensure!(
+                level <= self.level
+                    && matches!(scale, 0 | 50 | 100)
+                    && assigned
+                        .iter()
+                        .zip(self.assigned)
+                        .all(|(&then, current)| then <= current)
+                    && assigned.iter().copied().sum::<u8>() <= level / 2,
+                "invalid RPG class history"
+            );
+            let mut at_promotion = self.clone();
+            at_promotion.level = level;
+            at_promotion.assigned = assigned;
+            at_promotion.level_scaling = Some(scale);
+            ensure!(
+                at_promotion.eligible(lua, world, id)?,
+                "ineligible RPG promotion"
+            );
+        } else {
+            ensure!(self.eligible(lua, world, id)?, "invalid RPG class");
+        }
+        Ok(())
+    }
+
     pub(super) fn bonuses(&self, lua: &Lua, class: Option<&str>) -> Result<[u8; 5]> {
         let mut expected = [0; 5];
         expected[..4].copy_from_slice(&self.assigned);
@@ -47,7 +98,7 @@ impl RpgProgress {
                     (0.0..=if i == 4 { 1.5 } else { 1.0 }).contains(&n),
                     "invalid class bonus"
                 );
-                expected[i] += (n * f64::from(self.level)).floor() as u8;
+                expected[i] += (n * f64::from(self.level) * self.scale()).floor() as u8;
             }
         }
         Ok(expected)

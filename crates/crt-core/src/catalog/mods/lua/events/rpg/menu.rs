@@ -1,4 +1,4 @@
-//! Run the bundled main menu and one supported submenu. Translate rows
+//! Run the bundled main menu and its supported submenus. Translate rows
 //! back to the original ids after sorting classes and filtering operations.
 use super::{bindings::Player, checked, classes::rows, LuaMenu, Session, World, ACTION, ID};
 use crate::mods::RpgProgress;
@@ -6,7 +6,10 @@ use anyhow::{ensure, Context};
 use mlua::{AnyUserData, Error, Function, Lua, Result, Table, UserData, UserDataMethods};
 
 #[derive(Clone, Default)]
-struct List(LuaMenu);
+struct List(LuaMenu, String);
+const INFO: &str = "=== [System] Information ===";
+const DATABASE: &str = "=== [System] Database Entry ===";
+const SCALING: &str = "=== Adjust Level Scaling ===";
 fn label(s: String) -> Result<String> {
     let mut out = String::new();
     let mut rest = super::super::skills::line(s)?;
@@ -43,7 +46,7 @@ impl List {
     fn ask(&self, lua: &Lua) -> Result<i32> {
         let asked: Table = lua.named_registry_value("crt.asked")?;
         let answers: Table = lua.named_registry_value("crt.answers")?;
-        if asked.raw_len() >= 3 {
+        if asked.raw_len() >= 4 {
             return Err(Error::runtime("too many RPG menus"));
         }
         let who: AnyUserData = lua.named_registry_value("crt.avatar")?;
@@ -53,6 +56,7 @@ impl List {
         if title == "=== [SYSTEM] ===" {
             options.retain(|(_, (s, _))| {
                 s == "Close"
+                    || (player.scaling_enabled && s == "Help")
                     || (s == "Manage Class"
                         && (player.can_abandon
                             || !rows(player.class.as_deref(), player.extended).is_empty()))
@@ -83,6 +87,28 @@ impl List {
                 class,
                 player.values["rpg_stat_points"]
             );
+        } else if player.scaling_enabled && matches!(title.as_str(), INFO | DATABASE | SCALING) {
+            let expected: &[&str] = match title.as_str() {
+                INFO => &["About the System", "Adjust Level Scaling", "← Back"],
+                DATABASE => &["← Back"],
+                _ => &[
+                    "0% (Disable scaling)",
+                    "50% (Half power)",
+                    "100% (Full power)",
+                    "← Back",
+                ],
+            };
+            let percent = &player.values["rpg_level_scaling"];
+            if options.len() != expected.len()
+                || options.iter().zip(expected).any(|((_, (s, _)), name)| {
+                    let selected =
+                        title == SCALING && name.split_once('%').is_some_and(|(p, _)| p == percent);
+                    s.strip_prefix("✓ ").is_some() != selected
+                        || s.trim_start_matches("✓ ") != *name
+                })
+            {
+                return Err(Error::runtime("invalid RPG information menu"));
+            }
         } else if title == "=== Select Class ===" {
             let classes = rows(player.class.as_deref(), player.extended);
             let abandon = player.can_abandon && player.class.is_some();
@@ -133,7 +159,7 @@ impl List {
         } else if !title.starts_with("=== Assign Stat Points (") || options.len() != 5 {
             return Err(Error::runtime("unsupported RPG menu"));
         }
-        let menu = LuaMenu {
+        let mut menu = LuaMenu {
             id: ID.into(),
             title,
             options: options
@@ -142,6 +168,10 @@ impl List {
                 .map(|(i, (_, entry))| (i as i32 + 1, (*entry).clone()))
                 .collect(),
         };
+        if menu.title == DATABASE {
+            let (_, description) = menu.options.get_mut(&1).expect("checked database row");
+            *description = super::super::skills::text(self.1.clone())?;
+        }
         asked.raw_push(menu)?;
         let Some(answer) = answers.raw_get::<_, Option<usize>>(asked.raw_len())? else {
             return Ok(-1);
@@ -158,9 +188,17 @@ impl UserData for List {
             l.0.title = label(s)?;
             Ok(())
         });
-        m.add_method("text", |_, _, s: String| {
+        m.add_method_mut("text", |_, l, s: String| {
             if s.len() > 16384 || s.chars().any(|c| c.is_control() && c != '\n') {
                 return Err(Error::runtime("invalid RPG text"));
+            }
+            if l.0.title == DATABASE {
+                l.1 = s
+                    .lines()
+                    .filter(|line| !line.trim().is_empty())
+                    .map(|line| label(line.to_owned()))
+                    .collect::<Result<Vec<_>>>()?
+                    .join("\n");
             }
             Ok(())
         });
@@ -218,6 +256,7 @@ fn selection(
                 "invalid RPG abandonment"
             );
             r.class = None;
+            r.class_origin = None;
             r.damaged_soul_until = Some(
                 world
                     .elapsed_moves()
@@ -228,6 +267,7 @@ fn selection(
             if r.eligible(lua, world, id)? {
                 ensure!(player.removed == r.class, "invalid RPG replacement");
                 r.class = Some(id.into());
+                r.class_origin = r.origin();
             }
         }
     } else {
@@ -249,10 +289,14 @@ impl Session {
         choices: &[i32],
     ) -> anyhow::Result<Option<LuaMenu>> {
         ensure!(
-            choices.len() <= 2 && choices.iter().all(|&n| (1..=64).contains(&n)),
+            choices.len() <= 3 && choices.iter().all(|&n| (1..=64).contains(&n)),
             "invalid RPG choices"
         );
         let mut r = self.rpg.clone().context("missing RPG state")?;
+        let help =
+            r.level_scaling.is_some() && choices.first() == Some(&(3 + i32::from(r.points > 0)));
+        let nested = help && matches!(choices, [_, 1 | 2, ..]);
+        ensure!(choices.len() <= 2 || nested, "unexpected RPG answers");
         let lua = self.rpg_vm(&r, Some(world), false, true)?;
         checked(install(&lua, choices))?;
         let avatar: AnyUserData = checked(lua.named_registry_value("crt.avatar"))?;
@@ -270,7 +314,7 @@ impl Session {
             "unexpected RPG input"
         );
         let player = checked(avatar.borrow::<Player>())?;
-        if choices.len() < 2 {
+        if choices.len() < 2 || (nested && choices.len() == 2) {
             r.check_projection(&player)?;
             if menus.raw_len() == choices.len() {
                 return Ok(None);
@@ -279,7 +323,16 @@ impl Session {
             let menu = checked(dialog.borrow::<LuaMenu>())?.clone();
             return Ok(Some(menu));
         }
-        selection(&lua, world, &mut r, choices, &player)?;
+        if help {
+            match choices {
+                [_, 3] | [_, 1, 1] | [_, 2, 4] => (),
+                [_, 2, choice @ 1..=3] => r.level_scaling = Some((*choice as u8 - 1) * 50),
+                _ => anyhow::bail!("invalid RPG help choice"),
+            }
+            r.check_projection(&player)?;
+        } else {
+            selection(&lua, world, &mut r, choices, &player)?;
+        }
         drop(player);
         r.validate(&lua, world)?;
         r.refresh(&lua, &avatar)?;

@@ -99,6 +99,7 @@ enum Revision {
     RpgTraitSelection,
     TeleporterControls,
     FoodTemperature,
+    RpgScaling,
 }
 
 impl Revision {
@@ -176,6 +177,7 @@ impl Revision {
             "0.78.0" => Self::RpgTraitSelection,
             "0.79.0" => Self::TeleporterControls,
             "0.80.0" => Self::FoodTemperature,
+            "0.81.0" => Self::RpgScaling,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -610,6 +612,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::RpgTraitSelection => Revision::RpgTraitSelection,
             CampaignRules::TeleporterControls => Revision::TeleporterControls,
             CampaignRules::FoodTemperature => Revision::FoodTemperature,
+            CampaignRules::RpgScaling => Revision::RpgScaling,
         };
         ensure!(
             introduced <= revision,
@@ -1191,11 +1194,7 @@ pub fn restore_authorized<'a>(
         session.vehicle = menu;
     }
     if let Some(menu) = saved.community {
-        ensure!(
-            menu.valid(&session.mission, saved.mode),
-            "invalid community selection"
-        );
-        session.community = menu;
+        session.community = menu.restore(&session.mission, saved.mode)?;
     }
     if let Some(menu) = saved.homestead {
         ensure!(

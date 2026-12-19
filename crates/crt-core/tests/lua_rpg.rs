@@ -90,8 +90,9 @@ fn class_xp_and_assignment_are_recomputed_on_load() {
     let menu = w.lua_use_device(1, &[]).unwrap().unwrap();
     assert!(menu.title.contains("Lv 0"));
     assert_eq!(menu.options[&1].0, "Manage Class");
-    assert_eq!(menu.options.len(), 3);
+    assert_eq!(menu.options.len(), 4);
     assert_eq!(menu.options[&2].0, "Assign Traits (1 available)");
+    assert_eq!(menu.options[&3].0, "Help");
     let classes = w.lua_use_device(1, &[1]).unwrap().unwrap();
     assert_eq!(classes.options.len(), 5);
     assert!(classes.options[&1].0.contains("Warrior"));
@@ -626,3 +627,6 @@ mod traits;
 
 #[path = "lua_rpg/selection.rs"]
 mod selection;
+
+#[path = "lua_rpg/scaling.rs"]
+mod scaling;

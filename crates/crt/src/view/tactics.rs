@@ -165,7 +165,11 @@ impl View {
             line(if world.weapon_attacks_enabled() {
                 tr(
                     "V 위협  C 시체  S 유파  T 기술  M 교재  W 무기",
-                    "V threats C corpses S styles T techniques M manuals W weapons",
+                    if width < 61 {
+                        "V threats C bodies S styles T tech M books W weapons"
+                    } else {
+                        "V threats C corpses S styles T techniques M manuals W weapons"
+                    },
                 )
             } else {
                 tr(

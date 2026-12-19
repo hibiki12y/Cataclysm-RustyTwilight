@@ -42,7 +42,8 @@ pub(super) fn scrollable(game: &Session) -> bool {
     match game.mode {
         Mode::Character | Mode::Homestead => true,
         Mode::Crafting => game.mission.world.current_craft().is_none(),
-        Mode::Powers | Mode::Tactics | Mode::Community => true,
+        Mode::Powers | Mode::Tactics => true,
+        Mode::Community => !game.community.field,
         Mode::Vehicle => game.vehicle.input != crate::controls::VehicleInput::Drive,
         _ => false,
     }

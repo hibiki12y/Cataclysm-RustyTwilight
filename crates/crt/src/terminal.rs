@@ -99,6 +99,23 @@ impl Actions {
     }
 }
 
+/// Site directions are keypad inputs. WASD would select wiring, sowing
+/// or construction details instead of moving the target cursor.
+fn arrow_key(mode: Mode, code: KeyCode) -> Option<char> {
+    let (up, left, down, right) = match mode {
+        Mode::Homestead | Mode::Mobility => ('8', '4', '2', '6'),
+        Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers => ('k', '[', 'j', ']'),
+        _ => ('w', 'a', 's', 'd'),
+    };
+    match code {
+        KeyCode::Up => Some(up),
+        KeyCode::Left => Some(left),
+        KeyCode::Down => Some(down),
+        KeyCode::Right => Some(right),
+        _ => None,
+    }
+}
+
 struct Screen;
 
 impl Drop for Screen {
@@ -225,48 +242,11 @@ pub fn play(
                     '\u{8}'
                 }
                 _ if session.editing() => continue,
-                KeyCode::Up
-                    if matches!(
-                        session.mode,
-                        Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers
-                    ) =>
-                {
-                    'k'
-                }
-                KeyCode::Down
-                    if matches!(
-                        session.mode,
-                        Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers
-                    ) =>
-                {
-                    'j'
-                }
-                KeyCode::Left
-                    if matches!(
-                        session.mode,
-                        Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers
-                    ) =>
-                {
-                    '['
-                }
-                KeyCode::Right
-                    if matches!(
-                        session.mode,
-                        Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers
-                    ) =>
-                {
-                    ']'
-                }
-                KeyCode::Up if session.mode == Mode::Mobility => '8',
-                KeyCode::Left if session.mode == Mode::Mobility => '4',
-                KeyCode::Down if session.mode == Mode::Mobility => '2',
-                KeyCode::Right if session.mode == Mode::Mobility => '6',
-                KeyCode::Up => 'w',
-                KeyCode::Left => 'a',
-                KeyCode::Down => 's',
-                KeyCode::Right => 'd',
                 KeyCode::Char(ch) => ch,
-                _ => continue,
+                code => match arrow_key(session.mode, code) {
+                    Some(ch) => ch,
+                    None => continue,
+                },
             }
         };
         if !small {
@@ -283,6 +263,32 @@ pub fn play(
 mod tests {
     use super::*;
     use unicode_width::UnicodeWidthStr;
+
+    /// Navigate both trap modes via actual terminal key translation.
+    /// Only the target changes, even on imported maps with power grids.
+    #[test]
+    fn arrows_move_the_trap_target_without_switching_tasks() {
+        use crate::controls::HomesteadInput;
+        use crt_core::Direction;
+        let mut s = crate::tests::traps::imported("tr_nailboard", 8);
+        s.key('|').unwrap();
+        for (task, input) in [('o', HomesteadInput::Deploy), ('y', HomesteadInput::Disarm)] {
+            s.key(task).unwrap();
+            for (code, dir) in [
+                (KeyCode::Down, Direction::South),
+                (KeyCode::Left, Direction::West),
+                (KeyCode::Up, Direction::North),
+                (KeyCode::Right, Direction::East),
+            ] {
+                s.key(arrow_key(s.mode, code).unwrap()).unwrap();
+                assert_eq!(s.homestead.input, input);
+                assert_eq!(s.homestead.target, dir);
+                assert!(s.homestead.valid(&s.mission, s.mode));
+            }
+        }
+        assert_eq!(s.mission.world.elapsed_moves(), 0);
+        assert!(s.commands().is_empty());
+    }
 
     /// Opening and paging the terminal chooser must fit the minimum screen
     /// in Korean and English without adding commands to the live session.

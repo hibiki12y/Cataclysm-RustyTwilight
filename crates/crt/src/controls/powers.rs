@@ -270,6 +270,13 @@ impl PowersReport {
 }
 
 impl PowersMenu {
+    /// A single-digit Lua list has no row 10, so zero can still cancel
+    /// after a numbered selection. Longer lists need zero for row input.
+    #[cfg(feature = "lua")]
+    pub(crate) fn short_lua_list(self, count: usize) -> bool {
+        count < 10 && (self.device.is_some() || self.hair.is_some())
+    }
+
     pub fn targets(world: &World) -> Vec<Point> {
         std::iter::once(world.player())
             .chain(TacticsMenu::visible(world).into_iter().map(|m| m.position))
@@ -734,6 +741,13 @@ impl Session<'_> {
         }
         let menu = &mut self.powers;
         menu.blocked = false;
+        // P is reserved for saving in both live clients. Preserve the old
+        // selection key and canonical command spelling in replay files.
+        let key = if key == 'y' {
+            PowersPage::Purify.key()
+        } else {
+            key
+        };
         let tabs = PowersPage::available(&self.mission.world);
         if let Some(&page) = tabs.iter().find(|p| p.key() == key) {
             *menu = PowersMenu {
@@ -746,6 +760,8 @@ impl Session<'_> {
         let count = menu.len(world);
         match key {
             '0' if !menu.typing && menu.amount.is_none() => self.cancel(),
+            #[cfg(feature = "lua")]
+            '0' if menu.short_lua_list(count) => self.cancel(),
             '[' | ']' => {
                 let pos = tabs.iter().position(|&p| p == menu.page).expect("page");
                 let next = (pos + if key == '[' { tabs.len() - 1 } else { 1 }) % tabs.len();

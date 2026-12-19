@@ -555,6 +555,12 @@ fn haircut_menu_resumes_on_the_same_tool_and_color() {
     assert_eq!(opened, crt.replay(&[&load[..], &[""]].concat()));
     let cancel = crt.replay(&[&load[..], &["0"]].concat());
     assert_eq!(cancel["elapsed_moves"], 0);
+    // Typed 1 then 0 cancels the eight colors. On the longer style list
+    // the same keys must still select row ten, without using the tool.
+    let style = crt.replay(&[&load[..], &["100h1.1.10"]].concat());
+    assert_eq!(style["powers_menu"]["title"], "Select Style:");
+    assert_eq!(style["powers_menu"]["index"], 9);
+    assert_eq!(style["elapsed_moves"], 0);
     let done = crt.replay(&[&load[..], &["1.", "--save", "changed.json"]].concat());
     assert_eq!(done["inventory"]["survivor_hairtrimmer"], 1);
     assert!(done["powers"]["mutations"]
@@ -1866,4 +1872,70 @@ fn imported_neighborhood_before_traps_omits_the_count() {
     );
     let restart = crt.replay(&["--load", "upgraded.json", "--replay", "r"]);
     assert_eq!(restart["bn_import"], original["bn_import"]);
+}
+
+/// Save on the checked row and change the scaling after a process restart.
+/// The new value must be present in both the restored RPG state and menu.
+#[cfg(feature = "lua")]
+#[test]
+fn rpg_scaling_survives_a_saved_nested_menu() {
+    let crt = Sandbox::new("");
+    let id = "rpg_system";
+    let open = crt.replay(&[
+        "--campaign",
+        "--include-obsolete",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.3.2.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(open["powers_menu"]["title"], "=== Adjust Level Scaling ===");
+    assert_eq!(open["powers_menu"]["options"][2], "✓ 100% (Full power)");
+    assert_eq!(open["lua_rpg"]["level_scaling"], 100);
+    assert_eq!(open["elapsed_moves"], 0);
+    let half = crt.replay(&[
+        "--load",
+        SAVE,
+        "--lua-mods",
+        id,
+        "--replay",
+        "2.0u1.3.2.",
+        "--save",
+        "half.json",
+    ]);
+    assert_eq!(half["lua_rpg"]["level_scaling"], 50);
+    assert_eq!(half["elapsed_moves"], 100);
+    assert_eq!(half["powers_menu"]["options"][1], "✓ 50% (Half power)");
+    let resumed = crt.replay(&["--load", "half.json", "--lua-mods", id, "--replay", ""]);
+    for field in ["lua_rpg", "powers_menu", "elapsed_moves"] {
+        assert_eq!(resumed[field], half[field], "{field}");
+    }
+    let off = crt.replay(&[
+        "--load",
+        "half.json",
+        "--lua-mods",
+        id,
+        "--replay",
+        "1.",
+        "--save",
+        "off.json",
+    ]);
+    assert_eq!(off["lua_rpg"]["level_scaling"], 0);
+    assert_eq!(off["elapsed_moves"], 200);
+    crt.reject(&["--load", "off.json", "--replay", ""]);
+    let resumed = crt.replay(&[
+        "--load",
+        "off.json",
+        "--lua-mods",
+        id,
+        "--replay",
+        "0u1.3.2.",
+    ]);
+    assert_eq!(
+        resumed["powers_menu"]["options"][0],
+        "✓ 0% (Disable scaling)"
+    );
+    assert_eq!(resumed["lua_rpg"], off["lua_rpg"]);
 }
