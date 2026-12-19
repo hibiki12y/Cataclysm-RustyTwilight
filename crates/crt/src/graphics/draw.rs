@@ -12,7 +12,7 @@ use sdl2::{
     video::WindowContext,
 };
 
-use super::{atlas::Atlas, terrain::map_rect, Client, Command, Mode, Session, TILESETS, ZOOMS};
+use super::{atlas::Atlas, map_rect, Client, Command, Mode, Session, Viewport, TILESETS, ZOOMS};
 use crate::view::{graphical::Panel, View};
 
 pub(super) const WIDTH: u32 = 1280;
@@ -76,6 +76,7 @@ pub(super) struct Display<'tex, 'ttf> {
     creator: &'tex TextureCreator<WindowContext>,
     pub(super) atlas: Atlas<'tex>,
     pub(super) tileset: usize,
+    pub(super) view: Option<Viewport>,
     pub(super) buttons: Vec<(Rect, Command)>,
     fonts: [Font<'ttf, 'static>; 4],
     cache: HashMap<(usize, String), Texture<'tex>>,
@@ -104,6 +105,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             atlas,
             tileset,
             buttons: Vec::new(),
+            view: None,
             fonts,
             cache: HashMap::new(),
             mouse: (-1, -1),
@@ -333,7 +335,15 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             }
         }
         self.fill(Rect::new(978, 326, 264, 1), LINE)?;
-        let hover = client.map_tile(game).filter(|_| map_mode(game));
+        let hover = self.map_tile(game, client.cursor).filter(|_| {
+            map_mode(game)
+                && !client.settings
+                && client.slots.selected.is_none()
+                && !self
+                    .buttons
+                    .iter()
+                    .any(|(r, _)| r.contains_point(client.cursor))
+        });
         let pos = hover.unwrap_or(player);
         self.text(
             978,
@@ -617,11 +627,27 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             tr("Esc  돌아가기", "Esc  Back"),
         )?;
         self.text(302, 151, 300, 1, tr("화면과 조작", "DISPLAY"), AQUA)?;
-        self.text(654, 151, 300, 1, tr("오디오", "AUDIO"), AQUA)?;
+        self.text(
+            654,
+            151,
+            325,
+            1,
+            tr("오디오와 카메라", "AUDIO & CAMERA"),
+            AQUA,
+        )?;
         self.button(
             Rect::new(302, 194, 320, 42),
             Command::Tiles,
-            TILESETS[prefs.tiles],
+            &format!(
+                "F6  {}  {}/{}",
+                if self.atlas.projection == super::Projection::Isometric {
+                    tr("HitButton 등각", "HitButton iso")
+                } else {
+                    TILESETS[prefs.tiles]
+                },
+                prefs.tiles + 1,
+                TILESETS.len()
+            ),
         )?;
         self.button(Rect::new(302, 249, 80, 42), Command::Zoom(-1), "-")?;
         self.center(
@@ -663,10 +689,19 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             WHITE,
         )?;
         self.button(Rect::new(899, 304, 80, 42), Command::Volume(10), "+")?;
+        self.button(
+            Rect::new(654, 359, 325, 42),
+            Command::ToggleCamera,
+            if prefs.fixed_camera {
+                tr("F5  카메라 고정", "F5  Fixed camera")
+            } else {
+                tr("F5  카메라 추적", "F5  Follow camera")
+            },
+        )?;
         if client.audio.is_none() {
             self.text(
                 654,
-                362,
+                399,
                 325,
                 0,
                 tr("오디오 장치 없음", "Audio unavailable"),
@@ -737,6 +772,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
 
     pub(super) fn draw(&mut self, game: &Session, client: &Client, panel: &Panel) -> Result<()> {
         self.buttons.clear();
+        self.view = None;
         self.mouse = client.cursor;
         self.canvas.set_draw_color(Color::RGB(14, 21, 26));
         self.canvas.clear();
@@ -751,6 +787,15 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 Rect::new(127, 99, 103, 32),
                 Command::Center,
                 tr("Home 중앙", "Home Center"),
+            )?;
+            self.button(
+                Rect::new(235, 99, 117, 32),
+                Command::ToggleCamera,
+                if client.prefs.fixed_camera {
+                    tr("F5 고정", "F5 Fixed")
+                } else {
+                    tr("F5 추적", "F5 Follow")
+                },
             )?;
         } else {
             self.modal(game, client, &lines)?;
@@ -805,7 +850,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         } else if game.mode == Mode::Move && game.mission.world.boarded_vehicle().is_some() {
             tr("↑ 가속    ↓ 감속·후진    ← → 조향    5 제동    . 관성 주행    $ 차량    P 저장    Q 종료", "Up accelerate    Down reverse    Left/Right steer    5 brake    . coast    $ controls    P save    Q quit")
         } else if game.aim.is_some() {
-            lines.last().copied().unwrap_or_default()
+            tr("클릭으로 조준   조준점 클릭 또는 Enter로 발사·투척   + 집중   Esc 취소","Click to aim    Click reticle or press Enter to fire or throw    + steady    Esc cancel")
         } else if game.mode == Mode::Move && !game.mission.phase.finished() {
             tr("먼 칸 클릭 경로 보기   이웃·차량 클릭 조작   물품 우클릭   휠 확대   F4 더 보기", "Click far tile for route    Click neighbor or vehicle    Right-click items    Wheel zoom    F4 more")
         } else if let Some(detail) = lines.get(3).filter(|line| !line.trim().is_empty()) {

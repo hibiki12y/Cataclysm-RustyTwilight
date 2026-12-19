@@ -71,8 +71,9 @@ pub enum CampaignRules {
     WeaponAttacks,
     NativeConditions,
     NativeFloors,
-    #[default]
     Arcana,
+    #[default]
+    Isometric,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

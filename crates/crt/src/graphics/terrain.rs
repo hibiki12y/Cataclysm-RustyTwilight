@@ -8,12 +8,8 @@ use sdl2::{pixels::Color, rect::Rect};
 
 use super::{
     draw::{Display, AMBER, AQUA, RED, WHITE},
-    Client, Session, ZOOMS,
+    map_rect, Client, Projection, Session, Viewport, ZOOMS,
 };
-
-pub(super) fn map_rect() -> Rect {
-    Rect::new(20, 86, 924, 600)
-}
 
 const SIDES: [Direction; 4] = [
     Direction::North,
@@ -22,64 +18,23 @@ const SIDES: [Direction; 4] = [
     Direction::West,
 ];
 
-struct Viewport {
-    zoom: i32,
-    origin: (i32, i32),
-    motion: (i32, i32),
-}
-
-impl Viewport {
-    fn new(focus: Point, zoom: i32, pan: (i32, i32), motion: (i32, i32)) -> Self {
-        let center = map_rect().center();
-        let x = center.x - zoom / 2 - i32::from(focus.x) * zoom + pan.0 + motion.0;
-        let y = center.y - zoom / 2 - i32::from(focus.y) * zoom + pan.1 + motion.1;
-        Self {
-            zoom,
-            origin: (x, y),
-            motion,
-        }
-    }
-
-    fn square(&self, pos: Point) -> Rect {
-        Rect::new(
-            self.origin.0 + self.zoom * i32::from(pos.x),
-            self.origin.1 + self.zoom * i32::from(pos.y),
-            self.zoom as u32,
-            self.zoom as u32,
-        )
-    }
-
-    fn pick(&self, pixel: (i32, i32)) -> Option<Point> {
-        if !map_rect().contains_point(pixel) {
-            return None;
-        }
-        Some(Point {
-            x: u16::try_from((pixel.0 - self.origin.0).div_euclid(self.zoom)).ok()?,
-            y: u16::try_from((pixel.1 - self.origin.1).div_euclid(self.zoom)).ok()?,
-        })
-    }
-
-    // Oversized sprites can overlap the viewport even if their origin is
-    // outside it. Restrict the work to the visible area plus a small margin.
-    fn range(&self, start: i32, end: i32, origin: i32, limit: u16) -> std::ops::Range<u16> {
-        let dimension = |p: i32| p.clamp(0, i32::from(limit)) as u16;
-        dimension((start - origin).div_euclid(self.zoom) - 2)
-            ..dimension((end - origin).div_euclid(self.zoom) + 3)
-    }
-}
-
 impl Client {
-    fn viewport(&self, game: &Session) -> Viewport {
+    fn viewport(&self, game: &Session, projection: Projection) -> Viewport {
         let zoom = ZOOMS[self.prefs.zoom] as i32;
-        let focus = game
-            .aim
-            .map_or_else(|| game.mission.world.player(), |aim| aim.target);
-        Viewport::new(focus, zoom, self.camera.pan, self.camera.pixels(zoom))
-    }
-
-    pub(super) fn map_tile(&self, game: &Session) -> Option<Point> {
-        let pos = self.viewport(game).pick(self.cursor)?;
-        game.mission.world.map().at(pos).map(|_| pos)
+        let player = game.mission.world.player();
+        let focus = if self.prefs.fixed_camera {
+            self.camera.anchor.unwrap_or(player)
+        } else {
+            game.aim.map_or(player, |a| a.target)
+        };
+        Viewport::new(
+            projection,
+            focus,
+            zoom,
+            self.camera.pan,
+            self.camera.pixels(projection, zoom),
+            self.prefs.fixed_camera,
+        )
     }
 }
 
@@ -120,8 +75,59 @@ fn variant(pos: Point) -> u32 {
     n ^ (n >> 16)
 }
 
+enum Layer<'a> {
+    Ground,
+    Objects,
+    Body(&'a crt_core::Corpse),
+    Npc(&'a crt_core::community::Npc),
+    Monster(&'a str),
+    Player,
+}
+
 impl Display<'_, '_> {
+    /// Use the frame currently on screen, never a later animation timestamp.
+    pub(super) fn map_tile(&self, game: &Session, pixel: (i32, i32)) -> Option<Point> {
+        let pos = self.view?.pick(pixel)?;
+        game.mission.world.map().at(pos).map(|_| pos)
+    }
+
+    fn ground_fill(&mut self, r: Rect, color: Color) -> Result<()> {
+        if self.atlas.projection == Projection::Square {
+            return self.fill(r, color);
+        }
+        let c = r.center();
+        let half = r.height() as i32 / 2;
+        for row in -half..half {
+            let n = (half - row.max(-row - 1)) * 2 - 1;
+            self.fill(Rect::new(c.x - n, c.y + row, (n * 2) as u32, 1), color)?;
+        }
+        Ok(())
+    }
+
+    fn outline(&mut self, r: Rect, color: Color) -> Result<()> {
+        if self.atlas.projection == Projection::Square {
+            return self.border(r, color);
+        }
+        let c = r.center();
+        let top = (c.x, r.top());
+        let corners: [sdl2::rect::Point; 5] = [
+            top,
+            (r.right() - 1, c.y),
+            (c.x, r.bottom() - 1),
+            (r.left(), c.y),
+            top,
+        ]
+        .map(Into::into);
+        self.canvas.set_draw_color(color);
+        self.canvas
+            .draw_lines(&corners[..])
+            .map_err(anyhow::Error::msg)
+    }
+
     fn brackets(&mut self, r: Rect, color: Color) -> Result<()> {
+        if self.atlas.projection == Projection::Isometric {
+            return self.outline(r, color);
+        }
         let width = (r.width() / 4).max(5);
         for right in [false, true] {
             for bottom in [false, true] {
@@ -150,6 +156,35 @@ impl Display<'_, '_> {
         Ok(())
     }
 
+    /// The different clothing layers are cosmetic. Some packs provide
+    /// gender-neutral overlay ids and others split sprites by body type.
+    fn underlayers(&mut self, sex: &str, dst: Rect, seed: u32) -> Result<()> {
+        for choices in [
+            &["worn_undershirt", "worn_tshirt"][..],
+            &["worn_shorts", "worn_pants", "worn_jeans"][..],
+            &["mutation_hair_brown_short"][..],
+        ] {
+            for layer in choices {
+                if self.atlas.draw(
+                    &mut self.canvas,
+                    &format!("overlay_{sex}_{layer}"),
+                    dst,
+                    seed,
+                    0,
+                )? || self.atlas.draw(
+                    &mut self.canvas,
+                    &format!("overlay_{layer}"),
+                    dst,
+                    seed,
+                    0,
+                )? {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn player(&mut self, game: &Session, dst: Rect) -> Result<()> {
         let world = &game.mission.world;
         let sex = if game
@@ -167,21 +202,7 @@ impl Display<'_, '_> {
         {
             self.center(dst, 1, "@", AMBER)?;
         } else {
-            // The base body in UltimateCataclysm is an undressed paper doll.
-            // Underlayers are cosmetic and grant no equipment or protection.
-            for layer in [
-                "worn_undershirt",
-                "worn_shorts",
-                "mutation_hair_brown_short",
-            ] {
-                self.atlas.draw(
-                    &mut self.canvas,
-                    &format!("overlay_{sex}_{layer}"),
-                    dst,
-                    0,
-                    0,
-                )?;
-            }
+            self.underlayers(sex, dst, 0)?;
             let worn = world
                 .worn_armor_ids()
                 .filter_map(|id| world.instance(id))
@@ -206,7 +227,7 @@ impl Display<'_, '_> {
                 }
             }
         }
-        self.brackets(dst, AMBER)
+        Ok(())
     }
 
     fn field(&mut self, world: &World, pos: Point, square: Rect) -> Result<()> {
@@ -293,73 +314,162 @@ impl Display<'_, '_> {
         let world = &mission.world;
         let map = world.map();
         let panel = map_rect();
-        let view = client.viewport(game);
+        let view = client.viewport(game, self.atlas.projection);
+        self.view = Some(view);
         self.canvas.set_clip_rect(panel);
         self.fill(panel, Color::RGB(12, 18, 22))?;
-        let xs = view.range(panel.left(), panel.right(), view.origin.0, map.width());
-        let ys = view.range(panel.top(), panel.bottom(), view.origin.1, map.height());
+        let margin = self.atlas.margin(view.width);
+        let bounds = Rect::new(
+            panel.x() - margin,
+            panel.y() - margin,
+            panel.width() + 2 * margin as u32,
+            panel.height() + 2 * margin as u32,
+        );
+        let mut layers = Vec::new();
         let mut visible = Vec::new();
-        for y in ys {
-            for x in xs.clone() {
-                let pos = Point { x, y };
-                let square = view.square(pos);
-                if hidden(world, pos) {
-                    if let Some(ch) = world.remembered(pos) {
-                        self.fill(square, Color::RGB(32, 42, 48))?;
-                        self.center(square, 0, &ch.to_string(), Color::RGB(112, 133, 143))?;
-                    } else if (x ^ y) & 1 == 1 {
-                        self.fill(square, Color::RGB(15, 22, 26))?;
-                    }
-                    continue;
-                }
-                let cell = map.at(pos).expect("clipped to the map");
-                let id = &cell.terrain.id;
-                let mask = if self.atlas.connected(id) {
-                    connections(world, pos, id, false)
-                } else {
-                    0
-                };
-                let seed = variant(pos);
-                if !self.atlas.draw(&mut self.canvas, id, square, seed, mask)? {
-                    self.fill(square, Color::RGB(57, 67, 67))?;
-                    self.center(square, 0, &cell.terrain.symbol.to_string(), WHITE)?;
-                }
-                visible.push((pos, square, seed, cell.furniture));
+        for pos in view.visible(map.width(), map.height(), margin) {
+            let dst = view.square(pos);
+            layers.push((pos, dst, Layer::Ground));
+            if !hidden(world, pos) {
+                visible.push((pos, dst, Layer::Objects));
             }
         }
-        for (pos, square, seed, furniture) in visible {
-            if let Some(def) = furniture {
-                let mask = if self.atlas.connected(&def.id) {
-                    connections(world, pos, &def.id, true)
-                } else {
-                    0
-                };
-                if !self
-                    .atlas
-                    .draw(&mut self.canvas, &def.id, square, seed, mask)?
-                {
-                    self.center(square, 0, &def.symbol.to_string(), WHITE)?;
-                }
+        layers.append(&mut visible);
+        for body in world.corpses() {
+            let dst = view.square(body.position);
+            if bounds.has_intersection(dst) && world.can_see(body.position) {
+                layers.push((body.position, dst, Layer::Body(body)));
             }
-            if world.can_see(pos) {
-                self.vehicle(world, pos, square)?;
-                let items = world.items_at(pos);
-                if let Some(&(kind, _)) = items.first() {
+        }
+        for npc in world
+            .npcs()
+            .filter(|n| n.zone == world.active_zone() && n.alive())
+        {
+            let dst = view.square(npc.position);
+            if bounds.has_intersection(dst) && world.can_see(npc.position) {
+                layers.push((npc.position, dst, Layer::Npc(npc)));
+            }
+        }
+        for monster in world.monsters() {
+            let dst = view.square(monster.position);
+            if bounds.has_intersection(dst) && world.can_see(monster.position) {
+                layers.push((monster.position, dst, Layer::Monster(monster.kind.id())));
+            }
+        }
+        let mut player = view.square(world.player());
+        player.offset(-view.motion.0, -view.motion.1);
+        layers.push((world.player(), player, Layer::Player));
+        if view.projection == Projection::Isometric {
+            // The stable painter's order is BN's checkerboard row and
+            // column. Ground, objects and actors retain their local order.
+            layers.sort_by_key(|(_, dst, _)| (dst.bottom(), dst.left()));
+        }
+        for (pos, dst, layer) in layers {
+            let square = dst;
+            match layer {
+                Layer::Ground => {
+                    if hidden(world, pos) {
+                        if let Some(ch) = world.remembered(pos) {
+                            self.ground_fill(square, Color::RGB(32, 42, 48))?;
+                            self.center(square, 0, &ch.to_string(), Color::RGB(112, 133, 143))?;
+                        } else if (pos.x ^ pos.y) & 1 == 1 {
+                            self.ground_fill(square, Color::RGB(15, 22, 26))?;
+                        }
+                        continue;
+                    }
+                    let cell = map.at(pos).expect("clipped to the map");
+                    let id = &cell.terrain.id;
+                    let mask = if self.atlas.connected(id) {
+                        connections(world, pos, id, false)
+                    } else {
+                        0
+                    };
+                    let seed = variant(pos);
+                    if !self.atlas.draw(&mut self.canvas, id, square, seed, mask)? {
+                        self.ground_fill(square, Color::RGB(57, 67, 67))?;
+                        if !self
+                            .atlas
+                            .glyph(&mut self.canvas, cell.terrain.symbol, square)?
+                        {
+                            self.center(square, 0, &cell.terrain.symbol.to_string(), WHITE)?;
+                        }
+                    }
+                }
+                Layer::Objects => {
+                    let seed = variant(pos);
+                    if let Some(def) = map.at(pos).and_then(|c| c.furniture) {
+                        let mask = if self.atlas.connected(&def.id) {
+                            connections(world, pos, &def.id, true)
+                        } else {
+                            0
+                        };
+                        if !self
+                            .atlas
+                            .draw(&mut self.canvas, &def.id, square, seed, mask)?
+                            && !self.atlas.glyph(&mut self.canvas, def.symbol, square)?
+                        {
+                            self.center(square, 0, &def.symbol.to_string(), WHITE)?;
+                        }
+                    }
+                    if world.can_see(pos) {
+                        self.vehicle(world, pos, square)?;
+                        let items = world.items_at(pos);
+                        if let Some(&(kind, _)) = items.first() {
+                            if !self.atlas.draw(
+                                &mut self.canvas,
+                                world.item_id(kind),
+                                square,
+                                seed,
+                                0,
+                            )? {
+                                self.center(square, 1, "*", AQUA)?;
+                            }
+                            let count = if items.len() > 1 { 9 } else { 5 };
+                            self.fill(
+                                Rect::new(square.right() - 11, square.bottom() - 6, count, 3),
+                                AQUA,
+                            )?;
+                        }
+                        self.field(world, pos, square)?;
+                    }
+                }
+                Layer::Body(body) => {
+                    if !self.atlas.draw(
+                        &mut self.canvas,
+                        &format!("corpse_{}", body.monster),
+                        dst,
+                        0,
+                        0,
+                    )? && !self.atlas.draw(&mut self.canvas, "corpse", dst, 0, 0)?
+                    {
+                        self.center(dst, 1, "%", AMBER)?;
+                    }
+                    if body.revive_at.is_some() && !body.pulped {
+                        self.fill(Rect::new(dst.left() + 2, dst.bottom() - 4, 8, 3), AMBER)?;
+                    }
+                }
+                Layer::Npc(npc) => {
+                    let color = if npc.hostile { RED } else { AQUA };
                     if !self
                         .atlas
-                        .draw(&mut self.canvas, world.item_id(kind), square, seed, 0)?
+                        .draw(&mut self.canvas, "npc_male", dst, npc.id, 0)?
                     {
-                        self.center(square, 1, "*", AQUA)?;
+                        self.center(dst, 1, "@", color)?;
+                    } else {
+                        self.underlayers("male", dst, npc.id)?;
                     }
-                    let count = if items.len() > 1 { 9 } else { 5 };
-                    self.fill(
-                        Rect::new(square.right() - 11, square.bottom() - 6, count, 3),
-                        AQUA,
-                    )?;
+                    self.brackets(dst, color)?;
                 }
-                self.field(world, pos, square)?;
+                Layer::Monster(id) => {
+                    if !self.atlas.draw(&mut self.canvas, id, dst, 0, 0)? {
+                        self.center(dst, 1, "Z", RED)?;
+                    }
+                    self.fill(Rect::new(dst.center().x - 6, dst.bottom() - 3, 12, 3), RED)?;
+                }
+                Layer::Player => self.player(game, dst)?,
             }
         }
+        self.brackets(player, AMBER)?;
         let selected = game.guide_exit.and_then(|dir| mission.region_exit(dir));
         if let Some(walk) = &client.walk {
             for &(_, pos) in &walk.steps {
@@ -380,10 +490,15 @@ impl Display<'_, '_> {
                 self.fill(Rect::new(center.x - 3, center.y - 3, 6, 6), AMBER)?;
             }
         }
-        for (dir, arrow) in SIDES.into_iter().zip(["↑", "→", "↓", "←"]) {
+        let arrows = if view.projection == Projection::Isometric {
+            ["↖", "↗", "↘", "↙"]
+        } else {
+            ["↑", "→", "↓", "←"]
+        };
+        for (dir, arrow) in SIDES.into_iter().zip(arrows) {
             if let Some(pos) = mission.region_exit(dir).filter(|&p| !hidden(world, p)) {
                 let dst = view.square(pos);
-                self.fill(dst, Color::RGBA(10, 36, 42, 160))?;
+                self.ground_fill(dst, Color::RGBA(10, 36, 42, 160))?;
                 self.center(
                     dst,
                     1,
@@ -404,69 +519,12 @@ impl Display<'_, '_> {
                 }
             }
         }
-        for body in world.corpses() {
-            let dst = view.square(body.position);
-            if !panel.has_intersection(dst) || !world.can_see(body.position) {
-                continue;
-            }
-            if !self.atlas.draw(
-                &mut self.canvas,
-                &format!("corpse_{}", body.monster),
-                dst,
-                0,
-                0,
-            )? && !self.atlas.draw(&mut self.canvas, "corpse", dst, 0, 0)?
-            {
-                self.center(dst, 1, "%", AMBER)?;
-            }
-            if body.revive_at.is_some() && !body.pulped {
-                self.fill(Rect::new(dst.left() + 2, dst.bottom() - 4, 8, 3), AMBER)?;
-            }
-        }
         for charge in world.active_explosives() {
             if !hidden(world, charge.position) {
                 let dst = view.square(charge.position);
                 self.brackets(dst, RED)?;
                 self.center(dst, 1, "!", RED)?;
             }
-        }
-        for npc in world
-            .npcs()
-            .filter(|n| n.zone == world.active_zone() && n.alive())
-        {
-            let dst = view.square(npc.position);
-            if !panel.has_intersection(dst) || !world.can_see(npc.position) {
-                continue;
-            }
-            let color = if npc.hostile { RED } else { AQUA };
-            if !self
-                .atlas
-                .draw(&mut self.canvas, "npc_male", dst, npc.id, 0)?
-            {
-                self.center(dst, 1, "@", color)?;
-            } else {
-                for layer in [
-                    "overlay_male_worn_shorts",
-                    "overlay_male_worn_tshirt",
-                    "overlay_male_mutation_hair_brown_short",
-                ] {
-                    self.atlas.draw(&mut self.canvas, layer, dst, npc.id, 0)?;
-                }
-            }
-            self.brackets(dst, color)?;
-        }
-        for monster in world.monsters() {
-            let dst = view.square(monster.position);
-            if !panel.has_intersection(dst) || !world.can_see(monster.position) {
-                continue;
-            }
-            if !self
-                .atlas
-                .draw(&mut self.canvas, monster.kind.id(), dst, 0, 0)?
-            {
-                self.center(dst, 1, "Z", RED)?;
-            }
-            self.fill(Rect::new(dst.center().x - 6, dst.bottom() - 3, 12, 3), RED)?;
         }
         if let Some(aim) = game.aim {
             for pos in world.projectile_path(aim.target) {
@@ -477,52 +535,15 @@ impl Display<'_, '_> {
             }
             self.brackets(view.square(aim.target), RED)?;
         }
-        let mut dst = view.square(world.player());
-        dst.offset(-view.motion.0, -view.motion.1);
-        self.player(game, dst)?;
-        if !client.settings {
+        if !client.settings && client.slots.selected.is_none() {
             if let Some(pos) = view
                 .pick(client.cursor)
                 .filter(|&pos| map.at(pos).is_some())
             {
-                self.border(view.square(pos), WHITE)?;
+                self.outline(view.square(pos), WHITE)?;
             }
         }
         self.canvas.set_clip_rect(None);
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Mouse positions on each side of a tile boundary must select the
-    /// same map cell that was drawn, including a partly animated camera.
-    #[test]
-    fn panned_map_round_trips_all_zoom_levels() {
-        let focus = Point { x: 16, y: 35 };
-        for zoom in ZOOMS {
-            let v = Viewport::new(focus, zoom as i32, (13, -8), (-11, 4));
-            for dir in Direction::ALL {
-                let pos = focus.neighbor(dir).unwrap();
-                let r = v.square(pos);
-                assert_eq!(v.pick((r.left(), r.top())), Some(pos));
-                assert_eq!(v.pick((r.right() - 1, r.bottom() - 1)), Some(pos));
-                assert_ne!(v.pick((r.right(), r.bottom())), Some(pos));
-            }
-        }
-    }
-
-    /// A click on the side panel or beyond the northwestern corner must
-    /// never get rounded onto the first valid square.
-    #[test]
-    fn negative_map_space_and_ui_are_not_clickable() {
-        let v = Viewport::new(Point { x: 0, y: 0 }, 48, (0, 0), (0, 0));
-        assert_eq!(v.pick((v.origin.0 - 1, v.origin.1)), None);
-        assert_eq!(v.pick((v.origin.0, v.origin.1 - 1)), None);
-        assert_eq!(v.pick((map_rect().right(), map_rect().bottom() - 1)), None);
-        assert_eq!(v.range(20, 944, 2000, 64), 0..0);
-        assert_eq!(v.range(20, 944, -65536, 64), 64..64);
     }
 }

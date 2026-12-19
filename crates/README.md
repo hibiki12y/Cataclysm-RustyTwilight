@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.57.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.58.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -39,7 +39,7 @@ Lua 모드가 필요한 저장 파일은 명령줄에서 허용할 모드를 함
 - **F3**으로 슬롯을 열어 **1–4**로 선택한 뒤 **P**로 저장하거나 **L**로 불러옵니다. 확인 창이 뜨면 Enter를 누릅니다.
 - 평소 **P**를 누르면 현재 슬롯에 저장합니다. 나머지 슬롯은 기본 경로에 `.slot2`, `.slot3`, `.slot4`를 붙입니다. 터미널과 그래픽 창에서 같은 저장 파일을 사용할 수 있습니다.
 
-[렌더러](crt/src/graphics/draw.rs)는 UltimateCataclysm, RetroDaysTileset, RetroDays+Tileset과 일곱 가지 확대 배율을 지원합니다.
+[렌더러](crt/src/graphics/draw.rs)는 `HitButton_iso`를 포함한 타일셋 9종과 확대 배율 7개를 지원합니다.
 [음향](crt/src/graphics/audio.rs)은 메뉴·오류 효과음과 자체 생성한 스테레오 음악을 출력합니다. 장치를 열 수 없으면 음향 없이 계속 실행합니다.
 그래픽 설정은 플랫폼의 SDL 사용자 설정 경로에 있는 `CataclysmRT/RustyTwilight/graphics.json`에 기록합니다. 월드 규칙과 별개입니다.
 
@@ -748,6 +748,17 @@ cargo run --quiet --locked -- --load cat-v057.json --replay '.'
 
 [시전 검사](crt/tests/checkpoint/powers.rs)에서 살아 있는 소환 개체가 재개 시 중복되지 않는지 확인합니다. 순간이동, 밀치기, 빛과 안개, 전기·산성·냉기 효과도 지도와 전투에 반영합니다.
 
+## 등각 타일로 길 찾기
+
+```sh
+cargo run --release --locked --features graphics -- --graphics --campaign --seed 42
+```
+
+기본 설정에서 **F6**을 세 번 누르면 `HitButton_iso`로 바뀝니다. 동쪽은 화면 오른쪽 위, 남쪽은 오른쪽 아래입니다.
+목적지를 한 번 클릭해 경로를 확인하고 두 번 클릭해 이동하세요. **F5**는 카메라 고정과 추적을 전환합니다. 설정은 다음 실행에도 남습니다.
+
+기존 타일셋 세 개의 설정 번호는 유지했습니다. [설정 검사](crt/src/graphics/settings.rs)에서 배포 타일 아홉 세트의 구성, 실제 그림 파일과 설정을 읽습니다. 창 크기와 확대 배율에 맞춰 클릭 좌표를 변환하며 창 여백은 이동 대상에서 제외합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1326,7 +1337,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.57.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.56.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.58.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.57.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

@@ -3,20 +3,46 @@
 
 use anyhow::{ensure, Context, Result};
 use sdl2::{
-    image::LoadTexture,
+    image::LoadSurface,
+    pixels::{Color, PixelFormatEnum},
     rect::Rect,
-    render::{Texture, TextureCreator, WindowCanvas},
+    render::{BlendMode, Texture, TextureCreator, WindowCanvas},
+    surface::Surface,
     video::WindowContext,
 };
 use serde_json::Value;
 use std::{collections::HashMap, fs, path::Path};
 
-struct Sheet<'a> {
-    texture: Texture<'a>,
-    first: u32,
-    end: u32,
+use super::projection::Projection;
+
+/// Large BN sheets can exceed the GPU's maximum texture height. Split on
+/// whole sprite boundaries and preserve BN's global row-major tile numbering.
+#[derive(Clone, Copy)]
+struct Grid {
     columns: u32,
     size: [u32; 2],
+    chunk: [u32; 2],
+}
+
+impl Grid {
+    fn source(self, index: u32) -> (usize, Rect) {
+        let [w, h] = self.size;
+        let [cw, ch] = self.chunk;
+        let x = index % self.columns;
+        let y = index / self.columns;
+        let i = y / ch * self.columns.div_ceil(cw) + x / cw;
+        (
+            i as usize,
+            Rect::new(((x % cw) * w) as i32, ((y % ch) * h) as i32, w, h),
+        )
+    }
+}
+
+struct Sheet<'a> {
+    textures: Vec<Texture<'a>>,
+    grid: Grid,
+    first: u32,
+    end: u32,
     offset: [i32; 2],
 }
 
@@ -95,6 +121,9 @@ pub(super) struct Atlas<'a> {
     index: HashMap<String, usize>,
     art: Vec<Art>,
     base: [u32; 2],
+    pub projection: Projection,
+    margin: u32,
+    ascii: Option<u32>,
 }
 
 // N E S W connections in clockwise order. Four pre-rotated sprites use
@@ -126,7 +155,11 @@ impl<'a> Atlas<'a> {
         let file = fs::read(&path).with_context(|| format!("loading {}", path.display()))?;
         let json: Value = serde_json::from_slice(&file)?;
         let info = &json["tile_info"][0];
-        ensure!(info["iso"] != true, "isometric tilesets are not supported");
+        let projection = if info["iso"] == true {
+            Projection::Isometric
+        } else {
+            Projection::Square
+        };
         let dimension = |v: &Value, default: u32| -> Result<u32> {
             let n = v.as_u64().unwrap_or(u64::from(default));
             ensure!((1..=2048).contains(&n), "invalid tile size");
@@ -141,6 +174,9 @@ impl<'a> Atlas<'a> {
             index: HashMap::new(),
             art: Vec::new(),
             base,
+            projection,
+            margin: 0,
+            ascii: None,
         };
         let mut first = 0_u32;
         for page in json["tiles-new"]
@@ -160,23 +196,77 @@ impl<'a> Atlas<'a> {
             ];
             let offset = ["sprite_offset_x", "sprite_offset_y"]
                 .map(|key| page[key].as_i64().unwrap_or_default().clamp(-2048, 2048) as i32);
-            let texture = creator
-                .load_texture(folder.join(file))
+            let mut surface = Surface::from_file(folder.join(file))
                 .map_err(anyhow::Error::msg)
                 .with_context(|| format!("loading sheet {file}"))?;
-            let query = texture.query();
-            let columns = query.width / size[0];
-            let rows = query.height / size[1];
+            if let Some(key) = page.get("transparency") {
+                let component = |k: &str| -> Result<u8> {
+                    Ok(u8::try_from(
+                        key[k].as_u64().context("invalid transparent color")?,
+                    )?)
+                };
+                surface
+                    .set_color_key(
+                        true,
+                        Color::RGB(component("R")?, component("G")?, component("B")?),
+                    )
+                    .map_err(anyhow::Error::msg)?;
+            }
+            let columns = surface.width() / size[0];
+            let rows = surface.height() / size[1];
             ensure!(columns > 0 && rows > 0, "empty sprite sheet");
             let end = first
                 .checked_add(columns.checked_mul(rows).context("atlas too large")?)
                 .context("atlas index overflow")?;
+            if folder.ends_with("ASCIITileset") {
+                for row in page["ascii"].as_array().into_iter().flatten() {
+                    if row["color"] == "WHITE" && row["bold"] == true {
+                        let n =
+                            u32::try_from(row["offset"].as_u64().context("missing ASCII offset")?)?;
+                        ensure!(
+                            n.checked_add(256).is_some_and(|n| n <= end - first),
+                            "invalid ASCII offset"
+                        );
+                        atlas.ascii = Some(first + n);
+                    }
+                }
+            }
+            let chunk = size.map(|s| 2048 / s);
+            let mut textures = Vec::new();
+            if columns <= chunk[0] && rows <= chunk[1] {
+                textures.push(creator.create_texture_from_surface(&surface)?);
+            } else {
+                surface
+                    .set_blend_mode(BlendMode::None)
+                    .map_err(anyhow::Error::msg)?;
+                for y in (0..rows).step_by(chunk[1] as usize) {
+                    for x in (0..columns).step_by(chunk[0] as usize) {
+                        let w = (columns - x).min(chunk[0]) * size[0];
+                        let h = (rows - y).min(chunk[1]) * size[1];
+                        let src = Rect::new((x * size[0]) as i32, (y * size[1]) as i32, w, h);
+                        let mut piece = Surface::new(w, h, PixelFormatEnum::RGBA32)
+                            .map_err(anyhow::Error::msg)?;
+                        surface
+                            .blit(src, &mut piece, None)
+                            .map_err(anyhow::Error::msg)?;
+                        textures.push(creator.create_texture_from_surface(&piece)?);
+                    }
+                }
+            }
+            for axis in 0..2 {
+                let before = (-offset[axis]).max(0) as u32;
+                let after = (offset[axis] + size[axis] as i32 - base[axis] as i32).max(0) as u32;
+                atlas.margin = atlas.margin.max(before.max(after).div_ceil(base[axis]));
+            }
             atlas.sheets.push(Sheet {
-                texture,
+                textures,
                 first,
                 end,
-                columns,
-                size,
+                grid: Grid {
+                    columns,
+                    size,
+                    chunk,
+                },
                 offset,
             });
             first = end;
@@ -197,6 +287,52 @@ impl<'a> Atlas<'a> {
         }
         ensure!(!atlas.index.is_empty(), "empty tileset");
         Ok(atlas)
+    }
+
+    pub fn margin(&self, width: i32) -> i32 {
+        (self.margin as i32 + i32::from(self.projection == Projection::Isometric)) * width
+    }
+
+    /// The ASCII pack's fallback page is its main artwork. Index the white
+    /// CP437 row for printable symbols, using the UI font for Unicode.
+    pub fn glyph(&self, canvas: &mut WindowCanvas, ch: char, dst: Rect) -> Result<bool> {
+        let Some(base) = self.ascii.filter(|_| ch.is_ascii_graphic()) else {
+            return Ok(false);
+        };
+        self.sprite(canvas, base + u32::from(ch), dst)
+    }
+
+    fn sprite(&self, canvas: &mut WindowCanvas, index: u32, dest: Rect) -> Result<bool> {
+        let Some(sheet) = self
+            .sheets
+            .iter()
+            .find(|s| index >= s.first && index < s.end)
+        else {
+            return Ok(false);
+        };
+        let (chunk, src) = sheet.grid.source(index - sheet.first);
+        let [w, h] = sheet.grid.size;
+        // The HitButton footprint occupies the bottom 8 rows of a 16x20
+        // sprite. A gear icon on the title page instead uses its own box.
+        let iso = self.projection == Projection::Isometric && dest.height() * 2 == dest.width();
+        let height = if iso {
+            dest.width() * self.base[1] / self.base[0]
+        } else {
+            dest.height()
+        };
+        let x = dest.x() + sheet.offset[0] * dest.width() as i32 / self.base[0] as i32;
+        let y =
+            dest.bottom() - height as i32 + sheet.offset[1] * height as i32 / self.base[1] as i32;
+        let dst = Rect::new(
+            x,
+            y,
+            w * dest.width() / self.base[0],
+            h * height / self.base[1],
+        );
+        canvas
+            .copy(&sheet.textures[chunk], src, dst)
+            .map_err(anyhow::Error::msg)?;
+        Ok(true)
     }
 
     pub fn connected(&self, id: &str) -> bool {
@@ -234,33 +370,7 @@ impl<'a> Atlas<'a> {
             .into_iter()
             .flatten()
         {
-            let Some(sheet) = self
-                .sheets
-                .iter()
-                .find(|s| index >= s.first && index < s.end)
-            else {
-                continue;
-            };
-            let index = index - sheet.first;
-            let [w, h] = sheet.size;
-            let src = Rect::new(
-                ((index % sheet.columns) * w) as i32,
-                ((index / sheet.columns) * h) as i32,
-                w,
-                h,
-            );
-            let x = dest.x() + sheet.offset[0] * dest.width() as i32 / self.base[0] as i32;
-            let y = dest.y() + sheet.offset[1] * dest.height() as i32 / self.base[1] as i32;
-            let dst = Rect::new(
-                x,
-                y,
-                w * dest.width() / self.base[0],
-                h * dest.height() / self.base[1],
-            );
-            canvas
-                .copy(&sheet.texture, src, dst)
-                .map_err(anyhow::Error::msg)?;
-            rendered = true;
+            rendered |= self.sprite(canvas, index, dest)?;
         }
         Ok(rendered)
     }
@@ -269,6 +379,27 @@ impl<'a> Atlas<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A sheet wider and taller than a texture must keep the same indices
+    /// in its last partial column, first row of the next block and last row.
+    #[test]
+    fn large_sheets_keep_global_indices() {
+        let grid = Grid {
+            columns: 65,
+            size: [32, 32],
+            chunk: [64, 64],
+        };
+        for (index, block, x, y) in [
+            (0, 0, 0, 0),
+            (64, 1, 0, 0),
+            (65, 0, 0, 32),
+            (65 * 63 + 64, 1, 0, 2016),
+            (65 * 64, 2, 0, 0),
+            (65 * 65 + 64, 3, 0, 32),
+        ] {
+            assert_eq!(grid.source(index), (block, Rect::new(x, y, 32, 32)));
+        }
+    }
+
     /// A weighted choice is stable when panning. Turning a connected tile
     /// selects only a rotation inside the already chosen variant.
     #[test]

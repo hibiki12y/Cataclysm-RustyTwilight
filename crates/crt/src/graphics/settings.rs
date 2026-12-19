@@ -19,8 +19,18 @@ fn defaults() -> impl Iterator<Item = char> {
 fn assignable(ch: char) -> bool {
     (ch.is_ascii_lowercase() || ch.is_ascii_punctuation()) && !matches!(ch, 'p' | 'q' | 'r' | '.')
 }
-pub(super) const TILESETS: [&str; 3] =
-    ["UltimateCataclysm", "RetroDaysTileset", "RetroDays+Tileset"];
+// The first three positions are persisted by earlier versions.
+pub(super) const TILESETS: [&str; 9] = [
+    "UltimateCataclysm",
+    "RetroDaysTileset",
+    "RetroDays+Tileset",
+    "HitButton_iso",
+    "HoderTileset",
+    "ChestHole16Tileset",
+    "BrownLikeBears",
+    "MSX++UnDeadPeopleEdition",
+    "ASCIITileset",
+];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -33,6 +43,7 @@ pub(super) struct Settings {
     pub music: bool,
     pub volume: u8,
     pub animate: bool,
+    pub fixed_camera: bool,
 }
 
 impl Default for Settings {
@@ -46,6 +57,7 @@ impl Default for Settings {
             music: false,
             volume: 50,
             animate: true,
+            fixed_camera: false,
         }
     }
 }
@@ -252,5 +264,55 @@ mod action_tests {
             assert_eq!(prefs.mapping(prefs.shortcut(key)), key);
         }
         assert!(Settings::decode(br#"{"keys":["t","t","s","d"]}"#).is_none());
+    }
+}
+
+#[cfg(test)]
+mod tileset_tests {
+    use super::*;
+
+    /// All supplied packs must be selectable and load from the same path
+    /// as the SDL window. Do not reinterpret an older saved RetroDays index.
+    #[test]
+    fn shipped_packs_and_preferences_are_compatible() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../gfx");
+        assert_eq!(
+            &TILESETS[..3],
+            &["UltimateCataclysm", "RetroDaysTileset", "RetroDays+Tileset"]
+        );
+        let old = Settings::decode(br#"{"tiles":2,"zoom":5}"#).unwrap();
+        assert_eq!((old.tiles, old.zoom, old.fixed_camera), (2, 5, false));
+        let mut iso = Vec::new();
+        for (i, pack) in TILESETS.into_iter().enumerate() {
+            let folder = root.join(pack);
+            let config: serde_json::Value =
+                serde_json::from_slice(&fs::read(folder.join("tile_config.json")).unwrap())
+                    .unwrap();
+            if config["tile_info"][0]["iso"] == true {
+                iso.push(pack);
+            }
+            for page in config["tiles-new"].as_array().unwrap() {
+                assert!(
+                    folder.join(page["file"].as_str().unwrap()).is_file(),
+                    "{pack}"
+                );
+            }
+            let prefs = Settings {
+                tiles: i,
+                fixed_camera: true,
+                ..Settings::default()
+            };
+            assert!(prefs.valid());
+            assert_eq!(
+                Settings::decode(&serde_json::to_vec(&prefs).unwrap()),
+                Some(prefs)
+            );
+        }
+        assert_eq!(iso, ["HitButton_iso"]);
+        assert!(!Settings {
+            tiles: TILESETS.len(),
+            ..Default::default()
+        }
+        .valid());
     }
 }

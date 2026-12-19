@@ -118,6 +118,28 @@ pub(super) fn interaction(world: &World, pos: Point, items: bool) -> Option<Comm
     None
 }
 
+/// Move the free aiming cursor through the normal input path. Confirming
+/// a target still requires a separate click or the ordinary fire key.
+pub(super) fn aim(game: &mut Session, target: Point) -> anyhow::Result<()> {
+    use anyhow::{ensure, Context};
+    let mut from = game.aim.context("missing aiming cursor")?.target;
+    ensure!(
+        game.mode == Mode::Aim && game.mission.world.map().at(target).is_some(),
+        "target outside the map"
+    );
+    if from != target {
+        for next in from.line_to(target) {
+            let dir = Direction::ALL
+                .into_iter()
+                .find(|&d| from.neighbor(d) == Some(next))
+                .context("invalid cursor step")?;
+            game.key(step_key(dir))?;
+            from = next;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn inspect(game: &mut Session, key: char, index: u64) -> anyhow::Result<()> {
     game.key(key)?;
     if key == ',' {
@@ -212,5 +234,48 @@ mod tests {
         assert!(walk.next(&live).is_none());
         assert_eq!(live.mission.world.elapsed_moves(), 0);
         assert!(live.commands().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod aim_tests {
+    use super::*;
+    use crate::{checkpoint, mission::Start};
+
+    /// Moving directly to a distant reticle must produce the same cursor
+    /// checkpoint and committed shot as the corresponding keyboard route.
+    #[test]
+    fn distant_reticle_is_free_and_uses_the_normal_recording_path() {
+        let d = crate::tests::catalog();
+        let start = Start {
+            seed: Some(42),
+            survivor: Some(crt_core::Survivor::new(d)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ranged_kit: Some("glock_19"),
+            ..Default::default()
+        };
+        let mut clicked = Session::new(start.build(d, None).unwrap());
+        clicked.replay(":*").unwrap();
+        let mut typed = Session::new(clicked.initial.clone());
+        typed.replay(":*444").unwrap();
+        let before = clicked.mission.world.elapsed_moves();
+        let target = typed.aim.unwrap().target;
+        aim(&mut clicked, target).unwrap();
+        assert_eq!(clicked.mission.world.elapsed_moves(), before);
+        let same = |a: &Session, b: &Session| {
+            assert_eq!(
+                checkpoint::encode(d, a).unwrap(),
+                checkpoint::encode(d, b).unwrap()
+            )
+        };
+        same(&clicked, &typed);
+        assert!(aim(&mut clicked, Point { x: u16::MAX, y: 0 }).is_err());
+        same(&clicked, &typed);
+        clicked.key('.').unwrap();
+        typed.key('.').unwrap();
+        assert!(clicked.mission.world.elapsed_moves() > before);
+        same(&clicked, &typed);
     }
 }

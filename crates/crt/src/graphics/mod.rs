@@ -4,6 +4,8 @@
 mod atlas;
 mod audio;
 mod draw;
+mod projection;
+use projection::{map_rect, Projection, Viewport};
 mod settings;
 mod slots;
 mod terrain;
@@ -53,6 +55,7 @@ enum Command {
     Open(char),
     Inspect(char, u64),
     Preview(Point),
+    Aim(Point),
     Walk,
     Stop,
     Stride,
@@ -69,6 +72,7 @@ enum Command {
     Tiles,
     Zoom(i32),
     Center,
+    ToggleCamera,
     Music,
     Sounds,
     Volume(i32),
@@ -80,28 +84,35 @@ enum Command {
 
 #[derive(Default)]
 struct Camera {
+    anchor: Option<Point>,
     pan: (i32, i32),
     drag: Option<(i32, i32)>,
     motion: Option<(Instant, i32, i32)>,
 }
 
 impl Camera {
-    fn track(&mut self, from: Point, to: Point, animate: bool) {
+    fn track(&mut self, from: Point, to: Point, settings: &Settings) {
         if from == to {
             return;
         }
-        self.pan = (0, 0);
+        if settings.fixed_camera {
+            self.anchor.get_or_insert(from);
+        } else {
+            self.pan = (0, 0);
+        }
         let dx = i32::from(to.x) - i32::from(from.x);
         let dy = i32::from(to.y) - i32::from(from.y);
-        self.motion = (animate && dx.abs().max(dy.abs()) <= 2).then(|| (Instant::now(), dx, dy));
+        self.motion =
+            (settings.animate && dx.abs().max(dy.abs()) <= 2).then(|| (Instant::now(), dx, dy));
     }
 
-    fn pixels(&self, zoom: i32) -> (i32, i32) {
+    fn pixels(&self, projection: Projection, zoom: i32) -> (i32, i32) {
         let Some((when, dx, dy)) = self.motion else {
             return (0, 0);
         };
         let progress = (when.elapsed().as_secs_f32() / 0.135).min(1.);
-        let left = (1. - progress).powi(2) * zoom as f32;
+        let (dx, dy) = projection.offset(zoom, dx, dy);
+        let left = (1. - progress).powi(2);
         (
             (dx as f32 * left).round() as i32,
             (dy as f32 * left).round() as i32,
@@ -214,6 +225,8 @@ impl Client {
             Keycode::F1 => return Some(Settings),
             Keycode::F2 => return Some(Language),
             Keycode::HOME => return Some(Center),
+            Keycode::F5 => return Some(ToggleCamera),
+            Keycode::F6 => return Some(Tiles),
             Keycode::PAGEUP => return Some(Zoom(1)),
             Keycode::PAGEDOWN => return Some(Zoom(-1)),
             _ => {}
@@ -283,6 +296,12 @@ impl Client {
         match cmd {
             Command::Quit => return false,
             Command::Stop => {}
+            Command::Aim(target) => {
+                if let Err(err) = travel::aim(game, target) {
+                    self.error = Some(err.to_string());
+                    valid = false;
+                }
+            }
             Command::Preview(target) => {
                 self.walk = Walk::plan(game, target);
                 if self.walk.is_none() {
@@ -356,18 +375,38 @@ impl Client {
                     Language::En => Language::Ko,
                 }
             }
-            Command::Zoom(delta) => self.prefs.zoom_by(delta),
+            Command::Zoom(delta) => {
+                let old = ZOOMS[self.prefs.zoom] as i32;
+                self.prefs.zoom_by(delta);
+                let new = ZOOMS[self.prefs.zoom] as i32;
+                self.camera.pan =
+                    Projection::Square.reproject_pan(self.camera.pan, old, Projection::Square, new);
+            }
+            Command::ToggleCamera => {
+                self.prefs.fixed_camera = !self.prefs.fixed_camera;
+                self.camera = Camera::default();
+                if self.prefs.fixed_camera {
+                    self.camera.anchor = Some(
+                        game.aim
+                            .map_or_else(|| game.mission.world.player(), |a| a.target),
+                    );
+                }
+            }
             Command::Center => self.camera = Camera::default(),
             Command::Tiles => self.prefs.tiles = (self.prefs.tiles + 1) % TILESETS.len(),
             Command::Music => self.prefs.music = !self.prefs.music,
             Command::Sounds => self.prefs.sounds = !self.prefs.sounds,
-            Command::Motion => self.prefs.animate = !self.prefs.animate,
+            Command::Motion => {
+                self.prefs.animate = !self.prefs.animate;
+                self.camera.motion = None;
+            }
             Command::Volume(step) => {
                 self.prefs.volume = (i32::from(self.prefs.volume) + step).clamp(0, 100) as u8
             }
             Command::Rebind(index) => self.binding = Some(index),
             Command::Defaults => {
                 self.prefs = Settings::default();
+                self.camera = Camera::default();
                 self.binding = None;
             }
             Command::Save | Command::Load => {
@@ -405,6 +444,7 @@ impl Client {
                     game.cancel();
                 }
                 let from = game.mission.world.player();
+                let zone = game.mission.world.active_zone().to_owned();
                 if let Err(error) = game.key(key) {
                     valid = false;
                     self.error = Some(match self.language {
@@ -415,10 +455,11 @@ impl Client {
                     game.notice = Some(Notice::SaveFailed);
                     valid = false;
                 }
-                self.camera
-                    .track(from, game.mission.world.player(), self.prefs.animate);
-                if key == 'r' && !game.editing() {
+                if (key == 'r' && !editing) || zone != game.mission.world.active_zone() {
                     self.camera = Camera::default();
+                } else {
+                    self.camera
+                        .track(from, game.mission.world.player(), &self.prefs);
                 }
             }
         }
@@ -451,7 +492,7 @@ impl Client {
         if self.settings || self.slots.selected.is_some() || !draw::map_mode(game) {
             return None;
         }
-        let pos = self.map_tile(game)?;
+        let pos = display.map_tile(game, point)?;
         let here = game
             .aim
             .map_or_else(|| game.mission.world.player(), |aim| aim.target);
@@ -481,12 +522,20 @@ impl Client {
         if dx == 0 && dy == 0 {
             return Some(Command::Key('.'));
         }
+        if game.mode == Mode::Aim {
+            return Some(Command::Aim(pos));
+        }
         if dx.abs().max(dy.abs()) <= 1 {
             let index = ((dy + 1) * 3 + dx + 1) as usize;
             return Some(Command::Key(b"789456123"[index] as char));
         }
-        let zoom = ZOOMS[self.prefs.zoom] as i32;
-        self.camera.pan = (-dx * zoom, -dy * zoom);
+        // Directional prompts accept the clicked bearing even at reach.
+        if matches!(game.mode, Mode::Open | Mode::Close | Mode::Reach)
+            && (dx == 0 || dy == 0 || dx.abs() == dy.abs())
+        {
+            let index = ((dy.signum() + 1) * 3 + dx.signum() + 1) as usize;
+            return Some(Command::Key(b"789456123"[index] as char));
+        }
         None
     }
 
@@ -550,8 +599,16 @@ impl Client {
                 if !session.mission.phase.finished()
                     && session.mission.world.boarded_vehicle().is_none()
                 {
-                    if let Some(action) = self
-                        .map_tile(session)
+                    if !map_rect().contains_point((x, y))
+                        || display
+                            .buttons
+                            .iter()
+                            .any(|(r, _)| r.contains_point((x, y)))
+                    {
+                        return None;
+                    }
+                    if let Some(action) = display
+                        .map_tile(session, (x, y))
                         .and_then(|pos| travel::interaction(&session.mission.world, pos, true))
                     {
                         return Some(action);
@@ -562,14 +619,25 @@ impl Client {
             Event::Window {
                 win_event: WindowEvent::FocusLost | WindowEvent::Minimized,
                 ..
-            } if self.walk.is_some() => Some(Command::Stop),
+            } => {
+                self.camera.drag = None;
+                self.walk.is_some().then_some(Command::Stop)
+            }
             Event::MouseButtonDown {
                 mouse_btn: MouseButton::Middle,
                 x,
                 y,
                 ..
             } => {
-                if !self.settings && self.slots.selected.is_none() && draw::map_mode(session) {
+                if !self.settings
+                    && self.slots.selected.is_none()
+                    && draw::map_mode(session)
+                    && map_rect().contains_point((x, y))
+                    && !display
+                        .buttons
+                        .iter()
+                        .any(|(r, _)| r.contains_point((x, y)))
+                {
                     self.camera.drag = Some((x, y));
                 }
                 None
@@ -684,8 +752,18 @@ impl Window<'_, '_, '_> {
         let mut panel = Panel::new(session, client.language);
         loop {
             if display.tileset != client.prefs.tiles {
+                let previous = display.atlas.projection;
                 match display.set_tiles(root, client.prefs.tiles) {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        let width = ZOOMS[client.prefs.zoom] as i32;
+                        client.camera.pan = previous.reproject_pan(
+                            client.camera.pan,
+                            width,
+                            display.atlas.projection,
+                            width,
+                        );
+                        client.camera.motion = None;
+                    }
                     Err(e) => {
                         client.error = Some(e.to_string());
                         client.prefs.tiles = display.tileset;
@@ -720,6 +798,7 @@ impl Window<'_, '_, '_> {
                         Command::Scroll(_)
                             | Command::Key(_)
                             | Command::Open(_)
+                            | Command::Aim(_)
                             | Command::Inspect(_, _)
                             | Command::Back
                             | Command::Load
@@ -741,5 +820,69 @@ impl Window<'_, '_, '_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod camera_tests {
+    use super::*;
+
+    /// A fixed camera retains the first anchor and the drag offset while
+    /// following a walk normally recenters the next step on the player.
+    #[test]
+    fn fixed_and_following_cameras_track_different_origins() {
+        let from = Point { x: 8, y: 11 };
+        let step = Point { x: 9, y: 11 };
+        let to = Point { x: 10, y: 12 };
+        let mut prefs = Settings::default();
+        prefs.animate = false;
+        for fixed in [false, true] {
+            prefs.fixed_camera = fixed;
+            let mut camera = Camera {
+                pan: (12, 34),
+                ..Default::default()
+            };
+            camera.track(from, step, &prefs);
+            camera.track(step, to, &prefs);
+            assert_eq!(camera.anchor, fixed.then_some(from));
+            assert_eq!(camera.pan, if fixed { (12, 34) } else { (0, 0) });
+            assert!(camera.motion.is_none());
+            let view = Viewport::new(
+                Projection::Isometric,
+                camera.anchor.unwrap_or(to),
+                48,
+                camera.pan,
+                (0, 0),
+                fixed,
+            );
+            let center = map_rect().center();
+            assert_eq!(
+                view.pick((center.x + camera.pan.0, center.y + camera.pan.1)),
+                Some(if fixed { from } else { to })
+            );
+        }
+    }
+
+    /// Changing tile sets or zoom after panning preserves the map focus.
+    /// The animation offset moves the map only in follow mode.
+    #[test]
+    fn pan_and_animation_respect_both_projections() {
+        let focus = Point { x: 11, y: 14 };
+        let target = Point { x: 9, y: 17 };
+        let c = map_rect().center();
+        for from in [Projection::Square, Projection::Isometric] {
+            for to in [Projection::Square, Projection::Isometric] {
+                for zoom in ZOOMS {
+                    let width = zoom as i32;
+                    let pan = from.reproject_pan(from.offset(48, 2, -3), 48, to, width);
+                    let motion = to.offset(width, 1, 0);
+                    for fixed in [false, true] {
+                        let v = Viewport::new(to, focus, width, pan, motion, fixed);
+                        let (dx, dy) = if fixed { (0, 0) } else { motion };
+                        assert_eq!(v.pick((c.x + dx, c.y + dy)), Some(target));
+                    }
+                }
+            }
+        }
     }
 }

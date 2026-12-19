@@ -76,6 +76,7 @@ enum Revision {
     NativeConditions,
     NativeFloors,
     Arcana,
+    Isometric,
 }
 
 impl Revision {
@@ -130,6 +131,7 @@ impl Revision {
             "0.55.0" => Self::NativeConditions,
             "0.56.0" => Self::NativeFloors,
             "0.57.0" => Self::Arcana,
+            "0.58.0" => Self::Isometric,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -529,6 +531,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativeConditions => Revision::NativeConditions,
             CampaignRules::NativeFloors => Revision::NativeFloors,
             CampaignRules::Arcana => Revision::Arcana,
+            CampaignRules::Isometric => Revision::Isometric,
         };
         ensure!(
             introduced <= revision,
