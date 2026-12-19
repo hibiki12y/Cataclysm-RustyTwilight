@@ -525,3 +525,6 @@
 - Compare the XP award, final level and exercise separately. A level
   zero student's first 100 XP raise the skill to level one and reset
   exercise to zero. Check all three before buying another lesson.
+- In the import smoke test keep the initial and remaining key strings
+  separate from lesson state. Compare the combined replay and both
+  checkpoint files, including the example's final turn.

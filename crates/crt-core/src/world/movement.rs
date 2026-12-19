@@ -185,6 +185,11 @@ impl World<'_> {
             .saturating_mul(self.posture().cost())
     }
 
+    /// Moves credited each second before load, health or environmental effects.
+    pub fn base_speed(&self) -> u32 {
+        self.base_speed.map_or(MOVES_PER_TURN, u32::from)
+    }
+
     /// BN subtracts load and pain penalties from the same speed bonus.
     pub fn speed(&self) -> u32 {
         self.speed_with_load(self.load())
@@ -197,8 +202,15 @@ impl World<'_> {
         }
         let pain = Injuries::penalty_at(self.perceived_pain());
         let needs = self.needs().map_or(0, super::Needs::speed_penalty);
-        let speed = load
-            .speed()
+        let base = self.base_speed();
+        // Keep the original load calculation for legacy worlds. On a
+        // native base, take the weight penalty from that base exactly once.
+        let loaded = if self.base_speed.is_some() {
+            base.saturating_sub(load.speed_penalty())
+        } else {
+            load.speed()
+        };
+        let speed = loaded
             .saturating_add_signed(self.lua_stats.map_or(0, |s| i32::from(s.speed_bonus)))
             .saturating_add_signed(self.native_bonus(|e| e.speed))
             .saturating_add_signed(self.current_bonuses().speed)
@@ -217,9 +229,17 @@ impl World<'_> {
             .installed_bionics()
             .map(|(b, _)| b.speed_bonus)
             .sum::<f32>();
-        ((speed as f32 * self.mutation_effects().speed_modifier * (1. + bonus)) as u32)
+        let scaled = speed as f32 * self.mutation_effects().speed_modifier * (1. + bonus);
+        // Creature::get_speed rounds both the multiplier and its quarter-base
+        // floor. Legacy saves keep their original multiplier truncation.
+        let speed = if self.base_speed.is_some() {
+            scaled.round()
+        } else {
+            scaled
+        };
+        (speed as u32)
             .saturating_add_signed(self.spell_bonus(|r| r.speed))
-            .max(MOVES_PER_TURN / 4)
+            .max(((base + 2) / 4).max(1))
     }
 
     /// Preview the time for an action with the current load and pain.

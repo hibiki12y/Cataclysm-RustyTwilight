@@ -169,3 +169,4 @@ fn native_lesson_validates_checkpoint_and_legacy_absence() {
     assert!(serde_json::from_value::<BnSave>(old).is_err());
 }
 mod recovery;
+mod speed;

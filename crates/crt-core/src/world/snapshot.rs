@@ -72,6 +72,12 @@ pub struct WorldSnapshot {
     inventory: Inventory,
     item_rules: u64,
     survivor: Option<Survivor>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    base_speed: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     imported_effects: Option<super::bn_save::effects::SurvivorEffects>,
     #[serde(
@@ -199,6 +205,7 @@ impl<'a> World<'a> {
             inventory: self.save_inventory(),
             item_rules: self.item_rules()?,
             survivor: self.survivor,
+            base_speed: self.base_speed,
             imported_effects: self.imported_effects,
             native_modifiers: self.native_modifiers.as_ref().map(|s| s.rules),
             training: self.training.clone(),
@@ -279,6 +286,7 @@ impl<'a> World<'a> {
             s.mods == self.map.catalog().mod_hash(),
             "changed BN mod identities, order or content"
         );
+        ensure!(s.base_speed == self.base_speed, "changed BN base speed");
         ensure!(
             s.imported_effects == self.imported_effects
                 && s.native_modifiers == self.native_modifiers.as_ref().map(|m| m.rules),

@@ -2445,6 +2445,9 @@ fn report(game: &Mission) -> serde_json::Value {
             "volume_ml": load.volume_ml, "storage_ml": load.storage_ml,
             "speed": game.world.speed()
         });
+        if game.world.base_speed() != crt_core::MOVES_PER_TURN {
+            result["load"]["base_speed"] = game.world.base_speed().into();
+        }
         result["survival"] = true.into();
         result["survivor"] = json!(survivor);
         result["survivor"]["stamina_max"] = game.world.stamina_max().into();

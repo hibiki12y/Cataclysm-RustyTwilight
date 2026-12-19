@@ -74,12 +74,22 @@ pub struct BnSave {
     native_provision: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     base_height: Option<u16>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    base_speed: Option<u16>,
     warnings: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
 struct Player {
     base_height: Option<u16>,
+    // Creature::serialize writes the unmodified speed here. speed_bonus
+    // is a transient sum rebuilt each turn from load, health and weather.
+    #[serde(default, deserialize_with = "crate::present")]
+    speed: Option<u16>,
     name: String,
     abs_pos: Option<[i32; 3]>,
     str_max: u8,
@@ -809,6 +819,9 @@ impl BnSave {
             native_records: false,
             native_provision: false,
             base_height: Some(player.base_height.unwrap_or(175)),
+            base_speed: player
+                .speed
+                .filter(|&speed| u32::from(speed) != crate::MOVES_PER_TURN),
             nearby: None,
             wiring: None,
             floors: None,
@@ -843,12 +856,22 @@ impl BnSave {
         self.base_height
     }
 
+    /// A nonstandard base speed is the only extra state needed by a new import.
+    pub fn base_speed(&self) -> Option<u16> {
+        self.base_speed
+    }
+
     /// A normalized import in a CRT checkpoint has not passed through the
     /// original BN parser. Recheck its ranges before using it as a new start.
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.base_height.map_or(true, |n| (1..=500).contains(&n)),
             "invalid BN base height"
+        );
+        ensure!(
+            self.base_speed.map_or(true, |speed| speed != 0
+                && u32::from(speed) != crate::MOVES_PER_TURN),
+            "invalid BN base speed"
         );
         fn text(value: &str) -> bool {
             !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
@@ -1077,6 +1100,7 @@ impl World<'_> {
         );
         save.validate()?;
         let mut next = self.clone();
+        next.base_speed = save.base_speed;
         next.items.native_inventory = save.native_inventory;
         let equipment = next.equip_profile(&save.profile)?;
         next.enable_needs()?;

@@ -594,7 +594,7 @@ def doctor(world):
     submap(world)
 
 
-def saved_lesson(world, *, paused=False, recovery=False):
+def saved_lesson(world, *, paused=False, recovery=False, slow=False):
     """Speech class and an unrelated active job, both with the same teacher."""
     lesson = dict(
         type="ACT_TRAIN",
@@ -609,13 +609,19 @@ def saved_lesson(world, *, paused=False, recovery=False):
     speech = dict(level=1, exercise=73)
     if recovery:
         speech["highestlevel"] = 2
+    student = dict(skills=dict(speech=speech))
+    if slow:
+        # The native save's speed_bonus is temporary. Load the base once
+        # and let the game recompute temporary modifiers during play.
+        student.update(speed=80, speed_bonus=19, int_max=6)
+        student["skills"]["melee"] = dict(level=3)
     character(
         world / "test.sav",
         turn=43200,
         active_mission=2,
         active_missions=[2],
         focus_pool=31,
-        skills=dict(speech=speech),
+        **student,
         worn=[item("jacket_leather")],
         inv=[item("vacutainer"), item("usb_drive")],
         activity={"type": "ACT_NULL"} if paused else lesson,
@@ -1023,6 +1029,7 @@ def main():
         doctor(dest / "doctor")
         empty_pockets(dest / "empty_pockets")
         saved_lesson(dest / "recover_lesson", recovery=True)
+        saved_lesson(dest / "speed_lesson", slow=True)
         saved_lesson(dest / "active_lesson")
         saved_lesson(dest / "paused_lesson", paused=True)
         farm_lesson(dest / "farm_lesson")

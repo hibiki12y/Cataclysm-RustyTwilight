@@ -286,6 +286,8 @@ impl Start<'_> {
                     && save.includes_progress() == (self.campaign_rules >= CampaignRules::Heritage)
                     && save.radiation().is_some()
                         == (self.campaign_rules >= CampaignRules::Radiation)
+                    && (save.base_speed().is_none()
+                        || self.campaign_rules >= CampaignRules::NativeSpeed)
                     && (!save.has_skill_recovery()
                         || self.campaign_rules >= CampaignRules::SkillRecovery)
                     && save.includes_actors()

@@ -25,6 +25,7 @@ CASES = {
     "world": ("", ".", []),
     "followup": ('"c', '."na.', ["--seed", "42"]),
     "recover_lesson": ('"z', ".", ["--seed", "42"]),
+    "speed_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "active_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "paused_lesson": ('"z', ".", ["--seed", "42"]),
     "style_lesson": ('a"yjz.' + '"z.' * 14, '"z.' * 21 + '"y', ["--seed", "42"]),
@@ -502,6 +503,22 @@ def check_world(binary, data, directory, source):
             )
         ):
             raise RuntimeError("overflowing medical supplies missed the floor")
+    if name == "speed_lesson":
+        opening_lesson = initial["mission_lessons"]["1"]
+        finished_lesson = continued["mission_lessons"]["1"]
+        if not (
+            initial["load"]["speed"] == initial["load"]["base_speed"] == 80
+            and continued["load"]["speed"] == continued["load"]["base_speed"] == 80
+            and opening_lesson["last_rate"] == finished_lesson["last_rate"] == 90
+            and opening_lesson["worked"] == 4519
+            and initial["elapsed_moves"] == 3000
+            and finished_lesson["worked"] == 8500
+            and finished_lesson["xp"] == 200
+            and finished_lesson["finished_at"] == continued["elapsed_moves"] == 7500
+            and continued["training"]["practice"]["speech"] == 273
+            and continued["npcs"][0]["credit"] == 5000
+        ):
+            raise RuntimeError("saved base speed or lesson duration changed on reload")
     if name == "recover_lesson":
         start = initial["training"]
         end = continued["training"]

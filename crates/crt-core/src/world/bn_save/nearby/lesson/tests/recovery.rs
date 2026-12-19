@@ -9,7 +9,7 @@ fn student(skills: Value) -> Result<BnSave> {
     BnSave::parse(&format!("# version 30\n{source}"), data)
 }
 
-fn opening(save: &BnSave) -> World<'static> {
+pub(super) fn opening(save: &BnSave) -> World<'static> {
     let data = &imported().0;
     let mut world = save.build_nearby(data).unwrap();
     world.import_bn_save(save).unwrap();

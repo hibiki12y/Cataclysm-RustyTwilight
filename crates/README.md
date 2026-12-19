@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.158.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.159.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2220,6 +2220,19 @@ cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 
 
 차량 연료는 100%를 상한으로 사용합니다. 등장 위치가 막힌 주민과 몬스터는 가까운 빈칸을 탐색합니다. 표적의 위치와 신원은 별도로 확인합니다.
 
+## 기본 속도 80으로 수업 마치기
+
+`demo/speed_lesson`은 화술 교습을 받던 생존자의 기본 속도가 80이고 저장 당시의 임시 속도 보너스가 19입니다. 변환 후 **Z**로 공부를 이어 보세요.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/speed_lesson/test.sav --seed 42 --replay '"z.' --save speed-v159.json
+cargo run --quiet --locked -- --load speed-v159.json --replay '"z."z.'
+```
+
+수업을 30초 진행하면 남은 작업량이 6,681에서 3,981로 줄어듭니다. 두 번 더 계속하면 총 75초 만에 수업이 끝납니다. 원본의 임시 보너스는 이어받지 않고 현재 몸 상태와 장비에 맞춰 다시 계산합니다.
+
+기본 속도는 보고서의 `load.base_speed`에, 지금 적용하는 속도는 `load.speed`에 남습니다. 이 예제에서 지능 6과 근접 기술 3을 적용하면 초당 작업량이 90입니다. 일반 이동에서도 저장된 기본 속도에 현재 보정을 적용합니다. 구판에서 이미 변환한 저장 파일은 기존 속도 규칙을 유지합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2798,7 +2811,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.158.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.157.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.159.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.158.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

@@ -50,11 +50,15 @@ impl Load {
         self.excess(100)
     }
 
+    pub(super) fn speed_penalty(self) -> u32 {
+        self.excess(25)
+    }
+
     /// Character::recalc_speed_bonus truncates the penalty, then
     /// Creature::get_speed floors the resulting speed at a quarter of base.
     pub fn speed(self) -> u32 {
         MOVES_PER_TURN
-            .saturating_sub(self.excess(25))
+            .saturating_sub(self.speed_penalty())
             .max(MOVES_PER_TURN / 4)
     }
 
@@ -153,7 +157,9 @@ impl World<'_> {
                     .0,
             );
         }
-        full.speed() < load.speed()
+        // Compare raw penalties. Faster survivors can still slow down
+        // beyond the point where a normal survivor reaches the speed floor.
+        full.speed_penalty() > load.speed_penalty()
     }
 
     fn load_with(&self, weapon: Option<u64>, worn: &Worn, dropped: Option<u64>) -> Load {
