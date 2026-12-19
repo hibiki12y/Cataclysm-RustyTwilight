@@ -25,6 +25,21 @@ pub(super) fn matches_terrain(terrain: &str, wanted: &str) -> bool {
 }
 
 impl BnSave {
+    pub(in crate::world) fn native_animal_destinations(&self) -> BTreeMap<i32, [i32; 3]> {
+        if !self.includes_native_animals() {
+            return BTreeMap::new();
+        }
+        [
+            ("MISSION_ISHERWOOD_JESSE_1", "forest_thick"),
+            ("MISSION_ISHERWOOD_JESSE_2", "forest_thick"),
+            ("MISSION_ISHERWOOD_CLAIRE_3", "cabin_isherwood"),
+            ("MISSION_RESCUE_DOG", "house"),
+        ]
+        .into_iter()
+        .flat_map(|(job, terrain)| self.assigned_sites(job, terrain))
+        .collect()
+    }
+
     pub(in crate::world) fn native_horde_destinations(&self) -> BTreeMap<i32, [i32; 3]> {
         if !self.includes_native_horde() {
             return BTreeMap::new();
@@ -75,7 +90,14 @@ impl BnSave {
             .flat_map(move |area| {
                 area.actors.labels.iter().filter_map(move |(&key, id)| {
                     let (dx, dy) = (key % 5, key / 5);
-                    if !matches_terrain(id, terrain)
+                    // BN random_house_in_city uses the house prefix.
+                    // All other jobs here request an exact terrain type.
+                    let matches = if terrain == "house" {
+                        id == "house" || id.starts_with("house_")
+                    } else {
+                        matches_terrain(id, terrain)
+                    };
+                    if !matches
                         || !area
                             .chunks
                             .iter()
@@ -224,6 +246,7 @@ impl Record {
         uid: i32,
         def: &MissionDefinition,
         save: &BnSave,
+        native_animals: bool,
     ) -> Option<NativeTarget> {
         use NativeTarget::*;
         let t = &self.terms;
@@ -286,6 +309,18 @@ impl Record {
                     .filter_map(|m| m.mission.filter(|(id, _)| *id == uid).map(|(_, p)| p))
                     .collect();
                 match goal {
+                    // These mapgen jobs mark a whole pack. BN completes
+                    // the singular goal on the first tagged death.
+                    "MGOAL_KILL_MONSTER"
+                        if native_animals
+                            && !targets.is_empty()
+                            && matches!(
+                                t.type_id.as_str(),
+                                "MISSION_ISHERWOOD_JESSE_1" | "MISSION_ISHERWOOD_JESSE_2"
+                            ) =>
+                    {
+                        Some(HuntAny(targets))
+                    }
                     "MGOAL_KILL_MONSTER" if targets.len() == 1 => Some(Hunt(targets)),
                     "MGOAL_KILL_MONSTERS"
                         if !targets.is_empty()

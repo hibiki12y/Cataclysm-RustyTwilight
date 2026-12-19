@@ -246,6 +246,10 @@ impl RawMonster {
 }
 
 impl NativeMonster {
+    pub(in crate::world) fn started_at(&self, point: Point) -> bool {
+        self.position == point && self.spawn_center.is_none()
+    }
+
     pub(super) fn valid(&self, position: Point, kind: &str, imported_effects: bool) -> bool {
         self.name.as_ref().map_or(true, |name| {
             !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)

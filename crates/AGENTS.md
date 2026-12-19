@@ -623,6 +623,14 @@
   before the assigned one. Reload between those attacks. In a deferred
   submap spawn, distinguish the saved center from a member's final square.
   Check the original mission UID on that member after entering the map.
+- Test a native monster in an intact vehicle aisle, then on a broken
+  aisle and on a bare frame. The SWAT truck can contain a living zombie
+  when importing an unrelated mission on a different map.
+- At 56 columns, verify the last digit of the mission counter in the
+  52-cell journal row and the 54-cell chart with signed overmap coordinates.
+- Check BN prefix matches with the complete base id, a suffixed id and
+  an unrelated longer word. For a house search, house and house_33_west
+  qualify, while houseboat does not.
 - When adding a versioned BN journal marker, update the teacher and
   parked vehicle fixtures in `tests/campaign.rs` for older campaigns.
   Check both paths with the original rules and with the current defaults.

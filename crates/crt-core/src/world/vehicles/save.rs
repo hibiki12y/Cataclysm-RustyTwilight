@@ -184,10 +184,31 @@ impl World<'_> {
                         road(map, at)
                             && self.npc_in_zone(&v.zone, at).map_or(true, |n| aboard
                                 && saved.passengers.get(&n.id) == Some(&p.offset))
-                            && !actors.iter().any(|m| m.position == at)
                             && *occupied.entry((&v.zone, at)).or_insert(v.id) == v.id,
-                        "invalid or obstructed mount"
+                        "invalid or obstructed mount on vehicle {} at {at:?} in {}",
+                        v.id,
+                        v.zone
                     );
+                    if let Some(actor) = actors.iter().find(|m| m.position == at) {
+                        // BN map extras can leave an active zombie standing in
+                        // the aisle of a parked SWAT truck. Only the original
+                        // actor on the same unobstructed aisle may remain there.
+                        ensure!(
+                            map.native.is_some()
+                                && actor.native.as_ref().is_some_and(|m| m.started_at(at))
+                                && self.monster_origin_in(&v.zone, actor).0 == v.zone
+                                && fleet.state.vehicles.get(i).is_some_and(|source| {
+                                    source.zone == v.zone
+                                        && source.origin == v.origin
+                                        && source.facing == v.facing
+                                        && self.vehicle_aisle(source, at)
+                                })
+                                && self.vehicle_aisle(v, at),
+                            "vehicle {} overlaps a monster at {at:?} in {}",
+                            v.id,
+                            v.zone
+                        );
+                    }
                     if at == player {
                         ensure!(active && aboard, "vehicle overlaps player");
                         driver |= d.flags.contains("BOARDABLE");

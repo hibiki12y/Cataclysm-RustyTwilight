@@ -38,6 +38,7 @@ impl EventState {
             match q.id.as_str() {
                 RECRUIT => return self.tracker.as_ref().is_some_and(|t| t.cabin.is_some()),
                 HORDE => return self.hordes.is_some(),
+                native::JESSE_TWO => return false,
                 _ => {}
             }
         }

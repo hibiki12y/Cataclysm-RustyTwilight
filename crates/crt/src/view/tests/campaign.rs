@@ -7,6 +7,7 @@ mod homestead;
 mod levels;
 mod masks;
 mod mobility;
+mod native_animals;
 mod native_followups;
 mod native_horde;
 mod native_tracker;

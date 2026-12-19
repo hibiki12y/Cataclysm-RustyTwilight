@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.173.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.174.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1986,6 +1986,23 @@ cargo run --quiet --locked -- --load decoy-v173.json --replay '"s"mc.' --save re
 
 [BN의 미배치 개체](crt-core/src/world/bn_save/nearby/spawns.rs)는 12×12 지도에 남은 `spawns` 항목에서 한 번만 생성합니다. 지정한 칸이 차 있으면 세 칸 이내의 빈 곳을 찾습니다. 원본 표본에서는 수락 직후 57마리가 기록되어 있었고 현장에는 이름이 같은 미끼를 포함해 58마리가 있었습니다. CRT는 이미 활성화된 개체의 저장된 종류와 체력을 읽습니다. 미배치 개체는 기록된 종류로 시작합니다. 첫 방문 때 BN이 경과 일수에 따라 적용하는 진화와 무작위 배치는 달라질 수 있습니다.
 
+## 늑대 사냥과 동물 구조
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 세 예제 모두 의뢰인 옆에서 시작합니다. 첫 명령은 늑대 네 마리가 있는 숲에서 의뢰 기록을 엽니다. 목표는 한 마리입니다. 두 번째 명령은 대화를 닫고 동쪽 늑대를 처치한 뒤 보고하고 다음 의뢰를 표시합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/wolves/test.sav --seed 317 --replay '"m' --save wolves-v174.json
+cargo run --quiet --locked -- --load wolves-v174.json --replay '"d"mc."n' --save saddle-v174.json
+cargo run --quiet --locked -- --import-bn-world demo/cats/test.sav --seed 317 --replay '"mc.' --save cats-v174.json
+cargo run --quiet --locked -- --import-bn-world demo/dog/test.sav --seed 317 --replay '"mu.' --save dog-v174.json
+```
+
+세 번째 명령은 고양이들이 살아 있는 동안 클레어에게 보고하고 약초 치료 기록을 받습니다. 마지막 명령은 개를 찾은 뒤 보상을 사양합니다. 개 호루라기는 계속 가지고 있습니다. 같은 종류의 다른 동물이 있어도 지정된 동물이 죽으면 구조 의뢰는 실패합니다.
+
+[개체 판정](crt-core/src/world/community/native/animals.rs)에는 원래 의뢰 번호와 배치 위치가 필요합니다. 제시의 늑대와 폴립은 무리 중 한 마리만 처치해도 보고할 수 있습니다. [회귀 시험](crt-core/src/world/community/field/tests/claims/animals.rs)은 같은 종류의 미끼와 실제 지정 개체를 따로 처치해 성공과 실패를 구분합니다. 구조 대상은 보고하는 현재 구역에 살아 있어야 합니다. 원본 개체가 이미 의뢰인과 함께 있는 예제에서는 운반이 필요하지 않습니다.
+
+실제 BN 저장 16개에서 지연 배치, 현장 도착, 미끼, 늑대 처치와 보고를 비교했습니다. 원본에 차량 통로 위에서 활동 중인 개체가 있으면 [차량 상태](crt-core/src/world/vehicles/save.rs)와 위치가 일치하고 통로가 온전한 경우에만 원래 자리에 복구합니다. [CLI 시험](crt/tests/checkpoint/native_animals.rs)은 처치 후 원본을 삭제하고 다음 의뢰 번호와 안장 개수까지 비교합니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3064,7 +3081,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.173.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.172.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.174.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.173.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

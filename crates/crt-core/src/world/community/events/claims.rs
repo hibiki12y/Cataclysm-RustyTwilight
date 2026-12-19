@@ -231,7 +231,9 @@ impl EventState {
                     || matches!(
                         c.data.0.native_reports.get(&q.native_uid?),
                         Some(NativeReport::Target(
-                            NativeTarget::Hunt(_) | NativeTarget::Eliminate(_)
+                            NativeTarget::Hunt(_)
+                                | NativeTarget::HuntAny(_)
+                                | NativeTarget::Eliminate(_)
                         ))
                     ) => {}
             Goal::Assignment(task)

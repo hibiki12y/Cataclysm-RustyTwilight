@@ -32,6 +32,7 @@ fn native(seed: u64, aggression: i8, anger: i32, kills: u32) -> World<'static> {
     imported(&fixture(player, master, region), seed)
 }
 
+mod animals;
 mod horde;
 mod tracker;
 

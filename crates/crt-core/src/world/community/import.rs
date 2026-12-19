@@ -93,6 +93,8 @@ impl World<'_> {
         rules.native_provision = save.includes_native_provision();
         rules.native_tracker_destinations = save.native_tracker_destinations();
         rules.native_horde_destinations = save.native_horde_destinations();
+        rules.native_animals = save.includes_native_animals();
+        rules.native_animal_destinations = save.native_animal_destinations();
         if let Some(j) = journal {
             for (uid, id, proof) in j.check_catalog(catalog, save)? {
                 rules

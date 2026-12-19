@@ -152,6 +152,8 @@ pub(in crate::world) struct Journal {
     native_tracker: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_horde: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_animals: bool,
     // Preserve the next unused id, including jobs outside the imported area.
     // The first value beyond i32::MAX means all positive IDs were reserved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,9 +251,9 @@ impl Record {
                 let [x, y, z] = player;
                 matched.then_some(NativeReport::Tile([x.div_euclid(24), y.div_euclid(24), z]))
             }
-            _ if journal.native_targets && t.step == 0 => {
-                self.target(uid, def, save).map(NativeReport::Target)
-            }
+            _ if journal.native_targets && t.step == 0 => self
+                .target(uid, def, save, journal.native_animals)
+                .map(NativeReport::Target),
             _ => None,
         }
     }
@@ -520,6 +522,7 @@ impl Journal {
         self.native_mission_world = true;
         self.native_tracker = true;
         self.native_horde = true;
+        self.native_animals = true;
         let reserved = self
             .contacts
             .values()
@@ -673,6 +676,10 @@ impl Journal {
                 "invalid BN mission id counter"
             );
         }
+        ensure!(
+            !self.native_animals || self.native_horde,
+            "missing BN animal mission baseline"
+        );
         ensure!(
             !self.native_horde || self.native_tracker,
             "missing BN horde mission baseline"
@@ -931,6 +938,10 @@ impl BnSave {
                 .insert(t.type_id.clone());
         }
         Some(origin)
+    }
+
+    pub fn includes_native_animals(&self) -> bool {
+        self.missions.as_ref().is_some_and(|j| j.native_animals)
     }
 
     pub fn includes_native_horde(&self) -> bool {

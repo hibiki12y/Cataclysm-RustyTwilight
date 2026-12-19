@@ -24,6 +24,8 @@ fn data() -> &'static Catalog {
 mod boarding;
 #[path = "bn_world/fungus.rs"]
 mod fungus;
+#[path = "bn_world/native_animals.rs"]
+mod native_animals;
 #[path = "bn_world/native_records.rs"]
 mod native_records;
 #[path = "bn_world/native_spawns.rs"]

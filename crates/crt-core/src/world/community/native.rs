@@ -6,6 +6,9 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod animals;
+pub(super) use animals::{jesse_followup, JESSE_TWO};
+
 type Abs = [i32; 3];
 
 /// A pending native objective for the selected journal slot. Omit absolute
@@ -25,13 +28,22 @@ pub enum NativeObjective<'a> {
 
 #[derive(Clone, Debug, Serialize)]
 pub(in crate::world) enum NativeTarget {
-    Parcel { file: String, consoles: Vec<Abs> },
+    Parcel {
+        file: String,
+        consoles: Vec<Abs>,
+    },
     Hunt(Vec<Abs>),
+    /// BN's singular kill goal may tag an entire pack. Its first death
+    /// finishes the objective without awarding extra quest progress.
+    HuntAny(Vec<Abs>),
     Animal(Vec<Abs>),
     Talk(i32),
     Eliminate(i32),
     Recruit(i32),
-    Console { install: bool, consoles: Vec<Abs> },
+    Console {
+        install: bool,
+        consoles: Vec<Abs>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,6 +57,7 @@ pub(super) struct Action {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Event {
     Killed(Abs),
+    Found(Abs),
     Spoke(u32),
     Activated { at: Abs, part: Option<u64> },
     Downloaded { at: Abs, drive: u64 },
@@ -147,6 +160,7 @@ impl World<'_> {
                 slain: self.recorded(uid).len(),
                 total: origins.len(),
             }),
+            HuntAny(_) => Some(O::Hunt { slain: 0, total: 1 }),
             Animal(_) => Some(O::Animal),
             Talk(id) => person(*id, PersonGoal::Talk),
             Recruit(id) => person(*id, PersonGoal::Recruit),
@@ -264,12 +278,8 @@ impl World<'_> {
         match t {
             Parcel { file, .. } => !self.files(uid, file).is_empty(),
             Hunt(origins) => log.len() == origins.len(),
-            Animal(origins) => self.zombies.iter().any(|m| {
-                m.native
-                    .as_ref()
-                    .and_then(|m| m.mission)
-                    .is_some_and(|(id, o)| id == uid && origins.contains(&o))
-            }),
+            HuntAny(_) => !log.is_empty(),
+            Animal(origins) => self.present_animal(uid, origins).is_some(),
             Talk(_) | Console { .. } => !log.is_empty(),
             Eliminate(id) => self.npcs().any(|n| resident(n, *id) && !n.alive()),
             Recruit(id) => self
@@ -288,6 +298,14 @@ impl World<'_> {
             .and_then(|n| n.quest.as_ref())
             .and_then(|q| q.native_uid)
             .context("unknown BN mission")?;
+        if let Some(NativeTarget::Animal(origins)) = self.target(uid) {
+            if self.animal_records() {
+                let at = self
+                    .present_animal(uid, origins)
+                    .context("missing BN mission animal")?;
+                self.record(uid, Event::Found(at));
+            }
+        }
         if let Some(NativeTarget::Parcel { file, .. }) = self.target(uid) {
             let ids = self.files(uid, file);
             let loose: Vec<_> = ids
@@ -329,7 +347,15 @@ impl World<'_> {
             {
                 self.record(uid, Event::Killed(origin));
             }
-            NativeTarget::Animal(_) => {
+            NativeTarget::HuntAny(origins)
+                if origins.contains(&origin) && self.recorded(uid).is_empty() =>
+            {
+                self.record(uid, Event::Killed(origin));
+            }
+            NativeTarget::Animal(origins) if origins.contains(&origin) => {
+                if self.animal_records() {
+                    self.record(uid, Event::Killed(origin));
+                }
                 for n in &mut self.community.as_mut().expect("native job").state.npcs {
                     if let Some(q) = n.quests_mut().find(|q| q.native_uid == Some(uid)) {
                         q.status = QuestStatus::Failed;
@@ -590,6 +616,17 @@ impl World<'_> {
                 Eliminate(id) => {
                     log.is_empty()
                         && (!done || saved.npcs.iter().any(|n| resident(n, *id) && !n.alive()))
+                }
+                HuntAny(origins) => {
+                    kills += log.len();
+                    self.valid_pack_progress(saved, q, uid, origins, log, claimed)
+                }
+                Animal(origins) if self.animal_records() => {
+                    kills += log
+                        .iter()
+                        .filter(|a| matches!(a.event, Event::Killed(_)))
+                        .count();
+                    self.valid_animal_progress(saved, q, uid, origins, log)
                 }
                 Animal(_) | Recruit(_) => log.is_empty(),
             };

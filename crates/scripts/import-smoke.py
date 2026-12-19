@@ -55,6 +55,9 @@ CASES = {
     "empty_pockets": ('"a', ".", ["--seed", "42"]),
     "hunt": ('"m', "c.", ["--seed", "42"]),
     "unfinished_hunt": ('"!', '."l', ["--seed", "42"]),
+    "wolves": ('"m', '"d"mc."n', ["--seed", "317"]),
+    "cats": ('"m', "c.", ["--seed", "317"]),
+    "dog": ('"m', "u.", ["--seed", "317"]),
     "horde": ('d"m', '"s"mc.', ["--seed", "317"]),
     "tracker_road": ('"a."]a."c."]c."n', 'a."nm', ["--seed", "317"]),
     "tracker": ('"a."m', '""]a."c."]c."n', ["--seed", "317"]),
@@ -1085,6 +1088,50 @@ def check_world(binary, data, directory, source):
             and initial["bn_import"]["missions"] == continued["bn_import"]["missions"]
         ):
             raise RuntimeError("the doctor's second assignment or payment changed")
+    if name in {"wolves", "cats", "dog"}:
+        menu = initial["community"]
+        report = continued["community_report"]
+        reward = [item["id"] for item in continued["item_instances"]]
+        if not (
+            menu["quest"]["native_uid"] == 7
+            and menu["quest"]["status"] == "active"
+            and continued["npcs"][0]["quest"]["status"] == "completed"
+            and report["completed"] == menu["quest"]["id"]
+            and report["received"] == int(name != "dog")
+        ):
+            raise RuntimeError(f"{name} lost the animal assignment or its reward")
+        if name == "wolves":
+            next_job = continued["community"]["quest"]
+            if not (
+                menu["animal_target"] == [100, 100, 0]
+                and menu["native_objective"] == {"hunt": {"slain": 0, "total": 1}}
+                and len(initial["monsters"]) == 4
+                and len(continued["monsters"]) == 3
+                and continued["kills"] == 1
+                and reward.count("horse_tack") == 1
+                and next_job["id"] == "MISSION_ISHERWOOD_JESSE_2"
+                and next_job["native_uid"] == 8
+                and next_job["followup_of"] == 7
+                and next_job["status"] == "offered"
+            ):
+                raise RuntimeError("one tagged wolf should unlock the second hunt")
+        elif not (
+            menu["native_objective"] == "ready"
+            and continued["kills"] == 0
+            and len(continued["monsters"]) == (3 if name == "cats" else 1)
+            and "animal_target" not in menu
+        ):
+            raise RuntimeError(f"{name} should be reported alive at the same site")
+        elif name == "cats":
+            key = "npctalk_var_general_recruit_u_did_claire_missions"
+            if not (
+                continued["mission_variables"]["player"][key] == "yes"
+                and reward.count("chicken_cage") == 1
+                and reward.count("isherwood_herbal_remedies") == 1
+            ):
+                raise RuntimeError("Claire's journal or recruitment flag was lost")
+        elif report["input"] != "volunteer" or reward.count("dog_whistle") != 1:
+            raise RuntimeError("the volunteer rescue should keep the dog whistle")
     if name == "horde":
         (actor,) = initial["monsters"]
         menu = initial["community"]

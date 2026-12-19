@@ -781,6 +781,77 @@ def unfinished_hunt(world):
     overmap(world, npcs=[giver])
 
 
+def animal_jobs(dest):
+    """An active hunt and two rescues with the original mission tags on the animals."""
+    jobs = [
+        ("wolves", "ISHERWOOD_JESSE_1", "forest_thick", "mon_wolf", 4, None),
+        ("cats", "ISHERWOOD_CLAIRE_3", "cabin_isherwood", "mon_cat", 3, "chicken_cage"),
+        ("dog", "RESCUE_DOG", "house_33_west", "mon_dog", 1, "dog_whistle"),
+    ]
+    for name, mission, terrain, kind, size, tool in jobs:
+        world = dest / name
+        positions = [(2406, 2405, 0), (2408, 2405, 0), (2409, 2406, 0), (2408, 2408, 0)]
+        actors = [
+            dict(
+                typeid=kind,
+                pos_abs=pos,
+                mission_id=7,
+                friendly=-1 if name == "dog" else 0,
+                hp=1 if name == "wolves" else 10,
+                speed=1,
+            )
+            for pos in positions[:size]
+        ]
+        character(
+            world / "test.sav",
+            (2405, 2405, 0),
+            monsters=actors,
+            turn=43200,
+            str_max=12,
+            dex_max=12,
+            skills=dict(melee=6, unarmed=6),
+            active_mission=7,
+            active_missions=[7],
+            worn=[item("backpack")],
+            inv=[item(tool)] if tool else [],
+        )
+        job = dict(
+            uid=7,
+            type_id="MISSION_" + mission,
+            npc_id=2,
+            player_id=1,
+            status="in_progress",
+            value=50000 if name == "wolves" else 100000,
+            target=[100, 100, 0],
+            step=0,
+            deadline=0,
+            follow_up="MISSION_ISHERWOOD_JESSE_2"
+            if name == "wolves"
+            else "MISSION_NULL",
+        )
+        write(world / "master.gsav", dict(next_mission_id=8, active_missions=[job]))
+        keeper = dict(
+            id=2,
+            name="Keeper",
+            abs_pos=[2404, 2405, 0],
+            my_fac="no_faction",
+            myclass="NC_SCAVENGER",
+            attitude=1,
+            str_max=9,
+            inv=[],
+            chatbin=dict(
+                first_topic="TALK_NPC_EVAC_SURVIVOR",
+                missions_assigned=[7],
+                mission_selected=7,
+            ),
+            body=dict(torso=dict(hp_cur=82, hp_max=82)),
+        )
+        layers = [[["field", 180 * 180]]] * 21
+        layers[10] = [["field", 18100], [terrain, 1], ["field", 14299]]
+        write(world / "o.0.0", dict(layers=layers, npcs=[keeper]))
+        submap(world)
+
+
 def horde(world):
     """Two injured masters share a name. Only the southern one has the job UID."""
     monsters = [
@@ -1477,6 +1548,7 @@ def main():
         tracker(dest / "tracker")
         tracker(dest / "tracker_road", forest=True)
         horde(dest / "horde")
+        animal_jobs(dest)
         doctor(dest / "doctor")
         empty_pockets(dest / "empty_pockets")
         saved_lesson(dest / "recover_lesson", recovery=True)

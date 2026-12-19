@@ -216,6 +216,12 @@ impl EventState {
             .any(|s| s.uid == Some(uid) && s.phase == Phase::Report && s.at == when)
     }
 
+    pub(super) fn no_earlier_report(&self, uid: i32, when: u64) -> bool {
+        self.history
+            .iter()
+            .all(|s| s.uid != Some(uid) || s.phase != Phase::Report || when <= s.at)
+    }
+
     pub(super) fn standing_enabled(&self) -> bool {
         self.standing.is_some()
     }
@@ -587,7 +593,10 @@ fn finish(
     let Some(origin) = origin else { return };
     // An explicit MISSION_NULL or a changed native link supersedes the
     // template. Never replace a source slot, or duplicate its journal entry.
-    let recruit = (tracker && tracker::followup(def, next))
+    let special = (tracker && tracker::followup(def, next))
+        || (catalog.0.native_animals
+            && counter.is_some()
+            && super::native::jesse_followup(&def.id, &next.id))
         || (recruit
             && matches!(
                 next.goal,
@@ -597,7 +606,7 @@ fn finish(
                 }
             ));
     if (counter.is_none() && saved_link.is_some_and(|id| id != &next.id))
-        || (!recruit
+        || (!special
             && (!local_goal(&next.goal)
                 || (next.events.world_target && !origin.can_retrieve(parent, next))))
         || (!repeat

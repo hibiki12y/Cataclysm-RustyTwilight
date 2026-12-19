@@ -314,3 +314,56 @@ fn native_boarding_checks_locks_and_part_ids_on_restore() {
         .unwrap();
     assert!(bad.populate_nearby(&mut w).is_err());
 }
+
+/// BN can save a SWAT zombie inside a truck. Preserve its original slot
+/// through a reload, but reject an ordinary frame and a broken aisle.
+#[test]
+fn a_native_monster_can_stand_in_its_original_vehicle_aisle() {
+    let f = Files::new();
+    let mut cells = map();
+    let truck = &mut cells[0]["vehicles"][0];
+    truck["type"] = json!("truck_swat_mapextra");
+    truck["faceDir"] = json!(270);
+    truck["posx"] = json!(1);
+    truck["posy"] = json!(1);
+    truck["parts"] = json!([
+        {"id":"xlframe_vertical_2","base":{"typeid":"xlframe"},"mount_dx":-1,"mount_dy":1},
+        {"id":"aisle_horizontal","base":{"typeid":"sheet_metal","damaged":670},"mount_dx":-1,"mount_dy":1}
+    ]);
+    f.map(&cells);
+    let save = f.load().unwrap();
+    let w = start(&save);
+    let square = w.monsters()[0].position;
+    assert_eq!(save.world_position(square), Some([-10, -10, 0]));
+    assert!(w.vehicle(1).unwrap().occupies(square));
+    let original = snapshot(&w);
+    let mut resumed = start(&save);
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(snapshot(&resumed), original);
+    let mut bad = original.clone();
+    bad["vehicles"]["vehicles"][0]["parts"][1]["hp"] = json!(0);
+    assert!(resumed
+        .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+        .is_err());
+    assert_eq!(snapshot(&resumed), original);
+    let parts = &mut cells[0]["vehicles"][0]["parts"];
+    parts[1]["base"]["damaged"] = json!(4000);
+    f.map(&cells);
+    assert!(f
+        .load()
+        .unwrap_err()
+        .to_string()
+        .contains("overlaps a monster"));
+    cells[0]["vehicles"][0]["parts"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    f.map(&cells);
+    assert!(f
+        .load()
+        .unwrap_err()
+        .to_string()
+        .contains("overlaps a monster"));
+}

@@ -479,12 +479,9 @@ impl<'a> World<'a> {
             q.id == JOB
                 && q.accepted_at.is_some()
                 && killed.map_or(true, |when| q.accepted_at.is_some_and(|at| at <= when)
-                    && saved
-                        .events
-                        .as_ref()
-                        .is_some_and(|e| e.history.iter().all(|s| s.phase != Phase::Report
-                            || s.uid != q.native_uid
-                            || when <= s.at)))
+                    && saved.events.as_ref().is_some_and(|e| q
+                        .native_uid
+                        .is_some_and(|uid| e.no_earlier_report(uid, when))))
                 && if killed.is_some() {
                     !living || revived
                 } else {

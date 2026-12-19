@@ -163,6 +163,10 @@ pub(super) struct Rules {
     pub native_tracker_destinations: BTreeMap<i32, [i32; 3]>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub native_horde_destinations: BTreeMap<i32, [i32; 3]>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub native_animal_destinations: BTreeMap<i32, [i32; 3]>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub native_animals: bool,
     pub greetings: BTreeMap<String, String>,
     #[serde(skip)]
     pub mission_snippets: BTreeMap<String, String>,

@@ -1,7 +1,7 @@
 mod campaign;
 mod combat;
 mod community;
-pub(crate) use community::NativeMissionHint;
+pub(crate) use community::{AnimalJob, NativeMissionHint};
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};
 mod crafting;
 pub use crafting::CraftMenu;

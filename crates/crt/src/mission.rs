@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_animals()
+                            == (self.campaign_rules >= CampaignRules::NativeAnimals)
                         && save.includes_native_horde()
                             == (self.campaign_rules >= CampaignRules::NativeHorde)
                         && save.includes_native_tracker()

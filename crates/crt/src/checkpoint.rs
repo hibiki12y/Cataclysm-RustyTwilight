@@ -191,6 +191,7 @@ enum Revision {
     MissionClaims,
     NativeTracker,
     NativeHorde,
+    NativeAnimals,
 }
 
 impl Revision {
@@ -360,6 +361,7 @@ impl Revision {
             "0.171.0" => Self::MissionClaims,
             "0.172.0" => Self::NativeTracker,
             "0.173.0" => Self::NativeHorde,
+            "0.174.0" => Self::NativeAnimals,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -888,6 +890,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::MissionClaims => Revision::MissionClaims,
             CampaignRules::NativeTracker => Revision::NativeTracker,
             CampaignRules::NativeHorde => Revision::NativeHorde,
+            CampaignRules::NativeAnimals => Revision::NativeAnimals,
         };
         ensure!(
             introduced <= revision,

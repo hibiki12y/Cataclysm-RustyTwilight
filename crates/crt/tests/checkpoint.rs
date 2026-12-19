@@ -24,6 +24,8 @@ mod levels;
 mod mission_claims;
 #[path = "checkpoint/mobility.rs"]
 mod mobility;
+#[path = "checkpoint/native_animals.rs"]
+mod native_animals;
 #[path = "checkpoint/native_horde.rs"]
 mod native_horde;
 #[path = "checkpoint/native_tracker.rs"]

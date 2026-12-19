@@ -1,7 +1,7 @@
 //! Show the exact physical trade row and faction balance before an action.
 
 use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
-use crate::controls::{CommunityInput, CommunityMenu, NativeMissionHint, Session};
+use crate::controls::{AnimalJob, CommunityInput, CommunityMenu, NativeMissionHint, Session};
 use crate::mission::Mission;
 use crt_core::{
     community::{
@@ -83,6 +83,15 @@ impl Language {
         }
     }
 
+    fn animal_goal(self, job: AnimalJob) -> &'static str {
+        match job {
+            AnimalJob::Wolves => self.text("지정 늑대 처치", "Kill marked wolf"),
+            AnimalJob::Unknown => self.text("지정 괴물 처치", "Kill marked beast"),
+            AnimalJob::Cats => self.text("지정 고양이 찾기", "Find a marked cat"),
+            AnimalJob::Dog => self.text("잃어버린 개 찾기", "Find the lost dog"),
+        }
+    }
+
     pub(super) fn native_mission_goal(self, hint: &NativeMissionHint<'_>, width: usize) -> String {
         use unicode_width::UnicodeWidthStr;
         let location = |site: &str| match hint.destination() {
@@ -90,6 +99,48 @@ impl Language {
             None => String::new(),
         };
         match hint {
+            NativeMissionHint::AnimalReady(job) => match job {
+                AnimalJob::Wolves => {
+                    self.text("늑대 처치 · 보고 가능", "Wolf killed · Report ready")
+                }
+                AnimalJob::Unknown => {
+                    self.text("괴물 처치 · 보고 가능", "Monster killed · Report ready")
+                }
+                AnimalJob::Cats => self.text(
+                    "고양이와 같은 구역 · 보고 가능",
+                    "Cat in this area · Report ready",
+                ),
+                AnimalJob::Dog => self.text(
+                    "개와 같은 구역 · 보고 가능",
+                    "Dog in this area · Report ready",
+                ),
+            }
+            .into(),
+            NativeMissionHint::Animal { job, progress, .. } => {
+                let label = match job {
+                    AnimalJob::Wolves | AnimalJob::Unknown => {
+                        self.text("울창한 숲", "Dense forest")
+                    }
+                    AnimalJob::Cats => self.text("이셔우드 산장", "Isherwood cabin"),
+                    AnimalJob::Dog => self.text("주택", "House"),
+                };
+                let mut goal = self.animal_goal(*job).to_owned();
+                if let Some((slain, total)) = progress {
+                    goal.push_str(&format!(" {slain}/{total}"));
+                }
+                let site = location(label);
+                if site.width() + goal.width() <= width {
+                    return format!("{site}{goal}");
+                }
+                // Keep the counter intact in the 52-cell journal row. Drop
+                // a space first, then the terrain name for long addresses.
+                let compact = format!("{} {goal}", site.trim_end());
+                if compact.width() <= width {
+                    compact
+                } else {
+                    format!("{} {goal}", location("").trim())
+                }
+            }
             NativeMissionHint::Recruited => self
                 .text(
                     "추적자 합류 · 보고 가능",
@@ -1425,6 +1476,8 @@ impl View {
                     let native = q.native_uid.and_then(|uid| world.native_objective(uid));
                     let mut goal = if let Some(hint) = session.native_mission_hint(q) {
                         lang.native_mission_goal(&hint, width)
+                    } else if let Some(job) = session.native_animal_job(q) {
+                        lang.animal_goal(job).into()
                     } else if session.native_horde_job(q) {
                         tr("호드 우두머리 처치", "Kill the horde master").into()
                     } else if session.native_tracker_job(q) {
