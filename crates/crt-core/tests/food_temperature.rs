@@ -14,6 +14,8 @@ fn p(x: u16) -> Point {
 fn catalog(temp: i16) -> Catalog {
     Catalog::from_json(&json!([
         {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".","flags":["FLAT","TRANSPARENT"]},
+        {"type":"material","id":"flesh","rotting":true,"chip_resist":1},
+        {"type":"MONSTER","id":"animal","material":"flesh","speed":0,"hp":1,"flags":["IMMOBILE"]},
         {"type":"terrain","id":"t_rootcellar","copy-from":"t_floor"},
         {"type":"furniture","id":"fridge","name":"fridge","symbol":"f","move_cost_mod":0,"flags":["TRANSPARENT","FRIDGE"]},
         {"type":"furniture","id":"freezer","copy-from":"fridge","flags":["TRANSPARENT","FRIDGE","FREEZER"]},
@@ -387,5 +389,52 @@ fn a_chilled_water_batch_can_become_a_stable_drink() {
         copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
             .unwrap();
         assert_eq!(save(&w), save(&copy));
+    }
+}
+
+/// A body on the ground uses the tile's temperature while the survivor
+/// is away. Save partway through a second and compare a continuous hour.
+#[test]
+fn corpse_decay_uses_its_own_location_and_keeps_fractional_rot() {
+    let data = catalog(27);
+    for (row, age) in [("..", 7200), (".f", 744), (".z", 0), (".C", 1388)] {
+        let fresh = || {
+            let mut w = game(&data, row, true);
+            w.enable_lifecycle(42).unwrap();
+            w.enable_corpse_decay().unwrap();
+            w.spawn_monster(p(1), "animal").unwrap();
+            w
+        };
+        let mut w = fresh();
+        assert_eq!(
+            w.apply(crt_core::Action::Step(crt_core::Direction::East)),
+            Outcome::Killed
+        );
+        let mut uninterrupted = w.clone();
+        uninterrupted
+            .advance_time(HOUR - w.elapsed_moves() as u32)
+            .unwrap();
+        assert_eq!(
+            uninterrupted.corpses().next().unwrap().age_seconds,
+            Some(age),
+            "{row}"
+        );
+        w.advance_time(137).unwrap();
+        w.enter_zone("away", Some(bare(&data, "..."))).unwrap();
+        w.advance_time(29_789).unwrap();
+        let mut resumed = fresh();
+        resumed
+            .restore_snapshot(&w.snapshot().unwrap(), |_| Ok(bare(&data, "...")))
+            .unwrap();
+        assert_eq!(save(&resumed), save(&w));
+        resumed
+            .advance_time(HOUR - w.elapsed_moves() as u32)
+            .unwrap();
+        resumed.enter_zone("valley", None).unwrap();
+        assert_eq!(
+            resumed.corpses().next(),
+            uninterrupted.corpses().next(),
+            "{row}"
+        );
     }
 }

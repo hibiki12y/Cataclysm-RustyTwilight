@@ -356,6 +356,14 @@ auto reference_mtype(const mtype& type) -> bool {
     return type.id && (type.src.empty() || type.src.back().second != mod_id("test_data"));
 }
 
+/// A revival flag can draw a random special variant. Keep that draw
+/// independent of the samples used to compare each monster's attitude.
+auto corpse_lifetime(const mtype_id& id) -> int {
+    const auto scope = rng_scope(42U);
+    const auto body = item::make_corpse(id, calendar::turn);
+    return to_turns<int>(body->get_shelf_life());
+}
+
 /// Compare finalized types including species flags. A fresh monster's destination
 /// is its own square, which matters for KEEP_DISTANCE. Do not run a movement turn.
 auto write_monster_definitions(JsonOut& json) -> void {
@@ -392,6 +400,7 @@ auto write_monster_definitions(JsonOut& json) -> void {
         json.member("tracking_distance", type.tracking_distance);
         json.member("default_faction", type.default_faction.id().str());
         json.member("species", species);
+        json.member("corpse_shelf_seconds", corpse_lifetime(type.id));
         json.member("flags", flags);
         json.member("player_relation",
                     io::enum_to_string(type.default_faction.obj().attitude(player_faction)));
@@ -2578,4 +2587,22 @@ TEST_CASE("rusty_twilight_active_shield_coverage", "[.][crt]") {
     CHECK(you.best_shield().typeId() == itype_id("bat"));
     you.set_part_hp_cur(arm, you.get_part_hp_max(arm) / 8 + 1);
     CHECK(you.best_shield().typeId() == itype_id("shield_riot"));
+}
+
+/// The ten-day removal check is strict. A body that can still revive
+/// survives that deadline until pulping turns off revival.
+TEST_CASE("rusty_twilight_rotting_body_deadlines", "[.][crt]") {
+    const auto scope = rng_scope(42U);
+    const auto body = item::make_corpse(mtype_id("mon_zombie"), calendar::turn);
+    REQUIRE(body->goes_bad());
+    CHECK(body->get_shelf_life() == 24_hours);
+    body->set_rot(10_days + 1_turns);
+    REQUIRE(body->can_revive());
+    CHECK_FALSE(body->has_rotten_away());
+    body->set_flag(flag_PULPED);
+    CHECK_FALSE(body->can_revive());
+    body->set_rot(10_days);
+    CHECK_FALSE(body->has_rotten_away());
+    body->set_rot(10_days + 1_turns);
+    CHECK(body->has_rotten_away());
 }

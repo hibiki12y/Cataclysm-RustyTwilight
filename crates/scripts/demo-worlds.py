@@ -65,7 +65,9 @@ def survivors(root):
         character(
             root / name,
             weapon=item("glock_19", item("glockmag", item("9mm", charges=7))),
-            martial_arts_data=dict(ma_styles=["style_boxing"], style_selected="style_boxing"),
+            martial_arts_data=dict(
+                ma_styles=["style_boxing"], style_selected="style_boxing"
+            ),
         )
     character(
         root / "powers.sav",
@@ -82,6 +84,50 @@ def survivors(root):
         learned_recipes=["cattail_jelly"],
         magic=dict(mana=613, spellbook=[dict(id="magic_missile", xp=5332)]),
     )
+
+    character(
+        root / "tailor.sav",
+        turn=90062,
+        skills={"tailor": {"level": 6}},
+        mutations={"SMALL2": {}},
+        worn=[item("hoodie")],
+    )
+
+
+def residents(world):
+    """One immobilized follower and one immune guard across a negative map coordinate."""
+    character(world / "test.sav", (-20, 60, 1), turn=90062)
+    common = dict(
+        my_fac="no_faction",
+        myclass="NC_SCAVENGER",
+        str_max=8,
+        chatbin={"first_topic": "TALK_NPC_EVAC_SURVIVOR"},
+        inv=[],
+        body={"torso": {"hp_cur": 83, "hp_max": 87}},
+    )
+    follower = dict(
+        common,
+        id=2,
+        name="Neighbor",
+        abs_pos=[-23, 60, 1],
+        attitude=3,
+        effects={
+            "webbed": {"12": dict(bp=12, eff_type="webbed", duration=1, intensity=3)}
+        },
+    )
+    guard = dict(
+        common,
+        id=3,
+        name="Walker",
+        abs_pos=[-22, 62, 1],
+        attitude=1,
+        mutations={"WEB_WALKER": {}},
+    )
+    write(
+        world / "o.-1.0",
+        dict(layers=[[["field", 180 * 180]]] * 21, npcs=[follower, guard]),
+    )
+    submap(world, -2, 5, 1, fields=[2, 2, ["fd_web", 3, 0]])
 
 
 def bicycle():
@@ -100,7 +146,9 @@ def bicycle():
             part("foot_pedals", "foot_crank"),
             part("wheel_bicycle", "wheel_bicycle", 1),
             part("wheel_bicycle_rear", "wheel_bicycle", -1),
-            part("basketsm_bike_rear", "bike_basket", -1, items=[item("rock", charges=1)]),
+            part(
+                "basketsm_bike_rear", "bike_basket", -1, items=[item("rock", charges=1)]
+            ),
         ],
     )
 
@@ -147,7 +195,9 @@ def food_truck(world, *, second_pair=False):
         faceDir=0,
         parts=[
             part("xlframe_vertical_2", 0, item("xlframe")),
-            part("small_storage_battery", 0, item("small_storage_battery", charges=100)),
+            part(
+                "small_storage_battery", 0, item("small_storage_battery", charges=100)
+            ),
             part("minifridge", 0, enabled=True, items=[apple()]),
             part("xlframe_vertical_2", 1, item("xlframe")),
             part("minifreezer", 1, enabled=False, items=[apple()]),
@@ -171,7 +221,11 @@ def zombie():
     return dict(
         typeid="mon_zombie",
         pos_abs=[2400, 2401, 0],
-        effects={"stunned": {"12": dict(eff_type="stunned", bp="num_bp", duration=7, intensity=1)}},
+        effects={
+            "stunned": {
+                "12": dict(eff_type="stunned", bp="num_bp", duration=7, intensity=1)
+            }
+        },
         hp=41,
         speed=73,
         special_attacks={
@@ -189,7 +243,8 @@ def shield(world):
         hp=41,
         speed=100,
         special_attacks={
-            attack: dict(cooldown=0, enabled=False) for attack in ("GRAB", "bite", "scratch")
+            attack: dict(cooldown=0, enabled=False)
+            for attack in ("GRAB", "bite", "scratch")
         },
     )
     character(
@@ -198,7 +253,10 @@ def shield(world):
         monsters=[monster],
         turn=43200,
         skills={"melee": {"level": 10}},
-        worn=[item("shield_riot", damaged=2000, item_vars={"lateral": "2"}), item("backpack")],
+        worn=[
+            item("shield_riot", damaged=2000, item_vars={"lateral": "2"}),
+            item("backpack"),
+        ],
         inv=[item("shield_riot"), item("greatclub_wood")],
     )
     submap(world, 0, 0)
@@ -210,7 +268,11 @@ def effects(world):
     def effect(name, duration, intensity=1, bp="num_bp", index=12):
         return {
             str(index): dict(
-                eff_type=name, bp=bp, duration=duration, intensity=intensity, start_turn=1234
+                eff_type=name,
+                bp=bp,
+                duration=duration,
+                intensity=intensity,
+                start_turn=1234,
             )
         }
 
@@ -362,7 +424,10 @@ def supplies(root):
         my_bionics=[dict(id="bio_power_storage"), dict(id="bio_geiger")],
         power_level="2 kJ",
         max_power_level="100 kJ",
-        inv=[item("geiger_off"), item("light_battery_cell", item("battery", charges=2))],
+        inv=[
+            item("geiger_off"),
+            item("light_battery_cell", item("battery", charges=2)),
+        ],
     )
     submap(world, radiation=[88, 1, 0, 143])
 
@@ -371,8 +436,12 @@ def supplies(root):
         world / CHARACTER,
         monsters=[zombie()],
         effects={
-            "bleed": {"4": dict(eff_type="bleed", bp="arm_l", intensity=2, duration=123)},
-            "downed": {"12": dict(eff_type="downed", bp="num_bp", intensity=1, duration=2)},
+            "bleed": {
+                "4": dict(eff_type="bleed", bp="arm_l", intensity=2, duration=123)
+            },
+            "downed": {
+                "12": dict(eff_type="downed", bp="num_bp", intensity=1, duration=2)
+            },
         },
     )
     submap(world, vehicles=[bicycle()])
@@ -381,7 +450,12 @@ def supplies(root):
     # Four objects on the floor precede the worn gear, bat and food.
     # The sealed jar and its milk therefore become instances 11 and 12.
     submap(
-        world, items=[4, 4, [item(name) for name in ("hammer", "rock", "wrench", "screwdriver")]]
+        world,
+        items=[
+            4,
+            4,
+            [item(name) for name in ("hammer", "rock", "wrench", "screwdriver")],
+        ],
     )
     character(
         world / CHARACTER,
@@ -399,13 +473,16 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("output", type=Path, help="new directory in an existing parent folder")
+    parser.add_argument(
+        "output", type=Path, help="new directory in an existing parent folder"
+    )
     dest = parser.parse_args().output
     try:
         if any(parent.is_symlink() for parent in dest.parents):
             parser.error("choose a path without symbolic links")
         dest.mkdir(mode=0o700)
         survivors(dest)
+        residents(dest / "residents")
         missions(dest / "world", False)
         missions(dest / "badge", True)
         buildings(dest)

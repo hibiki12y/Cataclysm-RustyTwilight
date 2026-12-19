@@ -214,6 +214,7 @@ impl ItemDefinition {
 
 #[derive(Debug, Default)]
 pub(super) struct ItemCatalog {
+    pub(super) rotting_materials: BTreeSet<String>,
     pub(super) food: BTreeMap<Item, super::FoodStats>,
     pub(super) ranged: ranged::Items,
     pub(super) kinds: BTreeMap<String, Item>,
@@ -556,6 +557,11 @@ impl Sources {
         }
         let mut catalog = ItemCatalog::default();
         let materials = self.materials.resolve()?;
+        catalog.rotting_materials = materials
+            .iter()
+            .filter(|(_, mat)| mat.rotting)
+            .map(|(id, _)| id.clone())
+            .collect();
         let opened = self
             .concrete
             .values()

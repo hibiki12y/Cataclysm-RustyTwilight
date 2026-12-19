@@ -52,6 +52,7 @@ pub(super) struct Material {
     pub(super) chip: i32,
     pub(super) conductive: bool,
     pub(super) soft: bool,
+    pub(super) rotting: bool,
     pub(super) reinforces: bool,
     pub(super) wind_resist: Option<u8>,
     pub(super) wet_loss: Option<u8>,
@@ -62,6 +63,7 @@ pub(super) struct MaterialEdit {
     chip: Option<i32>,
     conductive: Option<bool>,
     soft: Option<bool>,
+    rotting: Option<bool>,
     reinforces: Option<bool>,
     wind_resist: Option<u8>,
     wet_loss: Option<u8>,
@@ -100,6 +102,13 @@ impl MaterialEdit {
             chip,
             conductive,
             soft: record.get("soft").and_then(Value::as_bool),
+            rotting: record
+                .get("rotting")
+                .map(|v| {
+                    v.as_bool()
+                        .with_context(|| format!("invalid rotting flag for material {id}"))
+                })
+                .transpose()?,
             reinforces: record.get("reinforces").and_then(Value::as_bool),
             wind_resist: record["wind_resist"].as_u64().map(|n| n.min(100) as u8),
             wet_loss: record["warmth_when_wet"]
@@ -118,6 +127,7 @@ impl MaterialEdit {
         base.chip = self.chip.unwrap_or(base.chip);
         base.conductive = self.conductive.unwrap_or(base.conductive);
         base.soft = self.soft.unwrap_or(base.soft);
+        base.rotting = self.rotting.unwrap_or(base.rotting);
         base.reinforces = self.reinforces.unwrap_or(base.reinforces);
         base.wind_resist = self.wind_resist.or(base.wind_resist);
         base.wet_loss = self.wet_loss.or(base.wet_loss);

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{ensure, Context, Result};
 
-use super::{Batch, Item, Items};
+use super::{Batch, Item, Items, World};
 use crate::Point;
 
 #[derive(Clone, Debug)]
@@ -74,5 +74,53 @@ impl Ground {
     pub(in crate::world) fn parked_kind(&self, id: u64) -> Option<Item> {
         let (&first, batch) = self.batches.range(..=id).next_back()?;
         (id - first < u64::from(batch.units())).then_some(batch.kind)
+    }
+}
+
+impl World<'_> {
+    /// Allocate from the shared id space and move the new stack to its
+    /// actual map before it can appear on the active ground. Each charge
+    /// left by natural decay is a single unit, even for multi-serving food.
+    pub(in crate::world) fn place_remains(
+        &mut self,
+        zone: &str,
+        pos: Point,
+        kind: Item,
+        count: u16,
+        age: u64,
+    ) {
+        // Quantities across all maps use u16. As with ordinary death loot,
+        // skip a pile if a modded world cannot represent another stack.
+        let Ok(first) = self.insert_items(kind, count, Some(pos)) else {
+            return;
+        };
+        if self.needs.is_some() {
+            self.items
+                .batches
+                .get_mut(&first)
+                .expect("new pile")
+                .born_at -= i128::from(age) * i128::from(crate::MOVES_PER_TURN);
+        }
+        let last = self.items.last_id;
+        let singles = self
+            .item_definition(kind)
+            .is_some_and(|d| kind != Item::Bandage && d.count_by_charges && d.default_charges > 1);
+        if singles {
+            for id in first..=last {
+                self.items.isolate(id);
+                self.items.portions.insert(id, 1);
+            }
+        }
+        if zone != self.active_zone() {
+            self.items.remove_ground(pos, kind, count);
+            let floor = self.zones.parked.get_mut(zone).expect("corpse location");
+            let ground = &mut std::sync::Arc::make_mut(floor).ground;
+            Items::add_to_stacks(ground.stacks.entry(pos).or_default(), kind, count);
+            let ids = if singles { first..=last } else { first..=first };
+            for id in ids {
+                let batch = self.items.batches.remove(&id).expect("new remains");
+                ground.batches.insert(id, batch);
+            }
+        }
     }
 }

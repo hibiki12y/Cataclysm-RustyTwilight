@@ -354,8 +354,15 @@ impl View {
                     } else {
                         tr("부활 불가", "Inert").to_owned()
                     };
+                    let age = c.age_seconds.map_or_else(String::new, |age| {
+                        if c.rotten() {
+                            format!(" · {}", tr("부패", "Rotten"))
+                        } else {
+                            format!(" · {} {}%", tr("부패도", "Rot"), age * 100 / 86_400)
+                        }
+                    });
                     choices.push(format!(
-                        "({},{}) {state}   {}",
+                        "({},{}) {state}{age}   {}",
                         c.position.x, c.position.y, c.monster
                     ));
                 }

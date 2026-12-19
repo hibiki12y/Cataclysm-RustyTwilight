@@ -285,6 +285,10 @@ fn compare_monsters(data: &Catalog, reference: &Reference) -> Result<()> {
                 ("tracking_distance", json!(def.tracking_distance)),
                 ("default_faction", json!(def.default_faction)),
                 ("species", json!(def.species)),
+                (
+                    "corpse_shelf_seconds",
+                    json!(data.corpse_shelf_seconds(def)),
+                ),
                 ("flags", json!(def.flags)),
                 ("player_relation", json!(relation)),
                 ("attitude", json!(attitude)),

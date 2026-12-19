@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.92.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.93.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -980,7 +980,8 @@ Shield 1 starts on the right arm with two points of wear. It stops all five poin
 Press **"** to select a resident or **@** to inspect threats. The panel shows how badly a resident is entangled. Wait nearby until your companion breaks free. A trapped follower spends movement trying to escape and can still strike an adjacent enemy.
 
 ```sh
-cargo test --locked --test checkpoint resident_webs
+cargo run --quiet --locked -- --import-bn-world demo/residents/test.sav --seed 2 --replay '..' --save neighbor-v093.json
+cargo run --quiet --locked -- --load neighbor-v093.json --replay '..'
 ```
 
 On seed 2 the follower remains caught in a level 3 web after two waits, breaks free on the third and takes one step east on the fourth. The guard beside the follower is immune.
@@ -998,17 +999,12 @@ Save with the third cooler selected. On resuming, switch it on, switch the first
 
 ## Resize clothing for a tiny survivor
 
-Save the following two lines as `tailor.sav`.
-
-```text
-# version 30
-{"turn":90062,"player":{"name":"Tailor","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,"skills":{"tailor":{"level":6}},"mutations":{"SMALL2":{}},"worn":[{"typeid":"hoodie"}]}}
-```
+Use the generated `demo/tailor.sav`.
 
 Press **;**, choose the worn hoodie numbered 14 and press **M**. The first repair fits the hoodie and the second makes it smaller.
 
 ```sh
-cargo run --quiet --locked -- --import-bn tailor.sav --seed 388 --replay ';14m' --save tailor-v091.json
+cargo run --quiet --locked -- --import-bn demo/tailor.sav --seed 388 --replay ';14m' --save tailor-v091.json
 cargo run --quiet --locked -- --load tailor-v091.json --replay ';14m'
 ```
 
@@ -1024,6 +1020,17 @@ cargo run --quiet --locked -- --load kitchen-v092.json --replay '+>'
 ```
 
 In `item_instances`, the remaining raw meat numbered 35 has 279 seconds of rot. The cooked meat numbered 100 has 558. Cooked meat lasts twice as long, so both have used the same fraction of their shelf life.
+
+## Check a corpse for decay and revival
+
+On seed 42, kill a decayed zombie and press **@ C** to list nearby bodies. Press **X** beside the corpse to pulp it and stop it from rising.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --replay 'aeddvag>>>>>>>@c' --save body-v093.json
+cargo run --quiet --locked -- --load body-v093.json --replay 'x..@c'
+```
+
+The first report gives a revival deadline under `tactics.corpses[0].revive_at`. After loading, pulp the corpse and wait twice. The deadline is now `null` and `age_seconds` shows one second of rot at room temperature. The rate depends on the temperature of the tile holding the body.
 
 ## Take a side trip
 
@@ -1516,7 +1523,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.92.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.93.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
@@ -1665,10 +1672,10 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **120,398 checks** include
+run `just crt-compare` to compare Rust results with the C++ engine. The **121,029 checks** include
 42,055 recipe fields, 8,828 disassembly fields, 1,627 character checks, 165 focus and skill checks, 992 food and drink definitions, 2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 41,522 checks of melee and armor rules, 1,186 ranged checks,
 220 checks of body health, injured movement, bleeding and bandages,
-10,096 checks of monster stats, species, flags, factions and initial reactions across 631 types,
+10,727 checks of monster stats, species, flags, factions, corpse shelf life and initial reactions across 631 types,
 seven checks of death drop groups and guaranteed prisoner clothing,
 291 checks of glove and shield coverage, side selection, encumbrance, handling costs, weapon compatibility and attack costs,
 209 checks of material resistance, damage levels, bashing damage, breakage and spare weapons across six BN weapons and three test weapons,

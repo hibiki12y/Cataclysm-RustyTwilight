@@ -16,17 +16,27 @@ fn data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
     DATA.get_or_init(||Catalog::from_json(&json!([
         {"type":"terrain","id":"t_dirt","name":"dirt","move_cost":2,"symbol":".","flags":"TRANSPARENT"},
+        {"type":"material","abstract":"organic","rotting":true,"chip_resist":1},
+        {"type":"material","id":"flesh","copy-from":"organic"},
+        {"type":"material","id":"steel","copy-from":"organic","rotting":false},
+        {"type":"GENERIC","id":"bone","weight":"100 g","volume":"20 ml"},
+        {"type":"harvest","id":"skeleton","entries":[{"type":"bone","drop":"bone","mass_ratio":0.25},{"type":"flesh","drop":"meat","mass_ratio":0.5}]},
+        {"type":"MONSTER","id":"deer","copy-from":"adult","harvest":"skeleton","hp":8},
         {"type":"GENERIC","id":"coin","weight":"1 g","volume":"1 ml"},
         {"type":"GENERIC","id":"knife","weight":"100 g","volume":"30 ml","qualities":[["BUTCHER",25]]},
-        {"type":"COMESTIBLE","id":"meat","weight":"100 g","volume":"100 ml","calories":100,"spoils_in":"1 day","comestible_type":"FOOD"},
+        {"type":"COMESTIBLE","id":"meat","weight":"100 g","volume":"100 ml","calories":100,"spoils_in":"2 days","comestible_type":"FOOD"},
         {"type":"harvest","id":"animal","entries":[{"type":"flesh","drop":"meat","mass_ratio":0.25}]},
         {"type":"item_group","id":"stash","subtype":"collection","entries":[{"item":"coin","count":2}]},
-        {"type":"MONSTER","id":"dead","hp":8,"speed":0,"weight":"2 kg","harvest":"animal","death_drops":"stash","flags":["REVIVES","IMMOBILE"]},
+        {"type":"MONSTER","id":"dead","material":"flesh","hp":8,"speed":0,"weight":"2 kg","harvest":"animal","death_drops":"stash","flags":["REVIVES","IMMOBILE"]},
         {"type":"MONSTER","id":"adult","copy-from":"dead","hp":20,"flags":["IMMOBILE"]},
         {"type":"MONSTER","id":"kit","copy-from":"adult","hp":10,"upgrades":{"age_grow":1,"into":"adult"}},
         {"type":"monstergroup","name":"adults","default":"adult"},
         {"type":"MONSTER","id":"kit_group","copy-from":"kit","upgrades":{"age_grow":1,"into_group":"adults"}},
         {"type":"MONSTER","id":"hostile","copy-from":"dead","aggression":100,"morale":100},
+        {"type":"MONSTER","id":"robot","copy-from":"adult","material":"steel","hp":8},
+        {"type":"MONSTER","id":"mixed","copy-from":"robot","extend":{"material":["flesh"]}},
+        {"type":"MONSTER","id":"coated","copy-from":"mixed","delete":{"material":["flesh"]}},
+        {"type":"MONSTER","id":"bare","flags":["IMMOBILE"],"hp":8,"speed":0},
         {"type":"MONSTER","id":"shade","copy-from":"dead","flags":["NO_CORPSE"]}
     ]).to_string()).unwrap())
 }
@@ -289,4 +299,215 @@ fn guard_kills_enter_the_same_lifecycle() {
     next.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
     assert_eq!(save(&next), save(&w));
+}
+
+fn decay_game(id: &str) -> World<'static> {
+    let mut w = setup(id);
+    w.enable_corpse_decay().unwrap();
+    w
+}
+
+fn resume_decay(w: &World<'_>, id: &str) -> World<'static> {
+    let mut next = decay_game(id);
+    next.restore_snapshot(&w.snapshot().unwrap(), |_| Ok(empty(data())))
+        .unwrap();
+    assert_eq!(save(&next), save(w));
+    next
+}
+
+/// Copy, extend and delete both material sets and their rotting flag.
+/// Omitting the material on a base record clears the constructor default.
+#[test]
+fn organic_tissue_decays_but_metal_and_unspecified_bodies_do_not() {
+    for (id, expected) in [
+        ("dead", 86_400),
+        ("adult", 86_400),
+        ("robot", 0),
+        ("mixed", 86_400),
+        ("coated", 0),
+        ("bare", 0),
+    ] {
+        let def = data().monster_definition(id).unwrap();
+        assert_eq!(data().corpse_shelf_seconds(def), expected, "{id}");
+        if expected == 0 {
+            let mut w = decay_game(id);
+            assert_eq!(w.apply(Action::Step(East)), Outcome::Killed);
+            w.advance_time(11 * 24 * HOUR).unwrap();
+            let copy = resume_decay(&w, id);
+            let body = copy.corpses().next().unwrap();
+            assert_eq!(body.age_seconds, None);
+            assert!(!body.rotten());
+        }
+    }
+}
+
+/// At exactly a day the corpse is still fresh. After ten full days the
+/// next complete second removes it, retaining both the kill and the loot.
+#[test]
+fn decay_obeys_both_strict_native_boundaries_on_an_away_map() {
+    let mut w = decay_game("dead");
+    assert_eq!(w.apply(Action::Step(East)), Outcome::Killed);
+    w.pulp_corpse(0).unwrap();
+    let day = 24 * HOUR;
+    w.advance_time(day - w.elapsed_moves() as u32).unwrap();
+    assert_eq!(w.corpses().next().unwrap().age_seconds, Some(86_400));
+    assert!(!w.corpses().next().unwrap().rotten());
+    w.advance_time(100).unwrap();
+    assert!(w.corpses().next().unwrap().rotten());
+    w.enter_zone("far", Some(empty(data()))).unwrap();
+    w.advance_time(9 * day - 1).unwrap();
+    let mut just_before = resume_decay(&w, "dead");
+    just_before.enter_zone("valley", None).unwrap();
+    assert_eq!(
+        just_before.corpses().next().unwrap().age_seconds,
+        Some(864_000)
+    );
+    w.advance_time(1).unwrap();
+    let mut after = resume_decay(&w, "dead");
+    after.enter_zone("valley", None).unwrap();
+    assert_eq!(after.corpses().count(), 0);
+    assert_eq!(after.monsters().len(), 0);
+    assert_eq!(after.kills(), 1);
+    assert_eq!(
+        after.items_at(p(1)),
+        &[(data().item_kind("coin").unwrap(), 2)]
+    );
+    assert!(after.pulp_corpse(0).is_err());
+    resume_decay(&after, "dead");
+}
+
+/// A body blocked by the survivor may still revive after the usual
+/// removal time. Killing it again creates a new clock with no new loot.
+#[test]
+fn a_late_revival_starts_the_next_body_at_its_own_death() {
+    let mut w = decay_game("dead");
+    assert_eq!(w.apply(Action::Step(East)), Outcome::Killed);
+    assert_eq!(w.apply(Action::Step(East)), Outcome::Moved);
+    w.advance_time(11 * 24 * HOUR).unwrap();
+    assert!(w.corpses().next().unwrap().rotten());
+    let mut pulped = resume_decay(&w, "dead");
+    pulped.pulp_corpse(0).unwrap();
+    assert_eq!(pulped.corpses().count(), 0);
+    assert!(pulped.monsters().is_empty());
+    resume_decay(&pulped, "dead");
+    w.apply(Action::Step(West));
+    assert_eq!(w.monsters().len(), 1);
+    let death = w.elapsed_moves();
+    assert_eq!(w.apply(Action::Step(East)), Outcome::Killed);
+    let fresh = w.corpses().next().unwrap();
+    assert_eq!(fresh.died_at, death);
+    assert_eq!(fresh.age_seconds, Some((w.elapsed_moves() - death) / 100));
+    assert!(!fresh.rotten());
+    resume_decay(&w, "dead");
+}
+
+/// The meat lasts twice as long as the body. Butchering must preserve
+/// the elapsed rot in seconds, including the time spent cutting it up.
+#[test]
+fn harvest_copies_absolute_rot_and_a_revival_cancels_the_cut() {
+    let recipes =
+        RecipeCatalog::from_json(r#"{"type":"GENERIC","id":"knife","qualities":[["BUTCHER",25]]}"#)
+            .unwrap();
+    let fresh = || {
+        let mut w = decay_game("dead");
+        w.set_survivor(crt_core::Survivor::new(data())).unwrap();
+        w.enable_needs().unwrap();
+        w.give_starting_item(data().item_kind("knife").unwrap())
+            .unwrap();
+        w
+    };
+    for revived in [false, true] {
+        let mut w = fresh();
+        assert_eq!(w.apply(Action::Step(East)), Outcome::Killed);
+        let until = if revived { 6 * HOUR - 2000 } else { HOUR };
+        w.advance_time(until - w.elapsed_moves() as u32).unwrap();
+        let report = w.butcher(0, 5, &recipes).unwrap();
+        assert_eq!(report.completed, !revived);
+        assert_eq!(w.corpses().count(), 0);
+        let mut copy = fresh();
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(save(&copy), save(&w));
+        if revived {
+            assert!(report.produced.is_empty());
+            assert_eq!(copy.monsters().len(), 1);
+        } else {
+            assert_eq!(report.produced.len(), 5);
+            assert_eq!(report.moves, 6800);
+            for id in report.produced {
+                assert_eq!(copy.food(id).unwrap().age_seconds, 3668);
+            }
+        }
+    }
+}
+
+/// A forged timestamp, fractional clock or missing age must not change
+/// the running game. Saves made before decay keep their original fields.
+#[test]
+fn impossible_corpse_ages_are_rejected_without_mutating_the_world() {
+    let mut w = decay_game("dead");
+    assert!(w.enable_corpse_decay().is_err());
+    assert_eq!(w.apply(Action::Step(East)), Outcome::Killed);
+    let mut fresh = decay_game("dead");
+    let before = save(&fresh);
+    for (key, value) in [
+        ("died_at", json!(u64::MAX)),
+        ("age_seconds", json!(null)),
+        ("age_seconds", json!(u64::MAX)),
+        ("rot_remainder", json!(360_000)),
+    ] {
+        let mut state = save(&w);
+        state["lifecycle"]["zones"]["valley"]["changed"]["0"]["remains"][key] = value;
+        assert!(fresh
+            .restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
+            .is_err());
+        assert_eq!(save(&fresh), before);
+    }
+    let mut old = setup("dead");
+    assert_eq!(old.apply(Action::Step(East)), Outcome::Killed);
+    old.pulp_corpse(0).unwrap();
+    old.advance_time(11 * 24 * HOUR).unwrap();
+    assert!(old.enable_corpse_decay().is_err());
+    assert!(!save(&old)["lifecycle"].to_string().contains("age_seconds"));
+    assert!(!save(&old)["lifecycle"].to_string().contains("decay_rules"));
+    assert_eq!(reload(&old, "dead").corpses().count(), 1);
+    assert!(fresh
+        .restore_snapshot(&old.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
+    assert_eq!(save(&fresh), before);
+}
+
+/// One 2 kg body leaves 3–5 bones on its actual floor and no rotten
+/// meat. Changing the number of visits must not change the physical ids.
+#[test]
+fn a_parked_skeleton_leaves_the_same_bones_as_an_active_one() {
+    let mut w = decay_game("deer");
+    assert_eq!(w.apply(Action::Step(East)), Outcome::Killed);
+    let mut here = w.clone();
+    here.advance_time(11 * 24 * HOUR).unwrap();
+    let piles = here.items_at(p(1));
+    let bone = data().item_kind("bone").unwrap();
+    assert!(piles
+        .iter()
+        .any(|&(k, n)| k == bone && (3..=5).contains(&n)));
+    assert_eq!(piles.len(), 2);
+    assert!(piles
+        .iter()
+        .all(|&(k, _)| k != data().item_kind("meat").unwrap()));
+    w.enter_zone("away", Some(empty(data()))).unwrap();
+    w.advance_time(3 * 24 * HOUR).unwrap();
+    let mut copy = resume_decay(&w, "deer");
+    copy.advance_time(8 * 24 * HOUR).unwrap();
+    assert!(copy.items_at(p(1)).is_empty());
+    let mut next = resume_decay(&copy, "deer");
+    next.enter_zone("valley", None).unwrap();
+    assert_eq!(next.items_at(p(1)), piles);
+    assert_eq!(
+        next.instances().collect::<Vec<_>>(),
+        here.instances().collect::<Vec<_>>()
+    );
+    next.advance_time(24 * HOUR).unwrap();
+    assert_eq!(next.items_at(p(1)), piles);
+    assert_eq!(next.corpses().count(), 0);
+    resume_decay(&next, "deer");
 }

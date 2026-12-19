@@ -8,6 +8,9 @@ use serde_json::Value;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct LifeCycle {
+    /// Kept out of the original growth fingerprint for older campaigns.
+    #[serde(skip)]
+    pub materials: std::collections::BTreeSet<String>,
     pub weight_mg: u64,
     pub harvest: Option<String>,
     pub upgrade: Option<Upgrade>,
@@ -24,6 +27,9 @@ impl Default for LifeCycle {
         Self {
             // mtype starts at 81,499 g, including for relative adjustments.
             weight_mg: 81_499_000,
+            // The optional flags reader clears the mtype constructor's
+            // flesh default on base records with no explicit material.
+            materials: std::collections::BTreeSet::new(),
             harvest: None,
             upgrade: None,
         }
@@ -36,6 +42,7 @@ impl LifeCycle {
         {
             self.weight_mg = u64::try_from(n).context("invalid monster weight")?;
         }
+        super::items::tags(row, "material", &mut self.materials)?;
         if let Some(id) = row["harvest"].as_str() {
             self.harvest = Some(id.into());
         }
@@ -94,6 +101,41 @@ pub(super) fn harvest(row: &Value) -> Result<Vec<HarvestEntry>> {
 impl Catalog {
     pub fn harvest(&self, id: &str) -> Option<&[HarvestEntry]> {
         self.harvests.get(id).map(Vec::as_slice)
+    }
+
+    /// BN gives organic corpses a 24-hour shelf life regardless of mass.
+    /// Check the final inherited material flags, including mod overrides.
+    pub fn corpse_shelf_seconds(&self, def: &MonsterDefinition) -> u64 {
+        if def
+            .life
+            .materials
+            .is_disjoint(&self.items.rotting_materials)
+        {
+            0
+        } else {
+            86_400
+        }
+    }
+
+    pub(crate) fn corpse_hash(&self) -> Result<u64> {
+        let mut hash = Fingerprint::new();
+        for def in self.monster_definitions() {
+            hash.record(&(&def.id, self.corpse_shelf_seconds(def)))?;
+        }
+        for entry in self.harvests.values().flatten() {
+            let lifetime = self
+                .item_kind(&entry.drop)
+                .and_then(|k| self.food_stats(k))
+                .map_or(0, |stats| stats.spoils_seconds);
+            let def = self.item_definition(&entry.drop);
+            hash.record(&(
+                &entry.drop,
+                lifetime,
+                self.spawn_enabled(crate::SpawnKind::Item, &entry.drop),
+                def.is_some_and(|d| d.flags.contains("NO_DROP")),
+            ))?;
+        }
+        Ok(hash.finish())
     }
 
     pub(crate) fn life_hash(&self, seed: u64) -> Result<u64> {

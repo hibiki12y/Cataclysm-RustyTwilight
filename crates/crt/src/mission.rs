@@ -550,6 +550,9 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::Tactics {
                 game.world.enable_lifecycle(seed)?;
+                if self.campaign_rules >= CampaignRules::CorpseDecay {
+                    game.world.enable_corpse_decay()?;
+                }
                 if self.campaign_rules >= CampaignRules::NativeActors {
                     if let Some(save) = self.bn_import {
                         save.apply_combat_conditions(&mut game.world)?;

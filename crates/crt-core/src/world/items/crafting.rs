@@ -364,7 +364,7 @@ impl World<'_> {
         self.make_aged_product(name, amount, pos, container, 0, out)
     }
 
-    fn make_aged_product(
+    pub(in crate::world) fn make_aged_product(
         &mut self,
         name: &str,
         amount: u32,

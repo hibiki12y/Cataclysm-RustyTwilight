@@ -23,6 +23,8 @@ CASES = {
     "glock_19": ("", ".", []),
     "powers": ("", "..", ["--magical-nights"]),
     "world": ("", ".", []),
+    "residents": ("..", "..", ["--seed", "2"]),
+    "tailor": (";14m", ";14m", ["--seed", "388"]),
     "station": ("w", "wd", []),
     "stairs": ("[", "]", []),
     "trap": ("|6y", ".", ["--seed", "8"]),
@@ -72,7 +74,9 @@ def check_shield(report, turn):
 def check_coolers(initial, continued):
     """Switch fridges on a truck where two freezers share the same battery."""
     truck = continued["vehicles"][0]
-    ages = [hold["food"][str(hold["items"][0])]["age_seconds"] for hold in truck["holds"]]
+    ages = [
+        hold["food"][str(hold["items"][0])]["age_seconds"] for hold in truck["holds"]
+    ]
     if not (
         initial["vehicle"]["cooler"] == 8
         and initial["vehicles"][0]["cooling_parts"] == [2, 10]
@@ -80,7 +84,41 @@ def check_coolers(initial, continued):
         and truck["battery_j"] == 100_000 - 105 - 301 * 75
         and ages[1] == ages[2] >= ages[0] > ages[3] > ages[4] == 0
     ):
-        raise RuntimeError("individual cooler switches changed the wrong cargo or power draw")
+        raise RuntimeError(
+            "individual cooler switches changed the wrong cargo or power draw"
+        )
+
+
+def check_follower(initial, continued):
+    """Follow a webbed NPC through a failed escape and the first successful step."""
+    follower, guard = initial["npcs"]
+    after = continued["npcs"][0]
+    if not (
+        follower["webbed"] == 3
+        and follower["moves"] == 40
+        and follower["position"] == {"x": 49, "y": 60}
+        and guard["web_walker"]
+        and "webbed" not in guard
+        and "webbed" not in after
+        and after["position"] == {"x": 50, "y": 60}
+    ):
+        raise RuntimeError("the webbed follower or immune guard changed")
+
+
+def check_tailor(initial, continued):
+    """Keep the same garment while the tailor fits it and then reduces the size."""
+    for report, result, encumbrance in [
+        (initial, "refitted", 12),
+        (continued, "downsized", 6),
+    ]:
+        hoodie = next(i for i in report["item_instances"] if i["instance"] == 14)
+        if not (
+            hoodie["id"] == "hoodie"
+            and hoodie["equipped"]
+            and hoodie["armor"]["encumbrance"] == encumbrance
+            and report["work_report"]["repair"]["outcome"] == result
+        ):
+            raise RuntimeError(f"hoodie was not {result}")
 
 
 def check_world(binary, data, directory, source):
@@ -95,7 +133,17 @@ def check_world(binary, data, directory, source):
 
     def replay(start, keys, dest):
         result = subprocess.run(
-            [binary, "--data-dir", data, *start, *approval, "--replay", keys, "--save", dest],
+            [
+                binary,
+                "--data-dir",
+                data,
+                *start,
+                *approval,
+                "--replay",
+                keys,
+                "--save",
+                dest,
+            ],
             cwd=directory,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -144,6 +192,10 @@ def check_world(binary, data, directory, source):
         continued = replay(["--load", resumed], second, resumed)
     finally:
         hidden.rename(folder)
+    if name == "residents":
+        check_follower(initial, continued)
+    if name == "tailor":
+        check_tailor(initial, continued)
     if name == "coolers":
         check_coolers(initial, continued)
     if name == "shield":
@@ -159,7 +211,9 @@ def check_world(binary, data, directory, source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", nargs="?", type=Path, default=Path("target/release/crt"))
+    parser.add_argument(
+        "binary", nargs="?", type=Path, default=Path("target/release/crt")
+    )
     parser.add_argument("data", nargs="?", type=Path, default=Path("data/json"))
     args = parser.parse_args()
     binary, data = args.binary.resolve(strict=True), args.data.resolve(strict=True)
@@ -182,10 +236,13 @@ def main():
         if any(existing.iterdir()):
             raise RuntimeError("generator modified an existing directory")
         seen = {
-            check_world(binary, data, directory, path) for path in sorted(folder.rglob("*.sav"))
+            check_world(binary, data, directory, path)
+            for path in sorted(folder.rglob("*.sav"))
         }
         if seen != CASES.keys():
-            raise RuntimeError(f"missing sample saves for {sorted(CASES.keys() - seen)}")
+            raise RuntimeError(
+                f"missing sample saves for {sorted(CASES.keys() - seen)}"
+            )
         if files_under(folder) != before:
             raise RuntimeError("an import changed the source world")
         print(f"Checked {len(seen)} examples and preserved {len(before)} source files.")

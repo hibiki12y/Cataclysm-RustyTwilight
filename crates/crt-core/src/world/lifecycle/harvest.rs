@@ -108,12 +108,29 @@ impl World<'_> {
         trial.running = false;
         trial.advance_activity(time)?;
         let moves = (trial.elapsed_moves - self.elapsed_moves) as u32;
-        let completed =
-            moves == time && trial.hp > 0 && trial.reachable_body(slot).is_ok_and(|c| *c == body);
+        // The body continues to age during the work. Check the death that
+        // produced it, so a revival or a second kill cannot yield its meat.
+        let remaining = trial.reachable_body(slot).ok().filter(|c| {
+            c.died_at == body.died_at && c.monster == body.monster && c.position == body.position
+        });
+        let completed = moves == time && trial.hp > 0 && remaining.is_some();
+        let age = remaining.and_then(|c| c.age_seconds).unwrap_or(0);
         let mut produced = Vec::new();
         if completed {
             for (item, n) in outputs {
-                trial.make_product(item, n, body.position, None, &mut produced)?;
+                // Butchery copies absolute rot, unlike cooking, which copies
+                // a fraction of the ingredient's shelf life.
+                let perishable = trial.needs().is_some()
+                    && data
+                        .item_kind(item)
+                        .and_then(|k| data.food_stats(k))
+                        .is_some_and(|stats| stats.spoils_seconds > 0);
+                let seconds = if perishable {
+                    age.min(i32::MAX as u64)
+                } else {
+                    0
+                };
+                trial.make_aged_product(item, n, body.position, None, seconds, &mut produced)?;
             }
             *trial.body_mut(slot)? = None;
         }

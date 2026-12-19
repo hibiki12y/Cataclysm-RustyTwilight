@@ -11,7 +11,8 @@ impl World<'_> {
         zones: impl Iterator<Item = &'b str>,
     ) -> Result<u64> {
         ensure!(
-            self.lifecycle.as_ref().map(|s| s.rules) == saved.map(|s| s.rules),
+            self.lifecycle.as_ref().map(|s| (s.rules, s.decay_rules))
+                == saved.map(|s| (s.rules, s.decay_rules)),
             "monster lifecycle rules changed"
         );
         let Some(saved) = saved else { return Ok(0) };
@@ -131,6 +132,11 @@ impl World<'_> {
                         && !def.is_some_and(|d| d.flags.contains("NO_CORPSE")),
                     "invalid corpse"
                 );
+                let rots = s.decay_rules.is_some()
+                    && def.is_some_and(|d| initial.map.catalog().corpse_shelf_seconds(d) > 0);
+                // Actors stop at paused_at, but a parked body keeps aging
+                // with the global weather clock until the save is taken.
+                c.validate_age(self.elapsed_moves, rots, self.food_temperature_enabled())?;
                 let deadline = if revives && !c.pulped {
                     c.died_at.checked_add(REVIVAL)
                 } else {

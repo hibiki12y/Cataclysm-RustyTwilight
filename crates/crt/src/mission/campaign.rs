@@ -106,8 +106,9 @@ pub enum CampaignRules {
     ResidentWebs,
     CompartmentCooling,
     GarmentSizing,
-    #[default]
     IngredientAge,
+    #[default]
+    CorpseDecay,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

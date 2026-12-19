@@ -169,6 +169,9 @@ fn pulping_preserves_the_body_but_removes_its_revival_deadline() {
     let menu = crt.replay(&["--campaign", "--replay", "aeddvag>>>>>>>@c", "--save", SAVE]);
     let body = &menu["tactics"]["corpses"][0];
     assert_eq!(body["monster"], "mon_zombie_rot");
+    assert_eq!(body["age_seconds"], 0);
+    assert_eq!(body["rot_remainder"], 119_626);
+    assert_eq!(menu, crt.replay(&["--load", SAVE, "--replay", ""]));
     assert_eq!(
         body["revive_at"].as_u64().unwrap(),
         body["died_at"].as_u64().unwrap() + 2_160_000
@@ -178,8 +181,15 @@ fn pulping_preserves_the_body_but_removes_its_revival_deadline() {
     assert_eq!(after["slot"], body["slot"]);
     assert_eq!(after["pulped"], true);
     assert!(after["revive_at"].is_null());
+    assert_eq!(after["rot_remainder"], 239_252);
     crt.reject(&["--load", SAVE, "--replay", "@cx", "--save", SAVE]);
     assert_eq!(pulped, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let older = crt.replay(&["--load", SAVE, "--replay", "..@c"]);
+    assert_eq!(older["tactics"]["corpses"][0]["age_seconds"], 1);
+    assert_eq!(
+        older,
+        crt.replay(&["--campaign", "--replay", "aeddvag>>>>>>>@cx..@c"])
+    );
     crt.reject(&["--survival", "--replay", "@"]);
 }
 

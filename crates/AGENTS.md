@@ -382,6 +382,11 @@
   most spoiled fraction and each recovered ingredient. In a world
   without interruptible movement, cap the last paid interval at the
   remaining work even when the caller supplies an unlimited budget.
+- Check both an omitted monster material and an inherited one. BN's optional
+  flags reader clears the constructor's flesh default on a base definition.
+  Compare the elapsed rot on the body at the end of butchery with each cut.
+  For parked maps, validate the time of death against the last visit and the
+  accumulated rot against global time. Resume a warm map and a frozen one.
 - Verify fit and size independently on both copies of a garment. The
   loincloth keeps OVERSIZE even after fitting. Its zero encumbrance
   prevents a size multiplier from being applied or displayed.

@@ -146,7 +146,7 @@ impl World<'_> {
         self.items.food_clock.is_some()
     }
 
-    pub(super) fn food_temperature_at(
+    pub(in crate::world) fn food_temperature_at(
         &self,
         zone: &str,
         position: Option<Point>,

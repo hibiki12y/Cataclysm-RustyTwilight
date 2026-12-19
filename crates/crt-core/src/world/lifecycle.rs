@@ -1,6 +1,7 @@
 //! Track each body by its original spawn slot. Reviving the same monster
 //! never rolls or duplicates its equipment. Each slot has at most one body.
 
+mod decay;
 mod harvest;
 mod migration;
 pub use migration::HordeSighting;
@@ -28,6 +29,15 @@ pub struct Corpse {
     pub died_at: u64,
     pub revive_at: Option<u64>,
     pub pulped: bool,
+    /// Accumulated rot in equivalent seconds at 18°C. Inorganic bodies and
+    /// games started before corpse decay have no spoilage clock.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age_seconds: Option<u64>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::world::lifecycle::decay::no_remainder"
+    )]
+    rot_remainder: u32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -54,6 +64,8 @@ struct Population {
 #[serde(deny_unknown_fields)]
 pub(super) struct Lifecycle {
     rules: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    decay_rules: Option<u64>,
     #[serde(skip)]
     seed: u64,
     zones: BTreeMap<String, Population>,
@@ -214,6 +226,7 @@ impl World<'_> {
         );
         self.lifecycle = Some(Lifecycle {
             rules: self.map.catalog().life_hash(seed)?,
+            decay_rules: None,
             seed,
             zones: BTreeMap::from([(self.active_zone().into(), Population::new(0))]),
             pursuits: BTreeMap::new(),
@@ -300,6 +313,10 @@ impl World<'_> {
             died_at: now,
             revive_at,
             pulped: false,
+            age_seconds: (s.decay_rules.is_some()
+                && def.is_some_and(|d| self.map.catalog().corpse_shelf_seconds(d) > 0))
+            .then_some(0),
+            rot_remainder: 0,
         });
     }
 

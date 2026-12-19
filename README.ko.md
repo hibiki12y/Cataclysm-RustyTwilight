@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.92.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.93.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -974,7 +974,8 @@ BN에서 오른팔에 착용한 1번 방패의 손상은 2로 시작합니다. �
 **"**로 대화 상대를 고르거나 **@**로 위협을 확인하면 동료의 얽힘 강도가 보입니다. 동료가 빠져나올 때까지 가까이서 기다리세요. 거미줄을 밟은 동료는 벗어나려고 이동력을 쓰지만 제자리에 서서 적을 공격할 수 있습니다.
 
 ```sh
-cargo test --locked --test checkpoint resident_webs
+cargo run --quiet --locked -- --import-bn-world demo/residents/test.sav --seed 2 --replay '..' --save neighbor-v093.json
+cargo run --quiet --locked -- --load neighbor-v093.json --replay '..'
 ```
 
 시드 2의 예제에서 동료는 두 번 기다린 뒤에도 강도 3의 거미줄에 묶여 있습니다. 세 번째에 벗어나고 네 번째에 동쪽으로 한 칸 움직입니다. 옆에 있는 경비원은 거미줄에 면역입니다.
@@ -992,17 +993,12 @@ cargo run --quiet --locked -- --load truck-v090.json --replay '.$j1.~2$j'
 
 ## 작은 체격에 맞춰 옷 줄이기
 
-아래 두 줄을 `tailor.sav`에 저장합니다.
-
-```text
-# version 30
-{"turn":90062,"player":{"name":"Tailor","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,"skills":{"tailor":{"level":6}},"mutations":{"SMALL2":{}},"worn":[{"typeid":"hoodie"}]}}
-```
+앞에서 생성한 `demo/tailor.sav`를 사용합니다.
 
 **;**에서 입고 있는 14번 후드티를 골라 **M**으로 수선합니다. 한 번은 몸에 맞추고 다시 한 번은 크기를 줄입니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn tailor.sav --seed 388 --replay ';14m' --save tailor-v091.json
+cargo run --quiet --locked -- --import-bn demo/tailor.sav --seed 388 --replay ';14m' --save tailor-v091.json
 cargo run --quiet --locked -- --load tailor-v091.json --replay ';14m'
 ```
 
@@ -1018,6 +1014,17 @@ cargo run --quiet --locked -- --load kitchen-v092.json --replay '+>'
 ```
 
 `item_instances`에서 남은 생고기 35번의 부패량은 279초, 익힌 고기 100번은 558초입니다. 익힌 고기의 보존 기간이 두 배라서 두 고기는 같은 비율만큼 상했습니다.
+
+## 시체의 부패와 부활 확인하기
+
+시드 42에서 부패한 좀비를 처치하고 **@ C**로 시체 목록을 엽니다. 옆에 있는 시체를 **X**로 짓이기면 부활을 막을 수 있습니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --replay 'aeddvag>>>>>>>@c' --save body-v093.json
+cargo run --quiet --locked -- --load body-v093.json --replay 'x..@c'
+```
+
+처음에는 `tactics.corpses[0].revive_at`에 부활 예정 시각이 있습니다. 다시 불러와 시체를 짓이기고 두 번 기다리면 부활 시각은 `null`이고 실온 기준 부패량인 `age_seconds`는 1초입니다. 부패량은 시체가 있는 칸의 온도에 따라 달라집니다.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -1495,7 +1502,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.92.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.93.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.
@@ -1640,7 +1647,7 @@ cargo test --workspace --locked
 `--data-dir 경로`로 다른 BN `data/json` 폴더를 지정할 수 있습니다.
 [BN 빌드 환경](docs/en/dev/building/cmake.md)과 [just](https://just.systems/)가 있으면
 `just crt-compare`로 C++ 엔진과 Rust 구현의 결과를 대조할 수 있습니다.
-**전체 120,398건**에는 제작법 42,055건, 분해법 8,828건, 캐릭터 생성 1,627건, 집중력과 기술 성장 165건, 음식과 음료 992종, 달력과 광량 2,285건, 지도 11곳의 지형과 가구 6,336칸, 근접 전투와 방어구 41,522건, 원거리 전투 1,186건, 부위별 체력·다리 부상과 이동·출혈·붕대에 관한 220건, 몬스터 631종의 능력치·종 분류·플래그·진영과 초기 태도에 관한 10,096건,
+**전체 121,029건**에는 제작법 42,055건, 분해법 8,828건, 캐릭터 생성 1,627건, 집중력과 기술 성장 165건, 음식과 음료 992종, 달력과 광량 2,285건, 지도 11곳의 지형과 가구 6,336칸, 근접 전투와 방어구 41,522건, 원거리 전투 1,186건, 부위별 체력·다리 부상과 이동·출혈·붕대에 관한 220건, 몬스터 631종의 능력치·종 분류·플래그·진영·시체 보존 기간과 초기 태도에 관한 10,727건,
 사망 시 전리품 그룹과 죄수 좀비가 항상 떨어뜨리는 옷에 관한 7건,
 장갑과 방패의 피복률·착용 방향·부담·물건 취급 비용·무기 장착 가능 여부·공격 비용에 관한 291건,
 BN 무기 6종과 테스트용 무기 3종의 재질별 손상 저항·손상 단계·타격 수치·파괴와 예비 무기 상태에 관한 209건,

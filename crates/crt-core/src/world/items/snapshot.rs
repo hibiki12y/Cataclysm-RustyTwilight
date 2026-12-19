@@ -311,7 +311,8 @@ impl World<'_> {
                     && obj.born_at <= i128::from(self.elapsed_moves)
                     && (obj.born_at >= 0
                         || self.items.native_inventory
-                        || self.ingredient_age_enabled())
+                        || self.ingredient_age_enabled()
+                        || self.corpse_decay_enabled())
                     && (obj.liquid.is_some() || data.food_stats(kind).is_some())),
             "invalid food age"
         );
@@ -394,6 +395,7 @@ impl World<'_> {
                 batch.born_at >= -(i128::from(i32::MAX) * i128::from(crate::MOVES_PER_TURN))
                     && data.food_stats(edible).is_some_and(|s| s.spoils_seconds > 0
                         && (self.items.native_inventory
+                            || self.corpse_decay_enabled()
                             || -batch.born_at
                                 <= i128::from(s.spoils_seconds)
                                     * i128::from(crate::MOVES_PER_TURN))),

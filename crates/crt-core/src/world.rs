@@ -873,6 +873,7 @@ impl<'a> World<'a> {
         let previous_turn = start / u64::from(MOVES_PER_TURN);
         self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(elapsed));
         self.advance_food_temperature(start);
+        self.advance_corpse_decay(start);
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
         self.regenerate_mana(turns);
         self.advance_bionics(result, turns);
