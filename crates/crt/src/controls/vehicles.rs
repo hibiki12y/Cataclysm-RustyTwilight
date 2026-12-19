@@ -696,6 +696,13 @@ impl Session<'_> {
                     }
                     return Err(err);
                 }
+                // A walking guide can point at a different lane or a stair
+                // left behind when the whole vehicle changes maps.
+                if self.mission.native_driver() {
+                    self.guide_exit = None;
+                    self.guide_stair = None;
+                    self.guide = false;
+                }
                 self.cancel();
                 self.legacy_pickup = None;
                 self.commands.truncate(self.committed);

@@ -22,6 +22,8 @@ mod homestead;
 mod levels;
 #[path = "checkpoint/mobility.rs"]
 mod mobility;
+#[path = "checkpoint/native_transport.rs"]
+mod native_transport;
 #[path = "checkpoint/native_travel.rs"]
 mod native_travel;
 #[path = "checkpoint/needs.rs"]

@@ -141,3 +141,6 @@ fn saved_borders_require_a_matching_free_landing() {
     assert_eq!(blocked.visited_zones().count(), 1);
     assert_eq!(blocked.native_exit(Direction::East), None);
 }
+
+#[path = "transport.rs"]
+mod transport;

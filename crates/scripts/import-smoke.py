@@ -50,6 +50,8 @@ CASES = {
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
     "mounts": ("_6md", "@gd_2d", ["--seed", "42"]),
     "taming": ("_6t_6h_6m_2d_8", "h_8h_8m", ["--seed", "42"]),
+    "horse_border": ("_6h_6mg>d", "a", ["--seed", "42"]),
+    "bike_border": ("$b$ewwww" + "." * 12 + "5", "5s", ["--seed", "42"]),
     "rider": (
         '"a."f.adg>>>>>>>>"c._8h_8msd',
         "a",
@@ -167,6 +169,64 @@ def check_mounted_travel(initial, continued):
         ):
             raise RuntimeError("animal origin, health, saddle or weight changed")
         before = identity
+
+
+def check_horse_border(initial, continued):
+    """The same horse and physical saddle take one step back across the seam."""
+    for state, zone, x in [
+        (initial, "bn/2400/2352/0", 2400),
+        (continued, "valley", 2399),
+    ]:
+        (horse,) = state["monsters"]
+        care = horse["animal_care"]
+        if not (
+            state["active_zone"] == zone
+            and state["bn_import"]["current_position"] == [x, 2405, 0]
+            and state["movement"]["mode"] == "ride"
+            and horse["id"] == "mon_horse"
+            and horse["combat_status"]["origin"] == ["valley", 0]
+            and horse["position"] == state["player"]
+            and horse["hp"] == 42
+            and horse["ridden"]
+            and horse["saddled"]
+            and care["tack_id"] == 2
+            and care["weight_mg"] == initial["monsters"][0]["animal_care"]["weight_mg"]
+            and all(i["instance"] != care["tack_id"] for i in state["item_instances"])
+        ):
+            raise RuntimeError(f"lost the imported horse or its saddle in {zone}")
+    if continued["elapsed_moves"] - initial["elapsed_moves"] != 12:
+        raise RuntimeError("the return did not cost one mounted step")
+
+
+def check_bike_border(initial, continued):
+    """Brake across the boundary, then reverse with the same passenger and cargo."""
+    for state, zone, x, speed, charge in [
+        (initial, "bn/2400/2352/-1", 2401, 2, 234_000),
+        (continued, "valley", 2398, -1, 231_000),
+    ]:
+        (bike,) = state["vehicles"]
+        (rider,) = state["npcs"]
+        basket = bike["holds"][0]
+        if not (
+            state["active_zone"] == bike["zone"] == rider["zone"] == zone
+            and state["bn_import"]["current_position"] == [x, 2406, -1]
+            and state["boarded_vehicle"] == bike["id"] == 1
+            and bike["identity"]["name"] == "Dawn"
+            and bike["engine_on"]
+            and bike["speed"] == speed
+            and bike["battery_j"] == charge
+            and bike["origin"] == {"x": state["player"][0], "y": state["player"][1]}
+            and state["passengers"] == [rider["id"]] == [1]
+            and rider["name"] == "River"
+            and rider["position"]
+            == {"x": state["player"][0], "y": state["player"][1] + 1}
+            and bike["cargo"] == basket["items"] == [1]
+            and bike["cargo_parts"] == [basket["part"]] == [5]
+            and all(i["instance"] != 1 for i in state["item_instances"])
+        ):
+            raise RuntimeError(f"bicycle, passenger, charge or cargo changed in {zone}")
+    if continued["elapsed_moves"] - initial["elapsed_moves"] != 400:
+        raise RuntimeError("expected one brake and a three-square reverse crossing")
 
 
 def check_world(binary, data, directory, source):
@@ -394,6 +454,10 @@ def check_world(binary, data, directory, source):
             and continued["injuries"]["parts"]["arm_l"]["wound_seconds"] < 55
         ):
             raise RuntimeError("treatment or imported disease timers changed")
+    if name == "horse_border":
+        check_horse_border(initial, continued)
+    if name == "bike_border":
+        check_bike_border(initial, continued)
     if name == "rider":
         check_mounted_travel(initial, continued)
     if name == "taming":

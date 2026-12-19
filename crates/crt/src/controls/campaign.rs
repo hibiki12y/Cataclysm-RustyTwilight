@@ -9,6 +9,9 @@ use super::{step_key, Session};
 impl Session<'_> {
     pub(super) fn next_exit(&mut self) {
         use Direction::*;
+        if self.mission.native_driver() {
+            return;
+        }
         if self.mission.world.elevation() != 0 {
             if self.mission.stair_guide_enabled() && !self.mission.phase.finished() {
                 let next = self.known_stairs().find(|p| {

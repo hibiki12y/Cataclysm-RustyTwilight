@@ -2,19 +2,21 @@ use super::*;
 use serde_json::json;
 use std::fs;
 
-/// A crossing is a single step between adjacent BN squares. The normal
-/// guide must stop short of it, and the chart must follow both directions.
-#[test]
-fn bn_world_border_guide_and_signed_map_follow_the_active_area() {
+fn border(name: &str, riding: bool) -> Session<'static> {
     let (data, maps) = populated_catalog();
-    let dir = std::env::temp_dir().join(format!("crt-crossing-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("crt-crossing-{name}-{}", std::process::id()));
     let path = dir.join("traveler.sav");
     fs::create_dir_all(dir.join("maps/-1.-1.0")).unwrap();
     fs::create_dir_all(dir.join("maps/0.-1.0")).unwrap();
-    let survivor = json!({"turn":43200,"player":{
+    let mut survivor = json!({"turn":43200,"player":{
         "id":1,"name":"Explorer","abs_pos":[-61,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
         "stamina":8000
     }});
+    if riding {
+        survivor["player"]["skills"] = json!({"survival":4});
+        survivor["active_monsters"] =
+            json!([{"typeid":"mon_horse","pos_abs":[-60,-7,0],"hp":42,"friendly":-1}]);
+    }
     fs::write(&path, format!("# version 30\n{survivor}")).unwrap();
     for x in -3i32..=0 {
         let cells = json!([{"version":30,"coordinates":[x*2,-1,0],"terrain":[["t_floor",144]]},
@@ -45,7 +47,14 @@ fn bn_world_border_guide_and_signed_map_follow_the_active_area() {
         .unwrap();
     crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
     mission.activate_start().unwrap();
-    let mut s = Session::new(mission);
+    Session::new(mission)
+}
+
+/// A crossing is a single step between adjacent BN squares. The normal
+/// guide must stop short of it, and the chart must follow both directions.
+#[test]
+fn bn_world_border_guide_and_signed_map_follow_the_active_area() {
+    let mut s = border("walk", false);
     s.replay("g>").unwrap();
     assert_eq!(s.mission.world.player(), Point { x: 119, y: 65 });
     screens(&s, |lang, screen| {
@@ -63,4 +72,65 @@ fn bn_world_border_guide_and_signed_map_follow_the_active_area() {
     screens(&s, |_, screen| {
         assert!(screen.contains("field  (-1,-7) Z+0"), "{screen}")
     });
+}
+
+/// Boarding cancels the old walking guide. The drive keys cross the same
+/// saved border without implying that steering right moves east on foot.
+#[test]
+fn native_transport_vehicle_uses_the_current_lane_and_clears_the_walking_guide() {
+    let mut s = border("drive", false);
+    s.mission
+        .world
+        .spawn_vehicle(
+            "bicycle_electric",
+            Point { x: 59, y: 66 },
+            Direction::East,
+            100,
+        )
+        .unwrap();
+    s.replay("g").unwrap();
+    assert_eq!(s.guide_exit, Some(Direction::East));
+    s.replay("$b$ew").unwrap();
+    assert!(!s.guide && s.guide_exit.is_none() && s.guide_stair.is_none());
+    s.replay(&".".repeat(59)).unwrap();
+    assert_eq!(s.mission.world.active_zone(), "bn/0/-72/0");
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("직진 또는 후진", "Forward or reverse")),
+            "{screen}"
+        );
+        assert!(screen.contains(lang.text("5 제동", "5 brake")), "{screen}");
+    });
+    s.replay("m").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("동서남북으로 직진 또는 후진", "Drive across saved borders")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text("도보 A ←", "On foot A ←")),
+            "{screen}"
+        );
+    });
+}
+
+/// Use the normal riding menu, walking guide and direction keys to verify
+/// signed BN coordinates and the return road with both language settings.
+#[test]
+fn native_transport_rider_keeps_the_mount_and_correct_return_hint() {
+    let mut s = border("ride", true);
+    s.replay("_6mg>").unwrap();
+    assert_eq!(s.mission.world.player(), Point { x: 119, y: 65 });
+    s.replay("d").unwrap();
+    assert!(s.mission.world.is_riding());
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("[A] ← BN 저장 구역", "[A] ← Saved BN area")),
+            "{screen}"
+        );
+        assert!(screen.contains("house_01  (0,-7) Z+0"), "{screen}");
+    });
+    s.replay("a").unwrap();
+    assert!(s.mission.world.is_riding());
+    assert_eq!(s.mission.world.active_zone(), "valley");
 }

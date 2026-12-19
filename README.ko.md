@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.132.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.133.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -1465,6 +1465,19 @@ cargo run --quiet --locked -- --load doctor-v132.json --replay 'a."nc.'
 
 첫 의뢰의 번호는 7이고 새 의뢰는 51입니다. 재개한 뒤 **A**, **.**으로 수락하고 두 번째 자료를 건넵니다. 신용은 80,000에서 330,000으로 늘어납니다. 원래 USB는 소지품에 있고, 의사가 지급한 USB와 채혈관은 발밑에 있습니다.
 
+## 말과 전기자전거로 이웃 구역 다녀오기
+
+지상에서는 말에 안장을 얹은 뒤 동쪽으로 건너갑니다. 지하 1층에서는 동료 리버를 태운 전기자전거를 몰아 경계를 넘습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/horse_border/test.sav --seed 42 --replay '_6h_6mg>d' --save horse-v133.json
+cargo run --quiet --locked -- --load horse-v133.json --replay 'a'
+cargo run --quiet --locked -- --import-bn-world demo/bike_border/test.sav --seed 42 --replay '$b$ewwww............5' --save bike-v133.json
+cargo run --quiet --locked -- --load bike-v133.json --replay '5s'
+```
+
+재개한 뒤 말은 **A**로 서쪽으로 한 걸음 돌아옵니다. 자전거는 **5**로 제동하고 **S**로 후진합니다. 리버와 짐은 자전거에 그대로 있고 배터리는 234 kJ에서 231 kJ로 줄어듭니다.
+
 ## 대피소에서 다른 구역으로 가기
 
 생존 임무에 `--sector cave`를 붙이고 대피소에서 **>**를 누르면 동굴로 들어갑니다.
@@ -1941,7 +1954,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.132.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.133.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

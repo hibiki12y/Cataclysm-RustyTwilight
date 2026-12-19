@@ -140,6 +140,11 @@ impl View {
         if game.world.senses_enabled() {
             lines.extend(self.senses_hud(&game.world));
         }
+        if game.native_driver() {
+            lines.push(tr("BN 경계는 동서남북", "N/E/S/W at BN borders").into());
+            lines.push(tr("직진 또는 후진", "Forward or reverse").into());
+            return lines;
+        }
         let selected = exits
             .iter()
             .find(|exit| Some(exit.direction) == session.guide_exit);
@@ -347,7 +352,16 @@ impl View {
                 lines.push(line);
             }
             lines.push(String::new());
-            if let Some(hint) = self.stair_hint(game) {
+            let driving = game.native_driver();
+            if driving {
+                lines.push(
+                    tr(
+                        "저장된 경계는 동서남북으로 직진 또는 후진",
+                        "Drive across saved borders along N/E/S/W.",
+                    )
+                    .into(),
+                );
+            } else if let Some(hint) = self.stair_hint(game) {
                 lines.push(hint.into());
             }
             if save.includes_regions() {
@@ -355,7 +369,12 @@ impl View {
                     if let Some((from, [x, y, z])) = game.world.native_exit(direction) {
                         lines.push(fit_name(
                             &format!(
-                                "{key} {} ({},{})  →  BN ({x},{y}) Z{z:+}",
+                                "{}{key} {} ({},{})  →  BN ({x},{y}) Z{z:+}",
+                                if driving {
+                                    tr("도보 ", "On foot ")
+                                } else {
+                                    ""
+                                },
                                 arrow(direction),
                                 from.x,
                                 from.y
@@ -365,7 +384,9 @@ impl View {
                     }
                 }
             }
-            lines.extend(self.stair_list(session));
+            if !driving {
+                lines.extend(self.stair_list(session));
+            }
             lines.push(
                 tr(
                     "@ 현재 위치   ? 지도 없음   M 닫기   Q 종료",

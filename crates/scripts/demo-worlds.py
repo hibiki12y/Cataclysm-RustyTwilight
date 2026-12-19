@@ -148,11 +148,11 @@ def residents(world):
     submap(world, -2, 5, 1, fields=[2, 2, ["fd_web", 3, 0]])
 
 
-def bicycle():
-    def part(name, base, dx=0, **extra):
-        return dict(id=name, base=item(base), mount_dx=dx, mount_dy=0, **extra)
+def bicycle(*, tandem=False):
+    def part(name, base, dx=0, dy=0, **extra):
+        return dict(id=name, base=item(base), mount_dx=dx, mount_dy=dy, **extra)
 
-    return dict(
+    bike = dict(
         type="bicycle",
         owner="your_followers",
         posx=5,
@@ -169,6 +169,70 @@ def bicycle():
             ),
         ],
     )
+    if tandem:
+        bike.update(type="bicycle_electric", name="Dawn", posx=11)
+        battery = part("small_storage_battery", "small_storage_battery")
+        battery["base"]["charges"] = 250
+        bike["parts"].extend(
+            [
+                part("seat", "seat", 0, 1),
+                part("wheel_mount_light_steerable", "wheel_mount_light", 1),
+                part("engine_electric_tiny", "motor_tiny"),
+                battery,
+            ]
+        )
+    return bike
+
+
+def transport_border(world, *, bike):
+    """A saddle on the surface or a powered bicycle and follower underground."""
+    z = -1 if bike else 0
+    position = (2339, 2405, z)
+    if bike:
+        character(world / "test.sav", position, turn=43200)
+        friend = dict(
+            id=2,
+            name="River",
+            abs_pos=[2340, 2407, z],
+            attitude=3,
+            my_fac="no_faction",
+            myclass="NC_SCAVENGER",
+            str_max=8,
+            chatbin={"first_topic": "TALK_NPC_EVAC_SURVIVOR"},
+            inv=[],
+            body={"torso": {"hp_cur": 83, "hp_max": 87}},
+        )
+        overmap(world, npcs=[friend])
+    else:
+        horse = dict(
+            typeid="mon_horse",
+            pos_abs=[2340, 2405, z],
+            hp=42,
+            friendly=-1,
+            inv=[item("rock")],
+        )
+        character(
+            world / "test.sav",
+            position,
+            turn=43200,
+            monsters=[horse],
+            skills={"survival": 1},
+            worn=[item("backpack")],
+            inv=[item("horse_tack")],
+        )
+        overmap(world)
+    # The vehicle begins on the last column of the first 12×12 submap.
+    # Its leading wheel is in the next submap, still on the same side of the border.
+    for x in range(97, 101):
+        halves = [
+            dict(
+                version=30, coordinates=[2 * x + dx, 200, z], terrain=[["t_floor", 144]]
+            )
+            for dx in (0, 1)
+        ]
+        if bike and x == 97:
+            halves[0]["vehicles"] = [bicycle(tandem=True)]
+        map_tile(world, x, 100, z, halves)
 
 
 def traps(root):
@@ -767,6 +831,8 @@ def main():
         food_truck(dest / "coolers", second_pair=True)
         mounts(dest / "mounts")
         taming(dest / "taming")
+        transport_border(dest / "horse_border", bike=False)
+        transport_border(dest / "bike_border", bike=True)
     except OSError as error:
         parser.error(str(error))
     print(f"Created synthetic BN examples in {dest}")

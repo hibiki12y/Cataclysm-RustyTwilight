@@ -85,7 +85,7 @@ impl World<'_> {
         &mut self,
         id: u32,
         action: VehicleAction,
-        route: Option<super::travel::Roads<'_>>,
+        route: Option<super::travel::Route<'_>>,
     ) -> Result<VehicleReport> {
         use VehicleAction::*;
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
@@ -257,7 +257,7 @@ impl World<'_> {
         data: &VehicleCatalog,
         input: Option<(i8, i8)>,
         report: &mut VehicleReport,
-        route: Option<super::travel::Roads<'_>>,
+        route: Option<super::travel::Route<'_>>,
     ) -> Result<u32> {
         let (steer, throttle) = input.unwrap_or_default();
         ensure!(

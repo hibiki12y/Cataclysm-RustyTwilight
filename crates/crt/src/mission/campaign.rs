@@ -145,8 +145,9 @@ pub enum CampaignRules {
     HubElevator,
     NativeTargets,
     NativeTravel,
-    #[default]
     NativeFollowups,
+    #[default]
+    NativeTransport,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -639,12 +640,22 @@ impl Mission<'_> {
             .is_some_and(|c| !c.imported && c.plan.road(self.region_coord(), dir))
     }
 
+    pub(crate) fn native_driver(&self) -> bool {
+        self.campaign
+            .as_ref()
+            .is_some_and(|c| c.imported && c.rules >= CampaignRules::NativeTransport)
+            && self.world.boarded_vehicle().is_some()
+    }
+
     pub(crate) fn drive(
         &mut self,
         action: crt_core::vehicles::VehicleAction,
     ) -> Result<crt_core::vehicles::VehicleReport> {
         let campaign = self.campaign.as_mut().context("not a campaign")?;
         if campaign.imported {
+            if campaign.rules >= CampaignRules::NativeTransport {
+                return self.world.drive_native_vehicle(action);
+            }
             let id = self.world.boarded_vehicle().context("no driver")?.id;
             return self.world.vehicle_action(id, action);
         }
@@ -674,9 +685,13 @@ impl Mission<'_> {
         // A map is only a valid destination once every resident is
         // registered. A failed placement must leave the old gate intact.
         let mut next = self.clone();
-        if next.campaign.as_ref().is_some_and(|c| c.imported) {
+        if let Some(campaign) = next.campaign.as_ref().filter(|c| c.imported) {
             let before = next.world.elapsed_moves();
-            next.world.travel_native_horizontal(dir)?;
+            if campaign.rules >= CampaignRules::NativeTransport && next.world.is_riding() {
+                next.world.ride_native_horizontal(dir)?;
+            } else {
+                next.world.travel_native_horizontal(dir)?;
+            }
             next.clear_work_reports();
             next.last = Some((Outcome::Moved, next.world.elapsed_moves() - before));
             if next.world.hp() == 0 {

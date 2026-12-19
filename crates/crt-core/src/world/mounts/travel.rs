@@ -1,4 +1,4 @@
-//! A surface crossing moves the existing creature through the population
+//! A horizontal crossing moves the existing creature through the population
 //! ledger. Its arrival slot is local, while its loot, history and original
 //! assignment or spawn identity remain bound to its home map.
 use super::{Point, World};
@@ -32,21 +32,8 @@ impl<'a> World<'a> {
         destination: Option<Self>,
         arrival: Point,
     ) -> Result<u32> {
-        let i = self.ridden_index().context("no ridden animal")?;
-        let animal = &self.zombies[i];
-        ensure!(
-            self.mounted_travel_enabled()
-                && animal.webbed() == 0
-                && !self
-                    .map
-                    .assignment
-                    .as_ref()
-                    .is_some_and(|a| a.targets.contains(&animal.spawn_index)),
-            "cannot leave with this animal"
-        );
-        self.validate_mount()?;
-        let old = self.active_zone().to_owned();
-        let source = RegionCoord::from_zone_id(&old).context("not a surface region")?;
+        let source =
+            RegionCoord::from_zone_id(self.active_zone()).context("not a surface region")?;
         let target = RegionCoord::from_zone_id(id).context("not a surface region")?;
         let map = destination
             .as_ref()
@@ -61,6 +48,35 @@ impl<'a> World<'a> {
                 && Self::surface_crossing((source, &self.map, self.player), (target, map, arrival)),
             "not a neighboring surface gate"
         );
+        self.transfer_mount(id, destination, arrival)
+    }
+
+    /// The caller has matched a surface gate or a saved BN border.
+    pub(in crate::world) fn transfer_mount(
+        &mut self,
+        id: &str,
+        destination: Option<Self>,
+        arrival: Point,
+    ) -> Result<u32> {
+        let i = self.ridden_index().context("no ridden animal")?;
+        let animal = &self.zombies[i];
+        ensure!(
+            self.mounted_travel_enabled()
+                && animal.webbed() == 0
+                && !self
+                    .map
+                    .assignment
+                    .as_ref()
+                    .is_some_and(|a| a.targets.contains(&animal.spawn_index)),
+            "cannot leave with this animal"
+        );
+        self.validate_mount()?;
+        let old = self.active_zone().to_owned();
+        let map = destination
+            .as_ref()
+            .map(Self::map)
+            .or_else(|| self.zone_map(id))
+            .context("missing destination")?;
         let base = self.distance.cost(
             self.map
                 .standing_cost(self.player)

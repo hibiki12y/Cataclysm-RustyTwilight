@@ -150,6 +150,7 @@ enum Revision {
     NativeTargets,
     NativeTravel,
     NativeFollowups,
+    NativeTransport,
 }
 
 impl Revision {
@@ -278,6 +279,7 @@ impl Revision {
             "0.130.0" => Self::NativeTargets,
             "0.131.0" => Self::NativeTravel,
             "0.132.0" => Self::NativeFollowups,
+            "0.133.0" => Self::NativeTransport,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -765,6 +767,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativeTargets => Revision::NativeTargets,
             CampaignRules::NativeTravel => Revision::NativeTravel,
             CampaignRules::NativeFollowups => Revision::NativeFollowups,
+            CampaignRules::NativeTransport => Revision::NativeTransport,
         };
         ensure!(
             introduced <= revision,

@@ -23,6 +23,12 @@ pub(super) struct Roads<'a> {
     gates: &'a dyn Fn(RegionCoord) -> Option<[Option<Point>; 4]>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Route<'a> {
+    Roads(Roads<'a>),
+    Native,
+}
+
 impl Roads<'_> {
     fn gate(&self, at: RegionCoord, map: &crate::Map, dir: Direction) -> Option<Point> {
         if let Some(gates) = (self.gates)(at) {
@@ -80,11 +86,30 @@ impl Frontier {
             maps,
             gates: &gates,
         };
-        world.act_vehicle(id, action, Some(route))
+        world.act_vehicle(id, action, Some(Route::Roads(route)))
     }
 }
 
 impl World<'_> {
+    /// Follow a saved BN border on this floor without generating a region.
+    pub fn drive_native_vehicle(&mut self, action: VehicleAction) -> Result<VehicleReport> {
+        ensure!(
+            self.map.native.is_some()
+                && matches!(action, VehicleAction::Drive { .. } | VehicleAction::Brake),
+            "expected driving input on a saved BN map"
+        );
+        let vehicle = self.boarded_vehicle().context("no driver")?;
+        let id = vehicle.id;
+        let rolling_brake = action == VehicleAction::Brake && vehicle.speed > 2;
+        match self.act_vehicle(id, action, Some(Route::Native)) {
+            // A fast vehicle rolls one or two more tiles under braking. If a
+            // blocked border rejects the transfer, the local brake can still
+            // stop at that edge. The failed attempt did not commit any state.
+            Err(_) if rolling_brake => self.vehicle_action(id, action),
+            result => result,
+        }
+    }
+
     pub(super) fn crosses_edge(&self, v: &Vehicle, direction: Direction) -> bool {
         std::iter::once(v.origin)
             .chain(v.parts.iter().filter_map(|p| v.position(p.offset)))
@@ -100,55 +125,66 @@ impl World<'_> {
         v: &mut Vehicle,
         data: &VehicleCatalog,
         direction: Direction,
-        route: Roads<'_>,
+        route: Route<'_>,
         cost: &mut u16,
         report: &mut VehicleReport,
     ) -> Result<u8> {
         use Direction::*;
-        let (frontier, maps) = (route.plan, route.maps);
-        let from =
-            RegionCoord::from_zone_id(self.active_zone()).context("not on a surface road")?;
-        let to = from
-            .neighbor(direction)
-            .context("align vehicle with a cardinal road")?;
-        ensure!(frontier.road(from, direction), "no road across boundary");
-        let gate = route
-            .gate(from, &self.map, direction)
-            .context("no open road gate")?;
-        ensure!(v.occupies(gate), "align leading edge with road gate");
         ensure!(
             self.active_explosives().is_empty(),
             "active explosive aboard"
         );
-        let id = to.zone_id();
         let mut fresh = None;
         let mut population = None;
-        let entrance = if let Some(map) = self.zone_map(&id) {
-            let side = SIDES
-                .iter()
-                .position(|&dir| dir == direction)
-                .expect("cardinal road");
-            route
-                .gate(to, map, SIDES[(side + 2) % 4])
-                .context("blocked road entrance")?
-        } else {
-            ensure!(
-                to != RegionCoord::VALLEY
-                    && (route.gates)(to).is_none()
-                    && self.visited_zones().count() < WorldSnapshot::MAX_ZONES,
-                "invalid destination or too many regions"
-            );
-            let region = frontier.generate(self.map.catalog(), maps, to)?;
-            let entrance = frontier
-                .entry(to, &region.generated.map, direction)
-                .context("missing road entrance")?;
-            fresh = Some(World::from_frontier(
-                region.generated,
-                region.seed,
-                entrance,
-            )?);
-            population = Some((region.map_id, region.seed));
-            entrance
+        let (id, gate, entrance) = match route {
+            Route::Native => self
+                .native_vehicle_crossing(
+                    direction,
+                    v.parts.iter().filter_map(|part| v.position(part.offset)),
+                )
+                .context("no aligned saved BN vehicle crossing")?,
+            Route::Roads(route) => {
+                let (frontier, maps) = (route.plan, route.maps);
+                let from = RegionCoord::from_zone_id(self.active_zone())
+                    .context("not on a surface road")?;
+                let to = from
+                    .neighbor(direction)
+                    .context("align vehicle with a cardinal road")?;
+                ensure!(frontier.road(from, direction), "no road across boundary");
+                let gate = route
+                    .gate(from, &self.map, direction)
+                    .context("no open road gate")?;
+                ensure!(v.occupies(gate), "align leading edge with road gate");
+                let id = to.zone_id();
+                let entrance = if let Some(map) = self.zone_map(&id) {
+                    let side = SIDES
+                        .iter()
+                        .position(|&dir| dir == direction)
+                        .expect("cardinal road");
+                    route
+                        .gate(to, map, SIDES[(side + 2) % 4])
+                        .context("blocked road entrance")?
+                } else {
+                    ensure!(
+                        to != RegionCoord::VALLEY
+                            && (route.gates)(to).is_none()
+                            && self.visited_zones().count() < WorldSnapshot::MAX_ZONES,
+                        "invalid destination or too many regions"
+                    );
+                    let region = frontier.generate(self.map.catalog(), maps, to)?;
+                    let entrance = frontier
+                        .entry(to, &region.generated.map, direction)
+                        .context("missing road entrance")?;
+                    fresh = Some(World::from_frontier(
+                        region.generated,
+                        region.seed,
+                        entrance,
+                    )?);
+                    population = Some((region.map_id, region.seed, frontier.world_seed()));
+                    entrance
+                };
+                (id, gate, entrance)
+            }
         };
         let (map, monsters) = match &fresh {
             Some(world) => (world.map(), world.monsters()),
@@ -253,11 +289,11 @@ impl World<'_> {
         self.transition(&id, fresh, Some(arrival), Some((v.id, gate, entrance)))?;
         self.tear_web(arrival);
         self.tear_passenger_webs(&next);
-        if let Some((name, seed)) = population {
+        if let Some((name, seed, world_seed)) = population {
             // Visiting on foot and driving in use the same seed and
             // resolve resident positions before parked vehicles.
             if self.community_enabled() {
-                self.populate_residents(None, frontier.world_seed())?;
+                self.populate_residents(None, world_seed)?;
             }
             self.populate_vehicle_sections(None, seed)?;
             report.new_region = Some(name);

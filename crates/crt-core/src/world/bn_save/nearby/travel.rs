@@ -215,20 +215,46 @@ impl World<'_> {
         Ok(())
     }
 
+    fn native_border(&self, dir: Direction) -> Option<(String, usize)> {
+        let origin = self.map.native.as_ref()?.origin;
+        let start = self.zone_map("valley")?.native.as_ref()?.origin;
+        let side = match dir {
+            Direction::West => 2,
+            Direction::East => 3,
+            Direction::North => 4,
+            Direction::South => 5,
+            _ => return None,
+        };
+        let target = adjacent(origin, side);
+        let id = name(target, start);
+        (self.zones.parked.get(&id)?.map.native.as_ref()?.origin == target).then_some((id, side))
+    }
+
+    /// A vehicle's leading mount fixes its lane. The vehicle sweep checks
+    /// every traversed square on both maps, including the entrance itself.
+    pub(in crate::world) fn native_vehicle_crossing(
+        &self,
+        dir: Direction,
+        mut mounts: impl Iterator<Item = Point>,
+    ) -> Option<(String, Point, Point)> {
+        let (id, side) = self.native_border(dir)?;
+        let n = mounts.find_map(|p| {
+            let lane = if side < 4 { p.y } else { p.x };
+            (p == edge(side, lane)).then_some(lane)
+        })?;
+        Some((id, edge(side, n), edge(side ^ 1, n)))
+    }
+
     /// Pick the closest aligned saved crossing for the guide. When the
     /// player stands at a crossing, their own square always wins.
     fn native_crossing(&self, dir: Direction) -> Option<(String, Point, Point)> {
-        let origin = self.map.native.as_ref()?.origin;
-        let start = self.zone_map("valley")?.native.as_ref()?.origin;
-        let (side, along) = match dir {
-            Direction::West => (2, self.player.y),
-            Direction::East => (3, self.player.y),
-            Direction::North => (4, self.player.x),
-            Direction::South => (5, self.player.x),
-            _ => return None,
+        let (id, side) = self.native_border(dir)?;
+        let along = if side < 4 {
+            self.player.y
+        } else {
+            self.player.x
         };
-        let id = name(adjacent(origin, side), start);
-        let zone = self.zones.parked.get(&id)?;
+        let zone = &self.zones.parked[&id];
         let n = (0..SIDE)
             .filter(|&n| {
                 let at = edge(side ^ 1, n);
@@ -246,14 +272,29 @@ impl World<'_> {
         let (id, from, to) = self.native_crossing(dir)?;
         Some((from, self.zone_map(&id)?.absolute_position(to)?))
     }
-    pub fn travel_native_horizontal(&mut self, dir: Direction) -> Result<()> {
+    fn native_horizontal_landing(&self, dir: Direction) -> Result<(String, Point)> {
         let (id, from, to) = self
             .native_crossing(dir)
             .context("missing or blocked BN crossing")?;
         ensure!(from == self.player, "stand at the BN border first");
+        Ok((id, to))
+    }
+
+    /// Ride across one aligned pair of saved squares on the same floor.
+    pub fn ride_native_horizontal(&mut self, dir: Direction) -> Result<()> {
+        let (id, to) = self.native_horizontal_landing(dir)?;
+        let mut next = self.clone();
+        let elapsed = next.transfer_mount(&id, None, to)?;
+        next.advance_travel(elapsed)?;
+        *self = next;
+        Ok(())
+    }
+
+    pub fn travel_native_horizontal(&mut self, dir: Direction) -> Result<()> {
+        let (id, to) = self.native_horizontal_landing(dir)?;
         let cost = self.distance.cost(
             self.map
-                .standing_cost(from)
+                .standing_cost(self.player)
                 .context("invalid BN departure")?,
             self.zone_map(&id)
                 .and_then(|m| m.standing_cost(to))

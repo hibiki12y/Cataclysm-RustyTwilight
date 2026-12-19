@@ -1,0 +1,137 @@
+//! Exercise BN's physical mounts, cargo and resident records in the real client.
+use super::*;
+
+const FILE: &str = "border/test.sav";
+
+fn route(crt: &Sandbox, z: i32, bike: bool) {
+    let dir = crt.dir.join("border");
+    fs::create_dir_all(&dir).unwrap();
+    let mut save = json!({"turn":43200,"player":{
+        "id":1,"name":"Scout","abs_pos":[-61,-7,z],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+        "stamina":8000,"skills":{"survival":4}
+    }});
+    if bike {
+        let region = json!({"layers":vec![json!([["field",32400]]);21],
+            "npcs":[{"name":"Friend","id":2,"abs_pos":[-60,-5,z],"my_fac":"no_faction","myclass":"NC_SCAVENGER","inv":[],
+                "attitude":3,"str_max":8,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"body":{"torso":{"hp_cur":50,"hp_max":88}}}]});
+        fs::write(dir.join("o.-1.-1"), format!("# version 30\n{region}")).unwrap();
+    } else {
+        let effect =
+            |id: &str| json!({id:{"12":{"eff_type":id,"bp":"num_bp","intensity":1,"duration":1}}});
+        save["player"]["mounted_creature"] = json!(0);
+        save["player"]["effects"] = effect("riding");
+        save["active_monsters"] = json!([{"typeid":"mon_horse","pos_abs":[-61,-7,z],"hp":42,"friendly":-1,
+            "tack_item":{"typeid":"horse_tack"},"mounted_player_id":1,"effects":effect("ridden"),"inv":[{"typeid":"rock"}]}]);
+    }
+    fs::write(crt.dir.join(FILE), format!("# version 30\n{save}")).unwrap();
+    for x in -3i32..=0 {
+        let folder = dir.join(format!("maps/{}.-1.{z}", x.div_euclid(32)));
+        fs::create_dir_all(&folder).unwrap();
+        let mut cells = json!([{"version":30,"coordinates":[x*2,-1,z],"terrain":[["t_floor",144]]},
+            {"version":30,"coordinates":[x*2+1,-1,z],"terrain":[["t_floor",144]]}]);
+        if x == -3 && bike {
+            let mount = |id: &str, item: &str, dx: i16, dy: i16| json!({"id":id,"base":{"typeid":item},"mount_dx":dx,"mount_dy":dy});
+            let mut basket = mount("basketsm_bike_rear", "bike_basket", -1, 0);
+            basket["items"] = json!([{"typeid":"rock","charges":1}]);
+            let mut cell = mount("small_storage_battery", "small_storage_battery", 0, 0);
+            cell["base"]["charges"] = json!(250);
+            cells[0]["vehicles"] = json!([{"type":"bicycle_electric","posx":11,"posy":6,"faceDir":0,"owner":"no_faction","name":"Dawn",
+                "parts":[mount("xlframe_vertical_2","xlframe",0,0),mount("saddle_pedal","saddle",0,0),
+                mount("foot_pedals","foot_crank",0,0),mount("wheel_bicycle","wheel_bicycle",1,0),
+                mount("wheel_bicycle_rear","wheel_bicycle",-1,0),basket,mount("seat","seat",0,1),
+                mount("engine_electric_tiny","motor_tiny",0,0),cell]}]);
+        }
+        fs::write(folder.join(format!("{x}.-1.{z}.map")), cells.to_string()).unwrap();
+    }
+}
+
+fn edge(crt: &Sandbox, keys: &str) -> Value {
+    let state = crt.replay(&[
+        "--import-bn-world",
+        FILE,
+        "--seed",
+        "42",
+        "--replay",
+        keys,
+        "--save",
+        SAVE,
+    ]);
+    fs::remove_dir_all(crt.dir.join("border")).unwrap();
+    state
+}
+
+fn resume(crt: &Sandbox, keys: &str) -> Value {
+    crt.replay(&["--load", SAVE, "--replay", keys, "--save", SAVE])
+}
+
+/// The imported underground follower boards the actual spare seat. Reload
+/// with the engine running on both sides and recover the original cargo id.
+#[test]
+fn underground_driver_passenger_and_cargo_reverse_together() {
+    let crt = Sandbox::new("");
+    route(&crt, -1, true);
+    let before = edge(&crt, &format!("$b$ew{}", ".".repeat(58)));
+    assert_eq!(before["bn_import"]["current_position"], json!([-2, -6, -1]));
+    assert_eq!(before["vehicles"][0]["cargo"], json!([1]));
+    let east = resume(&crt, ".");
+    assert_eq!(east["active_zone"], "bn/0/-72/-1");
+    assert_eq!(east["bn_import"]["current_position"], json!([1, -6, -1]));
+    assert_eq!(east["vehicle_report"]["moved"], 3);
+    assert_eq!(east["vehicle_report"]["moves"], 300);
+    assert_eq!(east["vehicles"][0]["battery_j"], 188000);
+    assert_eq!(east["npcs"][0]["position"], json!({"x":1,"y":67}));
+    let west = resume(&crt, "5s");
+    assert_eq!(west["active_zone"], "valley");
+    assert_eq!(
+        west["bn_import"]["current_position"],
+        before["bn_import"]["current_position"]
+    );
+    assert_eq!(west["vehicles"][0]["speed"], -1);
+    assert_eq!(west["vehicles"][0]["battery_j"], 185000);
+    for s in [&before, &east, &west] {
+        assert_eq!(s["vehicles"].as_array().unwrap().len(), 1);
+        assert_eq!(s["boarded_vehicle"], 1);
+        assert_eq!(s["passengers"], json!([1]));
+        assert_eq!(s["npcs"][0]["zone"], s["active_zone"]);
+        assert_eq!(s["vehicles"][0]["zone"], s["active_zone"]);
+        assert_eq!(
+            s["vehicles"][0]["identity"],
+            before["vehicles"][0]["identity"]
+        );
+        assert_eq!(s["vehicles"][0]["cargo"], json!([1]));
+        assert_eq!(s["vehicles"][0]["holds"][0]["items"], json!([1]));
+    }
+    let unloaded = resume(&crt, "5$e$b$t1.");
+    assert_eq!(unloaded["vehicles"][0]["cargo"], json!([]));
+    assert_eq!(instance(&unloaded, 1)["id"], "rock");
+    assert_eq!(unloaded, resume(&crt, ""));
+}
+
+/// A rider already linked in the BN source must stay paired with a single
+/// horse after a source-free crossing, a restart of the process and a return.
+#[test]
+fn linked_bn_horse_survives_a_source_free_round_trip() {
+    let crt = Sandbox::new("");
+    route(&crt, 0, false);
+    let before = edge(&crt, &"d".repeat(60));
+    let east = resume(&crt, "d");
+    assert_eq!(east["bn_import"]["current_position"], json!([0, -7, 0]));
+    assert_eq!(east["elapsed_moves"], 732);
+    let back = resume(&crt, "a");
+    assert_eq!(back["active_zone"], "valley");
+    assert_eq!(back["elapsed_moves"], 744);
+    for s in [&before, &east, &back] {
+        assert_eq!(s["monsters"].as_array().unwrap().len(), 1);
+        let horse = &s["monsters"][0];
+        assert_eq!(horse["combat_status"]["origin"], json!(["valley", 0]));
+        assert_eq!(horse["position"], s["player"]);
+        assert_eq!(horse["ridden"], true);
+        assert_eq!(horse["hp"], 42);
+        assert_eq!(horse["saddled"], true);
+        assert_eq!(
+            horse["animal_care"]["weight_mg"],
+            before["monsters"][0]["animal_care"]["weight_mg"]
+        );
+    }
+    assert_eq!(back, resume(&crt, ""));
+}
