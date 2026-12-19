@@ -9,7 +9,14 @@ const CATS: &str = "MISSION_ISHERWOOD_CLAIRE_3";
 const DOG: &str = "MISSION_RESCUE_DOG";
 const NONE: &str = "MISSION_NULL";
 
-fn rescue(job: &str, far: bool, next: &str) -> World<'static> {
+mod carriers;
+
+fn rescue_save(
+    job: &str,
+    far: bool,
+    next: &str,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> BnSave {
     let (monster, number, tile) = match job {
         WOLVES => ("mon_wolf", 4, "forest_thick"),
         POLYPS => ("mon_flying_polyp", 3, "forest_thick"),
@@ -24,9 +31,10 @@ fn rescue(job: &str, far: bool, next: &str) -> World<'static> {
             json!({"typeid":monster,"pos_abs":[x*24+2+i,2403,0],"hp":1,"mission_id":7,"speed":1}),
         );
     }
-    let player = json!({"turn":43200,"player":{"id":1,"name":"Scout","abs_pos":[2410,2411,0],
+    let mut player = json!({"turn":43200,"player":{"id":1,"name":"Scout","abs_pos":[2410,2411,0],
         "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
         "active_missions":[7],"active_mission":7},"active_monsters":pack});
+    edit(&mut player);
     let master = json!({"next_mission_id":51,"active_missions":[{"uid":7,"type_id":job,"npc_id":2,"player_id":1,
         "status":"in_progress","target":[x,100,0],"deadline":0,"step":0,"follow_up":next}]});
     let mut region = json!({"layers":vec![json!([["field",32400]]);21],"npcs":[{"id":2,
@@ -48,6 +56,12 @@ fn rescue(job: &str, far: bool, next: &str) -> World<'static> {
         }
     });
     assert!(save.includes_native_animals());
+    save
+}
+
+fn rescue(job: &str, far: bool, next: &str) -> World<'static> {
+    let save = rescue_save(job, far, next, |_| {});
+    let x = if far { 103 } else { 100 };
     let mut w = imported(&save, 42);
     w.enable_native_tracker(None).unwrap();
     w.enable_native_horde(None, 42).unwrap();

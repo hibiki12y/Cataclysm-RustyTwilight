@@ -101,6 +101,7 @@ fn native_animal_legacy_multiple_targets_remain_read_only() {
     let s = f.load().unwrap();
     let mut raw = serde_json::to_value(s).unwrap();
     let journal = raw["missions"].as_object_mut().unwrap();
+    journal.remove("native_carriers").unwrap();
     journal.remove("native_dogs").unwrap();
     journal.remove("native_city").unwrap();
     journal.remove("native_packs").unwrap();

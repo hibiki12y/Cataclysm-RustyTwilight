@@ -26,6 +26,7 @@ pub(crate) enum NativeMissionHint<'a> {
     },
     AnimalReady(AnimalJob),
     DogEscort,
+    CatApproach,
     CatCarrier {
         cage: u64,
         carried: bool,
@@ -63,6 +64,7 @@ impl NativeMissionHint<'_> {
             | Self::MotherSlain
             | Self::AnimalReady(_)
             | Self::DogEscort
+            | Self::CatApproach
             | Self::CatAction { .. }
             | Self::CatCarrier { .. } => None,
         }
@@ -72,7 +74,10 @@ impl NativeMissionHint<'_> {
     /// a known destination before showing a search or a pending report.
     pub(crate) fn priority(&self) -> u8 {
         match self {
-            Self::CatAction { .. } | Self::CatCarrier { .. } | Self::DogEscort => 0,
+            Self::CatAction { .. }
+            | Self::CatCarrier { .. }
+            | Self::DogEscort
+            | Self::CatApproach => 0,
             Self::Recruited | Self::Slain | Self::MotherSlain | Self::AnimalReady(_) => 2,
             _ if self.destination().is_some() => 0,
             _ => 1,
@@ -167,6 +172,13 @@ impl Session<'_> {
                 }
             }
             let progress = match world.native_objective(uid)? {
+                NativeObjective::Ready
+                    if matches!(job, AnimalJob::Cats)
+                        && giver.zone != world.active_zone()
+                        && self.mission.bn_world()?.includes_native_carriers() =>
+                {
+                    return Some(NativeMissionHint::CatApproach);
+                }
                 NativeObjective::Ready
                     if matches!(job, AnimalJob::Dog)
                         && giver.zone != world.active_zone()

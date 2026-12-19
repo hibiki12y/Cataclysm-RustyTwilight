@@ -126,7 +126,10 @@ impl World<'_> {
                 when,
             }] => {
                 q.status == QuestStatus::Failed
-                    && !held(*at, *when)
+                    && saved
+                        .cat_trips
+                        .get(&uid)
+                        .map_or(true, |t| t.allows_death(*at, *when))
                     && origins.contains(at)
                     && !self.survivors(saved, uid).contains(at)
             }

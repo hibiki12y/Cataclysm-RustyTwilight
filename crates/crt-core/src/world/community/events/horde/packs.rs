@@ -11,7 +11,7 @@ use crate::world::community::{
     Assignment, Gift, Objective,
 };
 use anyhow::{ensure, Context};
-pub(in crate::world::community) use carrier::CatTrip;
+pub(in crate::world::community) use carrier::{CatTrip, OriginalCats};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub(in crate::world::community) const CATS: &str = "MISSION_ISHERWOOD_CLAIRE_3";

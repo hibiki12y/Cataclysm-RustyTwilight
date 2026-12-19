@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.177.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.178.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2052,6 +2052,21 @@ cargo run --quiet --locked -- --load dog-trip-v177.json --replay-file crates/doc
 
 [실제 BN 저장](crt-core/tests/bn_world/native_dogs.rs)과 같은 형식으로 음수 좌표와 서브맵 경계, 파손된 기록, 수중 사용과 재개를 검증합니다. BN에서 만든 비 오는 정오 예제는 동쪽으로 384칸 이동한 뒤 여덟 턴을 기다리면 17칸 떨어진 개가 접근합니다. 서쪽으로 384칸 돌아와 보고하면 77,800 행동점이 걸리고 체력은 30으로 유지됩니다. 위의 안내 예제는 별도 월드로 83,418 행동점이 걸립니다.
 
+## 이미 받은 고양이 의뢰 이어가기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 클레어가 이미 닭장을 건넸고 산장에 고양이가 한 마리 있습니다. 첫 명령은 동쪽으로 273칸, 남쪽으로 10칸 걸어가서 그 고양이를 잡은 뒤 저장합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/cats_assigned/test.sav --seed 42 --replay-file crates/docs/cage-cat.keys --save cat-v178.json
+cargo run --quiet --locked -- --load cat-v178.json --replay-file crates/docs/bring-cat.keys --save claire-v178.json
+```
+
+두 번째 명령은 북쪽과 서쪽으로 돌아와 방생하고 보고합니다. 클레어가 약초책을 주고 닭장은 소지품에 남습니다. 이동 중 닭장을 내려놓았다면 같은 물건을 다시 주워야 합니다.
+
+[원본 고양이](crt-core/src/world/community/events/horde/packs/carrier.rs)는 현재 지도에 있거나 `monster_map`에 저장된 개체, 서브맵의 `spawns`에서 배치한 개체 모두에 같은 의뢰 번호를 적용합니다. [포획 입력](docs/cage-cat.keys)을 재생한 뒤에는 현장에 고양이가 남지 않습니다. [귀환 입력](docs/bring-cat.keys)으로 돌아오면 닭장 2번이 비고 같은 고양이 한 마리가 클레어 옆에 나타납니다. 두 입력을 합쳐 56,900 행동점이 듭니다.
+
+BN에서 여섯 마리와 함께 저장한 예제에서는 한 마리만 데려오며 나머지 다섯 마리는 원래 구역에 남습니다. 저장 시점의 체력, 소지품, 공격 대기 시간과 원래 위치를 보존합니다. 이 버전에서는 포획과 방생에 각각 100 행동점이 들며 방생 위치는 자동으로 정해집니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3130,7 +3145,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.177.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.176.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.178.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.177.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

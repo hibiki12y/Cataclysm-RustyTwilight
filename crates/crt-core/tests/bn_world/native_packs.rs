@@ -95,6 +95,7 @@ fn native_pack_offers_retain_the_legacy_journal_policy() {
         assert_eq!(world.native_animal_target(7), None);
         let mut raw = serde_json::to_value(save).unwrap();
         let journal = raw["missions"].as_object_mut().unwrap();
+        journal.remove("native_carriers").unwrap();
         journal.remove("native_dogs").unwrap();
         journal.remove("native_city").unwrap();
         journal.remove("native_packs").unwrap();

@@ -106,6 +106,7 @@ fn native_city_preserves_the_previous_offer_policy() {
         );
         let mut raw = serde_json::to_value(save).unwrap();
         let journal = raw["missions"].as_object_mut().unwrap();
+        journal.remove("native_carriers").unwrap();
         journal.remove("native_dogs").unwrap();
         journal.remove("native_city").unwrap();
         let altered: BnSave = serde_json::from_value(raw.clone()).unwrap();

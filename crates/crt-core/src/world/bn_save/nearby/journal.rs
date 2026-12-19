@@ -161,6 +161,8 @@ pub(in crate::world) struct Journal {
     native_city: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_dogs: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_carriers: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cities: Vec<cities::City>,
     // Preserve the next unused id, including jobs outside the imported area.
@@ -538,6 +540,7 @@ impl Journal {
         self.native_packs = true;
         self.native_city = true;
         self.native_dogs = true;
+        self.native_carriers = true;
         let reserved = self
             .contacts
             .values()
@@ -707,6 +710,10 @@ impl Journal {
                 "invalid BN mission id counter"
             );
         }
+        ensure!(
+            !self.native_carriers || self.native_dogs,
+            "missing BN native carriers baseline"
+        );
         ensure!(
             !self.native_dogs || self.native_city,
             "missing BN native dogs baseline"
@@ -981,6 +988,10 @@ impl BnSave {
                 .insert(t.type_id.clone());
         }
         Some(origin)
+    }
+
+    pub fn includes_native_carriers(&self) -> bool {
+        self.missions.as_ref().is_some_and(|j| j.native_carriers)
     }
 
     pub fn includes_native_dogs(&self) -> bool {

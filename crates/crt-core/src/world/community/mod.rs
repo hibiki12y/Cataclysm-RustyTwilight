@@ -325,6 +325,7 @@ pub(super) struct Community {
     teacher_seed: Option<u64>,
     horde_site: Option<std::sync::Arc<events::horde::Site>>,
     pack_sites: BTreeMap<String, std::sync::Arc<events::horde::Site>>,
+    original_cats: Option<std::sync::Arc<events::horde::OriginalCats>>,
     origin: Option<std::sync::Arc<events::Origin>>,
     // Native residents are placed before the campaign chooses its web rules.
     imported_webs: Vec<(u32, u8, bool)>,
@@ -358,6 +359,7 @@ impl World<'_> {
             teacher_seed: None,
             horde_site: None,
             pack_sites: BTreeMap::new(),
+            original_cats: None,
             origin: None,
             imported_webs: Vec::new(),
             medicine: BTreeMap::new(),

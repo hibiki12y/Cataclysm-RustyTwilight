@@ -92,6 +92,8 @@ pub(super) struct EventState {
     packs: Option<BTreeMap<String, horde::Book>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     city_rules: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cat_rules: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -383,6 +385,7 @@ impl World<'_> {
             hordes: None,
             packs: None,
             city_rules: None,
+            cat_rules: None,
         };
         for n in &c.state.npcs {
             if let Some(flags) = origin.residents.get(&n.template) {

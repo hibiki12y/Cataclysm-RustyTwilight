@@ -160,6 +160,12 @@ impl Language {
                 )
             }
             .into(),
+            NativeMissionHint::CatApproach => self
+                .text(
+                    "닭장을 들고 지정 고양이에게 접근",
+                    "Approach a marked cat with a cage",
+                )
+                .into(),
             NativeMissionHint::DogEscort => self
                 .text(
                     "개를 의뢰인에게 데려가기 · 곁에서 이동",

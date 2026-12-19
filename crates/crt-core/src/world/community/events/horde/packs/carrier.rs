@@ -1,11 +1,13 @@
 //! A carrier keeps one living member of Claire's litter outside both
 //! populations. Its original quest tag survives release in another area.
+mod originals;
 use super::{State, World, CATS, PACK_SIZE};
 use crate::{
     world::community::{distance, QuestStatus},
     Point,
 };
 use anyhow::{ensure, Context, Result};
+pub(in crate::world::community) use originals::OriginalCats;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,18 +22,36 @@ pub(in crate::world::community) struct CatTrip {
     hp: u16,
     caught_at: u64,
     released: Option<Release>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    timers: Option<crate::world::tactics::Timers>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Release {
-    zone: String,
+    // Imported cats use lifecycle's visitor table, including later moves.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    zone: Option<String>,
     when: u64,
 }
 
 impl CatTrip {
     pub(super) fn destination(&self, slot: usize) -> Option<&str> {
-        (slot == self.slot).then_some(self.released.as_ref()?.zone.as_str())
+        (slot == self.slot).then_some(self.released.as_ref()?.zone.as_deref()?)
+    }
+
+    /// The first tagged death fails the quest, so even a littermate
+    /// cannot have died before this capture was attempted.
+    pub(in crate::world::community) fn allows_death(&self, at: [i32; 3], when: u64) -> bool {
+        self.caught_at <= when && !self.held(at, when)
     }
 
     pub(in crate::world::community) fn held(&self, at: [i32; 3], when: u64) -> bool {
@@ -67,7 +87,6 @@ impl State {
 impl<'a> World<'a> {
     fn cat_move(&self) -> Option<(i32, Point, Move)> {
         let c = self.community.as_ref()?;
-        let site = c.pack_sites.get(CATS)?;
         for (&uid, trip) in &c.state.cat_trips {
             if trip.released.is_none()
                 && self
@@ -80,7 +99,12 @@ impl<'a> World<'a> {
                 return Some((uid, self.near_free(self.player, 1)?, Move::Release));
             }
         }
-        if self.active_zone() != site.zone {
+        if c.original_cats.is_none()
+            && !c
+                .pack_sites
+                .get(CATS)
+                .is_some_and(|s| self.active_zone() == s.zone)
+        {
             return None;
         }
         let cage = self
@@ -97,12 +121,22 @@ impl<'a> World<'a> {
                 || distance(m.position, self.player) != 1
                 || m.bleeding != 0
                 || !m.spell_effects.is_empty()
-                || !m.timers.can_rejoin_horde(self.elapsed_moves)
+                || !c.original_cats.as_ref().map_or_else(
+                    || m.timers.can_rejoin_horde(self.elapsed_moves),
+                    |_| originals::portable(&m.timers),
+                )
+                || self.quest_revival(self.active_zone(), m.spawn_index)
                 || self.monster_origin(m).1 != m.spawn_index
             {
                 return None;
             }
-            let (uid, origin) = self.pack_tag(&c.state, self.active_zone(), m)?;
+            let (uid, origin) = self.animal_tag(&c.state, self.active_zone(), m)?;
+            if m.native.is_some() {
+                let cat = c.original_cats.as_ref()?.get(&(uid, origin))?;
+                if cat.zone != self.active_zone() || cat.slot != m.spawn_index {
+                    return None;
+                }
+            }
             (!c.state.cat_trips.contains_key(&uid)
                 && self.npcs().flat_map(|n| n.quests()).any(|q| {
                     q.native_uid == Some(uid) && q.id == CATS && q.status == QuestStatus::Active
@@ -151,7 +185,8 @@ impl<'a> World<'a> {
                 cage,
                 origin,
             } => {
-                let m = self.zombies.remove(index);
+                let mut m = self.zombies.remove(index);
+                m.clear_pursuit();
                 c.state.cat_trips.insert(
                     uid,
                     CatTrip {
@@ -161,23 +196,41 @@ impl<'a> World<'a> {
                         hp: m.hp,
                         caught_at: self.elapsed_moves,
                         released: None,
+                        timers: c.original_cats.as_ref().map(|_| m.timers),
                     },
                 );
             }
             Move::Release => {
                 let trip = c.state.cat_trips.get_mut(&uid).expect("captured cat");
-                let site = &c.pack_sites[CATS];
-                let wave = (trip.slot - site.slots.first) / PACK_SIZE;
-                let mut actor = site
-                    .actors(self.map.catalog(), wave)?
-                    .into_iter()
-                    .find(|m| m.spawn_index == trip.slot)
-                    .context("missing cat")?;
+                let original = c
+                    .original_cats
+                    .as_ref()
+                    .and_then(|cats| cats.get(&(uid, trip.origin)));
+                let mut actor = if let Some(cat) = original {
+                    let mut actor = cat.actor(self.map.catalog(), at)?;
+                    if cat.zone != zone {
+                        self.lifecycle
+                            .as_mut()
+                            .context("missing cat migration")?
+                            .migrate(&cat.zone, &zone, &mut actor);
+                    }
+                    actor
+                } else {
+                    let site = c.pack_sites.get(CATS).context("missing cat site")?;
+                    let wave = (trip.slot - site.slots.first) / PACK_SIZE;
+                    site.actors(self.map.catalog(), wave)?
+                        .into_iter()
+                        .find(|m| m.spawn_index == trip.slot)
+                        .context("missing cat")?
+                };
                 actor.hp = trip.hp;
                 actor.position = at;
+                if let Some(timers) = &trip.timers {
+                    actor.timers.clone_from(timers);
+                }
                 super::super::place(&mut self.zombies, vec![actor])?;
                 trip.released = Some(Release {
-                    zone,
+                    zone: original.is_none().then_some(zone),
                     when: self.elapsed_moves,
                 });
             }
@@ -196,20 +249,27 @@ impl<'a> World<'a> {
             return Ok(0);
         }
         let events = saved.events.as_ref().context("no cat assignments")?;
-        let site = self
-            .community
-            .as_ref()
-            .and_then(|c| c.pack_sites.get(CATS))
-            .context("no cat site")?;
+        let c = self.community.as_ref().context("missing cat campaign")?;
         let mut held = BTreeSet::new();
         for (&uid, trip) in &saved.cat_trips {
-            let offer = events
-                .spawn_book(CATS)
-                .and_then(|b| b.waves.iter().find(|w| w.uid == uid))
-                .context("unknown cat assignment")?;
+            let original = c
+                .original_cats
+                .as_ref()
+                .and_then(|cats| cats.get(&(uid, trip.origin)));
+            let (zone, accepted) = if let Some(cat) = original {
+                ensure!(cat.slot == trip.slot, "incorrect original cat");
+                (cat.zone.as_str(), 0)
+            } else {
+                let offer = events
+                    .spawn_book(CATS)
+                    .and_then(|b| b.waves.iter().find(|w| w.uid == uid))
+                    .context("unknown cat assignment")?;
+                ensure!(offer.at < trip.caught_at, "capture before assignment");
+                let site = c.pack_sites.get(CATS).context("no cat site")?;
+                (site.zone.as_str(), offer.at)
+            };
             ensure!(
-                offer.at < trip.caught_at
-                    && trip.caught_at < self.elapsed_moves
+                trip.caught_at < self.elapsed_moves
                     && events.no_earlier_report(uid, trip.caught_at + 1)
                     && trip.cage > 0
                     && trip.cage <= self.items.last_id
@@ -219,36 +279,41 @@ impl<'a> World<'a> {
                         .flat_map(|n| n.quests())
                         .any(|q| q.id == CATS
                             && q.native_uid == Some(uid)
-                            && q.accepted_at == Some(offer.at)),
+                            && q.accepted_at == Some(accepted)),
                 "invalid cat assignment"
             );
-            let original = &mut zones
-                .get_mut(site.zone.as_str())
-                .context("missing cat area")?
-                .zombies;
-            let index = original
+            let source = zones.get_mut(zone).context("missing cat area")?;
+            let index = source
+                .zombies
                 .binary_search_by_key(&trip.slot, |m| m.spawn_index)
                 .ok()
                 .context("missing captured cat")?;
-            let actor = original.remove(index);
-            let home = trip.destination(trip.slot).unwrap_or(&site.zone);
+            let actor = &source.zombies[index];
+            let home = trip.destination(trip.slot).unwrap_or(zone);
             ensure!(
                 actor.kind.id() == "mon_cat"
                     && (1..=actor.hp).contains(&trip.hp)
-                    && self.pack_tag(saved, home, &actor) == Some((uid, trip.origin)),
+                    && actor.native.is_some() == original.is_some()
+                    && self.animal_tag(saved, home, actor) == Some((uid, trip.origin)),
                 "incorrect captured cat"
             );
+            self.check_cat_timers(trip, source, actor)?;
             if let Some(release) = &trip.released {
                 ensure!(
-                    trip.caught_at < release.when && release.when < self.elapsed_moves,
-                    "invalid cat release time"
+                    trip.caught_at < release.when
+                        && release.when < self.elapsed_moves
+                        && release.zone.is_none() == original.is_some(),
+                    "invalid cat release"
                 );
-                let target = zones
-                    .get_mut(release.zone.as_str())
-                    .context("missing cat destination")?;
-                super::super::place(&mut target.zombies, vec![actor])?;
+                if let Some(dest) = release.zone.as_deref() {
+                    let actor = source.zombies.remove(index);
+                    let target = zones.get_mut(dest).context("missing cat destination")?;
+                    super::super::place(&mut target.zombies, vec![actor])?;
+                }
+                // The ordinary visitor replay transfers an imported cat once.
             } else {
                 ensure!(held.insert(trip.cage), "occupied carrier");
+                source.zombies.remove(index);
             }
         }
         Ok(held.len())

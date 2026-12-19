@@ -911,7 +911,7 @@ def horde(world):
     submap(world)
 
 
-def east_road(world, end):
+def east_road(world, end, *, cat_cabin=None):
     """Keep both edges of each saved neighborhood passable on the way east."""
     for x in range(100, end + 1):
         cells = [
@@ -923,12 +923,17 @@ def east_road(world, end):
             for dy in (0, 1)
             for dx in (0, 1)
         ]
+        if x == cat_cabin:
+            # Pending spawn in the southeast submap, tagged with Claire's UID.
+            cells[3]["spawns"] = [["mon_cat", 1, 8, 10, -1, 7, False, "NONE"]]
         map_tile(world, x, 100, 0, cells)
 
 
-def road_job(world, mission, keeper, surface, *, follow_up="NULL", cities=()):
-    """A reserved mission with a walkable route to the saved destination."""
-    character(world / "test.sav", (2410, 2411, 0), turn=43200, worn=[item("backpack")])
+def road_job(
+    world, mission, keeper, surface, *, follow_up="NULL", cities=(), cat_cabin=None
+):
+    """A reserved job or an accepted cat rescue along the same walkable road."""
+    player = dict(worn=[item("backpack")])
     job = dict(
         uid=7,
         type_id="MISSION_" + mission,
@@ -939,7 +944,6 @@ def road_job(world, mission, keeper, surface, *, follow_up="NULL", cities=()):
         target_npc_id=-1,
         follow_up="MISSION_" + follow_up,
     )
-    write(world / "master.gsav", dict(next_mission_id=8, active_missions=[job]))
     contact = dict(
         name=keeper,
         id=2,
@@ -954,10 +958,17 @@ def road_job(world, mission, keeper, surface, *, follow_up="NULL", cities=()):
         ),
         body=dict(torso=dict(hp_cur=43, hp_max=87)),
     )
+    if cat_cabin is not None:
+        player.update(active_mission=7, active_missions=[7], inv=[item("chicken_cage")])
+        job.update(player_id=1, status="in_progress", target=[cat_cabin, 100, 0])
+        chat = contact["chatbin"]
+        chat["missions_assigned"] = chat.pop("missions")
+    character(world / "test.sav", (2410, 2411, 0), turn=43200, **player)
+    write(world / "master.gsav", dict(next_mission_id=8, active_missions=[job]))
     layers = [[["field", 180 * 180]]] * 21
     layers[10] = surface
     write(world / "o.0.0", dict(layers=layers, npcs=[contact], cities=cities))
-    east_road(world, 116)
+    east_road(world, 116, cat_cabin=cat_cabin)
 
 
 def pack_jobs(dest):
@@ -970,6 +981,9 @@ def pack_jobs(dest):
         ["field", 14283],
     ]
     road_job(dest / "cats_road", "ISHERWOOD_CLAIRE_3", "Claire", surface)
+    road_job(
+        dest / "cats_assigned", "ISHERWOOD_CLAIRE_3", "Claire", surface, cat_cabin=111
+    )
     road_job(
         dest / "wolves_road",
         "ISHERWOOD_JESSE_1",

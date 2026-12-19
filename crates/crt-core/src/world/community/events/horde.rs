@@ -5,7 +5,7 @@ use super::super::{Community, NativeReport, NativeTarget, State};
 use super::{EventState, Fingerprint, Goal, Phase, Quest, QuestStatus, Step, World};
 use crate::{random::Random, world::bn_save::choose_spawn, Catalog, Monster, Point, SpawnKind};
 use anyhow::{ensure, Context, Result};
-pub(in crate::world::community) use packs::{is_pack, CatTrip, CATS};
+pub(in crate::world::community) use packs::{is_pack, CatTrip, OriginalCats, CATS};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -384,13 +384,15 @@ impl<'a> World<'a> {
         &self,
         saved: Option<&State>,
         zones: &mut BTreeMap<&str, Self>,
+        mut generated: usize,
     ) -> Result<usize> {
-        let Some(saved) = saved else { return Ok(0) };
+        let Some(saved) = saved else {
+            return Ok(generated);
+        };
         let Some(events) = saved.events.as_ref() else {
             ensure!(saved.cat_trips.is_empty(), "unexpected carrier");
-            return Ok(0);
+            return Ok(generated);
         };
-        let mut total = 0;
         for (job, book) in events.hordes.iter().map(|b| (JOB, b)).chain(
             events
                 .packs
@@ -398,9 +400,9 @@ impl<'a> World<'a> {
                 .flatten()
                 .map(|(job, b)| (job.as_str(), b)),
         ) {
-            total += self.restore_spawn_book(job, book, events, zones)?;
+            generated += self.restore_spawn_book(job, book, events, zones)?;
         }
-        total
+        generated
             .checked_sub(self.restore_cat_trips(saved, zones)?)
             .context("incorrect carrier count")
     }

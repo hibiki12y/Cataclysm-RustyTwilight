@@ -2,19 +2,26 @@ use super::*;
 use serde_json::json;
 use std::fs;
 
+#[derive(Debug)]
+enum Loadout {
+    Empty,
+    Backpack,
+    AssignedCat,
+}
+
 /// The giver offers one job. The only saved forest is 16 tiles away
 /// and the only Isherwood cabin is 11 tiles away. Each has four submaps.
-fn pack_offer(job: &str, complete: bool, backpack: bool) -> Session<'static> {
+fn pack_session(job: &str, complete: bool, loadout: Loadout) -> Session<'static> {
     let (data, _) = populated_catalog();
     let dir = std::env::temp_dir().join(format!(
-        "crt-offer-{job}-{complete}-{backpack}-{}",
+        "crt-offer-{job}-{complete}-{loadout:?}-{}",
         std::process::id()
     ));
     let maps = dir.join("maps/3.3.0");
     fs::create_dir_all(&maps).unwrap();
     let mut source = json!({"turn":43200,"player":{"id":1,"name":"Explorer","abs_pos":[2410,2411,0],
         "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000}});
-    if backpack {
+    if !matches!(loadout, Loadout::Empty) {
         source["player"]["worn"] = json!([{"typeid":"backpack"}]);
     }
     let mut region = json!({"layers":vec![json!([["field",32400]]);21],
@@ -29,9 +36,20 @@ fn pack_offer(job: &str, complete: bool, backpack: bool) -> Session<'static> {
         ["forest_thick", 1],
         ["field", 14283]
     ]);
-    let master = json!({"next_mission_id":8,"active_missions":[{"uid":7,
+    let mut master = json!({"next_mission_id":8,"active_missions":[{"uid":7,
         "type_id":job,"npc_id":2,"player_id":-1,"status":"yet_to_start",
         "deadline":0,"target_npc_id":-1}]});
+    let assigned = matches!(loadout, Loadout::AssignedCat);
+    if assigned {
+        source["player"]["active_missions"] = json!([7]);
+        source["player"]["inv"] = json!([{"typeid":"chicken_cage"}]);
+        region["npcs"][0]["chatbin"] = json!({"first_topic":"TALK_NPC_EVAC_SURVIVOR",
+            "missions_assigned":[7],"mission_selected":7});
+        let record = &mut master["active_missions"][0];
+        record["player_id"] = json!(1);
+        record["status"] = json!("in_progress");
+        record["target"] = json!([111, 100, 0]);
+    }
     for (file, value) in [
         ("guide.sav", source),
         ("o.0.0", region),
@@ -47,6 +65,9 @@ fn pack_offer(job: &str, complete: bool, backpack: bool) -> Session<'static> {
             }
             chunks.push(json!({"version":30,"coordinates":[2*x+i%2,200+i/2,0],
                 "terrain":[["t_floor",144]]}));
+        }
+        if assigned && x == 111 {
+            chunks[3]["spawns"] = json!([["mon_cat", 1, 8, 10, -1, 7, false, "NONE"]]);
         }
         fs::write(
             maps.join(format!("{x}.100.0.map")),
@@ -83,7 +104,7 @@ fn accepting_a_pack_offer_reveals_just_the_assigned_overmap_tile() {
             ("지정 고양이 찾기", "Find a marked cat"),
         ),
     ] {
-        let mut s = pack_offer(job, true, false);
+        let mut s = pack_session(job, true, Loadout::Empty);
         s.replay("\"m").unwrap();
         for keys in ["", "a"] {
             s.replay(keys).unwrap();
@@ -109,7 +130,7 @@ fn accepting_a_pack_offer_reveals_just_the_assigned_overmap_tile() {
 /// accepting a hotkey or counting an inspection as a paid action.
 #[test]
 fn an_incomplete_cabin_does_not_promise_a_cat_or_a_cage() {
-    let mut s = pack_offer("MISSION_ISHERWOOD_CLAIRE_3", false, false);
+    let mut s = pack_session("MISSION_ISHERWOOD_CLAIRE_3", false, Loadout::Empty);
     s.replay("\"m").unwrap();
     shows(
         &s,
@@ -134,9 +155,36 @@ fn an_incomplete_cabin_does_not_promise_a_cat_or_a_cage() {
 /// Check the exact cage on the return route and release it beside the giver.
 #[test]
 fn the_cage_and_field_keys_follow_the_cat_back_to_the_giver() {
-    let mut s = pack_offer("MISSION_ISHERWOOD_CLAIRE_3", true, true);
+    let mut s = pack_session("MISSION_ISHERWOOD_CLAIRE_3", true, Loadout::Backpack);
     s.replay("\"a.").unwrap();
+    carry_cat_home(s);
+}
+
+/// The real BN mission already owns the cage and a pending submap spawn.
+/// Reach the cabin and carry this cat home without accepting the job again.
+#[test]
+fn an_original_pending_cat_can_be_caught_and_returned() {
+    let s = pack_session("MISSION_ISHERWOOD_CLAIRE_3", true, Loadout::AssignedCat);
+    carry_cat_home(s);
+}
+
+fn carry_cat_home(mut s: Session<'static>) {
     s.replay(&"d".repeat(273)).unwrap();
+    s.replay("m").unwrap();
+    shows(
+        &s,
+        &[(
+            "닭장을 들고 지정 고양이에게 접근",
+            "Approach a marked cat with a cage",
+        )],
+    );
+    screens(&s, |lang, screen| {
+        assert!(
+            !screen.contains("OMT") && !screen.contains(lang.text("보고 가능", "Report ready")),
+            "{screen}"
+        );
+    });
+    s.replay("m").unwrap();
     s.replay(&"s".repeat(10)).unwrap();
     let (_, at, release) = s.mission.cat_action().unwrap();
     assert!(!release);

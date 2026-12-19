@@ -64,6 +64,11 @@ CASES = {
         "w" * 10 + "a" * 273 + '"e."c.',
         ["--seed", "42"],
     ),
+    "cats_assigned": (
+        "d" * 273 + "s" * 10 + '"e.',
+        "w" * 10 + "a" * 273 + '"e."c.',
+        ["--seed", "42"],
+    ),
     "wolves": ('"m', '"d"mc."n', ["--seed", "317"]),
     "cats": ('"m', "c.", ["--seed", "317"]),
     "dog": ('"m', "u.", ["--seed", "317"]),
@@ -1141,7 +1146,9 @@ def check_world(binary, data, directory, source):
             and not continued["monsters"]
         ):
             raise RuntimeError("the forest hunt should only begin on acceptance")
-    if name == "cats_road":
+    if name in {"cats_road", "cats_assigned"}:
+        # The imported assignment has a single pending spawn and no acceptance turn.
+        assigned = name == "cats_assigned"
         (cat,) = continued["monsters"]
 
         def cage(state):
@@ -1153,13 +1160,16 @@ def check_world(binary, data, directory, source):
 
         if not (
             initial["bn_import"]["current_position"] == [2683, 2421, 0]
-            and initial["elapsed_moves"] == 28500
-            and len(initial["monsters"]) == 5
+            and initial["elapsed_moves"] == (28400 if assigned else 28500)
+            and len(initial["monsters"]) == (0 if assigned else 5)
             and all(m["id"] == "mon_cat" for m in initial["monsters"])
             and cage(initial) == cage(continued) == [2]
             and continued["bn_import"]["current_position"] == [2410, 2411, 0]
-            and continued["elapsed_moves"] == 57000
+            and continued["elapsed_moves"] == (56900 if assigned else 57000)
             and cat["id"] == "mon_cat"
+            and cat["hp"] == 12
+            and continued["npcs"][0]["quest"]["native_uid"] == 7
+            and continued["npcs"][0]["quest"]["status"] == "completed"
             and continued["kills"] == 0
             and continued["community_report"]["completed"]
             == "MISSION_ISHERWOOD_CLAIRE_3"
