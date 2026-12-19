@@ -513,3 +513,264 @@ fn charging_from_an_imported_bank_spends_its_saved_reserve_once() {
     assert_eq!(resumed.battery(copy).unwrap().charges, 7);
     assert_eq!(resumed.elapsed_moves(), w.elapsed_moves());
 }
+
+fn native_column() -> Files {
+    let files = Files::new();
+    let mut top = map();
+    top[0]["terrain"] = json!([["t_floor", 65], "t_stairs_down", ["t_floor", 78]]);
+    files.map(&top);
+    let mut cellar = map();
+    cellar[0]["coordinates"] = json!([-1, -1, -1]);
+    cellar[0]["temperature"] = json!(-18);
+    cellar[0]["terrain"] = json!([["t_floor", 66], "t_stairs_up", ["t_floor", 77]]);
+    cellar[0]["fields"] = json!([7, 5, ["fd_smoke", 1, -90]]);
+    cellar[0]["furniture"] = json!([[8, 5, "f_battery"]]);
+    cellar[0]["active_furniture"] = json!([[8,5],["battery",{"stored":734,"max_stored":10000}]]);
+    fs::create_dir_all(files.0.join("maps/-1.-1.-1")).unwrap();
+    fs::write(
+        files.0.join("maps/-1.-1.-1/-1.-1.-1.map"),
+        cellar.to_string(),
+    )
+    .unwrap();
+    let read = |name: &str| -> Value {
+        serde_json::from_str(
+            fs::read_to_string(files.0.join(name))
+                .unwrap()
+                .split_once('\n')
+                .unwrap()
+                .1,
+        )
+        .unwrap()
+    };
+    let mut overmap = read("o.-1.-1");
+    overmap["layers"][9] = json!([["solid_rock", 32399], ["basement", 1]]);
+    overmap["npcs"][0]["abs_pos"][2] = json!(-1);
+    files.write("o.-1.-1", overmap);
+    let mut player = read("test.sav");
+    player["active_monsters"][0]["pos_abs"][2] = json!(-1);
+    files.write("test.sav", player);
+    files
+}
+fn layered(save: &BnSave) -> World<'static> {
+    let mut w = save.build_nearby(data()).unwrap();
+    w.import_bn_save(save).unwrap();
+    w.enable_settlement(save.calendar()).unwrap();
+    w.enable_environment(save.calendar(), 81).unwrap();
+    w.enable_lifecycle(81).unwrap();
+    w.enable_senses(save.calendar()).unwrap();
+    w.enable_layered_floors(None).unwrap();
+    w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+        .unwrap();
+    save.populate_nearby(&mut w).unwrap();
+    w.populate_residents(None, 81).unwrap();
+    w.finish_start_observation().unwrap();
+    w
+}
+
+/// Load both saved maps before deleting the original. Landing one tile
+/// east must retain signed coordinates, climate, owner, cargo and floor data.
+#[test]
+fn native_floor_round_trip_preserves_state_and_ownership() {
+    use crt_core::{overmap::Vertical, FieldKind};
+    let files = native_column();
+    let save = files.load().unwrap();
+    assert_eq!(save.floor_heights(), [-1, 0]);
+    drop(files);
+    let mut w = layered(&save);
+    assert_eq!(w.map().absolute_position(w.player()), Some([-7, -7, 0]));
+    assert_eq!(w.grid().unwrap().stored_kj, 0);
+    assert_eq!(w.npc(1).unwrap().zone, "bn/-1");
+    assert_eq!(
+        w.npc(1).unwrap().quest.as_ref().unwrap().deadline,
+        Some(80000)
+    );
+    assert_eq!(w.vehicle(1).unwrap().zone, "valley");
+    assert_eq!(w.vehicle(2).unwrap().zone, "bn/-1");
+    let cargo = w.vehicle(2).unwrap().cargo[0];
+    assert_ne!(cargo, w.vehicle(1).unwrap().cargo[0]);
+    assert_eq!(w.item_id(w.cargo_item(cargo).unwrap().kind), "rock");
+    assert!(w.can_travel_native(Vertical::Down));
+    w.travel_native(Vertical::Down).unwrap();
+    assert_eq!(w.elapsed_moves(), 100);
+    assert_eq!(w.map().absolute_position(w.player()), Some([-6, -7, -1]));
+    assert_eq!(
+        save.terrain_on_floor(w.player(), w.elevation()),
+        Some("basement")
+    );
+    assert_eq!(w.level_coord().unwrap().z, -1);
+    assert_eq!(w.ambient_light(), 0);
+    assert!(w.sheltered(w.player()));
+    assert_eq!(w.local_temperature_c(), Some(-4.));
+    assert_eq!(w.grid().unwrap().stored_kj, 734);
+    assert_eq!(
+        w.signed_field_age_at(Point { x: 67, y: 65 }, FieldKind::Smoke),
+        Some(-90)
+    );
+    assert_eq!(w.monsters()[0].hp, 41);
+    let mut copy = layered(&save);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    copy.validate_resident_zones().unwrap();
+    copy.validate_vehicle_zones().unwrap();
+    copy.validate_layered_zones().unwrap();
+    assert_eq!(
+        serde_json::to_value(copy.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(w.snapshot().unwrap()).unwrap()
+    );
+    copy.travel_native(Vertical::Up).unwrap();
+    assert_eq!(
+        copy.map().absolute_position(copy.player()),
+        Some([-7, -7, 0])
+    );
+    assert_eq!(copy.grid().unwrap().stored_kj, 0);
+    assert!(copy.monsters().is_empty());
+    copy.travel_native(Vertical::Down).unwrap();
+    assert_eq!(copy.grid().unwrap().stored_kj, 734);
+    assert_eq!(copy.vehicle(2).unwrap().cargo, [cargo]);
+    assert_eq!(copy.npcs().count(), 1);
+}
+
+/// Damaged normalized columns must not allocate unconstrained maps, accept
+/// gaps or silently lose a parked vehicle, a floor or its starting data.
+#[test]
+fn damaged_floor_sets_are_rejected_atomically() {
+    let files = native_column();
+    let save = files.load().unwrap();
+    let initial = layered(&save);
+    for (path, val) in [
+        ("/floors/0/origin/2", json!(-2)),
+        ("/floors/0/origin/0", json!(-96)),
+        ("/floors/0/conditions", Value::Null),
+        ("/floors/0/actors/residents/0/follows", json!(true)),
+    ] {
+        let mut v = serde_json::to_value(&save).unwrap();
+        *v.pointer_mut(path).unwrap() = val;
+        assert!(
+            serde_json::from_value::<BnSave>(v)
+                .unwrap()
+                .validate()
+                .is_err(),
+            "{path}"
+        );
+    }
+    let mut v = serde_json::to_value(&save).unwrap();
+    v["floors"] = json!(vec![v["floors"][0].clone(); 21]);
+    assert!(serde_json::from_value::<BnSave>(v)
+        .unwrap()
+        .validate()
+        .is_err());
+    let ss = serde_json::to_value(initial.snapshot().unwrap()).unwrap();
+    let mut changed = ss.clone();
+    changed["vehicles"]["vehicles"][1]["prototype"] = json!("car");
+    assert!(layered(&save)
+        .restore_snapshot(
+            &serde_json::from_value(changed).unwrap(),
+            |_| unreachable!()
+        )
+        .is_err());
+    for path in ["/zones", "/vehicles/vehicles", "/community/npcs"] {
+        let mut v = ss.clone();
+        v.pointer_mut(path).unwrap().as_array_mut().unwrap().pop();
+        let mut candidate = layered(&save);
+        assert!(
+            candidate
+                .restore_snapshot(&serde_json::from_value(v).unwrap(), |_| unreachable!())
+                .is_err(),
+            "{path}"
+        );
+        assert_eq!(
+            serde_json::to_value(candidate.snapshot().unwrap()).unwrap(),
+            ss
+        );
+    }
+}
+
+/// A missing counterpart never synthesizes a map. An existing one under
+/// a vehicle must also refuse the transition before the player is charged.
+#[test]
+fn missing_and_blocked_native_landings_are_free() {
+    use crt_core::overmap::Vertical;
+    let files = native_column();
+    let path = files.0.join("maps/-1.-1.-1/-1.-1.-1.map");
+    let mut lower: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    lower[0]["vehicles"][0]["posx"] = json!(6);
+    lower[0]["vehicles"][0]["posy"] = json!(5);
+    fs::write(&path, lower.to_string()).unwrap();
+    for missing in [false, true] {
+        if missing {
+            fs::remove_file(&path).unwrap();
+        }
+        let save = files.load().unwrap();
+        assert_eq!(save.floor_heights().len(), if missing { 1 } else { 2 });
+        let mut w = layered(&save);
+        let before = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        assert!(!w.can_travel_native(Vertical::Down));
+        assert!(!w.can_travel_vertical(Vertical::Down));
+        assert!(w.travel_native(Vertical::Down).is_err());
+        assert_eq!(serde_json::to_value(w.snapshot().unwrap()).unwrap(), before);
+    }
+}
+
+/// A two-way ladder must discover both sides. The upper landing is in a
+/// different submap of the same overmap tile. No mapgen fallback is available.
+#[test]
+fn native_ladder_joins_both_sides_and_respects_tile_boundaries() {
+    use crt_core::overmap::Vertical;
+    let files = native_column();
+    let mut center = map();
+    center[0]["terrain"] = json!([["t_floor", 65], "t_ladder_up_down", ["t_floor", 78]]);
+    files.map(&center);
+    let dir = files.0.join("maps/-1.-1.1");
+    fs::create_dir_all(&dir).unwrap();
+    let top = json!([{"version":30,"coordinates":[-2,-1,1],
+        "terrain":[["t_floor",71],"t_stairs_down",["t_floor",72]]}]);
+    fs::write(dir.join("-1.-1.1.map"), top.to_string()).unwrap();
+    let save = files.load().unwrap();
+    assert_eq!(save.floor_heights(), [-1, 0, 1]);
+    let mut world = layered(&save);
+    assert!(world.can_travel_vertical(Vertical::Down));
+    assert!(world.can_travel_vertical(Vertical::Up));
+    let destination = crt_core::overmap::Frontier::new(71)
+        .travel_vertical(&mut world, &crt_core::MapLibrary::default(), Vertical::Up)
+        .unwrap();
+    assert_eq!(destination.z, 1);
+    assert_eq!(
+        world.map().absolute_position(world.player()),
+        Some([-13, -7, 1])
+    );
+    let mut restored = layered(&save);
+    restored
+        .restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    for z in [0, -1] {
+        restored.travel_native(Vertical::Down).unwrap();
+        assert_eq!(restored.elevation(), z);
+    }
+    fs::remove_file(dir.join("-1.-1.1.map")).unwrap();
+    let mut far = top;
+    far[0]["coordinates"][0] = json!(-3);
+    fs::write(dir.join("-2.-1.1.map"), far.to_string()).unwrap();
+    let save = files.load().unwrap();
+    assert_eq!(save.floor_heights(), [-1, 0]);
+    assert!(!layered(&save).can_travel_vertical(Vertical::Up));
+}
+
+/// Earlier normalized saves encoded only the start map. They must retain
+/// the old simulation elevation even if the BN survivor came from upstairs.
+#[test]
+fn older_neighborhoods_keep_their_original_single_floor_simulation() {
+    let files = Files::new();
+    let mut old = serde_json::to_value(files.load().unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("floors").unwrap();
+    old["nearby"]["origin"][2] = json!(3);
+    old["position"][2] = json!(3);
+    let save: BnSave = serde_json::from_value(old).unwrap();
+    let mut w = layered(&save);
+    assert_eq!(w.elevation(), 0);
+    assert_eq!(w.map().absolute_position(w.player()), None);
+    assert_eq!(save.world_position(w.player()), Some([-7, -7, 3]));
+    assert!(save.world_info().unwrap().get("floors").is_none());
+    assert_eq!(w.visited_zones().count(), 1);
+    w.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+}

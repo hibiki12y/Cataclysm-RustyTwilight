@@ -42,6 +42,8 @@ pub struct BnSave {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     nearby: Option<nearby::Nearby>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    floors: Option<Vec<nearby::Nearby>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<progress::Progress>,
     warnings: BTreeSet<String>,
 }
@@ -463,6 +465,7 @@ impl BnSave {
         let save = Self {
             version,
             nearby: None,
+            floors: None,
             turn,
             name: player.name,
             position: player.abs_pos,
@@ -565,9 +568,9 @@ impl BnSave {
                 && (-200..=250).contains(&self.stimulant),
             "invalid imported BN needs"
         );
-        if let Some(area) = &self.nearby {
-            area.validate(self.position.context("missing BN world location")?)?;
-            let mut remaining = nearby::MAX_ITEMS;
+        self.validate_floor_set()?;
+        let mut remaining = nearby::MAX_ITEMS;
+        for area in self.native_areas() {
             for vehicle in &area.fleet {
                 gear(&vehicle.cargo, &mut remaining, 0)?;
             }

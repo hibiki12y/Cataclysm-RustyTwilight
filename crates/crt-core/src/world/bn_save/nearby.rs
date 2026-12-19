@@ -2,6 +2,7 @@
 //! stack coordinates so restoring a CRT save never depends on the BN world.
 mod actors;
 mod fixtures;
+mod floors;
 mod source;
 mod vehicles;
 use super::{BnSave, Inventory, StartingItem, World, LIMIT};
@@ -33,6 +34,8 @@ pub(super) struct Nearby {
 #[serde(deny_unknown_fields)]
 struct Chunk {
     at: Point,
+    #[serde(default, skip_serializing_if = "zero")]
+    temperature: i16,
     terrain: Vec<(String, u16)>,
     furniture: Vec<(u16, u16, String)>,
 }
@@ -44,8 +47,14 @@ enum Run {
     Repeated(String, u16),
 }
 
+fn zero(n: &i16) -> bool {
+    *n == 0
+}
+
 #[derive(Deserialize)]
 struct Raw {
+    #[serde(default)]
+    temperature: i16,
     version: u8,
     coordinates: Abs,
     terrain: Vec<Run>,
@@ -123,8 +132,12 @@ impl Nearby {
         Ok(seen)
     }
 
-    pub(super) fn validate(&self, player: Abs) -> Result<()> {
-        ensure!(self.origin == origin(player)?, "BN world origin mismatch");
+    fn validate(&self, player: Abs, starting: bool) -> Result<()> {
+        let [x, y, z] = self.origin;
+        ensure!(
+            [x, y, z] == origin([player[0], player[1], z])? && (!starting || z == player[2]),
+            "BN world origin mismatch"
+        );
         let seen = self.validate_chunks()?;
         let saved = |p: Point| {
             seen.contains(&Point {
@@ -133,7 +146,7 @@ impl Nearby {
             })
         };
         ensure!(
-            self.local(player).is_some_and(saved),
+            !starting || self.local(player).is_some_and(saved),
             "BN player submap was not saved"
         );
         if let Some(initial) = &self.conditions {
@@ -154,7 +167,12 @@ impl Nearby {
         Ok(())
     }
 
-    fn read(source: &mut Source, player: Abs, inventory: &mut Inventory<'_>) -> Result<Self> {
+    fn read(
+        source: &mut Source,
+        player: Abs,
+        inventory: &mut Inventory<'_>,
+        starting: bool,
+    ) -> Result<Option<Self>> {
         let [ox, oy, z] = origin(player)?;
         let mut area = Self {
             origin: [ox, oy, z],
@@ -200,6 +218,7 @@ impl Nearby {
                     area.chunks.push(Chunk {
                         at,
                         terrain,
+                        temperature: sm.temperature,
                         furniture: sm.furniture,
                     });
                     for vehicle in sm.vehicles {
@@ -225,16 +244,19 @@ impl Nearby {
         }
         conditions.fields.sort_unstable_by_key(LoadedField::key);
         area.conditions = Some(conditions);
-        area.validate(player)?;
+        if !starting && area.chunks.is_empty() {
+            return Ok(None);
+        }
+        area.validate(player, starting)?;
         if area.chunks.len() < 100 {
             inventory
                 .warnings
                 .insert("Unsaved submaps are blocked with rock.".into());
         }
-        Ok(area)
+        Ok(Some(area))
     }
 
-    fn map<'a>(&self, data: &'a Catalog) -> Result<Map<'a>> {
+    fn map<'a>(&self, data: &'a Catalog, native: bool) -> Result<Map<'a>> {
         let index = |p: Point| usize::from(p.y) * usize::from(SIDE) + usize::from(p.x);
         let mut cells = vec![
             Cell {
@@ -262,6 +284,18 @@ impl Nearby {
             }
         }
         let mut map = Map::from_cells(data, SIDE, SIDE, cells);
+        if native {
+            map.set_elevation(i8::try_from(self.origin[2])?);
+            map.native = Some(std::sync::Arc::new(crate::map::NativeFloor {
+                origin: self.origin,
+                offsets: self
+                    .chunks
+                    .iter()
+                    .filter(|c| c.temperature != 0)
+                    .map(|c| ((c.at.x / SUB, c.at.y / SUB), c.temperature))
+                    .collect(),
+            }));
+        }
         if let Some(state) = &self.conditions {
             map.set_conditions(state)?;
         }
@@ -286,7 +320,7 @@ impl BnSave {
         );
         save.warnings
             .retain(|w| !w.starts_with("Only the survivor is transferred."));
-        save.warnings.insert("Only the current 5x5 overmap neighborhood and floor are imported. Traps and world history are omitted. Batteries share a local grid.".into());
+        save.warnings.insert("Only saved floors linked by matching stairs or ladders in the 5x5 neighborhood are imported. Traps and world history are omitted. Batteries share a grid on each floor.".into());
         let player = save
             .position
             .context("BN world import requires player.abs_pos")?;
@@ -295,9 +329,19 @@ impl BnSave {
             warnings: &mut save.warnings,
             remaining: MAX_ITEMS,
         };
-        let mut area = Nearby::read(&mut source, player, &mut inventory)?;
-        area.read_actors(&mut source, &body, save.turn, data, &mut save.warnings)?;
+        let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
+            .context("missing BN starting floor")?;
+        let mut floors = area.connected_floors(&mut source, player, &mut inventory)?;
+        area.read_actors(
+            &mut floors,
+            &mut source,
+            &body,
+            save.turn,
+            data,
+            &mut save.warnings,
+        )?;
         save.nearby = Some(area);
+        save.floors = Some(floors);
         save.validate()?;
         let mut preview = save.build_nearby(data)?;
         preview.enable_vehicles(data.vehicle_catalog()?, save.calendar())?;
@@ -350,6 +394,9 @@ impl BnSave {
             info["batteries"] = json!(initial.batteries.len());
             info["stored_kj"] = json!(initial.stored_kj());
         }
+        if self.includes_floors() {
+            info["floors"] = json!(self.floor_heights());
+        }
         Some(info)
     }
     /// Reconstruct the immutable starting map before applying CRT deltas.
@@ -359,31 +406,13 @@ impl BnSave {
         let at = area
             .local(self.position.context("no BN position")?)
             .context("BN player outside map")?;
-        let mut world = World::new(area.map(data)?, at)?;
-        for (pos, items) in &area.ground {
-            world.place_bn_stack(*pos, items)?;
-        }
-        for (pos, id, hp) in &area.actors.monsters {
-            world.spawn_monster(*pos, id)?;
-            let monster = world.zombies.last_mut().context("missing BN monster")?;
-            ensure!(*hp <= monster.hp, "invalid BN monster health");
-            monster.hp = *hp;
-        }
-        Ok(world)
+        area.world(area.map(data, self.includes_floors())?, at)
     }
     /// Populate the confirmed terrain once survivor and campaign rules exist.
     pub fn populate_nearby(&self, world: &mut World<'_>) -> Result<()> {
         self.validate()?;
-        let area = self.nearby.as_ref().context("no BN world")?;
         let mut next = world.clone();
-        next.enable_bn_residents(&area.actors.residents)?;
-        let fleet = area
-            .fleet
-            .iter()
-            .enumerate()
-            .map(|(i, car)| car.materialize(&mut next, i as u32 + 1))
-            .collect::<Result<_>>()?;
-        next.import_bn_fleet(fleet)?;
+        self.populate_floors(&mut next)?;
         *world = next;
         Ok(())
     }

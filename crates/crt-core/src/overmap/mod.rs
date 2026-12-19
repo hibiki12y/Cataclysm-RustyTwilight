@@ -4,7 +4,7 @@
 mod complex;
 pub use complex::Building;
 mod frontier;
-mod levels;
+pub(crate) mod levels;
 mod terrain;
 
 pub use frontier::{Frontier, FrontierRegion, RegionCoord, RegionKind};

@@ -17,6 +17,11 @@ impl World<'_> {
             .clone();
         ensure!(state.vehicles.is_empty(), "BN fleet requires a new map");
         state.vehicles = vehicles;
+        if self.map.native.is_some() {
+            state
+                .populated
+                .extend(self.visited_zones().map(str::to_owned));
+        }
         self.restore_vehicles(Some(&state))
     }
 
@@ -32,6 +37,18 @@ impl World<'_> {
             saved.rules == fleet.state.rules
                 && saved.assembly == fleet.state.assembly
                 && saved.vehicles.len() <= MAX_VEHICLES
+                && (self.map.native.is_none()
+                    || fleet
+                        .state
+                        .vehicles
+                        .iter()
+                        .enumerate()
+                        .all(|(i, original)| {
+                            saved
+                                .vehicles
+                                .get(i)
+                                .is_some_and(|v| v.prototype == original.prototype)
+                        }))
                 && saved.populated.iter().all(|s| self.zone_map(s).is_some()),
             "invalid vehicle data or zones"
         );

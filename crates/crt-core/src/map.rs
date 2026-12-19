@@ -83,6 +83,13 @@ pub(crate) struct LabFloor {
     pub(crate) offset_f: i8,
 }
 
+/// Native map-square origin and sparse 12×12 submap Fahrenheit offsets.
+#[derive(Clone, Debug)]
+pub(crate) struct NativeFloor {
+    pub(crate) origin: [i32; 3],
+    pub(crate) offsets: std::collections::BTreeMap<(u16, u16), i16>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Map<'a> {
     catalog: &'a Catalog,
@@ -100,6 +107,7 @@ pub struct Map<'a> {
     pub(crate) floor_sections: std::sync::Arc<[crate::overmap::SiteSection]>,
     cells: Vec<Cell<'a>>,
     elevation: i8,
+    pub(crate) native: Option<std::sync::Arc<NativeFloor>>,
     pub(crate) lab: Option<LabFloor>,
     // Only changed cells need their initial value for the map fingerprint.
     originals: std::collections::BTreeMap<usize, Cell<'a>>,
@@ -125,6 +133,7 @@ impl<'a> Map<'a> {
             height,
             cells,
             elevation: 0,
+            native: None,
             lab: None,
             originals: Default::default(),
         }
@@ -134,6 +143,17 @@ impl<'a> Map<'a> {
     /// upper level, air is transparent but cannot support a standing actor.
     pub(crate) fn set_elevation(&mut self, z: i8) {
         self.elevation = z;
+    }
+
+    /// Native imports retain signed map-square coordinates across zone swaps.
+    pub fn absolute_position(&self, point: Point) -> Option<[i32; 3]> {
+        self.at(point)?;
+        let [x, y, z] = self.native.as_ref()?.origin;
+        Some([
+            x.checked_add(i32::from(point.x))?,
+            y.checked_add(i32::from(point.y))?,
+            z,
+        ])
     }
 
     pub fn elevation(&self) -> i8 {

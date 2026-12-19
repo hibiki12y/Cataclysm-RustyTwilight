@@ -78,10 +78,16 @@ impl View {
     pub(super) fn region_title(&self, game: &Mission) -> String {
         if let Some(save) = game.bn_world() {
             let player = game.world.player();
-            if let Some([x, y, z]) = save.world_position(player) {
+            if let Some([x, y, z]) = game
+                .world
+                .map()
+                .absolute_position(player)
+                .or_else(|| save.world_position(player))
+            {
                 return format!(
                     "BN  {}  ({x},{y}) Z{z:+}",
-                    save.world_terrain(player).unwrap_or("?")
+                    save.terrain_on_floor(player, game.world.elevation())
+                        .unwrap_or("?")
                 );
             }
         }
@@ -219,10 +225,13 @@ impl View {
                 for x in 0..5 {
                     let selected = (x, y) == (player.x / 24, player.y / 24);
                     let label = save
-                        .world_terrain(Point {
-                            x: x * 24,
-                            y: y * 24,
-                        })
+                        .terrain_on_floor(
+                            Point {
+                                x: x * 24,
+                                y: y * 24,
+                            },
+                            game.world.elevation(),
+                        )
                         .unwrap_or("?");
                     let cell = format!(
                         "{}{}",
@@ -236,6 +245,9 @@ impl View {
                 lines.push(line);
             }
             lines.push(String::new());
+            if let Some(hint) = self.stair_hint(game) {
+                lines.push(hint.into());
+            }
             lines.push(
                 tr(
                     "@ 현재 위치   ? 지도 없음   M 닫기",

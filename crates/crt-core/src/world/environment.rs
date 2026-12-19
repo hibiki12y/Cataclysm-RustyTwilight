@@ -236,6 +236,18 @@ impl World<'_> {
         if !self.layered_floors_enabled() {
             return None;
         }
+        if let Some(native) = &self.map.native {
+            let offset = *native
+                .offsets
+                .get(&(self.player.x / 12, self.player.y / 12))
+                .unwrap_or(&0);
+            let base_f = if self.elevation() < 0 {
+                42
+            } else {
+                (self.weather()?.temperature_c * 1.8 + 32.) as i32
+            };
+            return Some(((base_f + i32::from(offset) - 32) as f32 / 1.8).round());
+        }
         let offset = self.map.lab.map_or(0, |m| m.offset_f);
         let base_f = if self.elevation() < 0 {
             42

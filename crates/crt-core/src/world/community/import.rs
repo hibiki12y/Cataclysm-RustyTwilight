@@ -82,7 +82,9 @@ impl World<'_> {
         let mut hash = Fingerprint::new();
         hash.record(&(&rules, rows))?;
         rules.hash = hash.finish();
-        self.enable_community(&CommunityCatalog(Arc::new(rules)))?;
+        self.enable_community(&CommunityCatalog(Arc::new(rules)))
+    }
+    pub(in crate::world) fn place_bn_residents(&mut self, rows: &[Resident]) -> Result<()> {
         for row in rows {
             ensure!(
                 row.stock.keys().all(|id| self.trade_base(id).is_some()),

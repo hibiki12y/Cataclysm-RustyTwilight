@@ -50,7 +50,7 @@ const HELP: &str =
   --import-bn SAVE Start a new campaign from a living BN v29 or v30 survivor.
                    Preview with --character-info. World, NPCs and quests start fresh.
                    Save to a separate CRT file. The original is not needed to resume.
-  --import-bn-world SAVE  Import the saved BN neighborhood on the current floor.
+  --import-bn-world SAVE  Import a saved BN neighborhood and its connected floors.
                    Close BN first. SQLite worlds require --features bn-sqlite.
                    Choose manual and automatic slots outside the source directory.
   --list-mods      List installed BN mods. --mod-info ID shows dependencies and audit.
@@ -2005,9 +2005,14 @@ fn report(game: &Mission) -> serde_json::Value {
         }
         if let Some(save) = game.bn_world() {
             let p = game.world.player();
-            if let Some([x, y, z]) = save.world_position(p) {
+            if let Some([x, y, z]) = game
+                .world
+                .map()
+                .absolute_position(p)
+                .or_else(|| save.world_position(p))
+            {
                 result["bn_import"]["current_position"] = json!([x, y, z]);
-                result["region"] = json!({"kind":"bn","x":x.div_euclid(24),"y":y.div_euclid(24),"z":z,"map":save.world_terrain(p)});
+                result["region"] = json!({"kind":"bn","x":x.div_euclid(24),"y":y.div_euclid(24),"z":z,"map":save.terrain_on_floor(p,game.world.elevation())});
             }
         }
         result["exits"] = mission::SIDES.into_iter().filter_map(|dir| {

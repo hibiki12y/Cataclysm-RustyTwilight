@@ -232,11 +232,17 @@ impl<'a> World<'a> {
         s: &WorldSnapshot,
         mut load_zone: impl FnMut(&str) -> Result<Self>,
     ) -> Result<()> {
+        let native = self.map.native.is_some();
         ensure!(
-            self.elapsed_moves == 0 && self.zones.parked.is_empty(),
+            self.elapsed_moves == 0
+                && (self.zones.parked.is_empty() || native && self.active_zone() == "valley"),
             "restore requires a fresh initial world"
         );
         s.check_zones()?;
+        ensure!(
+            !native || self.visited_zones().eq(s.visited_zones()),
+            "changed BN floor set"
+        );
         ensure!(
             s.mods == self.map.catalog().mod_hash(),
             "changed BN mod identities, order or content"
@@ -246,6 +252,9 @@ impl<'a> World<'a> {
             "changed or disabled Lua scripts or stat bonuses"
         );
         let mut next = self.clone();
+        if native {
+            next.zones = Default::default();
+        }
         next.restore_player(s)?;
         next.restore_magic(s.magic.as_ref())?;
         next.restore_bionics(s.bionics.as_ref(), s.inventory.last_id)?;
@@ -263,7 +272,9 @@ impl<'a> World<'a> {
         // after the total tile budget and all native spawn tables are known.
         let mut generated_zones = std::collections::BTreeMap::new();
         for area in &s.zones {
-            let initial = if area.id == "valley" {
+            let initial = if native {
+                self.native_source(&area.id)?
+            } else if area.id == "valley" {
                 self.clone()
             } else {
                 #[cfg(not(feature = "lua"))]
@@ -347,6 +358,9 @@ impl<'a> World<'a> {
             "invalid kill count"
         );
         next.kills = s.kills;
+        if native {
+            next.validate_native_floors()?;
+        }
         next.restore_community(s.community.as_ref())?;
         next.restore_vehicles(s.vehicles.as_ref())?;
         next.restore_feedback(s)?;

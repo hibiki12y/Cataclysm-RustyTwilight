@@ -29,6 +29,15 @@ impl LevelCoord {
     }
     /// Scenario staircases occupy the valley column while retaining their
     /// own identifiers, independently of the shelter's basement.
+    pub(crate) fn on_map(id: &str, map: &Map) -> Option<Self> {
+        if map.native.is_some() {
+            return Some(Self {
+                region: RegionCoord::VALLEY,
+                z: map.elevation(),
+            });
+        }
+        Self::travel_zone(id)
+    }
     pub(crate) fn travel_zone(id: &str) -> Option<Self> {
         if let Some(depth) = SiteStairs::lab_depth(id) {
             Some(Self {
@@ -64,7 +73,7 @@ impl Vertical {
             Self::Down => -1,
         }
     }
-    pub(super) fn opposite(self) -> Self {
+    pub(crate) fn opposite(self) -> Self {
         match self {
             Self::Up => Self::Down,
             Self::Down => Self::Up,
@@ -151,12 +160,22 @@ impl World<'_> {
     }
 
     pub fn level_coord(&self) -> Option<LevelCoord> {
+        if self.map().native.is_some() {
+            return LevelCoord::on_map(self.active_zone(), self.map());
+        }
         LevelCoord::from_zone_id(self.active_zone())
     }
 
     /// Check the live square before generating a destination. A blocked
     /// landing can still prevent an otherwise valid transition.
     pub fn can_travel_vertical(&self, dir: Vertical) -> bool {
+        if self.map().native.is_some() {
+            return self.can_travel_native(dir);
+        }
+        self.can_start_vertical(dir)
+    }
+
+    pub(crate) fn can_start_vertical(&self, dir: Vertical) -> bool {
         self.hp() > 0
             && self.active_explosives().is_empty()
             && self.boarded_vehicle().is_none()
@@ -176,6 +195,10 @@ impl World<'_> {
     /// Accept exactly the lower zone selected by the regenerated start, with
     /// both original landings intact. Other floors must still form complete columns.
     pub fn validate_site_zones(&self, stairs: Option<&SiteStairs>) -> Result<()> {
+        if self.map().native.is_some() {
+            ensure!(stairs.is_none(), "native maps cannot use generated stairs");
+            return self.validate_native_floors();
+        }
         if let Some(pair) = stairs {
             for (id, at, dir) in [
                 ("valley", pair.down, Vertical::Down),
@@ -229,7 +252,7 @@ impl World<'_> {
     }
 }
 
-pub(super) fn closest(
+pub(crate) fn closest(
     map: &Map<'_>,
     origin: Point,
     dir: Vertical,
@@ -343,6 +366,10 @@ impl Frontier {
         maps: &MapLibrary,
         dir: Vertical,
     ) -> Result<LevelCoord> {
+        if world.map().native.is_some() {
+            world.travel_native(dir)?;
+            return world.level_coord().context("missing native destination");
+        }
         ensure!(
             world.can_travel_vertical(dir),
             "no accessible stairs in that direction"

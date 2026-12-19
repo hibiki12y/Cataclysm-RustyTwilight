@@ -228,6 +228,8 @@ impl Start<'_> {
                     || (self.campaign_rules >= CampaignRules::Neighborhood
                         && save.includes_conditions()
                             == (self.campaign_rules >= CampaignRules::NativeConditions)
+                        && save.includes_floors()
+                            == (self.campaign_rules >= CampaignRules::NativeFloors)
                         && self.quest_giver.is_none()
                         && self.quest_id.is_none()
                         && self.site.is_none()

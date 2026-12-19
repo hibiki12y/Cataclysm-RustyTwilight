@@ -113,6 +113,7 @@ fn assignments(
 impl Nearby {
     pub(super) fn read_actors(
         &mut self,
+        floors: &mut [Nearby],
         source: &mut Source,
         body: &Value,
         turn: u32,
@@ -120,7 +121,10 @@ impl Nearby {
         warnings: &mut BTreeSet<String>,
     ) -> Result<()> {
         let mut jobs = assignments(source, body, turn, warnings)?;
-        let [ox, oy, z] = self.origin;
+        let [ox, oy, start] = self.origin;
+        let mut areas = std::iter::once(self)
+            .chain(floors.iter_mut())
+            .collect::<Vec<_>>();
         let (x0, y0) = (ox / 24, oy / 24);
         for my in y0.div_euclid(180)..=(y0 + 4).div_euclid(180) {
             for mx in x0.div_euclid(180)..=(x0 + 4).div_euclid(180) {
@@ -128,28 +132,35 @@ impl Nearby {
                     continue;
                 };
                 let region: Region = decode(&bytes)?;
-                let layer = region
-                    .layers
-                    .get((z + 10) as usize)
-                    .context("missing BN overmap floor")?;
-                let mut index = 0;
-                for (id, n) in layer {
-                    ensure!(
-                        valid_id(id) && *n > 0 && *n <= 32400 - index,
-                        "invalid BN overmap run"
-                    );
-                    for i in index..index + *n {
-                        let dx = mx * 180 + (i % 180) as i32 - x0;
-                        let dy = my * 180 + (i / 180) as i32 - y0;
-                        if (0..5).contains(&dx) && (0..5).contains(&dy) {
-                            self.actors.labels.insert((dy * 5 + dx) as u8, id.clone());
+                for area in &mut areas {
+                    let z = area.origin[2];
+                    let layer = region
+                        .layers
+                        .get((z + 10) as usize)
+                        .context("missing BN overmap floor")?;
+                    let mut index = 0;
+                    for (id, n) in layer {
+                        ensure!(
+                            valid_id(id) && *n > 0 && *n <= 32400 - index,
+                            "invalid BN overmap run"
+                        );
+                        for i in index..index + *n {
+                            let dx = mx * 180 + (i % 180) as i32 - x0;
+                            let dy = my * 180 + (i / 180) as i32 - y0;
+                            if (0..5).contains(&dx) && (0..5).contains(&dy) {
+                                area.actors.labels.insert((dy * 5 + dx) as u8, id.clone());
+                            }
                         }
+                        index += *n;
                     }
-                    index += *n;
+                    ensure!(index == 32400, "incomplete BN overmap");
                 }
-                ensure!(index == 32400, "incomplete BN overmap");
                 for n in region.npcs {
-                    let Some(position) = self.local(field(&n, "abs_pos")?) else {
+                    let abs = field(&n, "abs_pos")?;
+                    let Some((area, position)) = areas
+                        .iter_mut()
+                        .find_map(|area| area.local(abs).map(|pos| (area, pos)))
+                    else {
                         continue;
                     };
                     let (cur, max): (u16, u16) = (
@@ -183,7 +194,11 @@ impl Nearby {
                             }
                         }
                     }
-                    self.actors.residents.push(Resident {
+                    let follows = attitude == 3 && area.origin[2] == start;
+                    if attitude == 3 && !follows {
+                        warnings.insert("Followers on other floors guard their original position until recruited.".into());
+                    }
+                    area.actors.residents.push(Resident {
                         id,
                         position,
                         name: field(&n, "name")?,
@@ -193,7 +208,7 @@ impl Nearby {
                         strength: field(&n, "str_max")?,
                         health: [cur, max],
                         hostile: attitude == 10,
-                        follows: attitude == 3,
+                        follows,
                         stock,
                         job: jobs.remove(&id),
                     });
@@ -203,7 +218,7 @@ impl Nearby {
         if !jobs.is_empty() {
             warnings.insert("BN missions without a local giver were omitted.".into());
         }
-        if !self.actors.residents.is_empty() {
+        if areas.iter().any(|area| !area.actors.residents.is_empty()) {
             warnings.insert("NPCs use torso health, tradeable whole items and active assignments. Other NPC equipment, needs and dialogue progress reset.".into());
         }
         let monsters: Vec<Monster> = body
@@ -212,7 +227,10 @@ impl Nearby {
             .transpose()?
             .unwrap_or_default();
         for m in monsters {
-            let Some(pos) = self.local(m.pos_abs) else {
+            let Some((area, pos)) = areas
+                .iter_mut()
+                .find_map(|area| area.local(m.pos_abs).map(|pos| (area, pos)))
+            else {
                 continue;
             };
             if m.dead || m.hallucination {
@@ -222,9 +240,9 @@ impl Nearby {
                 warnings.insert("Friendly BN monsters were omitted.".into());
                 continue;
             }
-            self.actors.monsters.push((pos, m.typeid, m.hp.try_into()?));
+            area.actors.monsters.push((pos, m.typeid, m.hp.try_into()?));
         }
-        if !self.actors.monsters.is_empty() {
+        if areas.iter().any(|area| !area.actors.monsters.is_empty()) {
             warnings.insert("Local active monsters keep their species and health. Effects and attack timers reset.".into());
         }
         Ok(())

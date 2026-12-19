@@ -2,7 +2,7 @@
 //! reflection, view into an unseen floor, or portable light left behind.
 use super::{distance, field, square, Field, Noise, Signal, World, SECOND};
 use crate::{
-    overmap::{LevelCoord, SiteStairs, Vertical},
+    overmap::{LevelCoord, Overmap, SiteStairs, Vertical},
     Map, Point,
 };
 use anyhow::{ensure, Result};
@@ -33,13 +33,16 @@ impl Passage {
 
     fn open(&self, upper: &Map<'_>, lower: &Map<'_>) -> bool {
         let (Some(a), Some(b)) = (
-            LevelCoord::travel_zone(&self.upper),
-            LevelCoord::travel_zone(&self.lower),
+            LevelCoord::on_map(&self.upper, upper),
+            LevelCoord::on_map(&self.lower, lower),
         ) else {
             return false;
         };
         let scenario = SiteStairs::lab_depth(&self.lower).is_some();
-        if a.neighbor(Vertical::Down) != Some(b)
+        if upper.native.is_some() != lower.native.is_some()
+            || upper.native.is_some()
+                && Overmap::sector_of(self.down) != Overmap::sector_of(self.up)
+            || a.neighbor(Vertical::Down) != Some(b)
             || (self.upper != "valley" && scenario != SiteStairs::lab_depth(&self.upper).is_some())
         {
             return false;
@@ -92,10 +95,10 @@ impl World<'_> {
         }
         let Some((exit, entry)) = gates else { return };
         let old = self.active_zone();
-        let Some(a) = LevelCoord::travel_zone(old) else {
+        let Some(a) = LevelCoord::on_map(old, &self.map) else {
             return;
         };
-        let Some(b) = LevelCoord::travel_zone(id) else {
+        let Some(b) = LevelCoord::on_map(id, dest) else {
             return;
         };
         let (upper, lower, down, up, top, bottom) = match a.z.cmp(&b.z) {

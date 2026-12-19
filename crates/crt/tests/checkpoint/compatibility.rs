@@ -1036,3 +1036,52 @@ fn rpg_class_menu_survives_a_process_boundary() {
     );
     crt.reject(&["--load", "class.json", "--replay", ""]);
 }
+
+/// Start below ground and delete the source. A trip to the surface and
+/// back in separate clients must keep signed coordinates and the restart.
+#[test]
+fn bn_world_keeps_a_below_ground_start_and_connected_surface() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("world");
+    fs::create_dir_all(&dir).unwrap();
+    let path = "world/source.sav";
+    let source = write_survivor(&crt, path);
+    let mut player: Value = serde_json::from_str(source.split_once('\n').unwrap().1).unwrap();
+    player["player"]["abs_pos"][2] = json!(-1);
+    fs::write(crt.dir.join(path), format!("# version 30\n{player}")).unwrap();
+    for (z, stair) in [(-1, "t_stairs_up"), (0, "t_stairs_down")] {
+        let sm = json!([{"coordinates":[-2,5,z],"version":30,
+            "terrain":[["t_floor",4],stair,["t_floor",139]]}]);
+        let maps = dir.join(format!("maps/-1.0.{z}"));
+        fs::create_dir_all(&maps).unwrap();
+        fs::write(maps.join(format!("-1.2.{z}.map")), sm.to_string()).unwrap();
+    }
+    let start = crt.replay(&["--import-bn-world", path, "--replay", "", "--save", SAVE]);
+    assert_eq!(start["bn_import"]["world"]["floors"], json!([-1, 0]));
+    assert_eq!(start["bn_import"]["current_position"], json!([-20, 60, -1]));
+    assert_eq!(start["region"]["z"], -1);
+    assert_eq!(start["stairs"], json!({"up":true,"down":false}));
+    assert_eq!(start["local_temperature_c"], 6.);
+    assert_eq!(start["senses"]["ambient_light"], 0);
+    fs::remove_dir_all(dir).unwrap();
+    let above = crt.replay(&["--load", SAVE, "--replay", "]", "--save", "above.json"]);
+    assert_eq!(above["region"]["z"], 0);
+    assert_eq!(above["bn_import"]["current_position"], json!([-20, 60, 0]));
+    assert_eq!(above["stairs"], json!({"up":false,"down":true}));
+    assert_eq!(above["elapsed_moves"], 100);
+    assert_eq!(above, crt.replay(&["--load", "above.json", "--replay", ""]));
+    let back = crt.replay(&[
+        "--load",
+        "above.json",
+        "--replay",
+        "[",
+        "--save",
+        "back.json",
+    ]);
+    assert_eq!(
+        back["bn_import"]["current_position"],
+        start["bn_import"]["current_position"]
+    );
+    assert_eq!(back["elapsed_moves"], 200);
+    assert_eq!(start, crt.replay(&["--load", "back.json", "--replay", "r"]));
+}

@@ -32,8 +32,8 @@ pub(in crate::world::lifecycle) struct Pursuit {
 impl Pursuit {
     fn connects(&self, world: &World<'_>, from: &str, src: &Map<'_>, dst: &Map<'_>) -> bool {
         let (Some(a), Some(b)) = (
-            LevelCoord::travel_zone(from),
-            LevelCoord::travel_zone(&self.to),
+            LevelCoord::on_map(from, src),
+            LevelCoord::on_map(&self.to, dst),
         ) else {
             return false;
         };

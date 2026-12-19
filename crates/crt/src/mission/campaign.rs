@@ -69,8 +69,9 @@ pub enum CampaignRules {
     CombatEffects,
     Purification,
     WeaponAttacks,
-    #[default]
     NativeConditions,
+    #[default]
+    NativeFloors,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -377,8 +378,12 @@ impl Mission<'_> {
         let Some(c) = &self.campaign else {
             return false;
         };
-        if c.imported
-            || !self.levels_enabled()
+        if c.imported {
+            return c.rules >= CampaignRules::NativeFloors
+                && !self.phase.finished()
+                && self.world.can_travel_native(dir);
+        }
+        if !self.levels_enabled()
             || self.world.boarded_vehicle().is_some()
             || self.phase.finished()
             || !self.world.active_explosives().is_empty()
@@ -449,7 +454,9 @@ impl Mission<'_> {
     fn change_floor(&mut self, dir: Vertical) -> Result<()> {
         let c = self.campaign.as_ref().context("no campaign")?;
         let before = self.world.elapsed_moves();
-        if let Some(stairs) = c.stairs().filter(|s| s.matches_vertical(&self.world, dir)) {
+        if c.imported {
+            self.world.travel_native(dir)?;
+        } else if let Some(stairs) = c.stairs().filter(|s| s.matches_vertical(&self.world, dir)) {
             stairs.travel(&mut self.world)?;
         } else if let Some(stairs) = c.stairs().filter(|s| s.matches_lab(&self.world, dir)) {
             stairs.travel_lab(&mut self.world, c.maps, dir)?;
