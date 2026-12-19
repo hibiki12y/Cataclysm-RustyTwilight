@@ -1,3 +1,4 @@
+pub(crate) mod conditions;
 mod route;
 mod snapshot;
 
@@ -88,6 +89,7 @@ pub struct Map<'a> {
     width: u16,
     height: u16,
     pub(crate) initial_fields: Vec<FieldPlacement>,
+    pub(crate) conditions: Option<std::sync::Arc<conditions::Conditions>>,
     // A standalone map or a scenario projected onto the valley. Connected
     // buildings keep all sections on the corresponding Building floor.
     pub(crate) section: Option<crate::overmap::SiteSection>,
@@ -114,6 +116,7 @@ impl<'a> Map<'a> {
         Self {
             catalog,
             initial_fields: Vec::new(),
+            conditions: None,
             section: None,
             section_seed: None,
             assignment: None,

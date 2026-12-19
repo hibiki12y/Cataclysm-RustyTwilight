@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.54.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.55.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -709,6 +709,19 @@ cargo run --quiet --locked -- --load staff-v054.json --replay '.'
 
 BN의 상속 관계를 풀면 무기 40종에서 공격 60개를 읽고, 57개가 무기의 실제 사거리에 들어옵니다. [무기 검사](crt-core/tests/weapon_attacks.rs)는 거리, 방어구 관통과 내구도를 확인합니다. 같은 종류의 다른 실물로 바꿔 들면 선택을 해제합니다.
 
+## 저장된 불과 연기 확인하기
+
+`station`을 BN 월드 폴더로, 파일 이름을 실제 생존자의 것으로 바꾸세요. 아래 예제는 북쪽 두 칸과 동쪽 한 칸에 불과 연기가 함께 있는 월드에서 실행했습니다.
+
+```sh
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'station/#Q1JUIEV4cGxvcmVy.sav' --replay 'w' --save smoke-v055.json
+cargo run --quiet --locked -- --load smoke-v055.json --replay 'wd'
+```
+
+칸의 세기는 `fields`, 경과 시간은 `field_ages`에 나옵니다. 예제에 쓰인 지점에는 세기 2의 불과 세기 1의 연기가 있고 축전지에는 734kJ가 남아 있습니다.
+
+[월드 검사](crt-core/tests/bn_world.rs)는 불·연기·독가스·핵가스·거미줄·곰팡이 포자의 위치와 세기, 음수로 저장된 시간과 물품에 남은 전력을 확인합니다. 읽지 못한 필드는 `bn_import.warnings`에 남깁니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1287,7 +1300,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.54.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.53.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.55.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.54.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

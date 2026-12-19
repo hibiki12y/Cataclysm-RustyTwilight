@@ -260,3 +260,256 @@ fn sqlite_import_is_read_only_bounded_and_equivalent_to_files() {
         assert!(f.load().is_err());
     }
 }
+fn in_atmosphere(save: &BnSave) -> World<'static> {
+    let mut world = start(save);
+    world.enable_settlement(save.calendar()).unwrap();
+    world.enable_environment(save.calendar(), 42).unwrap();
+    world
+}
+
+fn powered_map() -> Value {
+    let mut input = map();
+    input[0]["furniture"] = json!([[7, 5, "f_chair"], [7, 6, "f_battery"], [8, 6, "f_battery"]]);
+    input[0]["active_furniture"] = json!([
+        [7,6], ["battery",{"last_updated":50, "stored":734, "max_stored":10000}],
+        [8,6], ["battery",{"stored":1266, "max_stored":10000}], [7,5], [null]
+    ]);
+    input[0]["fields"] = json!([
+        8,7,["fd_fungal_haze",1,0, "fd_web",2,7],
+        6,6,["fd_blood",1,3, {"electricity_conducted":false},
+            "fd_fire",2,-133, "fd_smoke",1,15,{}],
+        4,7,["fd_nuke_gas",1,11, "fd_toxic_gas",3,7]
+    ]);
+    input
+}
+
+/// Native ages already describe the saved intensity. Check a fuelled fire,
+/// a co-located cloud and two partly charged banks after removing the source.
+#[test]
+fn native_fields_and_storage_are_live_after_reload() {
+    use crt_core::FieldKind::*;
+    let f = Files::new();
+    f.map(&powered_map());
+    let save = f.load().unwrap();
+    assert!(save.includes_conditions());
+    assert!(save
+        .warnings()
+        .iter()
+        .any(|w| w.contains("Unsupported field")));
+    let info = save.world_info().unwrap();
+    assert_eq!(info["fields"], 6);
+    assert_eq!(info["batteries"], 2);
+    assert_eq!(info["stored_kj"], 2000);
+    drop(f);
+    let save: BnSave = serde_json::from_slice(&serde_json::to_vec(&save).unwrap()).unwrap();
+    let mut w = in_atmosphere(&save);
+    assert_eq!(w.grid().unwrap().capacity_kj, 20000);
+    assert_eq!(w.grid().unwrap().stored_kj, 2000);
+    for (x, y, kind, n, age) in [
+        (66, 66, Fire, 2, -133),
+        (66, 66, Smoke, 1, 15),
+        (64, 67, NuclearGas, 1, 11),
+        (64, 67, ToxicGas, 3, 7),
+        (68, 67, Web, 2, 7),
+        (68, 67, FungalHaze, 1, 0),
+    ] {
+        let at = Point { x, y };
+        assert_eq!(w.field_at(at, kind), n);
+        assert_eq!(w.signed_field_age_at(at, kind), Some(age));
+        assert_eq!(w.field_age_at(at, kind), Some(age.max(0) as u32));
+    }
+    let snapshot = w.snapshot().unwrap();
+    let mut resumed = in_atmosphere(&save);
+    resumed
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .unwrap();
+    assert_eq!(resumed.grid(), w.grid());
+    for world in [&mut w, &mut resumed] {
+        world.advance_time(6000).unwrap();
+        let age = world
+            .signed_field_age_at(Point { x: 66, y: 66 }, Fire)
+            .unwrap();
+        assert_eq!(age, -73);
+    }
+    assert_eq!(
+        serde_json::to_value(w.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(resumed.snapshot().unwrap()).unwrap()
+    );
+    let mut continued = in_atmosphere(&save);
+    continued
+        .restore_snapshot(&resumed.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(continued.grid(), resumed.grid());
+}
+
+/// Version 29 submaps use numeric field ids. Resolve the local catalog
+/// before saving and keep even a mature cloud until its first live update.
+#[test]
+fn legacy_field_ids_resolve_to_the_same_native_kinds() {
+    let f = Files::new();
+    let mut input = powered_map();
+    f.map(&input);
+    let expected = serde_json::to_value(f.load().unwrap()).unwrap();
+    input[0]["version"] = json!(29);
+    input[0]["fields"] = json!([
+        4,
+        7,
+        [13, 3, 7, 15, 1, 11],
+        6,
+        6,
+        [10, 2, -133, 12, 1, 15],
+        8,
+        7,
+        [5, 2, 7, 40, 1, 0]
+    ]);
+    f.map(&input);
+    let saved = serde_json::to_value(f.load().unwrap()).unwrap();
+    assert_eq!(
+        expected["nearby"]["conditions"],
+        saved["nearby"]["conditions"]
+    );
+    input[0]["fields"] = json!([6, 6, [12, 1, 2147483647]]);
+    f.map(&input);
+    let save = f.load().unwrap();
+    let mut live = in_atmosphere(&save);
+    let here = Point { x: 66, y: 66 };
+    assert_eq!(live.field_at(here, crt_core::FieldKind::Smoke), 1);
+    let mut restored = in_atmosphere(&save);
+    restored
+        .restore_snapshot(&live.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    live.advance_time(6000).unwrap();
+    assert_eq!(live.field_at(here, crt_core::FieldKind::Smoke), 0);
+}
+
+/// A row must belong to a saved square, and a battery must match its
+/// physical furniture. Exercise both the raw stream and the normalized save.
+#[test]
+fn malformed_field_streams_and_impossible_banks_are_rejected() {
+    let f = Files::new();
+    for (key, value) in [
+        ("fields", json!([6, 6])),
+        ("fields", json!([12, 6, ["fd_fire", 2, 1]])),
+        ("fields", json!([6, 6, []])),
+        ("fields", json!([6, 6, ["fd_smoke", 1]])),
+        ("fields", json!([6, 6, ["fd_fire", 4, -3]])),
+        ("fields", json!([6, 6, ["fd_fire", 0, 2]])),
+        ("fields", json!([6, 6, [10, 2, 0, "fd_fire", 2, -1]])),
+        ("fields", json!([6, 6, [12, 1, 0], 6, 6, [10, 2, 0]])),
+        ("fields", json!([6,6,[12,1,0,{"electricity_conducted":42}]])),
+        ("fields", json!([6, 6, [12, 1, -2147483649_i64]])),
+        ("active_furniture", json!([[7, 6]])),
+        (
+            "active_furniture",
+            json!([[7,6],["battery",{"stored":10001,"max_stored":10000}]]),
+        ),
+        (
+            "active_furniture",
+            json!([[7,6],["battery",{"stored":1,"max_stored":100}]]),
+        ),
+        (
+            "active_furniture",
+            json!([[7,5],["battery",{"stored":1,"max_stored":10000}]]),
+        ),
+        (
+            "active_furniture",
+            json!([[7,6],["battery",{"max_stored":10000}]]),
+        ),
+        ("active_furniture", json!([[7, 6], [null], [7, 6], [null]])),
+    ] {
+        let mut input = powered_map();
+        input[0][key] = value;
+        f.map(&input);
+        assert!(f.load().is_err(), "{key} {}", input[0][key]);
+    }
+    f.map(&powered_map());
+    let valid = f.load().unwrap();
+    for key in ["fields", "batteries"] {
+        let mut body = serde_json::to_value(&valid).unwrap();
+        body["nearby"]["conditions"][key][0]["position"] = json!({"x":0,"y":0});
+        let forged: BnSave = serde_json::from_value(body).unwrap();
+        assert!(forged.validate().is_err());
+    }
+    let initial = in_atmosphere(&valid).snapshot().unwrap();
+    let mut body = serde_json::to_value(&valid).unwrap();
+    body["nearby"]["conditions"]["batteries"][0]["stored"] = json!(735);
+    let changed: BnSave = serde_json::from_value(body).unwrap();
+    let mut current = in_atmosphere(&changed);
+    assert!(current
+        .restore_snapshot(&initial, |_| unreachable!())
+        .is_err());
+}
+
+/// Corrupt the live values without touching the baseline. Reject a free
+/// charge and a longer delay, then restore the original into the same world.
+#[test]
+fn live_native_state_cannot_acquire_energy_or_extra_fire_delay() {
+    let f = Files::new();
+    f.map(&powered_map());
+    let save = f.load().unwrap();
+    let mut w = in_atmosphere(&save);
+    let baseline = w.snapshot().unwrap();
+    let original = serde_json::to_value(&baseline).unwrap();
+    for (path, value) in [
+        ("/settlement/zones/valley/stored_kj", json!(2001)),
+        ("/environment/here/7986/fd_fire/age", json!(-134)),
+        ("/environment/here/7986/fd_smoke/age", json!(-1)),
+        ("/environment/here/7986/fd_fire/intensity", json!(4)),
+    ] {
+        let mut altered = original.clone();
+        *altered.pointer_mut(path).unwrap() = value;
+        let snapshot = serde_json::from_value(altered).unwrap();
+        assert!(
+            w.restore_snapshot(&snapshot, |_| unreachable!()).is_err(),
+            "{path}"
+        );
+        assert_eq!(
+            serde_json::to_value(w.snapshot().unwrap()).unwrap(),
+            original
+        );
+    }
+    w.restore_snapshot(&baseline, |_| unreachable!()).unwrap();
+}
+
+/// Move the last seven kJ through a real charger. Reloading must not
+/// replenish the grid or turn a second rejected charge into a free action.
+#[test]
+fn charging_from_an_imported_bank_spends_its_saved_reserve_once() {
+    use crt_core::{Action, Outcome};
+    let f = Files::new();
+    let mut input = map();
+    input[0]["furniture"] = json!([[5, 6, "f_charger"], [6, 6, "f_battery"]]);
+    input[0]["active_furniture"] = json!([
+        [6,6],["battery",{"stored":7,"max_stored":10000}],
+        [5,6],["charger",{"power":60,"last_updated":0}]
+    ]);
+    f.map(&input);
+    let save = f.load().unwrap();
+    let begin = || {
+        let mut world = in_atmosphere(&save);
+        let cell = world
+            .give_starting_item(data().item_kind("light_battery_cell").unwrap())
+            .unwrap();
+        world.set_initial_charge(cell, 0).unwrap();
+        (world, cell)
+    };
+    let (mut w, id) = begin();
+    assert_eq!(w.grid().unwrap().chargers, 1);
+    assert_eq!(
+        w.apply(Action::Charge { id, amount: 10 }),
+        Outcome::Charged(7)
+    );
+    let (mut resumed, copy) = begin();
+    assert_eq!(copy, id);
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(resumed.grid().unwrap().stored_kj, 0);
+    assert_eq!(resumed.battery(copy).unwrap().charges, 7);
+    assert_eq!(
+        resumed.apply(Action::Charge { id, amount: 1 }),
+        Outcome::NoCharger
+    );
+    assert_eq!(resumed.battery(copy).unwrap().charges, 7);
+    assert_eq!(resumed.elapsed_moves(), w.elapsed_moves());
+}

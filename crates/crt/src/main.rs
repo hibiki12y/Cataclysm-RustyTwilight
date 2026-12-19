@@ -1878,6 +1878,16 @@ fn report(game: &Mission) -> serde_json::Value {
                 .world
                 .fields_at(point)
                 .collect::<std::collections::BTreeMap<_, _>>());
+            if game
+                .bn_world()
+                .is_some_and(crt_core::BnSave::includes_conditions)
+            {
+                result["field_ages"] = json!(game
+                    .world
+                    .fields_at(point)
+                    .map(|(k, _)| (k, game.world.signed_field_age_at(point, k)))
+                    .collect::<std::collections::BTreeMap<_, _>>());
+            }
         }
         if game.world.vehicles_enabled() {
             result["vehicles"] = json!(game.world.vehicles().collect::<Vec<_>>());

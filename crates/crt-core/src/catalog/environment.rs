@@ -137,6 +137,10 @@ pub(crate) struct Climate {
     types: BTreeMap<String, forecast::Condition>,
     #[serde(serialize_with = "legacy_fields")]
     pub fields: BTreeMap<FieldKind, FieldRules>,
+    // Native saves can use the original numeric ids. Only the resolved
+    // kind is kept after import.
+    #[serde(skip)]
+    pub legacy: BTreeMap<u32, FieldKind>,
 }
 
 // The two mutation fields are hashed separately by active campaigns.
@@ -157,6 +161,7 @@ impl Default for Climate {
         Self {
             base: forecast::Base::default(),
             extra_weather: Vec::new(),
+            legacy: BTreeMap::new(),
             types: BTreeMap::new(),
             fields: [Fire, Smoke, ToxicGas, NuclearGas, Web, FungalHaze]
                 .into_iter()
@@ -196,6 +201,13 @@ impl Climate {
             "field_type" => {
                 if let Ok(key) = serde_json::from_value::<FieldKind>(row["id"].clone()) {
                     self.fields.get_mut(&key).expect("known field").read(&row)?;
+                    if let Some(code) = row
+                        .get("legacy_enum_id")
+                        .and_then(Value::as_u64)
+                        .and_then(|n| u32::try_from(n).ok())
+                    {
+                        self.legacy.insert(code, key);
+                    }
                 }
             }
             _ => {}

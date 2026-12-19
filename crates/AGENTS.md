@@ -227,6 +227,10 @@
 - Spawn a Lua drone while tactical combat is enabled. A freshly created
   drone has no captured equipment. Verify the held items and loot seed
   independently when rebuilding the same drone after a reload.
+- Test native field streams with multiple types on one square, metadata
+  after an unsupported id, a fuelled fire with negative age and a mature
+  cloud. Check the live grid before and after reloading two partly charged
+  banks. Mapgen placement age is separate from a native field's saved age.
 - Load CRT Expansion when changing mutation costs. Vampire and Wendigo
   serum both reduce fatigue. Keep all four IV costs signed and check
   the needs bounds after injecting and restoring a rested survivor.

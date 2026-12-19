@@ -1,9 +1,11 @@
 //! A BN overmap tile is four 12×12 submaps. Retain the original runs and
 //! stack coordinates so restoring a CRT save never depends on the BN world.
 mod actors;
+mod fixtures;
 mod source;
 mod vehicles;
 use super::{BnSave, Inventory, StartingItem, World, LIMIT};
+use crate::map::conditions::{Conditions, LoadedField};
 use crate::{Catalog, Cell, Map, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -21,6 +23,8 @@ type Abs = [i32; 3];
 pub(super) struct Nearby {
     origin: Abs,
     chunks: Vec<Chunk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conditions: Option<Conditions>,
     actors: actors::Actors,
     pub(super) fleet: Vec<vehicles::Parked>,
     pub(super) ground: Vec<(Point, Vec<StartingItem>)>,
@@ -51,6 +55,10 @@ struct Raw {
     items: Vec<Value>,
     #[serde(default)]
     vehicles: Vec<vehicles::RawVehicle>,
+    #[serde(default)]
+    fields: Vec<Value>,
+    #[serde(default)]
+    active_furniture: Vec<Value>,
 }
 
 fn origin([x, y, z]: Abs) -> Result<Abs> {
@@ -128,6 +136,9 @@ impl Nearby {
             self.local(player).is_some_and(saved),
             "BN player submap was not saved"
         );
+        if let Some(initial) = &self.conditions {
+            initial.validate(saved)?;
+        }
         self.actors.validate(saved)?;
         ensure!(self.fleet.len() <= 256, "too many BN vehicles");
         for vehicle in &self.fleet {
@@ -148,10 +159,12 @@ impl Nearby {
         let mut area = Self {
             origin: [ox, oy, z],
             chunks: vec![],
+            conditions: None,
             ground: vec![],
             actors: Default::default(),
             fleet: vec![],
         };
+        let mut conditions = Conditions::default();
         for y in oy / 24..oy / 24 + 5 {
             for x in ox / 24..ox / 24 + 5 {
                 let path = format!(
@@ -175,6 +188,7 @@ impl Nearby {
                     let at = area
                         .local([sx * 12, sy * 12, z])
                         .context("BN submap outside import")?;
+                    conditions.read_submap(at, &sm.fields, &sm.active_furniture, inventory)?;
                     let terrain = sm
                         .terrain
                         .into_iter()
@@ -209,6 +223,8 @@ impl Nearby {
                 }
             }
         }
+        conditions.fields.sort_unstable_by_key(LoadedField::key);
+        area.conditions = Some(conditions);
         area.validate(player)?;
         if area.chunks.len() < 100 {
             inventory
@@ -245,7 +261,11 @@ impl Nearby {
                 );
             }
         }
-        Ok(Map::from_cells(data, SIDE, SIDE, cells))
+        let mut map = Map::from_cells(data, SIDE, SIDE, cells);
+        if let Some(state) = &self.conditions {
+            map.set_conditions(state)?;
+        }
+        Ok(map)
     }
 }
 
@@ -266,7 +286,7 @@ impl BnSave {
         );
         save.warnings
             .retain(|w| !w.starts_with("Only the survivor is transferred."));
-        save.warnings.insert("Only the current 5x5 overmap neighborhood and floor are imported. Fields, traps and world history are omitted.".into());
+        save.warnings.insert("Only the current 5x5 overmap neighborhood and floor are imported. Traps and world history are omitted. Batteries share a local grid.".into());
         let player = save
             .position
             .context("BN world import requires player.abs_pos")?;
@@ -310,15 +330,27 @@ impl BnSave {
             .get(&((p.y / 24 * 5 + p.x / 24) as u8))
             .map(String::as_str)
     }
+    pub fn includes_conditions(&self) -> bool {
+        self.nearby
+            .as_ref()
+            .is_some_and(|area| area.conditions.is_some())
+    }
+
     pub fn world_info(&self) -> Option<Value> {
         let area = self.nearby.as_ref()?;
-        Some(json!({
+        let mut info = json!({
             "origin":area.origin, "size":[SIDE,SIDE], "submaps":area.chunks.len(),
             "stacks":area.ground.len(), "monsters":area.actors.monsters.len(),
             "residents":area.actors.residents.len(), "vehicles":area.fleet.len(),
             "assignments":area.actors.residents.iter().filter(|r|r.job.is_some()).count(),
             "overmap":area.actors.labels
-        }))
+        });
+        if let Some(initial) = &area.conditions {
+            info["fields"] = json!(initial.fields.len());
+            info["batteries"] = json!(initial.batteries.len());
+            info["stored_kj"] = json!(initial.stored_kj());
+        }
+        Some(info)
     }
     /// Reconstruct the immutable starting map before applying CRT deltas.
     pub fn build_nearby<'a>(&self, data: &'a Catalog) -> Result<World<'a>> {

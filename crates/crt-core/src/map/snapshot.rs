@@ -47,6 +47,16 @@ impl<'a> Map<'a> {
             hash.record(&self.initial_fields)
                 .expect("plain field placements");
         }
+        if let Some(conditions) = &self.conditions {
+            hash.record(conditions.as_ref()).expect("native conditions");
+            // The legacy weather fingerprint omits ability-specific fields.
+            for kind in [crate::FieldKind::Web, crate::FieldKind::FungalHaze] {
+                if conditions.allows(kind) {
+                    hash.record(&self.catalog().climate.fields[&kind])
+                        .expect("field rules");
+                }
+            }
+        }
         if let Some(lab) = self.lab {
             hash.record(&(self.elevation(), lab))
                 .expect("laboratory floor");

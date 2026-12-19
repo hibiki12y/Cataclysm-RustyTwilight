@@ -18,7 +18,10 @@ pub struct GridPower {
 
 impl Site {
     pub(super) fn scan(map: &Map<'_>) -> Self {
-        let mut site = Self::default();
+        let mut site = Self {
+            stored_kj: map.conditions.as_ref().map_or(0, |state| state.stored_kj()),
+            ..Self::default()
+        };
         for y in 0..map.height() {
             for x in 0..map.width() {
                 let p = Point { x, y };

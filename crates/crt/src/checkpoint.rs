@@ -73,6 +73,7 @@ enum Revision {
     CombatEffects,
     Purification,
     WeaponAttacks,
+    NativeConditions,
 }
 
 impl Revision {
@@ -124,6 +125,7 @@ impl Revision {
             "0.52.0" => Self::CombatEffects,
             "0.53.0" => Self::Purification,
             "0.54.0" => Self::WeaponAttacks,
+            "0.55.0" => Self::NativeConditions,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -520,6 +522,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::CombatEffects => Revision::CombatEffects,
             CampaignRules::Purification => Revision::Purification,
             CampaignRules::WeaponAttacks => Revision::WeaponAttacks,
+            CampaignRules::NativeConditions => Revision::NativeConditions,
         };
         ensure!(
             introduced <= revision,

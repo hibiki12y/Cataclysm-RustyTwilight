@@ -600,7 +600,10 @@ fn bn_world_resumes_without_source_or_generated_neighbors() {
     fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
     let path = "world/source.sav";
     let source = write_survivor(&crt, path);
-    let sm = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]],"items":[5,0,[{"typeid":"hammer"}]]}]);
+    let sm = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]],"items":[5,0,[{"typeid":"hammer"}]],
+        "furniture":[[4,1,"f_battery"]],
+        "active_furniture":[[4,1],["battery",{"max_stored":10000,"stored":734}]],
+        "fields":[5,0,["fd_fire",2,-13,"fd_smoke",1,15]]}]);
     let map = dir.join("maps/-1.0.1/-1.2.1.map");
     fs::write(&map, sm.to_string()).unwrap();
     for flag in ["--save", "--autosave"] {
@@ -634,6 +637,10 @@ fn bn_world_resumes_without_source_or_generated_neighbors() {
     let start = crt.replay(&["--import-bn-world", path, "--replay", "", "--save", SAVE]);
     assert_eq!(start["bn_import"]["world"], preview["nearby"]);
     assert_eq!(start["player"], json!([52, 60]));
+    assert_eq!(preview["nearby"]["fields"], 2);
+    assert_eq!(preview["nearby"]["batteries"], 1);
+    assert_eq!(start["grid"]["stored_kj"], 734);
+    let direct = crt.replay(&["--import-bn-world", path, "--replay", "d."]);
     assert_eq!(start["region"]["z"], 1);
     assert_eq!(start["exits"], json!([]));
     assert_eq!(start["vehicles"], json!([]));
@@ -643,6 +650,14 @@ fn bn_world_resumes_without_source_or_generated_neighbors() {
     assert_eq!(fs::read_to_string(map).unwrap(), sm.to_string());
     fs::remove_dir_all(dir).unwrap();
     let moved = crt.replay(&["--load", SAVE, "--replay", "d", "--save", "moved.json"]);
+    assert_eq!(moved["fields"], json!({"fd_fire":2,"fd_smoke":1}));
+    assert_eq!(moved["field_ages"], json!({"fd_fire":-13,"fd_smoke":15}));
+    assert_eq!(moved["grid"]["stored_kj"], 734);
+    assert_eq!(
+        direct,
+        crt.replay(&["--load", "moved.json", "--replay", "."])
+    );
+    assert_ne!(direct["hp"], start["hp"]);
     assert_eq!(moved["bn_import"]["current_position"], json!([-19, 60, 1]));
     assert_eq!(moved, crt.replay(&["--load", "moved.json", "--replay", ""]));
     assert_eq!(

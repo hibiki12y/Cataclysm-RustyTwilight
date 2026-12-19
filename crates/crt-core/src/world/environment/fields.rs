@@ -13,7 +13,7 @@ use FieldKind::{Fire, Smoke};
 #[serde(deny_unknown_fields)]
 pub(super) struct Cloud {
     intensity: u8,
-    age: u32,
+    age: i64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -48,9 +48,24 @@ impl Fields {
                 .entry(f.kind)
                 .or_insert(Cloud {
                     intensity: 0,
-                    age: f.age % life,
+                    age: i64::from(f.age % life),
                 });
             cloud.intensity = (cloud.intensity + intensity).min(3);
+        }
+        if let Some(initial) = &map.conditions {
+            for f in &initial.fields {
+                fields
+                    .cells
+                    .entry(index(map, f.position))
+                    .or_default()
+                    .insert(
+                        f.kind,
+                        Cloud {
+                            intensity: f.intensity,
+                            age: i64::from(f.age),
+                        },
+                    );
+            }
         }
         fields
     }
@@ -69,14 +84,34 @@ impl Fields {
         cloud.age = 0;
     }
 
-    pub(super) fn validate(&self, map: &Map<'_>) -> Result<()> {
+    pub(super) fn validate(&self, map: &Map<'_>, abilities: bool) -> Result<()> {
+        for kind in [FieldKind::Web, FieldKind::FungalHaze] {
+            if !abilities && !map.conditions.as_ref().is_some_and(|s| s.allows(kind)) {
+                ensure!(
+                    !self.cells.values().any(|cell| cell.contains_key(&kind)),
+                    "mutation fields require active mutation rules or an imported source"
+                );
+            }
+        }
         let len = u32::from(map.width()) * u32::from(map.height());
         for (&i, cell) in &self.cells {
             ensure!(i < len && !cell.is_empty(), "invalid field location");
             for (k, c) in cell {
                 ensure!(
                     (1..=3).contains(&c.intensity)
-                        && c.age < map.catalog().climate.fields[k].half_life,
+                        && ((0..i64::from(map.catalog().climate.fields[k].half_life))
+                            .contains(&c.age)
+                            || map
+                                .conditions
+                                .as_ref()
+                                .and_then(|s| s.field(point(map, i), *k))
+                                .is_some_and(|f| {
+                                    // Native fire can be fuelled beyond turn zero.
+                                    // An already mature field keeps its exact age
+                                    // only until the first simulation tick.
+                                    let loaded = i64::from(f.age);
+                                    (loaded..0).contains(&c.age) || loaded == c.age
+                                })),
                     "invalid field state"
                 );
             }
@@ -101,12 +136,17 @@ impl Fields {
                         rate += u64::from(rain) * 120;
                     }
                 }
-                let age = u64::from(c.age).saturating_add(rate.saturating_mul(minutes));
-                let lost = age / u64::from(rules.half_life);
+                let elapsed = i64::try_from(rate.saturating_mul(minutes)).unwrap_or(i64::MAX);
+                let age = c.age.saturating_add(elapsed);
+                if age < 0 {
+                    c.age = age;
+                    return true;
+                }
+                let lost = age / i64::from(rules.half_life);
                 if lost > 0 {
                     changed = true;
                 }
-                c.age = (age % u64::from(rules.half_life)) as u32;
+                c.age = age % i64::from(rules.half_life);
                 c.intensity = c.intensity.saturating_sub(lost.min(3) as u8);
                 c.intensity > 0
             });
@@ -311,6 +351,11 @@ impl World<'_> {
     }
     /// Seconds accumulated toward the next intensity loss. A missing cloud has no age.
     pub fn field_age_at(&self, p: Point, kind: FieldKind) -> Option<u32> {
+        self.signed_field_age_at(p, kind)
+            .map(|age| age.max(0) as u32)
+    }
+    /// Negative seconds delay the first decay of a fuelled native field.
+    pub fn signed_field_age_at(&self, p: Point, kind: FieldKind) -> Option<i64> {
         self.map.at(p)?;
         self.environment
             .as_ref()?

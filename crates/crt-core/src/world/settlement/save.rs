@@ -77,6 +77,14 @@ impl World<'_> {
                 "invalid planted crop"
             );
         }
+        if let Some(initial) = &map.conditions {
+            // All operations drawing grid power cost time. The first
+            // minute of generation cannot have happened at move zero.
+            ensure!(
+                now != 0 || site.stored_kj == initial.stored_kj(),
+                "BN starting grid energy changed"
+            );
+        }
         site.devices = Site::scan(map).devices;
         ensure!(
             site.stored_kj <= site.capacity(),
