@@ -1,5 +1,7 @@
 //! Exercise real campaign input, including checkpoints midway through a task.
 
+mod giver_routes;
+
 use super::*;
 use crt_core::{
     character::CharacterOptions,
@@ -351,7 +353,7 @@ fn deliver_the_message_to_the_assigned_survivor() {
 }
 
 /// The cabin already has bandits. Bind the mission to the extra marked
-/// one, save while the target is alive, and refuse altered identity or map.
+/// one, reject altered identity or map, and take the next job after returning.
 #[test]
 fn hostile_target_uses_one_permanent_resident_id() {
     use crt_core::community::QuestEvidence;
@@ -397,6 +399,19 @@ fn hostile_target_uses_one_permanent_resident_id() {
     assert!(!s.mission.world.npc(id).unwrap().alive());
     assert!(s.mission.world.quest_ready(1));
     turn_in(&mut s, "MISSION_OLD_GUARD_REP_1", 50_000);
+    s.replay("\"a.").unwrap();
+    let restored = resume(&s);
+    let giver = restored.mission.world.npc(1).unwrap();
+    let quest = giver.quest.as_ref().unwrap();
+    assert_eq!(giver.credit, 50_000);
+    assert_eq!(quest.id, "MISSION_OLD_GUARD_REP_2");
+    assert_eq!(quest.status, QuestStatus::Active);
+    let campaign = restored.mission.campaign.as_ref().unwrap();
+    assert_eq!(campaign.field_route.len(), 8);
+    assert_eq!(
+        campaign.field_route[&RegionCoord::new(2, 0)].id,
+        "evac_center_19"
+    );
 }
 
 fn field_assignment(id: &str) -> Session<'static> {

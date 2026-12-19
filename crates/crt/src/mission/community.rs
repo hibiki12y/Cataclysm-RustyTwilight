@@ -22,13 +22,22 @@ impl<'a> Mission<'a> {
         let campaign = self.campaign.as_mut().context("missing campaign")?;
         let reward_rules = campaign.rules >= super::CampaignRules::MissionRewards;
         let site_rules = campaign.rules >= super::CampaignRules::MissionSites;
+        let giver_routes =
+            campaign.rules >= super::CampaignRules::GiverRoutes && campaign.building.is_none();
+        let opening = quest_giver
+            .and_then(|id| rules.templates().get(id))
+            .and_then(|npc| npc.mission.as_deref());
         let selected = quest_id.or_else(|| {
             if campaign.rules < super::CampaignRules::Objectives {
                 return None;
             }
-            let key = rules.templates().get(quest_giver?)?.mission.as_deref()?;
+            let key = opening?;
             let mission = rules.missions().get(key)?;
-            (matches!(mission.goal, Goal::Assignment(_))
+            // Selecting a resident must prepare the same encounter and
+            // follow-ups as selecting that resident's opening mission.
+            // A separately requested building keeps its own placements.
+            (giver_routes
+                || matches!(mission.goal, Goal::Assignment(_))
                 || (campaign.rules >= super::CampaignRules::MissionChains
                     && rules.needs_chain_route(key))
                 || (campaign.rules >= super::CampaignRules::Necropolis
@@ -43,7 +52,13 @@ impl<'a> Mission<'a> {
                 "field assignment needs its own site"
             );
             campaign.quest_id = Some(id.into());
-            if campaign.rules >= super::CampaignRules::MissionChains {
+            if giver_routes && opening == Some(id) {
+                // More than one resident can offer the same opening job.
+                // Prepare the route by ID, but keep the chosen resident.
+                let (prepared, _) =
+                    rules.with_mission_chains(id, None, data, campaign.maps, initial_seed)?;
+                (prepared, None)
+            } else if campaign.rules >= super::CampaignRules::MissionChains {
                 rules.with_mission_chains(id, quest_giver, data, campaign.maps, initial_seed)?
             } else if campaign.rules >= super::CampaignRules::HubElevator {
                 rules.with_hub_elevator(id, quest_giver, data, campaign.maps, initial_seed)?
@@ -271,7 +286,8 @@ impl<'a> Mission<'a> {
             world.spawn_npc(resident, square)?;
             // The valley uses a hand-built river palette and has no BN
             // harvest groups. Put the physical quest supplies on its shore.
-            if resident == RESIDENT
+            // Both scavengers can ask for the same twenty stalks.
+            if (resident == RESIDENT || giver_routes)
                 && data.item_kind("cattail_stalk").is_some()
                 && (!reward_rules
                     || rules.templates()[resident].mission.as_deref()
