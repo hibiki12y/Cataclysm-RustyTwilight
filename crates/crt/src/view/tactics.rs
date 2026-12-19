@@ -174,7 +174,18 @@ impl View {
         let move_id = world
             .active_technique()
             .map_or(tr("기본 공격", "Basic attack"), |t| t.id.as_str());
-        lines.push(line(&format!("{style}   {move_id}")));
+        if let Some(t) = world
+            .selected_technique()
+            .filter(|_| world.martial_techniques_enabled() && world.active_technique().is_none())
+        {
+            lines.push(line(&format!(
+                "{style}   {} {}",
+                tr("대기 중", "Inactive"),
+                t.id
+            )));
+        } else {
+            lines.push(line(&format!("{style}   {move_id}")));
+        }
         let buffs = world.martial_buffs();
         if !buffs.is_empty() {
             let names = buffs
@@ -321,6 +332,31 @@ impl View {
                         s.techniques.len()
                     ));
                     if choices.len() == menu.index + 1 {
+                        if world.martial_techniques_enabled() {
+                            for (allowed, cbm, name) in [
+                                (
+                                    s.arm_block_with_bio_armor_arms,
+                                    "bio_armor_arms",
+                                    tr("팔 장갑", "Arm plating"),
+                                ),
+                                (
+                                    s.leg_block_with_bio_armor_legs,
+                                    "bio_armor_legs",
+                                    tr("다리 장갑", "Leg plating"),
+                                ),
+                            ] {
+                                if allowed {
+                                    details.push(format!(
+                                        "{name} {}",
+                                        if world.has_bionic(cbm) {
+                                            tr("장착", "installed")
+                                        } else {
+                                            tr("필요", "needed")
+                                        }
+                                    ));
+                                }
+                            }
+                        }
                         if let Some(level) = s.arm_block {
                             details.push(format!("{} {level}", tr("팔 막기", "Arm block")));
                         }
@@ -336,8 +372,12 @@ impl View {
             }
             Techniques => {
                 choices.push(tr("기본 공격", "Basic attack").into());
-                for t in world.available_techniques() {
-                    let kind = if t.dodge_counter {
+                for t in world.technique_choices() {
+                    let locked = world.martial_techniques_enabled()
+                        && !world.available_techniques().any(|ready| ready.id == t.id);
+                    let kind = if locked {
+                        tr("조건 미충족", "Locked")
+                    } else if t.dodge_counter {
                         tr("회피 반격", "Dodge counter")
                     } else if t.block_counter {
                         tr("막기 반격", "Block counter")
@@ -348,6 +388,41 @@ impl View {
                     };
                     choices.push(format!("{kind}  {}", t.id));
                     if menu.index + 1 == choices.len() {
+                        if world.martial_techniques_enabled() {
+                            let req = &t.requirements;
+                            if locked && t.unarmed > 0 {
+                                details.push(format!("{} {}", tr("맨손", "Unarmed"), t.unarmed));
+                            }
+                            if locked && t.melee > 0 {
+                                details.push(format!("{} {}", tr("근접", "Melee"), t.melee));
+                            }
+                            for buff in &req.req_buffs {
+                                details.push(format!("{} {buff}", tr("필요 효과", "Requires")));
+                            }
+                            if req.wall_adjacent {
+                                details.push(tr("벽 옆에서", "Beside wall").into());
+                            }
+                            if req.downed_target {
+                                details.push(tr("넘어진 적", "Downed target").into());
+                            }
+                            if req.stunned_target {
+                                details.push(tr("기절한 적", "Stunned target").into());
+                            }
+                            for (&kind, n) in &req.weapon_damage_requirements {
+                                details.push(format!("{} {n}+", self.language.damage_type(kind)));
+                            }
+                            if !req.weapon_categories_allowed.is_empty() {
+                                details.push(format!(
+                                    "{} {}",
+                                    tr("무기", "Weapon"),
+                                    req.weapon_categories_allowed
+                                        .iter()
+                                        .cloned()
+                                        .collect::<Vec<_>>()
+                                        .join("/")
+                                ));
+                            }
+                        }
                         if world.advanced_tactics_enabled() {
                             let e = t.effects;
                             if let Some(area) = e.area {
@@ -375,7 +450,7 @@ impl View {
                                 }
                             }
                         }
-                        details.push(if t.attack_enabled(world.advanced_tactics_enabled()) {
+                        details.push(if world.technique_is_attack(t) {
                             format!(
                                 "{} {}%  {} {}",
                                 tr("시간", "Cost"),

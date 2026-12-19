@@ -70,6 +70,9 @@ pub struct WeaponAttackUse {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttackReport {
+    /// The technique that actually connected, after target and critical checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technique: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weapon_attack: Option<WeaponAttackUse>,
     #[serde(default, skip_serializing_if = "AttackSource::is_melee")]
@@ -108,6 +111,7 @@ impl AttackReport {
             HitResult::Dodge
         };
         Self {
+            technique: None,
             weapon_attack: None,
             source: AttackSource::Melee,
             attacker,

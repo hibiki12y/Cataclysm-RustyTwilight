@@ -76,6 +76,15 @@ impl Weapon<'_> {
             |kind, amount: f32, multiplier: f32, armor_multiplier: f32, penetration: u32| {
                 let bonus = buffs.damage(kind);
                 let penetration = penetration
+                    .saturating_add(
+                        if technique
+                            .is_some_and(|t| t.requirements.strength_penetration.contains(&kind))
+                        {
+                            u32::from(survivor.strength)
+                        } else {
+                            0
+                        },
+                    )
                     .saturating_add_signed(bonus.penetration)
                     .saturating_add(
                         self.profile
@@ -326,6 +335,10 @@ impl<'a> World<'a> {
         let mut highest = -1.;
         for profile in self.weapon_attacks().filter(|a| a.in_range(distance)) {
             let candidate = self.melee_weapon(item, Some(profile));
+            let technique = technique.filter(|t| {
+                item.is_some_and(|kind| self.technique_profile(t, kind, Some(profile)))
+                    && (!self.martial_techniques_enabled() || !t.effects.critical_only)
+            });
             let damage = candidate
                 .roll(
                     self.survivor.expect("combat"),
@@ -360,7 +373,11 @@ impl<'a> World<'a> {
             false,
             None,
             None,
-            self.active_technique(),
+            self.active_technique().filter(|t| {
+                self.weapon()
+                    .is_some_and(|kind| self.technique_profile(t, kind, Some(profile)))
+                    && (!self.martial_techniques_enabled() || !t.effects.critical_only)
+            }),
             &self.current_bonuses(),
         ))
     }
@@ -380,7 +397,13 @@ impl<'a> World<'a> {
                 false,
                 None,
                 None,
-                self.technique_for(weapon),
+                self.technique_for(weapon).filter(|t| {
+                    !self.martial_techniques_enabled()
+                        || !t.effects.critical_only
+                            && weapon.map_or(true, |kind| {
+                                self.technique_profile(t, kind, self.preview_weapon_attack(kind))
+                            })
+                }),
                 &self.martial_bonuses(weapon, self.elapsed_moves),
             )
             .into_iter()
@@ -396,27 +419,27 @@ impl<'a> World<'a> {
         (volume / 125 + weight / (10_000 * u64::from(strength) + 13_000)).min(60) as u32
     }
 
-    pub(in crate::world) fn combat_strike(&mut self, index: usize) -> Outcome {
+    pub(in crate::world) fn combat_strike(&mut self, index: usize, cost: &mut u32) -> Outcome {
         let technique = self
             .active_technique()
+            .filter(|t| self.technique_target(t, index, self.elapsed_moves))
             .filter(|t| !t.effects.disarm || self.zombies[index].armed());
         let extra = technique
             .and_then(|t| t.effects.area)
             .map(|area| self.area_targets(index, area))
             .unwrap_or_default();
-        let completion = if self.combat_effects_enabled() && self.martial_style().is_some() {
-            self.elapsed_moves
-                .saturating_add(u64::from(self.elapsed_cost(self.attack_cost())))
-        } else {
-            self.elapsed_moves
-        };
-        let outcome = self.strike_with_technique(index, technique, self.elapsed_moves, completion);
+        let outcome = self.strike_with_technique(index, technique, self.elapsed_moves, Some(cost));
         if matches!(outcome, Outcome::Hit | Outcome::Killed) && !extra.is_empty() {
             let critical = self
                 .combat_report()
                 .and_then(|log| log.attacks.last())
                 .is_some_and(|r| r.result == HitResult::Critical);
-            if critical || !technique.is_some_and(|t| t.effects.critical_only) {
+            let connected = !self.martial_techniques_enabled()
+                || self
+                    .combat_report()
+                    .and_then(|log| log.attacks.last())
+                    .is_some_and(|r| r.technique.is_some());
+            if connected && (critical || !technique.is_some_and(|t| t.effects.critical_only)) {
                 self.additional_strikes(&extra);
             }
         }
@@ -428,13 +451,17 @@ impl<'a> World<'a> {
         index: usize,
         technique: Option<&crate::Technique>,
         now: u64,
-        completion: u64,
+        cost: Option<&mut u32>,
     ) -> Outcome {
         let survivor = self.spell_survivor().expect("combat survivor");
         let buffs = self.martial_bonuses(self.weapon(), now);
         let Some(weapon) = self.pick_melee_attack(index, technique, now, &buffs) else {
             return Outcome::Blocked;
         };
+        let technique = technique.filter(|t| {
+            self.weapon()
+                .map_or(true, |kind| self.technique_profile(t, kind, weapon.profile))
+        });
         let accuracy = self.melee_accuracy(weapon, &buffs, now);
         let mut rolls = self.combat_state().rolls;
         let target = &self.zombies[index];
@@ -480,6 +507,9 @@ impl<'a> World<'a> {
                 report.result = HitResult::Critical;
             }
             let active = technique.filter(|t| crit || !t.effects.critical_only);
+            if self.martial_techniques_enabled() {
+                report.technique = active.map(|t| t.id.clone());
+            }
             report.damage = weapon.roll(survivor, crit, Some(&mut rolls), stats, active, &buffs);
             if def.is_some_and(|d| d.flags.contains("PLASTIC")) {
                 let bash = &mut report.damage[0];
@@ -503,6 +533,21 @@ impl<'a> World<'a> {
         }
         // Failed death-drop placement rolls back the attack and its random draws.
         if outcome != Outcome::Blocked {
+            // A discounted sweep must not discount an ordinary attack when the
+            // target stood up, the chosen attack lacks damage, or the crit failed.
+            let completion = if let Some(cost) = cost {
+                if self.martial_techniques_enabled() {
+                    let rate = technique
+                        .filter(|t| {
+                            !t.effects.critical_only || report.result == HitResult::Critical
+                        })
+                        .map_or(100, |t| t.cost_percent);
+                    *cost = self.attack_cost_at_rate(self.weapon(), rate);
+                }
+                now.saturating_add(u64::from(self.elapsed_cost(*cost)))
+            } else {
+                now
+            };
             if outcome == Outcome::Missed {
                 self.trigger_buffs(BuffEvent::Miss, now, completion);
             } else {

@@ -466,6 +466,27 @@ impl<'a> World<'a> {
             .as_ref()
             .map(|c| c.restore(data, s.elapsed_moves, last, self.weapon_attacks_enabled()))
             .transpose()?;
+        if let Some(report) = self.combat_report() {
+            for attack in &report.attacks {
+                if let Some(id) = &attack.technique {
+                    let t = data.technique(id).context("unknown reported technique")?;
+                    ensure!(
+                        self.martial_techniques_enabled()
+                            && self.known_styles().any(|s| s.techniques.contains(id))
+                            && t.supported_with_requirements()
+                            && !t.grab_break
+                            && attack.attacker == crate::Combatant::Player
+                            && matches!(attack.defender, crate::Combatant::Monster(_))
+                            && attack.source == crate::AttackSource::Melee
+                            && !attack.retaliation
+                            && (attack.result == crate::HitResult::Critical
+                                || !t.effects.critical_only
+                                    && attack.result == crate::HitResult::Hit),
+                        "invalid reported technique"
+                    );
+                }
+            }
+        }
         self.ranged = s.ranged.clone();
         if let Some(state) = &self.ranged {
             combat::validate_ranged(self, state, last)?;

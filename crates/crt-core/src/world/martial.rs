@@ -3,6 +3,7 @@
 
 mod buffs;
 mod effects;
+mod requirements;
 pub use buffs::ActiveBuff;
 pub(super) use buffs::Bonuses;
 fn no_guards(n: &u16) -> bool {
@@ -19,6 +20,8 @@ use std::collections::BTreeSet;
 #[serde(deny_unknown_fields)]
 pub(super) struct Arts {
     rules: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    requirements: Option<u64>,
     unarmed: u8,
     known: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -58,6 +61,7 @@ impl<'a> World<'a> {
         );
         self.arts = Some(Arts {
             rules: data.art_hash()?,
+            requirements: None,
             known,
             manuals: BTreeSet::new(),
             unarmed,
@@ -161,12 +165,21 @@ impl<'a> World<'a> {
             .map_or(0, |d| d.cutting_at_level(level))
     }
 
-    fn eligible(&self, style: &MartialStyle, t: &Technique, weapon: Option<Item>) -> bool {
+    fn eligible(
+        &self,
+        style: &MartialStyle,
+        t: &Technique,
+        weapon: Option<Item>,
+        now: u64,
+    ) -> bool {
         let Some(a) = &self.arts else { return false };
-        if !t.supported_in(self.advanced_tactics_enabled())
-            || a.unarmed < t.unarmed
+        if !self.technique_supported(t)
+            || self.technique_skill(a.unarmed) < t.unarmed
             || !self.survivor.is_some_and(|s| s.melee >= t.melee)
         {
+            return false;
+        }
+        if self.martial_techniques_enabled() && !self.meets_technique_requirements(t, weapon, now) {
             return false;
         }
         let unarmed = t.unarmed_allowed && !style.strictly_melee;
@@ -174,7 +187,9 @@ impl<'a> World<'a> {
             return unarmed;
         };
         if t.effects.take_weapon
-            || (t.effects.min_cut > 0 && self.weapon_cut(w) < t.effects.min_cut)
+            || (!self.martial_techniques_enabled()
+                && t.effects.min_cut > 0
+                && self.weapon_cut(w) < t.effects.min_cut)
         {
             return false;
         }
@@ -187,22 +202,45 @@ impl<'a> World<'a> {
     }
 
     pub fn available_techniques(&self) -> impl Iterator<Item = &'a Technique> + '_ {
+        self.techniques_at(self.elapsed_moves)
+    }
+    fn techniques_at(&self, now: u64) -> impl Iterator<Item = &'a Technique> + '_ {
         let data = self.map.catalog();
         self.martial_style().into_iter().flat_map(move |s| {
             s.techniques.iter().filter_map(move |id| {
                 data.technique(id)
-                    .filter(|t| self.eligible(s, t, self.weapon()))
+                    .filter(|t| self.eligible(s, t, self.weapon(), now))
             })
         })
+    }
+
+    /// Keep the available moves in their original order, then show unmet
+    /// conditional techniques so the player can inspect how to unlock them.
+    pub fn technique_choices(&self) -> impl Iterator<Item = &'a Technique> + '_ {
+        let data = self.map.catalog();
+        let locked = self
+            .martial_style()
+            .filter(|_| self.martial_techniques_enabled())
+            .into_iter()
+            .flat_map(move |s| {
+                s.techniques.iter().filter_map(move |id| {
+                    data.technique(id).filter(|t| {
+                        t.requirements.conditional()
+                            && self.technique_supported(t)
+                            && !self.eligible(s, t, self.weapon(), self.elapsed_moves)
+                    })
+                })
+            });
+        self.available_techniques().chain(locked)
     }
 
     /// Select an ordinary attack. Counters and grip breaks are automatic.
     pub fn set_technique(&mut self, id: Option<&str>) -> Result<()> {
         ensure!(
             self.hp > 0
-                && id.map_or(true, |id| self.available_techniques().any(
-                    |t| t.id == id && t.attack_enabled(self.advanced_tactics_enabled())
-                )),
+                && id.map_or(true, |id| self
+                    .available_techniques()
+                    .any(|t| t.id == id && self.technique_is_attack(t))),
             "unavailable attack"
         );
         self.arts.as_mut().context("martial arts disabled")?.attack = id.map(str::to_owned);
@@ -215,7 +253,8 @@ impl<'a> World<'a> {
     pub(super) fn technique_for(&self, weapon: Option<Item>) -> Option<&'a Technique> {
         let id = self.arts.as_ref()?.attack.as_deref()?;
         let t = self.map.catalog().technique(id)?;
-        self.eligible(self.martial_style()?, t, weapon).then_some(t)
+        self.eligible(self.martial_style()?, t, weapon, self.elapsed_moves)
+            .then_some(t)
     }
     pub fn last_counter(&self) -> Option<&'a Technique> {
         self.map
@@ -260,19 +299,26 @@ impl<'a> World<'a> {
             return 0;
         }
         let wounds = self.injuries().expect("combat");
-        let ready = |n: Option<u8>, parts: [BodyPart; 2]| {
-            n.is_some_and(|level| arts.unarmed >= level)
+        let [arm_plating, leg_plating] = self.martial_plating();
+        let unarmed = self.technique_skill(arts.unarmed);
+        let ready = |n: Option<u8>, plated: bool, parts: [BodyPart; 2]| {
+            (plated || n.is_some_and(|level| unarmed >= level))
                 && parts
                     .into_iter()
                     .any(|p| wounds.part(p).hp > 0 && !wounds.part(p).fractured)
         };
-        if !ready(style.arm_block, [BodyPart::ArmL, BodyPart::ArmR])
-            && !ready(style.leg_block, [BodyPart::LegL, BodyPart::LegR])
-        {
+        if !ready(
+            style.arm_block,
+            arm_plating,
+            [BodyPart::ArmL, BodyPart::ArmR],
+        ) && !ready(
+            style.leg_block,
+            leg_plating,
+            [BodyPart::LegL, BodyPart::LegR],
+        ) {
             return 0;
         }
-        let power =
-            u16::from(arts.unarmed) + u16::from(self.survivor.expect("combat").strength) / 2;
+        let power = u16::from(unarmed) + u16::from(self.survivor.expect("combat").strength) / 2;
         let arts = self.arts.as_mut().expect("enabled");
         arts.extra_guards = if repeated {
             arts.extra_guards.saturating_add(1)
@@ -296,7 +342,10 @@ impl<'a> World<'a> {
         {
             return;
         }
-        let Some(t) = self.available_techniques().find(|t| {
+        let Some(t) = self.techniques_at(now).find(|t| {
+            if !self.technique_target(t, index, now) {
+                return false;
+            }
             if self.advanced_tactics_enabled() && t.effects.disarm && !self.zombies[index].armed() {
                 return false;
             }
@@ -309,7 +358,7 @@ impl<'a> World<'a> {
             return;
         };
         let load = self.load();
-        let outcome = self.strike_with_technique(index, Some(t), now, now);
+        let outcome = self.strike_with_technique(index, Some(t), now, None);
         if outcome == Outcome::Blocked {
             return;
         }
@@ -386,7 +435,8 @@ impl<'a> World<'a> {
         ensure!(
             saved.known == known
                 && saved.unarmed == initial.unarmed
-                && saved.rules == initial.rules,
+                && saved.rules == initial.rules
+                && saved.requirements == initial.requirements,
             "changed martial arts"
         );
         let turn = self.elapsed_moves / u64::from(MOVES_PER_TURN);
@@ -411,13 +461,13 @@ impl<'a> World<'a> {
             let t = data.technique(id).context("unknown technique")?;
             ensure!(
                 style.is_some_and(|s| s.techniques.contains(id))
-                    && t.supported_in(self.advanced_tactics_enabled())
-                    && t.unarmed <= saved.unarmed
+                    && self.technique_supported(t)
+                    && t.unarmed <= self.technique_skill(saved.unarmed)
                     && self.survivor.is_some_and(|s| s.melee >= t.melee)
                     && if counter {
                         (t.dodge_counter || t.block_counter) && saved.countered.is_some()
                     } else {
-                        t.attack_enabled(self.advanced_tactics_enabled())
+                        self.technique_is_attack(t)
                     },
                 "invalid selected technique"
             );

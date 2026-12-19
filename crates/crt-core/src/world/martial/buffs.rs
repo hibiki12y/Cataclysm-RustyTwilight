@@ -184,7 +184,7 @@ impl<'a> World<'a> {
             || (b.melee_allowed && self.style_weapon(style, item))
     }
 
-    fn active_buffs(
+    pub(super) fn active_buffs(
         &self,
         weapon: Option<Item>,
         now: u64,

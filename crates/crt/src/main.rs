@@ -303,6 +303,8 @@ In new campaigns, @ opens tactics. @G attempts to break free when grabbed.
 Use @C then X to pulp or B to butcher a nearby corpse with a carried butcher tool.
 @M selects a carried manual, @S a style and @T an attack. Confirm with Enter or .
 Counters and defensive techniques respond automatically when eligible.
+The @T list shows conditional attacks and their requirements. Move for Capoeira
+momentum, or wait a turn in Tai Chi. A dormant selection resumes with its buff.
 Try --campaign --melee 5 --shelter-item manual_boxing --replay 'w@m.@s2.@t2.'
 Press p in live play to save to --save, --load or crt-save.json, in that order.
 Use --load, --save and --autosave only with play or --replay. Loading restores seed, mode and stats.
@@ -2272,6 +2274,26 @@ fn report(game: &Mission) -> serde_json::Value {
                 if world.combat_effects_enabled() {
                     result["tactics"]["buffs"] = json!(world.martial_buffs());
                     result["tactics"]["conditions"] = json!(world.combat_conditions());
+                }
+                if world.martial_techniques_enabled() {
+                    result["tactics"]["selected_technique"] =
+                        json!(world.selected_technique().map(|t| &t.id));
+                    let [arms, legs] = world.martial_plating();
+                    result["tactics"]["plating"] = json!({"arms":arms,"legs":legs});
+                    result["tactics"]["technique_requirements"] = world
+                        .technique_choices()
+                        .filter(|t| t.requirements.conditional())
+                        .map(|t| {
+                            json!({
+                                "id": t.id,
+                                "ready": world.available_techniques().any(|ready|ready.id==t.id),
+                                "unarmed": t.unarmed, "melee": t.melee,
+                                "critical_only":t.effects.critical_only,
+                                "cost_percent": t.cost_percent,
+                                "conditions":t.requirements
+                            })
+                        })
+                        .collect();
                 }
                 result["tactics"]["last_attacker"] = json!(world.last_special_attacker());
                 result["tactics"]["pursuers"] = world.approaching_monsters().into();

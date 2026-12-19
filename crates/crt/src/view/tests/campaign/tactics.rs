@@ -470,3 +470,86 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
     });
     assert_eq!(session.mission.world.elapsed_moves(), 0);
 }
+
+/// Read a physical Capoeira manual and inspect the locked sweep in both
+/// languages. Choosing it is free after a step, and a later step revives it.
+#[test]
+fn momentum_controls_the_sweep_in_the_live_technique_menu() {
+    let mut initial = dojo(&["manual_capoeira"], false);
+    let world = &mut initial.world;
+    world.enable_advanced_tactics().unwrap();
+    world.enable_combat_effects().unwrap();
+    world.enable_weapon_attacks().unwrap();
+    world.enable_martial_techniques().unwrap();
+    let mut s = Session::new(initial.clone());
+    s.replay("@m.").unwrap();
+    let style = s
+        .mission
+        .world
+        .known_styles()
+        .position(|a| a.id == "style_capoeira")
+        .unwrap()
+        + 2;
+    s.replay(&format!("@s{style}.")).unwrap();
+    let index = |s: &Session| {
+        s.mission
+            .world
+            .technique_choices()
+            .position(|t| t.id == "tec_capoeira_sweepkick")
+            .unwrap()
+            + 2
+    };
+    s.replay(&format!("@t{}", index(&s))).unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text(
+                "조건 미충족  tec_capoeira_sweepkick",
+                "Locked  tec_capoeira_sweepkick"
+            )),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text(
+                "필요 효과 buff_capoeira_onmove",
+                "Requires buff_capoeira_onmove"
+            )),
+            "{screen}"
+        );
+    });
+    let now = s.mission.world.elapsed_moves();
+    assert!(s.key('.').is_err());
+    assert_eq!(s.mission.world.elapsed_moves(), now);
+    s.replay("@d").unwrap();
+    s.replay(&format!("@t{}", index(&s))).unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text(
+                "공격  tec_capoeira_sweepkick",
+                "Attack  tec_capoeira_sweepkick"
+            )),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text("시간 75%", "Cost 75%")),
+            "{screen}"
+        );
+    });
+    s.replay("....@t").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(
+            screen.contains(lang.text(
+                "대기 중 tec_capoeira_sweepkick",
+                "Inactive tec_capoeira_sweepkick"
+            )),
+            "{screen}"
+        );
+    });
+    s.replay("@a").unwrap();
+    assert_eq!(
+        s.mission.world.active_technique().unwrap().id,
+        "tec_capoeira_sweepkick"
+    );
+    let mut replay = Session::new(initial);
+    replay.replay(s.commands()).unwrap();
+    assert_eq!(state(&s.mission.world), state(&replay.mission.world));
+}

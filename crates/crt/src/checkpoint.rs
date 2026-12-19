@@ -88,6 +88,7 @@ enum Revision {
     Thermoregulation,
     VehicleHazards,
     NativeInventory,
+    MartialTechniques,
 }
 
 impl Revision {
@@ -154,6 +155,7 @@ impl Revision {
             "0.67.0" => Self::Thermoregulation,
             "0.68.0" => Self::VehicleHazards,
             "0.69.0" => Self::NativeInventory,
+            "0.70.0" => Self::MartialTechniques,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -577,6 +579,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Thermoregulation => Revision::Thermoregulation,
             CampaignRules::VehicleHazards => Revision::VehicleHazards,
             CampaignRules::NativeInventory => Revision::NativeInventory,
+            CampaignRules::MartialTechniques => Revision::MartialTechniques,
         };
         ensure!(
             introduced <= revision,

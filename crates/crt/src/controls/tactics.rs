@@ -134,7 +134,7 @@ impl TacticsMenu {
             TacticsPage::Threats => Self::visible(w).len(),
             TacticsPage::Corpses => Self::bodies(w).len(),
             TacticsPage::Styles => 1 + w.known_styles().count(),
-            TacticsPage::Techniques => 1 + w.available_techniques().count(),
+            TacticsPage::Techniques => 1 + w.technique_choices().count(),
             TacticsPage::Manuals => Self::manuals(w).len(),
             TacticsPage::Weapons => 1 + w.weapon_attacks().count(),
         }
@@ -199,11 +199,7 @@ impl TacticsMenu {
                 let technique = self
                     .index
                     .checked_sub(1)
-                    .map(|i| {
-                        next.available_techniques()
-                            .nth(i)
-                            .context("invalid technique")
-                    })
+                    .map(|i| next.technique_choices().nth(i).context("invalid technique"))
                     .transpose()?;
                 next.set_technique(technique.map(|t| t.id.as_str()))?;
                 Technique

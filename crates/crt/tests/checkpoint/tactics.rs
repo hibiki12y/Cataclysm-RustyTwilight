@@ -179,3 +179,44 @@ fn a_weapon_attack_can_be_selected_across_processes() {
     assert_eq!(other["equipment"]["weapon"], "q_staff");
     assert!(other["equipment"]["weapon_attacks"]["selected"].is_null());
 }
+
+/// Resume the numbered choice before confirming a real conditional move,
+/// pass its expiration, and compare reactivation with uninterrupted play.
+#[test]
+fn capoeira_selection_survives_expiry_and_a_second_process() {
+    let crt = Sandbox::new("");
+    let start = [
+        "--campaign",
+        "--freeform",
+        "--skill",
+        "unarmed:5",
+        "--shelter-item",
+        "manual_capoeira",
+        "--replay",
+    ];
+    let now = crt.replay(&[&start[..], &["w;21e@m.@s2.s@t3", "--save", SAVE]].concat());
+    let technique = "tec_capoeira_sweepkick";
+    assert_eq!(now["tactics"]["techniques"][1], technique);
+    assert_eq!(
+        now["tactics"]["technique_requirements"][0]["conditions"]["req_buffs"],
+        json!(["buff_capoeira_onmove"])
+    );
+    assert_eq!(now["tactics_menu"]["index"], 2);
+    let expired = crt.replay(&["--load", SAVE, "--replay", "....", "--save", SAVE]);
+    assert_eq!(expired["tactics"]["selected_technique"], technique);
+    assert!(expired["tactics"]["technique"].is_null());
+    assert_eq!(
+        expired["tactics"]["technique_requirements"][0]["ready"],
+        false
+    );
+    let refreshed = crt.replay(&["--load", SAVE, "--replay", "w@t"]);
+    assert_eq!(refreshed["tactics"]["technique"], technique);
+    assert_eq!(
+        refreshed["tactics"]["technique_requirements"][0]["ready"],
+        true
+    );
+    assert_eq!(
+        refreshed,
+        crt.replay(&[&start[..], &["w;21e@m.@s2.s@t3....w@t"]].concat())
+    );
+}

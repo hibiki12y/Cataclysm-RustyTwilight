@@ -39,6 +39,7 @@ pub(super) fn active(t: &Trap) -> bool {
 fn report(defender: Combatant) -> AttackReport {
     AttackReport {
         source: AttackSource::Trap,
+        technique: None,
         weapon_attack: None,
         attacker: Combatant::Player,
         defender,

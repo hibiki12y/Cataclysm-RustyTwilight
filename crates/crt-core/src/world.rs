@@ -764,7 +764,7 @@ impl<'a> World<'a> {
                     return Outcome::NoTarget;
                 };
                 cost = self.attack_cost();
-                self.strike(index)
+                self.strike(index, &mut cost)
             }
             Action::Step(direction) | Action::Open(direction) | Action::Close(direction) => {
                 let Some(target) = self.player.neighbor(direction) else {
@@ -788,7 +788,7 @@ impl<'a> World<'a> {
                         return Outcome::Blocked;
                     }
                     cost = self.attack_cost();
-                    self.strike(index)
+                    self.strike(index, &mut cost)
                 } else {
                     let step = self.map.step_cost(self.player, target, self.distance);
                     match (action, step) {
@@ -936,9 +936,9 @@ impl<'a> World<'a> {
         None
     }
 
-    fn strike(&mut self, index: usize) -> Outcome {
+    fn strike(&mut self, index: usize, cost: &mut u32) -> Outcome {
         if self.combat_enabled() {
-            return self.combat_strike(index);
+            return self.combat_strike(index, cost);
         }
         self.finish_strike(index, self.attack_damage())
     }

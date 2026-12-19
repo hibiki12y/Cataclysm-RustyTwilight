@@ -187,6 +187,7 @@ impl World<'_> {
         let actor = &self.zombies[index];
         let profile = self.monster_definition(actor.kind).map(|def| &def.combat);
         let mut report = AttackReport {
+            technique: None,
             weapon_attack: None,
             source: AttackSource::Projectile,
             attacker: Combatant::Player,

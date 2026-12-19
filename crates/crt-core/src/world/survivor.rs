@@ -195,8 +195,14 @@ impl World<'_> {
 
     /// Preview a weapon or bare hands with the currently worn armor.
     pub fn attack_cost_for(&self, weapon: Option<Item>) -> u32 {
+        let rate = self
+            .technique_for(weapon)
+            .filter(|t| !self.martial_techniques_enabled() || !t.effects.critical_only)
+            .map_or(100, |t| t.cost_percent);
+        self.attack_cost_at_rate(weapon, rate)
+    }
+    pub(super) fn attack_cost_at_rate(&self, weapon: Option<Item>, rate: u16) -> u32 {
         let bonuses = self.martial_bonuses(weapon, self.elapsed_moves);
-        let rate = self.technique_for(weapon).map_or(100, |t| t.cost_percent);
         let weapon = weapon.and_then(|i| self.swing_stats(i));
         let cost = match self.survivor {
             Some(s) => {

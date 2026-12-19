@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.69.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.70.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -748,6 +748,18 @@ cargo run --quiet --locked -- --load milk-v069.json --replay '.;11!'
 
 Drink one serving. The sealed jar becomes a regular glass jar. Both the jar and the remaining serving retain their own instance numbers.
 
+## Check when a capoeira sweep is available
+
+Take the manual, put the knife away and learn capoeira. Moving unlocks a sweep kick for 300 moves. This example saves after entering the technique number.
+
+```sh
+cargo run --quiet --locked -- --campaign --freeform --skill unarmed:5 --shelter-item manual_capoeira --replay 'w;21e@m.@s2.s@t3' --save sweep-v070.json
+cargo run --quiet --locked -- --load sweep-v070.json --replay '....' --save wait-v070.json
+cargo run --quiet --locked -- --load wait-v070.json --replay 'w@t'
+```
+
+Confirm the selection and wait three times. The effect expires but the selection remains. Take another step and open **@ T** to see the sweep become available again.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -1239,7 +1251,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.69.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.70.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

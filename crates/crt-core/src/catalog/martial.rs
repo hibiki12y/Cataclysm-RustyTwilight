@@ -1,9 +1,11 @@
 //! Resolve style lists and the technique effects supported by typed melee.
 
 mod buffs;
+mod requirements;
 use super::{Catalog, DamageType};
 use anyhow::{ensure, Context, Result};
 pub(crate) use buffs::{Buff, BuffEvent, BuffStat, Scaling};
+pub use requirements::TechniqueRequirements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +17,10 @@ pub struct MartialStyle {
     pub(crate) buffs: Vec<Buff>,
     pub id: String,
     pub techniques: Vec<String>,
+    #[serde(skip_serializing)]
+    pub arm_block_with_bio_armor_arms: bool,
+    #[serde(skip_serializing)]
+    pub leg_block_with_bio_armor_legs: bool,
     pub arm_block: Option<u8>,
     pub leg_block: Option<u8>,
     pub allow_melee: bool,
@@ -49,6 +55,8 @@ pub struct TechniqueEffects {
 pub struct Technique {
     #[serde(skip)]
     pub effects: TechniqueEffects,
+    #[serde(skip)]
+    pub requirements: TechniqueRequirements,
     pub id: String,
     pub melee: u8,
     pub unarmed: u8,
@@ -83,6 +91,11 @@ impl Technique {
         self.supported || (advanced && self.effects.available)
     }
 
+    /// Conditional techniques are opt-in so older campaigns retain their lists.
+    pub fn supported_with_requirements(&self) -> bool {
+        self.supported_in(true) || self.requirements.supported
+    }
+
     pub fn attack_enabled(&self, advanced: bool) -> bool {
         self.supported_in(advanced)
             && !self.dodge_counter
@@ -104,6 +117,7 @@ impl Technique {
             .filter(|v| v.len() == 1 && v[0]["type"] == "cut")
             .and_then(|v| u16::try_from(v[0]["min"].as_u64()?).ok());
         let mut t = Self {
+            requirements: TechniqueRequirements::read(row)?,
             effects: TechniqueEffects {
                 area,
                 stun: u8::try_from(row["stun_dur"].as_u64().unwrap_or(0))?,
@@ -168,6 +182,16 @@ impl Technique {
                 _ => t.supported = false,
             }
         }
+        t.requirements.supported &= t.grab_break
+            || t.block_counter
+            || t.dodge_counter
+            || t.knockback > 0
+            || t.cost_percent != 100
+            || t.damage_percent != [100; 3]
+            || t.effects.stun > 0
+            || t.effects.down > 0
+            || t.effects.disarm
+            || t.effects.area.is_some();
         let effects = &mut t.effects;
         effects.available = t.supported
             && !flag("human_target")
