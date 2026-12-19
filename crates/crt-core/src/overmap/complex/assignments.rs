@@ -201,9 +201,11 @@ impl<'a> Building<'a> {
         let rolls = generated.map.mission_spawns(task, seed)?;
         let mut initial = World::from_sector(generated, seed)?;
         let mut targets = Vec::new();
-        for (spawn, target) in rolls {
+        let mut names = BTreeMap::new();
+        for roll in rolls {
+            let spawn = roll.spawn;
             if !data.spawn_enabled(spawn.kind, &spawn.id) {
-                ensure!(!target, "mission target disabled by mod");
+                ensure!(!roll.target, "mission target disabled by mod");
                 continue;
             }
             let anchor = section
@@ -211,7 +213,10 @@ impl<'a> Building<'a> {
                 .context("invalid mission actor position")?;
             for _ in 0..spawn.count {
                 let slot = place_actor(&mut initial, anchor, entry, &spawn.id)?;
-                if target {
+                if let Some(name) = roll.name.filter(|_| quest.mission_identities) {
+                    names.insert(slot, name.to_owned());
+                }
+                if roll.target {
                     targets.push(slot);
                 }
             }
@@ -220,6 +225,7 @@ impl<'a> Building<'a> {
             id: quest.id.clone(),
             at,
             targets,
+            names,
             scanner: None,
         });
         let gates = {
@@ -544,6 +550,7 @@ impl<'a> Building<'a> {
             id: quest.id.clone(),
             at: console,
             targets: vec![],
+            names: BTreeMap::new(),
             scanner: Some(pad),
         });
         Ok(building)
@@ -659,7 +666,8 @@ impl<'a> Building<'a> {
         entrance(&mut generated.map, entry, true)?;
         let rolls = generated.map.roll_mission_spawns(updates, seed)?;
         let mut initial = World::from_sector(generated, seed)?;
-        for (spawn, _) in rolls {
+        for roll in rolls {
+            let spawn = roll.spawn;
             ensure!(
                 data.spawn_enabled(spawn.kind, &spawn.id),
                 "mission population disabled by mod"
@@ -680,6 +688,7 @@ impl<'a> Building<'a> {
                 id: quest.id.clone(),
                 at: anchor,
                 targets: Vec::new(),
+                names: BTreeMap::new(),
                 scanner: None,
             });
             initial.reserve_convoy(quest)?;
@@ -693,6 +702,7 @@ impl<'a> Building<'a> {
                 id: quest.id.clone(),
                 at,
                 targets: Vec::new(),
+                names: BTreeMap::new(),
                 scanner: Some(pad),
             });
         }

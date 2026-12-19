@@ -575,4 +575,5 @@ mod solar_array;
 
 mod roof_permission;
 
+mod identities;
 mod start_sites;

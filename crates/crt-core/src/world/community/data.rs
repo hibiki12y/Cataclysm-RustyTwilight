@@ -109,6 +109,8 @@ pub struct MissionDefinition {
     pub id: String,
     pub name: String,
     pub goal: Goal,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) mission_identities: bool,
     #[serde(skip)]
     pub(in crate::world) native_goal: String,
     /// Saved overmap labels do not require a procedural map generator.
@@ -309,6 +311,7 @@ fn mission(id: &str, row: &Value) -> Result<MissionDefinition> {
         id: id.to_owned(),
         name: text(&row["name"]).to_owned(),
         goal,
+        mission_identities: false,
         native_goal: text(&row["goal"]).into(),
         native_destination: optional_text(&row["destination"]),
         kills,

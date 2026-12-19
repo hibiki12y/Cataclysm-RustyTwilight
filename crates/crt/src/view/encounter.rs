@@ -68,7 +68,11 @@ impl View {
         } else {
             tint
         };
-        (symbol, color, name)
+        (
+            symbol,
+            color,
+            game.world.mission_monster_name(monster).unwrap_or(name),
+        )
     }
 
     pub(super) fn encounter_gear(&self, game: &Mission, cols: u16) -> String {
@@ -189,7 +193,7 @@ impl View {
             let pos = m.position;
             here.x.abs_diff(pos.x).max(here.y.abs_diff(pos.y))
         }) {
-            let (glyph, _, name) = self.enemy(game, monster.kind);
+            let (glyph, _, name) = self.live_monster(game, monster);
             let (color, mood) = self.reaction(monster.attitude(here));
             let direction = offset(self.language, here, monster.position);
             let name = fit_name(name, usize::from(SIDEBAR_COLS) - 2);

@@ -259,6 +259,9 @@ impl State {
                 .is_some_and(|total| total <= training.map_or(0, |t| t.experience)),
             "missing lesson experience"
         );
+        if let Some(ranch) = &self.ranch {
+            replay.place_foreman(&c.data, ranch.foreman)?;
+        }
         if let Some(drop) = &self.supply_drop {
             drop.write_variable(&mut replay.variables);
         }

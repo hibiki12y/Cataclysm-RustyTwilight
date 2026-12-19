@@ -197,6 +197,33 @@ pub(super) struct Changes {
     traits: Vec<String>,
 }
 
+impl super::EventState {
+    /// The trait belongs to the newly placed foreman, not to the merchant
+    /// who issued the job. Derive the same grant when replaying a save.
+    pub(in crate::world::community) fn place_foreman(
+        &mut self,
+        catalog: &super::CommunityCatalog,
+        id: u32,
+    ) -> Result<()> {
+        use super::super::ranch::{FOREMAN_TRAIT, JOB};
+        if catalog
+            .missions()
+            .get(JOB)
+            .is_some_and(|job| job.mission_identities)
+        {
+            self.rewards
+                .as_mut()
+                .context("missing foreman rewards")?
+                .residents
+                .entry(id)
+                .or_default()
+                .traits
+                .insert(FOREMAN_TRAIT.into());
+        }
+        Ok(())
+    }
+}
+
 impl MissionRewards {
     pub(super) fn apply(
         &mut self,

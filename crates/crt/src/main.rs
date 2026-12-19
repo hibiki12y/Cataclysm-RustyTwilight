@@ -2776,6 +2776,9 @@ fn report(game: &Mission) -> serde_json::Value {
                 });
                 if game.encounter.is_some() || game.in_sector() || game.campaign.is_some() {
                     actor["attitude"] = json!(m.attitude(point));
+                    if let Some(name) = world.mission_monster_name(m) {
+                        actor["name"] = json!(name);
+                    }
                 }
                 if world.senses_enabled() {
                     actor["visible"] = world.can_see(m.position).into();

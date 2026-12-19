@@ -177,6 +177,7 @@ enum Revision {
     PaidTraining,
     MissionStartSites,
     NativeSpeed,
+    MissionIdentities,
 }
 
 impl Revision {
@@ -332,6 +333,7 @@ impl Revision {
             "0.157.0" => Self::PaidTraining,
             "0.158.0" => Self::MissionStartSites,
             "0.159.0" => Self::NativeSpeed,
+            "0.160.0" => Self::MissionIdentities,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -846,6 +848,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::PaidTraining => Revision::PaidTraining,
             CampaignRules::MissionStartSites => Revision::MissionStartSites,
             CampaignRules::NativeSpeed => Revision::NativeSpeed,
+            CampaignRules::MissionIdentities => Revision::MissionIdentities,
         };
         ensure!(
             introduced <= revision,

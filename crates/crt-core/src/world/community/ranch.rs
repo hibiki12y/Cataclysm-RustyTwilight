@@ -9,7 +9,8 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::Arc};
 
-const JOB: &str = "MISSION_FREE_MERCHANTS_EVAC_3";
+pub(super) const JOB: &str = "MISSION_FREE_MERCHANTS_EVAC_3";
+pub(super) const FOREMAN_TRAIT: &str = "NPC_MISSION_LEV_1";
 const SITE: &str = "ranch_camp_67";
 const GARAGE: &str = "evac_center_8";
 const FOREMAN: &str = "ranch_foreman";
@@ -154,8 +155,7 @@ impl<'a> World<'a> {
                 .find(|row| row["class"] == name)
                 .context("missing ranch resident")?;
             ensure!(
-                name != FOREMAN
-                    || (row["target"] == true && row["add_trait"] == "NPC_MISSION_LEV_1"),
+                name != FOREMAN || (row["target"] == true && row["add_trait"] == FOREMAN_TRAIT),
                 "invalid ranch foreman"
             );
             section
@@ -175,7 +175,11 @@ impl<'a> World<'a> {
         let foreman = spawn(FOREMAN, anchors[0])?;
         let worker = spawn(WORKER, anchors[1])?;
         let zone = self.active_zone().to_owned();
-        self.community.as_mut().expect("enabled").state.ranch = Some(Ranch {
+        let community = self.community.as_mut().expect("enabled");
+        if let Some(events) = &mut community.state.events {
+            events.place_foreman(&community.data, foreman)?;
+        }
+        community.state.ranch = Some(Ranch {
             zone,
             foreman,
             worker,

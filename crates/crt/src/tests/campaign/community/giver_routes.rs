@@ -192,3 +192,57 @@ fn broker_reserves_both_packs_after_reload() {
         }
     }
 }
+
+/// Reload the field after regular travel. Only the marked graboid has
+/// a name, and games created before the new placement rules stay unnamed.
+#[test]
+fn mission_identities_report_one_named_graboid_after_travel() {
+    for campaign_rules in [
+        CampaignRules::MissionStartSites,
+        CampaignRules::MissionIdentities,
+    ] {
+        let mut game = opening(Start {
+            campaign_rules,
+            quest_id: Some("MISSION_OLD_GUARD_REP_3"),
+            ..Default::default()
+        });
+        game.replay("\"a.aeddvag>>>>>>>>d").unwrap();
+        let restored = resume(&game);
+        let report = crate::report(&restored.mission);
+        let graboids = report["monsters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["id"] == "mon_graboid")
+            .collect::<Vec<_>>();
+        assert_eq!(graboids.len(), 2);
+        let names = graboids
+            .iter()
+            .filter_map(|m| m["name"].as_str())
+            .collect::<Vec<_>>();
+        if campaign_rules == CampaignRules::MissionIdentities {
+            assert_eq!(names, ["Little Guy"]);
+        } else {
+            assert!(names.is_empty());
+        }
+        for language in [Language::Ko, Language::En] {
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                let frame = View {
+                    language,
+                    color: false,
+                }
+                .frame(&restored, cols, rows);
+                assert_eq!(
+                    frame.contains("Little Guy"),
+                    campaign_rules == CampaignRules::MissionIdentities,
+                    "{frame}"
+                );
+                assert!(
+                    frame.lines().all(|line| line.width() <= usize::from(cols)),
+                    "{frame}"
+                );
+            }
+        }
+        assert!(!restored.mission.world.quest_ready(1));
+    }
+}

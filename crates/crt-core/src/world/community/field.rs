@@ -7,6 +7,7 @@ pub(crate) struct FieldSite {
     pub id: String,
     pub at: Point,
     pub targets: Vec<usize>,
+    pub names: std::collections::BTreeMap<usize, String>,
     pub scanner: Option<Point>,
 }
 impl World<'_> {

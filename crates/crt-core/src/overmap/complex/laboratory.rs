@@ -52,7 +52,8 @@ impl<'a> Building<'a> {
                     .generated
                     .map
                     .roll_mission_spawns(step.route_updates(), seed)?;
-                for (mut spawn, _) in rolls.into_iter().rev() {
+                for roll in rolls.into_iter().rev() {
+                    let mut spawn = roll.spawn;
                     ensure!(
                         data.spawn_enabled(spawn.kind, &spawn.id),
                         "disabled microlab guard"

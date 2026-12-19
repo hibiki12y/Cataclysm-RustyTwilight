@@ -7,11 +7,12 @@ const CONTROL: &str = "t_gates_mech_control_lab";
 type Area = Building<'static>;
 
 fn setup(id: &str) -> (World<'static>, Vec<Area>) {
+    setup_with_catalog(id, data().data.community_catalog().unwrap())
+}
+
+fn setup_with_catalog(id: &str, catalog: &CommunityCatalog) -> (World<'static>, Vec<Area>) {
     let d = data();
-    let (rules, owner) = d
-        .data
-        .community_catalog()
-        .unwrap()
+    let (rules, owner) = catalog
         .with_ranch_prospectus(id, None, &d.data, &d.maps, 42)
         .unwrap();
     assert_eq!(owner.as_deref(), Some("evac_merchant"));
@@ -197,3 +198,62 @@ fn ranch_prospectus_route_is_bound_to_the_original_merchant() {
 }
 
 mod winch;
+
+/// Only the placed foreman earns the mission trait. Removing it, or
+/// giving it to his worker, must fail even when the prospectus is valid.
+#[test]
+fn mission_identities_restore_the_foreman_trait_from_placement() {
+    let source = data()
+        .data
+        .community_catalog()
+        .unwrap()
+        .clone()
+        .with_mission_identities(Some("MISSION_FREE_MERCHANTS_EVAC_1"))
+        .unwrap();
+    let (initial, route) = setup_with_catalog(JOB, &source);
+    let mut w = initial.clone();
+    receive(&mut w, &route);
+    let mut w = resume(&w, &route, &initial);
+    let staff = w.ranch().unwrap().clone();
+    let residents = &w.mission_rewards().unwrap().residents;
+    assert_eq!(
+        residents[&staff.foreman].traits,
+        BTreeSet::from(["NPC_MISSION_LEV_1".into()])
+    );
+    assert!(!residents.contains_key(&staff.worker));
+    assert!(!residents.contains_key(&1));
+    for swapped in [false, true] {
+        let mut save = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let rows = save["community"]["events"]["rewards"]["residents"]
+            .as_object_mut()
+            .unwrap();
+        let row = rows.remove(&staff.foreman.to_string()).unwrap();
+        if swapped {
+            rows.insert(staff.worker.to_string(), row);
+        }
+        let mut clean = initial.clone();
+        assert!(clean
+            .restore_snapshot(&serde_json::from_value(save).unwrap(), |_| route[0]
+                .fresh(0))
+            .is_err());
+        assert!(clean.ranch().is_none());
+    }
+    w.enter_zone("valley", None).unwrap();
+    visit(&mut w, &route, 0);
+    let restored = resume(&w, &route, &initial);
+    assert_eq!(restored.ranch().unwrap().foreman, staff.foreman);
+    assert_eq!(
+        restored.mission_rewards().unwrap().residents[&staff.foreman]
+            .traits
+            .len(),
+        1
+    );
+
+    let (mut older, old_route) = setup(JOB);
+    receive(&mut older, &old_route);
+    assert!(!older
+        .mission_rewards()
+        .unwrap()
+        .residents
+        .contains_key(&older.ranch().unwrap().foreman));
+}

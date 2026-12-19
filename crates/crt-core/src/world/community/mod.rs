@@ -22,6 +22,7 @@ mod field;
 pub(crate) use field::FieldSite;
 pub use field::{Download, FieldProgress};
 mod hospital;
+mod identities;
 pub use hospital::HospitalProgress;
 pub(in crate::world) use hospital::DATA as ANALYSIS_FILE;
 mod import;

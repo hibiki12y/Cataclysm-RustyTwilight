@@ -364,42 +364,49 @@ impl super::SiteCatalog {
     }
 }
 
+pub(crate) struct MissionSpawn<'a> {
+    pub spawn: Spawn,
+    pub target: bool,
+    pub name: Option<&'a str>,
+}
+
 impl Map<'_> {
     /// Run the same individual and population rolls as regular mapgen,
     /// retaining the mission's target bit on every member of a drawn pack.
-    pub(crate) fn mission_spawns(
+    pub(crate) fn mission_spawns<'t>(
         &self,
-        task: &crate::community::Assignment,
+        task: &'t crate::community::Assignment,
         seed: u64,
-    ) -> Result<Vec<(Spawn, bool)>> {
+    ) -> Result<Vec<MissionSpawn<'t>>> {
         use crate::community::Objective;
         let mut result = self.roll_mission_spawns(&task.updates, seed)?;
         if let Objective::Hunt { monster, .. } | Objective::Rescue { monster, .. } = &task.action {
             if task.updates.is_empty() {
-                result.push((
-                    Spawn {
+                result.push(MissionSpawn {
+                    spawn: Spawn {
                         firearm: None,
                         kind: SpawnKind::Monster,
                         id: monster.clone(),
                         position: task.at,
                         count: 1,
                     },
-                    true,
-                ));
+                    target: true,
+                    name: None,
+                });
             }
             ensure!(
-                result.iter().any(|(_, target)| *target),
+                result.iter().any(|roll| roll.target),
                 "mission did not generate any targets"
             );
         }
         Ok(result)
     }
 
-    pub(crate) fn roll_mission_spawns(
+    pub(crate) fn roll_mission_spawns<'t>(
         &self,
-        updates: &[serde_json::Value],
+        updates: &'t [serde_json::Value],
         seed: u64,
-    ) -> Result<Vec<(Spawn, bool)>> {
+    ) -> Result<Vec<MissionSpawn<'t>>> {
         use super::super::{MonsterPlacement, SpawnRule};
         let mut rolled = SpawnRolls::default();
         let mut result = Vec::new();
@@ -422,7 +429,16 @@ impl Map<'_> {
                         rule.validate(SpawnKind::Monster, size, self.catalog())?;
                         rule.roll(None, self.catalog(), &mut rng, &mut rolled)?;
                     }
-                    result.extend(rolled.spawns.drain(..).map(|s| (s, target)));
+                    // BN uses NONE for an unnamed spawn, even when the
+                    // sentinel occurs alongside genuine names in one pack.
+                    let name = row["name"]
+                        .as_str()
+                        .filter(|&s| s != "NONE" && !s.is_empty());
+                    result.extend(rolled.spawns.drain(..).map(|spawn| MissionSpawn {
+                        spawn,
+                        target,
+                        name,
+                    }));
                 }
             }
         }

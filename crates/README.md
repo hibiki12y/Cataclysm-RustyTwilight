@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.159.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.160.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2233,6 +2233,20 @@ cargo run --quiet --locked -- --load speed-v159.json --replay '"z."z.'
 
 기본 속도는 보고서의 `load.base_speed`에, 지금 적용하는 속도는 `load.speed`에 남습니다. 이 예제에서 지능 6과 근접 기술 3을 적용하면 초당 작업량이 90입니다. 일반 이동에서도 저장된 기본 속도에 현재 보정을 적용합니다. 구판에서 이미 변환한 저장 파일은 기존 속도 규칙을 유지합니다.
 
+## 같은 종의 두 마리 중 표적 구별하기
+
+구 경비대의 세 번째 의뢰를 고르고 들판에 들어갑니다. 그라보이드 두 마리 중 `Little Guy`라는 이름이 붙은 한 마리가 표적입니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --strength 12 --dexterity 12 --melee 5 --quest-id MISSION_OLD_GUARD_REP_3 --replay '"a.aeddvag>>>>>>>>d' --save target-v160.json
+cargo run --quiet --locked -- --load target-v160.json --replay ''
+cargo run --quiet --locked -- --campaign --seed 42 --strength 12 --dexterity 12 --melee 5 --quest-id MISSION_ASSASSINATION --replay '"a.aeddvag>>>>>>>>d' --save airport-v160.json
+```
+
+저장 파일을 다시 열면 이름과 표적 정보가 같은 개체에 남습니다. 시야에 들어온 상대의 이름은 조준 화면에서도 확인할 수 있습니다. 공항 의뢰에서는 표적과 호위 네 명이 각각 다른 이름을 씁니다.
+
+[의뢰 대상](crt-core/src/world/community/identities.rs)은 네 의뢰에서 표적과 호위 여덟 명의 이름을 보존합니다. CLI의 `monsters[].name`은 고유명이 있을 때만 표시됩니다. 처치 판정에는 원래 대상의 식별자를 사용합니다. 목장으로 파견된 감독의 특성은 `mission_rewards.residents`의 `NPC_MISSION_LEV_1`으로 남습니다. 이 특성에 따른 별도 파견 메뉴는 포함하지 않습니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2811,7 +2825,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.159.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.158.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.160.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.159.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.
