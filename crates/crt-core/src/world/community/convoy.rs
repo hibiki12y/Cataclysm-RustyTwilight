@@ -56,7 +56,7 @@ impl MissionDefinition {
         self.prepare_camp(data, maps, seed)?;
         self.site.report = Some(end);
         let convoy = maps
-            .factory_chunk("robofac_mi2_convoy_ambush_chunk")?
+            .mission_chunk("robofac_mi2_convoy_ambush_chunk")?
             .clone();
         let wrecks: Vec<Wreck> = serde_json::from_value(convoy["place_vehicles"].clone())?;
         ensure!(

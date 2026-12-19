@@ -562,3 +562,5 @@ mod cage;
 mod visits;
 
 mod back_bay;
+
+mod camp_upgrades;

@@ -6,10 +6,8 @@ use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 
 impl MapLibrary {
-    pub(crate) fn factory_chunk(&self, id: &str) -> Result<&Value> {
-        self.mission_chunks
-            .get(id)
-            .context("missing factory mission chunk")
+    pub(crate) fn mission_chunk(&self, id: &str) -> Result<&Value> {
+        self.mission_chunks.get(id).context("missing mission chunk")
     }
 
     pub(crate) fn factory_layer<'a>(

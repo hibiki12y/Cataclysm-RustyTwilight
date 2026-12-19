@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.144.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.145.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1996,6 +1996,21 @@ cargo run --quiet --locked -- --load tutor-v144.json --replay '.'
 
 원본 BN의 SQLite 월드 네 개에서 교사와 학생의 기술 번호와 레벨을 비교했습니다. 시드 42와 43에서 자연 생성한 주민은 각각 23개, 레벨을 지정한 교사는 각각 21개와 20개가 일치했습니다. CRT는 문자열 ID 순으로 정렬하고 BN은 내부 정수 ID 순으로 정렬합니다. [화면 검사](crt/src/tests/campaign/community/teacher_skills.rs)는 두 언어와 두 터미널 크기에서 첫 행과 마지막 행을 확인합니다.
 
+## 삽을 전달하고 캠프의 화장실 찾아가기
+
+다섯 번째 캠프 의뢰에서 시작합니다. 대피소의 삽을 건네고 저장한 뒤, 동쪽 캠프에 가서 남쪽 한 칸을 조사합니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_BUILD_CAMP_5 --shelter-item shovel --replay '"a."c.' --save camp-v145.json
+cargo run --quiet --locked -- --load camp-v145.json --replay 'aeddvag>>>>>>>>d888888666|2'
+```
+
+신용 2,500을 받고 숯 훈연기를 구해 달라는 다음 제안을 받습니다. `homestead`에 화장실의 닫힌 문(3, 7)이 표시됩니다. 이 단계부터 시작하면 앞선 의뢰의 방책은 생기지 않습니다.
+
+[캠프 공사](crt-core/src/world/community/camp_upgrades.rs)는 여섯 차례의 납품 중 다섯 번 지도를 바꿉니다. 1·2단계에는 널빤지로 벽을 세우고 3단계에는 밧줄로 문과 도르래를 설치합니다. 4단계의 톱 또는 수리 도구는 지도에 영향을 주지 않습니다. 원본 의뢰의 `bow_saw`는 기본 물품에 정의되어 있지 않아 `saw`나 `misc_repairkit`을 구하면 됩니다. 5단계에는 화장실을, 6단계에는 훈연대와 가마를 짓습니다.
+
+[현장 검사](crt-core/src/world/community/field/tests/camp_upgrades.rs)에서 공사할 칸이 막힌 경우 물품과 보상이 그대로 남는지 확인합니다. 첫 방문 전, 머무는 동안, 떠난 뒤에도 완료한 작업만 반영하며 문을 다시 열거나 닫은 기록을 복원합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2574,7 +2589,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.144.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.143.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.145.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.144.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

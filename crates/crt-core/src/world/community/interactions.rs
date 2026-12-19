@@ -449,6 +449,7 @@ impl World<'_> {
                 }
                 self.complete_mission(id, &def);
                 self.open_back_bay(&def)?;
+                self.install_camp_upgrade(&def)?;
                 self.install_factory(&def)?;
                 if def.encounter() == Some(super::Encounter::Ranch) {
                     self.install_ranch_gates(&def)?;

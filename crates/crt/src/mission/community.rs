@@ -49,6 +49,11 @@ impl<'a> Mission<'a> {
         } else {
             rules.clone()
         };
+        let rules = if campaign.rules >= super::CampaignRules::CampUpgrades {
+            rules.with_camp_upgrades(selected, data, campaign.maps)?
+        } else {
+            rules
+        };
         let (rules, owner) = if campaign.rules < super::CampaignRules::Missions {
             (rules.legacy(), None)
         } else if let Some(id) = selected {

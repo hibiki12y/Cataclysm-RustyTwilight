@@ -28,6 +28,12 @@ pub(super) struct SitePlan {
     pub(super) factory_end: Option<Value>,
     #[serde(skip)]
     pub(super) bay_update: Option<Value>,
+    #[serde(skip)]
+    pub(super) camp_update: Option<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) camp: Vec<super::camp_upgrades::Tile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) camp_region: Option<crate::overmap::RegionCoord>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) factory: Option<super::convoy::FactoryPlan>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -79,6 +85,12 @@ impl SitePlan {
             .then(|| row["end"].clone()),
             bay_update: (row["id"] == super::back_bay::JOB)
                 .then(|| row["end"]["update_mapgen"].clone()),
+            camp_update: row["id"]
+                .as_str()
+                .filter(|id| super::camp_upgrades::JOBS.contains(id))
+                .map(|_| row["end"]["update_mapgen"].clone()),
+            camp: vec![],
+            camp_region: None,
             dialogue: None,
             report: (row["id"] == "MISSION_FREE_MERCHANTS_EVAC_3")
                 .then(|| row["end"]["update_mapgen"].clone()),

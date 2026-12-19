@@ -475,6 +475,9 @@ impl<'a> Building<'a> {
         id: &str,
         seed: u64,
     ) -> Result<Self> {
+        if id == "homelesscamp" {
+            return Self::quest_section(data, maps, id, seed);
+        }
         let updates = quest.route_updates();
         use crate::community::Encounter;
         let mut analyzer = None;

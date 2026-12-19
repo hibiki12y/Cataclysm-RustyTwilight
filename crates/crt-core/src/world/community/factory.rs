@@ -128,7 +128,7 @@ impl MissionDefinition {
                 ) && !self.site.hub.iter().any(|u| u.sector == name),
                 "unexpected factory update"
             );
-            let chunk = maps.factory_chunk(id)?;
+            let chunk = maps.mission_chunk(id)?;
             let origin = coord(nest)?;
             // Use the normal nested projection for traps, item groups and
             // repeat chances. Only painted symbols replace existing ground.

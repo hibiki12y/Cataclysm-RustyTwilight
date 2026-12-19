@@ -365,6 +365,7 @@ impl<'a> World<'a> {
         generated += next.restore_analyzer(s.community.as_ref(), &mut generated_zones)?;
         generated += next.route_original_monsters(&mut generated_zones)?;
         next.restore_back_bay(s.community.as_ref(), &mut generated_zones)?;
+        next.restore_camp_upgrades(s.community.as_ref(), &mut generated_zones)?;
         next.restore_ranch_gates(s.community.as_ref(), &mut generated_zones)?;
         next.restore_factory(s.community.as_ref(), &mut generated_zones)?;
         for area in &s.zones {

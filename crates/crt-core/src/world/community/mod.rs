@@ -2,6 +2,7 @@
 //! are shared by navigation copies and validated when restoring a campaign.
 
 mod back_bay;
+mod camp_upgrades;
 mod chains;
 mod convoy;
 pub use convoy::ConvoyStatus;
@@ -580,8 +581,20 @@ impl World<'_> {
         }
         let mut next = self.clone();
         let mut ids = Vec::new();
+        next.populate_camp_upgrades()?;
         for section in sections {
             for (template, local) in c.data.0.placements.get(&section.map).into_iter().flatten() {
+                // The broker in the shelter already owns the refurbishment
+                // chain. A second copy would offer previously paid work again.
+                if template == "NPC_homeless_broker"
+                    && section.map == "homelesscamp"
+                    && self
+                        .mission_definition("MISSION_BUILD_CAMP_6")
+                        .is_some_and(|job| !job.site.camp.is_empty())
+                    && self.npcs().any(|n| n.template == *template)
+                {
+                    continue;
+                }
                 // This intercom already speaks for the same physical Hub
                 // through the campaign's shelter contact.
                 if template == "robofac_intercom"

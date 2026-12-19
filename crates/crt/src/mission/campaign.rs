@@ -157,8 +157,9 @@ pub enum CampaignRules {
     NativeMissionWorld,
     BackBay,
     MissionStanding,
-    #[default]
     TeacherSkills,
+    #[default]
+    CampUpgrades,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

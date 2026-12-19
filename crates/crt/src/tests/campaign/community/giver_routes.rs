@@ -153,31 +153,42 @@ fn explicit_building_keeps_its_own_site() {
     );
 }
 
-/// The broker needs loot from two distinct fields. Starting with the
-/// resident must generate the packs even though the opening goal is an item.
+/// Keep both hunting grounds after reloading the opening assignment.
+/// Only campaigns with refurbishment plans add the camp beyond the ants.
 #[test]
 fn broker_reserves_both_packs_after_reload() {
-    let mut run = opening(Start {
-        quest_giver: Some("NPC_homeless_broker"),
-        ..Default::default()
-    });
-    run.replay("\"a.").unwrap();
-    let restored = resume(&run);
-    let campaign = restored.mission.campaign.as_ref().unwrap();
-    assert_eq!(campaign.quest_id.as_deref(), Some("MISSION_KILL_SLIMES"));
-    assert_eq!(campaign.field_route.len(), 2);
-    for (x, species, count) in [(1, "mon_blob", 6), (2, "mon_ant", 2)] {
-        let field = campaign.field_route[&RegionCoord::new(x, 0)]
-            .fresh(0)
-            .unwrap();
-        assert_eq!(
-            field
-                .monsters()
-                .iter()
-                .filter(|m| m.kind.id() == species)
-                .count(),
-            count,
-            "{species}"
-        );
+    for campaign_rules in [CampaignRules::BackBay, CampaignRules::default()] {
+        let mut run = opening(Start {
+            campaign_rules,
+            quest_giver: Some("NPC_homeless_broker"),
+            ..Default::default()
+        });
+        run.replay("\"a.").unwrap();
+        let restored = resume(&run);
+        let campaign = restored.mission.campaign.as_ref().unwrap();
+        assert_eq!(campaign.quest_id.as_deref(), Some("MISSION_KILL_SLIMES"));
+        if campaign_rules >= CampaignRules::CampUpgrades {
+            assert_eq!(campaign.field_route.len(), 3);
+            assert_eq!(
+                campaign.field_route[&RegionCoord::new(3, 0)].id,
+                "homelesscamp"
+            );
+        } else {
+            assert_eq!(campaign.field_route.len(), 2);
+        }
+        for (x, species, count) in [(1, "mon_blob", 6), (2, "mon_ant", 2)] {
+            let field = campaign.field_route[&RegionCoord::new(x, 0)]
+                .fresh(0)
+                .unwrap();
+            assert_eq!(
+                field
+                    .monsters()
+                    .iter()
+                    .filter(|m| m.kind.id() == species)
+                    .count(),
+                count,
+                "{species}"
+            );
+        }
     }
 }

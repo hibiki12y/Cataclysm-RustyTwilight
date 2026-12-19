@@ -403,6 +403,11 @@ impl MapLibrary {
                         "robofac_mi2_convoy_ambush_chunk"
                             | "robofac_hq_surface_freemerchant_camp"
                             | "robofac_hq_surface_merc_1"
+                            | "homeless_camp_refurb_1"
+                            | "homeless_camp_refurb_2"
+                            | "homeless_camp_refurb_3"
+                            | "homeless_camp_refurb_4"
+                            | "homeless_camp_refurb_5"
                     ) {
                         self.mission_chunks.insert(id.to_owned(), body.clone());
                     }

@@ -478,6 +478,11 @@
   assignments expose the selected UID in `community.quest`. For an
   ordinary shelter job use `npcs` to verify its status, even with an
   open community menu. Confirm both choices from the same save.
+- Visit the refurbished camp after meeting the broker in the shelter.
+  Keep one issuer for the whole chain. Check that other camp residents
+  still spawn and the broker cannot offer an already completed stage.
+- Check the concrete items behind every alternative in a mission.
+  A missing bow_saw must not hide a valid saw or misc_repairkit.
 - Place test donations on an accessible neighboring square. Initial
   item placement rejects the player's square. Pick up the physical item
   before donating it and verify the recipient's faction after loading.

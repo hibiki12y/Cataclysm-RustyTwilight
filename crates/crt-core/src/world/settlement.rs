@@ -107,6 +107,32 @@ fn range(a: Point, b: Point) -> u16 {
 }
 
 impl Settlement {
+    /// A nested mapgen tile that supplies both layers supersedes the
+    /// entire construction edit. Keep crops, tanks and live grid devices
+    /// in place until the survivor can safely move them.
+    pub(super) fn replace_base_tile<'a>(
+        &mut self,
+        zone: &str,
+        map: &mut Map<'a>,
+        at: Point,
+        cell: Cell<'a>,
+    ) -> Result<()> {
+        let site = self
+            .zones
+            .get_mut(zone)
+            .context("missing settlement floor")?;
+        let i = index(map, at);
+        ensure!(
+            !site.crops.contains_key(&i)
+                && !site.tanks.contains_key(&i)
+                && !site.devices.contains_key(&i),
+            "camp work site in use"
+        );
+        site.set_tile(map, at, cell);
+        site.changes.remove(&i);
+        Ok(())
+    }
+
     /// A mission can replace terrain the survivor has already dismantled.
     /// Keep any furniture change relative to the newly generated floor.
     pub(super) fn replace_base_terrain(
