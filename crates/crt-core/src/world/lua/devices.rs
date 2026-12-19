@@ -200,7 +200,7 @@ impl World<'_> {
                         );
                         next.edit_site(*p, cell);
                     }
-                    next.draw_grid_charge(kj);
+                    next.draw_at(self.player, kj);
                 }
                 if let DeviceEffect::Jump(p) = effect {
                     next.lua_landing(p)?;

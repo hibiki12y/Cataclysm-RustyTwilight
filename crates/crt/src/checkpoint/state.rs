@@ -225,6 +225,8 @@ impl MissionState {
                                 && matches!(e.outcome, Disarmed | Failed | Misfire)
                                 && report.completed == (e.outcome == Disarmed)
                         })
+                    } else if report.input == HomesteadInput::Wire {
+                        report.target == game.world.player() && report.completed && report.moves > 0
                     } else if report.input == HomesteadInput::Descend {
                         report.target == game.world.player()
                             && game.campaign.as_ref().is_some_and(|c| c.building.is_some())

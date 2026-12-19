@@ -47,6 +47,8 @@ pub struct BnSave {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     nearby: Option<nearby::Nearby>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    wiring: Option<super::settlement::Wiring>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     floors: Option<Vec<nearby::Nearby>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     actors: Option<actors::Actors>,
@@ -522,6 +524,7 @@ impl BnSave {
         let save = Self {
             version,
             nearby: None,
+            wiring: None,
             floors: None,
             actors,
             missions,
@@ -642,6 +645,7 @@ impl BnSave {
             actors.validate(self)?;
         }
         self.validate_floor_set()?;
+        self.validate_wiring()?;
         if let Some(journal) = &self.missions {
             journal.validate(self)?;
         }

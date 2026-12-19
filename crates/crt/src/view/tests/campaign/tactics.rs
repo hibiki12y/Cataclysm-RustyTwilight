@@ -377,6 +377,9 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
             "parts":[{"id":"xlframe_vertical_2","base":{"typeid":"xlframe"},"mount_dx":0,"mount_dy":0}]}]}]).to_string(),
     )
     .unwrap();
+    let east = json!([{"version":30,"coordinates":[2,0,0],"terrain":[["t_floor",144]],
+        "furniture":[[1,1,"f_battery"]],"active_furniture":[[1,1],["battery",{"stored":734,"max_stored":10000}]]}]);
+    fs::write(dir.join("maps/0.0.0/1.0.0.map"), east.to_string()).unwrap();
     let region = json!({"layers":vec![json!([["field",32400]]);21],
             "npcs":[{"name":"Neighbor","id":2,"abs_pos":[1,2,0],"my_fac":"no_faction","myclass":"NC_SCAVENGER",
                 "attitude":1,"str_max":9,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"inv":[],
@@ -443,6 +446,20 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
         assert!(!screen.contains("800.00s"), "{screen}");
     });
     session.key('"').unwrap();
+    session.replay("|w*2").unwrap();
+    screens(&session, |lang, screen| {
+        for (ko, en) in [
+            ("전력망 배선", "Grid wiring"),
+            ("배선 연결", "Connect"),
+            ("케이블 ×4", "Cable ×4"),
+            ("전압계를 소지하세요.", "Carry a voltmeter."),
+        ] {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        }
+        assert!(screen.contains("0/0 kJ"), "{screen}");
+    });
+    assert!(session.key('.').is_err());
+    session.key('|').unwrap();
     session.key('$').unwrap();
     screens(&session, |lang, screen| {
         assert!(

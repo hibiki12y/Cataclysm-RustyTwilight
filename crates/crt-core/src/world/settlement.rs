@@ -7,6 +7,9 @@ mod activities;
 mod climb;
 mod crops;
 mod grid;
+mod network;
+pub use network::WirePlan;
+pub(super) use network::Wiring;
 mod save;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,6 +37,8 @@ pub(super) struct Settlement {
     rules: u64,
     rolls: Random,
     zones: BTreeMap<String, Site>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    networks: Option<network::Networks>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -44,6 +49,8 @@ struct Site {
     retired: BTreeSet<usize>,
     crops: BTreeMap<u32, Crop>,
     stored_kj: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    banks: Option<BTreeMap<u32, u32>>,
     #[serde(skip)]
     devices: BTreeMap<u32, Device>,
 }
@@ -110,6 +117,14 @@ impl Site {
         if let Some(d) = cell.furniture.and_then(|f| f.site.device.as_ref()) {
             self.devices.insert(i, d.clone());
         }
+        if let Some(banks) = &mut self.banks {
+            if let Some(Device::Battery { capacity }) = self.devices.get(&i) {
+                let stored = banks.entry(i).or_default();
+                *stored = (*stored).min(*capacity);
+            } else {
+                banks.remove(&i);
+            }
+        }
     }
 }
 
@@ -128,6 +143,7 @@ impl<'a> World<'a> {
             rules: self.map.catalog().site_hash(calendar)?,
             rolls: Random(self.combat.0 ^ 0x6372_745f_6661_726d),
             zones: BTreeMap::new(),
+            networks: None,
         });
         self.enter_settlement(0);
         Ok(())
@@ -182,7 +198,8 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn advance_settlement(&mut self, start: u64) {
-        if self.tick_site(start) {
+        let changed = self.advance_networks(start);
+        if self.tick_site(start) || changed {
             self.refresh_senses();
         }
     }

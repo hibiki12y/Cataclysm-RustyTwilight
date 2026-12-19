@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.65.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.66.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -586,7 +586,7 @@ cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'station/#Q
 cargo run --quiet --locked -- --load smoke-v055.json --replay 'wd'
 ```
 
-칸의 세기는 `fields`, 경과 시간은 `field_ages`에 나옵니다. 예제에 쓰인 지점에는 세기 2의 불과 세기 1의 연기가 있고 축전지에는 734kJ가 남아 있습니다.
+칸의 세기는 `fields`, 경과 시간은 `field_ages`에 나옵니다. 예제에 쓰인 지점에는 세기 2의 불과 세기 1의 연기가 있고 축전지에는 734kJ가 남아 있습니다. `bn_import.world.stored_kj`는 가져온 시점의 총량입니다. `grid.stored_kj`는 현재 위치와 연결된 축전지의 잔량만 셉니다.
 
 ## BN에서 쓰던 계단으로 지하에 내려가기
 
@@ -697,6 +697,17 @@ cargo run --quiet --locked -- --load crystal-v065.json --replay '.'
 ```
 
 시전을 확정하면 소지품에 `crystallized_mana` 한 회분이 생깁니다. `powers.magic.effects`에는 `mana_fatigue`가 60초 동안 남습니다.
+
+## 연결된 배터리의 잔량 확인하기
+
+`circuit/`에는 서쪽 건물과 지하가 배선으로 연결된 BN 월드를 둡니다. 저장 이름은 실제 생존자의 파일 이름으로 바꾸세요.
+
+```sh
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'circuit/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save grid-v066.json
+cargo run --quiet --locked -- --load grid-v066.json --replay '.|w*4'
+```
+
+첫 결과의 `network.members`에는 연결된 세 구역이 나옵니다. **| W**로 배선 메뉴를 열어 `*4`로 서쪽을 고르면 현재 연결 상태를 확인할 수 있습니다. 전선이 이어지지 않은 북쪽 배터리는 합계에서 빠집니다.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -1174,7 +1185,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.65.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.66.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

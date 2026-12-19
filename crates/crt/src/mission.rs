@@ -246,6 +246,8 @@ impl Start<'_> {
                         && save.includes_floors()
                             == (self.campaign_rules >= CampaignRules::NativeFloors)
                         && (!save.includes_traps() || self.campaign_rules >= CampaignRules::Traps)
+                        && save.includes_power_networks()
+                            == (self.campaign_rules >= CampaignRules::PowerNetworks)
                         && self.quest_giver.is_none()
                         && self.quest_id.is_none()
                         && self.site.is_none()

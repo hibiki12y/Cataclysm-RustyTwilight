@@ -57,7 +57,7 @@ pub use mutations::PurificationPreview;
 pub use needs::{NeedDeath, Needs};
 pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
 pub use senses::Visibility;
-pub use settlement::{BuildActivity, BuildReport, Crop, CropStage, GridPower};
+pub use settlement::{BuildActivity, BuildReport, Crop, CropStage, GridPower, WirePlan};
 pub use snapshot::WorldSnapshot;
 pub use start_site::StartSite;
 pub use survivor::Survivor;

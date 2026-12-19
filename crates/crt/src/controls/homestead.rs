@@ -19,6 +19,7 @@ pub enum HomesteadInput {
     Harvest,
     Fill,
     Switch,
+    Wire,
     Move,
     Bash,
     Light,
@@ -34,6 +35,7 @@ impl HomesteadInput {
     pub(crate) fn available(self, game: &Mission) -> bool {
         match self {
             Self::Card | Self::Gate | Self::Fence | Self::Descend => game.levels_enabled(),
+            Self::Wire => game.world.has_native_networks(),
             Self::Light | Self::Douse => game.world.weather().is_some(),
             Self::Disarm => game.world.traps_enabled(),
             _ => true,
@@ -49,6 +51,7 @@ impl HomesteadInput {
             Self::Harvest => 'h',
             Self::Fill => 'f',
             Self::Switch => 'v',
+            Self::Wire => 'w',
             Self::Move => 'm',
             Self::Bash => 'x',
             Self::Light => 'l',
@@ -113,7 +116,11 @@ fn neighbor(game: &Mission, direction: Direction) -> Option<Point> {
 
 impl HomesteadMenu {
     pub fn square(&self, game: &Mission) -> Option<Point> {
-        neighbor(game, self.target)
+        if self.input == HomesteadInput::Wire {
+            Some(game.world.player())
+        } else {
+            neighbor(game, self.target)
+        }
     }
 
     pub fn destination_square(&self, game: &Mission) -> Option<Point> {
@@ -179,6 +186,7 @@ impl HomesteadMenu {
     fn row_count(&self, game: &Mission) -> usize {
         match self.input {
             HomesteadInput::Build => self.plans(game).len(),
+            HomesteadInput::Wire => 6,
             HomesteadInput::Sow => self.seeds(game).len(),
             HomesteadInput::Fill => self.vessels(game).len(),
             _ => 0,
@@ -258,7 +266,7 @@ impl HomesteadMenu {
                     + 1;
                 key.push_str(&format!("*{number}"));
             }
-            HomesteadInput::Sow | HomesteadInput::Fill => {
+            HomesteadInput::Sow | HomesteadInput::Fill | HomesteadInput::Wire => {
                 key.push_str(&format!("*{}", self.index + 1))
             }
             HomesteadInput::Move => {
@@ -348,6 +356,10 @@ impl Mission<'_> {
                 next.move_furniture(target, destination.context("choose a destination")?)?;
                 true
             }
+            Wire => {
+                next.toggle_wire(menu.index, self.recipes().context("missing recipes")?)?;
+                true
+            }
             Switch => {
                 next.switch_appliance(target)?;
                 true
@@ -422,6 +434,9 @@ impl Session<'_> {
         if let Some(pos) = menu.square(game) {
             let cell = game.world.map().at(pos).expect("validated menu square");
             details["position"] = json!(pos);
+            if let Some(info) = game.world.network_info(pos) {
+                details["network"] = info;
+            }
             if let Some(height) = game.ledge_height(pos) {
                 details["drop_levels"] = json!(height);
             }
@@ -440,6 +455,9 @@ impl Session<'_> {
             }
         }
         match menu.input {
+            HomesteadInput::Wire => {
+                details["wire"] = json!(game.world.wire_plan(menu.index));
+            }
             HomesteadInput::Build => {
                 let plans = menu.plans(game);
                 details["matches"] = json!(plans.len());
@@ -599,7 +617,7 @@ impl Session<'_> {
             _ => {
                 let input = [
                     Inspect, Build, Till, Sow, Harvest, Fill, Switch, Move, Bash, Light, Douse,
-                    Card, Gate, Fence, Descend, Disarm,
+                    Card, Gate, Fence, Descend, Disarm, Wire,
                 ]
                 .into_iter()
                 .find(|input| input.key() == key && input.available(&self.mission))

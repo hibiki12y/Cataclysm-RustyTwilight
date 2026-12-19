@@ -1331,3 +1331,97 @@ fn bn_mission_selection_and_payment_survive_source_deletion() {
         crt.replay(&["--load", "accepted.json", "--replay", "r\"n"])
     );
 }
+
+/// A disconnected charger cannot borrow power from the next OMT. Remove
+/// the BN files before confirming the wire, charging a cell, disconnecting
+/// again and checking that reconnecting without supplies leaves no changes.
+#[test]
+fn bn_power_wiring_and_bank_charge_survive_source_deletion() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("power");
+    fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
+    let source = json!({"turn":43200,"player":{
+        "name":"Lin","abs_pos":[24,24,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+        "stamina":8000,"worn":[{"typeid":"backpack"}],"inv":[
+        {"typeid":"light_battery_cell","contents":{"items":[{"typeid":"battery","charges":7}]}},
+        {"typeid":"voltmeter"},{"typeid":"cable","charges":4},
+        {"typeid":"soldering_ethanol","charges":60}]}});
+    let region = json!({"layers":vec![json!([["field",32400]]);21],
+        "electric_grid_connections":[[[1,1,0]],[[0,1,0]]]});
+    for (file, data) in [("source.sav", source), ("o.0.0", region)] {
+        fs::write(dir.join(file), format!("# version 30\n{data}")).unwrap();
+    }
+    let local = json!([{"coordinates":[2,2,0],"version":30,"terrain":[["t_floor",144]],
+        "furniture":[[1,0,"f_recharge_station"]]}]);
+    let west = json!([{"coordinates":[1,2,0],"version":30,"terrain":[["t_floor",144]],
+        "furniture":[[11,1,"f_battery"]],
+        "active_furniture":[[11,1],["battery",{"stored":734,"max_stored":10000}]]}]);
+    for (file, data) in [("1.1.0.map", local), ("0.1.0.map", west)] {
+        fs::write(dir.join("maps/0.0.0").join(file), data.to_string()).unwrap();
+    }
+    let menu = crt.replay(&[
+        "--import-bn-world",
+        "power/source.sav",
+        "--replay",
+        "|w*4",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(menu["elapsed_moves"], 0);
+    assert_eq!(menu["grid"]["stored_kj"], 0);
+    assert_eq!(menu["homestead"]["network"]["node"], json!([1, 1, 0]));
+    assert_eq!(
+        menu["homestead"]["wire"],
+        json!({"from":[1,1,0],"to":[0,1,0],
+        "meter":true,"connected":false,"units":2})
+    );
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(menu, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let connected = crt.replay(&["--load", SAVE, "--replay", ".", "--save", "connected.json"]);
+    assert_eq!(
+        connected["network"]["links"],
+        json!([[[0, 1, 0], [1, 1, 0]]])
+    );
+    assert_eq!(connected["grid"]["stored_kj"], 734);
+    assert_eq!(connected["grid"]["capacity_kj"], 10000);
+    let id = connected["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == "light_battery_cell")
+        .unwrap()["instance"]
+        .as_u64()
+        .unwrap();
+    let charged = crt.replay(&[
+        "--load",
+        "connected.json",
+        "--replay",
+        &format!(";{id}c27."),
+        "--save",
+        "charged.json",
+    ]);
+    assert_eq!(charged["grid"]["stored_kj"], 707);
+    let split = crt.replay(&[
+        "--load",
+        "charged.json",
+        "--replay",
+        "|w*4.",
+        "--save",
+        "split.json",
+    ]);
+    assert_eq!(split["grid"]["stored_kj"], 0);
+    assert_eq!(split["network"]["links"], json!([]));
+    crt.reject(&[
+        "--load",
+        "split.json",
+        "--replay",
+        "|w*4.",
+        "--save",
+        "split.json",
+    ]);
+    assert_eq!(split, crt.replay(&["--load", "split.json", "--replay", ""]));
+    assert_eq!(
+        menu,
+        crt.replay(&["--load", "split.json", "--replay", "r|w*4"])
+    );
+}

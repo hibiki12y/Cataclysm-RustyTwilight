@@ -798,6 +798,7 @@ fn older_neighborhoods_keep_their_original_single_floor_simulation() {
     let files = Files::new();
     let mut old = serde_json::to_value(files.load().unwrap()).unwrap();
     old.as_object_mut().unwrap().remove("floors").unwrap();
+    old.as_object_mut().unwrap().remove("wiring").unwrap();
     old["nearby"]["origin"][2] = json!(3);
     old["position"][2] = json!(3);
     let save: BnSave = serde_json::from_value(old).unwrap();
@@ -1085,6 +1086,7 @@ fn native_monster_ownership_and_legacy_slots_are_checked() {
     let mut old = normalized.clone();
     old.as_object_mut().unwrap().remove("actors");
     old.as_object_mut().unwrap().remove("missions");
+    old.as_object_mut().unwrap().remove("wiring");
     assert!(serde_json::from_value::<BnSave>(old.clone())
         .unwrap()
         .validate()
@@ -1494,4 +1496,318 @@ fn native_mission_owners_and_progress_must_match_the_source() {
         o["npcs"][0]["chatbin"]["missions"] = json!([8])
     });
     assert!(files.load().is_err());
+}
+
+fn powered_column(connected: bool) -> Files {
+    let files = native_column();
+    edit_native(&files, "test.sav", |s| {
+        s["active_monsters"] = json!([]);
+        s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        s["player"]["inv"] = json!([
+            {"typeid":"light_battery_cell","contents":{"items":[{"typeid":"battery","charges":7}]}},
+            {"typeid":"voltmeter"},{"typeid":"cable","charges":10},
+            {"typeid":"soldering_ethanol","charges":150}
+        ]);
+    });
+    let mut top = map();
+    top[0]["terrain"] = json!([["t_floor", 65], "t_stairs_down", ["t_floor", 78]]);
+    top[0]["furniture"] = json!([[6, 5, "f_recharge_station"], [5, 6, "f_floor_lamp_on"]]);
+    top[0]["items"] = json!([]);
+    top[0]["active_furniture"] = json!([[6,5],["charger",{"power":600,"last_updated":0}],
+        [5,6],["steady_consumer",{"power":3,"consume_every":300,"last_updated":0,"transform":{"id":"f_floor_lamp"}}]]);
+    files.map(&top);
+    let west = json!([{"version":30,"coordinates":[-3,-1,0],"terrain":[["t_floor",144]],
+      "furniture":[[10,2,"f_battery"],[11,1,"f_battery"]],
+      "active_furniture":[[10,2],["battery",{"stored":11,"max_stored":10000}],
+      [11,1],["battery",{"stored":31,"max_stored":10000}]]}]);
+    fs::write(files.0.join("maps/-1.-1.0/-2.-1.0.map"), west.to_string()).unwrap();
+    let north = json!([{"version":30,"coordinates":[-1,-3,0],"terrain":[["t_floor",144]],
+      "furniture":[[2,9,"f_battery"]],"active_furniture":[[2,9],["battery",{"stored":517,"max_stored":10000}]]}]);
+    fs::write(files.0.join("maps/-1.-1.0/-1.-2.0.map"), north.to_string()).unwrap();
+    edit_native(&files, "o.-1.-1", |o| {
+        o["electric_grid_connections"] = if connected {
+            json!([
+                [[178, 179, 0], [1, 0, 0]],
+                [[179, 179, 0], [-1, 0, 0], [0, 0, -1]],
+                [[179, 179, -1], [0, 0, 1]]
+            ])
+        } else {
+            json!([[[178, 179, 0]], [[179, 179, 0]], [[179, 179, -1]]])
+        };
+    });
+    files
+}
+
+/// A charger and lamp cannot reach banks in the next OMT without a
+/// reciprocal wire. Connecting them to the west and below must draw only
+/// from those three batteries, even after a floor change or a reload.
+#[test]
+fn native_power_links_join_only_their_physical_banks() {
+    use crt_core::{overmap::Vertical, Action, Outcome};
+    let files = powered_column(true);
+    let save = files.load().unwrap();
+    drop(files);
+    let mut w = layered(&save);
+    let cell = w
+        .instances()
+        .find(|it| it.position.is_none() && w.battery(it.id).is_some())
+        .unwrap()
+        .id;
+    let north = Point { x: 62, y: 45 };
+    assert_eq!(w.grid_at(north).unwrap().stored_kj, 517);
+    let grid = w.grid().unwrap();
+    assert_eq!(
+        (grid.stored_kj, grid.capacity_kj, grid.chargers),
+        (776, 30000, 1)
+    );
+    let report = w.network_info(w.player()).unwrap();
+    assert_eq!(
+        report["members"],
+        json!([[-2, -1, 0], [-1, -1, -1], [-1, -1, 0]])
+    );
+    assert_eq!(
+        w.apply(Action::Charge {
+            id: cell,
+            amount: 27
+        }),
+        Outcome::Charged(27)
+    );
+    let info = w.network_info(w.player()).unwrap();
+    assert_eq!(info["banks"][0]["stored_kj"], 0);
+    assert_eq!(info["banks"][1]["stored_kj"], 15);
+    assert_eq!(info["banks"][2]["stored_kj"], 734);
+    assert_eq!(w.battery(cell).unwrap().charges, 34);
+    w.travel_native(Vertical::Down).unwrap();
+    w.advance_time(30000).unwrap();
+    assert_eq!(w.grid().unwrap().stored_kj, 746);
+    let mut resumed = layered(&save);
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        resumed.network_info(resumed.player()),
+        w.network_info(w.player())
+    );
+    resumed.travel_native(Vertical::Up).unwrap();
+    assert_eq!(resumed.grid().unwrap().stored_kj, 746);
+    assert_eq!(resumed.grid_at(north).unwrap().stored_kj, 517);
+}
+
+/// Disconnecting the cellar must leave its actual charge in place. Joining
+/// two components consumes the data-defined cable and soldering charge once.
+/// A failed attempt with exhausted tools must leave every bank unchanged.
+#[test]
+fn native_power_rewiring_costs_materials_without_moving_energy() {
+    use crt_core::{Action, Outcome};
+    let files = powered_column(false);
+    let save = files.load().unwrap();
+    let mut w = layered(&save);
+    let find = |w: &World, name: &str| {
+        w.instances()
+            .find(|i| i.position.is_none() && w.item_id(i.kind) == name)
+            .unwrap()
+            .id
+    };
+    let cell = find(&w, "light_battery_cell");
+    let cable = find(&w, "cable");
+    let tool = find(&w, "soldering_ethanol");
+    assert!(!w.near_charger());
+    assert_eq!(w.grid().unwrap().stored_kj, 0);
+    assert_eq!(
+        w.apply(Action::Charge {
+            id: cell,
+            amount: 2
+        }),
+        Outcome::NoCharger
+    );
+    assert_eq!(w.elapsed_moves(), 0);
+    let recipes = data().recipe_catalog().unwrap();
+    assert!(w.toggle_wire(4, recipes).is_err());
+    let plan = w.wire_plan(3).unwrap();
+    assert!(plan.meter && !plan.connected);
+    assert_eq!(plan.units, 2);
+    w.toggle_wire(3, recipes).unwrap();
+    assert_eq!(w.grid().unwrap().stored_kj, 42);
+    assert_eq!(w.pack_charges(cable), Some(6));
+    assert_eq!(w.tool_charges(tool), Some(90));
+    assert_eq!(w.wire_plan(5).unwrap().units, 3);
+    w.toggle_wire(5, recipes).unwrap();
+    assert_eq!(w.grid().unwrap().stored_kj, 776);
+    assert_eq!(w.tool_charges(tool), Some(0));
+    assert!(w.instance(cable).is_none());
+    w.toggle_wire(5, recipes).unwrap();
+    assert_eq!(w.grid().unwrap().stored_kj, 42);
+    let before = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert!(w.toggle_wire(5, recipes).is_err());
+    assert_eq!(serde_json::to_value(w.snapshot().unwrap()).unwrap(), before);
+    let mut resumed = layered(&save);
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(resumed.grid(), w.grid());
+    assert!(resumed.wire_plan(3).unwrap().connected);
+    assert!(!resumed.wire_plan(5).unwrap().connected);
+}
+
+/// Reload before the first move, including the cellar and a disconnected
+/// bank. Mutating a real bank by even one kJ must fail on the same input.
+#[test]
+fn native_power_accepts_only_the_actual_starting_charge() {
+    let files = powered_column(true);
+    let save = files.load().unwrap();
+    let w = layered(&save);
+    assert_eq!(w.elapsed_moves(), 0);
+    let mut copy = layered(&save);
+    let state = w.snapshot().unwrap();
+    copy.restore_snapshot(&state, |_| unreachable!()).unwrap();
+    assert_eq!(copy.grid().unwrap().stored_kj, 776);
+    assert_eq!(copy.grid_at(Point { x: 62, y: 45 }).unwrap().stored_kj, 517);
+    let mut altered = serde_json::to_value(&state).unwrap();
+    let original = altered.clone();
+    assert_eq!(
+        serde_json::to_value(copy.snapshot().unwrap()).unwrap(),
+        original
+    );
+    let bank = altered["settlement"]["zones"]["valley"]["banks"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .find(|v| v.as_u64() == Some(517))
+        .unwrap();
+    *bank = json!(516);
+    assert!(copy
+        .restore_snapshot(
+            &serde_json::from_value(altered).unwrap(),
+            |_| unreachable!()
+        )
+        .is_err());
+    assert_eq!(
+        serde_json::to_value(copy.snapshot().unwrap()).unwrap(),
+        original
+    );
+}
+
+/// Never make a one-sided link bidirectional, admit a diagonal or misplaced
+/// battery, or silently change the per-floor rules of an older CRT campaign.
+#[test]
+fn native_power_validation_keeps_old_zones_and_rejects_forged_banks() {
+    let files = powered_column(true);
+    let save = files.load().unwrap();
+    let w = layered(&save);
+    let state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    for (path, value) in [
+        ("/settlement/networks/links", json!([])),
+        (
+            "/settlement/networks/links",
+            json!([[[-2, -1, 0], [-1, -1, -1]]]),
+        ),
+        ("/settlement/zones/valley/stored_kj", json!(1)),
+        ("/settlement/zones/valley/banks", json!({"0":12})),
+        ("/settlement/zones/bn~1-1/banks", Value::Null),
+    ] {
+        let mut altered = state.clone();
+        *altered.pointer_mut(path).unwrap() = value;
+        let mut fresh = layered(&save);
+        assert!(
+            fresh
+                .restore_snapshot(
+                    &serde_json::from_value(altered).unwrap(),
+                    |_| unreachable!()
+                )
+                .is_err(),
+            "{path}"
+        );
+        assert_eq!(fresh.grid(), w.grid());
+    }
+    let mut old = serde_json::to_value(&save).unwrap();
+    old.as_object_mut().unwrap().remove("wiring");
+    let legacy = layered(&serde_json::from_value(old).unwrap());
+    assert!(!legacy.has_native_networks());
+    assert_eq!(legacy.grid().unwrap().stored_kj, 559);
+    edit_native(&files, "o.-1.-1", |o| {
+        o["electric_grid_connections"] = json!([[[179, 179, 0], [-1, 0, 0]]])
+    });
+    let one_way = files.load().unwrap();
+    assert!(one_way.warnings().iter().any(|w| w.contains("One-sided")));
+    assert!(!layered(&one_way).near_charger());
+    for offset in [json!([1, 1, 0]), json!([0, 0, 0]), json!([i32::MIN, 0, 0])] {
+        edit_native(&files, "o.-1.-1", |o| {
+            o["electric_grid_connections"][0][1] = offset
+        });
+        assert!(files.load().is_err());
+    }
+}
+
+/// Put two batteries on the actual 600 W charging tile. A minute supplies
+/// at most 36 kJ, even on a parked floor. Loading and walking back cannot
+/// charge it twice or spend power on an already full battery.
+#[test]
+fn native_power_station_charges_only_ground_cells_on_its_own_square() {
+    use crt_core::overmap::Vertical;
+    let files = powered_column(true);
+    let path = files.0.join(MAP);
+    let mut top: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+    let cell = |n| json!({"typeid":"light_battery_cell","contents":{"items":[{"typeid":"battery","charges":n}]}});
+    top[0]["items"] = json!([6, 5, [cell(99), cell(40)], 7, 5, [cell(13)]]);
+    files.map(&top);
+    let save = files.load().unwrap();
+    let mut w = layered(&save);
+    let levels = |w: &World| {
+        w.instances()
+            .filter_map(|it| Some((it.id, w.battery(it.id)?.charges)))
+            .collect::<Vec<_>>()
+    };
+    let original = levels(&w);
+    let expected = |partial| {
+        original
+            .iter()
+            .map(|&(id, n)| {
+                (
+                    id,
+                    match n {
+                        99 => 100,
+                        40 => partial,
+                        _ => n,
+                    },
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(original.len(), 4);
+    w.advance_time(6000).unwrap();
+    assert_eq!(levels(&w), expected(75));
+    assert_eq!(w.grid().unwrap().stored_kj, 740);
+    w.travel_native(Vertical::Down).unwrap();
+    w.advance_time(6000).unwrap();
+    assert_eq!(w.grid().unwrap().stored_kj, 715);
+    let mut resumed = layered(&save);
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    resumed.travel_native(Vertical::Up).unwrap();
+    assert_eq!(levels(&resumed), expected(100));
+    assert_eq!(resumed.grid().unwrap().stored_kj, 715);
+}
+
+/// A running lamp must go dark when the only live battery is in another
+/// OMT. The watcher can turn it on again after a real wire is installed.
+#[test]
+fn native_power_blackout_waits_for_a_live_wire() {
+    let files = powered_column(false);
+    let save = files.load().unwrap();
+    let mut w = layered(&save);
+    let lamp = Point { x: 65, y: 66 };
+    w.advance_time(30000).unwrap();
+    assert_eq!(
+        w.map().at(lamp).unwrap().furniture.unwrap().id,
+        "f_floor_lamp"
+    );
+    assert_eq!(w.grid_at(Point { x: 62, y: 45 }).unwrap().stored_kj, 517);
+    w.toggle_wire(3, data().recipe_catalog().unwrap()).unwrap();
+    w.advance_time(6000).unwrap();
+    assert_eq!(
+        w.map().at(lamp).unwrap().furniture.unwrap().id,
+        "f_floor_lamp_on"
+    );
+    assert_eq!(w.grid().unwrap().stored_kj, 42);
 }

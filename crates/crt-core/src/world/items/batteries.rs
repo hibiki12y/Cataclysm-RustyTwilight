@@ -3,7 +3,7 @@
 use anyhow::{ensure, Result};
 use serde::Serialize;
 
-use super::{Outcome, World};
+use super::{Batch, Outcome, World};
 use crate::Point;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -14,6 +14,94 @@ pub struct BatteryState {
 }
 
 impl World<'_> {
+    /// A working BN charging station can hold several different batteries.
+    /// Fill them in physical id order and bill only the energy accepted.
+    /// Split only the affected prefixes, retaining all ids across floors.
+    pub(in crate::world) fn charge_ground_cells(
+        &mut self,
+        zone: &str,
+        p: Point,
+        budget: u64,
+    ) -> u64 {
+        if budget == 0 {
+            return 0;
+        }
+        let active = self.active_zone() == zone;
+        let batches = if active {
+            &self.items.batches
+        } else {
+            &self.zones.parked[zone].ground.batches
+        };
+        let mut left = budget;
+        let mut updates = vec![];
+        for (&first, &batch) in batches {
+            if left == 0 {
+                break;
+            }
+            if batch.position != Some(p) {
+                continue;
+            }
+            let Some(cell) = self.item_definition(batch.kind).and_then(|def| def.battery) else {
+                continue;
+            };
+            let Some(charges) = batch.stored_charges else {
+                continue;
+            };
+            if !cell.rechargeable || charges >= cell.capacity {
+                continue;
+            }
+            let missing = u64::from(cell.capacity - charges);
+            let added = left.min(missing * u64::from(batch.units()));
+            left -= added;
+            let full = (added / missing) as u16;
+            let extra = (added % missing) as u32;
+            if full > 0 {
+                updates.push((
+                    first,
+                    Batch {
+                        count: full,
+                        stored_charges: Some(cell.capacity),
+                        ..batch
+                    },
+                ));
+            }
+            if extra > 0 {
+                updates.push((
+                    first + u64::from(full),
+                    Batch {
+                        count: 1,
+                        stored_charges: Some(charges + extra),
+                        ..batch
+                    },
+                ));
+            }
+            let remaining = batch.count - full - u16::from(extra > 0);
+            if remaining > 0 {
+                updates.push((
+                    first + u64::from(batch.count - remaining),
+                    Batch {
+                        count: remaining,
+                        ..batch
+                    },
+                ));
+            }
+        }
+        if !updates.is_empty() {
+            let batches = if active {
+                &mut self.items.batches
+            } else {
+                let floor = self
+                    .zones
+                    .parked
+                    .get_mut(zone)
+                    .expect("charging station floor");
+                &mut std::sync::Arc::make_mut(floor).ground.batches
+            };
+            batches.extend(updates);
+        }
+        budget - left
+    }
+
     /// Install the scenario's charging station on a map square.
     pub fn set_charger(&mut self, position: Point) -> Result<()> {
         ensure!(self.map.at(position).is_some(), "charger outside map");

@@ -8,6 +8,7 @@ mod floors;
 mod residents;
 mod source;
 mod vehicles;
+mod wiring;
 use super::{BnSave, Inventory, StartingItem, World, LIMIT};
 use crate::map::conditions::{Conditions, LoadedField};
 use crate::{Catalog, Cell, Map, Point};
@@ -408,7 +409,7 @@ impl BnSave {
         );
         save.warnings
             .retain(|w| !w.starts_with("Only the survivor is transferred."));
-        save.warnings.insert("Only saved floors linked by matching stairs or ladders in the 5x5 neighborhood are imported. World history and prior trap knowledge are omitted. Batteries share a grid on each floor.".into());
+        save.warnings.insert("Only saved floors linked by matching stairs or ladders in the 5x5 neighborhood are imported. World history and prior trap knowledge are omitted. Power crosses overmap tiles only through saved two-way connections.".into());
         let player = save
             .position
             .context("BN world import requires player.abs_pos")?;
@@ -420,13 +421,13 @@ impl BnSave {
         let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
             .context("missing BN starting floor")?;
         let mut floors = area.connected_floors(&mut source, player, &mut inventory)?;
-        area.read_actors(
+        save.wiring = Some(area.read_actors(
             &mut floors,
             &mut source,
             &body,
             save.missions.as_mut().expect("new import"),
             &mut inventory,
-        )?;
+        )?);
         save.nearby = Some(area);
         save.floors = Some(floors);
         save.validate()?;
@@ -482,6 +483,10 @@ impl BnSave {
             "assignments":area.actors.residents.iter().filter(|r|r.job.is_some()).count(),
             "overmap":area.actors.labels
         });
+        if let Some(wiring) = &self.wiring {
+            info["power_nodes"] = json!(wiring.nodes.len());
+            info["power_links"] = json!(wiring.links);
+        }
         if let Some(journal) = &self.missions {
             info["assignments"] = json!(journal.active_count());
         }

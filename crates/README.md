@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.65.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.66.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -718,7 +718,7 @@ cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'station/#Q
 cargo run --quiet --locked -- --load smoke-v055.json --replay 'wd'
 ```
 
-칸의 세기는 `fields`, 경과 시간은 `field_ages`에 나옵니다. 예제에 쓰인 지점에는 세기 2의 불과 세기 1의 연기가 있고 축전지에는 734kJ가 남아 있습니다.
+칸의 세기는 `fields`, 경과 시간은 `field_ages`에 나옵니다. 예제에 쓰인 지점에는 세기 2의 불과 세기 1의 연기가 있고 축전지에는 734kJ가 남아 있습니다. `bn_import.world.stored_kj`는 가져온 시점의 총량입니다. `grid.stored_kj`는 현재 위치와 연결된 축전지의 잔량만 셉니다.
 
 [월드 검사](crt-core/tests/bn_world.rs)는 불·연기·독가스·핵가스·거미줄·곰팡이 포자의 위치와 세기, 음수로 저장된 시간과 물품에 남은 전력을 확인합니다. 읽지 못한 필드는 `bn_import.warnings`에 남깁니다.
 
@@ -851,6 +851,19 @@ cargo run --quiet --locked -- --load crystal-v065.json --replay '.'
 시전을 확정하면 소지품에 `crystallized_mana` 한 회분이 생깁니다. `powers.magic.effects`에는 `mana_fatigue`가 60초 동안 남습니다.
 
 [주문 효과 검사](crt-core/tests/spell_effects.rs)는 물품 생성, 분신 소환, 지혈 보호와 연쇄 효과를 확인합니다. 기본 데이터와 Magical Nights의 주문 폴더만 합치면 288개 중 180개를 처리합니다. 이 중 Magical Nights 고유 주문은 179개 중 158개이며, 교재로 배울 수 있는 주문은 122개입니다.
+
+## 연결된 배터리의 잔량 확인하기
+
+`circuit/`에는 서쪽 건물과 지하가 배선으로 연결된 BN 월드를 둡니다. 저장 이름은 실제 생존자의 파일 이름으로 바꾸세요.
+
+```sh
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'circuit/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save grid-v066.json
+cargo run --quiet --locked -- --load grid-v066.json --replay '.|w*4'
+```
+
+첫 결과의 `network.members`에는 연결된 세 구역이 나옵니다. **| W**로 배선 메뉴를 열어 `*4`로 서쪽을 고르면 현재 연결 상태를 확인할 수 있습니다. 전선이 이어지지 않은 북쪽 배터리는 합계에서 빠집니다.
+
+[전력망](crt-core/src/world/settlement/network.rs)은 배터리별 좌표와 잔량을 보존합니다. 예제에서 서쪽 두 배터리의 211kJ, 734kJ와 지하 133kJ가 합계 1,078kJ를 이룹니다. 북쪽 517kJ는 독립적입니다. 배선을 끊어도 각 배터리의 잔량은 그대로입니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -1430,7 +1443,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.65.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.64.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.66.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.65.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

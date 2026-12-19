@@ -247,6 +247,10 @@
   implant as well as wielding a physical weapon. BN reads the default
   attack amount. Do not apply weapon penetration to the spell or invent
   an inventory instance to represent a deployed implant.
+- Restore an unmodified BN multi-floor snapshot at move zero before
+  testing tampering. Legacy floors store a single energy total. New
+  circuits store individual charges and can drain a parked floor whose
+  local clock has never advanced. Check both representations separately.
 - Load CRT Expansion when changing mutation costs. Vampire and Wendigo
   serum both reduce fatigue. Keep all four IV costs signed and check
   the needs bounds after injecting and restoring a rested survivor.

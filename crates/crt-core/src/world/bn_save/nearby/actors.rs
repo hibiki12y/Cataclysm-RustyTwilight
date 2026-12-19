@@ -23,6 +23,8 @@ struct Region {
     layers: Vec<Vec<(String, u32)>>,
     #[serde(default)]
     npcs: Vec<Value>,
+    #[serde(default)]
+    electric_grid_connections: Vec<Vec<Abs>>,
 }
 
 #[derive(Deserialize)]
@@ -84,11 +86,12 @@ impl Nearby {
         body: &Value,
         journal: &mut super::Journal,
         inventory: &mut Inventory<'_>,
-    ) -> Result<()> {
+    ) -> Result<crate::world::settlement::Wiring> {
         let [ox, oy, start] = self.origin;
         let mut areas = std::iter::once(self)
             .chain(floors.iter_mut())
             .collect::<Vec<_>>();
+        let mut wiring = super::wiring::Connections::new(areas.iter().map(|area| &**area));
         let (x0, y0) = (ox / 24, oy / 24);
         for my in y0.div_euclid(180)..=(y0 + 4).div_euclid(180) {
             for mx in x0.div_euclid(180)..=(x0 + 4).div_euclid(180) {
@@ -96,6 +99,12 @@ impl Nearby {
                     continue;
                 };
                 let region: Region = decode(&bytes)?;
+                wiring.read(
+                    mx,
+                    my,
+                    &region.electric_grid_connections,
+                    inventory.warnings,
+                )?;
                 for area in &mut areas {
                     let z = area.origin[2];
                     let layer = region
@@ -191,7 +200,7 @@ impl Nearby {
             area.actors.states.push(state);
             area.actors.monsters.push((pos, m.typeid, m.hp.try_into()?));
         }
-        Ok(())
+        Ok(wiring.finish(inventory.warnings))
     }
 }
 

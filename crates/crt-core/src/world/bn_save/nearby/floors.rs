@@ -245,6 +245,9 @@ impl BnSave {
         }
         w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
         w.import_bn_fleet(fleet)?;
+        if let Some(wiring) = &self.wiring {
+            w.enable_native_networks(wiring)?;
+        }
         if self.includes_floors() {
             w.validate_native_floors()?;
         }

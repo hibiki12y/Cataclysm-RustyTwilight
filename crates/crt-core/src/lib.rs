@@ -40,7 +40,8 @@ pub use world::{
     RadiationReading, RangedPreview, RangedReport, RangedWeaponState, Scan, SpellHit, SpellPreview,
     SpellProgress, SpellReport, SpellStatus, StartSite, SurgeryPreview, SurgeryReport, Survivor,
     TrapEvent, TrapOutcome, Visibility, WeaponAttackUse, WeaponCondition, WeaponWear,
-    WeaponWearEvent, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
+    WeaponWearEvent, WirePlan, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE,
+    PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

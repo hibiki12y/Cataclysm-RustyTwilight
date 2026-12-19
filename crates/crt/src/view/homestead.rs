@@ -25,6 +25,7 @@ impl Language {
             Light => self.text("점화", "Light fire"),
             Douse => self.text("소화", "Douse fire"),
             Switch => self.text("전원 전환", "Switch appliance"),
+            Wire => self.text("전력망 배선", "Grid wiring"),
             Card => self.text("연구소 출입증", "Science ID"),
             Gate => self.text("레버 조작", "Gate lever"),
             Fence => self.text("울타리 넘기", "Climb fence"),
@@ -134,7 +135,7 @@ impl View {
         let line = |text: &str| format!("  {}", fit_name(text, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(72))));
         let target = menu.square(game).expect("adjacent work site");
-        let grid = world.grid().expect("active settlement");
+        let grid = world.grid_at(target).unwrap_or_default();
         let mut lines = vec![
             self.paint(
                 RUST,
@@ -147,7 +148,11 @@ impl View {
             ),
             line(&format!(
                 "{}  {},{}   {}",
-                arrow(menu.target),
+                if menu.input == Wire {
+                    '@'
+                } else {
+                    arrow(menu.target)
+                },
                 target.x,
                 target.y,
                 lang.site_name(game, target)
@@ -193,7 +198,60 @@ impl View {
                 rule.clone()
             },
         ];
-        if menu.input == Build {
+        if menu.input == Wire {
+            let directions = [
+                tr("북", "North"),
+                tr("동", "East"),
+                tr("남", "South"),
+                tr("서", "West"),
+                tr("위", "Up"),
+                tr("아래", "Down"),
+            ];
+            lines.push(self.paint(
+                AMBER,
+                line(&format!(
+                    "J/K {}/6  {}   {}",
+                    menu.index + 1,
+                    directions[menu.index],
+                    tr("현재 구역 기준", "From current tile")
+                )),
+            ));
+            if let Some(plan) = world.wire_plan(menu.index) {
+                let [x, y, z] = plan.from;
+                let [a, b, c] = plan.to;
+                lines.push(line(&format!("({x},{y},{z}) → ({a},{b},{c})")));
+                let action = if plan.connected {
+                    tr("배선 해제", "Disconnect")
+                } else {
+                    tr("배선 연결", "Connect")
+                };
+                lines.push(line(&format!(
+                    "{action}   {} ×{}",
+                    tr("케이블", "Cable"),
+                    plan.units * 2
+                )));
+                if plan.units > 0 {
+                    lines.push(line(&format!(
+                        "{} {} / {} / {}",
+                        tr("납땜 도구 소모", "Solder / ethanol / toolset"),
+                        plan.units * 3,
+                        plan.units * 30,
+                        plan.units
+                    )));
+                }
+                if !plan.meter {
+                    lines.push(self.paint(
+                        DANGER,
+                        line(tr("전압계를 소지하세요.", "Carry a voltmeter.")),
+                    ));
+                }
+            } else {
+                lines.push(line(tr(
+                    "이 방향으로 연결할 수 없습니다.",
+                    "No available grid in this direction.",
+                )));
+            }
+        } else if menu.input == Build {
             let prefix = tr("/ 검색  ", "/ Filter  ");
             let suffix = if menu.editing { "_" } else { "" };
             let room = width.saturating_sub(prefix.width() + suffix.len());
@@ -257,6 +315,12 @@ impl View {
                 )));
             }
         } else {
+            if world.has_native_networks() {
+                lines.push(line(tr(
+                    "W 전력망 배선   J/K 방향 선택",
+                    "W grid wiring   J/K choose direction",
+                )));
+            }
             lines.push(line("7 ↖   8 ↑   9 ↗"));
             lines.push(line("4 ←    @    6 →"));
             lines.push(line("1 ↙   2 ↓   3 ↘"));

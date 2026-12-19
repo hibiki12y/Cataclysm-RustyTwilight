@@ -23,7 +23,13 @@ impl World<'_> {
                 current.rules == saved.rules && saved.zones.keys().map(String::as_str).eq(ids),
                 "settlement rules or zones changed"
             );
+            let networks = super::network::Networks::restore(
+                current.networks.as_ref(),
+                saved.networks.as_ref(),
+                self.elapsed_moves,
+            )?;
             self.settlement = Some(Settlement {
+                networks,
                 calendar: current.calendar,
                 ..saved.clone()
             });
@@ -77,15 +83,18 @@ impl World<'_> {
                 "invalid planted crop"
             );
         }
-        if let Some(initial) = &map.conditions {
-            // All operations drawing grid power cost time. The first
-            // minute of generation cannot have happened at move zero.
+        // Legacy saves keep one balance per floor. Network saves keep
+        // the aggregate empty and validate each bank against BN below.
+        // A parked floor's local clock can still be zero long after its
+        // batteries have supplied power through a link to another floor.
+        if let Some(initial) = map.conditions.as_ref().filter(|_| s.networks.is_none()) {
             ensure!(
                 now != 0 || site.stored_kj == initial.stored_kj(),
                 "BN starting grid energy changed"
             );
         }
         site.devices = Site::scan(map).devices;
+        site.validate_banks(map, s.networks.is_some(), self.elapsed_moves)?;
         ensure!(
             site.stored_kj <= site.capacity(),
             "grid energy exceeds capacity"

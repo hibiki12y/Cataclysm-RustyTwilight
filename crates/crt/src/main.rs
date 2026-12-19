@@ -2005,6 +2005,9 @@ fn report(game: &Mission) -> serde_json::Value {
         }
         if let Some(grid) = game.world.grid() {
             result["grid"] = json!(grid);
+            if let Some(info) = game.world.network_info(game.world.player()) {
+                result["network"] = info;
+            }
             result["homestead_report"] = json!(game.homestead_report());
         }
         if game.recipes().is_some() {

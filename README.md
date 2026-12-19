@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.65.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.66.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -592,7 +592,7 @@ cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'station/#Q
 cargo run --quiet --locked -- --load smoke-v055.json --replay 'wd'
 ```
 
-Read intensity in `fields` and age in `field_ages`. The test square has intensity 2 fire and intensity 1 smoke. The battery holds 734 kJ.
+Read intensity in `fields` and age in `field_ages`. The test square has intensity 2 fire and intensity 1 smoke. The imported battery holds 734 kJ. `bn_import.world.stored_kj` shows the starting total. `grid.stored_kj` only counts batteries connected to your current location.
 
 ## Take the stairs in a saved BN world
 
@@ -703,6 +703,17 @@ cargo run --quiet --locked -- --load crystal-v065.json --replay '.'
 ```
 
 Confirm the cast to create one charge of `crystallized_mana`. The entry for `mana_fatigue` in `powers.magic.effects` lasts 60 seconds.
+
+## Follow a circuit across buildings and floors
+
+Use a BN world with wires running west and downstairs. Replace `circuit/` and the filename below with your own world and survivor.
+
+```sh
+cargo run --quiet --locked --features bn-sqlite -- --import-bn-world 'circuit/#Q1JUIEV4cGxvcmVy.sav' --replay '' --save grid-v066.json
+cargo run --quiet --locked -- --load grid-v066.json --replay '.|w*4'
+```
+
+The example reports three connected tiles in `network.members`. Open the wiring menu with **| W** and press `*4` for west to inspect the link. An isolated battery to the north keeps its own balance.
 
 ## Take a side trip
 
@@ -1195,7 +1206,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.65.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.66.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

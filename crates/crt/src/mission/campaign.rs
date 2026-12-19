@@ -79,8 +79,9 @@ pub enum CampaignRules {
     NativeActors,
     Hordes,
     NativeMissions,
-    #[default]
     SpellEffects,
+    #[default]
+    PowerNetworks,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
