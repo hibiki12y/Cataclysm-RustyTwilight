@@ -248,7 +248,10 @@ impl World<'_> {
             // game::place_player resolves the mount before the avatar's field pass.
             self.zombies[i].position = target;
             self.enter_monster_web(i);
-        } else if !self.manual_pickup && self.can_access_items(target) {
+        } else if !self.manual_pickup
+            && self.can_access_items(target)
+            && self.map.faction_owner(target).is_none()
+        {
             let surgery = self.surgery_enabled();
             let advanced = self.implant_fuel().is_some()
                 && self

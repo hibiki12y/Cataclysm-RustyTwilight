@@ -1,6 +1,7 @@
 //! A connected, multi-section BN building can occupy the region east of
 //! the valley. Use the original floor offsets when pairing its stairwells.
 mod assignments;
+mod laboratory;
 mod shaft;
 
 use super::{
@@ -210,8 +211,11 @@ impl<'a> Building<'a> {
     fn destination(&self, world: &World<'a>, dir: Vertical) -> Option<(LevelCoord, Point)> {
         let at = world.level_coord()?;
         let region = self.encounter.as_ref().map_or(Self::REGION, |(at, _)| *at);
-        if at.region != region || !world.can_travel_vertical(dir) {
+        if at.region != region {
             return None;
+        }
+        if !world.can_travel_vertical(dir) {
+            return self.elevator(world, at, dir);
         }
         let to = at.neighbor(dir)?;
         let source = self.floors.get(&at.z)?;

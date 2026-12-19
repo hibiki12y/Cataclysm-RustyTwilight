@@ -758,3 +758,39 @@ fn supply_drop_bilingual_choices_and_confirmation_resume() {
     assert_eq!(s.mission.community_report().unwrap().received, 1);
     assert!(s.replay("\"p").is_err());
 }
+
+/// The shelter menu must identify a real underground destination at the
+/// smallest terminal width, including the direct security assignment.
+#[test]
+fn lab_routes_bilingual_destination_survives_reload() {
+    let (data, maps) = checkout();
+    for (id, ko, en, z) in [
+        ("MISSION_SCIENCE_REP_4", "마이크로랩", "Microlab", "B2"),
+        ("MISSION_SCIENCE_REP_5", "물류센터", "Logistics", "B4"),
+        ("MISSION_TCL_CLEANUP_1", "보안동", "Security", "B5"),
+    ] {
+        let mut run = Session::new(
+            Start {
+                campaign: true,
+                seed: Some(42),
+                survivor: Some(Survivor::new(data)),
+                quest_id: Some(id),
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap(),
+        );
+        run.replay("\"m").unwrap();
+        let run = resume(&run);
+        for (language, name) in [(Language::Ko, ko), (Language::En, en)] {
+            for (width, height) in [(56, 21), (80, 24)] {
+                let frame = View {
+                    language,
+                    color: false,
+                }
+                .frame(&run, width, height);
+                assert!(frame.contains(&format!("{name} {z}")), "{frame}");
+            }
+        }
+    }
+}

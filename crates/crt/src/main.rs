@@ -2749,6 +2749,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     "equipped": it.equipped,
                 });
                 if game.survival {
+                    if let Some(owner) = it.position.and_then(|p| game.world.map().faction_owner(p)) {
+                        instance["faction_owner"] = json!(owner);
+                    }
                     instance["handling_cost"] = json!(game.world.handling_cost(it.id));
                     instance["two_handed"] = json!(game.world.is_two_handed(it.id));
                     if let Some(stats) = game.world.armor_instance_stats(it.id) {

@@ -2,6 +2,7 @@
 //! Floor plans come from relative overmap coordinates, never from suffixes on names.
 mod expedition;
 pub(super) mod lab;
+pub(super) mod laboratory;
 mod office;
 mod starts;
 mod terrain;
@@ -168,6 +169,20 @@ impl SiteCatalog {
             .get(id)
             .and_then(|floors| floors.get(&z))
             .with_context(|| format!("unknown floor {id} {z}"))?;
+        plan.assemble(data, maps, id, z, seed)
+    }
+}
+
+impl Plan {
+    fn assemble<'a>(
+        &self,
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        id: &str,
+        z: i8,
+        seed: u64,
+    ) -> Result<SiteFloor<'a>> {
+        let plan = self;
         ensure!(!plan.duplicate, "ambiguous footprint for {id} {z}");
         let bounds = |axis: fn(&(i32, i32)) -> i32| -> Result<(i32, u16)> {
             let lo = plan.cells.keys().map(axis).min().context("empty floor")?;
@@ -202,6 +217,8 @@ impl SiteCatalog {
             };
             let (mut local, rotation) = if let Some(office) = &office {
                 office.section(data, origin, seed)
+            } else if id == "lab_mutagen_6_level" {
+                maps.security_floor(data, &part.map, seed)
             } else {
                 maps.special_section(data, &part.map, seed)
             }

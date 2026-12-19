@@ -130,8 +130,9 @@ pub enum CampaignRules {
     OfficeTower,
     RanchProspectus,
     SupplyDrop,
-    #[default]
     Necropolis,
+    #[default]
+    LabRoutes,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

@@ -122,6 +122,7 @@ pub struct Map<'a> {
     pub(crate) section: Option<crate::overmap::SiteSection>,
     pub(crate) section_seed: Option<u64>,
     pub(crate) supply_drop: bool,
+    pub(crate) territory: Option<(String, Point, Point)>,
     pub(crate) assignment: Option<std::sync::Arc<crate::community::FieldSite>>,
     // Regenerated with each building floor. Quest evidence is checked against
     // this layout rather than trusting the destination written in a save.
@@ -152,6 +153,7 @@ impl<'a> Map<'a> {
             section: None,
             section_seed: None,
             supply_drop: false,
+            territory: None,
             assignment: None,
             floor_sections: Vec::new().into(),
             width,
@@ -179,6 +181,14 @@ impl<'a> Map<'a> {
             y.checked_add(i32::from(point.y))?,
             z,
         ])
+    }
+
+    /// Static ownership bounds from the selected BN mission update.
+    pub fn faction_owner(&self, at: Point) -> Option<&str> {
+        let (id, a, b) = self.territory.as_ref()?;
+        ((a.x.min(b.x)..=a.x.max(b.x)).contains(&at.x)
+            && (a.y.min(b.y)..=a.y.max(b.y)).contains(&at.y))
+        .then_some(id.as_str())
     }
 
     pub fn elevation(&self) -> i8 {

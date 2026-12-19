@@ -516,6 +516,7 @@ mod sites;
 
 mod encounters;
 
+mod laboratory;
 mod terminal;
 
 mod ranch;

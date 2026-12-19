@@ -227,6 +227,18 @@ impl World<'_> {
             .map(|id| LevelCoord::from_zone_id(id).context("invalid campaign floor id"))
             .collect::<Result<BTreeSet<_>>>()?;
         for coord in coords.iter().filter(|c| c.z != 0) {
+            let map = self.zone_map(&coord.zone_id()).context("missing floor")?;
+            if let Some(0) = map.lift_level() {
+                let surface = self
+                    .zone_map(&coord.region.zone_id())
+                    .context("missing lift surface")?;
+                ensure!(
+                    (0..map.height()).any(|y| (0..map.width())
+                        .any(|x| map.lift_to(Point { x, y }, surface).is_some())),
+                    "disconnected lift"
+                );
+                continue;
+            }
             let next = LevelCoord {
                 z: coord.z - coord.z.signum(),
                 ..*coord

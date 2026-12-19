@@ -490,3 +490,38 @@ fn supply_drop_checkpoint_keeps_the_doctor_and_laboratories() {
     assert!(start.get("supply_drop").is_none());
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// A direct cleanup job gives three identity cards once. A second process
+/// must retain the same issuer and reject attempts to collect them again.
+#[test]
+fn lab_routes_checkpoint_preserves_the_scientist_and_three_cards() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&[
+        "--campaign",
+        "--quest-id",
+        "MISSION_TCL_CLEANUP_1",
+        "--replay",
+        "\"a.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(start["quest_giver"], "NPC_scientistquestgiver_docmission");
+    assert_eq!(
+        start["quest_route"],
+        json!([{"map":"lab_mutagen_6_level","region":[1,0]}])
+    );
+    assert_eq!(start["community_report"]["received"], 3);
+    assert_eq!(
+        start["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|it| it["id"] == "id_science" && it["position"] == start["player"])
+            .count(),
+        3
+    );
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let bytes = fs::read(crt.dir.join(SAVE)).unwrap();
+    crt.reject(&["--load", SAVE, "--replay", "\"a.", "--save", SAVE]);
+    assert_eq!(bytes, fs::read(crt.dir.join(SAVE)).unwrap());
+}

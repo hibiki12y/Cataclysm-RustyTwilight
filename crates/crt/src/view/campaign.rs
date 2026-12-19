@@ -193,11 +193,18 @@ impl View {
             return None;
         }
         let tr = |ko, en| self.language.text(ko, en);
+        let lift = game
+            .world
+            .map()
+            .at(game.world.player())
+            .is_some_and(|c| c.terrain.id == "t_elevator");
         match (
             game.can_travel_vertical(Vertical::Down),
             game.can_travel_vertical(Vertical::Up),
         ) {
             (true, true) => Some(tr("[ 아래로  ] 위로", "[ down   ] up")),
+            (true, false) if lift => Some(tr("[ 승강기 하강", "[ lift down")),
+            (false, true) if lift => Some(tr("] 승강기 상승", "] lift up")),
             (true, false) => Some(tr("[ 아래층으로", "[ downstairs")),
             (false, true) if game.one_way_ascent() => {
                 Some(tr("] 위로 (복귀 불가)", "] up (one way)"))

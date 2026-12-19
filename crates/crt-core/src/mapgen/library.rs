@@ -58,6 +58,7 @@ pub struct MapLibrary {
     extended: Index,
     starts: Option<Index>,
     lab_methods: std::collections::BTreeSet<String>,
+    security: BTreeMap<String, Value>,
     levels: levels::Levels,
 }
 
@@ -163,6 +164,44 @@ impl MapLibrary {
 
     pub(super) fn lab_method(&self, id: &str) -> bool {
         self.lab_methods.contains(id)
+    }
+
+    pub(super) fn security_floor<'a>(
+        &self,
+        data: &'a Catalog,
+        id: &str,
+        seed: u64,
+    ) -> Result<(GeneratedMap<'a>, u16)> {
+        let Some(source) = self.security.get(id) else {
+            return self.special_section(data, id, seed);
+        };
+        if let Ok(room) = self.special_section(data, id, seed) {
+            return Ok(room);
+        }
+        let mut body = source.clone();
+        let training = id == "lab_security_z-5";
+        if training {
+            body.as_object_mut()
+                .context("invalid training floor")?
+                .remove("set");
+        }
+        let nested = &self
+            .starts
+            .as_ref()
+            .context("start map index not loaded")?
+            .nested;
+        let mut template = nested::Template::read(body, Some((SECTOR_SIZE, SECTOR_SIZE)), true)
+            .context("invalid laboratory wing")?;
+        nested.security_projection(&mut template);
+        ensure!(
+            nested.supports(data, &template),
+            "missing security wing dependencies"
+        );
+        let (mut g, turns) = nested.generate(&template, data, seed)?;
+        if training {
+            super::sites::laboratory::training_floor(&mut g, source, seed)?;
+        }
+        Ok((g, turns))
     }
 
     pub(super) fn projected_template<'a>(
@@ -362,6 +401,26 @@ impl MapLibrary {
                 self.extended.nested.add(id, entry["object"].take(), weight);
             }
             return Ok(());
+        }
+        if self.starts.is_some() {
+            let id = entry["om_terrain"]
+                .as_str()
+                .or_else(|| entry["om_terrain"][0].as_str());
+            if let Some(id) = id.filter(|id| {
+                matches!(
+                    *id,
+                    "lab_security_z0"
+                        | "lab_security_z-1"
+                        | "lab_security_z-2"
+                        | "lab_security_z-3"
+                        | "lab_security_z-4"
+                        | "lab_security_z-5"
+                        | "underground_lab_central_-5W"
+                        | "underground_lab_central_-5E"
+                )
+            }) {
+                self.security.insert(id.to_owned(), entry["object"].clone());
+            }
         }
         let targets: Targets = serde_json::from_value(entry["om_terrain"].take())
             .context("invalid om_terrain id, list or grid")?;

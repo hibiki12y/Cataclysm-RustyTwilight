@@ -497,12 +497,36 @@ impl View {
                         )),
                     ));
                     let mut goal = lang.mission_goal(&def.goal, q.kills, def.kills);
+                    let underground = session.mission.campaign.as_ref().and_then(|campaign| {
+                        let target = def.encounter_map()?;
+                        let name = match target {
+                            "microlab_generic" => tr("마이크로랩", "Microlab"),
+                            "underground_lab_cargo_stationA_sub_station" => {
+                                tr("물류센터", "Logistics")
+                            }
+                            "lab_security_z-5" => tr("보안동", "Security"),
+                            _ => return None,
+                        };
+                        let z = campaign.field_route.values().find_map(|site| {
+                            site.elevations().find(|&z| {
+                                z < 0
+                                    && site
+                                        .sections(z)
+                                        .is_some_and(|rooms| rooms.iter().any(|s| s.map == target))
+                            })
+                        })?;
+                        Some(format!("{name} B{}  ", -z))
+                    });
+                    if let Some(location) = &underground {
+                        goal.insert_str(0, location);
+                    }
                     let delivery = def
                         .mission_item_site()
                         .filter(|_| world.mission_rewards().is_some())
                         .or_else(|| {
                             let campaign = session.mission.campaign.as_ref()?;
-                            if !matches!(def.goal, Goal::Item { .. })
+                            if underground.is_some()
+                                || !matches!(def.goal, Goal::Item { .. })
                                 || campaign.quest_giver.as_ref() != Some(&npc.template)
                                 || campaign.rules < crate::mission::CampaignRules::MissionSites
                             {
@@ -532,6 +556,7 @@ impl View {
                     let prefix = if menu.quest_index == 0 && world.quest_ready(npc.id) {
                         tr("보고 가능  ", "Report ready  ")
                     } else if (delivery.is_some()
+                        || underground.is_some()
                         || matches!(
                             def.goal,
                             Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_)

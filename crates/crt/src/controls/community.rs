@@ -131,16 +131,11 @@ fn wrap(text: &str, out: &mut Vec<String>) {
 
 impl CommunityMenu {
     pub fn neighbors<'a>(world: &'a World) -> impl Iterator<Item = &'a Npc> {
-        let here = world.player();
         world.npcs().filter(move |npc| {
             npc.alive()
                 && !npc.hostile
                 && npc.zone == world.active_zone()
-                && here
-                    .x
-                    .abs_diff(npc.position.x)
-                    .max(here.y.abs_diff(npc.position.y))
-                    == 1
+                && world.in_talking_range(npc)
         })
     }
 

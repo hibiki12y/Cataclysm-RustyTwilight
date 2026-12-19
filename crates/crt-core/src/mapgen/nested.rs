@@ -312,6 +312,14 @@ impl Library {
         }
     }
 
+    /// Project only the available side rooms of a laboratory. Keep the
+    /// outer walls, paths and all independent encounters in the parent.
+    pub(super) fn security_projection(&self, root: &mut Template) {
+        root.ops
+            .place_nested
+            .retain(|n| n.fits(None, root.size, &self.chunks, root.clip));
+    }
+
     pub(super) fn supports(&self, catalog: &Catalog, root: &Template) -> bool {
         root.supported(
             catalog,

@@ -44,6 +44,27 @@ pub struct NpcReport {
 }
 
 impl World<'_> {
+    /// The two holdout scientists stand shoulder to shoulder inside a
+    /// sandbag ring. Let a visitor speak across one low, transparent bag.
+    pub fn in_talking_range(&self, npc: &super::Npc) -> bool {
+        let at = npc.position;
+        match distance(self.player, at) {
+            1 => true,
+            2 if self.map.faction_owner(at) == Some(npc.faction.as_str()) => {
+                crate::Direction::ALL.into_iter().any(|d| {
+                    self.player.neighbor(d).is_some_and(|mid| {
+                        mid.neighbor(d) == Some(at)
+                            && self.map.at(mid).is_some_and(|c| {
+                                c.transparent()
+                                    && c.furniture.is_some_and(|f| f.id == "f_sandbag_half")
+                            })
+                    })
+                })
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn can_talk(&self, id: u32) -> Result<()> {
         let npc = self.npc(id).context("unknown NPC")?;
         ensure!(
@@ -51,7 +72,7 @@ impl World<'_> {
                 && npc.alive()
                 && !npc.hostile
                 && npc.zone == self.active_zone()
-                && distance(self.player, npc.position) == 1,
+                && self.in_talking_range(npc),
             "no friendly survivor adjacent"
         );
         Ok(())
@@ -61,6 +82,23 @@ impl World<'_> {
         self.can_talk(id)?;
         let n = self.npc(id).expect("nearby");
         let topic = &self.community.as_ref().expect("enabled").data.templates()[&n.template].chat;
+        if topic == "TALK_TCLHSCIENTIST_DOCMISSION"
+            && self
+                .mission_definition("MISSION_TCL_CLEANUP_1")
+                .is_some_and(|q| q.encounter().is_some())
+        {
+            let state = self.mission_variables().and_then(|v| v.residents.get(&id));
+            return Ok(
+                match state
+                    .and_then(|vars| vars.get("npctalk_var_mission_docmission_5_cleanup_killed"))
+                    .map(String::as_str)
+                {
+                    Some("yes") => "TALK_TCLHSCIENTIST_DESCRIBE_SAFE",
+                    Some("no") => "TALK_TCLHSCIENTIST_DESCRIBE_NOTSAFE",
+                    _ => "TALK_TCLHSCIENTIST_DESCRIBE",
+                },
+            );
+        }
         let friendly = self
             .mission_rewards()
             .and_then(|r| r.residents.get(&id))

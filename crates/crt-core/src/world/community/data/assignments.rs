@@ -539,6 +539,118 @@ impl CommunityCatalog {
         revised.with_mission_sites(id, giver, data, maps, seed)
     }
 
+    /// Add both underground destinations to the doctor's route. The cargo
+    /// station's head scientist offers an independent cleanup job on site.
+    pub fn with_lab_routes(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        const TRAIN: &str = "MISSION_SCIENCE_REP_4";
+        const FILES: &str = "MISSION_SCIENCE_REP_5";
+        const CLEAN: &str = "MISSION_TCL_CLEANUP_1";
+        if !matches!(
+            id,
+            "MISSION_SCIENCE_REP_1"
+                | "MISSION_SCIENCE_REP_2"
+                | "MISSION_SCIENCE_REP_3"
+                | TRAIN
+                | FILES
+                | CLEAN
+        ) {
+            return self.with_necropolis(id, giver, data, maps, seed);
+        }
+        let mut source = self.clone();
+        let rules = Arc::make_mut(&mut source.0);
+        let cargo = rules
+            .missions
+            .get(FILES)
+            .context("missing cargo assignment")?;
+        let [update] = cargo.route_updates() else {
+            anyhow::bail!("missing holdout")
+        };
+        let update = update.clone();
+        let station = cargo
+            .encounter_map()
+            .context("invalid cargo assignment")?
+            .to_owned();
+        let residents = update["place_npcs"]
+            .as_array()
+            .context("missing lab staff")?;
+        ensure!(residents.len() == 4, "invalid lab staff");
+        let mut names = std::collections::BTreeSet::new();
+        for row in residents {
+            let npc = row["class"].as_str().context("missing lab resident")?;
+            let at = point(row).context("invalid lab resident location")?;
+            ensure!(
+                rules
+                    .templates
+                    .get(npc)
+                    .is_some_and(|n| n.faction == "tcl_holdouts")
+                    && names.insert(npc),
+                "unknown or duplicate lab resident"
+            );
+            // With a direct start the same scientist is already in the shelter.
+            if id != CLEAN || npc != "NPC_scientistquestgiver_docmission" {
+                rules
+                    .placements
+                    .entry(station.clone())
+                    .or_default()
+                    .push((npc.to_owned(), at));
+            }
+        }
+        let clean = rules
+            .missions
+            .get_mut(CLEAN)
+            .context("missing cleanup job")?;
+        ensure!(
+            clean
+                .supplies
+                .iter()
+                .filter(|g| g.item == "id_science")
+                .map(|g| u32::from(g.count))
+                .sum::<u32>()
+                == 3
+                && clean
+                    .rewards
+                    .iter()
+                    .any(|g| g.item == "classified_file_docmission" && g.count == 1),
+            "invalid cleanup mission supplies"
+        );
+        clean.enable_encounter()?;
+        if id == CLEAN {
+            clean.site.updates = vec![update];
+        } else {
+            rules
+                .missions
+                .get_mut(FILES)
+                .context("missing cargo job")?
+                .enable_encounter()?;
+            if id != FILES {
+                rules
+                    .missions
+                    .get_mut(TRAIN)
+                    .context("missing microlab job")?
+                    .enable_encounter()?;
+            }
+            if matches!(id, "MISSION_SCIENCE_REP_2" | "MISSION_SCIENCE_REP_3") {
+                rules
+                    .missions
+                    .get_mut(id)
+                    .context("missing lab job")?
+                    .enable_chain_route();
+            }
+        }
+        if id == "MISSION_SCIENCE_REP_1" {
+            source.with_supply_drop(id, giver, data, maps, seed)
+        } else {
+            source.with_mission_sites(id, giver, data, maps, seed)
+        }
+    }
+
     /// The office floor includes an unconditional account book. Keep the
     /// bank follow-up on the same mission route as the accepted office job.
     pub fn with_office_tower(

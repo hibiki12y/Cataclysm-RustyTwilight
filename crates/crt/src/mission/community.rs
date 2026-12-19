@@ -41,7 +41,9 @@ impl<'a> Mission<'a> {
                 "field assignment needs its own site"
             );
             campaign.quest_id = Some(id.into());
-            if campaign.rules >= super::CampaignRules::Necropolis {
+            if campaign.rules >= super::CampaignRules::LabRoutes {
+                rules.with_lab_routes(id, quest_giver, data, campaign.maps, initial_seed)?
+            } else if campaign.rules >= super::CampaignRules::Necropolis {
                 rules.with_necropolis(id, quest_giver, data, campaign.maps, initial_seed)?
             } else if campaign.rules >= super::CampaignRules::SupplyDrop {
                 rules.with_supply_drop(id, quest_giver, data, campaign.maps, initial_seed)?

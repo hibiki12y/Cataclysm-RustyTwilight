@@ -412,6 +412,9 @@ impl super::CommunityCatalog {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub(crate) enum Encounter {
+    Microlab,
+    Logistics,
+    Security,
     Office,
     SupplyDrop,
     Ranch,
@@ -440,6 +443,17 @@ impl MissionDefinition {
             "MISSION_GET_BLACK_BOX_TRANSCRIPT" => {
                 (Encounter::Analyzer, "lab", "black_box_transcript")
             }
+            "MISSION_SCIENCE_REP_4" => (Encounter::Microlab, "microlab_generic", "labmap_mission"),
+            "MISSION_SCIENCE_REP_5" => (
+                Encounter::Logistics,
+                "underground_lab_cargo_stationA_sub_station",
+                "classified_file_docmission",
+            ),
+            "MISSION_TCL_CLEANUP_1" => (
+                Encounter::Security,
+                "lab_security_z-5",
+                "mon_feral_blackops_boss_bioop",
+            ),
             "MISSION_GET_RECORD_ACCOUNTING" => {
                 (Encounter::Office, "office_tower_1", "record_accounting")
             }
@@ -458,11 +472,13 @@ impl MissionDefinition {
         if let Some(map) = self.necropolis_map() {
             return Some(map);
         }
-        let (_, map, item) = self.encounter_spec()?;
-        (self.site.maps.len() == 1
-            && self.site.maps[0] == map
-            && matches!(&self.goal, Goal::Item {item:id,count:1} if id==item))
-        .then_some(map)
+        let (kind, map, target) = self.encounter_spec()?;
+        let matches = match (&self.goal, kind) {
+            (Goal::KillType(id), Encounter::Security) => id == target && self.kills == 1,
+            (Goal::Item { item, count: 1 }, kind) => kind != Encounter::Security && item == target,
+            _ => false,
+        };
+        (self.site.maps.len() == 1 && self.site.maps[0] == map && matches).then_some(map)
     }
 
     pub(super) fn enable_encounter(&mut self) -> Result<()> {
