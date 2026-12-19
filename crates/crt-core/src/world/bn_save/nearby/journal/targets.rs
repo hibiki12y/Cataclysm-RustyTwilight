@@ -130,8 +130,49 @@ impl BnSave {
         let Some([lo, hi]) = task.native_range.filter(|_| task.map == "forest") else {
             return Ok(None);
         };
+        Ok(self.choose_pack_site([x, y], &task.map, [lo, hi], seed ^ 0x686f_7264_6500_0000))
+    }
+
+    /// Jobs can have overlapping search radii and use the same forest.
+    /// Choose each destination on its own stream before the first turn.
+    pub fn native_pack_sites(
+        &self,
+        data: &Catalog,
+        seed: u64,
+    ) -> Result<BTreeMap<String, [i32; 3]>> {
+        let mut sites = BTreeMap::new();
+        let Some([x, y, _]) = self.position().filter(|_| self.includes_native_packs()) else {
+            return Ok(sites);
+        };
+        let catalog = data.community_catalog()?;
+        for (job, terrain, tag) in [
+            ("MISSION_ISHERWOOD_JESSE_1", "forest_thick", 1),
+            ("MISSION_ISHERWOOD_JESSE_2", "forest_thick", 2),
+            ("MISSION_ISHERWOOD_CLAIRE_3", "cabin_isherwood", 3),
+        ] {
+            let Some(Goal::Assignment(task)) = catalog.missions().get(job).map(|d| &d.goal) else {
+                continue;
+            };
+            let Some(range) = task.native_range.filter(|_| task.map == terrain) else {
+                continue;
+            };
+            let stream = seed ^ 0x6973_6865_7277_6400 ^ tag;
+            if let Some(site) = self.choose_pack_site([x, y], terrain, range, stream) {
+                sites.insert(job.into(), site);
+            }
+        }
+        Ok(sites)
+    }
+
+    fn choose_pack_site(
+        &self,
+        [x, y]: [i32; 2],
+        terrain: &str,
+        [lo, hi]: [u16; 2],
+        seed: u64,
+    ) -> Option<[i32; 3]> {
         let mut sites = self
-            .saved_surface_sites(&task.map)
+            .saved_surface_sites(terrain)
             .filter_map(|(area, tile @ [tx, ty, _])| {
                 let distance = tx
                     .abs_diff(x.div_euclid(24))
@@ -146,7 +187,7 @@ impl BnSave {
                 .then_some(tile)
             })
             .collect::<Vec<_>>();
-        Ok(choose_site(&mut sites, seed ^ 0x686f_7264_6500_0000))
+        choose_site(&mut sites, seed)
     }
 
     /// Resolve the nearest saved cabin from the imported survivor's overmap

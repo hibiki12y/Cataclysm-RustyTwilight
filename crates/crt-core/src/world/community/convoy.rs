@@ -300,7 +300,7 @@ impl World<'_> {
         self.community.as_ref()?.state.convoy.as_ref()
     }
 
-    fn convoy_item_kind(&self, id: u64) -> Option<&str> {
+    pub(super) fn mission_item_kind(&self, id: u64) -> Option<&str> {
         self.instance(id)
             .or_else(|| self.cargo_item(id))
             .map(|it| it.kind)
@@ -327,7 +327,7 @@ impl World<'_> {
         // A misplaced recording stays with the item, even in a parked
         // vehicle or another zone. Only destruction permits a new copy.
         let scan = log.recording.as_ref().filter(|s| {
-            giver.completed.contains(JOB) || self.convoy_item_kind(s.card) == Some(CARD)
+            giver.completed.contains(JOB) || self.mission_item_kind(s.card) == Some(CARD)
         });
         let moves = scan.map_or_else(|| Recording::new(self, 0).duration(), Recording::duration);
         let download = scan.and_then(|s| s.download.as_ref());
@@ -435,7 +435,7 @@ impl World<'_> {
                         .any(|q| q.id == JOB && q.accepted_at == Some(log.issued_at))),
             "invalid convoy offer"
         );
-        let kind = |id| self.convoy_item_kind(id);
+        let kind = |id| self.mission_item_kind(id);
         let valid =
             |id, name| id > 0 && id <= self.items.last_id && kind(id).map_or(true, |k| k == name);
         ensure!(

@@ -224,6 +224,9 @@ impl World<'_> {
     }
 
     pub fn npc_sell_price(&self, id: u32, item: u64) -> Option<u32> {
+        if self.occupied_carrier(item) {
+            return None;
+        }
         let name = self.trader_item(item)?;
         let n = self.npc(id)?;
         let likes = self.reputation(&n.faction)?.likes.clamp(-50, 50);
@@ -579,6 +582,9 @@ impl World<'_> {
                 let q = npc.quest.as_ref().context("no mission")?;
                 ensure!(q.status == QuestStatus::Active, "mission is not active");
                 let kills = q.kills;
+                let native_pack = q.native_uid.is_some()
+                    && self.native_packs_enabled()
+                    && super::events::horde::is_pack(&q.id);
                 let def = self.npc_quest(id).context("unknown mission")?.clone();
                 if let NpcAction::Complete { skills }
                 | NpcAction::Volunteer { skills }
@@ -597,7 +603,11 @@ impl World<'_> {
                 if claim.is_none() && matches!(def.goal, Goal::Assignment(_)) {
                     self.finish_field(id)?;
                 }
-                self.pay_gifts(&def.rewards, report)?;
+                if native_pack {
+                    self.issue_native_supplies(&def.rewards, report)?;
+                } else {
+                    self.pay_gifts(&def.rewards, report)?;
+                }
                 let credit = self
                     .mission_trade_credit_at(id, 0)
                     .filter(|_| !unpaid && lesson.is_none());

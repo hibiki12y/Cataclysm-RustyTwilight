@@ -288,6 +288,8 @@ pub(super) struct State {
     analyzer: Option<terminal::Log>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     native_actions: BTreeMap<i32, Vec<native::Action>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    cat_trips: BTreeMap<i32, events::horde::CatTrip>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ranch: Option<Ranch>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -322,6 +324,7 @@ pub(super) struct Community {
     data: CommunityCatalog,
     teacher_seed: Option<u64>,
     horde_site: Option<std::sync::Arc<events::horde::Site>>,
+    pack_sites: BTreeMap<String, std::sync::Arc<events::horde::Site>>,
     origin: Option<std::sync::Arc<events::Origin>>,
     // Native residents are placed before the campaign chooses its web rules.
     imported_webs: Vec<(u32, u8, bool)>,
@@ -354,6 +357,7 @@ impl World<'_> {
             data: data.clone(),
             teacher_seed: None,
             horde_site: None,
+            pack_sites: BTreeMap::new(),
             origin: None,
             imported_webs: Vec::new(),
             medicine: BTreeMap::new(),

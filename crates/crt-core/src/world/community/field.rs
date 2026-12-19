@@ -18,6 +18,9 @@ impl World<'_> {
         if let Some((_, name, at)) = self.native_console() {
             return Some((name, at, 1));
         }
+        if let Some((_, at, _)) = self.native_cat_action() {
+            return Some((super::events::horde::CATS, at, 1));
+        }
         if self.can_collect_sample() {
             return Some((super::hospital::JOB, self.player, 1));
         }
@@ -333,6 +336,9 @@ impl World<'_> {
         ensure!(convoy || index == 0, "invalid field selection");
         if next.native_console().is_some() {
             next.activate_native_console()?;
+            next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
+        } else if next.native_cat_action().is_some() {
+            next.handle_native_cat()?;
             next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
         } else if next.can_collect_sample() || next.hospital_console().is_some() {
             next.hospital_action()?;

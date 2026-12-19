@@ -2,6 +2,14 @@
 use super::{Language, Mode, Session};
 
 impl Language {
+    pub(super) fn field_action(self, mission: &crate::mission::Mission<'_>) -> &'static str {
+        match mission.cat_action() {
+            Some((_, _, true)) => self.text("고양이 방생", "Release cat"),
+            Some((_, _, false)) => self.text("고양이 포획", "Cage cat"),
+            None => self.text("현장 행동", "Field action"),
+        }
+    }
+
     pub(crate) fn actions(self, game: &Session) -> (bool, Vec<(char, &'static str)>) {
         let tr = |ko, en| self.text(ko, en);
         let mission = &game.mission;
@@ -396,7 +404,12 @@ impl Language {
                 }
                 actions
             }
-            Mode::Community if game.community.field => vec![('.', tr("현장 행동", "Field action"))],
+            Mode::Community if game.community.field => vec![('.', self.field_action(mission))],
+            Mode::Community
+                if game.community.selected(world).is_none() && mission.cat_action().is_some() =>
+            {
+                vec![('e', self.field_action(mission))]
+            }
             Mode::Community
                 if game.community.input == crate::controls::CommunityInput::ClaimVictory =>
             {
@@ -491,7 +504,7 @@ impl Language {
                 let mut options =
                     vec![('.', tr("의뢰 메시지 전달", "Deliver the mission message"))];
                 if world.field_target().is_some() {
-                    options.push(('e', tr("현장 행동", "Field action")));
+                    options.push(('e', self.field_action(mission)));
                 }
                 options
             }
@@ -581,7 +594,7 @@ impl Language {
                     }
                 }
                 if world.field_target().is_some() {
-                    options.insert(0, ('e', tr("현장 행동", "Field action")));
+                    options.insert(0, ('e', self.field_action(mission)));
                 }
                 options
             }

@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.174.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.175.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2003,6 +2003,22 @@ cargo run --quiet --locked -- --import-bn-world demo/dog/test.sav --seed 317 --r
 
 실제 BN 저장 16개에서 지연 배치, 현장 도착, 미끼, 늑대 처치와 보고를 비교했습니다. 원본에 차량 통로 위에서 활동 중인 개체가 있으면 [차량 상태](crt-core/src/world/vehicles/save.rs)와 위치가 일치하고 통로가 온전한 경우에만 원래 자리에 복구합니다. [CLI 시험](crt/tests/checkpoint/native_animals.rs)은 처치 후 원본을 삭제하고 다음 의뢰 번호와 안장 개수까지 비교합니다.
 
+## 고양이를 닭장에 담아 데려오기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 의뢰를 수락하면 클레어가 닭장을 줍니다. 첫 명령은 산장까지 가서 고양이 한 마리를 닭장에 담은 직후 저장합니다. 두 번째 명령은 원래 의뢰인에게 돌아가 방생하고 보고합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/cats_road/test.sav --seed 42 --replay-file crates/docs/rescue-cat.keys --save cage-v175.json
+cargo run --quiet --locked -- --load cage-v175.json --replay-file crates/docs/bring-cat.keys --save claire-v175.json
+cargo run --quiet --locked -- --import-bn-world demo/wolves_road/test.sav --seed 42 --replay '"a."m' --save pack-v175.json
+```
+
+산장에 다섯 마리가 남고 클레어 옆에 한 마리가 나타납니다. 직접 진행할 때는 고양이 곁에서 **"**로 대화를 열고 **E**로 포획을 선택한 뒤 **Enter**로 확정하세요. 돌아온 뒤 같은 키로 고양이를 꺼내야 보고할 수 있습니다. 마지막 명령은 별도의 예제에서 제시의 첫 사냥을 수락해 숲의 좌표를 표시합니다.
+
+[현장 선택 시험](crt-core/tests/bn_world/native_packs.rs)은 첫 사냥과 산장의 거리 8~20, 두 번째 사냥의 거리 15~20, 정확한 지형과 네 구획을 검사합니다. 두 사냥이 같은 숲을 쓰더라도 [무리별 배치](crt-core/src/world/community/events/horde/packs.rs)와 의뢰 번호는 독립적입니다. 늑대 한 마리를 처치해 보고하면 안장과 다음 의뢰를 받습니다. 폴립 한 마리를 처치해 보고하면 제시가 말 Steve를 줍니다. 주변 세 칸 안에 말이 들어설 자리가 없으면 임무만 완료됩니다.
+
+[고양이 운반](crt-core/src/world/community/events/horde/packs/carrier.rs)은 이 버전에서 새로 수락한 의뢰로 생성된 고양이 한 마리와 실제 닭장의 번호를 함께 추적합니다. 의뢰를 받기 전에 저장된 월드는 수락 후 산장에 한 번만 무리가 생깁니다. BN에서 이미 수락한 무리는 원래 개체를 현장에서 확인해 보고할 수 있습니다. [포획 입력](docs/rescue-cat.keys)과 [귀환 입력](docs/bring-cat.keys)을 나눠 재개해도 57,000 행동점에 같은 결과가 나옵니다.
+
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
 두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
@@ -3081,7 +3097,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.174.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.173.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.175.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.174.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

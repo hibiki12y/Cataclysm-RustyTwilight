@@ -92,6 +92,18 @@ impl Language {
         }
     }
 
+    fn animal_offer(self, job: AnimalJob) -> &'static str {
+        match job {
+            AnimalJob::Wolves => self.text("지정 늑대 한 마리 처치", "Kill one marked wolf"),
+            AnimalJob::Unknown => self.text("지정 괴물 한 마리 처치", "Kill one marked beast"),
+            AnimalJob::Cats => self.text(
+                "지정 고양이 찾기 · 수락 시 닭장 지급",
+                "Find a marked cat · Receive a cage on acceptance",
+            ),
+            AnimalJob::Dog => self.animal_goal(job),
+        }
+    }
+
     pub(super) fn native_mission_goal(self, hint: &NativeMissionHint<'_>, width: usize) -> String {
         use unicode_width::UnicodeWidthStr;
         let location = |site: &str| match hint.destination() {
@@ -99,6 +111,32 @@ impl Language {
             None => String::new(),
         };
         match hint {
+            NativeMissionHint::CatCarrier { cage, carried } => {
+                if *carried {
+                    format!(
+                        "{} #{cage} · {}",
+                        self.text("고양이 든 닭장", "Cat in cage"),
+                        self.text("의뢰인에게 복귀", "Return to the giver")
+                    )
+                } else {
+                    format!(
+                        "{} #{cage}",
+                        self.text("고양이가 든 닭장 회수", "Retrieve the cat in cage")
+                    )
+                }
+            }
+            NativeMissionHint::CatAction { release } => if *release {
+                self.text(
+                    "닭장에 고양이 있음 · \" E . 방생",
+                    "Cat in cage · \" E . Release cat",
+                )
+            } else {
+                self.text(
+                    "지정 고양이 인접 · \" E . 포획",
+                    "Marked cat adjacent · \" E . Cage cat",
+                )
+            }
+            .into(),
             NativeMissionHint::AnimalReady(job) => match job {
                 AnimalJob::Wolves => {
                     self.text("늑대 처치 · 보고 가능", "Wolf killed · Report ready")
@@ -381,7 +419,12 @@ impl View {
         } else if let Some(index) = followup {
             format!("{} {}  [N]", lang.text("후속 의뢰", "Follow-up"), index + 1)
         } else if let Some(name) = pet {
-            format!("{} {name}", lang.text("동물 동료", "Animal companion"))
+            if game.world.last_mission_pet_awarded(report.id) {
+                format!("{} {name}", lang.text("동물 동료", "Animal companion"))
+            } else {
+                lang.text("동물을 놓을 공간 없음", "No room for the animal")
+                    .into()
+            }
         } else if let Some(recipe) = report.learned.first() {
             format!("{} {recipe}", lang.text("학습", "Learned"))
         } else if report.input.negotiation() {
@@ -535,6 +578,37 @@ impl View {
         }
         if let Some((id, at, total)) = world.field_target() {
             if menu.field || menu.selected(world).is_none() {
+                if let Some((uid, _, release)) = session.mission.cat_action() {
+                    let label = if release {
+                        tr("고양이를 놓을 칸", "Release square")
+                    } else {
+                        tr("지정 고양이", "Marked cat")
+                    };
+                    let hint = if release {
+                        tr(
+                            "고양이를 놓은 뒤 의뢰인에게 보고하세요.",
+                            "Release the cat, then report to the giver.",
+                        )
+                    } else {
+                        tr(
+                            "닭장을 들고 의뢰인 구역으로 돌아가세요.",
+                            "Carry the cage back to the giver's area.",
+                        )
+                    };
+                    return vec![
+                        title,
+                        rule,
+                        line(&format!("{} #{uid}", tr("고양이 구조 의뢰", "Cat rescue"))),
+                        line(&format!("{label} ({},{})", at.x, at.y)),
+                        line(hint),
+                        line(&format!(
+                            "{} {}",
+                            if menu.field { "." } else { "E ." },
+                            lang.field_action(&session.mission)
+                        )),
+                        close,
+                    ];
+                }
                 if id == "MISSION_GET_ZOMBIE_BLOOD_ANAL" {
                     let mut lines = vec![title, rule, line(tr("병원 의뢰", "Hospital assignment"))];
                     if world.can_collect_sample() {
@@ -1477,7 +1551,17 @@ impl View {
                     let mut goal = if let Some(hint) = session.native_mission_hint(q) {
                         lang.native_mission_goal(&hint, width)
                     } else if let Some(job) = session.native_animal_job(q) {
-                        lang.animal_goal(job).into()
+                        if q.status == QuestStatus::Offered
+                            && !menu.missing_target(world, npc)
+                            && session
+                                .mission
+                                .bn_world()
+                                .is_some_and(|save| save.includes_native_packs())
+                        {
+                            lang.animal_offer(job).into()
+                        } else {
+                            lang.animal_goal(job).into()
+                        }
                     } else if session.native_horde_job(q) {
                         tr("호드 우두머리 처치", "Kill the horde master").into()
                     } else if session.native_tracker_job(q) {
@@ -1671,6 +1755,16 @@ impl View {
             } else {
                 tr("Z 보상 교습", "Z lesson")
             });
+        }
+        if let Some((_, _, release)) = session.mission.cat_action() {
+            shortcuts.insert(
+                0,
+                if release {
+                    tr("E 고양이 방생", "E release cat")
+                } else {
+                    tr("E 고양이 포획", "E cage cat")
+                },
+            );
         }
         let divider = if shortcuts.is_empty() {
             rule

@@ -10,6 +10,7 @@ mod mobility;
 mod native_animals;
 mod native_followups;
 mod native_horde;
+mod native_packs;
 mod native_tracker;
 mod native_travel;
 mod needs;

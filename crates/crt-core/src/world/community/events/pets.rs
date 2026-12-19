@@ -28,6 +28,22 @@ impl Monster<'_> {
 }
 
 impl<'a> World<'a> {
+    /// The journal records whether the last report actually placed a pet.
+    /// A crowded hand-in can complete without creating the planned animal.
+    pub fn last_mission_pet_awarded(&self, giver: u32) -> bool {
+        self.community
+            .as_ref()
+            .and_then(|c| c.state.events.as_ref())
+            .and_then(|events| {
+                events
+                    .history
+                    .iter()
+                    .rev()
+                    .find(|step| step.giver == giver && step.phase == super::Phase::Report)
+            })
+            .is_some_and(|step| step.pet_zone.is_some())
+    }
+
     fn pet_actor(&self, index: usize, pet: Pet, at: Point) -> Result<Monster<'a>> {
         let data = self.map.catalog();
         let def = data

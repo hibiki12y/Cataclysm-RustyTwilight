@@ -1,9 +1,11 @@
 //! A reserved BN job has no monsters until acceptance. Rebuild its roster
 //! from the original forest and mapgen rolls before replaying migrations.
+mod packs;
 use super::super::{Community, NativeReport, NativeTarget, State};
 use super::{EventState, Fingerprint, Goal, Phase, Quest, QuestStatus, Step, World};
 use crate::{random::Random, world::bn_save::choose_spawn, Catalog, Monster, Point, SpawnKind};
 use anyhow::{ensure, Context, Result};
+pub(in crate::world::community) use packs::{is_pack, CatTrip, CATS};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -27,6 +29,16 @@ pub(in crate::world::community) struct Site {
     leader: usize,
     name: Option<String>,
     proof: NativeTarget,
+    // Computed from a fixed table, not from snapshot data. Preserve
+    // the v173 fingerprint of a horde with a single leader.
+    #[serde(skip)]
+    slots: SlotRange,
+}
+
+#[derive(Debug)]
+struct SlotRange {
+    first: usize,
+    stride: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -63,14 +75,23 @@ impl EventState {
     }
 
     pub(super) fn log_horde(&mut self, step: &Step) -> Result<()> {
-        let Some(uid) = step
-            .uid
-            .filter(|_| step.phase == Phase::Accept && step.mission == JOB)
-        else {
+        let Some(uid) = step.uid.filter(|_| {
+            step.phase == Phase::Accept && (step.mission == JOB || is_pack(&step.mission))
+        }) else {
             return Ok(());
         };
-        ensure!(!self.has_horde(uid), "duplicate native horde");
-        let book = self.hordes.as_mut().context("native hordes disabled")?;
+        ensure!(
+            !self.has_horde(uid) && self.pack_job(uid).is_none(),
+            "duplicate native horde"
+        );
+        let book = if step.mission == JOB {
+            self.hordes.as_mut()
+        } else {
+            self.packs
+                .as_mut()
+                .and_then(|all| all.get_mut(&step.mission))
+        }
+        .context("native monster placements disabled")?;
         ensure!(book.waves.len() < MAX_WAVES, "too many native hordes");
         book.waves.push(Wave { uid, at: step.at });
         Ok(())
@@ -87,13 +108,18 @@ impl Community {
             Some(NativeReport::Target(target)) => Some(target),
             Some(_) => None,
             None if state.events.as_ref()?.has_horde(uid) => Some(&self.horde_site.as_ref()?.proof),
-            None => None,
+            None => Some(
+                &self
+                    .pack_sites
+                    .get(state.events.as_ref()?.pack_job(uid)?)?
+                    .proof,
+            ),
         }
     }
 }
 
 impl Site {
-    fn read(world: &World<'_>, tile: [i32; 3], seed: u64) -> Result<Option<Self>> {
+    fn read(world: &World<'_>, job: &str, tile: [i32; 3], seed: u64) -> Result<Option<Self>> {
         let [x, y, z] = tile;
         let Some((zone, map, base)) = world.visited_zones().find_map(|zone| {
             let map = world.zone_map(zone)?;
@@ -108,7 +134,7 @@ impl Site {
         };
         let data = map.catalog();
         let catalog = data.community_catalog()?;
-        let Some(Goal::Assignment(task)) = catalog.missions().get(JOB).map(|d| &d.goal) else {
+        let Some(Goal::Assignment(task)) = catalog.missions().get(job).map(|d| &d.goal) else {
             return Ok(None);
         };
         let Some(range @ [lo, hi]) = task.native_range else {
@@ -120,7 +146,10 @@ impl Site {
         let distance = x
             .abs_diff(px.div_euclid(24))
             .max(y.abs_diff(py.div_euclid(24)));
-        if task.map != "forest" || !(u32::from(lo)..=u32::from(hi)).contains(&distance) {
+        let Some(slots) = SlotRange::for_job(job, task) else {
+            return Ok(None);
+        };
+        if !(u32::from(lo)..=u32::from(hi)).contains(&distance) {
             return Ok(None);
         }
         let mut roster = Vec::new();
@@ -129,8 +158,8 @@ impl Site {
         let mut name = None;
         let rolls = map.mission_spawns(task, seed)?;
         let mut placement = Random(seed ^ 0x686f_7264_655f_7879);
-        // BN uses the target row and two population groups. Preserve the
-        // label on the single marked member, regardless of identical types.
+        // The horde marks one leader among escorts. Pack missions mark
+        // every member of a single placement, including displaced actors.
         for roll in rolls {
             let group = roll.spawn;
             if group.kind != SpawnKind::Monster || !data.spawn_enabled(group.kind, &group.id) {
@@ -158,7 +187,10 @@ impl Site {
                 let position = choose_spawn(anchor, open, &mut placement);
                 let Some(at) = position else { break };
                 taken.insert(at);
-                if roll.target {
+                if job != JOB {
+                    ensure!(roll.target, "unmarked mission pack");
+                    leader = Some(0);
+                } else if roll.target {
                     ensure!(
                         leader.replace(roster.len()).is_none(),
                         "multiple horde targets"
@@ -174,10 +206,23 @@ impl Site {
         let Some(leader) = leader else {
             return Ok(None);
         };
-        let origin = map
-            .absolute_position(roster[leader].at)
-            .context("horde target outside forest")?;
-        ensure!(roster.len() < STRIDE, "oversized horde");
+        ensure!(roster.len() <= slots.stride, "oversized mission placement");
+        let proof = if job == JOB {
+            let origin = map
+                .absolute_position(roster[leader].at)
+                .context("horde target outside forest")?;
+            NativeTarget::Hunt(vec![origin])
+        } else {
+            let origins = roster
+                .iter()
+                .map(|m| map.absolute_position(m.at).context("missing pack origin"))
+                .collect::<Result<Vec<_>>>()?;
+            if job == packs::CATS {
+                NativeTarget::Animal(origins)
+            } else {
+                NativeTarget::HuntAny(origins)
+            }
+        };
         Ok(Some(Self {
             zone: zone.to_owned(),
             tile,
@@ -186,7 +231,8 @@ impl Site {
             roster,
             leader,
             name,
-            proof: NativeTarget::Hunt(vec![origin]),
+            proof,
+            slots,
         }))
     }
 
@@ -204,7 +250,7 @@ impl Site {
                 let def = data
                     .monster_definition(&birth.kind)
                     .context("missing horde monster")?;
-                let slot = FIRST + index * STRIDE + i;
+                let slot = self.slots.first + index * self.slots.stride + i;
                 let seed = self.seed ^ 0x686f_7264_655f_6c74 ^ slot as u64;
                 let mut actor = Monster::revived(slot, birth.at, def);
                 actor.hp = def.hp;
@@ -233,7 +279,7 @@ impl<'a> World<'a> {
     /// Menu inspection and combat never advance the placement stream.
     pub fn enable_native_horde(&mut self, forest: Option<[i32; 3]>, seed: u64) -> Result<()> {
         let site = forest
-            .map(|tile| Site::read(self, tile, seed))
+            .map(|tile| Site::read(self, JOB, tile, seed))
             .transpose()?
             .flatten();
         let mut hash = Fingerprint::new();
@@ -267,18 +313,18 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    pub(in crate::world::community) fn horde_offer_available(&self, uid: i32) -> bool {
+    pub(in crate::world::community) fn spawn_offer_available(&self, job: &str, uid: i32) -> bool {
         let Some(c) = &self.community else {
             return false;
         };
-        let Some(site) = &c.horde_site else {
+        let Some(site) = c.spawn_site(job) else {
             return false;
         };
         !c.data.0.native_reports.contains_key(&uid)
             && c.state
                 .events
                 .as_ref()
-                .and_then(|e| e.hordes.as_ref())
+                .and_then(|e| e.spawn_book(job))
                 .is_some_and(|book| {
                     book.waves.len() < MAX_WAVES && !book.waves.iter().any(|w| w.uid == uid)
                 })
@@ -289,25 +335,25 @@ impl<'a> World<'a> {
     }
 
     pub(in crate::world::community) fn issue_native_horde(&mut self, giver: u32) -> Result<()> {
-        let Some(uid) = self
+        let Some((job, uid)) = self
             .npc(giver)
             .and_then(|n| n.quest.as_ref())
-            .filter(|q| q.id == JOB)
-            .and_then(|q| q.native_uid)
+            .filter(|q| q.id == JOB || is_pack(&q.id))
+            .and_then(|q| Some((q.id.as_str(), q.native_uid?)))
         else {
             return Ok(());
         };
         ensure!(
-            self.horde_offer_available(uid),
+            self.spawn_offer_available(job, uid),
             "forest occupied or unavailable"
         );
         let c = self.community.as_ref().expect("native world");
-        let site = c.horde_site.as_ref().expect("validated forest");
+        let site = c.spawn_site(job).expect("validated mission site");
         let index = c
             .state
             .events
             .as_ref()
-            .and_then(|e| e.hordes.as_ref())
+            .and_then(|e| e.spawn_book(job))
             .expect("hordes enabled")
             .waves
             .len();
@@ -330,18 +376,39 @@ impl<'a> World<'a> {
         saved: Option<&State>,
         zones: &mut BTreeMap<&str, Self>,
     ) -> Result<usize> {
-        let Some(events) = saved.and_then(|s| s.events.as_ref()) else {
+        let Some(saved) = saved else { return Ok(0) };
+        let Some(events) = saved.events.as_ref() else {
+            ensure!(saved.cat_trips.is_empty(), "unexpected carrier");
             return Ok(0);
         };
-        let Some(book) = &events.hordes else {
-            return Ok(0);
-        };
+        let mut total = 0;
+        for (job, book) in events.hordes.iter().map(|b| (JOB, b)).chain(
+            events
+                .packs
+                .iter()
+                .flatten()
+                .map(|(job, b)| (job.as_str(), b)),
+        ) {
+            total += self.restore_spawn_book(job, book, events, zones)?;
+        }
+        total
+            .checked_sub(self.restore_cat_trips(saved, zones)?)
+            .context("incorrect carrier count")
+    }
+
+    fn restore_spawn_book(
+        &self,
+        job: &str,
+        book: &Book,
+        events: &EventState,
+        zones: &mut BTreeMap<&str, Self>,
+    ) -> Result<usize> {
         let c = self.community.as_ref().context("community disabled")?;
         ensure!(
             c.state
                 .events
                 .as_ref()
-                .and_then(|e| e.hordes.as_ref())
+                .and_then(|e| e.spawn_book(job))
                 .is_some_and(|initial| book.rules == initial.rules)
                 && book.waves.len() <= MAX_WAVES
                 && book
@@ -349,7 +416,7 @@ impl<'a> World<'a> {
                     .iter()
                     .copied()
                     .eq(events.history.iter().filter_map(|event| {
-                        (event.phase == Phase::Accept && event.mission == JOB).then_some(Wave {
+                        (event.phase == Phase::Accept && event.mission == job).then_some(Wave {
                             uid: event.uid?,
                             at: event.at,
                         })
@@ -359,7 +426,7 @@ impl<'a> World<'a> {
         if book.waves.is_empty() {
             return Ok(0);
         }
-        let site = c.horde_site.as_ref().context("missing horde target")?;
+        let site = c.spawn_site(job).context("missing mission site")?;
         let floor = zones
             .get_mut(site.zone.as_str())
             .context("missing horde map")?;
@@ -394,6 +461,14 @@ impl<'a> World<'a> {
     }
 
     pub(in crate::world) fn record_horde_kill(&mut self, actor: &Monster<'_>) {
+        if let Some((uid, origin)) = self
+            .community
+            .as_ref()
+            .and_then(|c| self.pack_tag(&c.state, self.active_zone(), actor))
+        {
+            self.record_native_kill(uid, origin);
+            return;
+        }
         let (zone, slot) = self.monster_origin(actor);
         let Some((site, wave)) = self.assigned_leader(zone, slot) else {
             return;

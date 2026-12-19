@@ -38,7 +38,12 @@ impl EventState {
             match q.id.as_str() {
                 RECRUIT => return self.tracker.as_ref().is_some_and(|t| t.cabin.is_some()),
                 HORDE => return self.hordes.is_some(),
-                native::JESSE_TWO => return false,
+                job if super::horde::is_pack(job) => {
+                    return self
+                        .packs
+                        .as_ref()
+                        .is_some_and(|books| books.contains_key(job))
+                }
                 _ => {}
             }
         }
@@ -246,8 +251,11 @@ impl World<'_> {
         if let Some(uid) = q.native_uid.filter(|_| q.id == RECRUIT) {
             return self.available_cabin(uid).is_some();
         }
-        if let Some(uid) = q.native_uid.filter(|_| q.id == HORDE) {
-            return self.horde_offer_available(uid);
+        if let Some(uid) = q
+            .native_uid
+            .filter(|_| q.id == HORDE || super::horde::is_pack(&q.id))
+        {
+            return self.spawn_offer_available(&q.id, uid);
         }
         e.can_accept_native(q, def)
     }

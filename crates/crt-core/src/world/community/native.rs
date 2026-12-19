@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 mod animals;
-pub(super) use animals::{jesse_followup, JESSE_TWO};
+pub(super) use animals::{jesse_followup, JESSE_ONE, JESSE_TWO};
 
 type Abs = [i32; 3];
 

@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_packs()
+                            == (self.campaign_rules >= CampaignRules::NativePacks)
                         && save.includes_native_animals()
                             == (self.campaign_rules >= CampaignRules::NativeAnimals)
                         && save.includes_native_horde()
@@ -791,6 +793,10 @@ impl Start<'_> {
                         if self.campaign_rules >= CampaignRules::NativeHorde {
                             game.world
                                 .enable_native_horde(save.native_horde_forest(data, seed)?, seed)?;
+                        }
+                        if self.campaign_rules >= CampaignRules::NativePacks {
+                            game.world
+                                .enable_native_packs(save.native_pack_sites(data, seed)?, seed)?;
                         }
                     }
                 }

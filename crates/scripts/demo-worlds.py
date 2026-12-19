@@ -926,6 +926,59 @@ def east_road(world, end):
         map_tile(world, x, 100, 0, cells)
 
 
+def road_job(world, mission, keeper, surface, *, follow_up="NULL", cities=()):
+    """A reserved mission with a walkable route to the saved destination."""
+    character(world / "test.sav", (2410, 2411, 0), turn=43200, worn=[item("backpack")])
+    job = dict(
+        uid=7,
+        type_id="MISSION_" + mission,
+        npc_id=2,
+        player_id=-1,
+        status="yet_to_start",
+        deadline=0,
+        target_npc_id=-1,
+        follow_up="MISSION_" + follow_up,
+    )
+    write(world / "master.gsav", dict(next_mission_id=8, active_missions=[job]))
+    contact = dict(
+        name=keeper,
+        id=2,
+        abs_pos=[2409, 2411, 0],
+        my_fac="no_faction",
+        myclass="NC_SCAVENGER",
+        attitude=1,
+        str_max=9,
+        inv=[],
+        chatbin=dict(
+            first_topic="TALK_NPC_EVAC_SURVIVOR", missions=[7], mission_selected=7
+        ),
+        body=dict(torso=dict(hp_cur=43, hp_max=87)),
+    )
+    layers = [[["field", 180 * 180]]] * 21
+    layers[10] = surface
+    write(world / "o.0.0", dict(layers=layers, npcs=[contact], cities=cities))
+    east_road(world, 116)
+
+
+def pack_jobs(dest):
+    """The cabin and forest share a road but have different search ranges."""
+    surface = [
+        ["field", 18111],
+        ["cabin_isherwood_north", 1],
+        ["field", 4],
+        ["forest_thick", 1],
+        ["field", 14283],
+    ]
+    road_job(dest / "cats_road", "ISHERWOOD_CLAIRE_3", "Claire", surface)
+    road_job(
+        dest / "wolves_road",
+        "ISHERWOOD_JESSE_1",
+        "Jesse",
+        surface,
+        follow_up="ISHERWOOD_JESSE_2",
+    )
+
+
 def tracker(world, *, forest=False):
     """The next free id belongs to a gunslinger who is not on the map yet."""
     character(
@@ -1549,6 +1602,7 @@ def main():
         tracker(dest / "tracker_road", forest=True)
         horde(dest / "horde")
         animal_jobs(dest)
+        pack_jobs(dest)
         doctor(dest / "doctor")
         empty_pockets(dest / "empty_pockets")
         saved_lesson(dest / "recover_lesson", recovery=True)

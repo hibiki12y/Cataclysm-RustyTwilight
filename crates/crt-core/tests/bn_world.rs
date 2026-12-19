@@ -26,6 +26,8 @@ mod boarding;
 mod fungus;
 #[path = "bn_world/native_animals.rs"]
 mod native_animals;
+#[path = "bn_world/native_packs.rs"]
+mod native_packs;
 #[path = "bn_world/native_records.rs"]
 mod native_records;
 #[path = "bn_world/native_spawns.rs"]

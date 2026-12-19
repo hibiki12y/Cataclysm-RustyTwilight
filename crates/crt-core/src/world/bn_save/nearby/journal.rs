@@ -154,6 +154,8 @@ pub(in crate::world) struct Journal {
     native_horde: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_animals: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_packs: bool,
     // Preserve the next unused id, including jobs outside the imported area.
     // The first value beyond i32::MAX means all positive IDs were reserved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -315,19 +317,20 @@ impl Record {
         let Some(def) = def else {
             return Some("unsupported objective");
         };
-        // These two secondary offers acquire their targets on acceptance.
-        // An existing target, step or foreign owner must still pass the
-        // normal active-assignment checks below.
-        let reserved = journal.native_tracker
+        // These offers acquire targets only on acceptance. Existing
+        // destinations and assigned jobs still require the ordinary proof.
+        let reservable = match (t.type_id.as_str(), def.native_goal.as_str()) {
+            ("MISSION_RECRUIT_TRACKER", "MGOAL_RECRUIT_NPC")
+            | ("MISSION_KILL_HORDE_MASTER", "MGOAL_KILL_MONSTER") => journal.native_tracker,
+            ("MISSION_ISHERWOOD_JESSE_1" | "MISSION_ISHERWOOD_JESSE_2", "MGOAL_KILL_MONSTER")
+            | ("MISSION_ISHERWOOD_CLAIRE_3", "MGOAL_FIND_MONSTER") => journal.native_packs,
+            _ => false,
+        };
+        let reserved = reservable
             && self.status == Offered
             && !targeted
             && matches!(t.target_npc_id, None | Some(-1))
-            && journal.contacts[&t.npc_id].missions.contains(&uid)
-            && matches!(
-                (t.type_id.as_str(), def.native_goal.as_str()),
-                ("MISSION_RECRUIT_TRACKER", "MGOAL_RECRUIT_NPC")
-                    | ("MISSION_KILL_HORDE_MASTER", "MGOAL_KILL_MONSTER")
-            );
+            && journal.contacts[&t.npc_id].missions.contains(&uid);
         if !reserved && (targeted || !local_goal(&def.goal)) {
             let assigned = journal.contacts[&t.npc_id].missions_assigned.contains(&uid);
             let local = match &def.goal {
@@ -523,6 +526,7 @@ impl Journal {
         self.native_tracker = true;
         self.native_horde = true;
         self.native_animals = true;
+        self.native_packs = true;
         let reserved = self
             .contacts
             .values()
@@ -676,6 +680,10 @@ impl Journal {
                 "invalid BN mission id counter"
             );
         }
+        ensure!(
+            !self.native_packs || self.native_animals,
+            "missing BN native packs baseline"
+        );
         ensure!(
             !self.native_animals || self.native_horde,
             "missing BN animal mission baseline"
@@ -938,6 +946,10 @@ impl BnSave {
                 .insert(t.type_id.clone());
         }
         Some(origin)
+    }
+
+    pub fn includes_native_packs(&self) -> bool {
+        self.missions.as_ref().is_some_and(|j| j.native_packs)
     }
 
     pub fn includes_native_animals(&self) -> bool {

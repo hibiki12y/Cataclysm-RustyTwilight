@@ -228,6 +228,7 @@ impl EventState {
             Goal::KillSpecies(_) | Goal::KillType(_) if input.kills < def.kills => {}
             Goal::NativeReport
                 if self.has_horde(q.native_uid?)
+                    || self.pack_job(q.native_uid?).is_some()
                     || matches!(
                         c.data.0.native_reports.get(&q.native_uid?),
                         Some(NativeReport::Target(

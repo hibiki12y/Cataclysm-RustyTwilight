@@ -2231,6 +2231,11 @@ fn report(game: &Mission) -> serde_json::Value {
             if let Some((uid, name, at)) = game.world.native_console() {
                 result["field_target"] = json!({"mission":name,"native_uid":uid,"at":at,"count":1});
             }
+            if let Some((uid, at, release)) = game.cat_action() {
+                let action = if release { "release" } else { "capture" };
+                result["field_target"] = json!({"mission":"MISSION_ISHERWOOD_CLAIRE_3",
+                    "native_uid":uid,"at":at,"count":1,"action":action});
+            }
             let files = game.world.native_mission_files();
             if !files.is_empty() {
                 result["native_mission_files"] = json!(files

@@ -243,8 +243,11 @@ impl MissionRewards {
                 Action::Pet { kind, name } => {
                     ensure!(!issued, "multiple animals in one mission phase");
                     issued = true;
+                    let Some(zone) = step.pet_zone.clone() else {
+                        continue;
+                    };
                     self.pets.push(Pet {
-                        zone: step.pet_zone.clone().context("missing animal origin")?,
+                        zone,
                         at: step.at,
                         giver: id,
                         kind: kind.clone(),

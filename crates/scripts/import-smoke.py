@@ -55,6 +55,12 @@ CASES = {
     "empty_pockets": ('"a', ".", ["--seed", "42"]),
     "hunt": ('"m', "c.", ["--seed", "42"]),
     "unfinished_hunt": ('"!', '."l', ["--seed", "42"]),
+    "wolves_road": ('"m', '""a."m', ["--seed", "42"]),
+    "cats_road": (
+        '"a.' + "d" * 273 + "s" * 10 + '"e.',
+        "w" * 10 + "a" * 273 + '"e."c.',
+        ["--seed", "42"],
+    ),
     "wolves": ('"m', '"d"mc."n', ["--seed", "317"]),
     "cats": ('"m', "c.", ["--seed", "317"]),
     "dog": ('"m', "u.", ["--seed", "317"]),
@@ -1088,6 +1094,44 @@ def check_world(binary, data, directory, source):
             and initial["bn_import"]["missions"] == continued["bn_import"]["missions"]
         ):
             raise RuntimeError("the doctor's second assignment or payment changed")
+    if name == "wolves_road":
+        start = initial["community"]
+        accepted = continued["community"]
+        if not (
+            start["quest"]["status"] == "offered"
+            and "animal_target" not in start
+            and accepted["quest"]["status"] == "active"
+            and accepted["quest"]["native_uid"] == 7
+            and accepted["animal_target"] == [116, 100, 0]
+            and accepted["native_objective"] == {"hunt": {"slain": 0, "total": 1}}
+            and not continued["monsters"]
+        ):
+            raise RuntimeError("the forest hunt should only begin on acceptance")
+    if name == "cats_road":
+        (cat,) = continued["monsters"]
+
+        def cage(state):
+            return [
+                i["instance"]
+                for i in state["item_instances"]
+                if i["id"] == "chicken_cage"
+            ]
+
+        if not (
+            initial["bn_import"]["current_position"] == [2683, 2421, 0]
+            and initial["elapsed_moves"] == 28500
+            and len(initial["monsters"]) == 5
+            and all(m["id"] == "mon_cat" for m in initial["monsters"])
+            and cage(initial) == cage(continued) == [2]
+            and continued["bn_import"]["current_position"] == [2410, 2411, 0]
+            and continued["elapsed_moves"] == 57000
+            and cat["id"] == "mon_cat"
+            and continued["kills"] == 0
+            and continued["community_report"]["completed"]
+            == "MISSION_ISHERWOOD_CLAIRE_3"
+            and continued["inventory"]["isherwood_herbal_remedies"] == 1
+        ):
+            raise RuntimeError("the same cat and cage should return to Claire")
     if name in {"wolves", "cats", "dog"}:
         menu = initial["community"]
         report = continued["community_report"]

@@ -88,6 +88,8 @@ pub(super) struct EventState {
     tracker: Option<tracker::Tracker>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hordes: Option<horde::Book>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    packs: Option<BTreeMap<String, horde::Book>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -242,9 +244,16 @@ impl EventState {
         let companion = self.companion_after(step.giver, faction, def, QuestStatus::Active);
         self.apply_payment(step, def, companion)?;
         self.enroll(step, def)?;
+        // BN completes the report and the recruitment variables even
+        // if it cannot place Steve within three squares of the survivor.
+        let wants_pet = self.rewards.is_some() && def.events.rewards.pet(phase).is_some();
+        let optional = wants_pet
+            && self.packs.is_some()
+            && step.uid.is_some()
+            && step.mission == super::native::JESSE_TWO
+            && phase == Phase::Report;
         ensure!(
-            step.pet_zone.is_some()
-                == (self.rewards.is_some() && def.events.rewards.pet(phase).is_some()),
+            optional || step.pet_zone.is_some() == wants_pet,
             "invalid mission animal origin"
         );
         let script = match phase {
@@ -370,6 +379,7 @@ impl World<'_> {
             claims: None,
             tracker: None,
             hordes: None,
+            packs: None,
         };
         for n in &c.state.npcs {
             if let Some(flags) = origin.residents.get(&n.template) {
@@ -425,6 +435,13 @@ impl World<'_> {
         lesson: Option<Enrollment>,
         claim: Option<claims::Input>,
     ) -> Result<()> {
+        let blocked_stall = phase == Phase::Report
+            && self.native_packs_enabled()
+            && self
+                .npc(id)
+                .and_then(|n| n.quest.as_ref())
+                .is_some_and(|q| q.native_uid.is_some() && q.id == super::native::JESSE_TWO)
+            && self.near_free(self.player, 3).is_none();
         let c = self.community.as_mut().expect("community");
         let Some(s) = &mut c.state.events else {
             return Ok(());
@@ -441,8 +458,10 @@ impl World<'_> {
             claim,
             unpaid,
             lesson,
-            pet_zone: (s.rewards.is_some() && def.events.rewards.pet(phase).is_some())
-                .then(|| n.zone.clone()),
+            pet_zone: (!blocked_stall
+                && s.rewards.is_some()
+                && def.events.rewards.pet(phase).is_some())
+            .then(|| n.zone.clone()),
         };
         let duty = s.apply(&step, def, &n.faction, &n.name)?;
         let physical = s.rewards.as_ref().map(|r| r.changes(&step, def));

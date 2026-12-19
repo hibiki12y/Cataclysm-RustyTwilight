@@ -17,6 +17,13 @@ pub(crate) enum NativeMissionHint<'a> {
     Recruited,
     Slain,
     AnimalReady(AnimalJob),
+    CatCarrier {
+        cage: u64,
+        carried: bool,
+    },
+    CatAction {
+        release: bool,
+    },
     Animal {
         job: AnimalJob,
         site: Option<[i32; 3]>,
@@ -41,18 +48,32 @@ impl NativeMissionHint<'_> {
             Self::Animal { site, .. } => *site,
             Self::Horde { forest, .. } => *forest,
             Self::Tracker { cabin, .. } => *cabin,
-            Self::Recruited | Self::Slain | Self::AnimalReady(_) => None,
+            Self::Recruited
+            | Self::Slain
+            | Self::AnimalReady(_)
+            | Self::CatAction { .. }
+            | Self::CatCarrier { .. } => None,
         }
     }
 
-    /// The chart has one spare row. Prefer a known destination, then a
-    /// pending search, and finally a job that needs only a report.
+    /// Use the chart's single spare row for a nearby rescue action or
+    /// a known destination before showing a search or a pending report.
     pub(crate) fn priority(&self) -> u8 {
         match self {
+            Self::CatAction { .. } | Self::CatCarrier { .. } => 0,
             Self::Recruited | Self::Slain | Self::AnimalReady(_) => 2,
             _ if self.destination().is_some() => 0,
             _ => 1,
         }
+    }
+}
+
+impl crate::mission::Mission<'_> {
+    /// A pending console has first use of the field key, even if the
+    /// survivor is also carrying a cat beside the quest giver.
+    pub(crate) fn cat_action(&self) -> Option<(i32, crt_core::Point, bool)> {
+        let action = self.world.native_cat_action()?;
+        self.world.native_console().is_none().then_some(action)
     }
 }
 
@@ -96,6 +117,19 @@ impl Session<'_> {
         let world = &self.mission.world;
         let uid = q.native_uid?;
         if let Some(job) = self.native_animal_job(q) {
+            if matches!(job, AnimalJob::Cats) {
+                if let Some((_, _, release)) = self.mission.cat_action().filter(|t| t.0 == uid) {
+                    return Some(NativeMissionHint::CatAction { release });
+                }
+                if let Some(cage) = world.native_cat_cage(uid) {
+                    return Some(NativeMissionHint::CatCarrier {
+                        cage,
+                        carried: world
+                            .instance(cage)
+                            .is_some_and(|item| item.position.is_none()),
+                    });
+                }
+            }
             let progress = match world.native_objective(uid)? {
                 NativeObjective::Ready => return Some(NativeMissionHint::AnimalReady(job)),
                 NativeObjective::Hunt { slain, total } => Some((slain, total)),

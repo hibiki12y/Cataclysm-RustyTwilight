@@ -261,7 +261,17 @@ impl Assignment {
             _ => return None,
         };
         let search = &start["assign_mission_target"];
-        let native_range = (search["random"] == true && search["z"] == 0)
+        // The Isherwood map updates omit z and use the surface. Keep
+        // the explicit z requirement on earlier horde assignments.
+        let surface = search["z"] == 0
+            || (search.get("z").is_none()
+                && matches!(
+                    id,
+                    "MISSION_ISHERWOOD_JESSE_1"
+                        | "MISSION_ISHERWOOD_JESSE_2"
+                        | "MISSION_ISHERWOOD_CLAIRE_3"
+                ));
+        let native_range = (search["random"] == true && surface)
             .then(|| {
                 let lo = u16::try_from(search["min_distance"].as_u64()?).ok()?;
                 let hi = u16::try_from(search["search_range"].as_u64()?).ok()?;
