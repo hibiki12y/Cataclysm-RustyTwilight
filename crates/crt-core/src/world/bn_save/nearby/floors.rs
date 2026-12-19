@@ -169,7 +169,8 @@ impl BnSave {
             }
             for resident in &area.actors.residents {
                 ensure!(
-                    resident.state.is_some() == self.includes_actors(),
+                    resident.state.is_some() == self.includes_actors()
+                        && (!self.includes_missions() || resident.job.is_none()),
                     "invalid BN resident revision"
                 );
                 if let Some(s) = &resident.state {
@@ -220,7 +221,7 @@ impl BnSave {
             .native_areas()
             .flat_map(|area| area.actors.residents.iter().cloned())
             .collect::<Vec<_>>();
-        w.enable_bn_residents(&rows)?;
+        w.enable_bn_residents(&rows, self.missions.as_ref())?;
         let mut fleet = vec![];
         for (idx, area) in self.native_areas().enumerate() {
             let id = name(area.origin[2], start.origin[2]);
@@ -235,14 +236,14 @@ impl BnSave {
                 // No arrival square is specified. Importing the zone neither
                 // discovers a staircase nor creates a monster pursuit.
                 w.enter_zone(&id, Some(other))?;
-                w.place_bn_residents(&area.actors.residents)?;
+                w.place_bn_residents(&area.actors.residents, self.missions.as_ref())?;
                 w.populate_residents(Some(&[]), 0)?;
             }
         }
         if w.active_zone() != "valley" {
             w.enter_zone("valley", None)?;
         }
-        w.place_bn_residents(&start.actors.residents)?;
+        w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
         w.import_bn_fleet(fleet)?;
         if self.includes_floors() {
             w.validate_native_floors()?;

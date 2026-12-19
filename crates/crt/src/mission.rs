@@ -268,6 +268,8 @@ impl Start<'_> {
                         == (self.campaign_rules >= CampaignRules::Radiation)
                     && save.includes_actors()
                         == (self.campaign_rules >= CampaignRules::NativeActors)
+                    && save.includes_missions()
+                        == (self.campaign_rules >= CampaignRules::NativeMissions)
                     && self.character.is_none()
                     && self.ranged_kit.is_none()
                     && self.injury_start.and_then(|start| start.wound).is_none(),

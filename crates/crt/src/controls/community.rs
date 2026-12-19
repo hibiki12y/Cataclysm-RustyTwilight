@@ -69,6 +69,8 @@ pub struct CommunityReport {
 #[serde(default, deny_unknown_fields)]
 pub struct CommunityMenu {
     pub npc: usize,
+    #[serde(skip_serializing_if = "first_quest")]
+    pub quest_index: usize,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub field: bool,
     pub input: CommunityInput,
@@ -79,6 +81,10 @@ pub struct CommunityMenu {
     #[cfg(feature = "lua")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lua: Option<crt_core::mods::LuaConversation>,
+}
+
+fn first_quest(index: &usize) -> bool {
+    *index == 0
 }
 
 #[derive(Serialize)]
@@ -150,7 +156,7 @@ impl CommunityMenu {
                 wrap(&chat.greeting, &mut rows);
             }
         } else if matches!(self.input, Mission | Accept | Complete | Abandon) {
-            if let Some(q) = world.npc_quest(npc.id) {
+            if let Some(q) = world.npc_quest_at(npc.id, self.quest_index) {
                 for text in [&q.name, &q.offer, &q.advice] {
                     wrap(text, &mut rows);
                 }
@@ -244,7 +250,10 @@ impl CommunityMenu {
             };
             if let Some(state) = &mut expected {
                 if state.question.is_some()
-                    && (self.input != CommunityInput::Talk || self.index != 0 || self.typing)
+                    && (self.input != CommunityInput::Talk
+                        || self.index != 0
+                        || self.quest_index != 0
+                        || self.typing)
                 {
                     return false;
                 }
@@ -262,7 +271,9 @@ impl CommunityMenu {
             }
         }
         let len = self.len(world, npc);
-        self.index < len.max(1) && (!self.typing || (self.input.trade() && len > 0))
+        self.quest_index < npc.quests().count().max(1)
+            && self.index < len.max(1)
+            && (!self.typing || (self.input.trade() && len > 0))
     }
 
     fn action(&self, game: &Mission, npc: &Npc) -> Result<NpcAction> {
@@ -304,7 +315,9 @@ impl Mission<'_> {
         let npc = menu.selected(&self.world).context("no adjacent survivor")?;
         let action = menu.action(self, npc)?;
         ensure!(self.campaign.is_some(), "not a campaign");
-        let report = self.world.interact_npc(npc.id, action)?;
+        let report = self
+            .world
+            .interact_npc_quest(npc.id, menu.quest_index, action)?;
         self.clear_work_reports();
         let campaign = self.campaign.as_mut().expect("campaign");
         campaign.community_report = Some(CommunityReport {
@@ -436,7 +449,12 @@ impl Session<'_> {
                     menu.blocked = true;
                     return Err(error);
                 }
-                let mut command = format!("\"{}{}", "]".repeat(menu.npc), menu.input.key());
+                let mut command = format!(
+                    "\"{}{}{}",
+                    "]".repeat(menu.npc),
+                    "n".repeat(menu.quest_index),
+                    menu.input.key()
+                );
                 if menu.input.trade() {
                     command.push_str(&(menu.index + 1).to_string());
                 }
@@ -448,6 +466,13 @@ impl Session<'_> {
                 self.commit_commands();
             }
             _ => {
+                let (key, quest_index) = if key == 'n' {
+                    let count = npc.quests().count();
+                    ensure!(count > 1, "no other mission");
+                    ('m', (menu.quest_index + 1) % count)
+                } else {
+                    (key, menu.quest_index)
+                };
                 let input = [
                     Talk, Mission, Follow, Guard, Settle, Forage, Accept, Complete, Abandon, Buy,
                     Sell, Donate,
@@ -478,6 +503,7 @@ impl Session<'_> {
                     #[cfg(feature = "lua")]
                     lua,
                     npc: menu.npc,
+                    quest_index,
                     input,
                     ..Default::default()
                 };
@@ -515,7 +541,20 @@ impl Session<'_> {
             {
                 info["conversation"]["greeting"] = json!(line);
             }
-            info["mission"] = json!(world.npc_quest(npc.id));
+            let selected = world.npc_quest_at(npc.id, menu.quest_index);
+            info["mission"] = json!(selected);
+            if let Some(q) = npc
+                .quests()
+                .nth(menu.quest_index)
+                .filter(|q| q.native_uid.is_some())
+            {
+                info["quest"] = json!(q);
+                info["quest_count"] = json!(npc.quests().count());
+                if let Some(def) = selected {
+                    info["conversation"]["offer"] = json!(def.offer);
+                    info["conversation"]["advice"] = json!(def.advice);
+                }
+            }
             if menu.input.trade() {
                 info["goods"] = json!(menu.goods(world, npc));
             }

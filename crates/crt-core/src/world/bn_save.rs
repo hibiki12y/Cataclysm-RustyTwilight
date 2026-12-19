@@ -3,6 +3,7 @@
 mod actors;
 pub(super) mod monsters;
 mod nearby;
+pub(super) use nearby::Journal;
 mod progress;
 use super::World;
 use crate::{
@@ -51,6 +52,8 @@ pub struct BnSave {
     actors: Option<actors::Actors>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<progress::Progress>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    missions: Option<Journal>,
     warnings: BTreeSet<String>,
 }
 
@@ -367,6 +370,7 @@ impl BnSave {
         );
         let mut root: Value = serde_json::from_str(body)?;
         let turn: u32 = serde_json::from_value(root["turn"].take()).context("invalid BN turn")?;
+        let missions = Some(Journal::read(&root, turn)?);
         let mut player: Player =
             serde_json::from_value(root["player"].take()).context("invalid BN player")?;
         ensure!(
@@ -520,6 +524,7 @@ impl BnSave {
             nearby: None,
             floors: None,
             actors,
+            missions,
             turn,
             name: player.name,
             position: player.abs_pos,
@@ -637,6 +642,9 @@ impl BnSave {
             actors.validate(self)?;
         }
         self.validate_floor_set()?;
+        if let Some(journal) = &self.missions {
+            journal.validate(self)?;
+        }
         let mut remaining = nearby::MAX_ITEMS;
         for area in self.native_areas() {
             if self.includes_actors() {

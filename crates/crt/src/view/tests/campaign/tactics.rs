@@ -353,7 +353,8 @@ fn weapon_choices_show_clamped_ranges_and_bilingual_costs() {
 
 /// Open the normal threat panel after loading a native room. An attack
 /// disabled in BN must not be advertised as ready in either translation.
-/// Inspect ownership, equipment and debt in the same paused session.
+/// Inspect ownership, equipment and debt, then change the selected BN
+/// hand-in with the normal keys without paying a turn.
 #[test]
 fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
     use serde_json::json;
@@ -362,7 +363,7 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
     let dir = std::env::temp_dir().join(format!("crt-threats-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
-    let player = json!({"turn":43200,"player":{"name":"Explorer","abs_pos":[2,2,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000},
+    let player = json!({"turn":43200,"player":{"name":"Explorer","id":1,"active_missions":[23,24],"abs_pos":[2,2,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000},
         "active_monsters":[{"typeid":"mon_zombie","pos_abs":[3,2,0],"hp":41,"speed":73,
             "effects":{"bleed":{"12":{"bp":"num_bp","eff_type":"bleed","duration":303,"intensity":2}},
                 "stunned":{"12":{"bp":"num_bp","eff_type":"stunned","duration":7,"intensity":1}}},
@@ -379,9 +380,14 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
     let region = json!({"layers":vec![json!([["field",32400]]);21],
             "npcs":[{"name":"Neighbor","id":2,"abs_pos":[1,2,0],"my_fac":"no_faction","myclass":"NC_SCAVENGER",
                 "attitude":1,"str_max":9,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"inv":[],
-                "op_of_u":{"owed":-321},"weapon":{"typeid":"bat","damaged":2000},"worn":[{"typeid":"jacket_leather"}],
+                "op_of_u":{"owed":-321,"trust":9,"fear":-2},"weapon":{"typeid":"bat","damaged":2000},"worn":[{"typeid":"jacket_leather"}],
                 "body":{"torso":{"hp_cur":43,"hp_max":87}}}]});
     fs::write(dir.join("o.0.0"), format!("# version 30\n{region}")).unwrap();
+    let master = json!({"active_missions":[
+        {"uid":23,"type_id":"MISSION_GET_ANTIBIOTICS","npc_id":2,"player_id":1,"status":"in_progress","deadline":44000},
+        {"uid":24,"type_id":"MISSION_GET_DEPUTY_BADGE","npc_id":2,"player_id":1,"status":"in_progress","deadline":0}
+    ]});
+    fs::write(dir.join("master.gsav"), format!("# version 30\n{master}")).unwrap();
     let save = crt_core::BnSave::load_world(&path, data);
     fs::remove_dir_all(dir).unwrap();
     let save = save.unwrap();
@@ -413,9 +419,28 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
             ("잔액 -321¢", "Credit -321¢"),
             ("무기 bat", "Weapon bat"),
             ("착용 1", "Worn 1"),
+            ("신뢰 +9", "Trust +9"),
+            ("두려움 -2", "Fear -2"),
         ] {
             assert!(screen.contains(lang.text(ko, en)), "{screen}");
         }
+    });
+    session.key('m').unwrap();
+    screens(&session, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("N 다음 1/2", "N next 1/2")),
+            "{screen}"
+        );
+        assert!(screen.contains("800.00s"), "{screen}");
+    });
+    session.key('n').unwrap();
+    screens(&session, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("N 다음 2/2", "N next 2/2")),
+            "{screen}"
+        );
+        assert!(screen.contains("badge_deputy"), "{screen}");
+        assert!(!screen.contains("800.00s"), "{screen}");
     });
     session.key('"').unwrap();
     session.key('$').unwrap();

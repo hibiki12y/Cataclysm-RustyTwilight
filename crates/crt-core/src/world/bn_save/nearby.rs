@@ -2,6 +2,8 @@
 //! stack coordinates so restoring a CRT save never depends on the BN world.
 mod actors;
 mod fixtures;
+mod journal;
+pub(in crate::world) use journal::Journal;
 mod floors;
 mod residents;
 mod source;
@@ -418,7 +420,13 @@ impl BnSave {
         let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
             .context("missing BN starting floor")?;
         let mut floors = area.connected_floors(&mut source, player, &mut inventory)?;
-        area.read_actors(&mut floors, &mut source, &body, save.turn, &mut inventory)?;
+        area.read_actors(
+            &mut floors,
+            &mut source,
+            &body,
+            save.missions.as_mut().expect("new import"),
+            &mut inventory,
+        )?;
         save.nearby = Some(area);
         save.floors = Some(floors);
         save.validate()?;
@@ -474,6 +482,9 @@ impl BnSave {
             "assignments":area.actors.residents.iter().filter(|r|r.job.is_some()).count(),
             "overmap":area.actors.labels
         });
+        if let Some(journal) = &self.missions {
+            info["assignments"] = json!(journal.active_count());
+        }
         if let Some(initial) = &area.conditions {
             info["fields"] = json!(initial.fields.len());
             info["batteries"] = json!(initial.batteries.len());

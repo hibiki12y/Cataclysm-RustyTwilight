@@ -1,6 +1,7 @@
 //! Give each saved BN resident a local template matching its real identity.
 //! The normal snapshot checks then validate name, faction, strength, mission
 //! chain, stock and credit without changing templates in other campaigns.
+use super::super::bn_save::Journal;
 use super::{CommunityCatalog, Duty, Goal, NpcTemplate, QuestStatus, World};
 use crate::{character::StartingItem, fingerprint::Fingerprint, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
@@ -27,9 +28,22 @@ pub(in crate::world) struct Resident {
 }
 
 impl World<'_> {
-    pub(in crate::world) fn enable_bn_residents(&mut self, rows: &[Resident]) -> Result<()> {
+    pub(in crate::world) fn enable_bn_residents(
+        &mut self,
+        rows: &[Resident],
+        journal: Option<&Journal>,
+    ) -> Result<()> {
         let catalog = self.map.catalog();
         let mut rules = (*catalog.community_catalog()?.standard().0).clone();
+        if let Some(j) = journal {
+            j.check_catalog(catalog)?;
+            for (id, standing) in j.factions() {
+                if let Some(f) = rules.factions.get_mut(id) {
+                    f.likes = standing.likes;
+                    f.respect = standing.respect;
+                }
+            }
+        }
         for row in rows {
             let key = format!("bn_resident_{}", row.id);
             let mut class = rules
@@ -83,10 +97,17 @@ impl World<'_> {
         }
         let mut hash = Fingerprint::new();
         hash.record(&(&rules, rows))?;
+        if let Some(j) = journal {
+            hash.record(j)?;
+        }
         rules.hash = hash.finish();
         self.enable_community(&CommunityCatalog(Arc::new(rules)))
     }
-    pub(in crate::world) fn place_bn_residents(&mut self, rows: &[Resident]) -> Result<()> {
+    pub(in crate::world) fn place_bn_residents(
+        &mut self,
+        rows: &[Resident],
+        journal: Option<&Journal>,
+    ) -> Result<()> {
         for row in rows {
             ensure!(
                 row.stock.keys().all(|id| self.trade_base(id).is_some()),
@@ -97,6 +118,12 @@ impl World<'_> {
                 self.install_resident(id, state)?;
             }
             let npc = self.npc_mut(id);
+            if let Some(j) = journal {
+                npc.native_contact = Some(j.relationship(row.id));
+                let mut jobs = j.quests(row.id).into_iter();
+                npc.quest = jobs.next();
+                npc.other_quests = jobs.collect();
+            }
             npc.stock = row.stock.clone();
             npc.hp = (u32::from(npc.max_hp()) * u32::from(row.health[0]))
                 .div_ceil(u32::from(row.health[1])) as u16;

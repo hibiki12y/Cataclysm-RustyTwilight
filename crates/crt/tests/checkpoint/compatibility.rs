@@ -1232,3 +1232,102 @@ fn native_actor_clocks_resume_from_both_import_modes() {
         );
     }
 }
+
+/// Two accepted jobs and one unaccepted offer share a single resident.
+/// A paused choice, its physical hand-in and a restart must work in separate
+/// processes after the original BN directory has been removed.
+#[test]
+fn bn_mission_selection_and_payment_survive_source_deletion() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("jobs");
+    fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
+    let path = "jobs/source.sav";
+    let mut source: Value =
+        serde_json::from_str(write_survivor(&crt, path).split_once('\n').unwrap().1).unwrap();
+    let player = &mut source["player"];
+    player["id"] = json!(1);
+    player["active_missions"] = json!([7, 8]);
+    player["active_mission"] = json!(7);
+    player["completed_missions"] = json!([10]);
+    let master = json!({"active_missions":[
+        {"uid":7,"type_id":"MISSION_GET_ANTIBIOTICS","npc_id":2,"player_id":1,"status":"in_progress","deadline":92062},
+        {"uid":8,"type_id":"MISSION_GET_DEPUTY_BADGE","npc_id":2,"player_id":1,"status":"in_progress","deadline":0},
+        {"uid":9,"type_id":"MISSION_LEARN_ABOUT_CATTAIL_JELLY","npc_id":2,"player_id":-1,"status":"yet_to_start","deadline":0},
+        {"uid":10,"type_id":"MISSION_GET_BLACK_BOX","npc_id":2,"player_id":1,"status":"success","deadline":0}
+    ]});
+    let region = json!({"layers":vec![json!([["field",32400]]);21],
+        "npcs":[{"id":2,"abs_pos":[-21,60,1],"name":"Neighbor","my_fac":"no_faction","myclass":"NC_SCAVENGER",
+            "attitude":1,"str_max":9,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR",
+            "missions":[9],"missions_assigned":[7,8],"mission_selected":8},"inv":[],
+            "body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
+    for (file, data) in [
+        ("source.sav", source),
+        ("master.gsav", master),
+        ("o.-1.0", region),
+    ] {
+        fs::write(dir.join(file), format!("# version 30\n{data}")).unwrap();
+    }
+    let map = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]],
+        "items":[4,1,[{"typeid":"badge_deputy"}]]}]);
+    fs::write(dir.join("maps/-1.0.1/-1.2.1.map"), map.to_string()).unwrap();
+    let preview = crt.replay(&["--import-bn-world", path, "--character-info"]);
+    let selected = crt.replay(&[
+        "--import-bn-world",
+        path,
+        "--replay",
+        "\"mn",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(selected["bn_import"]["missions"], preview["missions"]);
+    assert_eq!(selected["community"]["quest"]["native_uid"], 8);
+    assert_eq!(
+        selected["community"]["mission"]["id"],
+        "MISSION_GET_DEPUTY_BADGE"
+    );
+    assert_eq!(
+        selected["community"]["mission"]["offer"],
+        selected["community"]["conversation"]["offer"]
+    );
+    assert_eq!(selected["community"]["quest_count"], 3);
+    assert_eq!(selected["elapsed_moves"], 0);
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(selected, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let done = crt.replay(&["--load", SAVE, "--replay", "c.", "--save", "paid.json"]);
+    assert_eq!(done["npcs"][0]["credit"], 150000);
+    assert_eq!(done["npcs"][0]["quest"]["status"], "active");
+    assert_eq!(done["npcs"][0]["other_quests"][0]["status"], "completed");
+    assert_eq!(done["npcs"][0]["other_quests"][1]["status"], "offered");
+    assert!(!done["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|i| i["id"] == "badge_deputy"));
+    crt.reject(&[
+        "--load",
+        "paid.json",
+        "--replay",
+        "\"nc.",
+        "--save",
+        "paid.json",
+    ]);
+    assert_eq!(done, crt.replay(&["--load", "paid.json", "--replay", ""]));
+    let accepted = crt.replay(&[
+        "--load",
+        "paid.json",
+        "--replay",
+        "\"nna.",
+        "--save",
+        "accepted.json",
+    ]);
+    assert_eq!(accepted["community_report"]["received"], 1);
+    assert_eq!(accepted["npcs"][0]["other_quests"][1]["status"], "active");
+    assert_eq!(
+        accepted,
+        crt.replay(&["--load", "accepted.json", "--replay", ""])
+    );
+    assert_eq!(
+        selected,
+        crt.replay(&["--load", "accepted.json", "--replay", "r\"n"])
+    );
+}

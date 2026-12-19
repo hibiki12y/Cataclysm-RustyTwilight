@@ -1084,6 +1084,7 @@ fn native_monster_ownership_and_legacy_slots_are_checked() {
     let normalized = serde_json::to_value(files.load().unwrap()).unwrap();
     let mut old = normalized.clone();
     old.as_object_mut().unwrap().remove("actors");
+    old.as_object_mut().unwrap().remove("missions");
     assert!(serde_json::from_value::<BnSave>(old.clone())
         .unwrap()
         .validate()
@@ -1294,4 +1295,203 @@ fn native_vehicle_owner_and_item_ownership_are_immutable() {
             snapshot
         );
     }
+}
+
+fn edit_native(files: &Files, path: &str, edit: impl FnOnce(&mut Value)) {
+    let text = fs::read_to_string(files.0.join(path)).unwrap();
+    let mut root: Value = serde_json::from_str(text.split_once('\n').unwrap().1).unwrap();
+    edit(&mut root);
+    files.write(path, root);
+}
+
+fn journal_files() -> Files {
+    let files = Files::new();
+    edit_native(&files, "test.sav", |root| {
+        root["active_monsters"] = json!([]);
+        root["kill_tracker"] = json!({"kills":{"mon_zombie":115,"mon_dog":3}});
+        let player = &mut root["player"];
+        player["active_mission"] = json!(7);
+        player["active_missions"] = json!([8, 7, 9, 10, 14, 15, 16, 17]);
+        player["completed_missions"] = json!([11]);
+        player["failed_missions"] = json!([12]);
+        player["followers"] = json!([3, 99]);
+        player["inv"] = json!([{"typeid":"badge_deputy"}]);
+    });
+    edit_native(&files, "o.-1.-1", |o| {
+        let n = &mut o["npcs"][0];
+        n["chatbin"]["missions_assigned"] = json!([7, 8, 10, 15, 16, 17]);
+        n["chatbin"]["mission_selected"] = json!(8);
+        n["chatbin"]["missions"] = json!([13]);
+        n["op_of_u"] = json!({"trust":9,"fear":-2,"value":7,"anger":3});
+        let mut second = n.clone();
+        second["id"] = json!(3);
+        second["name"] = json!("Companion");
+        second["abs_pos"] = json!([-6, -6, 0]);
+        second["attitude"] = json!(3);
+        second["chatbin"] =
+            json!({"first_topic":"TALK_NPC_EVAC_SURVIVOR","missions_assigned":[14]});
+        o["npcs"].as_array_mut().unwrap().push(second);
+    });
+    files.write("master.gsav",json!({
+        "factions":[{"id":"no_faction","likes_u":18,"respects_u":-7,"known_by_u":true}],
+        "active_missions":[
+            {"uid":7,"type_id":"MISSION_GET_ANTIBIOTICS","npc_id":2,"player_id":1,"status":"in_progress","deadline":923},
+            {"uid":8,"type_id":"MISSION_GET_DEPUTY_BADGE","npc_id":2,"player_id":1,"status":"in_progress","deadline":0,"item_id":"badge_deputy","item_count":1,"value":150000},
+            {"uid":9,"type_id":"MISSION_GET_BLACK_BOX","npc_id":55,"player_id":1,"status":"in_progress","deadline":0},
+            {"uid":10,"type_id":"MISSION_MISSING_MOD","npc_id":2,"player_id":1,"status":"in_progress","deadline":0},
+            {"uid":11,"type_id":"MISSION_GET_BLACK_BOX","npc_id":2,"player_id":1,"status":"success","deadline":0},
+            {"uid":12,"type_id":"MISSION_EVAC_SMOKER_GET_CIGARETTES","npc_id":2,"player_id":1,"status":"failure","deadline":0},
+            {"uid":13,"type_id":"MISSION_LEARN_ABOUT_CATTAIL_JELLY","npc_id":2,"player_id":-1,"status":"yet_to_start","deadline":0},
+            {"uid":14,"type_id":"MISSION_GET_ANTIBIOTICS","npc_id":3,"player_id":1,"status":"in_progress","deadline":124},
+            {"uid":15,"type_id":"MISSION_KILL_100_Z","npc_id":2,"player_id":1,"status":"in_progress","deadline":0,"monster_species":"ZOMBIE","monster_kill_goal":100,"kill_count_to_reach":116},
+            {"uid":16,"type_id":"MISSION_GET_DEPUTY_BADGE","npc_id":2,"player_id":1,"status":"in_progress","deadline":0,"target":[9,99,0]},
+            {"uid":17,"type_id":"MISSION_GET_ANTIBIOTICS","npc_id":2,"player_id":1,"status":"in_progress","deadline":122}
+        ]
+    }));
+    files
+}
+
+/// The avatar and conversation may have different selections. Resolve two
+/// jobs for one giver without overwriting another survivor's deadline, and
+/// ensure the offered bag is issued only when its particular job is accepted.
+#[test]
+fn native_mission_instances_preserve_history_and_pay_once() {
+    let files = journal_files();
+    let avatar = BnSave::load(&files.0.join("test.sav"), data()).unwrap();
+    let save = files.load().unwrap();
+    drop(files);
+    let info = save.mission_info().unwrap();
+    assert_eq!(info["avatar"], avatar.mission_info().unwrap()["avatar"]);
+    assert_eq!(info["avatar"]["active_mission"], 7);
+    assert_eq!(info["contacts"]["2"]["mission_selected"], 8);
+    assert_eq!(info["contacts"]["2"]["opinion"]["fear"], -2);
+    assert_eq!(info["records"]["11"]["status"], "completed");
+    assert_eq!(info["records"]["12"]["status"], "failed");
+    for (uid, reason) in [
+        ("9", "giver outside imported area"),
+        ("10", "unsupported objective"),
+        ("16", "world target or scripted progress"),
+        ("17", "expired deadline"),
+    ] {
+        assert_eq!(info["records"][uid]["read_only"], reason);
+        assert!(save.warnings().iter().any(|s| s.contains(reason)));
+    }
+    assert_eq!(save.world_info().unwrap()["assignments"], 4);
+    let mut w = start(&save);
+    assert_eq!(w.reputation("no_faction").unwrap().likes, 18);
+    assert_eq!(w.reputation("no_faction").unwrap().respect, -7);
+    assert_eq!(w.npc(2).unwrap().duty, crt_core::community::Duty::Follow);
+    let n = w.npc(1).unwrap();
+    let relationship = n.native_contact.as_ref().unwrap();
+    assert_eq!(
+        (
+            relationship.trust,
+            relationship.fear,
+            relationship.value,
+            relationship.anger
+        ),
+        (9, -2, 7, 3)
+    );
+    assert_eq!(
+        (
+            relationship.completed,
+            relationship.failed,
+            relationship.unavailable
+        ),
+        (1, 1, 3)
+    );
+    assert!(w.npc(2).unwrap().native_contact.as_ref().unwrap().follower);
+    assert_eq!(
+        n.quests()
+            .map(|q| q.native_uid.unwrap())
+            .collect::<Vec<_>>(),
+        [7, 8, 15, 13]
+    );
+    assert_eq!(n.other_quests[1].kills, 99);
+    assert_eq!(n.credit, 0);
+    let complete = || NpcAction::Complete {
+        skills: Default::default(),
+    };
+    assert!(w.interact_npc_quest(1, 2, complete()).is_err());
+    assert!(w.interact_npc_quest(1, 4, complete()).is_err());
+    assert_eq!(w.elapsed_moves(), 0);
+    let receipt = w.interact_npc_quest(1, 1, complete()).unwrap();
+    assert_eq!(receipt.credit, 150000);
+    assert!(!w.instances().any(|it| w.item_id(it.kind) == "badge_deputy"));
+    assert!(w.interact_npc_quest(1, 1, complete()).is_err());
+    assert_eq!(
+        w.npc(2).unwrap().quest.as_ref().unwrap().status,
+        QuestStatus::Active
+    );
+    let receipt = w.interact_npc_quest(1, 3, NpcAction::Accept).unwrap();
+    assert_eq!(receipt.received.len(), 1);
+    assert_eq!(
+        w.item_id(w.instance(receipt.received[0]).unwrap().kind),
+        "duffelbag"
+    );
+    assert!(w.interact_npc_quest(1, 3, NpcAction::Accept).is_err());
+    assert_eq!(
+        w.npc(2).unwrap().quest.as_ref().unwrap().status,
+        QuestStatus::Failed
+    );
+    let receipt = w.interact_npc(1, complete()).unwrap();
+    assert_eq!(receipt.credit, 300000);
+    let mut resumed = start(&save);
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(resumed.npc(1), w.npc(1));
+    assert_eq!(resumed.npc(2), w.npc(2));
+    assert!(resumed.interact_npc_quest(1, 1, complete()).is_err());
+}
+
+/// A saved journal is evidence, not an extra reward source. Reject crossed
+/// owners, invented credits, swapped slots and bogus completion progress.
+#[test]
+fn native_mission_owners_and_progress_must_match_the_source() {
+    let files = journal_files();
+    let save = files.load().unwrap();
+    let w = start(&save);
+    let state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    for (path, value) in [
+        ("/community/npcs/0/native_contact/trust", json!(45)),
+        ("/community/npcs/0/quest/native_uid", json!(8)),
+        ("/community/npcs/0/quest/deadline", json!(80100)),
+        (
+            "/community/npcs/0/other_quests/0/id",
+            json!("MISSION_GET_BLACK_BOX"),
+        ),
+        ("/community/npcs/0/other_quests/1/kills", json!(100)),
+        ("/community/npcs/0/other_quests/2/status", json!("active")),
+        ("/community/npcs/0/other_quests", json!([])),
+        (
+            "/community/npcs/0/completed",
+            json!(["MISSION_GET_DEPUTY_BADGE"]),
+        ),
+    ] {
+        let mut s = state.clone();
+        *s.pointer_mut(path).unwrap() = value;
+        let mut other = start(&save);
+        assert!(
+            other
+                .restore_snapshot(&serde_json::from_value(s).unwrap(), |_| unreachable!())
+                .is_err(),
+            "{path}"
+        );
+        assert_eq!(other.npc(1), w.npc(1));
+    }
+    edit_native(&files, "master.gsav", |m| {
+        m["active_missions"][1]["npc_id"] = json!(3)
+    });
+    assert!(files.load().is_err());
+    let files = journal_files();
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["completed_missions"] = json!([7])
+    });
+    assert!(files.load().is_err());
+    let files = journal_files();
+    edit_native(&files, "o.-1.-1", |o| {
+        o["npcs"][0]["chatbin"]["missions"] = json!([8])
+    });
+    assert!(files.load().is_err());
 }

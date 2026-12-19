@@ -254,7 +254,36 @@ impl View {
                 gear.carried.len()
             )));
         }
-        let space = usize::from(rows.saturating_sub(15 + u16::from(npc.gear.is_some()))).max(1);
+        let mut reserved = 15 + u16::from(npc.gear.is_some());
+        if let Some(c) = npc.native_contact.as_ref().filter(|_| menu.input == Talk) {
+            lines.push(line(&format!(
+                "BN {} {:+}  {} {:+}  {} {:+}  {} {:+}",
+                tr("신뢰", "Trust"),
+                c.trust,
+                tr("두려움", "Fear"),
+                c.fear,
+                tr("평가", "Value"),
+                c.value,
+                tr("분노", "Anger"),
+                c.anger
+            )));
+            lines.push(line(&format!(
+                "{}{} {}  {} {}  {} {}",
+                if c.follower {
+                    tr("동료  ", "Ally  ")
+                } else {
+                    ""
+                },
+                tr("기존 완료", "BN done"),
+                c.completed,
+                tr("실패", "Failed"),
+                c.failed,
+                tr("기록 전용", "Read-only"),
+                c.unavailable
+            )));
+            reserved += 2;
+        }
+        let space = usize::from(rows.saturating_sub(reserved)).max(1);
         if menu.input.trade() {
             let goods = menu.goods(world, npc);
             let start = menu.index / space * space;
@@ -281,7 +310,21 @@ impl View {
             }
         } else {
             if matches!(menu.input, Mission | Accept | Complete | Abandon) {
-                if let Some((q, def)) = npc.quest.as_ref().zip(world.npc_quest(npc.id)) {
+                if let Some((q, def)) = npc
+                    .quests()
+                    .nth(menu.quest_index)
+                    .zip(world.npc_quest_at(npc.id, menu.quest_index))
+                {
+                    let selector = if npc.other_quests.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            "{} {}/{}   ",
+                            tr("N 다음", "N next"),
+                            menu.quest_index + 1,
+                            npc.quests().count()
+                        )
+                    };
                     let deadline = q.deadline.map_or(String::new(), |time| {
                         format!(
                             "   {}s",
@@ -291,13 +334,13 @@ impl View {
                     lines.push(self.paint(
                         AMBER,
                         line(&format!(
-                            "{}   {}¢{deadline}",
+                            "{selector}{}   {}¢{deadline}",
                             lang.quest_status(q.status),
                             def.value
                         )),
                     ));
                     let goal = lang.mission_goal(&def.goal, q.kills, def.kills);
-                    let prefix = if world.quest_ready(npc.id) {
+                    let prefix = if menu.quest_index == 0 && world.quest_ready(npc.id) {
                         tr("보고 가능  ", "Report ready  ")
                     } else if matches!(
                         def.goal,

@@ -21,6 +21,7 @@ impl World<'_> {
                 saved.npcs.get(n.id as usize - 1).is_some_and(|saved| {
                     n.template == saved.template
                         && n.strength == saved.strength
+                        && saved.native_contact == n.native_contact
                         && saved.debt <= n.debt
                         && if saved.alive() {
                             saved.gear == n.gear
@@ -64,7 +65,8 @@ impl World<'_> {
                     && n.hp <= n.max_hp()
                     && n.moves <= 5_000_000
                     && (n.credit == 0 || n.debt == 0)
-                    && (i < community.state.npcs.len() || (n.debt == 0 && n.gear.is_none())),
+                    && (i < community.state.npcs.len()
+                        || (n.debt == 0 && n.gear.is_none() && n.native_contact.is_none())),
                 "invalid NPC statistics"
             );
             if let Some(mission) = &n.field_role {
@@ -106,6 +108,20 @@ impl World<'_> {
                         .iter()
                         .all(|(name, count)| *count > 0 && self.trade_base(name).is_some()),
                 "invalid shop inventory"
+            );
+            if let Some(source) = community
+                .state
+                .npcs
+                .get(i)
+                .filter(|old| old.quest.as_ref().is_some_and(|q| q.native_uid.is_some()))
+            {
+                self.validate_native_jobs(source, n, &mut recipes)?;
+                continue;
+            }
+            ensure!(
+                n.other_quests.is_empty()
+                    && n.quest.as_ref().map_or(true, |q| q.native_uid.is_none()),
+                "unexpected BN mission instance"
             );
             let mut expected = template.mission.as_ref();
             let mut finished = HashSet::new();
@@ -177,6 +193,69 @@ impl World<'_> {
             );
         }
         self.community.as_mut().expect("enabled").state = saved.clone();
+        Ok(())
+    }
+}
+
+impl World<'_> {
+    /// Each native slot belongs to one immutable source uid. Repeating a
+    /// mission type is valid, but replacing a completed job with an offer,
+    /// enlarging the remaining time or inventing earlier kills is not.
+    fn validate_native_jobs(
+        &self,
+        source: &super::Npc,
+        current: &super::Npc,
+        recipes: &mut std::collections::BTreeSet<String>,
+    ) -> Result<()> {
+        use QuestStatus::*;
+        let data = &self.community.as_ref().expect("enabled").data;
+        ensure!(
+            current.quest.is_some() && current.other_quests.len() == source.other_quests.len(),
+            "missing BN mission instance"
+        );
+        let mut completed = std::collections::BTreeSet::new();
+        for (start, q) in source.quests().zip(current.quests()) {
+            let def = data
+                .missions()
+                .get(&start.id)
+                .context("unknown native mission")?;
+            ensure!(
+                (self.elapsed_moves != 0 || q == start)
+                    && q.native_uid == start.native_uid
+                    && q.id == start.id
+                    && q.evidence.is_none()
+                    && q.kills >= start.kills
+                    && q.kills <= def.kills
+                    && q.kills - start.kills <= self.kills
+                    && (q.status != Active
+                        || (current.alive()
+                            && q.deadline.map_or(true, |end| end >= self.elapsed_moves)))
+                    && (q.status != Completed || q.kills == def.kills),
+                "invalid BN mission progress"
+            );
+            match start.status {
+                Active => ensure!(
+                    q.status != Offered
+                        && q.accepted_at == start.accepted_at
+                        && q.deadline == start.deadline,
+                    "changed BN mission deadline"
+                ),
+                Offered if q.status != Offered => {
+                    let accepted = q.accepted_at.context("missing BN acceptance time")?;
+                    ensure!(
+                        accepted < self.elapsed_moves
+                            && q.deadline == def.deadline(current.id, accepted),
+                        "invalid BN mission acceptance"
+                    );
+                }
+                _ => ensure!(q == start, "changed BN mission history"),
+            }
+            if q.status == Completed {
+                completed.insert(q.id.clone());
+                recipes.extend(def.recipes.iter().cloned());
+            }
+        }
+        ensure!(completed == current.completed, "invalid BN mission history");
         Ok(())
     }
 }

@@ -125,6 +125,17 @@ impl World<'_> {
     /// Execute on a staging copy so a missing second ingredient, a full
     /// output stack or a rejected trade cannot consume an item or a turn.
     pub fn interact_npc(&mut self, id: u32, action: NpcAction) -> Result<NpcReport> {
+        self.interact_npc_quest(id, 0, action)
+    }
+
+    /// Select a mission inside the staged transaction. Its original position
+    /// is restored before time advances, including on the last deadline turn.
+    pub fn interact_npc_quest(
+        &mut self,
+        id: u32,
+        index: usize,
+        action: NpcAction,
+    ) -> Result<NpcReport> {
         self.can_talk(id)?;
         let mut next = self.clone();
         let mut report = NpcReport {
@@ -135,7 +146,9 @@ impl World<'_> {
         if next.has_lua_dialogue() {
             next.lua_close_dialogue(id)?;
         }
+        next.npc_mut(id).select_quest(index)?;
         next.perform_npc(id, action, &mut report)?;
+        next.npc_mut(id).select_quest(index)?;
         next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
         report.elapsed = next.elapsed_moves - self.elapsed_moves;
         report.credit = next.npc(id).expect("registered").credit;
@@ -288,11 +301,7 @@ impl World<'_> {
                     );
                 }
                 let now = self.elapsed_moves;
-                let deadline = def.deadline_days.map(|[low, high]| {
-                    let seconds = u64::from(low) * 86400
-                        + Random(now ^ u64::from(id)).below(u64::from(high - low) * 86400 + 1);
-                    now.saturating_add(seconds * u64::from(MOVES_PER_TURN))
-                });
+                let deadline = def.deadline(id, now);
                 let supplies = def.supplies.clone();
                 self.pay_gifts(&supplies, report)?;
                 let q = self.npc_mut(id).quest.as_mut().expect("offered");
@@ -305,6 +314,7 @@ impl World<'_> {
                 let q = npc.quest.as_ref().context("no mission")?;
                 ensure!(q.status == QuestStatus::Active, "mission is not active");
                 let kills = q.kills;
+                let native = q.native_uid.is_some();
                 let def = self.npc_quest(id).context("unknown mission")?.clone();
                 self.fulfill(id, &def.goal, &skills, kills >= def.kills)?;
                 if matches!(def.goal, Goal::Assignment(_)) {
@@ -320,7 +330,7 @@ impl World<'_> {
                 let n = self.npc_mut(id);
                 n.earn(def.value)?;
                 n.completed.insert(def.id);
-                if let Some(followup) = next.filter(|id| !n.completed.contains(id)) {
+                if let Some(followup) = next.filter(|id| !native && !n.completed.contains(id)) {
                     n.quest = Some(Quest::offered(followup));
                 } else {
                     n.quest.as_mut().expect("active").status = QuestStatus::Completed;
@@ -413,5 +423,15 @@ impl World<'_> {
             )?;
         }
         Ok(())
+    }
+}
+
+impl super::MissionDefinition {
+    pub(super) fn deadline(&self, id: u32, now: u64) -> Option<u64> {
+        self.deadline_days.map(|[low, high]| {
+            let seconds = u64::from(low) * 86400
+                + Random(now ^ u64::from(id)).below(u64::from(high - low) * 86400 + 1);
+            now.saturating_add(seconds * u64::from(MOVES_PER_TURN))
+        })
     }
 }

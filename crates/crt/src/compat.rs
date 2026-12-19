@@ -272,6 +272,9 @@ impl Compatibility {
             if let Some(dose) = save.radiation() {
                 state["bn_import"]["radiation"] = json!(dose);
             }
+            if let Some(info) = save.mission_info() {
+                state["bn_import"]["missions"] = info;
+            }
             if let Some(info) = save.world_info() {
                 state["bn_import"]["world"] = info;
             }

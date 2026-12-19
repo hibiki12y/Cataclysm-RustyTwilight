@@ -6,7 +6,7 @@ use crate::world::community::{Resident, ResidentState};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -40,17 +40,7 @@ struct Monster {
     hallucination: bool,
 }
 
-#[derive(Deserialize)]
-struct Mission {
-    uid: i32,
-    type_id: String,
-    npc_id: i32,
-    player_id: i32,
-    status: String,
-    deadline: i64,
-}
-
-fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+pub(super) fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     let (header, data) = std::str::from_utf8(bytes)?
         .split_once('\n')
         .context("missing BN world header")?;
@@ -63,56 +53,6 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 
 fn field<T: serde::de::DeserializeOwned>(row: &Value, key: &str) -> Result<T> {
     serde_json::from_value(row[key].clone()).with_context(|| format!("invalid BN {key}"))
-}
-
-fn assignments(
-    source: &mut Source,
-    body: &Value,
-    turn: u32,
-    warnings: &mut BTreeSet<String>,
-) -> Result<BTreeMap<i32, (String, Option<u32>)>> {
-    let player = &body["player"];
-    let mut pending: BTreeSet<i32> = player
-        .get("active_missions")
-        .map(|v| serde_json::from_value(v.clone()))
-        .transpose()?
-        .unwrap_or_default();
-    let mut jobs = BTreeMap::new();
-    let Some(bytes) = source.read("master.gsav")? else {
-        ensure!(
-            pending.is_empty(),
-            "missing BN master.gsav for assigned missions"
-        );
-        return Ok(jobs);
-    };
-    let master: Value = decode(&bytes)?;
-    let missions: Vec<Mission> = field(&master, "active_missions")?;
-    let mut seen = HashSet::new();
-    for job in missions {
-        ensure!(seen.insert(job.uid), "duplicate BN mission id");
-        if !pending.remove(&job.uid) {
-            continue;
-        }
-        ensure!(
-            job.status == "in_progress"
-                && job.player_id == field::<i32>(player, "id")?
-                && valid_id(&job.type_id),
-            "invalid BN mission assignment"
-        );
-        let remaining = match job.deadline {
-            0 => None,
-            t if t >= i64::from(turn) => Some(u32::try_from(t - i64::from(turn))?),
-            _ => {
-                warnings.insert("Expired BN missions omitted.".into());
-                continue;
-            }
-        };
-        if jobs.insert(job.npc_id, (job.type_id, remaining)).is_some() {
-            warnings.insert("Only one assigned mission per resident is supported.".into());
-        }
-    }
-    ensure!(pending.is_empty(), "unknown BN active mission id");
-    Ok(jobs)
 }
 
 impl Nearby {
@@ -142,10 +82,9 @@ impl Nearby {
         floors: &mut [Nearby],
         source: &mut Source,
         body: &Value,
-        turn: u32,
+        journal: &mut super::Journal,
         inventory: &mut Inventory<'_>,
     ) -> Result<()> {
-        let mut jobs = assignments(source, body, turn, inventory.warnings)?;
         let [ox, oy, start] = self.origin;
         let mut areas = std::iter::once(self)
             .chain(floors.iter_mut())
@@ -197,6 +136,7 @@ impl Nearby {
                     }
                     ensure!(cur <= max, "invalid BN resident health");
                     let id: i32 = field(&n, "id")?;
+                    journal.contact(id, &n)?;
                     let attitude: i32 = field(&n, "attitude")?;
                     let mut stock = BTreeMap::new();
                     let state = ResidentState::read(&n, inventory, &mut stock)?;
@@ -217,18 +157,14 @@ impl Nearby {
                         follows,
                         stock,
                         state: Some(state),
-                        job: jobs.remove(&id),
+                        job: None,
                     });
                 }
             }
         }
-        if !jobs.is_empty() {
-            inventory
-                .warnings
-                .insert("BN missions without a local giver were omitted.".into());
-        }
+        journal.resolve(source, body, inventory)?;
         if areas.iter().any(|area| !area.actors.residents.is_empty()) {
-            inventory.warnings.insert("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Dialogue progress resets.".into());
+            inventory.warnings.insert("NPCs use torso health. Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.".into());
         }
         let monsters: Vec<Monster> = body
             .get("active_monsters")

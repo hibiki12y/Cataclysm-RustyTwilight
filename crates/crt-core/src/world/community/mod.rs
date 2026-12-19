@@ -49,6 +49,8 @@ pub enum QuestStatus {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Quest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_uid: Option<i32>,
     pub id: String,
     pub status: QuestStatus,
     pub kills: u32,
@@ -62,6 +64,7 @@ impl Quest {
     fn offered(id: String) -> Self {
         Self {
             id,
+            native_uid: None,
             status: QuestStatus::Offered,
             kills: 0,
             deadline: None,
@@ -91,6 +94,19 @@ pub struct Camp {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct NativeContact {
+    pub follower: bool,
+    pub trust: i32,
+    pub fear: i32,
+    pub value: i32,
+    pub anger: i32,
+    pub completed: usize,
+    pub failed: usize,
+    pub unavailable: usize,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Npc {
     pub id: u32,
     pub template: String,
@@ -106,6 +122,10 @@ pub struct Npc {
     pub duty: Duty,
     pub needs: Needs,
     pub quest: Option<Quest>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_quests: Vec<Quest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_contact: Option<NativeContact>,
     pub completed: BTreeSet<String>,
     /// Positive credit is spendable at this trader, in BN cents.
     pub credit: u32,
@@ -124,6 +144,26 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 impl Npc {
+    pub fn quests(&self) -> impl Iterator<Item = &Quest> {
+        self.quest.iter().chain(&self.other_quests)
+    }
+
+    fn quests_mut(&mut self) -> impl Iterator<Item = &mut Quest> {
+        self.quest.iter_mut().chain(&mut self.other_quests)
+    }
+
+    fn select_quest(&mut self, index: usize) -> Result<()> {
+        if index > 0 {
+            let current = self.quest.as_mut().context("no mission")?;
+            let selected = self
+                .other_quests
+                .get_mut(index - 1)
+                .context("invalid mission index")?;
+            std::mem::swap(current, selected);
+        }
+        Ok(())
+    }
+
     pub fn balance(&self) -> i64 {
         i64::from(self.credit) - i64::from(self.debt)
     }
@@ -248,7 +288,10 @@ impl World<'_> {
             .is_some_and(|c| c.state.recipes.contains(recipe))
     }
     pub fn npc_quest(&self, id: u32) -> Option<&MissionDefinition> {
-        let quest = self.npc(id)?.quest.as_ref()?;
+        self.npc_quest_at(id, 0)
+    }
+    pub fn npc_quest_at(&self, id: u32, index: usize) -> Option<&MissionDefinition> {
+        let quest = self.npc(id)?.quests().nth(index)?;
         self.community.as_ref()?.data.missions().get(&quest.id)
     }
     pub(in crate::world) fn npc_mut(&mut self, id: u32) -> &mut Npc {
@@ -333,6 +376,8 @@ impl World<'_> {
             duty: Duty::Guard,
             needs: Needs::new(rolls.next()),
             quest: rule.mission.clone().map(Quest::offered),
+            other_quests: Vec::new(),
+            native_contact: None,
             completed: BTreeSet::new(),
             credit: 0,
             debt: 0,

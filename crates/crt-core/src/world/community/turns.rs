@@ -90,17 +90,16 @@ impl World<'_> {
         };
         let mon = self.map.catalog().monster_definition(kind.id());
         for n in &mut c.state.npcs {
-            let Some(q) = n.quest.as_mut().filter(|q| q.status == QuestStatus::Active) else {
-                continue;
-            };
-            let def = &c.data.missions()[&q.id];
-            let applies = match &def.goal {
-                Goal::KillType(id) => kind.id() == id,
-                Goal::KillSpecies(species) => mon.is_some_and(|m| m.species.contains(species)),
-                _ => false,
-            };
-            if applies && q.kills < def.kills {
-                q.kills += 1;
+            for q in n.quests_mut().filter(|q| q.status == QuestStatus::Active) {
+                let def = &c.data.missions()[&q.id];
+                let applies = match &def.goal {
+                    Goal::KillType(id) => kind.id() == id,
+                    Goal::KillSpecies(species) => mon.is_some_and(|m| m.species.contains(species)),
+                    _ => false,
+                };
+                if applies && q.kills < def.kills {
+                    q.kills += 1;
+                }
             }
         }
     }
@@ -161,13 +160,13 @@ impl World<'_> {
                 }
             }
             let dead = !n.alive();
-            if let Some(q) = n.quest.as_mut().filter(|q| q.status == QuestStatus::Active) {
+            let standing = c.state.factions.get_mut(&n.faction).expect("faction");
+            for q in n.quests_mut().filter(|q| q.status == QuestStatus::Active) {
                 if dead
                     || q.deadline
                         .is_some_and(|deadline| self.elapsed_moves > deadline)
                 {
                     q.status = QuestStatus::Failed;
-                    let standing = c.state.factions.get_mut(&n.faction).expect("faction");
                     standing.likes = standing.likes.saturating_sub(3);
                     standing.respect = standing.respect.saturating_sub(1);
                 }
