@@ -232,18 +232,41 @@ impl World<'_> {
         if self.boarded_vehicle().is_some() || self.mutation_powered("SHELL2") {
             return None;
         }
-        let mut route = self.map.route_with(
-            self.player,
-            to,
-            self.distance,
-            elapsed_at_speed(MOVES_PER_TURN, speed),
-            avoid.into_iter().chain(self.occupied_mounts()).chain(
-                self.known_traps()
-                    .filter(|(_, t)| !t.benign && t.action != "none")
-                    .map(|(p, _)| p),
-            ),
-            |base, diagonal| elapsed_at_speed(self.movement_cost(base, diagonal, false), speed),
-        )?;
+        let find = |water: &[Point]| {
+            self.map.route_with(
+                self.player,
+                to,
+                self.distance,
+                elapsed_at_speed(MOVES_PER_TURN, speed),
+                avoid
+                    .into_iter()
+                    .chain(water.iter().copied())
+                    .chain(self.occupied_mounts())
+                    .chain(
+                        self.known_traps()
+                            .filter(|(_, t)| !t.benign && t.action != "none")
+                            .map(|(p, _)| p),
+                    ),
+                |base, diagonal| elapsed_at_speed(self.movement_cost(base, diagonal, false), speed),
+            )
+        };
+        // A chase or a wet clothing penalty can exhaust the breath
+        // budget of a sinking swimmer before the next dry square.
+        // Still allow a water destination and unavoidable crossings.
+        let mut route = if self.thermoregulation_enabled()
+            && !self.deep(to)
+            && self.swim_cost().is_some_and(|cost| cost >= 500)
+            && !self.has_mutation("GILLS")
+            && !self.has_mutation("GILLS_CEPH")
+        {
+            let water: Vec<_> = (0..self.map.height())
+                .flat_map(|y| (0..self.map.width()).map(move |x| Point { x, y }))
+                .filter(|p| self.deep(*p))
+                .collect();
+            find(&water).or_else(|| find(&[]))
+        } else {
+            find(&[])
+        }?;
         if self.hp > 0
             && (self.pickups_can_slow(load)
                 || self.mobility_enabled() && {

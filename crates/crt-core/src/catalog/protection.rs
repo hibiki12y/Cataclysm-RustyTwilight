@@ -52,6 +52,8 @@ pub(super) struct Material {
     pub(super) chip: i32,
     pub(super) conductive: bool,
     pub(super) soft: bool,
+    pub(super) wind_resist: Option<u8>,
+    pub(super) wet_loss: Option<u8>,
     values: [u16; RESISTS.len()],
 }
 
@@ -59,6 +61,8 @@ pub(super) struct MaterialEdit {
     chip: Option<i32>,
     conductive: Option<bool>,
     soft: Option<bool>,
+    wind_resist: Option<u8>,
+    wet_loss: Option<u8>,
     values: [Option<u16>; RESISTS.len()],
 }
 
@@ -94,6 +98,10 @@ impl MaterialEdit {
             chip,
             conductive,
             soft: record.get("soft").and_then(Value::as_bool),
+            wind_resist: record["wind_resist"].as_u64().map(|n| n.min(100) as u8),
+            wet_loss: record["warmth_when_wet"]
+                .as_f64()
+                .map(|f| (100. * f.clamp(0., 1.)).round() as u8),
             values,
         })
     }
@@ -107,6 +115,8 @@ impl MaterialEdit {
         base.chip = self.chip.unwrap_or(base.chip);
         base.conductive = self.conductive.unwrap_or(base.conductive);
         base.soft = self.soft.unwrap_or(base.soft);
+        base.wind_resist = self.wind_resist.or(base.wind_resist);
+        base.wet_loss = self.wet_loss.or(base.wet_loss);
         for (slot, value) in base.values.iter_mut().zip(self.values) {
             if let Some(value) = value {
                 *slot = value;
@@ -203,6 +213,10 @@ impl ArmorProfile {
             + [Side::Left, Side::Right]
                 .into_iter()
                 .filter(|&hand| stats.covers_hand(hand, Some(Side::Left)))
+                .count()
+            + [Side::Left, Side::Right]
+                .into_iter()
+                .filter(|&foot| stats.covers_foot(foot))
                 .count();
         let sturdy = def.flags.contains("STURDY");
         Ok(Self {

@@ -85,6 +85,7 @@ enum Revision {
     NativeMissions,
     SpellEffects,
     PowerNetworks,
+    Thermoregulation,
 }
 
 impl Revision {
@@ -148,6 +149,7 @@ impl Revision {
             "0.64.0" => Self::NativeMissions,
             "0.65.0" => Self::SpellEffects,
             "0.66.0" => Self::PowerNetworks,
+            "0.67.0" => Self::Thermoregulation,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -568,6 +570,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativeMissions => Revision::NativeMissions,
             CampaignRules::SpellEffects => Revision::SpellEffects,
             CampaignRules::PowerNetworks => Revision::PowerNetworks,
+            CampaignRules::Thermoregulation => Revision::Thermoregulation,
         };
         ensure!(
             introduced <= revision,

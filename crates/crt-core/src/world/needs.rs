@@ -283,7 +283,8 @@ impl World<'_> {
     pub(super) fn woke_up(&self) -> bool {
         self.needs.as_ref().is_some_and(|n| {
             n.sleeping
-                && (self.damage_taken > 0
+                && (self.too_cold_to_sleep()
+                    || self.damage_taken > 0
                     || self.blocked_damage > 0
                     || self.combat_report().is_some()
                     || self.ranged_report().is_some()

@@ -1,4 +1,4 @@
-//! Whole-body thermal balance in hundredths of a degree Celsius. The
+//! Body temperature in hundredths of a degree Celsius. The
 //! exposure counters are independent of the random streams used in combat.
 
 use super::{ensure, Deserialize, FieldKind, Result, Serialize, World};
@@ -9,6 +9,8 @@ use FieldKind::{Acid, ColdAir, Electricity, Fire, NuclearGas, Smoke, ToxicGas};
 #[serde(deny_unknown_fields)]
 pub struct Exposure {
     pub body_temp_centi_c: i16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<[super::BodyTemperature; 11]>,
     pub wetness: u8,
     pub radiation: u16,
     pub smoke: u16,
@@ -18,6 +20,7 @@ impl Default for Exposure {
     fn default() -> Self {
         Self {
             body_temp_centi_c: 3700,
+            parts: None,
             wetness: 0,
             radiation: 0,
             smoke: 0,
@@ -29,7 +32,12 @@ impl Default for Exposure {
 impl Exposure {
     pub(super) fn validate(&self) -> Result<()> {
         ensure!(
-            (2500..=4500).contains(&self.body_temp_centi_c)
+            (if self.parts.is_some() {
+                1500..=5500
+            } else {
+                2500..=4500
+            })
+            .contains(&self.body_temp_centi_c)
                 && self.wetness <= 100
                 && self.smoke <= 600
                 && self.poison <= 600,
@@ -37,8 +45,10 @@ impl Exposure {
         );
         Ok(())
     }
-    pub fn speed_penalty(self) -> u32 {
-        let thermal = u32::from(self.body_temp_centi_c.abs_diff(3700)).saturating_sub(100) / 10;
+    pub fn speed_penalty(&self) -> u32 {
+        let thermal = self.regional_penalty().unwrap_or_else(|| {
+            u32::from(self.body_temp_centi_c.abs_diff(3700)).saturating_sub(100) / 10
+        });
         (thermal
             + u32::from(self.smoke) / 20
             + u32::from(self.poison) / 10
@@ -171,6 +181,10 @@ impl World<'_> {
     }
 
     pub(super) fn thermal_tick(&mut self, second: u64) {
+        let regional = self.thermoregulation_enabled();
+        if regional {
+            self.body_climate_tick(second);
+        }
         let gear = self.climate_gear();
         let indoors = self.sheltered(self.player);
         let local = self.terrain_temperature_c();
@@ -191,27 +205,30 @@ impl World<'_> {
         let e = self.environment.as_mut().expect("enabled");
         let w = e.current.as_ref().expect("forecast");
         let exp = &mut e.exposure;
-        if wet && !gear.waterproof {
-            exp.wetness = 100;
-        } else if !indoors && w.rain && !gear.waterproof {
-            exp.wetness = exp.wetness.saturating_add(w.precipitation * 2).min(100);
-        } else {
-            exp.wetness = exp.wetness.saturating_sub(1 + fire * 2);
+        if !regional {
+            if wet && !gear.waterproof {
+                exp.wetness = 100;
+            } else if !indoors && w.rain && !gear.waterproof {
+                exp.wetness = exp.wetness.saturating_add(w.precipitation * 2).min(100);
+            } else {
+                exp.wetness = exp.wetness.saturating_sub(1 + fire * 2);
+            }
+            let temp = w.temperature_c.round() as i32;
+            let ambient = if let Some(local) = local {
+                local.round() as i32
+            } else if indoors {
+                temp.clamp(-100, 100) / 2 + 10
+            } else {
+                temp.clamp(-100, 100) - i32::from(w.wind_kmh.min(80)) / 8
+            };
+            let feels = ambient - cold + gear.warmth.clamp(-40, 100) / 3 + i32::from(fire) * 8
+                - i32::from(exp.wetness) / 8;
+            let feels = if regulated { feels.clamp(9, 28) } else { feels } + heat;
+            let target =
+                (3700 + (feels - 9).min(0) * 11 + (feels - 28).max(0) * 18).clamp(2500, 4500);
+            let delta = target - i32::from(exp.body_temp_centi_c);
+            exp.body_temp_centi_c += (delta.signum() * ((delta.abs() + 29) / 30)) as i16;
         }
-        let temp = w.temperature_c.round() as i32;
-        let ambient = if let Some(local) = local {
-            local.round() as i32
-        } else if indoors {
-            temp.clamp(-100, 100) / 2 + 10
-        } else {
-            temp.clamp(-100, 100) - i32::from(w.wind_kmh.min(80)) / 8
-        };
-        let feels = ambient - cold + gear.warmth.clamp(-40, 100) / 3 + i32::from(fire) * 8
-            - i32::from(exp.wetness) / 8;
-        let feels = if regulated { feels.clamp(9, 28) } else { feels } + heat;
-        let target = (3700 + (feels - 9).min(0) * 11 + (feels - 28).max(0) * 18).clamp(2500, 4500);
-        let delta = target - i32::from(exp.body_temp_centi_c);
-        exp.body_temp_centi_c += (delta.signum() * ((delta.abs() + 29) / 30)) as i16;
         exp.smoke = exp.smoke.saturating_sub(15);
         exp.poison = exp.poison.saturating_sub(10);
         if e.radiation.is_some() && second % 900 == 0 {
@@ -226,10 +243,10 @@ impl World<'_> {
             + u16::from(exp.smoke >= 60);
         let acid = !indoors && w.acidic && !gear.waterproof;
         self.environmental_damage(DamageType::Biological, illness);
-        if temp < 3500 {
+        if !regional && temp < 3500 {
             self.environmental_damage(DamageType::Cold, 1 + (3500 - temp) as u16 / 100);
         }
-        if temp > 4000 {
+        if !regional && temp > 4000 {
             self.environmental_damage(DamageType::Heat, 1 + (temp - 4000) as u16 / 100);
         }
         if acid {

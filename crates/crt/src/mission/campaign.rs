@@ -80,8 +80,9 @@ pub enum CampaignRules {
     Hordes,
     NativeMissions,
     SpellEffects,
-    #[default]
     PowerNetworks,
+    #[default]
+    Thermoregulation,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

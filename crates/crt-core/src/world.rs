@@ -43,7 +43,10 @@ pub use combat::{
     ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, HitResult,
     WeaponAttackUse,
 };
-pub use environment::{Exposure, RadiationProtection, RadiationReading, Scan};
+pub use environment::{
+    BodyTemperature, Exposure, RadiationProtection, RadiationReading, Scan, ThermalClothing,
+    ThermalPart,
+};
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
     BatteryState, FoodState, Freshness, Item, ItemInstance, LiquidStack, RangedWeaponState,

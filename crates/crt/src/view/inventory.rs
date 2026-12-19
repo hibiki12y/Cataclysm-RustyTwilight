@@ -67,6 +67,15 @@ impl View {
     pub(super) fn covered_parts(&self, armor: ArmorStats) -> String {
         use BodyPart::*;
         let lang = self.language;
+        match (
+            armor.covers_foot(crt_core::Side::Left),
+            armor.covers_foot(crt_core::Side::Right),
+        ) {
+            (true, true) => return lang.text("양발", "Feet").into(),
+            (true, false) => return lang.text("왼발", "L foot").into(),
+            (false, true) => return lang.text("오른발", "R foot").into(),
+            (false, false) => {}
+        }
         if BodyPart::ALL.into_iter().all(|part| armor.covers(part)) {
             return lang.text("전신", "All").into();
         }

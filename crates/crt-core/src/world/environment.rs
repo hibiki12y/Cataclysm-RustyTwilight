@@ -5,6 +5,8 @@ mod fields;
 mod physiology;
 mod radiation;
 pub use radiation::{RadiationProtection, RadiationReading, Scan};
+mod thermal;
+pub use thermal::{BodyTemperature, ThermalClothing, ThermalPart};
 
 use super::{
     settlement::{index, point},
@@ -84,6 +86,10 @@ impl World<'_> {
     }
 
     pub(super) fn soak(&mut self) {
+        if self.thermoregulation_enabled() {
+            self.soak_parts();
+            return;
+        }
         if let Some(e) = &mut self.environment {
             e.exposure.wetness = 100;
         }
@@ -233,8 +239,13 @@ impl World<'_> {
             e.rules == saved.rules,
             "weather, field or protection rules changed"
         );
+        ensure!(
+            e.exposure.parts.is_some() == saved.exposure.parts.is_some(),
+            "incompatible body temperature model"
+        );
         saved.exposure.validate()?;
         self.check_radiation(saved)?;
+        saved.exposure.validate_parts(self.elapsed_moves)?;
         ensure!(
             saved.parked.keys().eq(self.zones.parked.keys()),
             "invalid parked atmosphere"

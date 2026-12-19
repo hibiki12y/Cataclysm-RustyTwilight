@@ -1,5 +1,9 @@
 # Rusty Twilight development
 
+- When planning a walk for a swimmer who will sink, verify both a dry
+  detour and an unavoidable crossing. Follow the eastern guide on seed
+  212 with full shelter supplies, escapes from grabs and a return trip.
+
 - Run `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and
   `cargo test --workspace --locked` from the repository root for Rust changes.
 - Keep BN map rules in `crt-core`. Keep terminal I/O, controls and the relay scenario in `crt`.

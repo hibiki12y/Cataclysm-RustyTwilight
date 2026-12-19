@@ -389,3 +389,46 @@ fn return_to_the_same_zone_before_finishing_a_build() {
         "t_dirt"
     );
 }
+
+/// A loaded survivor can reach dry ground through a distant door.
+/// Block that alternative and the short swim must still be available.
+#[test]
+fn a_sinking_swimmer_prefers_a_dry_detour_but_can_still_cross() {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":[".~.",".#.",".#.",".#.",".#.",".+."],
+        "fill_ter":"t_dirt",
+        "terrain":{"~":"t_water_dp","#":"t_wall","+":"door"}
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(data()).unwrap(), p(0)).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_mobility(0).unwrap();
+    w.enable_environment(Calendar::default(), 42).unwrap();
+    w.give_starting_item(data().item_kind("heavy").unwrap())
+        .unwrap();
+    assert_eq!(w.swim_cost(), Some(560));
+    // A pre-regional save continues to use its original route.
+    assert_eq!(w.walking_route(p(2)).unwrap().steps, [East, East]);
+    w.enable_thermoregulation().unwrap();
+    let before = save(&w);
+    let dry = w.walking_route(p(2)).unwrap();
+    assert_eq!(w.walking_route(p(1)).unwrap().steps, [East]);
+    let door = Point { x: 1, y: 5 };
+    let wet = w.walking_route_avoiding(p(2), Some(door)).unwrap();
+    assert_eq!(wet.steps, [East, East]);
+    assert_eq!(save(&w), before);
+    let mut crossing = w.clone();
+    for d in wet.steps {
+        crossing.apply(Action::Step(d));
+    }
+    assert_eq!(crossing.elapsed_moves(), wet.moves);
+    assert_eq!(crossing.player(), p(2));
+    let mut opened = false;
+    for step in dry.steps {
+        opened |= w.apply(Action::Step(step)) == Outcome::Opened;
+        assert!(!w.swimming());
+    }
+    assert!(opened);
+    assert_eq!(w.player(), p(2));
+    assert_eq!(w.elapsed_moves(), dry.moves);
+}

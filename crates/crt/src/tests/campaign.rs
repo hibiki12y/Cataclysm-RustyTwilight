@@ -133,6 +133,13 @@ fn verify_crossing(seed: u64, n: usize) {
     assert_eq!(crate::report(&resumed.mission), crate::report(&run.mission));
 }
 
+/// Wet clothing and two grabs used to strand this survivor short of
+/// the eastern gate. Follow the real guide there and back after a save.
+#[test]
+fn a_loaded_survivor_can_reach_the_eastern_gate_without_drowning() {
+    verify_crossing(212, 0);
+}
+
 /// Try a different boundary on each seed and compare the first action
 /// after restoring in the neighboring BN site to uninterrupted play.
 #[test]

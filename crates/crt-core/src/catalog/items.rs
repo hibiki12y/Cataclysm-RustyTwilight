@@ -124,6 +124,11 @@ pub struct ItemDefinition {
     pub melee_attacks: BTreeMap<String, super::MeleeAttack>,
     #[serde(skip)]
     pub(crate) profiled_weapon: Option<(WeaponStats, DurabilityStats)>,
+    /// Resolved material modifiers are hashed only for new climate campaigns.
+    #[serde(skip)]
+    pub(crate) wind_resist: u8,
+    #[serde(skip)]
+    pub(crate) wet_loss: u8,
     pub bashing: i32,
     pub cutting: i32,
     pub to_hit: i32,
@@ -193,12 +198,17 @@ pub(super) struct ItemCatalog {
     pub(super) radiation_suits: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     pub(super) masks: BTreeMap<Item, (ArmorStats, ArmorProfile, u16)>,
     pub(super) profiles: BTreeMap<Item, ArmorProfile>,
+    extremities: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     pub(super) blades: BTreeMap<Item, (WeaponStats, DurabilityStats)>,
     pub(super) bandage: Option<BandageStats>,
     pub(super) battery_capacity: Option<u16>,
 }
 
 impl Catalog {
+    pub(crate) fn extremity_gear(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
+        self.items.extremities.get(&item).copied()
+    }
+
     /// Load standalone physical spellbooks after the optional spell catalog.
     /// Keep the base catalog keys stable. Never import unrelated mod items.
     pub fn load_spellbooks(&mut self, path: &Path) -> Result<usize> {
@@ -265,6 +275,9 @@ impl Catalog {
             let key = Item::Dynamic(start + i as u32);
             // Legacy standalone books were registered as generic items only.
             if equipment {
+                if let Some(piece) = extra.extremities.remove(&old) {
+                    self.items.extremities.insert(key, piece);
+                }
                 if let Some(stats) = extra.weapons.remove(&old) {
                     self.items.weapons.insert(key, stats);
                 }
@@ -551,6 +564,36 @@ impl Sources {
                 None
             };
             let armor = armor.or(suit.as_ref());
+            if matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") {
+                let cloth: Vec<_> = loaded
+                    .materials
+                    .iter()
+                    .filter_map(|id| materials.get(id).copied())
+                    .collect();
+                def.wind_resist = cloth
+                    .iter()
+                    .filter_map(|m| m.wind_resist)
+                    .max()
+                    .unwrap_or(99);
+                def.wet_loss = cloth
+                    .iter()
+                    .map(|m| m.wet_loss.unwrap_or(20))
+                    .max()
+                    .unwrap_or(0);
+                if armor.is_none() {
+                    if let Some(stats) = ArmorStats::extremity(def, &loaded.slot) {
+                        if let Ok(profile) = ArmorProfile::read(
+                            stats,
+                            def,
+                            &loaded.slot,
+                            &cloth,
+                            loaded.max_damage.unwrap_or(4),
+                        ) {
+                            catalog.extremities.insert(item, (stats, profile));
+                        }
+                    }
+                }
+            }
             let blade = def.kind == "GENERIC"
                 && def.bashing == 0
                 && def.cutting > 0

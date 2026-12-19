@@ -8,6 +8,22 @@ use super::{fit_name, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATE
 use crate::mission::Mission;
 
 impl Language {
+    fn thermal_part(self, part: crt_core::ThermalPart) -> &'static str {
+        use crt_core::ThermalPart::*;
+        match part {
+            Torso => self.text("몸통", "Torso"),
+            Head => self.text("머리", "Head"),
+            ArmL => self.text("왼팔", "L arm"),
+            ArmR => self.text("오른팔", "R arm"),
+            HandL => self.text("왼손", "L hand"),
+            HandR => self.text("오른손", "R hand"),
+            LegL => self.text("왼다리", "L leg"),
+            LegR => self.text("오른다리", "R leg"),
+            FootL => self.text("왼발", "L foot"),
+            FootR => self.text("오른발", "R foot"),
+            Mouth => self.text("입", "Mouth"),
+        }
+    }
     fn weather_name(self, id: &str) -> &str {
         match id {
             "clear" => self.text("맑음", "Clear"),
@@ -196,6 +212,63 @@ impl View {
                 )),
             ),
         ];
+        if let Some(parts) = &body.parts {
+            let coldest = parts.iter().min_by_key(|p| p.centi_c).expect("body parts");
+            let hottest = parts.iter().max_by_key(|p| p.centi_c).expect("body parts");
+            let risk = parts
+                .iter()
+                .max_by_key(|p| (p.frostbite_timer, p.recovering))
+                .expect("body parts");
+            let status = if risk.recovering {
+                tr("동상 회복 중", "Rewarming")
+            } else if risk.frostbite() == 2 {
+                tr("동상", "Frostbite")
+            } else if risk.frostbite() == 1 {
+                tr("경도 동상", "Frostnip")
+            } else if risk.frostbite_timer > 0 {
+                tr("동상 위험", "Frost risk")
+            } else if parts[0].cold() > 0 {
+                tr("저체온", "Hypothermia")
+            } else if hottest.hot() > 0 {
+                tr("과열", "Overheating")
+            } else if coldest.cold() > 0 {
+                tr("추위", "Cold")
+            } else {
+                tr("정상", "Normal")
+            };
+            let affected = if risk.frostbite_timer > 0 {
+                risk
+            } else if hottest.hot() > coldest.cold() {
+                hottest
+            } else {
+                coldest
+            };
+            let protection = world.thermal_clothing().expect("enabled")[affected.part as usize];
+            lines[4] = line(&format!(
+                "{} {} {:.1}°C  {} {} {:.1}°C",
+                tr("최저", "Min"),
+                self.language.thermal_part(coldest.part),
+                f32::from(coldest.centi_c) / 100.,
+                tr("최고", "Max"),
+                self.language.thermal_part(hottest.part),
+                f32::from(hottest.centi_c) / 100.
+            ));
+            lines[8] = self.paint(
+                if affected.cold() > 0 || affected.hot() > 0 || risk.frostbite_timer > 0 {
+                    AMBER
+                } else {
+                    MINT
+                },
+                line(&format!(
+                    "{} · {status}  {} {}%  {} {}",
+                    self.language.thermal_part(affected.part),
+                    tr("젖음", "Wet"),
+                    affected.wetness,
+                    tr("보온", "Warmth"),
+                    protection.warmth
+                )),
+            );
+        }
         if world.radiation_enabled() {
             let protection = match world.radiation_protection() {
                 RadiationProtection::Immune => tr("차단", "Shielded"),

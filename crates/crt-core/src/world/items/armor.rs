@@ -56,6 +56,11 @@ impl World<'_> {
                 return Some(suit.1);
             }
         }
+        if self.thermoregulation_enabled() && self.combat_enabled() {
+            if let Some((_, profile)) = self.map.catalog().extremity_gear(item) {
+                return Some(profile);
+            }
+        }
         if self.environment.is_some() {
             if let Some((_, mask, _)) = self.map.catalog().mask(item) {
                 return Some(mask);
@@ -190,9 +195,12 @@ impl World<'_> {
         }
         let previous = self.armor_stats(old).expect("worn garment");
         a.layer == b.layer
-            && BodyPart::ALL
+            && (BodyPart::ALL
                 .into_iter()
                 .any(|p| stats.covers(p) && previous.covers(p))
+                || [Side::Left, Side::Right]
+                    .into_iter()
+                    .any(|side| stats.covers_foot(side) && previous.covers_foot(side)))
     }
 
     pub(super) fn free_armor_slot(&self, kind: Item, stats: ArmorStats) -> bool {

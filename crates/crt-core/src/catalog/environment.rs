@@ -259,6 +259,32 @@ impl Climate {
 }
 
 impl Catalog {
+    pub(crate) fn thermal_hash(&self, legacy: u64) -> Result<u64> {
+        let mut hash = Fingerprint::new();
+        hash.record(&legacy)?;
+        for id in self.item_ids() {
+            let Some(item) = self.item_kind(id) else {
+                continue;
+            };
+            let Some(def) = self.item_definition(id) else {
+                continue;
+            };
+            if self.combat_armor_stats(item).is_some()
+                || self.mask(item).is_some()
+                || self.extremity_gear(item).is_some()
+            {
+                hash.record(&(
+                    id,
+                    def.wet_loss,
+                    def.wind_resist,
+                    &def.flags,
+                    self.extremity_gear(item),
+                ))?;
+            }
+        }
+        Ok(hash.finish())
+    }
+
     pub(crate) fn environment_hash(&self, calendar: Calendar, seed: u64) -> Result<u64> {
         let mut out = Fingerprint::new();
         out.record(&(calendar, seed, &self.climate))?;

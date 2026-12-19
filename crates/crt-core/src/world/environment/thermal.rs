@@ -1,0 +1,408 @@
+//! BN's temperature thresholds, clothing and wind protection, sampled on
+//! CRT's minute clock. Hands, feet and mouth have independent frost timers
+//! but share health with their corresponding arm, leg or head.
+use super::{ensure, Deserialize, Exposure, Result, Serialize, World};
+use crate::{random::Random, BodyPart, DamageType, Direction, FieldKind, Side};
+use ThermalPart::*;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThermalPart {
+    Torso,
+    Head,
+    ArmL,
+    ArmR,
+    LegL,
+    LegR,
+    Mouth,
+    HandL,
+    HandR,
+    FootL,
+    FootR,
+}
+impl ThermalPart {
+    pub const ALL: [Self; 11] = [
+        Torso, Head, ArmL, ArmR, LegL, LegR, Mouth, HandL, HandR, FootL, FootR,
+    ];
+    fn extremity(self) -> bool {
+        matches!(self, Mouth | HandL | HandR | FootL | FootR)
+    }
+    fn lower(self) -> bool {
+        matches!(self, LegL | LegR | FootL | FootR)
+    }
+    fn main(self) -> BodyPart {
+        match self {
+            Torso => BodyPart::Torso,
+            Head | Mouth => BodyPart::Head,
+            ArmL | HandL => BodyPart::ArmL,
+            ArmR | HandR => BodyPart::ArmR,
+            LegL | FootL => BodyPart::LegL,
+            LegR | FootR => BodyPart::LegR,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BodyTemperature {
+    pub part: ThermalPart,
+    pub centi_c: i16,
+    pub wetness: u8,
+    pub frostbite_timer: u16,
+    pub recovering: bool,
+}
+impl BodyTemperature {
+    fn new(part: ThermalPart) -> Self {
+        Self {
+            part,
+            centi_c: 3700,
+            wetness: 0,
+            frostbite_timer: 0,
+            recovering: false,
+        }
+    }
+    pub fn cold(self) -> u8 {
+        match self.centi_c {
+            ..=2799 => 3,
+            2800..=3099 => 2,
+            3100..=3399 => 1,
+            _ => 0,
+        }
+    }
+    pub fn hot(self) -> u8 {
+        match self.centi_c {
+            4601.. => 3,
+            4301..=4600 => 2,
+            4001..=4300 => 1,
+            _ => 0,
+        }
+    }
+    pub fn frostbite(self) -> u8 {
+        match self.frostbite_timer {
+            3600.. => 2,
+            1800.. => 1,
+            _ => 0,
+        }
+    }
+
+    // Character::apply_frostbite uses whole Fahrenheit and kilometres per hour.
+    // Compute one minute of risk at once. Low risk never reaches full frostbite.
+    fn frost(&mut self, ambient: i32, wind: i32, warmth: i32, fire: u8) {
+        if !self.part.extremity() {
+            return;
+        }
+        let f = (ambient * 9 + 16000 + 100 * (warmth - i32::from(self.wetness))) / 500;
+        let line = -400 * f + 186 * wind;
+        let before = self.frostbite();
+        let timer = self.frostbite_timer.saturating_sub(60 * u16::from(fire));
+        self.frostbite_timer = if self.cold() == 0 || f >= 30 {
+            timer.saturating_sub(180)
+        } else if f >= 10 || f >= -5 && wind < 32 && line >= 2000 {
+            if timer < 2000 {
+                (timer + 180).min(2000)
+            } else {
+                timer
+            }
+        } else if f >= -5 || wind < 16 || line >= 17000 {
+            (timer + 480).min(4200)
+        } else {
+            4200
+        };
+        self.recovering =
+            self.frostbite_timer > 0 && self.frostbite() < 2 && (before == 2 || self.recovering);
+    }
+    fn penalty(self) -> u32 {
+        let cold = if self.cold() > 0 {
+            2 + 7 * u32::from(self.cold() - 1)
+        } else {
+            0
+        };
+        let hot = if self.hot() > 0 && !self.part.extremity() {
+            2 + 4 * u32::from(self.hot() - 1)
+        } else {
+            0
+        };
+        cold + hot + 5 * u32::from(self.frostbite() == 2)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct ThermalClothing {
+    pub warmth: i32,
+    pub waterproof: bool,
+    pub wind_resist: u8,
+}
+
+impl Exposure {
+    pub(super) fn summarize_temperature(&mut self) {
+        if let Some(parts) = &self.parts {
+            self.body_temp_centi_c = parts[0].centi_c;
+            self.wetness = mean_wetness(parts);
+        }
+    }
+    pub(super) fn validate_parts(&self, elapsed: u64) -> Result<()> {
+        let Some(parts) = &self.parts else {
+            return Ok(());
+        };
+        ensure!(
+            self.body_temp_centi_c == parts[0].centi_c && self.wetness == mean_wetness(parts),
+            "inconsistent thermal summary"
+        );
+        for (p, part) in parts.iter().zip(ThermalPart::ALL) {
+            ensure!(
+                p.part == part
+                    && (1500..=5500).contains(&p.centi_c)
+                    && p.wetness <= 100
+                    && p.frostbite_timer <= 4200
+                    && (part.extremity() || p.frostbite_timer == 0)
+                    && (!p.recovering || (1..3600).contains(&p.frostbite_timer))
+                    && (elapsed >= super::MINUTE || p.centi_c == 3700 && p.frostbite_timer == 0),
+                "invalid body part exposure"
+            );
+        }
+        Ok(())
+    }
+    pub(super) fn regional_penalty(&self) -> Option<u32> {
+        Some(self.parts.as_ref()?.iter().map(|p| p.penalty()).sum())
+    }
+}
+fn mean_wetness(parts: &[BodyTemperature; 11]) -> u8 {
+    ((parts.iter().map(|p| u16::from(p.wetness)).sum::<u16>() + 5) / 11) as u8
+}
+
+impl World<'_> {
+    pub fn enable_thermoregulation(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0 && self.hp > 0 && !self.thermoregulation_enabled(),
+            "body climate requires a fresh world"
+        );
+        let e = self
+            .environment
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("missing climate"))?;
+        e.rules = self.map.catalog().thermal_hash(e.rules)?;
+        e.exposure.parts = Some(ThermalPart::ALL.map(BodyTemperature::new));
+        Ok(())
+    }
+    pub fn thermoregulation_enabled(&self) -> bool {
+        self.exposure().is_some_and(|e| e.parts.is_some())
+    }
+    pub(in crate::world) fn too_cold_to_sleep(&self) -> bool {
+        self.exposure()
+            .and_then(|e| e.parts.as_ref())
+            .is_some_and(|parts| {
+                parts
+                    .iter()
+                    .any(|p| p.centi_c <= if p.part == Torso { 3400 } else { 3100 })
+            })
+    }
+    /// Read worn gear on demand. A dropped coat, a changed shield side and
+    /// clothing dried by a fire all change the next reading immediately.
+    pub fn thermal_clothing(&self) -> Option<[ThermalClothing; 11]> {
+        let parts = self.exposure()?.parts.as_ref()?;
+        let mut layers = [ThermalClothing::default(); 11];
+        for id in self.worn_armor_ids() {
+            let item = self.instance(id)?.kind;
+            let Some(def) = self.item_definition(item) else {
+                continue;
+            };
+            let Some(stats) = self.armor_stats(item) else {
+                continue;
+            };
+            for (layer, part) in layers.iter_mut().zip(parts) {
+                let worn = match part.part {
+                    Mouth => self.map.catalog().mask(item).is_some(),
+                    HandL => stats.covers_hand(Side::Left, self.shield_side()),
+                    HandR => stats.covers_hand(Side::Right, self.shield_side()),
+                    FootL => stats.covers_foot(Side::Left),
+                    FootR => stats.covers_foot(Side::Right),
+                    region => stats.covers_on(region.main(), self.shield_side()),
+                };
+                if !worn {
+                    continue;
+                }
+                let dry = 10_000 - i32::from(part.wetness) * i32::from(def.wet_loss);
+                layer.warmth = layer
+                    .warmth
+                    .saturating_add(i32::from(def.warmth) * dry / 10_000)
+                    .clamp(-1000, 1000);
+                layer.waterproof |= def.flags.contains("WATERPROOF");
+                let cover = stats.coverage.saturating_sub(100 - def.wind_resist);
+                layer.wind_resist =
+                    100 - (u16::from(100 - layer.wind_resist) * u16::from(100 - cover) / 100) as u8;
+            }
+        }
+        Some(layers)
+    }
+    pub(super) fn soak_parts(&mut self) {
+        let Some(layers) = self.thermal_clothing() else {
+            return;
+        };
+        let e = &mut self.environment.as_mut().expect("enabled").exposure;
+        for (part, layer) in e.parts.as_mut().expect("enabled").iter_mut().zip(layers) {
+            if !layer.waterproof {
+                part.wetness = 100;
+            }
+        }
+        e.summarize_temperature();
+    }
+
+    pub(super) fn body_climate_tick(&mut self, second: u64) {
+        let layers = self.thermal_clothing().expect("body climate enabled");
+        let sheltered = self.sheltered(self.player);
+        let weather = self.weather().expect("forecast");
+        let outside = (weather.temperature_c * 100.)
+            .round()
+            .clamp(-10000., 10000.) as i32;
+        let ambient = self.terrain_temperature_c().map_or_else(
+            || {
+                if sheltered {
+                    outside / 2 + 1000
+                } else {
+                    outside
+                }
+            },
+            |t| (t * 100.).round() as i32,
+        );
+        let wind = if sheltered || self.mutation_powered("SHELL2") {
+            0
+        } else {
+            i32::from(weather.wind_kmh.min(200))
+        };
+        let rain = if weather.rain && !sheltered {
+            weather.precipitation * 2
+        } else {
+            0
+        };
+        let cell = self.map.at(self.player).expect("player terrain");
+        let shallow = self.boarded_vehicle().is_none() && cell.terrain.flags.contains("SWIMMABLE");
+        let deep = shallow && cell.terrain.flags.contains("DEEP_WATER");
+        let fire = Direction::ALL
+            .into_iter()
+            .filter_map(|d| self.player.neighbor(d))
+            .chain([self.player])
+            .map(|p| self.field_at(p, FieldKind::Fire))
+            .max()
+            .unwrap_or(0);
+        let cold = [0, 6, 16, 20][usize::from(self.field_at(self.player, FieldKind::ColdAir))];
+        let regulated = self.bionic_active("bio_climate");
+        let heat = i32::from(self.implant_heat() / 10).min(80);
+        let e = self.environment.as_mut().expect("climate");
+        let exp = &mut e.exposure;
+        let parts = exp.parts.as_mut().expect("body climate");
+        for (p, clothes) in parts.iter_mut().zip(layers) {
+            let in_water = deep || shallow && p.part.lower();
+            p.wetness = if in_water && !clothes.waterproof {
+                100
+            } else if rain > 0 && !clothes.waterproof {
+                p.wetness.saturating_add(rain).min(100)
+            } else {
+                p.wetness.saturating_sub(1 + fire * 2)
+            };
+            let gust = wind * i32::from(100 - clothes.wind_resist) / 100;
+            // BN maps deviations from 19 C to one fifth of the temperature
+            // difference. Clothing adds 30..60 legacy units (2 mC) per point.
+            let wind_chill = if ambient < 1000 && gust >= 5 {
+                let temp = ambient as f64 / 100.;
+                let power = (gust as f64).powf(0.16);
+                ((13.12 + 0.6215 * temp - 11.37 * power + 0.3965 * temp * power - temp).min(0.)
+                    * 20.)
+                    .round() as i32
+            } else {
+                0
+            };
+            let temp = i32::from(p.centi_c);
+            let warmth = clothes.warmth * (6 + (4300 - temp).clamp(0, 1200) / 200);
+            let air = 3700 + (ambient - 1900) / 5 + wind_chill - i32::from(p.wetness) * 2;
+            let insulated = air + warmth - (air + warmth - 3700).max(0).min(warmth.max(0)) / 2;
+            let mut target = if in_water {
+                // BN's 0..30 C water scale corresponds to 27..37 C skin.
+                2700 + outside.clamp(0, 4000) / 3 + warmth / 5
+            } else {
+                insulated
+            };
+            target += 20 * (i32::from(fire) * 8 - cold + heat);
+            if regulated {
+                target = target.clamp(3500, 3900);
+            }
+            // One minute of BN's exponential relaxation in air or water.
+            let rate = if in_water { 0.3812166082 } else { 0.1130795633 };
+            let change = (f64::from(target.clamp(1500, 5500) - temp) * rate).round() as i32;
+            p.centi_c = (temp + change) as i16;
+            p.frost(ambient, gust, clothes.warmth, fire);
+        }
+        let updated = *parts;
+        exp.summarize_temperature();
+        let seed = e.seed;
+        self.thermal_effects(
+            updated,
+            second,
+            Random(seed ^ 0x7468_6572_6d61_6c00 ^ second),
+        );
+    }
+    fn thermal_effects(&mut self, parts: [BodyTemperature; 11], second: u64, mut rng: Random) {
+        let mut drain = 0;
+        let mut thirst = 0;
+        let mut pain = 0;
+        for p in parts {
+            let cold = p.cold();
+            let hot = p.hot();
+            if cold == 0 && hot == 0 && !p.recovering {
+                continue;
+            }
+            let kind = if hot == 0 {
+                DamageType::Cold
+            } else {
+                DamageType::Heat
+            };
+            if self.spell_immune(kind) || self.implant_immunity(kind) {
+                continue;
+            }
+            drain += i32::from(cold.saturating_sub(1)) * 60 + i32::from(hot.saturating_sub(1)) * 30;
+            if hot > 1 && second % (2400 - 600 * u64::from(hot - 1)) == 0 && rng.below(2) == 0 {
+                thirst += i32::from(hot - 1);
+            }
+            if p.recovering || hot > 1 {
+                pain += 1;
+            }
+            let hurt = cold >= 2 && rng.below(200) < 60 || hot == 3 && rng.below(100) < 60;
+            if hurt && self.hp > 0 {
+                if self.injuries.is_some() {
+                    self.receive_units(p.part.main(), [(kind, 1)], false);
+                } else {
+                    self.receive_damage(p.part.main(), 1, super::super::InjuryKind::Bash);
+                    self.reset_aim();
+                }
+            }
+        }
+        if self.hp == 0 {
+            return;
+        }
+        if let Some(n) = &mut self.needs {
+            n.charge_needs(0, thirst, 0);
+            if n.death.is_some() {
+                self.die_from_needs();
+                return;
+            }
+        }
+        let max = self.stamina_max();
+        if let Some(s) = &mut self.survivor {
+            s.stamina = s.stamina.saturating_sub(drain as u32);
+            if self.running && !s.can_run(max) {
+                self.running = false;
+                self.stopped_running = true;
+            }
+        }
+        if let Some(h) = self.injuries() {
+            let limit: u16 = if parts.iter().any(|p| p.recovering) {
+                40
+            } else {
+                20
+            };
+            let amount = pain.min(limit.saturating_sub(h.pain()));
+            if amount > 0 {
+                self.spell_pain(-i64::from(amount));
+            }
+        }
+    }
+}

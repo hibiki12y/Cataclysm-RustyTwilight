@@ -439,6 +439,10 @@ impl Start<'_> {
                     game.world.enable_weapon_attacks()?;
                 }
             }
+            if self.campaign_rules >= CampaignRules::Thermoregulation {
+                game.world.enable_environment(campaign.calendar, seed)?;
+                game.world.enable_thermoregulation()?;
+            }
             if let Some(profile) = profile {
                 if self.character.is_some() {
                     game.world.equip_profile(&profile)?;
@@ -498,7 +502,9 @@ impl Start<'_> {
                 }
             }
             if self.campaign_rules >= CampaignRules::Environment {
-                game.world.enable_environment(campaign.calendar, seed)?;
+                if self.campaign_rules < CampaignRules::Thermoregulation {
+                    game.world.enable_environment(campaign.calendar, seed)?;
+                }
                 if self.campaign_rules >= CampaignRules::Radiation {
                     let dose = self
                         .bn_import

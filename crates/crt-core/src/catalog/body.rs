@@ -158,9 +158,19 @@ pub struct ArmorStats {
     parts: [bool; BodyPart::ALL.len()],
     #[serde(skip_serializing_if = "Option::is_none")]
     hand_armor: Option<HandArmor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    feet: Option<[bool; 2]>,
 }
 
 impl ArmorStats {
+    /// Feet have no independent hit weight. A boot never covers the full leg.
+    pub fn covers_foot(self, side: Side) -> bool {
+        self.feet.is_some_and(|[left, right]| match side {
+            Side::Left => left,
+            Side::Right => right,
+        })
+    }
+
     pub fn is_gloves(self) -> bool {
         matches!(self.hand_armor, Some(HandArmor::Gloves { .. }))
     }
@@ -297,6 +307,55 @@ impl ArmorStats {
         Self::garment(def, &suit)
     }
 
+    /// Extra footwear and handwear for the body climate model. Footwear
+    /// occupies a layer, without granting protection to the entire leg.
+    pub(super) fn extremity(def: &ItemDefinition, record: &Value) -> Option<Self> {
+        if def.kind != "ARMOR"
+            || record.get("armor_portion_data").is_some()
+            || record.get("consumed_slots").is_some()
+            || def
+                .flags
+                .iter()
+                .any(|f| f.starts_with("POWERARMOR_") || f == "BLOCK_WHILE_WORN")
+        {
+            return None;
+        }
+        let parts = string_set(&record["covers"]).ok()?;
+        let mut feet = 0;
+        let mut hands = 0;
+        for part in parts {
+            match part.as_str() {
+                "feet" => feet |= 3,
+                "foot_l" => feet |= 1,
+                "foot_r" => feet |= 2,
+                "hands" => hands |= 3,
+                "hand_l" => hands |= 1,
+                "hand_r" => hands |= 2,
+                _ => return None,
+            }
+        }
+        if (feet == 0) == (hands == 0) {
+            return None;
+        }
+        let coverage = u8::try_from(record["coverage"].as_u64()?).ok()?;
+        let protection = u16::try_from(record["material_thickness"].as_u64()?).ok()?;
+        if !(1..=100).contains(&coverage) || protection == 0 {
+            return None;
+        }
+        Some(Self {
+            protection,
+            coverage,
+            encumbrance: u16::try_from(record.get("encumbrance").map_or(Some(0), Value::as_u64)?)
+                .ok()?,
+            parts: [false; BodyPart::ALL.len()],
+            hand_armor: (hands > 0).then_some(HandArmor::Gloves {
+                left: hands & 1 != 0,
+                right: hands & 2 != 0,
+            }),
+            feet: (feet > 0).then_some([feet & 1 != 0, feet & 2 != 0]),
+        })
+    }
+
     /// Mouth protection has no melee hit weight. Do not turn a filter mask
     /// into a helmet or give it any eye coverage that was not in the definition.
     pub(super) fn respirator(record: &Value) -> Result<Option<Self>> {
@@ -324,6 +383,7 @@ impl ArmorStats {
                 .unwrap_or(0),
             parts: hits,
             hand_armor: None,
+            feet: None,
         }))
     }
 
@@ -345,6 +405,7 @@ impl ArmorStats {
                     encumbrance,
                     parts: [true; BodyPart::ALL.len()],
                     hand_armor,
+                    feet: None,
                 }))
             }
             (Some(parts), Some(percent)) => (parts, percent),
@@ -392,6 +453,7 @@ impl ArmorStats {
             encumbrance,
             parts,
             hand_armor,
+            feet: None,
         }))
     }
 }

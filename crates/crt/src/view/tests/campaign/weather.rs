@@ -30,6 +30,9 @@ fn forecast_matches_the_campaign_clock_without_advancing_it() {
         for label in [
             lang.text("날씨와 노출", "WEATHER & EXPOSURE"),
             lang.text("체온 37.00°C", "Body 37.00°C"),
+            lang.text("최저 몸통 37.0°C", "Min Torso 37.0°C"),
+            lang.text("정상", "Normal"),
+            lang.text("보온", "Warmth"),
             "+3h   11:00",
             lang.text("현 위치", "Here"),
             lang.text("# / Esc 닫기", "# / Esc back"),
@@ -140,4 +143,37 @@ fn weather_panel_keeps_the_last_reading_and_exit_visible() {
     });
     assert_eq!(game.commands(), "#g##s#");
     assert_eq!(game.mission.world.elapsed_moves(), 200);
+}
+
+/// Follow the ordinary inventory and wait keys on a winter morning. The warm
+/// feet must remain visible beside the colder torso at minimum terminal size.
+#[test]
+fn winter_boots_change_the_extremes_on_the_weather_screen() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        shelter_item: Some("boots_winter"),
+        clock: crate::mission::ClockStart {
+            day: Some(95),
+            hour: Some(2),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay("w;12e~2#").unwrap();
+    let clock = game.mission.world.elapsed_moves();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("최저 몸통 36.0°C", "Min Torso 36.0°C")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text("최고 오른발 38.0°C", "Max R foot 38.0°C")),
+            "{screen}"
+        );
+    });
+    assert_eq!(game.mission.world.elapsed_moves(), clock);
 }

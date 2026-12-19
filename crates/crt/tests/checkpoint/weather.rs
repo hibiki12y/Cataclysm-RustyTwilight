@@ -166,3 +166,45 @@ fn a_saved_fire_heats_a_pan_without_spending_battery_power() {
         crt.replay(&["--campaign", "--replay", "|3l.+/water_clean.*2.|3e.|3"])
     );
 }
+
+/// In winter the survivor wears the first pair of boots. Check both feet
+/// against the unprotected hands and resume in a new process partway through.
+#[test]
+fn winter_boots_insulate_feet_across_a_checkpoint() {
+    let crt = Sandbox::new("");
+    let start = [
+        "--campaign",
+        "--start-day",
+        "95",
+        "--start-hour",
+        "2",
+        "--shelter-item",
+        "boots_winter",
+        "--replay",
+    ];
+    let now = crt.replay(&[&start[..], &["w;12e~2#", "--save", SAVE]].concat());
+    assert!(now["weather"]["temperature_c"].as_f64().unwrap() < 0.);
+    assert_eq!(instance(&now, 12)["equipped"], true);
+    assert_eq!(
+        instance(&now, 12)["armor"]["covers"],
+        json!(["foot_l", "foot_r"])
+    );
+    let parts = now["exposure"]["parts"].as_array().unwrap();
+    let layers = now["thermal_clothing"].as_array().unwrap();
+    assert_eq!(parts.len(), 11);
+    assert_eq!(layers.len(), parts.len());
+    let hand = parts.iter().find(|p| p["part"] == "hand_l").unwrap();
+    for side in ["foot_l", "foot_r"] {
+        let gear = layers.iter().find(|l| l["part"] == side).unwrap();
+        assert_eq!(gear["warmth"], 80);
+        assert_eq!(gear["waterproof"], true);
+        let foot = parts.iter().find(|p| p["part"] == side).unwrap();
+        assert!(foot["centi_c"].as_i64().unwrap() > hand["centi_c"].as_i64().unwrap());
+    }
+    let later = crt.replay(&["--load", SAVE, "--replay", "#~2#", "--save", SAVE]);
+    assert_eq!(
+        later["elapsed_moves"].as_u64().unwrap(),
+        now["elapsed_moves"].as_u64().unwrap() + 30_000
+    );
+    assert_eq!(later, crt.replay(&[&start[..], &["w;12e~2~2#"]].concat()));
+}

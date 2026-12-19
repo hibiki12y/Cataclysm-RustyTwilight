@@ -962,6 +962,11 @@ impl World<'_> {
                 return Some(suit.0);
             }
         }
+        if self.thermoregulation_enabled() && self.combat_enabled() {
+            if let Some((stats, _)) = self.map.catalog().extremity_gear(item) {
+                return Some(stats);
+            }
+        }
         if self.environment.is_some() {
             if let Some((stats, _, _)) = self.map.catalog().mask(item) {
                 return Some(stats);

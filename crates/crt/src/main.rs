@@ -195,6 +195,8 @@ const HELP: &str =
                    G/S scan the ground/self with a Geiger counter and light cell.
                    B reads an implanted dosimeter. # closes the panel.
                    Try --campaign --hazard fd_smoke:2 --replay '~1#'
+                   # shows the hottest and coldest body parts and frostbite risk.
+                   Wear boots and gloves to stay warm. Wet clothing loses insulation.
   --start-day N    Campaign day offset from the first spring (0-65535, default 15)
   --start-hour N   Campaign starting hour (0-23, default 8)
   --season-days N  Campaign days per season (14-127, default 30)
@@ -1862,6 +1864,11 @@ fn armor_report(stats: ArmorStats, side: Option<Side>) -> serde_json::Value {
                 covers.push(id);
             }
         }
+        for (foot, id) in [(Side::Left, "foot_l"), (Side::Right, "foot_r")] {
+            if stats.covers_foot(foot) {
+                covers.push(id);
+            }
+        }
     }
     serde_json::json!({
         "slot":slot, "covers":covers, "protection":stats.protection,
@@ -1941,6 +1948,20 @@ fn report(game: &Mission) -> serde_json::Value {
                     "protection":game.world.radiation_protection(),"reading":game.world.radiation_reading(),
                     "meter_cost":game.world.scan_cost(crt_core::Scan::Ground),
                     "implant_j":game.world.scan_cost(crt_core::Scan::Implant)});
+            }
+            if let Some(layers) = game.world.thermal_clothing() {
+                result["thermal_clothing"] = crt_core::ThermalPart::ALL
+                    .into_iter()
+                    .zip(layers)
+                    .map(|(part, gear)| {
+                        json!({
+                            "part":part,
+                            "warmth":gear.warmth,
+                            "waterproof":gear.waterproof,
+                            "wind_resist":gear.wind_resist
+                        })
+                    })
+                    .collect();
             }
             result["sheltered"] = json!(game.world.sheltered(point));
             result["fields"] = json!(game
