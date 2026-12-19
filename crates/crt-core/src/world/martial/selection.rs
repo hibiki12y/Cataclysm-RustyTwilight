@@ -66,7 +66,7 @@ impl<'a> World<'a> {
         let style = self
             .martial_style()
             .or_else(|| data.martial_style("style_none"));
-        self.weapon()
+        self.martial_weapon(self.weapon())
             .filter(|_| self.martial_selection_enabled())
             .and_then(|w| self.item_definition(w))
             .into_iter()

@@ -1,6 +1,6 @@
 //! Temporary buffs are stored by their BN id. Static bonuses are recomputed
 //! from the selected style, the actual weapon and the surrounding tiles.
-use super::{Arts, Direction, Item, MartialStyle, World, MOVES_PER_TURN};
+use super::{Arts, Item, MartialStyle, World, MOVES_PER_TURN};
 use crate::{
     catalog::{Buff, BuffEvent, BuffStat, Scaling},
     DamageType,
@@ -164,14 +164,17 @@ impl<'a> World<'a> {
         {
             return false;
         }
-        if b.wall_adjacent
-            && !Direction::ALL
-                .into_iter()
-                .filter_map(|d| self.player.neighbor(d))
-                .filter_map(|p| self.map.at(p))
-                .any(|c| c.terrain.flags.contains("WALL"))
-        {
+        if b.wall_adjacent && !self.martial_wall_adjacent() {
             return false;
+        }
+        if self.martial_conditions_enabled() {
+            return self.martial_weapon_allowed(
+                style,
+                weapon,
+                b.unarmed_allowed,
+                b.unarmed_weapons_allowed,
+                b.melee_allowed,
+            );
         }
         let unarmed = b.unarmed_allowed && !style.strictly_melee;
         let Some(item) = weapon else {

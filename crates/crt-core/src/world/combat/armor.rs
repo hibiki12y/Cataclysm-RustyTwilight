@@ -225,7 +225,7 @@ impl World<'_> {
         } else if let Some(chance) = def.combat.acid_splash {
             if self.combat_state().rolls.below(101) > u64::from(chance)
                 || self
-                    .weapon()
+                    .martial_weapon(self.weapon())
                     .and_then(|item| self.item_definition(item))
                     .is_some_and(|def| !def.flags.contains("UNARMED_WEAPON"))
             {

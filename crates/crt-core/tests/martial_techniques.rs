@@ -445,3 +445,6 @@ fn changing_a_prerequisite_invalidates_only_new_campaigns() {
 
 #[path = "martial_techniques/selection.rs"]
 mod selection;
+
+#[path = "martial_techniques/conditions.rs"]
+mod conditions;

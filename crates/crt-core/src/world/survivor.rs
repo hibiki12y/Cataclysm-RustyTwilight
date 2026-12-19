@@ -183,7 +183,7 @@ impl World<'_> {
     }
 
     pub fn stamina_cost(&self) -> u32 {
-        self.stamina_cost_for(self.weapon())
+        self.stamina_cost_for(self.martial_weapon(self.weapon()))
     }
 
     /// A shortcut selects a physical copy. Show its actual damage, or the
@@ -225,7 +225,7 @@ impl World<'_> {
             .technique_for(weapon)
             .filter(|t| !self.martial_techniques_enabled() || !t.effects.critical_only)
             .map_or(100, |t| t.cost_percent);
-        self.attack_cost_at_rate(weapon, rate)
+        self.attack_cost_at_rate(self.martial_weapon(weapon), rate)
     }
     pub(super) fn attack_cost_at_rate(&self, weapon: Option<Item>, rate: u16) -> u32 {
         let bonuses = self.martial_bonuses(weapon, self.elapsed_moves);
@@ -266,13 +266,26 @@ impl World<'_> {
         })
     }
 
-    pub(super) fn advance_stamina(&mut self, result: Outcome, moves: u32, turns: u64, load: Load) {
+    pub(super) fn advance_stamina(
+        &mut self,
+        result: Outcome,
+        moves: u32,
+        turns: u64,
+        load: Load,
+        reach: bool,
+    ) {
         let Some(mut s) = self.survivor else {
             return;
         };
         let rules = self.survivor_stamina_rules();
         let burn = match result {
-            Outcome::Hit | Outcome::Killed | Outcome::Missed => self.stamina_cost(),
+            Outcome::Hit | Outcome::Killed | Outcome::Missed => {
+                if reach {
+                    self.stamina_cost_for(self.weapon())
+                } else {
+                    self.stamina_cost()
+                }
+            }
             Outcome::Moved => s.loaded_move_burn(moves, rules, self.running, load),
             _ => 0,
         };

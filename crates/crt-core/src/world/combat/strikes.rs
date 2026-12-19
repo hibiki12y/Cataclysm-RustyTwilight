@@ -35,6 +35,15 @@ fn critical(
     rolls.uniform() < triple + extra
 }
 
+#[derive(Clone, Copy, Default)]
+struct NaturalDamage {
+    bash: u16,
+    cut: u16,
+    stab: u16,
+    spread: u16,
+    hands: u8,
+}
+
 #[derive(Clone, Copy)]
 struct Weapon<'a> {
     profile: Option<&'a crate::MeleeAttack>,
@@ -50,6 +59,8 @@ struct Weapon<'a> {
     piercing: u16,
     unarmed: bool,
     empty: bool,
+    natural: NaturalDamage,
+    condition_multiplier: f32,
 }
 
 fn cutting_scale(skill: u8) -> f32 {
@@ -98,6 +109,7 @@ impl Weapon<'_> {
                         .and_then(|p| p.armor_percent.get(&kind))
                         .map_or(1., |&n| f32::from(n) / 100.);
                 let multiplier = multiplier
+                    * self.condition_multiplier
                     * bonus.multiplier
                     * technique.map_or(1., |t| f32::from(t.damage_percent(kind)) / 100.);
                 let raw = (amount * multiplier) as u16;
@@ -116,7 +128,7 @@ impl Weapon<'_> {
                 });
             };
         let strength = f32::from(survivor.strength);
-        let mut fraction = move || rolls.as_deref_mut().map_or(0.5, |rng| rng.uniform() as f32);
+        let mut fraction = || rolls.as_deref_mut().map_or(0.5, |rng| rng.uniform() as f32);
         let skill = f32::from(self.bash_skill);
         let weapon = (f32::from(self.bash)
             + (strength / 2.0) * (1.0 + fraction())
@@ -133,7 +145,7 @@ impl Weapon<'_> {
             scale *= (1.0 + cap / weapon) / 2.0;
         }
         let floor = (strength / 20.0).min(1.0) * weapon;
-        let amount = floor + (weapon - floor) * fraction();
+        let amount = floor + (weapon - floor) * fraction() + f32::from(self.natural.bash);
         if crit {
             scale *= 1.5;
         }
@@ -154,7 +166,22 @@ impl Weapon<'_> {
             } else {
                 0
             };
-            let amount = i32::from(base) + buffs.damage(edge).flat;
+            let extra = if edge == DamageType::Cut {
+                let spread = self.natural.spread;
+                let roll = if spread == 0 {
+                    0
+                } else {
+                    rolls
+                        .as_deref_mut()
+                        .map_or(spread / 2, |rng| rng.below(u64::from(spread) + 1) as u16)
+                };
+                self.natural
+                    .cut
+                    .saturating_add(roll.saturating_mul(u16::from(self.natural.hands)))
+            } else {
+                self.natural.stab
+            };
+            let amount = i32::from(base) + i32::from(extra) + buffs.damage(edge).flat;
             if amount <= 0 {
                 continue;
             }
@@ -196,6 +223,48 @@ impl Weapon<'_> {
 }
 
 impl<'a> World<'a> {
+    fn natural_damage(&self, fist: bool) -> NaturalDamage {
+        let hands = self.natural_attack_hands(fist);
+        let mut damage = NaturalDamage {
+            hands,
+            ..Default::default()
+        };
+        if hands == 0 {
+            return damage;
+        }
+        let count = u16::from(hands);
+        if self.has_bionic("bio_razors") {
+            damage.cut = 2 * count;
+        }
+        let mutations = self.mutations();
+        #[cfg(feature = "lua")]
+        let mutations = mutations
+            .chain(self.extra_class())
+            .chain(self.selected_rpg_mutations());
+        for m in mutations {
+            let bonus = m.natural;
+            if bonus.needs_activation && !self.mutation_powered(&m.id) {
+                continue;
+            }
+            let add = |base: u16| {
+                let skill = if bonus.unarmed_bonus && base > 0 {
+                    (self.unarmed_level() / 2).min(4)
+                } else {
+                    0
+                };
+                base.saturating_add(u16::from(skill)).saturating_mul(count)
+            };
+            damage.bash = damage.bash.saturating_add(add(bonus.bash_dmg_bonus));
+            damage.cut = damage.cut.saturating_add(add(bonus.cut_dmg_bonus));
+            damage.stab = damage.stab.saturating_add(add(bonus.pierce_dmg_bonus));
+            if let Some(range) = bonus.rand_cut_bonus {
+                damage.cut = damage.cut.saturating_add(range.min.saturating_mul(count));
+                damage.spread = damage.spread.saturating_add(range.max - range.min);
+            }
+        }
+        damage
+    }
+
     fn unarmed_damage(&self) -> [u16; 3] {
         #[cfg(feature = "lua")]
         if self
@@ -231,21 +300,45 @@ impl<'a> World<'a> {
         weapon: Option<Item>,
         profile: Option<&'a crate::MeleeAttack>,
     ) -> Weapon<'a> {
+        let current = self.martial_conditions_enabled();
+        let mut condition_multiplier = 1.;
+        if current {
+            if self.working_arms() == 0 {
+                condition_multiplier *= 0.1;
+            }
+            let stamina = self.survivor.expect("martial survivor").stamina;
+            let maximum = self.stamina_max();
+            if stamina < maximum / 4 {
+                condition_multiplier *= 0.5 + 2. * (stamina as f32 / maximum as f32);
+            }
+        }
         let Some(kind) = weapon else {
-            let [bash, cutting, piercing] = self.unarmed_damage();
+            let [bash, cutting, piercing] = if current {
+                [0; 3]
+            } else {
+                self.unarmed_damage()
+            };
+            let unarmed = if current { self.unarmed_level() } else { 0 };
             return Weapon {
                 profile: None,
                 level: 0,
-                attack_skill: 0,
-                bash_skill: 0,
-                cut_skill: 0,
-                stab_skill: 0,
+                attack_skill: unarmed,
+                bash_skill: unarmed,
+                cut_skill: if current { self.skill("cutting") } else { 0 },
+                stab_skill: if current { self.skill("stabbing") } else { 0 },
+                natural: if current {
+                    self.natural_damage(false)
+                } else {
+                    Default::default()
+                },
+                condition_multiplier,
                 to_hit: 0,
                 bash,
                 piercing,
                 edge: DamageType::Cut,
                 cutting: cutting.saturating_add(
-                    if self.has_bionic("bio_razors") && self.gloves_instance().is_none() {
+                    if !current && self.has_bionic("bio_razors") && self.gloves_instance().is_none()
+                    {
                         if self.shield_instance().is_none() {
                             4
                         } else {
@@ -281,7 +374,11 @@ impl<'a> World<'a> {
         let level = condition.map_or(0, |state| state.level);
         let unarmed = def.flags.contains("UNARMED_WEAPON");
         let skill = |id| if profile.is_some() { self.skill(id) } else { 0 };
-        let bash_skill = skill(if unarmed { "unarmed" } else { "bashing" });
+        let bash_skill = if current && unarmed {
+            self.unarmed_level()
+        } else {
+            skill(if unarmed { "unarmed" } else { "bashing" })
+        };
         let cut_skill = skill("cutting");
         let stab_skill = skill("stabbing");
         // attack_statblock::melee_skill uses the last skill-bearing unit.
@@ -312,6 +409,29 @@ impl<'a> World<'a> {
             cutting: def.cutting_at_level(condition.map_or(0, |state| state.level)),
             unarmed,
             empty: false,
+            natural: if current && unarmed {
+                self.natural_damage(true)
+            } else {
+                Default::default()
+            },
+            condition_multiplier,
+        }
+    }
+
+    /// A kick can use the current weapon's accuracy and timing while dropping
+    /// its physical damage. The style-level replacement happened before aiming.
+    fn technique_weapon(
+        &self,
+        weapon: Weapon<'a>,
+        technique: Option<&crate::Technique>,
+    ) -> Weapon<'a> {
+        if !weapon.empty
+            && self.martial_conditions_enabled()
+            && technique.is_some_and(|t| t.force_unarmed)
+        {
+            self.melee_weapon(None, None)
+        } else {
+            weapon
         }
     }
 
@@ -341,8 +461,8 @@ impl<'a> World<'a> {
         technique: Option<&crate::Technique>,
         now: u64,
         buffs: &Bonuses,
+        item: Option<Item>,
     ) -> Option<Weapon<'a>> {
-        let item = self.weapon();
         if !self.weapon_attacks_enabled()
             || !item
                 .and_then(|i| self.item_definition(i))
@@ -375,7 +495,8 @@ impl<'a> World<'a> {
                 item.is_some_and(|kind| self.technique_profile(t, kind, Some(profile)))
                     && (!self.martial_techniques_enabled() || !t.effects.critical_only)
             });
-            let damage = candidate
+            let damage = self
+                .technique_weapon(candidate, technique)
                 .roll(
                     self.survivor.expect("combat"),
                     false,
@@ -404,16 +525,18 @@ impl<'a> World<'a> {
     /// current martial arts and no target armor or critical bonus.
     pub fn weapon_attack_damage(&self, id: &str) -> Option<Vec<DamageReport>> {
         let profile = self.weapon_attacks().find(|a| a.id == id)?;
-        Some(self.melee_weapon(self.weapon(), Some(profile)).roll(
+        let technique = self.active_technique().filter(|t| {
+            self.weapon()
+                .is_some_and(|kind| self.technique_profile(t, kind, Some(profile)))
+                && (!self.martial_techniques_enabled() || !t.effects.critical_only)
+        });
+        let weapon = self.melee_weapon(self.martial_weapon(self.weapon()), Some(profile));
+        Some(self.technique_weapon(weapon, technique).roll(
             self.survivor?,
             false,
             None,
             None,
-            self.active_technique().filter(|t| {
-                self.weapon()
-                    .is_some_and(|kind| self.technique_profile(t, kind, Some(profile)))
-                    && (!self.martial_techniques_enabled() || !t.effects.critical_only)
-            }),
+            technique,
             &self.current_bonuses(),
         ))
     }
@@ -427,19 +550,20 @@ impl<'a> World<'a> {
         if weapon.is_some_and(|kind| self.weapon_stats(kind).is_none()) {
             return 0;
         }
-        self.melee_weapon(weapon, weapon.and_then(|k| self.preview_weapon_attack(k)))
+        let swung = self.martial_weapon(weapon);
+        let profile = swung.and_then(|k| self.preview_weapon_attack(k));
+        let technique = self.technique_for(weapon).filter(|t| {
+            !self.martial_techniques_enabled()
+                || !t.effects.critical_only
+                    && swung.map_or(true, |kind| self.technique_profile(t, kind, profile))
+        });
+        self.technique_weapon(self.melee_weapon(swung, profile), technique)
             .roll(
                 survivor,
                 false,
                 None,
                 None,
-                self.technique_for(weapon).filter(|t| {
-                    !self.martial_techniques_enabled()
-                        || !t.effects.critical_only
-                            && weapon.map_or(true, |kind| {
-                                self.technique_profile(t, kind, self.preview_weapon_attack(kind))
-                            })
-                }),
+                technique,
                 &self.martial_bonuses(weapon, self.elapsed_moves),
             )
             .into_iter()
@@ -455,12 +579,19 @@ impl<'a> World<'a> {
         (volume / 125 + weight / (10_000 * u64::from(strength) + 13_000)).min(60) as u32
     }
 
-    pub(in crate::world) fn combat_strike(&mut self, index: usize, cost: &mut u32) -> Outcome {
+    pub(in crate::world) fn combat_strike(
+        &mut self,
+        index: usize,
+        cost: &mut u32,
+        reach: bool,
+    ) -> Outcome {
+        let reach = reach && self.martial_conditions_enabled();
         let technique = self
             .active_technique()
+            .filter(|_| !reach)
             .filter(|t| self.technique_target(t, index, self.elapsed_moves))
             .filter(|t| !t.effects.disarm || self.zombies[index].armed());
-        self.strike_with_technique(index, technique, self.elapsed_moves, Some(cost))
+        self.strike_with_technique(index, technique, self.elapsed_moves, Some(cost), reach)
     }
 
     pub(in crate::world) fn strike_with_technique(
@@ -469,10 +600,16 @@ impl<'a> World<'a> {
         technique: Option<&crate::Technique>,
         now: u64,
         cost: Option<&mut u32>,
+        reach: bool,
     ) -> Outcome {
         let survivor = self.spell_survivor().expect("combat survivor");
         let buffs = self.martial_bonuses(self.weapon(), now);
-        let Some(weapon) = self.pick_melee_attack(index, technique, now, &buffs) else {
+        let swung = if reach {
+            self.weapon()
+        } else {
+            self.martial_weapon(self.weapon())
+        };
+        let Some(weapon) = self.pick_melee_attack(index, technique, now, &buffs, swung) else {
             return Outcome::Blocked;
         };
         let mut technique = technique.filter(|t| {
@@ -525,7 +662,7 @@ impl<'a> World<'a> {
             if crit {
                 report.result = HitResult::Critical;
             }
-            if self.martial_selection_enabled() && primary {
+            if self.martial_selection_enabled() && primary && !reach {
                 technique = if self.automatic_techniques() {
                     self.pick_technique(
                         crate::world::martial::Trigger::Strike { critical: crit },
@@ -552,7 +689,14 @@ impl<'a> World<'a> {
             if self.martial_techniques_enabled() {
                 report.technique = active.map(|t| t.id.clone());
             }
-            report.damage = weapon.roll(survivor, crit, Some(&mut rolls), stats, active, &buffs);
+            report.damage = self.technique_weapon(weapon, active).roll(
+                survivor,
+                crit,
+                Some(&mut rolls),
+                stats,
+                active,
+                &buffs,
+            );
             if def.is_some_and(|d| d.flags.contains("PLASTIC")) {
                 let bash = &mut report.damage[0];
                 bash.dealt /= 2 + rolls.below(3) as u16;
@@ -560,7 +704,7 @@ impl<'a> World<'a> {
             }
             self.damage_monster(index, &mut report)
         } else {
-            if self.martial_selection_enabled() && primary {
+            if self.martial_selection_enabled() && primary && !reach {
                 technique = None;
                 report.technique = self.miss_recovery().map(|t| t.id.clone());
             }
@@ -595,9 +739,11 @@ impl<'a> World<'a> {
                                 || report.result == HitResult::Critical
                         })
                         .map_or(100, |t| t.cost_percent);
-                    *cost = self.attack_cost_at_rate(self.weapon(), rate);
+                    *cost = self.attack_cost_at_rate(swung, rate);
                     if self.martial_selection_enabled() && outcome == Outcome::Missed {
-                        *cost = cost.saturating_add(self.stumble_cost());
+                        if swung.is_some() {
+                            *cost = cost.saturating_add(self.stumble_cost());
+                        }
                         if report.technique.is_some() {
                             *cost = (*cost / 2).max(1);
                         }

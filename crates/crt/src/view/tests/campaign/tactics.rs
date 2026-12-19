@@ -794,3 +794,49 @@ fn web_status_shows_how_to_escape_in_both_languages() {
     assert_eq!(s.mission.world.player(), here);
     assert_eq!(s.mission.world.webbed(), 0);
 }
+
+/// Pick the built-in kicking stance with a real knife equipped. Both the
+/// style and weapon pages explain the override without advancing the clock.
+#[test]
+fn martial_stance_preserves_the_equipped_weapon() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        shelter_item: Some("knife_combat"),
+        ..Default::default()
+    };
+    let initial = start.build(data, Some(maps)).unwrap();
+    let mut session = Session::new(initial.clone());
+    session.replay("w;12e").unwrap();
+    let before = session.mission.world.elapsed_moves();
+    let choice = session
+        .mission
+        .world
+        .known_styles()
+        .position(|s| s.id == "style_kicks")
+        .unwrap()
+        + 2;
+    session.replay(&format!("@s{choice}")).unwrap();
+    screens(&session, |lang, frame| {
+        assert!(
+            frame.contains(lang.text("무기를 든 채 맨손 공격", "Fight unarmed while wielding")),
+            "{frame}"
+        );
+    });
+    session.replay(".@w").unwrap();
+    screens(&session, |lang, frame| {
+        assert!(
+            frame.contains(lang.text("인접 공격은 맨손으로", "Unarmed at close range")),
+            "{frame}"
+        );
+    });
+    let w = &session.mission.world;
+    assert_eq!(w.weapon_instance(), Some(12));
+    assert_eq!(w.attack_damage(), w.attack_damage_for(None));
+    assert_eq!(w.elapsed_moves(), before);
+    let mut replay = Session::new(initial);
+    replay.replay(session.commands()).unwrap();
+    assert_eq!(state(&replay.mission.world), state(w));
+}

@@ -16,6 +16,11 @@ pub struct WeaponCondition {
 
 impl World<'_> {
     pub(in crate::world) fn weapon_durability(&self, kind: Item) -> Option<DurabilityStats> {
+        if self.fist_gear {
+            if let Some((_, durability)) = self.item_definition(kind)?.fist_weapon {
+                return Some(durability);
+            }
+        }
         if self.weapon_attacks_enabled() {
             return self.map.catalog().profiled_durability(kind);
         }

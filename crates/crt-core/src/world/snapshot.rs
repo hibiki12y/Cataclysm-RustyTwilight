@@ -156,6 +156,10 @@ impl<'a> World<'a> {
             self.shield_gear == self.equipment_blocks_enabled(),
             "unfinished shield setup"
         );
+        ensure!(
+            self.fist_gear == self.martial_conditions_enabled(),
+            "unfinished fist weapon setup"
+        );
         let tiles = std::iter::once(&self.map)
             .chain(self.zones.parked.values().map(|z| &z.map))
             .try_fold(0usize, |total, map| {

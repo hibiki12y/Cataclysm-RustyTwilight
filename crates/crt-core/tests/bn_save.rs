@@ -1300,3 +1300,19 @@ fn wooden_shields_import_their_side_and_hand_restrictions() {
 
 #[path = "bn_save/disease.rs"]
 mod disease;
+
+/// A battered fist weapon has a physical weight but no volume in the source
+/// JSON. Restore the saved hand and wear only after new rules are prepared.
+#[test]
+fn martial_conditions_import_worn_brass_knuckles() {
+    let mut source = fixture();
+    source["player"]["weapon"] = json!({"typeid":"knuckle_brass","damage":1000});
+    let save = BnSave::parse(&encoded(source), data()).unwrap();
+    let mut w = fresh();
+    w.prepare_fist_weapons().unwrap();
+    w.import_bn_save(&save).unwrap();
+    let id = w.weapon_instance().unwrap();
+    assert_eq!(w.item_id(w.weapon().unwrap()), "knuckle_brass");
+    assert_eq!(w.weapon_condition(id).unwrap().level, 1);
+    assert!(w.snapshot().is_err());
+}

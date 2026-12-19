@@ -576,6 +576,9 @@ impl Start<'_> {
                         game.world.enable_martial_selection()?;
                         if self.campaign_rules >= CampaignRules::ShieldBlocks {
                             game.world.enable_equipment_blocks()?;
+                            if self.campaign_rules >= CampaignRules::MartialConditions {
+                                game.world.enable_martial_conditions()?;
+                            }
                         }
                     }
                 }
@@ -1090,6 +1093,9 @@ impl<'a> Mission<'a> {
         }
         if options.campaign && options.campaign_rules >= CampaignRules::ShieldBlocks {
             self.world.prepare_shields()?;
+        }
+        if options.campaign && options.campaign_rules >= CampaignRules::MartialConditions {
+            self.world.prepare_fist_weapons()?;
         }
         if options.campaign && options.campaign_rules >= CampaignRules::Radiation {
             self.world.prepare_radiation_gear()?;

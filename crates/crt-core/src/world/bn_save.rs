@@ -177,6 +177,7 @@ impl Inventory<'_> {
                 let max = self
                     .data
                     .combat_durability(kind)
+                    .or_else(|| def.fist_weapon.map(|(_, d)| d))
                     .map_or(0, |d| d.max_damage)
                     .max(self.data.armor_profile(kind).map_or(0, |d| d.max_damage))
                     .max(

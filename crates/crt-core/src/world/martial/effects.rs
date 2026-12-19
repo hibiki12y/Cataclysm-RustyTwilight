@@ -64,7 +64,8 @@ impl World<'_> {
                 break;
             }
             if let Ok(index) = self.zombies.binary_search_by_key(&slot, |m| m.spawn_index) {
-                let outcome = self.strike_with_technique(index, None, self.elapsed_moves, None);
+                let outcome =
+                    self.strike_with_technique(index, None, self.elapsed_moves, None, false);
                 if matches!(outcome, Outcome::Hit | Outcome::Killed) {
                     self.contact_retaliation();
                 }

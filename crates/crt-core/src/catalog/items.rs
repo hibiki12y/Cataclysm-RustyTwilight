@@ -133,6 +133,10 @@ pub struct ItemDefinition {
     pub melee_attacks: BTreeMap<String, super::MeleeAttack>,
     #[serde(skip)]
     pub(crate) profiled_weapon: Option<(WeaponStats, DurabilityStats)>,
+    /// BN finalizes unlisted item volumes after inheritance. Earlier campaigns
+    /// intentionally tested weapon eligibility before that finalization.
+    #[serde(skip)]
+    pub(crate) fist_weapon: Option<(WeaponStats, DurabilityStats)>,
     /// Resolved material modifiers are hashed only for new climate campaigns.
     #[serde(skip)]
     pub(crate) wind_resist: u8,
@@ -686,7 +690,12 @@ impl Sources {
                     || def.flags.contains("REACH_ATTACK")
                     || !def.techniques.is_empty());
             let profiled = explicit || melee_tool;
-            if armor.is_some() || catalog.weapons.contains_key(&item) || blade || profiled {
+            let fist = !loaded.has_volume
+                && def.kind == "GENERIC"
+                && def.flags.contains("UNARMED_WEAPON")
+                && def.weight_mg > 0
+                && (def.bashing > 0 || def.cutting > 0);
+            if armor.is_some() || catalog.weapons.contains_key(&item) || blade || profiled || fist {
                 let components: Vec<_> = loaded
                     .materials
                     .iter()
@@ -705,6 +714,12 @@ impl Sources {
                             stats.bashing = attack.amount(crate::DamageType::Bash, 0);
                         }
                         def.profiled_weapon = Some((stats, durability));
+                    }
+                }
+                if fist {
+                    def.volume_ml = def.volume_ml.max(1);
+                    if let Ok(stats) = WeaponStats::melee(def, false) {
+                        def.fist_weapon = Some((stats, durability));
                     }
                 }
                 if let Some(&stats) = armor {

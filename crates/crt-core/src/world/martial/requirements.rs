@@ -1,6 +1,6 @@
 //! Read conditions from the current weapon, live stance buffs and the exact
 //! target of a strike. A dormant selection survives equipment and buff changes.
-use super::{ensure, Context, DamageType, Direction, Item, Result, Technique, World};
+use super::{ensure, Context, DamageType, Item, Result, Technique, World};
 use crate::MeleeAttack;
 
 impl World<'_> {
@@ -70,13 +70,7 @@ impl World<'_> {
         now: u64,
     ) -> bool {
         let r = &t.requirements;
-        if r.wall_adjacent
-            && !Direction::ALL
-                .into_iter()
-                .filter_map(|d| self.player.neighbor(d))
-                .filter_map(|p| self.map.at(p))
-                .any(|cell| cell.terrain.flags.contains("WALL"))
-        {
+        if r.wall_adjacent && !self.martial_wall_adjacent() {
             return false;
         }
         if !r.req_buffs.iter().all(|id| {
@@ -89,10 +83,13 @@ impl World<'_> {
             return r.weapon_damage_requirements.is_empty();
         };
         if !r.weapon_categories_allowed.is_empty()
-            && !self.item_definition(item).is_some_and(|def| {
-                !def.weapon_categories
-                    .is_disjoint(&r.weapon_categories_allowed)
-            })
+            && !self
+                .martial_weapon(Some(item))
+                .and_then(|w| self.item_definition(w))
+                .is_some_and(|def| {
+                    !def.weapon_categories
+                        .is_disjoint(&r.weapon_categories_allowed)
+                })
         {
             return false;
         }

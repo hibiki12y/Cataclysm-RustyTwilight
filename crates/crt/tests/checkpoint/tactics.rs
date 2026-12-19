@@ -356,3 +356,48 @@ fn automatic_techniques_resume_in_the_middle_of_the_valley_fight() {
     assert_eq!(basic["tactics"]["automatic_techniques"], false);
     assert_eq!(first["elapsed_moves"], basic["elapsed_moves"]);
 }
+
+/// Resume the built-in stance with the selected weapon attack still saved.
+/// Leaving the stance must immediately restore quarterstaff techniques and damage.
+#[test]
+fn martial_stance_preserves_the_selected_staff_attack_after_restart() {
+    let crt = Sandbox::new("");
+    let initial = [
+        "--campaign",
+        "--seed",
+        "42",
+        "--shelter-item",
+        "q_staff",
+        "--replay",
+    ];
+    let first = crt.replay(&[&initial[..], &["w;12e@w2."]].concat());
+    let staff = &first["equipment"]["weapon_attacks"]["selected"];
+    assert!(staff.is_string());
+    let styles = first["tactics"]["styles"].as_array().unwrap();
+    let row = styles.iter().position(|s| s == "style_kicks").unwrap() + 2;
+    let commands = format!("w;12e@w2.@s{row}.@w");
+    let saved = crt.replay(&[&initial[..], &[&commands, "--save", SAVE]].concat());
+    assert_eq!(saved["equipment"]["weapon"], "q_staff");
+    assert_eq!(saved["equipment"]["weapon_attacks"]["selected"], *staff);
+    assert_eq!(
+        saved["tactics"]["martial_conditions"]["force_unarmed"],
+        true
+    );
+    assert_eq!(
+        saved["tactics"]["martial_conditions"]["natural_attack_hands"],
+        2
+    );
+    assert_eq!(saved["tactics"]["weapon_techniques"], json!([]));
+    assert_ne!(
+        saved["equipment"]["attack_damage"],
+        first["equipment"]["attack_damage"]
+    );
+    assert_eq!(saved, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let end = crt.replay(&["--load", SAVE, "--replay", "s1.", "--save", SAVE]);
+    assert_eq!(end["equipment"], first["equipment"]);
+    assert_eq!(
+        end["tactics"]["weapon_techniques"],
+        first["tactics"]["weapon_techniques"]
+    );
+    assert_eq!(end["elapsed_moves"], first["elapsed_moves"]);
+}

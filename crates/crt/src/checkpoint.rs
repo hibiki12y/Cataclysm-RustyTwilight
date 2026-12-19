@@ -115,6 +115,7 @@ enum Revision {
     GunMods,
     DiseaseProgression,
     MissionEvents,
+    MartialConditions,
 }
 
 impl Revision {
@@ -208,6 +209,7 @@ impl Revision {
             "0.94.0" => Self::GunMods,
             "0.95.0" => Self::DiseaseProgression,
             "0.96.0" => Self::MissionEvents,
+            "0.97.0" => Self::MartialConditions,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -658,6 +660,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::GunMods => Revision::GunMods,
             CampaignRules::DiseaseProgression => Revision::DiseaseProgression,
             CampaignRules::MissionEvents => Revision::MissionEvents,
+            CampaignRules::MartialConditions => Revision::MartialConditions,
         };
         ensure!(
             introduced <= revision,

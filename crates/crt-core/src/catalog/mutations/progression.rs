@@ -149,6 +149,12 @@ impl Mutation {
     pub(super) fn read_extras(&mut self, row: &Value) -> Result<()> {
         let mut e: MutationModifiers = serde_json::from_value(row.clone())?;
         let flags = super::super::string_set(&row["flags"]).unwrap_or_default();
+        self.natural = serde_json::from_value(row.clone())?;
+        if let Some(range) = self.natural.rand_cut_bonus {
+            ensure!(range.min <= range.max, "invalid natural cut damage");
+        }
+        self.natural.unarmed_bonus = flags.contains("UNARMED_BONUS");
+        self.natural.needs_activation = flags.contains("NEED_ACTIVE_TO_MELEE");
         self.non_thresh = flags.contains("NON_THRESH");
         self.no_radiation = flags.contains("NO_RADIATION");
         self.threshold_tier = row

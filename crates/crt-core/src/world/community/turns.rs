@@ -40,7 +40,7 @@ impl World<'_> {
 
     pub(in crate::world) fn strike_npc(&mut self, target: Point) -> Outcome {
         if self
-            .weapon()
+            .martial_weapon(self.weapon())
             .and_then(|kind| self.preview_weapon_attack(kind))
             .is_some_and(|a| !a.in_range(1))
         {

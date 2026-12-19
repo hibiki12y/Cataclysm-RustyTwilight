@@ -992,6 +992,11 @@ impl World<'_> {
     }
 
     pub fn weapon_stats(&self, item: Item) -> Option<WeaponStats> {
+        if self.fist_gear {
+            if let Some((stats, _)) = self.item_definition(item)?.fist_weapon {
+                return Some(stats);
+            }
+        }
         if self.implant_weapon() == Some(item) {
             let def = self.item_definition(item)?;
             return WeaponStats::melee(def, def.weight_mg <= 0 || def.volume_ml <= 0).ok();

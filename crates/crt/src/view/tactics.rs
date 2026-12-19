@@ -72,6 +72,15 @@ impl Language {
                 conditions.push(format!("{name} {}s", seconds(moves)));
             }
         }
+        if game.world.martial_conditions_enabled() && game.world.working_arms() == 0 {
+            conditions.push(
+                self.text(
+                    "양팔 사용 불가 · 피해 10%",
+                    "Both arms disabled · 10% damage",
+                )
+                .into(),
+            );
+        }
         conditions
     }
     fn special(self, attack: SpecialAttack) -> &'static str {
@@ -401,6 +410,11 @@ impl View {
                         s.techniques.len()
                     ));
                     if choices.len() == menu.index + 1 {
+                        if world.martial_conditions_enabled() && s.force_unarmed {
+                            details.push(
+                                tr("무기를 든 채 맨손 공격", "Fight unarmed while wielding").into(),
+                            );
+                        }
                         if world.martial_techniques_enabled() {
                             for (allowed, cbm, name) in [
                                 (
@@ -461,6 +475,9 @@ impl View {
                     if menu.index + 1 == choices.len() {
                         if world.martial_techniques_enabled() {
                             let req = &t.requirements;
+                            if world.martial_conditions_enabled() && t.force_unarmed {
+                                details.push(tr("무기 피해 제외", "No weapon damage").into());
+                            }
                             if locked && t.unarmed > 0 {
                                 details.push(format!("{} {}", tr("맨손", "Unarmed"), t.unarmed));
                             }
@@ -471,7 +488,14 @@ impl View {
                                 details.push(format!("{} {buff}", tr("필요 효과", "Requires")));
                             }
                             if req.wall_adjacent {
-                                details.push(tr("벽 옆에서", "Beside wall").into());
+                                details.push(
+                                    if world.martial_conditions_enabled() {
+                                        tr("통과할 수 없는 칸 옆", "Beside an impassable tile")
+                                    } else {
+                                        tr("벽 옆에서", "Beside wall")
+                                    }
+                                    .into(),
+                                );
                             }
                             if req.downed_target {
                                 details.push(tr("넘어진 적", "Downed target").into());
@@ -587,6 +611,9 @@ impl View {
             }
             Weapons => {
                 let selected = world.selected_weapon_attack();
+                if world.force_unarmed() {
+                    details.push(tr("인접 공격은 맨손으로", "Unarmed at close range").into());
+                }
                 let marker = |active| if active { "*" } else { " " };
                 choices.push(format!(
                     "{} {}",

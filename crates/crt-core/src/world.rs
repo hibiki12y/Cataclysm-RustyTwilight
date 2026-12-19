@@ -323,6 +323,7 @@ pub struct World<'a> {
     radiation_gear: bool,
     shield_gear: bool,
     gun_mods_enabled: bool,
+    fist_gear: bool,
     mobility: Option<mobility::Mobility>,
     tactics: Option<tactics::TacticsState>,
     lifecycle: Option<lifecycle::Lifecycle>,
@@ -389,6 +390,7 @@ impl<'a> World<'a> {
             radiation_gear: false,
             shield_gear: false,
             gun_mods_enabled: false,
+            fist_gear: false,
             mobility: None,
             tactics: None,
             lifecycle: None,
@@ -787,7 +789,7 @@ impl<'a> World<'a> {
                     return Outcome::NoTarget;
                 };
                 cost = self.attack_cost();
-                self.strike(index, &mut cost)
+                self.strike(index, &mut cost, true)
             }
             Action::Step(direction) | Action::Open(direction) | Action::Close(direction) => {
                 let Some(target) = self.player.neighbor(direction) else {
@@ -811,7 +813,7 @@ impl<'a> World<'a> {
                         return Outcome::Blocked;
                     }
                     cost = self.attack_cost();
-                    self.strike(index, &mut cost)
+                    self.strike(index, &mut cost, false)
                 } else {
                     let step = self.map.step_cost(self.player, target, self.distance);
                     match (action, step) {
@@ -870,11 +872,28 @@ impl<'a> World<'a> {
         }
         #[cfg(feature = "lua")]
         self.lua_after_item(action, result, previous_gear);
-        self.advance_clock(result, cost, elapsed, load);
+        self.advance_action_clock(
+            result,
+            cost,
+            elapsed,
+            load,
+            matches!(action, Action::Reach(_)),
+        );
         result
     }
 
     fn advance_clock(&mut self, result: Outcome, cost: u32, elapsed: u32, load: Load) {
+        self.advance_action_clock(result, cost, elapsed, load, false);
+    }
+
+    fn advance_action_clock(
+        &mut self,
+        result: Outcome,
+        cost: u32,
+        elapsed: u32,
+        load: Load,
+        reach: bool,
+    ) {
         let start = self.elapsed_moves;
         if result == Outcome::Moved && self.boarded_vehicle().is_none() {
             self.trigger_buffs(
@@ -894,7 +913,7 @@ impl<'a> World<'a> {
         self.advance_mutation_powers(start);
         #[cfg(feature = "lua")]
         self.lua_item_ticks(turns);
-        self.advance_stamina(result, cost, turns, load);
+        self.advance_stamina(result, cost, turns, load, reach);
         #[cfg(feature = "lua")]
         self.lua_rpg_clock(start);
         // The breaking blow still uses the weapon's original damage, time,
@@ -903,7 +922,9 @@ impl<'a> World<'a> {
             if self.combat_enabled() && self.last_target.is_some() {
                 self.contact_retaliation();
             }
-            self.wear_after_strike();
+            if reach || !self.force_unarmed() {
+                self.wear_after_strike();
+            }
         }
         if self.hp > 0
             && (!self.zombies.is_empty() || self.injuries.is_some() || self.has_active_npcs())
@@ -972,9 +993,9 @@ impl<'a> World<'a> {
         None
     }
 
-    fn strike(&mut self, index: usize, cost: &mut u32) -> Outcome {
+    fn strike(&mut self, index: usize, cost: &mut u32, reach: bool) -> Outcome {
         if self.combat_enabled() {
-            return self.combat_strike(index, cost);
+            return self.combat_strike(index, cost, reach);
         }
         self.finish_strike(index, self.attack_damage())
     }

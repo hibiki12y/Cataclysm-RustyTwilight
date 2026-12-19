@@ -354,6 +354,7 @@ impl Outfit {
             if let Some(damage) = gear.damage {
                 let max = data
                     .combat_durability(kind)
+                    .or_else(|| def.fist_weapon.filter(|_| world.fist_gear).map(|(_, d)| d))
                     .map_or(0, |d| d.max_damage)
                     .max(world.armor_profile(kind).map_or(0, |d| d.max_damage));
                 ensure!(

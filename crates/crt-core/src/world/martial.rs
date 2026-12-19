@@ -3,6 +3,7 @@
 
 mod blocking;
 mod buffs;
+mod conditions;
 pub(super) use blocking::Guard;
 mod effects;
 mod requirements;
@@ -30,6 +31,8 @@ pub(super) struct Arts {
     selection: Option<selection::Selection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     blocking: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conditions: Option<u64>,
     unarmed: u8,
     known: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -74,6 +77,7 @@ impl<'a> World<'a> {
             requirements: None,
             selection: None,
             blocking: None,
+            conditions: None,
             known,
             manuals: BTreeSet::new(),
             study_moves: Default::default(),
@@ -136,10 +140,14 @@ impl<'a> World<'a> {
 
     pub fn known_styles(&self) -> impl Iterator<Item = &'a MartialStyle> + '_ {
         let data = self.map.catalog();
+        // Keep numbered choices stable when the built-in kicking stance is added.
+        let kicks = self.martial_conditions_enabled();
         self.arts
             .iter()
             .flat_map(|a| a.known.iter())
+            .filter(move |name| !kicks || *name != "style_kicks")
             .filter_map(|name| data.martial_style(name))
+            .chain(kicks.then(|| data.martial_style("style_kicks")).flatten())
     }
     pub fn martial_style(&self) -> Option<&'a MartialStyle> {
         self.map
@@ -203,6 +211,17 @@ impl<'a> World<'a> {
         }
         if self.martial_techniques_enabled() && !self.meets_technique_requirements(t, weapon, now) {
             return false;
+        }
+        if self.martial_conditions_enabled() {
+            return (!t.effects.take_weapon || weapon.is_none())
+                && (t.selection.miss_recovery || t.grab_break || self.working_arms() > 0)
+                && self.martial_weapon_allowed(
+                    style,
+                    weapon,
+                    t.unarmed_allowed,
+                    t.unarmed_weapons_allowed,
+                    t.melee_allowed,
+                );
         }
         let unarmed = t.unarmed_allowed && !style.strictly_melee;
         let Some(w) = weapon else {
@@ -404,7 +423,7 @@ impl<'a> World<'a> {
             return;
         };
         let load = self.load();
-        let outcome = self.strike_with_technique(index, Some(t), now, None);
+        let outcome = self.strike_with_technique(index, Some(t), now, None, false);
         if outcome == Outcome::Blocked {
             if let Some(rolls) = before {
                 self.combat_state().rolls = rolls;
@@ -414,10 +433,12 @@ impl<'a> World<'a> {
         let arts = self.arts.as_mut().expect("enabled");
         arts.countered = Some(turn);
         arts.last_counter = Some(t.id.clone());
-        self.advance_stamina(outcome, 0, 0, load);
+        self.advance_stamina(outcome, 0, 0, load, false);
         if matches!(outcome, Outcome::Killed | Outcome::Hit) {
             self.contact_retaliation();
-            self.wear_after_strike();
+            if !self.force_unarmed() {
+                self.wear_after_strike();
+            }
         }
     }
 
@@ -528,6 +549,7 @@ impl<'a> World<'a> {
                 && saved.rules == initial.rules
                 && saved.requirements == initial.requirements
                 && saved.blocking == initial.blocking
+                && saved.conditions == initial.conditions
                 && saved.selection.map(|s| s.rules) == initial.selection.map(|s| s.rules)
                 && !(saved.attack.is_some() && saved.selection.is_some_and(|s| s.automatic)),
             "changed martial arts"

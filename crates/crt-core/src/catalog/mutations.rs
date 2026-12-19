@@ -33,8 +33,30 @@ impl Mutagen {
     }
 }
 
+/// Fixed bonuses apply once per hand free of restrictive clothing.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct NaturalAttack {
+    pub bash_dmg_bonus: u16,
+    pub cut_dmg_bonus: u16,
+    pub pierce_dmg_bonus: u16,
+    pub rand_cut_bonus: Option<CutRange>,
+    #[serde(skip_deserializing)]
+    pub unarmed_bonus: bool,
+    #[serde(skip_deserializing)]
+    pub needs_activation: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct CutRange {
+    pub min: u16,
+    pub max: u16,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Mutation {
+    #[serde(skip)]
+    pub(crate) natural: NaturalAttack,
     pub id: String,
     // Older mutation fingerprints predate clothing sizing. The workshop
     // hashes the resolved body sizes only when this rule is enabled.

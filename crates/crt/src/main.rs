@@ -2387,6 +2387,14 @@ fn report(game: &Mission) -> serde_json::Value {
                         })
                         .collect();
                 }
+                if world.martial_conditions_enabled() {
+                    result["tactics"]["martial_conditions"] = json!({
+                        "force_unarmed": world.force_unarmed(),
+                        "working_arms": world.working_arms(),
+                        "natural_attack_hands": world.melee_natural_hands(),
+                        "unarmed_damage_techniques":world.available_techniques().filter(|t|t.force_unarmed).map(|t| &t.id).collect::<Vec<_>>()
+                    });
+                }
                 if world.martial_selection_enabled() {
                     result["tactics"]["automatic_techniques"] = json!(world.automatic_techniques());
                     result["tactics"]["weapon_techniques"] =
