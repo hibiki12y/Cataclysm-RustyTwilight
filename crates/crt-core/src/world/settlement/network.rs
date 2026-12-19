@@ -334,9 +334,9 @@ impl World<'_> {
         rows
     }
 
-    fn circuit_at(&self, at: Point) -> Option<(Node, Node, Circuit)> {
+    fn circuit_in(&self, zone: &str, at: Point) -> Option<(Node, Node, Circuit)> {
         let net = self.networks()?;
-        let node = net.node(&self.map, at)?;
+        let node = net.node(self.zone_map(zone)?, at)?;
         let root = net.roots[&node];
         Some((
             node,
@@ -347,15 +347,15 @@ impl World<'_> {
         ))
     }
 
-    pub(super) fn native_power(&self, at: Point) -> Option<GridPower> {
-        self.circuit_at(at).map(|(_, _, c)| c.power)
+    pub(super) fn native_power(&self, zone: &str, at: Point) -> Option<GridPower> {
+        self.circuit_in(zone, at).map(|(_, _, c)| c.power)
     }
 
     /// Coordinates of nodes are absolute overmap tiles. Individual batteries
     /// use absolute map squares so that separate banks on one tile retain ids.
     pub fn network_info(&self, at: Point) -> Option<serde_json::Value> {
         let net = self.networks()?;
-        let (node, root, c) = self.circuit_at(at)?;
+        let (node, root, c) = self.circuit_in(self.active_zone(), at)?;
         let members = net
             .roots
             .iter()
@@ -366,8 +366,10 @@ impl World<'_> {
         )
     }
 
-    pub(super) fn draw_native(&mut self, p: Point, amount: u32) {
-        let (_, _, mut c) = self.circuit_at(p).expect("connected device");
+    pub(super) fn draw_native(&mut self, zone: Option<&str>, p: Point, amount: u32) {
+        let (_, _, mut c) = self
+            .circuit_in(zone.unwrap_or_else(|| self.active_zone()), p)
+            .expect("connected device");
         debug_assert!(u64::from(amount) <= c.power.stored_kj);
         c.transfer(
             self.settlement.as_mut().expect("active settlement"),

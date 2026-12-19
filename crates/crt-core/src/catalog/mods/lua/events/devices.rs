@@ -1,11 +1,16 @@
-//! Run the original deployable item actions on one visited map at a time.
+//! Run the original deployable actions and keep their source maps for
+//! landing and for charging stations outside the active region.
 //! Lua sees local coordinates and requests edits. Only the exact edits and
 //! charge changes independently checked against the physical device commit.
+mod directory;
 use super::{
     checked, dispatch, item_use, storage::Tripoint, Event, LuaMenu, Program, Session, Storage,
 };
-use crate::Point;
+use crate::{Point, World};
 use anyhow::{ensure, Context, Result};
+use directory::Directory;
+pub(super) use directory::Origins;
+pub(super) use directory::Projection;
 use mlua::{
     AnyUserData, Error, Function, Lua, MetaMethod, Table, UserData, UserDataMethods, Value,
 };
@@ -111,7 +116,17 @@ struct Station {
     placed: u64,
     updated: u64,
     charge: f64,
+    /// Whole units bought from the power grid at 1,000 kJ each.
+    #[serde(default, skip_serializing_if = "no_grid_energy")]
+    supplied: u64,
+    /// Total overmap distance already paid by this station.
+    #[serde(default, skip_serializing_if = "no_grid_energy")]
+    spent: u64,
 }
+fn no_grid_energy(units: &u64) -> bool {
+    *units == 0
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Network {
@@ -120,6 +135,10 @@ pub(super) struct Network {
     stations: Vec<Station>,
 }
 impl Network {
+    pub(super) fn check_storage(&self, lua: &Lua, id: &str) -> Result<()> {
+        Directory::local("", self)?.check_storage(lua, id)
+    }
+
     pub(super) fn validate(&self, id: &str) -> Result<()> {
         ensure!(
             !self.anchors.is_empty() || !self.stations.is_empty(),
@@ -144,7 +163,7 @@ impl Network {
                 s.placed <= s.updated
                     && s.charge.is_finite()
                     && s.charge >= 0.
-                    && s.charge <= (s.updated - s.placed) as f64 / 3600. + 1e-8,
+                    && s.charge <= s.supplied as f64 + (s.updated - s.placed) as f64 / 3600. + 1e-8,
                 "invalid station charge"
             );
         }
@@ -152,20 +171,44 @@ impl Network {
     }
     fn charge(&mut self, now: u64) -> Result<()> {
         for s in &mut self.stations {
-            let elapsed = now
-                .checked_sub(s.updated)
-                .context("station time in the future")?;
-            if elapsed > 60 {
-                s.charge += elapsed as f64 / 3600.;
-                s.updated = now;
-            }
+            s.charge_until(now)?;
         }
         Ok(())
     }
+}
+impl Station {
+    fn balanced(&self, now: u64, linked: bool) -> bool {
+        if self.updated > now || self.placed > self.updated {
+            return false;
+        }
+        if !linked {
+            return self.supplied == 0 && self.spent == 0;
+        }
+        let passive = (self.updated - self.placed) as f64 / 3600.;
+        let total = self.supplied as f64 + passive;
+        let accounted = self.charge + self.spent as f64;
+        let limit = (now - self.placed)
+            .saturating_add(1)
+            .saturating_mul(2 * directory::MAX_ENTRIES as u64);
+        self.supplied <= limit && (accounted - total).abs() <= 1e-8 + total * 1e-12
+    }
+    fn charge_until(&mut self, now: u64) -> Result<()> {
+        let elapsed = now
+            .checked_sub(self.updated)
+            .context("station time in the future")?;
+        if elapsed > 60 {
+            self.charge += elapsed as f64 / 3600.;
+            self.updated = now;
+        }
+        Ok(())
+    }
+}
+
+impl Directory {
     fn positions(&self, id: &str) -> impl Iterator<Item = Tripoint> + '_ {
         let full = id == RESURRECT;
-        self.anchors.iter().map(move |&p| {
-            let q = Tripoint::new(p, self.z);
+        self.anchors.iter().map(move |p| {
+            let q = p.absolute;
             if full {
                 q
             } else {
@@ -185,7 +228,8 @@ impl Network {
             let charge: Table = storage.raw_get("station_charge")?;
             for (i, s) in self.stations.iter().enumerate() {
                 let n = (i + 1).to_string();
-                pos.raw_set(n.as_str(), Tripoint::new(s.pos, self.z).omt())?;
+                pos.raw_set(n.as_str(), s.location.absolute.omt())?;
+                let s = &s.state;
                 time.raw_set(n.as_str(), s.updated)?;
                 charge.raw_set(n.as_str(), s.charge)?;
             }
@@ -198,7 +242,7 @@ impl Network {
             for entry in t.clone().pairs::<mlua::String, Value>() {
                 checked(entry)?;
                 n += 1;
-                ensure!(n <= 8, "too many device values");
+                ensure!(n <= directory::MAX_ENTRIES, "too many device values");
             }
             Ok(n)
         }
@@ -236,7 +280,8 @@ impl Network {
             let charge = group(&t, "station_charge", n)?;
             for (i, s) in self.stations.iter().enumerate() {
                 let key = (i + 1).to_string();
-                point(&positions, &key, Tripoint::new(s.pos, self.z).omt())?;
+                point(&positions, &key, s.location.absolute.omt())?;
+                let s = &s.state;
                 ensure!(
                     checked(time.raw_get::<_, u64>(key.as_str()))? == s.updated
                         && checked(charge.raw_get::<_, f64>(key.as_str()))? == s.charge,
@@ -381,7 +426,7 @@ fn requested(lua: &Lua, key: &str) -> Result<Option<Tripoint>> {
 fn hook(lua: &Lua, name: &str) -> Result<()> {
     checked(dispatch(lua, name, checked(lua.create_table())?))
 }
-fn start(p: &Program, net: &Network, now: u64) -> Result<Lua> {
+fn start(p: &Program, net: &Directory, now: u64) -> Result<Lua> {
     let lua = p.start()?;
     checked(init(&lua, now))?;
     checked(net.project(&lua, &p.id))?;
@@ -420,7 +465,7 @@ pub(super) fn passive(
         .clone();
     for (zone, mut net) in existing {
         let now = if let Event::Save(now) = event { now } else { 0 };
-        let lua = start(p, &net, now)?;
+        let lua = start(p, &Directory::local(&zone, &net)?, now)?;
         match event {
             Event::Save(_) => {
                 net.charge(now)?;
@@ -443,19 +488,20 @@ pub(super) fn passive(
 }
 
 pub(crate) struct DeviceUse<'a> {
-    pub zone: &'a str,
-    pub z: i8,
-    pub pos: Point,
-    pub furniture: &'a str,
-    pub now: u64,
+    pub world: &'a World<'a>,
     pub action: &'a str,
     pub choices: &'a [i32],
 }
 pub(crate) enum DeviceEffect {
     Menu(LuaMenu),
     Place(&'static str),
-    Jump(Point),
-    Switch(Vec<(Point, String)>, u32),
+    Jump(String, Point),
+    Switch {
+        zone: String,
+        base: Point,
+        edits: Vec<(Point, String)>,
+        kj: u32,
+    },
     Status,
     Scan(u32),
     Cancel,
@@ -484,13 +530,28 @@ impl Session {
             .iter()
             .any(|p| p.device_mod() || p.house_remote() || p.ebook() || p.drone_mod() || p.rpg())
     }
-    pub(crate) fn check_devices(
-        &self,
-        now: u64,
-        valid: impl Fn(&str, i8, Point, &str) -> bool,
-    ) -> Result<()> {
+    pub(crate) fn link_devices(
+        &mut self,
+        valley: Option<&crate::overmap::Overmap>,
+        scenario: Option<Point>,
+    ) {
+        self.linked_devices = Some(Origins::new(valley, scenario));
+    }
+    pub(crate) fn check_devices(&self, world: &World) -> Result<()> {
+        let now = world.elapsed_moves() / 100;
+        let valid = |zone: &str, z: i8, p: Point, id: &str| {
+            world
+                .zone_map(zone)
+                .filter(|m| m.elevation() == z)
+                .and_then(|m| m.at(p))
+                .and_then(|c| c.furniture)
+                .is_some_and(|f| f.id == id)
+        };
         for id in [RESURRECT, TELEPORT] {
             if let Some(zones) = self.storage.networks(id) {
+                if let Some(origins) = self.linked_devices {
+                    Directory::linked(zones, Projection { world, origins })?;
+                }
                 for (zone, net) in zones {
                     let anchor = if id == RESURRECT {
                         "resurrection_anchor_deployed"
@@ -499,8 +560,11 @@ impl Session {
                     };
                     ensure!(
                         net.anchors.iter().all(|&p| valid(zone, net.z, p, anchor))
-                            && net.stations.iter().all(|s| s.updated <= now
-                                && valid(zone, net.z, s.pos, "teleporter_station_deployed")),
+                            && net
+                                .stations
+                                .iter()
+                                .all(|s| s.balanced(now, self.linked_devices.is_some())
+                                    && valid(zone, net.z, s.pos, "teleporter_station_deployed")),
                         "missing or invalid deployed device"
                     );
                 }
@@ -510,14 +574,20 @@ impl Session {
     }
     pub(crate) fn use_device(&mut self, input: DeviceUse<'_>) -> Result<DeviceEffect> {
         let DeviceUse {
-            zone,
-            z,
-            pos: source,
-            furniture,
-            now,
+            world,
             action,
             choices,
         } = input;
+        let zone = world.active_zone();
+        let z = world.map().elevation();
+        let source = world.player();
+        let now = world.elapsed_moves() / 100;
+        let furniture = world
+            .map()
+            .at(source)
+            .context("missing device square")?
+            .furniture
+            .map_or("f_null", |f| f.id.as_str());
         let id = device_mod(action).context("unsupported device")?;
         let p = self
             .programs
@@ -541,8 +611,38 @@ impl Session {
                 && (action == REMOTE || choices.is_empty()),
             "invalid device choices"
         );
-        let lua = start(p, &net, now)?;
-        let here = Tripoint::new(source, z);
+        let coords = self
+            .linked_devices
+            .filter(|_| action == REMOTE)
+            .map(|origins| Projection { world, origins });
+        let global = coords.is_some();
+        let mut view = if let Some(projection) = coords {
+            Directory::linked(
+                self.storage
+                    .networks(id)
+                    .context("missing device network")?,
+                projection,
+            )?
+        } else {
+            Directory::local(zone, &net)?
+        };
+        let lua = start(p, &view, now)?;
+        let here = match coords {
+            Some(projection) => projection.locate(zone, source)?,
+            None => Tripoint::new(source, z),
+        };
+        let grid = if global && choices.first() == Some(&2) {
+            Some(super::remote::Grid::connect(
+                &lua,
+                here,
+                world
+                    .grid()
+                    .map_or(0, |g| g.stored_kj)
+                    .min(1000 * directory::MAX_ENTRIES as u64),
+            )?)
+        } else {
+            None
+        };
         let map = checked(lua.create_userdata(Local {
             pos: here,
             furniture: Furniture(furniture.to_string()),
@@ -565,6 +665,19 @@ impl Session {
         let asked: Table = checked(lua.named_registry_value("crt.asked"))?;
         let placed = checked(map.borrow::<Local>())?.placed.clone();
         let dest = requested(&lua, "crt.omt")?;
+        let spent = if let Some(handle) = grid {
+            checked(handle.borrow::<super::remote::Grid>())?.spent
+        } else {
+            0
+        };
+        ensure!(
+            spent == 0
+                || (matches!(choices, [2, _, _])
+                    && answer == 1
+                    && dest.is_none()
+                    && asked.raw_len() == 3),
+            "grid draw outside a confirmed charge"
+        );
         ensure!(
             requested(&lua, "crt.local")?.is_none() && matches!(answer, 0 | 1),
             "invalid Lua item response"
@@ -595,24 +708,58 @@ impl Session {
             DeviceEffect::Cancel
         } else if action == REMOTE {
             ensure!(placed.is_none(), "controller cannot place furniture");
-            net.charge(now)?;
+            view.charge(now)?;
             match choices {
                 [1, target, station] => {
-                    let point = *net
+                    let site = view
                         .anchors
                         .get((*target - 1) as usize)
                         .context("missing anchor")?;
-                    let anchor = Tripoint::new(point, z).omt();
+                    let anchor = site.absolute.omt();
                     ensure!(dest == Some(anchor), "unexpected Lua teleport destination");
-                    let distance = f64::from(here.omt().distance(anchor));
-                    let s = net
+                    let distance = here.omt().distance(anchor);
+                    let s = view
                         .stations
                         .iter_mut()
-                        .filter(|s| s.charge > distance)
+                        .filter(|s| s.state.charge > f64::from(distance))
                         .nth((*station - 1) as usize)
                         .context("no charged station")?;
-                    s.charge -= distance;
-                    DeviceEffect::Jump(point)
+                    s.state.charge -= f64::from(distance);
+                    if global {
+                        s.state.spent = s
+                            .state
+                            .spent
+                            .checked_add(u64::from(distance))
+                            .context("station distance overflow")?;
+                    }
+                    DeviceEffect::Jump(site.zone.clone(), site.point)
+                }
+                [2, selected, units] if global && dest.is_none() => {
+                    let units = u32::try_from(*units)?;
+                    ensure!(
+                        units <= directory::MAX_ENTRIES as u32 && spent == units * 1000,
+                        "incorrect station grid draw"
+                    );
+                    let station = view
+                        .stations
+                        .iter_mut()
+                        .filter(|s| {
+                            s.location.zone == zone && s.location.absolute.omt() == here.omt()
+                        })
+                        .nth((*selected - 1) as usize)
+                        .context("no station on this tile")?;
+                    station.state.charge += f64::from(units);
+                    station.state.supplied = station
+                        .state
+                        .supplied
+                        .checked_add(u64::from(units))
+                        .context("station energy overflow")?;
+                    DeviceEffect::Switch {
+                        zone: zone.to_owned(),
+                        base: source,
+                        edits: vec![],
+                        kj: spent,
+                    }
                 }
                 [3] if dest.is_none() => DeviceEffect::Status,
                 _ => anyhow::bail!("unsupported teleporter option"),
@@ -634,6 +781,8 @@ impl Session {
                     placed: now,
                     updated: now,
                     charge: 0.,
+                    supplied: 0,
+                    spent: 0,
                 });
             } else {
                 net.anchors.push(source);
@@ -641,10 +790,13 @@ impl Session {
             DeviceEffect::Place(f)
         };
         if !matches!(effect, DeviceEffect::Cancel) {
-            net.charge(now)?;
             hook(&lua, "on_game_save")?;
-            net.check_storage(&lua, id)?;
-            if !net.stations.is_empty() || !net.anchors.is_empty() {
+            if action == REMOTE {
+                view.check_storage(&lua, id)?;
+                view.write_back(&mut self.storage, id)?;
+            } else {
+                net.charge(now)?;
+                net.check_storage(&lua, id)?;
                 self.storage.set_network(id, zone, net)?;
             }
         }
@@ -653,26 +805,37 @@ impl Session {
         }
         Ok(effect)
     }
-    pub(crate) fn respawn(
-        &mut self,
-        zone: &str,
-        source: Point,
-        now: u64,
-    ) -> Result<Option<(Point, u32)>> {
-        let Some(net) = self
-            .storage
-            .networks(RESURRECT)
-            .and_then(|zones| zones.get(zone))
-        else {
+    pub(crate) fn respawn(&mut self, world: &World) -> Result<Option<(String, Point, u32)>> {
+        let zone = world.active_zone();
+        let source = world.player();
+        let z = world.map().elevation();
+        let now = world.elapsed_moves() / 100;
+        let coords = self
+            .linked_devices
+            .map(|origins| Projection { world, origins });
+        let Some(zones) = self.storage.networks(RESURRECT) else {
             return Ok(None);
         };
+        let net = if let Some(projection) = coords {
+            Directory::linked(zones, projection)?
+        } else if let Some(local) = zones.get(zone) {
+            Directory::local(zone, local)?
+        } else {
+            return Ok(None);
+        };
+        if net.anchors.is_empty() {
+            return Ok(None);
+        }
         let p = self
             .programs
             .iter()
             .find(|p| p.id == RESURRECT)
             .context("missing resurrection handler")?;
-        let lua = start(p, net, now)?;
-        let origin = Tripoint::new(source, net.z);
+        let lua = start(p, &net, now)?;
+        let origin = match coords {
+            Some(projection) => projection.locate(zone, source)?,
+            None => Tripoint::new(source, z),
+        };
         let map = checked(lua.create_userdata(Local {
             pos: origin,
             furniture: Furniture("f_null".into()),
@@ -697,8 +860,7 @@ impl Session {
         let dest = net
             .anchors
             .iter()
-            .copied()
-            .find(|&p| Tripoint::new(p, net.z) == picked)
+            .find(|p| p.absolute == picked)
             .context("unknown resurrection anchor")?;
         let dist = origin.distance(picked);
         let actor = checked(who.borrow::<Revival>())?;
@@ -714,6 +876,6 @@ impl Session {
         for line in messages(&lua, RESURRECT)? {
             self.message(line);
         }
-        Ok(Some((dest, dist.div_ceil(50))))
+        Ok(Some((dest.zone.clone(), dest.point, dist.div_ceil(50))))
     }
 }

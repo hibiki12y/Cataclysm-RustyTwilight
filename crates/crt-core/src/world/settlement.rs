@@ -172,6 +172,82 @@ impl<'a> World<'a> {
         self.refresh_senses();
     }
 
+    /// Edit only the map to which a smart remote was bound. Parked maps
+    /// may be shared with previews and snapshots, so copy before editing.
+    #[cfg(feature = "lua")]
+    pub(super) fn operate_remote(
+        &mut self,
+        zone: &str,
+        base: Point,
+        edits: &[(Point, String)],
+        kj: u32,
+    ) -> Result<()> {
+        ensure!(
+            self.grid_in_zone(zone, base)
+                .is_some_and(|g| g.stored_kj >= u64::from(kj)),
+            "insufficient grid charge"
+        );
+        let active = zone == self.active_zone();
+        for (p, id) in edits {
+            let mut cell = self
+                .zone_map(zone)
+                .and_then(|m| m.at(*p))
+                .context("invalid remote tile")?;
+            cell.terrain = self
+                .map
+                .catalog()
+                .terrain(id)
+                .context("missing remote target")?;
+            let monsters = if active {
+                &self.zombies
+            } else {
+                &self
+                    .zones
+                    .parked
+                    .get(zone)
+                    .context("unknown home")?
+                    .monsters
+            };
+            ensure!(
+                cell.move_cost().is_some()
+                    || ((!active || *p != self.player)
+                        && self.npc_in_zone(zone, *p).is_none()
+                        && self.vehicle_in_zone(zone, *p).is_none()
+                        && !monsters.iter().any(|m| m.position == *p)),
+                "remote target occupied"
+            );
+            if active {
+                self.edit_site(*p, cell);
+            } else {
+                let map = &mut std::sync::Arc::make_mut(
+                    self.zones.parked.get_mut(zone).context("missing home")?,
+                )
+                .map;
+                let site = self
+                    .settlement
+                    .as_mut()
+                    .and_then(|s| s.zones.get_mut(zone))
+                    .context("missing settlement")?;
+                site.set_tile(map, *p, cell);
+                site.stored_kj = site.stored_kj.min(site.capacity());
+            }
+        }
+        if self.has_native_networks() {
+            self.draw_native(Some(zone), base, kj);
+        } else {
+            let site = self
+                .settlement
+                .as_mut()
+                .and_then(|s| s.zones.get_mut(zone))
+                .context("missing grid")?;
+            site.stored_kj = site
+                .stored_kj
+                .checked_sub(u64::from(kj))
+                .context("grid exhausted")?;
+        }
+        Ok(())
+    }
+
     fn set_site_tile(&mut self, p: Point, cell: Cell<'a>) {
         let id = self.zones.active.as_deref().unwrap_or("valley");
         let site = self

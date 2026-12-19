@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.70.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.71.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -918,6 +918,19 @@ cargo run --quiet --locked -- --load wait-v070.json --replay 'w@t'
 
 [무술 검사](crt/tests/checkpoint/tactics.rs)는 지정한 기술과 현재 사용 가능한 기술을 나누어 확인합니다. `tactics.selected_technique`에는 선택이 남고, `tactics.technique`에는 현재 조건을 만족하는 선택만 나옵니다.
 
+## 순간이동 앵커 설치하기
+
+`--lua-mods`에 허용할 모드만 지정합니다. 아래 예에서는 순간이동과 부활 모드를 허용합니다. **0 U**에서 진열대의 첫 번째 앵커를 선택하고 재개한 뒤 현재 칸에 설치합니다.
+
+```sh
+cargo run --quiet --locked --features lua -- --campaign --seed 42 --lua-mods teleportation_tech,resurrection_tech --shelter-item teleporter_anchor_undeployed --replay '0u1' --save anchor-v071.json
+cargo run --quiet --locked --features lua -- --load anchor-v071.json --lua-mods teleportation_tech,resurrection_tech --replay '.'
+```
+
+다른 지역이나 층에서도 조종기로 이 앵커를 찾을 수 있습니다. 기본 설정에서 충전소는 시간당 1씩 충전되며 같은 구역의 전력망에서 1,000kJ씩 추가로 충전할 수 있습니다. 이동하려면 충전량이 이동 거리보다 커야 합니다.
+
+[장치 검사](crt-core/tests/lua_devices.rs)는 대피소와 지하의 거리, 지도 경계를 넘는 부활, 충전량 보존과 막힌 도착지의 취소를 확인합니다. 순간이동은 지정된 앵커의 실제 칸에 도착합니다. [스마트홈 검사](crt-core/tests/lua_remote.rs)는 원격 조작 시 등록한 집의 전력만 소모하는지 확인합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1496,7 +1509,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.70.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.69.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.71.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.70.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

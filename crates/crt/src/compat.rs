@@ -329,6 +329,19 @@ pub fn activate(
                 )?;
             }
             game.world.enable_lua(&runtime)?;
+            if game
+                .campaign
+                .as_ref()
+                .is_some_and(|c| c.rules >= crate::mission::CampaignRules::LinkedDevices)
+            {
+                game.world.link_lua_devices(
+                    game.valley.as_ref().map(|v| &v.region),
+                    game.campaign
+                        .as_ref()
+                        .and_then(|c| c.stairs())
+                        .map(|s| s.down),
+                )?;
+            }
             if selection.lua_training {
                 ensure!(
                     game.campaign.is_some() && ids.contains(&"lua_special_attack_demo"),

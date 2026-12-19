@@ -12,13 +12,25 @@ impl World<'_> {
         if let Some(session) = &self.lua_session {
             session.validate_tablets(self, self.items.last_id)?;
             session.validate_remotes(self, self.items.last_id)?;
-            session.check_devices(self.elapsed_moves / 100, |zone, z, p, id| {
-                self.zone_map(zone)
-                    .filter(|m| m.elevation() == z)
-                    .and_then(|m| m.at(p))
-                    .and_then(|c| c.furniture)
-                    .is_some_and(|f| f.id == id)
-            })?;
+            session.check_devices(self)?;
+        }
+        Ok(())
+    }
+    /// Enable a shared directory only for campaigns that price travel
+    /// across regions. Older saves retain their per-map Lua menus.
+    pub fn link_lua_devices(
+        &mut self,
+        valley: Option<&crate::overmap::Overmap>,
+        scenario: Option<Point>,
+    ) -> Result<()> {
+        let Some(session) = &mut self.lua_session else {
+            return Ok(());
+        };
+        let old = session.clone();
+        session.link_devices(valley, scenario);
+        if let Err(error) = self.validate_lua_devices() {
+            self.lua_session = Some(old);
+            return Err(error);
         }
         Ok(())
     }
@@ -69,7 +81,10 @@ impl World<'_> {
             })
             .collect()
     }
-    fn lua_landing(&mut self, dest: Point) -> Result<()> {
+    fn lua_landing(&mut self, zone: &str, dest: Point) -> Result<()> {
+        if zone != self.active_zone() {
+            self.enter_zone_at(zone, None, dest)?;
+        }
         ensure!(
             self.map.standing_cost(dest).is_some()
                 && self.vehicle_at(dest).is_none()
@@ -124,13 +139,9 @@ impl World<'_> {
                 .as_mut()
                 .context("Lua disabled")?
                 .use_device(DeviceUse {
-                    zone: self.active_zone(),
-                    z: self.map.elevation(),
-                    pos: self.player,
-                    now: self.elapsed_moves / 100,
+                    world: self,
                     action,
                     choices,
-                    furniture: cell.furniture.map_or("f_null", |f| f.id.as_str()),
                 })?
         };
         match effect {
@@ -161,7 +172,7 @@ impl World<'_> {
                 next.edit_site(self.player, cell);
                 next.spend_portion(id);
             }
-            DeviceEffect::Jump(_) | DeviceEffect::Status | DeviceEffect::Switch(..) => {
+            DeviceEffect::Jump(..) | DeviceEffect::Status | DeviceEffect::Switch { .. } => {
                 let def = self
                     .item_definition(tool.kind)
                     .context("missing controller")?;
@@ -178,32 +189,17 @@ impl World<'_> {
                     n > 0 && next.change_battery(cell.id, n, false) == Ok(Outcome::Discharged(n)),
                     "failed to discharge controller"
                 );
-                if let DeviceEffect::Switch(ref edits, kj) = effect {
-                    ensure!(
-                        self.grid().is_some_and(|g| g.stored_kj >= u64::from(kj)),
-                        "insufficient grid charge"
-                    );
-                    for (p, id) in edits {
-                        let mut cell = self.map.at(*p).context("invalid remote tile")?;
-                        cell.terrain = self
-                            .map
-                            .catalog()
-                            .terrain(id)
-                            .context("missing remote target")?;
-                        ensure!(
-                            cell.move_cost().is_some()
-                                || (*p != self.player
-                                    && self.npc_in_zone(self.active_zone(), *p).is_none()
-                                    && self.vehicle_at(*p).is_none()
-                                    && !self.zombies.iter().any(|m| m.position == *p)),
-                            "remote target occupied"
-                        );
-                        next.edit_site(*p, cell);
-                    }
-                    next.draw_at(self.player, kj);
+                if let DeviceEffect::Switch {
+                    ref zone,
+                    base,
+                    ref edits,
+                    kj,
+                } = effect
+                {
+                    next.operate_remote(zone, base, edits, kj)?;
                 }
-                if let DeviceEffect::Jump(p) = effect {
-                    next.lua_landing(p)?;
+                if let DeviceEffect::Jump(zone, p) = effect {
+                    next.lua_landing(&zone, p)?;
                 }
             }
         }
@@ -230,11 +226,11 @@ impl World<'_> {
     }
     fn try_lua_revive(&mut self) -> Result<()> {
         let mut next = self.clone();
-        let Some((dest, count)) = next.lua_session.as_mut().context("Lua disabled")?.respawn(
-            self.active_zone(),
-            self.player,
-            self.elapsed_moves / 100,
-        )?
+        let Some((zone, dest, count)) = next
+            .lua_session
+            .as_mut()
+            .context("Lua disabled")?
+            .respawn(self)?
         else {
             return Ok(());
         };
@@ -256,7 +252,7 @@ impl World<'_> {
                 "cannot drop resurrection cost"
             );
         }
-        next.lua_landing(dest)?;
+        next.lua_landing(&zone, dest)?;
         *self = next;
         Ok(())
     }

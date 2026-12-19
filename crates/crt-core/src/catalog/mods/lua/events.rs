@@ -94,6 +94,7 @@ pub(crate) struct Session {
     weather: Arc<[Program]>,
     storage: Storage,
     pub(crate) rpg: Option<RpgProgress>,
+    linked_devices: Option<devices::Origins>,
     messages: VecDeque<String>,
     pub(crate) skills: Arc<[String]>,
     pub(crate) no_practice: bool,
@@ -157,6 +158,7 @@ impl Session {
             programs: programs.into(),
             storage,
             rpg: None,
+            linked_devices: None,
             messages: VecDeque::new(),
         }))
     }

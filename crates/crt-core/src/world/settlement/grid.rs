@@ -142,12 +142,16 @@ impl World<'_> {
     }
 
     pub fn grid_at(&self, at: Point) -> Option<GridPower> {
+        self.grid_in_zone(self.active_zone(), at)
+    }
+
+    pub(crate) fn grid_in_zone(&self, zone: &str, at: Point) -> Option<GridPower> {
         let s = self.settlement.as_ref()?;
         if s.networks.is_some() {
-            return self.native_power(at);
+            return self.native_power(zone, at);
         }
-        Some(self.site()?.power(
-            &self.map,
+        Some(s.zones.get(zone)?.power(
+            self.zone_map(zone)?,
             s.calendar,
             self.elapsed_moves,
             self.environment.as_ref().map(|e| e.seed),
@@ -218,7 +222,7 @@ impl World<'_> {
 
     pub(in crate::world) fn draw_at(&mut self, p: Point, added: u32) {
         if self.has_native_networks() {
-            self.draw_native(p, added);
+            self.draw_native(None, p, added);
         } else {
             self.site_mut().stored_kj -= u64::from(added);
         }

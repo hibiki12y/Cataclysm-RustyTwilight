@@ -262,6 +262,12 @@
   serum both reduce fatigue. Keep all four IV costs signed and check
   the needs bounds after injecting and restoring a rested survivor.
   Exercise the signed cost preview in the client as well as the core.
+- Test linked devices from both ends of a saved map transition. Keep
+  original monsters in the restore template when checking an obstructed
+  landing. Measure grid output on complete five-minute boundaries.
+- Place a deployable beside the survivor in test maps. The carried or
+  adjacent source item and the deployment square are different locations.
+  Confirm a basement destination after crossing the generated staircase.
 - Distinguish an imported tool without a charge count from a newly
   spawned tool. Verify that an empty reader rejects the scan and that a
   charged one pays ten units per book just once across a restart.

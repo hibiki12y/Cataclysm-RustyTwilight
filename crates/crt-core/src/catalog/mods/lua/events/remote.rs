@@ -2,7 +2,7 @@
 //! receives only the bound 24 x 24 terrain window and a grid power budget.
 use super::{
     checked,
-    devices::{messages, DeviceEffect},
+    devices::{messages, DeviceEffect, Projection},
     dispatch, item_use,
     storage::Tripoint,
     Program, Session,
@@ -168,10 +168,30 @@ impl UserData for Window {
         );
     }
 }
-struct Grid {
+pub(super) struct Grid {
     center: Tripoint,
     stored: u64,
-    spent: u32,
+    pub(super) spent: u32,
+}
+impl Grid {
+    /// Only a virtual grid is visible to the callback. The caller checks
+    /// its debit and commits the actual circuit together with the device.
+    pub(super) fn connect(lua: &Lua, center: Tripoint, stored: u64) -> Result<AnyUserData<'_>> {
+        let grid = checked(lua.create_userdata(Grid {
+            center,
+            stored,
+            spent: 0,
+        }))?;
+        checked(lua.set_named_registry_value("crt.grid", grid.clone()))?;
+        let api: Table = checked(lua.globals().raw_get("gapi"))?;
+        checked(api.raw_set(
+            "get_distribution_grid_tracker",
+            checked(
+                lua.create_function(|lua, ()| lua.named_registry_value::<AnyUserData>("crt.grid")),
+            )?,
+        ))?;
+        Ok(grid)
+    }
 }
 impl UserData for Grid {
     fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
@@ -200,15 +220,10 @@ fn install(lua: &Lua) -> mlua::Result<()> {
         "bub_to_abs",
         lua.create_function(|_, p: AnyUserData| Ok(*p.borrow::<Tripoint>()?))?,
     )?;
-    for (name, key) in [
-        ("get_map", "crt.window"),
-        ("get_distribution_grid_tracker", "crt.grid"),
-    ] {
-        api.raw_set(
-            name,
-            lua.create_function(move |lua, ()| lua.named_registry_value::<AnyUserData>(key))?,
-        )?;
-    }
+    api.raw_set(
+        "get_map",
+        lua.create_function(|lua, ()| lua.named_registry_value::<AnyUserData>("crt.window"))?,
+    )?;
     // The mod takes next(act_tiles) as its first endpoint. Lua string hash
     // iteration varies between fresh VMs. Order only this coordinate lookup
     // so the displayed index and the eventual confirmation always agree.
@@ -324,9 +339,29 @@ impl Session {
             .remotes()?
             .remove(&id)
             .context("unbound smart remote")?;
-        ensure!(zone == w.active_zone(), "remote is in another zone");
-        let origin = Tripoint::new(w.player(), w.map().elevation());
+        let map = w.zone_map(&zone).context("unknown remote map")?;
         let center = Tripoint(base.0 * 24 + 12, base.1 * 24 + 12, base.2);
+        // Lua scans the bound OMT using its own local coordinates. Express
+        // the user's absolute position in the same frame for its range test.
+        let (origin, power_at) = if let Some(origins) = self.linked_devices {
+            let coords = Projection { world: w, origins };
+            let here = coords.locate(w.active_zone(), w.player())?;
+            let zero = coords.locate(&zone, Point { x: 0, y: 0 })?;
+            (
+                Tripoint(
+                    here.0.saturating_sub(zero.0),
+                    here.1.saturating_sub(zero.1),
+                    here.2,
+                ),
+                Point {
+                    x: u16::try_from(center.0)?,
+                    y: u16::try_from(center.1)?,
+                },
+            )
+        } else {
+            ensure!(zone == w.active_zone(), "remote is in another zone");
+            (Tripoint::new(w.player(), w.map().elevation()), w.player())
+        };
         let lua = p.start()?;
         checked(install(&lua))?;
         checked(item_use::install_menu(&lua, choices))?;
@@ -334,7 +369,7 @@ impl Session {
         for y in base.1 * 24..base.1 * 24 + 24 {
             for x in base.0 * 24..base.0 * 24 + 24 {
                 if let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) {
-                    if let Some(cell) = w.map().at(Point { x, y }) {
+                    if let Some(cell) = map.at(Point { x, y }) {
                         tiles.insert((i32::from(x), i32::from(y)), cell.terrain.id.clone());
                     }
                 }
@@ -346,13 +381,12 @@ impl Session {
             changes: vec![],
             cost: 0,
         }))?;
-        let grid = checked(lua.create_userdata(Grid {
+        let grid = Grid::connect(
+            &lua,
             center,
-            stored: w.grid().context("missing grid")?.stored_kj,
-            spent: 0,
-        }))?;
+            w.grid_in_zone(&zone, power_at).map_or(0, |g| g.stored_kj),
+        )?;
         checked(lua.set_named_registry_value("crt.window", window.clone()))?;
-        checked(lua.set_named_registry_value("crt.grid", grid.clone()))?;
         let params = checked(lua.create_table())?;
         checked(params.raw_set("pos", origin))?;
         checked(params.raw_set("item", Remote(Some(base))))?;
@@ -376,7 +410,12 @@ impl Session {
         let effect = match answer {
             0 if spent == 0 => DeviceEffect::Cancel,
             1 if spent > 0 && origin.distance(center) <= 24 && origin.2.abs_diff(center.2) <= 2 => {
-                DeviceEffect::Switch(win.changes, spent)
+                DeviceEffect::Switch {
+                    zone,
+                    base: power_at,
+                    edits: win.changes,
+                    kj: spent,
+                }
             }
             _ => anyhow::bail!("invalid smart remote response"),
         };
