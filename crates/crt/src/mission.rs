@@ -262,6 +262,8 @@ impl Start<'_> {
                         })
                         && (save.native_lesson().is_none()
                             || self.campaign_rules >= CampaignRules::NativeTraining)
+                        && save.includes_native_tracker()
+                            == (self.campaign_rules >= CampaignRules::NativeTracker)
                         && save.includes_native_mission_world()
                             == (self.campaign_rules >= CampaignRules::NativeMissionWorld)
                         && save.includes_native_provision()
@@ -777,6 +779,12 @@ impl Start<'_> {
                 }
                 if self.campaign_rules >= CampaignRules::MissionClaims {
                     game.world.enable_mission_claims()?;
+                }
+                if self.campaign_rules >= CampaignRules::NativeTracker {
+                    if let Some(save) = nearby {
+                        game.world
+                            .enable_native_tracker(save.native_tracker_cabin(data, seed)?)?;
+                    }
                 }
             }
             if self.wandering_hordes {

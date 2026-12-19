@@ -26,6 +26,8 @@ mod boarding;
 mod fungus;
 #[path = "bn_world/native_records.rs"]
 mod native_records;
+#[path = "bn_world/native_tracker.rs"]
+mod native_tracker;
 #[path = "bn_world/native_training.rs"]
 mod native_training;
 #[path = "bn_world/private_training.rs"]

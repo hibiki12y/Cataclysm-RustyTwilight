@@ -6,8 +6,8 @@ mod dialogue;
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     community::{
-        ClaimResult, DaveReply, Npc, NpcAction, TeacherSkill, TeacherSpell, TeacherStyle,
-        TrainingOffer,
+        ClaimResult, DaveReply, NativeObjective, Npc, NpcAction, Quest, QuestStatus, TeacherSkill,
+        TeacherSpell, TeacherStyle, TrainingOffer,
     },
     Freshness, World,
 };
@@ -259,7 +259,6 @@ impl CommunityMenu {
             Mission | Accept | Complete | Volunteer | Abandon
         ) {
             if let Some(q) = world.npc_quest_at(npc.id, self.quest_index) {
-                use crt_core::community::QuestStatus;
                 let status = npc
                     .quests()
                     .nth(self.quest_index)
@@ -335,7 +334,7 @@ impl CommunityMenu {
     /// contain its target. Keep the offer readable in that slot.
     pub(crate) fn missing_target(&self, world: &World, npc: &Npc) -> bool {
         npc.quests().nth(self.quest_index).is_some_and(|q| {
-            q.status == crt_core::community::QuestStatus::Offered
+            q.status == QuestStatus::Offered
                 && !world.mission_target_available(npc.id, self.quest_index)
         })
     }
@@ -1037,7 +1036,50 @@ impl Session<'_> {
     }
 }
 
+/// The cabin is a mission marker. A resident's name and badge offer
+/// require a sighting in the current area, even across matching local tiles.
+pub(crate) enum TrackerHint<'a> {
+    Report,
+    Search {
+        cabin: Option<[i32; 3]>,
+        name: Option<&'a str>,
+        badge: bool,
+    },
+}
+
 impl Session<'_> {
+    pub(crate) fn native_tracker_job(&self, q: &Quest) -> bool {
+        q.id == "MISSION_RECRUIT_TRACKER"
+            && q.native_uid.is_some()
+            && self
+                .mission
+                .bn_world()
+                .is_some_and(|save| save.includes_native_tracker())
+    }
+
+    pub(crate) fn tracker_hint(&self, q: &Quest) -> Option<TrackerHint<'_>> {
+        if q.status != QuestStatus::Active || !self.native_tracker_job(q) {
+            return None;
+        }
+        let world = &self.mission.world;
+        let uid = q.native_uid?;
+        let actor = world.native_tracker(uid)?;
+        if matches!(world.native_objective(uid), Some(NativeObjective::Ready)) {
+            return Some(TrackerHint::Report);
+        }
+        let visible =
+            actor.alive() && actor.zone == world.active_zone() && world.can_see(actor.position);
+        Some(TrackerHint::Search {
+            cabin: world.native_tracker_target(uid),
+            name: visible.then_some(actor.name.as_str()),
+            badge: visible
+                && !actor.hostile
+                && actor.quests().any(|job| {
+                    job.id == "MISSION_JOIN_TRACKER" && job.status == QuestStatus::Offered
+                }),
+        })
+    }
+
     pub(crate) fn community_info(&self) -> serde_json::Value {
         use serde_json::json;
         let menu = &self.community;
@@ -1107,8 +1149,25 @@ impl Session<'_> {
                 q.native_uid.is_some()
                     || npc.native_contact.is_some() && world.mission_variables().is_some()
             }) {
+                if self.native_tracker_job(q) {
+                    // A mission definition also contains the mapgen template and
+                    // its exact spawn square. Neither belongs in a journal entry.
+                    if let Some(person) = info["mission"]["goal"]
+                        .get_mut("Person")
+                        .and_then(serde_json::Value::as_object_mut)
+                    {
+                        person.remove("template");
+                        person.remove("at");
+                    }
+                }
                 if let Some(target) = q.native_uid.and_then(|uid| world.native_objective(uid)) {
                     info["native_objective"] = json!(target);
+                    if let Some(TrackerHint::Search { cabin, name, .. }) = self.tracker_hint(q) {
+                        info["native_objective"]["person"]["name"] = json!(name);
+                        if let Some(tile) = cabin {
+                            info["tracker_target"] = json!(tile);
+                        }
+                    }
                 }
                 info["quest"] = json!(q);
                 info["quest_count"] = json!(npc.quests().count());

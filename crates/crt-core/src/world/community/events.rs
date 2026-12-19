@@ -15,6 +15,7 @@ mod pets;
 pub use payment::VolunteerOpinion;
 mod restore;
 mod standing;
+pub(super) mod tracker;
 pub(super) mod tuition;
 pub(in crate::world) use pets::{Pet, PET_SLOT};
 pub use standing::MissionOpinion;
@@ -82,6 +83,8 @@ pub(super) struct EventState {
     private: Option<private::PrivateTraining>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     claims: Option<claims::Claims>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tracker: Option<tracker::Tracker>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -355,6 +358,7 @@ impl World<'_> {
             spell_training: None,
             private: None,
             claims: None,
+            tracker: None,
         };
         for n in &c.state.npcs {
             if let Some(flags) = origin.residents.get(&n.template) {
@@ -547,6 +551,7 @@ fn finish(
     // has not yet been explored. No map or matching resident is fabricated.
     let recruit = events.as_ref().is_some_and(|e| e.claims.is_some())
         && catalog.0.claims.includes(&def.native_goal);
+    let tracker = events.as_ref().is_some_and(|e| e.tracker.is_some());
     let counter = events.and_then(|s| s.next_mission_id.as_mut());
     // clear_mission uses the instance's follow_up, including MISSION_NULL.
     // Without the v132 counter preserve the older template-only behavior.
@@ -577,14 +582,15 @@ fn finish(
     let Some(origin) = origin else { return };
     // An explicit MISSION_NULL or a changed native link supersedes the
     // template. Never replace a source slot, or duplicate its journal entry.
-    let recruit = recruit
-        && matches!(
-            next.goal,
-            Goal::Person {
-                action: super::PersonGoal::Recruit,
-                ..
-            }
-        );
+    let recruit = (tracker && tracker::followup(def, next))
+        || (recruit
+            && matches!(
+                next.goal,
+                Goal::Person {
+                    action: super::PersonGoal::Recruit,
+                    ..
+                }
+            ));
     if (counter.is_none() && saved_link.is_some_and(|id| id != &next.id))
         || (!recruit
             && (!local_goal(&next.goal)

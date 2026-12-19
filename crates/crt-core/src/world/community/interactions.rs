@@ -244,7 +244,7 @@ impl World<'_> {
             .and_then(|n| n.quests().nth(index))
             .is_some_and(|q| {
                 self.mission_definition(&q.id)
-                    .is_some_and(|def| def.target_available(q))
+                    .is_some_and(|def| self.native_offer_available(q, def))
             })
     }
 
@@ -519,7 +519,7 @@ impl World<'_> {
                 ensure!(self.expedition_offer(id), "missing expedition clearance");
                 let def = self.npc_quest(id).context("unknown mission")?;
                 ensure!(
-                    def.goal != Goal::Unsupported && def.target_available(quest),
+                    def.goal != Goal::Unsupported && self.native_offer_available(quest, def),
                     "unsupported mission objective"
                 );
                 if matches!(def.goal, Goal::Assignment(_)) {
@@ -539,7 +539,9 @@ impl World<'_> {
                 }
                 let convoy = def.encounter() == Some(super::Encounter::Convoy);
                 let supplies = def.supplies.clone();
-                if quest.native_uid.is_some()
+                let native = quest.native_uid.is_some();
+                self.issue_tracker(id)?;
+                if native
                     && self
                         .community
                         .as_ref()
@@ -655,6 +657,13 @@ impl World<'_> {
         skills: &BTreeMap<String, u8>,
         kills: bool,
     ) -> Result<()> {
+        if let Some(target) = self.selected_tracker(giver) {
+            ensure!(
+                target.alive() && target.duty == Duty::Follow,
+                "tracker has not joined"
+            );
+            return Ok(());
+        }
         match goal {
             Goal::Item { .. }
                 if self.npc_quest(giver).and_then(|d| d.encounter())

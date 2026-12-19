@@ -150,7 +150,10 @@ impl World<'_> {
             .npcs()
             .filter_map(|n| {
                 let q = n.quest.as_ref()?;
-                if q.status != QuestStatus::Active || q.evidence.is_some() {
+                if q.status != QuestStatus::Active
+                    || q.evidence.is_some()
+                    || self.selected_tracker(n.id).is_some()
+                {
                     return None;
                 }
                 let Goal::Person {
@@ -296,6 +299,9 @@ impl World<'_> {
     }
 
     pub(super) fn objective_met(&self, giver: u32, goal: &Goal) -> bool {
+        if let Some(target) = self.selected_tracker(giver) {
+            return target.alive() && target.duty == Duty::Follow;
+        }
         let evidence = self
             .npc(giver)
             .and_then(|n| n.quest.as_ref())

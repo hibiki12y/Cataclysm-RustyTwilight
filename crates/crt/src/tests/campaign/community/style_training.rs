@@ -88,6 +88,7 @@ pub(super) fn imported_at(
     fs::write(folder.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
     let save = BnSave::load_world(&folder.join("source.sav"), data).unwrap();
     fs::remove_dir_all(folder).unwrap();
+    let save = imported_for_rules(save, campaign_rules);
     let mut game = Start {
         campaign: true,
         seed: Some(42),

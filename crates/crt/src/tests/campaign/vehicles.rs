@@ -40,6 +40,7 @@ fn parked_vehicles(
     fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
     let save = BnSave::load_world(&path, data).unwrap();
     fs::remove_dir_all(root).unwrap();
+    let save = imported_for_rules(save, rules);
     let mut game = Start {
         campaign: true,
         seed: Some(42),

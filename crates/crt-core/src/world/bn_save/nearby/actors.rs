@@ -83,7 +83,7 @@ impl Nearby {
                     .flat_map(|s| [s.weapon.as_slice(), s.worn.as_slice(), s.carried.as_slice()]),
             )
     }
-    fn saved_actor_position(&self, abs: Abs) -> Option<Point> {
+    pub(super) fn saved_actor_position(&self, abs: Abs) -> Option<Point> {
         let p = self.local(abs)?;
         self.chunks
             .iter()

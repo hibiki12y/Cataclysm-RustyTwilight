@@ -195,10 +195,9 @@ fn native_followups_verify_instance_link_and_acceptance_deadline() {
 fn native_followups_old_journal_remains_on_legacy_rules() {
     for (f, expected) in [(doctor(), 1), (uyen_files(), 3)] {
         let mut raw = serde_json::to_value(f.load().unwrap()).unwrap();
-        raw["missions"]
-            .as_object_mut()
-            .unwrap()
-            .remove("next_mission_id");
+        let journal = raw["missions"].as_object_mut().unwrap();
+        journal.remove("native_tracker");
+        journal.remove("next_mission_id");
         let s: BnSave = serde_json::from_value(raw).unwrap();
         assert!(!s.includes_native_followups());
         let mut w = event_start(&s);

@@ -109,6 +109,7 @@ impl State {
                     "invalid expedition contact"
                 );
             }
+            replay.replay_tracker(c, &mut actors, event)?;
             if replay.replay_dave(&c.data, &mut actors, &saved.history[..index], event)? {
                 continue;
             }
@@ -232,7 +233,7 @@ impl State {
                     ensure!(
                         q.status == QuestStatus::Offered
                             && def.goal != Goal::Unsupported
-                            && def.target_available(q),
+                            && replay.can_accept_native(q, def),
                         "duplicate acceptance"
                     );
                     q.status = QuestStatus::Active;
@@ -348,10 +349,12 @@ impl State {
                 && saved.spell_training == replay.spell_training
                 && saved.private == replay.private
                 && saved.claims == replay.claims
+                && saved.tracker == replay.tracker
                 && saved.rewards == replay.rewards,
             "invalid mission variables"
         );
         for (n, expected) in self.npcs.iter().zip(actors) {
+            replay.validate_tracker_actor(c, n)?;
             ensure!(
                 (saved.private.is_none() || n.balance() == expected.balance())
                     && n.completed == expected.completed

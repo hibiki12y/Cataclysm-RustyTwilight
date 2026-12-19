@@ -147,6 +147,9 @@ pub(in crate::world) struct Journal {
     // Older worlds only recognized the avatar's original location.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_mission_world: bool,
+    // Earlier imports retained unassigned trackers as read-only history.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_tracker: bool,
     // Preserve the next unused id, including jobs outside the imported area.
     // The first value beyond i32::MAX means all positive IDs were reserved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -308,7 +311,20 @@ impl Record {
         let Some(def) = def else {
             return Some("unsupported objective");
         };
-        if targeted || !local_goal(&def.goal) {
+        // These two secondary offers acquire their targets on acceptance.
+        // An existing target, step or foreign owner must still pass the
+        // normal active-assignment checks below.
+        let reserved = journal.native_tracker
+            && self.status == Offered
+            && !targeted
+            && matches!(t.target_npc_id, None | Some(-1))
+            && journal.contacts[&t.npc_id].missions.contains(&uid)
+            && matches!(
+                (t.type_id.as_str(), def.native_goal.as_str()),
+                ("MISSION_RECRUIT_TRACKER", "MGOAL_RECRUIT_NPC")
+                    | ("MISSION_KILL_HORDE_MASTER", "MGOAL_KILL_MONSTER")
+            );
+        if !reserved && (targeted || !local_goal(&def.goal)) {
             let assigned = journal.contacts[&t.npc_id].missions_assigned.contains(&uid);
             let local = match &def.goal {
                 Goal::Item { item, count } => {
@@ -500,6 +516,7 @@ impl Journal {
         self.source_kills = Some(kills);
         self.native_targets = true;
         self.native_mission_world = true;
+        self.native_tracker = true;
         let reserved = self
             .contacts
             .values()
@@ -602,7 +619,7 @@ impl Journal {
                     .is_some_and(|id| id != "MISSION_NULL")
                 {
                     warnings.insert(
-                        "BN follow-ups are limited to supported local objectives and existing items.".into(),
+                        "BN follow-ups require a supported objective and the saved items or locations it uses.".into(),
                     );
                 }
                 if status == Active && d.kills != 0 {
@@ -653,6 +670,10 @@ impl Journal {
                 "invalid BN mission id counter"
             );
         }
+        ensure!(
+            !self.native_tracker || (self.native_mission_world && self.next_mission_id.is_some()),
+            "missing BN recruitment baseline"
+        );
         ensure!(
             !self.native_mission_world || self.native_targets,
             "missing BN mission world baseline"
@@ -903,6 +924,10 @@ impl BnSave {
                 .insert(t.type_id.clone());
         }
         Some(origin)
+    }
+
+    pub fn includes_native_tracker(&self) -> bool {
+        self.missions.as_ref().is_some_and(|j| j.native_tracker)
     }
 
     pub fn includes_native_mission_world(&self) -> bool {

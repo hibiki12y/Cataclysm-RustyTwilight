@@ -612,3 +612,14 @@
 - Confirm an imported assignment can be accepted in the selected
   slot before offering an action. Keep the narrative readable if the
   original save does not contain the target.
+- When comparing two snapshots of the same package version, give each
+  source tree its own Cargo target directory. Copied files can keep old
+  timestamps, causing Cargo to reuse a client from the other tree. Check
+  the changed behavior in the actual binary before trusting replay results.
+- Accepting the tracker’s badge job makes the recruit follow immediately.
+  Report to the original giver before handing over the badge, then check
+  both jobs and the next unused mission ID after restarting.
+- When adding a versioned BN journal marker, update the teacher and
+  parked vehicle fixtures in `tests/campaign.rs` for older campaigns.
+  Check both paths with the original rules and with the current defaults.
+  Keep the production check for mixed marker versions in place.

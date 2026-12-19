@@ -163,11 +163,13 @@ impl World<'_> {
                 self.validate_native_jobs(source, n, &mut recipes, saved)?;
                 continue;
             }
+            let badge = saved.tracker_badge(n.id);
             ensure!(
                 n.other_quests.is_empty()
                     && n.quest
                         .as_ref()
-                        .map_or(true, |q| q.native_uid.is_none() && q.followup_of.is_none()),
+                        .map_or(badge.is_none(), |q| q.native_uid == badge
+                            && q.followup_of.is_none()),
                 "unexpected BN mission instance"
             );
             let mut expected = template.mission.as_ref();

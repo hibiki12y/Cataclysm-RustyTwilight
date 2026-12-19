@@ -781,6 +781,50 @@ def unfinished_hunt(world):
     overmap(world, npcs=[giver])
 
 
+def tracker(world):
+    """The next free id belongs to a gunslinger who is not on the map yet."""
+    character(
+        world / "test.sav",
+        (2410, 2411, 0),
+        turn=43200,
+        followers=[2],
+        worn=[item("jacket_leather")],
+        inv=[item("badge_deputy")],
+    )
+    job = dict(
+        uid=3,
+        type_id="MISSION_RECRUIT_TRACKER",
+        npc_id=2,
+        player_id=-1,
+        status="yet_to_start",
+        deadline=0,
+        value=70000,
+        target=[-(2**31)] * 3,
+        target_npc_id=-1,
+        follow_up="MISSION_KILL_HORDE_MASTER",
+    )
+    write(world / "master.gsav", dict(next_mission_id=4, active_missions=[job]))
+    hunter = dict(
+        id=2,
+        name="Hunter",
+        abs_pos=[2409, 2411, 0],
+        my_fac="your_followers",
+        myclass="NC_SCAVENGER",
+        attitude=3,
+        str_max=9,
+        inv=[],
+        chatbin=dict(
+            first_topic="TALK_NPC_EVAC_SURVIVOR", missions=[3], mission_selected=3
+        ),
+        body=dict(torso=dict(hp_cur=82, hp_max=82)),
+    )
+    layers = [[["field", 180 * 180]]] * 21
+    tile = 100 * 180 + 100
+    layers[10] = [["field", tile], ["cabin_north", 1], ["field", 180 * 180 - tile - 1]]
+    write(world / "o.0.0", dict(layers=layers, npcs=[hunter]))
+    submap(world)
+
+
 def doctor(world):
     """Only the first of the doctor's two files belongs to mission 7."""
     native_job(
@@ -1352,6 +1396,7 @@ def main():
         followup(dest / "followup")
         hunted(dest / "hunt")
         unfinished_hunt(dest / "unfinished_hunt")
+        tracker(dest / "tracker")
         doctor(dest / "doctor")
         empty_pockets(dest / "empty_pockets")
         saved_lesson(dest / "recover_lesson", recovery=True)

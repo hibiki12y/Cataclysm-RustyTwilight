@@ -55,6 +55,7 @@ CASES = {
     "empty_pockets": ('"a', ".", ["--seed", "42"]),
     "hunt": ('"m', "c.", ["--seed", "42"]),
     "unfinished_hunt": ('"!', '."l', ["--seed", "42"]),
+    "tracker": ('"a."m', '""]a."c."]c."n', ["--seed", "317"]),
     "workstation": ('"e.', '"c.', ["--seed", "42"]),
     "border": ('g>d"e.', "a" * 61 + '"c.', ["--seed", "42"]),
     "residents": ("..", "..", ["--seed", "2"]),
@@ -1082,6 +1083,29 @@ def check_world(binary, data, directory, source):
             and initial["bn_import"]["missions"] == continued["bn_import"]["missions"]
         ):
             raise RuntimeError("the doctor's second assignment or payment changed")
+    if name == "tracker":
+        hunter, tracker = continued["npcs"]
+        offer = continued["community"]["quest"]
+        if not (
+            initial["community"]["tracker_target"] == [100, 100, 0]
+            and initial["community"]["quest"]["native_uid"] == 3
+            and initial["npcs"][1]["template"] == "tracker_gunslinger"
+            and initial["npcs"][1]["duty"] == "guard"
+            and initial["npcs"][1]["quest"]["status"] == "offered"
+            and initial["inventory"]["badge_deputy"] == 1
+            and "badge_deputy" not in continued["inventory"]
+            and hunter["duty"] == tracker["duty"] == "follow"
+            and hunter["credit"] == tracker["credit"] == 0
+            and hunter["quest"]["status"] == tracker["quest"]["status"] == "completed"
+            and hunter["quest"]["native_uid"] == 3
+            and tracker["quest"]["native_uid"] == 4
+            and offer["native_uid"] == 5
+            and offer["followup_of"] == 3
+            and offer["id"] == "MISSION_KILL_HORDE_MASTER"
+            and offer["status"] == "offered"
+            and continued["elapsed_moves"] == 400
+        ):
+            raise RuntimeError("the cabin recruit, badge or follow-up changed")
     if name == "unfinished_hunt":
         npc = continued["npcs"][0]
         trial = continued["community_report"]["claim"]

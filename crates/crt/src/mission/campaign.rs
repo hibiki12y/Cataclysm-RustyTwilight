@@ -184,8 +184,9 @@ pub enum CampaignRules {
     FungalInfection,
     VehicleCables,
     TankLiquids,
-    #[default]
     MissionClaims,
+    #[default]
+    NativeTracker,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

@@ -1,6 +1,7 @@
 mod campaign;
 mod combat;
 mod community;
+pub(crate) use community::TrackerHint;
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};
 mod crafting;
 pub use crafting::CraftMenu;

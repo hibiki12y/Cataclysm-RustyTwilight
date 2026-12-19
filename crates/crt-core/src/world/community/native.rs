@@ -52,7 +52,7 @@ enum Event {
     Analysis(u64),
 }
 
-fn resident(n: &Npc, id: i32) -> bool {
+pub(super) fn resident(n: &Npc, id: i32) -> bool {
     n.native_contact.is_some()
         && n.template
             .strip_prefix("bn_resident_")
@@ -72,7 +72,7 @@ fn download(log: &[Action]) -> Option<u64> {
 }
 
 impl World<'_> {
-    fn target(&self, uid: i32) -> Option<&NativeTarget> {
+    pub(super) fn target(&self, uid: i32) -> Option<&NativeTarget> {
         match self.community.as_ref()?.data.0.native_reports.get(&uid)? {
             NativeReport::Target(t) => Some(t),
             _ => None,
@@ -89,6 +89,16 @@ impl World<'_> {
     pub fn native_objective(&self, uid: i32) -> Option<NativeObjective<'_>> {
         use NativeObjective as O;
         use NativeTarget::*;
+        if let Some(n) = self.native_tracker(uid) {
+            return Some(if n.alive() && n.duty == Duty::Follow {
+                O::Ready
+            } else {
+                O::Person {
+                    action: PersonGoal::Recruit,
+                    name: &n.name,
+                }
+            });
+        }
         let Some((_, _, target)) = self.jobs().find(|(id, _, _)| *id == uid) else {
             // An additional offer is never the primary quest slot. Check
             // its own item or counter instead of the completed parent's.

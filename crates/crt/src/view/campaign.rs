@@ -12,7 +12,7 @@ use super::{
     valley::{arrow, offset},
     Guide, Language, View, AMBER, DIM, MINT, PALE, RUST, SIDEBAR_COLS, WATER,
 };
-use crate::controls::Session;
+use crate::controls::{Session, TrackerHint};
 use crate::mission::{Mission, SIDES};
 
 pub(super) struct Exit {
@@ -327,32 +327,52 @@ impl View {
         let here = game.region_coord();
         let player = game.world.player();
         if let Some(save) = game.bn_world() {
+            let tracker = game
+                .world
+                .npcs()
+                .flat_map(|n| n.quests())
+                .filter_map(|q| session.tracker_hint(q))
+                .min_by_key(|hint| matches!(hint, TrackerHint::Report));
+            let cabin = match &tracker {
+                Some(TrackerHint::Search { cabin, .. }) => *cabin,
+                _ => None,
+            };
+            let title = tracker.as_ref().map_or_else(String::new, |hint| {
+                let mark = if cabin.is_some() { "* " } else { "" };
+                let text = format!("{mark}{}", self.language.tracker_goal(hint));
+                self.paint(AMBER, fit_name(&text, usize::from(cols)))
+            });
             let mut lines = vec![
                 self.paint(RUST, fit_name(&self.region_title(game), usize::from(cols))),
-                String::new(),
+                title,
             ];
             let width = (usize::from(cols) / 5).clamp(3, 20);
             for y in 0..5 {
                 let mut line = String::new();
                 for x in 0..5 {
                     let selected = (x, y) == (player.x / 24, player.y / 24);
-                    let label = save
-                        .terrain_on_map(
-                            Point {
-                                x: x * 24,
-                                y: y * 24,
-                            },
-                            game.world.map(),
-                        )
-                        .unwrap_or("?");
-                    let cell = format!(
-                        "{}{}",
-                        if selected { '@' } else { ' ' },
-                        fit_name(label, width - 1)
-                    );
-                    line.push_str(
-                        &self.paint(if selected { AMBER } else { MINT }, padded(&cell, width)),
-                    );
+                    let at = Point {
+                        x: x * 24,
+                        y: y * 24,
+                    };
+                    let label = save.terrain_on_map(at, game.world.map()).unwrap_or("?");
+                    let target = cabin.is_some_and(|tile| {
+                        game.world
+                            .map()
+                            .absolute_position(at)
+                            .is_some_and(|[x, y, z]| {
+                                tile == [x.div_euclid(24), y.div_euclid(24), z]
+                            })
+                    });
+                    let marker = match (selected, target) {
+                        (true, true) => "@*",
+                        (true, false) => "@",
+                        (false, true) => "*",
+                        _ => " ",
+                    };
+                    let cell = format!("{marker}{}", fit_name(label, width - marker.len()));
+                    let color = if selected || target { AMBER } else { MINT };
+                    line.push_str(&self.paint(color, padded(&cell, width)));
                 }
                 lines.push(line);
             }

@@ -189,6 +189,7 @@ enum Revision {
     VehicleCables,
     TankLiquids,
     MissionClaims,
+    NativeTracker,
 }
 
 impl Revision {
@@ -356,6 +357,7 @@ impl Revision {
             "0.169.0" => Self::VehicleCables,
             "0.170.0" => Self::TankLiquids,
             "0.171.0" => Self::MissionClaims,
+            "0.172.0" => Self::NativeTracker,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -882,6 +884,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::VehicleCables => Revision::VehicleCables,
             CampaignRules::TankLiquids => Revision::TankLiquids,
             CampaignRules::MissionClaims => Revision::MissionClaims,
+            CampaignRules::NativeTracker => Revision::NativeTracker,
         };
         ensure!(
             introduced <= revision,

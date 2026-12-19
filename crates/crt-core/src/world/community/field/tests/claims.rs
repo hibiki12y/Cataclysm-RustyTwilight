@@ -16,6 +16,29 @@ fn rules(w: &mut World<'_>, save: Option<&BnSave>, seed: u64) {
 }
 
 fn native(seed: u64, aggression: i8, anger: i32, kills: u32) -> World<'static> {
+    let player = json!({"turn":43200,"player":{"id":1,"name":"Explorer","abs_pos":[2404,2400,0],
+        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,"active_mission":7,
+        "active_missions":[7],"skills":{"speech":2}},"active_monsters":[],
+        "kill_tracker":{"kills":{"mon_zombie":kills+16}}});
+    let master = json!({"next_mission_id":8,"active_missions":[{"uid":7,"type_id":ZOMBIES,
+        "npc_id":2,"player_id":1,"status":"in_progress","value":250000,"deadline":0,"monster_species":"ZOMBIE",
+        "monster_kill_goal":100,"kill_count_to_reach":116,"target":[109,103,0],"follow_up":TRACKER}]});
+    let region = json!({"layers":vec![json!([["field",32400]]);21],"npcs":[{"id":2,
+        "name":"Neighbor","abs_pos":[2403,2400,0],"my_fac":"no_faction","myclass":"NC_SCAVENGER",
+        "attitude":1,"str_max":9,"int_max":8,"per_max":8,"skills":{"speech":2},
+        "op_of_u":{"trust":5,"value":0,"fear":0,"anger":anger,"owed":97},
+        "personality":{"aggression":aggression},"inv":[],"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR",
+        "missions_assigned":[7],"mission_selected":7},"body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
+    imported(&fixture(player, master, region), seed)
+}
+
+mod tracker;
+
+fn fixture(
+    player: serde_json::Value,
+    master: serde_json::Value,
+    region: serde_json::Value,
+) -> BnSave {
     use std::{
         fs,
         sync::atomic::{AtomicUsize, Ordering},
@@ -30,28 +53,9 @@ fn native(seed: u64, aggression: i8, anger: i32, kills: u32) -> World<'static> {
     let write = |name: &str, value: serde_json::Value| {
         fs::write(root.join(name), format!("# version 30\n{value}")).unwrap();
     };
-    write(
-        "test.sav",
-        json!({"turn":43200,"player":{"id":1,"name":"Explorer","abs_pos":[2404,2400,0],
-        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,"active_mission":7,
-        "active_missions":[7],"skills":{"speech":2}},"active_monsters":[],
-        "kill_tracker":{"kills":{"mon_zombie":kills+16}}}),
-    );
-    write(
-        "master.gsav",
-        json!({"next_mission_id":8,"active_missions":[{"uid":7,"type_id":ZOMBIES,
-        "npc_id":2,"player_id":1,"status":"in_progress","value":250000,"deadline":0,"monster_species":"ZOMBIE",
-        "monster_kill_goal":100,"kill_count_to_reach":116,"target":[109,103,0],"follow_up":TRACKER}]}),
-    );
-    write(
-        "o.0.0",
-        json!({"layers":vec![json!([["field",32400]]);21],"npcs":[{"id":2,
-        "name":"Neighbor","abs_pos":[2403,2400,0],"my_fac":"no_faction","myclass":"NC_SCAVENGER",
-        "attitude":1,"str_max":9,"int_max":8,"per_max":8,"skills":{"speech":2},
-        "op_of_u":{"trust":5,"value":0,"fear":0,"anger":anger,"owed":97},
-        "personality":{"aggression":aggression},"inv":[],"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR",
-        "missions_assigned":[7],"mission_selected":7},"body":{"torso":{"hp_cur":83,"hp_max":87}}}]}),
-    );
+    write("test.sav", player);
+    write("master.gsav", master);
+    write("o.0.0", region);
     fs::create_dir_all(root.join("maps/3.3.0")).unwrap();
     fs::write(
         root.join("maps/3.3.0/100.100.0.map"),
@@ -61,13 +65,17 @@ fn native(seed: u64, aggression: i8, anger: i32, kills: u32) -> World<'static> {
     let d = &data().data;
     let parsed = BnSave::load_world(&root.join("test.sav"), d);
     fs::remove_dir_all(root).unwrap();
-    let save = parsed.unwrap();
+    parsed.unwrap()
+}
+
+fn imported(save: &BnSave, seed: u64) -> World<'static> {
+    let d = &data().data;
     let mut w = save.build_nearby(d).unwrap();
-    w.import_bn_save(&save).unwrap();
+    w.import_bn_save(save).unwrap();
     w.enable_vehicles(d.vehicle_catalog().unwrap(), save.calendar())
         .unwrap();
     save.populate_nearby(&mut w).unwrap();
-    rules(&mut w, Some(&save), seed);
+    rules(&mut w, Some(save), seed);
     w.enable_mission_claims().unwrap();
     w
 }

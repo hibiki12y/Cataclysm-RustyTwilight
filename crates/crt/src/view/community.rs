@@ -1,7 +1,7 @@
 //! Show the exact physical trade row and faction balance before an action.
 
 use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
-use crate::controls::{CommunityInput, CommunityMenu, Session};
+use crate::controls::{CommunityInput, CommunityMenu, Session, TrackerHint};
 use crate::mission::Mission;
 use crt_core::{
     community::{
@@ -81,6 +81,37 @@ impl Language {
             QuestStatus::Completed => self.text("완료", "Complete"),
             QuestStatus::Failed => self.text("실패", "Failed"),
         }
+    }
+
+    pub(super) fn tracker_goal(self, hint: &TrackerHint<'_>) -> String {
+        let TrackerHint::Search { cabin, name, badge } = hint else {
+            return self
+                .text(
+                    "추적자 합류 · 보고 가능",
+                    "Tracker recruited · Report ready",
+                )
+                .into();
+        };
+        let action = if *badge {
+            self.text("배지 의뢰 수락", "Accept badge job")
+        } else {
+            self.text("추적자 영입", "Recruit tracker")
+        };
+        let mut goal = match cabin {
+            Some([x, y, z]) => format!(
+                "{} OMT ({x},{y}) Z{z:+}  {action}",
+                self.text("산장", "Cabin")
+            ),
+            None => action.to_owned(),
+        };
+        if let Some(name) = name {
+            let label = match *name {
+                "tracker_gunslinger" => self.text("추적자", "Tracker"),
+                name => name,
+            };
+            goal.push_str(&format!(" · {label}"));
+        }
+        goal
     }
 
     fn native_goal(self, objective: &NativeObjective<'_>) -> String {
@@ -1375,10 +1406,15 @@ impl View {
                         )
                     });
                     let native = q.native_uid.and_then(|uid| world.native_objective(uid));
-                    let mut goal = native.as_ref().map_or_else(
-                        || lang.mission_goal(&def.goal, q.kills, def.kills),
-                        |t| lang.native_goal(t),
-                    );
+                    let mut goal = if let Some(hint) = session.tracker_hint(q) {
+                        lang.tracker_goal(&hint)
+                    } else if session.native_tracker_job(q) {
+                        tr("추적자 영입", "Recruit tracker").into()
+                    } else if let Some(target) = &native {
+                        lang.native_goal(target)
+                    } else {
+                        lang.mission_goal(&def.goal, q.kills, def.kills)
+                    };
                     let underground = session.mission.campaign.as_ref().and_then(|campaign| {
                         let target = def.encounter_map()?;
                         let name = match target {

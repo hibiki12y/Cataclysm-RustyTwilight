@@ -466,9 +466,12 @@ impl World<'_> {
         self.spawn_npc_seeded(template, at, self.combat.0)
     }
     fn spawn_npc_seeded(&mut self, template: &str, at: Point, seed: u64) -> Result<u32> {
+        self.spawn_npc_on(template, at, seed, self.active_zone().to_owned())
+    }
+    fn spawn_npc_on(&mut self, template: &str, at: Point, seed: u64, zone: String) -> Result<u32> {
         let c = self.community.as_ref().context("community disabled")?;
         ensure!(
-            c.state.npcs.len() < MAX_NPCS && self.npc_square_free(at),
+            c.state.npcs.len() < MAX_NPCS && self.spawn_square_free(&zone, at),
             "blocked NPC position"
         );
         let rule = c
@@ -477,7 +480,9 @@ impl World<'_> {
             .get(template)
             .context("unknown NPC template")?;
         let class = &c.data.classes()[&rule.class];
-        let faction_id = c.state.initial_faction(rule, &self.map);
+        let faction_id = c
+            .state
+            .initial_faction(rule, self.zone_map(&zone).context("missing NPC zone")?);
         let faction = c
             .data
             .factions()
@@ -515,7 +520,7 @@ impl World<'_> {
             id,
             template: template.into(),
             name: rule.name.clone(),
-            zone: self.active_zone().into(),
+            zone,
             faction: faction_id.to_owned(),
             position: at,
             hp: 60 + 3 * strength,

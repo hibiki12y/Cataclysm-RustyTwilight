@@ -1,7 +1,14 @@
 //! Restore a pending step only when the same native target is actually loaded.
 use super::super::consoles::Operation;
 use super::{BnSave, MissionDefinition, NativeReport, Record};
-use crate::{character::StartingItem, community::NativeTarget};
+use crate::{
+    character::StartingItem,
+    community::{Goal, NativeTarget, PersonGoal},
+    random::Random,
+    Catalog,
+};
+use anyhow::Result;
+use std::collections::BTreeMap;
 
 fn tagged(row: &StartingItem, uid: i32, file: &str) -> bool {
     row.mission_uid == Some(uid) && row.id == file && row.container.is_none()
@@ -15,6 +22,106 @@ pub(super) fn matches_terrain(terrain: &str, wanted: &str) -> bool {
         || ["_north", "_south", "_east", "_west"]
             .iter()
             .any(|suffix| terrain.strip_suffix(suffix) == Some(wanted))
+}
+
+impl BnSave {
+    /// Only reveal the original overmap marker of an assigned tracker.
+    /// The recruit may already have followed the survivor away from it.
+    pub(in crate::world) fn native_tracker_destinations(&self) -> BTreeMap<i32, [i32; 3]> {
+        let Some(journal) = self.missions.as_ref().filter(|j| j.native_tracker) else {
+            return BTreeMap::new();
+        };
+        journal
+            .records
+            .iter()
+            .filter_map(|(&uid, record)| {
+                let terms = &record.terms;
+                let tile = terms.target?;
+                (record.status == super::QuestStatus::Active
+                    && record.read_only.is_none()
+                    && terms.type_id == "MISSION_RECRUIT_TRACKER"
+                    && terms.target_npc_id.is_some_and(|id| id > 0)
+                    && self
+                        .saved_surface_sites("cabin")
+                        .any(|(_, site)| site == tile))
+                .then_some((uid, tile))
+            })
+            .collect()
+    }
+
+    /// A label obtained from an adjacent overmap does not imply the
+    /// underlying squares were saved. Require at least one real submap.
+    fn saved_surface_sites<'a>(
+        &'a self,
+        terrain: &'a str,
+    ) -> impl Iterator<Item = (&'a super::super::Nearby, [i32; 3])> + 'a {
+        self.native_areas()
+            .filter(|a| a.origin[2] == 0)
+            .flat_map(move |area| {
+                area.actors.labels.iter().filter_map(move |(&key, id)| {
+                    let (dx, dy) = (key % 5, key / 5);
+                    if !matches_terrain(id, terrain)
+                        || !area
+                            .chunks
+                            .iter()
+                            .any(|c| c.at.x / 24 == u16::from(dx) && c.at.y / 24 == u16::from(dy))
+                    {
+                        return None;
+                    }
+                    let tx = area.origin[0].div_euclid(24) + i32::from(dx);
+                    let ty = area.origin[1].div_euclid(24) + i32::from(dy);
+                    Some((area, [tx, ty, 0]))
+                })
+            })
+    }
+
+    /// Resolve the nearest saved cabin from the imported survivor's overmap
+    /// tile. A terrain label alone cannot supply the 12×12 submap containing
+    /// the actor. Draw ties on a separate stream so no combat rolls move.
+    pub fn native_tracker_cabin(&self, data: &Catalog, seed: u64) -> Result<Option<[i32; 3]>> {
+        let Some([x, y, _]) = self.position().filter(|_| self.includes_native_tracker()) else {
+            return Ok(None);
+        };
+        let rules = data.community_catalog()?;
+        let Some(Goal::Person {
+            action: PersonGoal::Recruit,
+            template,
+            map,
+            at,
+            site: None,
+        }) = rules
+            .missions()
+            .get("MISSION_RECRUIT_TRACKER")
+            .map(|d| &d.goal)
+        else {
+            return Ok(None);
+        };
+        if template != "tracker_gunslinger" || map != "cabin" {
+            return Ok(None);
+        }
+        let mut nearest = Vec::new();
+        let mut range = u32::MAX;
+        for (area, [tx, ty, _]) in self.saved_surface_sites(map) {
+            let distance = tx
+                .abs_diff(x.div_euclid(24))
+                .max(ty.abs_diff(y.div_euclid(24)));
+            let point = [tx * 24 + i32::from(at.x), ty * 24 + i32::from(at.y), 0];
+            if distance > range || area.saved_actor_position(point).is_none() {
+                continue;
+            }
+            if distance < range {
+                nearest.clear();
+                range = distance;
+            }
+            nearest.push(point);
+        }
+        if nearest.is_empty() {
+            return Ok(None);
+        }
+        nearest.sort_unstable();
+        let mut rng = Random(seed ^ 0x7472_6163_6b65_7200);
+        Ok(Some(nearest[rng.below(nearest.len() as u64) as usize]))
+    }
 }
 
 impl Record {

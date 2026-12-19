@@ -91,6 +91,7 @@ impl World<'_> {
         let catalog = self.map.catalog();
         let mut rules = (*catalog.community_catalog()?.standard().0).clone();
         rules.native_provision = save.includes_native_provision();
+        rules.native_tracker_destinations = save.native_tracker_destinations();
         if let Some(j) = journal {
             for (uid, id, proof) in j.check_catalog(catalog, save)? {
                 rules

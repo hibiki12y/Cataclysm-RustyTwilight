@@ -10,6 +10,25 @@ use super::*;
 use crate::mission::Start;
 use crt_core::{overmap::RegionCoord, Direction, MapLibrary};
 
+/// Teacher and vehicle tests also replay older campaigns. Construct the
+/// journal those clients wrote, keeping the live loader strict about
+/// markers that belong to later revisions.
+fn imported_for_rules(
+    save: crt_core::BnSave,
+    rules: crate::mission::CampaignRules,
+) -> crt_core::BnSave {
+    use crate::mission::CampaignRules;
+    let mut source = serde_json::to_value(save).unwrap();
+    let journal = source["missions"].as_object_mut().unwrap();
+    if rules < CampaignRules::NativeTracker {
+        assert_eq!(
+            journal.remove("native_tracker"),
+            Some(serde_json::Value::Bool(true))
+        );
+    }
+    serde_json::from_value(source).unwrap()
+}
+
 fn checkout() -> &'static (Catalog, MapLibrary) {
     static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
     DATA.get_or_init(|| {

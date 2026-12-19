@@ -159,6 +159,8 @@ pub(super) struct Rules {
     pub missions: BTreeMap<String, MissionDefinition>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub native_reports: BTreeMap<i32, super::NativeReport>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub native_tracker_destinations: BTreeMap<i32, [i32; 3]>,
     pub greetings: BTreeMap<String, String>,
     #[serde(skip)]
     pub mission_snippets: BTreeMap<String, String>,
