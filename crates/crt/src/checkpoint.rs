@@ -140,6 +140,7 @@ enum Revision {
     RobofacConvoy,
     Photonics,
     Anomaly,
+    GunWear,
 }
 
 impl Revision {
@@ -258,6 +259,7 @@ impl Revision {
             "0.119.0" => Self::RobofacConvoy,
             "0.120.0" => Self::Photonics,
             "0.121.0" => Self::Anomaly,
+            "0.122.0" => Self::GunWear,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -733,6 +735,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::RobofacConvoy => Revision::RobofacConvoy,
             CampaignRules::Photonics => Revision::Photonics,
             CampaignRules::Anomaly => Revision::Anomaly,
+            CampaignRules::GunWear => Revision::GunWear,
         };
         ensure!(
             introduced <= revision,

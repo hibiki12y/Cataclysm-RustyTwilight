@@ -21,7 +21,9 @@ struct Change {
 impl<'a> World<'a> {
     pub(in crate::world) fn gun_mod_rules(&self) -> crate::catalog::GunModRules {
         use crate::catalog::GunModRules;
-        if self.gun_reliability_enabled() {
+        if self.gun_wear_enabled() {
+            GunModRules::Wear
+        } else if self.gun_reliability_enabled() {
             GunModRules::Reliability
         } else if self.burst_fire_enabled() {
             GunModRules::Burst

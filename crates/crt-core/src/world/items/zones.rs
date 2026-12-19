@@ -43,6 +43,9 @@ impl Items {
                 (first + offset, batch)
             })
             .collect();
+        // Generated ammunition, magazines and factory parts belong to the
+        // incoming ground ids and must be shifted exactly once with them.
+        self.ammo.import_ground(incoming.ammo, offset);
         self.last_id = last;
         self.quantities = quantities;
         Ok(Ground {

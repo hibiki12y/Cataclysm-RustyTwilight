@@ -1,5 +1,8 @@
 //! Compare Rust behavior with the BN test executable. Run from the root via `just crt-compare`.
 
+#[path = "compare_bn/firearms.rs"]
+mod firearms;
+
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -52,6 +55,7 @@ struct Reference {
     injuries: BTreeMap<String, Value>,
     combat: BTreeMap<String, Value>,
     ranged: BTreeMap<String, Value>,
+    firearms: BTreeMap<String, Value>,
     calendar: Vec<Value>,
     training: Vec<Value>,
     recipes: BTreeMap<String, Value>,
@@ -2801,6 +2805,7 @@ fn main() -> Result<()> {
     compare_injuries(&data, &reference.injuries)?;
     compare_combat(&data, &reference.combat)?;
     compare_ranged(&data, &reference.ranged)?;
+    firearms::compare(&data, &reference.firearms)?;
     compare_item_access(&data, &reference.item_access)?;
     compare_carry(&data, &reference.carry)?;
     compare_containers(&data, &reference.containers)?;
@@ -2826,7 +2831,7 @@ fn main() -> Result<()> {
     let squares = compare_maps(&data, &maps, &reference)?;
     let spawns = compare_spawns(&data, &maps, reference.spawns)?;
     println!(
-        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {modifiers} timed effect modifiers, {symptoms} symptom fields, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} calendar readings, {} food and drink definitions, {} skill and focus checks, {creation} character checks, {recipes} recipe fields, {dismantling} disassembly fields, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
+        "Matched BN on {} terrain, {} furniture, {} zombie stats, {} monster fields and reactions, {} monster drop checks, {modifiers} timed effect modifiers, {symptoms} symptom fields, {} item stats, {} inherited item fields, {} survivor stats, {} movement stats, {} injury checks, {} typed combat checks, {} ranged checks, {} firearm checks, {} calendar readings, {} food and drink definitions, {} skill and focus checks, {creation} character checks, {recipes} recipe fields, {dismantling} disassembly fields, {} item access checks, {} carrying stats, {} container stats, {} battery stats, {} weapon damage checks, {} glove and shield checks, {} burden stats, {} hit weights, {} lines, {} steps, {squares} map squares and {spawns} item or monster placements.",
         reference.terrain.len(),
         reference.furniture.len(),
         reference.zombies.values().map(BTreeMap::len).sum::<usize>(),
@@ -2839,6 +2844,7 @@ fn main() -> Result<()> {
         reference.injuries.len(),
         reference.combat.len(),
         reference.ranged.len(),
+        reference.firearms.len(),
         reference.calendar.len(),
         reference.food.len(),
         reference.training.len(),

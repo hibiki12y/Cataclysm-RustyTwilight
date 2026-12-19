@@ -245,10 +245,13 @@ impl World<'_> {
                 break;
             }
             let wear = event.damage;
+            let previous = event.attachment;
             if !self.check_gun(shot.ammo, &mut event) {
                 break;
             }
-            if event.damage > wear {
+            if event.damage > wear
+                || (event.attachment != previous && event.attachment.is_some_and(|p| p.destroyed))
+            {
                 shot.stats = self.loaded_shot(event.weapon).expect("loaded gun");
             }
             let Some(ammo) = self.consume_round() else {
@@ -268,7 +271,8 @@ impl World<'_> {
             hits += u16::from(self.fire_shell(target, &shot, event.fired == 0));
             event.fired += 1;
         }
-        if event.failure.is_some() || event.cycled || event.damage > 0 {
+        if event.failure.is_some() || event.cycled || event.damage > 0 || event.attachment.is_some()
+        {
             self.ranged_state().gun_event = Some(event);
         }
         if event.fired == 0 {

@@ -37,6 +37,7 @@ enum Target {
 struct Entry {
     target: Target,
     modifiers: Box<[Target]>,
+    firearm: Option<Box<super::GunModifier>>,
     // Only the optional character loader retains packaging, ammo and charges.
     outfit: Option<Box<Value>>,
     probability: u32,
@@ -45,6 +46,8 @@ struct Entry {
 
 #[derive(Debug, Default)]
 struct Group {
+    ammo: u8,
+    magazine: u8,
     collection: bool,
     entries: Vec<Entry>,
     total: u64,
@@ -73,6 +76,21 @@ fn list<'a>(value: &'a Value, name: &str) -> Result<&'a [Value]> {
 }
 
 impl Entry {
+    fn inherit(&mut self, ammo: u8, magazine: u8) {
+        if ammo == 0 && magazine == 0 {
+            return;
+        }
+        if let Target::Inline(group) = &mut self.target {
+            for entry in &mut group.entries {
+                entry.inherit(ammo, magazine);
+            }
+        } else {
+            let rule = self.firearm.get_or_insert_with(Default::default);
+            rule.ammo = ammo;
+            rule.magazine = magazine;
+        }
+    }
+
     /// These ids belong to the generated item, so validate them without dropping extra
     /// loose items on the map. Only contents can combine several item and group ids.
     fn modifiers(value: &Value) -> Result<Box<[Target]>> {
@@ -180,6 +198,7 @@ impl Entry {
         Ok(Some(Self {
             target,
             modifiers: Self::modifiers(value)?,
+            firearm: super::GunModifier::read(value).map(Box::new),
             outfit: details,
             probability: probability as u32,
             count,
@@ -216,6 +235,7 @@ impl Group {
                 if self.collection {
                     entry.probability = entry.probability.min(100);
                 }
+                entry.inherit(self.ammo, self.magazine);
                 self.total += u64::from(entry.probability);
                 self.entries.push(entry);
             }
@@ -261,6 +281,8 @@ impl Group {
             .unwrap_or(false);
         let mut group = previous.filter(|_| !purge).unwrap_or_else(|| Self {
             collection,
+            ammo: value["ammo"].as_u64().unwrap_or(0) as u8,
+            magazine: value["magazine"].as_u64().unwrap_or(0) as u8,
             ..Self::default()
         });
         ensure!(
@@ -329,6 +351,11 @@ impl ItemGroups {
     pub(crate) fn migrate(&mut self, edits: &[(String, String)]) {
         fn apply(group: &mut Group, ids: &BTreeMap<&str, &str>) {
             for entry in &mut group.entries {
+                if let Some(id) = entry.firearm.as_mut().and_then(|r| r.ammo_item.as_mut()) {
+                    if let Some(&new) = ids.get(id.as_str()) {
+                        *id = new.to_owned();
+                    }
+                }
                 for target in std::iter::once(&mut entry.target).chain(entry.modifiers.iter_mut()) {
                     match target {
                         Target::Item(name) => {
@@ -522,6 +549,37 @@ impl ItemSource {
         }
     }
 
+    pub(super) fn loot(
+        &self,
+        catalog: &Catalog,
+        rng: &mut Random,
+        remaining: &mut usize,
+    ) -> Result<Vec<super::firearms::Loot>> {
+        let mut draw = Draw::new(&catalog.item_groups, rng, remaining);
+        draw.firearm = Some(Vec::new());
+        match &self.0 {
+            Source::Named(name) if !draw.groups.contains(name) && catalog.has_item(name) => {
+                draw.items.push((name.clone(), 1));
+            }
+            Source::Named(name) => draw.named(name, 0)?,
+            Source::Inline(group) => draw.group(group, 0)?,
+        }
+        let mut rules = draw.firearm.unwrap_or_default().into_iter();
+        Ok(draw
+            .items
+            .into_iter()
+            .map(|(id, count)| super::firearms::Loot {
+                id,
+                count,
+                modifiers: rules.next().unwrap_or_default(),
+            })
+            .collect())
+    }
+
+    pub(super) fn named_group(name: String) -> Self {
+        Self(Source::Named(name))
+    }
+
     /// Draw one complete supply from a fresh stream. Preserve separate entries on the same tile.
     pub fn generate(&self, catalog: &Catalog, seed: u64) -> Result<Vec<(String, u32)>> {
         self.validate(catalog)?;
@@ -535,6 +593,7 @@ struct Draw<'a> {
     rng: &'a mut Random,
     remaining: &'a mut usize,
     items: Vec<(String, u32)>,
+    firearm: Option<Vec<Vec<super::GunModifier>>>,
     outfit: Option<&'a mut Vec<(String, u32, Value)>>,
 }
 
@@ -545,6 +604,7 @@ impl<'a> Draw<'a> {
             rng,
             remaining,
             items: Vec::new(),
+            firearm: None,
             outfit: None,
         }
     }
@@ -583,6 +643,7 @@ impl<'a> Draw<'a> {
                 continue;
             }
             let count = entry.count(self.rng);
+            let start = self.items.len();
             match &entry.target {
                 Target::Item(name) if count > 0 && name != "null" => {
                     if let Some(outfit) = self.outfit.as_mut() {
@@ -606,6 +667,12 @@ impl<'a> Draw<'a> {
                     }
                 }
                 Target::Inline(inner) => self.group(inner, depth + 1)?,
+            }
+            if let (Some(rows), Some(modifier)) = (&mut self.firearm, &entry.firearm) {
+                rows.resize_with(self.items.len(), Vec::new);
+                for row in &mut rows[start..] {
+                    row.push((**modifier).clone());
+                }
             }
             if !group.collection {
                 break;

@@ -56,8 +56,8 @@ pub use environment::{
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
     BatteryState, FoodState, FoodStorage, FoodTemperature, Freshness, GunCondition, GunEvent,
-    GunFailure, GunModFailure, GunModKit, GunModOdds, Item, ItemInstance, LiquidStack,
-    RangedWeaponState, WaterPurification, WeaponCondition,
+    GunFailure, GunModDamage, GunModFailure, GunModKit, GunModOdds, Item, ItemInstance,
+    LiquidStack, RangedWeaponState, WaterPurification, WeaponCondition,
 };
 pub use lifecycle::{ButcheryReport, Corpse, HordeSighting};
 pub use magic::{SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus};
@@ -341,6 +341,7 @@ pub struct World<'a> {
     advanced_gun_mods: bool,
     burst_fire: bool,
     gun_reliability: bool,
+    gun_wear: bool,
     mobility: Option<mobility::Mobility>,
     mounts: Option<mounts::Mounts>,
     tactics: Option<tactics::TacticsState>,
@@ -379,6 +380,7 @@ pub struct World<'a> {
     injury_rolls: Random,
     weapon_wear: WeaponWear,
     last_weapon_wear: Option<WeaponWearEvent>,
+    last_rust: Vec<u64>,
 }
 
 impl<'a> World<'a> {
@@ -413,6 +415,7 @@ impl<'a> World<'a> {
             advanced_gun_mods: false,
             burst_fire: false,
             gun_reliability: false,
+            gun_wear: false,
             mobility: None,
             mounts: None,
             tactics: None,
@@ -451,6 +454,7 @@ impl<'a> World<'a> {
             injury_rolls: Random(INJURY_SEED),
             weapon_wear: WeaponWear::default(),
             last_weapon_wear: None,
+            last_rust: Vec::new(),
         })
     }
 
@@ -660,6 +664,7 @@ impl<'a> World<'a> {
             state.gun_event = None;
         }
         self.last_weapon_wear = None;
+        self.last_rust.clear();
         self.damage_dealt = 0;
         self.last_target = None;
         self.damage_taken = 0;

@@ -2,7 +2,10 @@
 
 mod convoy;
 mod encounters;
+mod firearms;
 mod groups;
+pub use firearms::FoundFirearm;
+pub(crate) use firearms::GunModifier;
 mod item_groups;
 mod library;
 mod loot;

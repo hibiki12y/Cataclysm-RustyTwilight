@@ -9,6 +9,7 @@ mod durability;
 mod fire;
 mod firing;
 mod food;
+mod found;
 mod liquids;
 mod modifications;
 mod profile;
@@ -19,6 +20,8 @@ mod tailoring;
 mod temperature;
 mod vehicle;
 mod water;
+mod wear;
+pub use wear::GunModDamage;
 mod zones;
 
 pub use ammunition::RangedWeaponState;
@@ -112,7 +115,8 @@ pub(super) struct Batch {
     /// Change from room-temperature ageing in 1/3600 movement points.
     /// Keep BN's imported rot and the physical creation time untouched.
     rot_delta: i128,
-    /// Number of whole BN damage increments. Worn weapons are isolated.
+    /// Whole damage increments except for consumable gunmods, which take
+    /// fractional damage and preserve BN's native thousandths exactly.
     damage: u32,
 }
 
@@ -166,6 +170,7 @@ pub(super) struct Items {
     weapon: Option<u64>,
     attack: Option<String>,
     ammo: ammunition::Ammunition,
+    found: Vec<(u64, u16, crate::FoundFirearm)>,
     craft: Option<crate::crafting::CraftActivity>,
     workshop: Option<crafting::Workshop>,
     provenance: BTreeMap<u64, crafting::History>,
@@ -391,7 +396,17 @@ impl World<'_> {
     /// A monster can have the same string id as an item in a separate namespace.
     pub fn place_spawn(&mut self, spawn: &Spawn) -> Result<()> {
         ensure!(spawn.kind == SpawnKind::Item, "expected an item placement");
-        self.place_item_by_id(spawn.position, &spawn.id, spawn.count)
+        let first = self.items.last_id;
+        self.place_item_by_id(spawn.position, &spawn.id, spawn.count)?;
+        if let Some(found) = spawn.firearm.as_deref() {
+            self.items
+                .found
+                .push((first + 1, spawn.count as u16, found.clone()));
+            if self.gun_wear {
+                self.prepare_found_guns()?;
+            }
+        }
+        Ok(())
     }
 
     /// Accept a mapgen quantity only if every unit can be represented in play.

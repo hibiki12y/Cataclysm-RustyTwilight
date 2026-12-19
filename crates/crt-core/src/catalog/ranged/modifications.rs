@@ -21,6 +21,7 @@ pub(crate) enum GunModRules {
     Advanced,
     Burst,
     Reliability,
+    Wear,
 }
 
 type Tags = BTreeSet<String>;
@@ -82,6 +83,24 @@ impl Mounts {
     }
 }
 
+/// BN tracks these parts in thousandths of a damage increment.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct GunModWear {
+    pub chance: u32,
+    pub divisor: u32,
+    pub max_damage: u32,
+}
+
+impl Default for GunModWear {
+    fn default() -> Self {
+        Self {
+            chance: 10_000,
+            divisor: 1,
+            max_damage: 4000,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct GunModStats {
     pub location: String,
@@ -104,6 +123,8 @@ pub struct GunModStats {
     other_effects: bool,
     #[serde(skip)]
     pub waterproof: bool,
+    #[serde(skip)]
+    pub wear: Option<GunModWear>,
     pub handling: i32,
     pub dispersion: i32,
     pub range: i32,
@@ -227,12 +248,24 @@ impl GunModStats {
             self.modes = super::modes::read(modes)?;
             self.special = true;
         }
+        for key in ["consume_chance", "consume_divisor"] {
+            if let Some(v) = record.get(key) {
+                let stats = self.wear.get_or_insert_with(Default::default);
+                let n = u32::deserialize(v)?;
+                ensure!(n > 0, "invalid gunmod {key}");
+                if key == "consume_chance" {
+                    stats.chance = n;
+                    self.special = true;
+                } else {
+                    stats.divisor = n;
+                }
+            }
+        }
         self.other_effects |= [
             "gun_data",
             "ups_charges_modifier",
             "ups_charges_multiplier",
             "ammo_effects",
-            "consume_chance",
         ]
         .iter()
         .any(|key| record.get(key).is_some());
@@ -260,6 +293,22 @@ impl GunModStats {
             .any(|&flag| def.flags.contains(flag));
         let difficult = def.flags.contains("INSTALL_DIFFICULT");
         self.mode_difficulty = (conventional && !self.modes.is_empty()).then_some(difficult);
+        self.wear = if conventional
+            && def.flags.contains("CONSUMABLE")
+            && !self.permanent
+            && !difficult
+            && self.modes.is_empty()
+            && !self.conversion()
+            && self.add_mod.is_empty()
+            && self.ammo_multiplier.is_none()
+        {
+            Some(GunModWear {
+                max_damage: def.max_damage.saturating_mul(1000),
+                ..self.wear.unwrap_or_default()
+            })
+        } else {
+            None
+        };
         let passive = conventional && !self.special;
         self.difficult = passive && difficult;
         self.supported = passive && !self.difficult;
@@ -415,6 +464,17 @@ impl Catalog {
         self.assembled_gun(weapon, &equipped, GunModRules::Reliability)
     }
 
+    /// Fit a newly spawned weapon with consumable parts and its factory equipment.
+    pub fn wear_configured_gun(
+        &self,
+        weapon: Item,
+        parts: &[Item],
+    ) -> Result<Cow<'_, GunStats>, GunModError> {
+        let mut equipped: Vec<_> = self.default_mods(weapon).collect();
+        equipped.extend_from_slice(parts);
+        self.assembled_gun(weapon, &equipped, GunModRules::Wear)
+    }
+
     /// A saved or live weapon carries its detachable factory parts explicitly.
     /// Do not regenerate parts removed before the checkpoint.
     pub(crate) fn assembled_gun(
@@ -451,7 +511,8 @@ impl Catalog {
             if !(part.supported
                 || advanced && part.difficult
                 || burst && part.adds_firing_modes()
-                || reliability && part.waterproof)
+                || reliability && part.waterproof
+                || rules >= GunModRules::Wear && part.wear.is_some())
             {
                 return Err(Unsupported);
             }

@@ -240,7 +240,8 @@ impl World<'_> {
     }
 
     pub(super) fn arrive(&mut self, target: Point) {
-        if self.player != target {
+        let moved = self.player != target;
+        if moved {
             self.leave_scent();
         }
         self.player = target;
@@ -272,6 +273,16 @@ impl World<'_> {
                             "autoclave" | "medium_storage_battery" | "jug_plastic"
                         )
             });
+        }
+        if moved
+            && self.gun_wear_enabled()
+            && self.swimming()
+            && self
+                .map
+                .at(target)
+                .is_some_and(|cell| has_flag(cell, "SALT_WATER"))
+        {
+            self.rust_inventory();
         }
         self.enter_water();
         self.on_player_trap();

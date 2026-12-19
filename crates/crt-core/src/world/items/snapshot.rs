@@ -177,6 +177,9 @@ impl World<'_> {
                     hash.record(&"BN firing modes")?;
                     if self.gun_reliability_enabled() {
                         hash.record(&"BN gun reliability")?;
+                        if self.gun_wear_enabled() {
+                            hash.record(&"BN gunmod wear, rust and found guns")?;
+                        }
                     }
                 }
             }
@@ -281,6 +284,20 @@ impl World<'_> {
                     data.gun_stats(kind).map(|g| g.reliability),
                     data.ammo_stats(kind).map(|a| a.effects),
                     data.gun_mod_stats(kind).map(|m| m.waterproof),
+                ))?;
+            }
+            if self.gun_wear_enabled() {
+                hash.record(&(
+                    data.gun_mod_stats(kind).and_then(|m| m.wear),
+                    data.gun_stats(kind)
+                        .map(|g| (&g.default_magazine, &g.default_ammo)),
+                    data.magazine_stats(kind)
+                        .map(|m| (&m.default_ammo, m.count)),
+                    data.gun_stats(kind)
+                        .map(|g| g.reliability.effects.skips_mod_wear),
+                    data.ammo_stats(kind)
+                        .map(|a| (a.loudness, a.effects.skips_mod_wear)),
+                    definition.map(|d| (d.max_damage, d.materials.contains("iron"))),
                 ))?;
             }
             if self.burst_fire_enabled() {
@@ -430,7 +447,8 @@ impl World<'_> {
             let max = self
                 .weapon_durability(kind)
                 .map_or(0, |d| d.max_damage)
-                .max(self.armor_profile(kind).map_or(0, |p| p.max_damage));
+                .max(self.armor_profile(kind).map_or(0, |p| p.max_damage))
+                .max(self.additional_damage_limit(kind));
             ensure!(
                 obj.damage <= max && batch.units() == 1,
                 "invalid item damage"

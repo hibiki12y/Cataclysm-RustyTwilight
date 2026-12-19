@@ -26,6 +26,7 @@ fn region(terrain: &str, animal: Option<Point>) -> World<'static> {
     let spawns = animal
         .into_iter()
         .map(|position| Spawn {
+            firearm: None,
             kind: SpawnKind::Monster,
             id: "mon_horse".into(),
             position,

@@ -207,7 +207,9 @@ impl Slot {
                 ("min_cycle_recoil", 0),
                 ("burst", 1),
             ],
-            "AMMO" => &[("dont_recover_one_in", 1)],
+            "AMMO" => &[("dont_recover_one_in", 1), ("loudness", -1)],
+            // The common magazine slot resolves capacity and count for both
+            // cells and ammunition. Relative edits must only run once.
             "MAGAZINE" => &[("reload_time", 100)],
             _ => return Ok(()),
         };
@@ -233,6 +235,7 @@ impl Slot {
             "skill",
             "magazines",
             "reloads_like",
+            "default_ammo",
             "modes",
             "shot",
             "explosion",
@@ -300,6 +303,21 @@ impl Items {
                 self.guns.insert(
                     item,
                     GunStats {
+                        // The first magazine in the original JSON is the
+                        // default. The compatibility set is sorted by id.
+                        default_magazine: data["magazines"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|entry| {
+                                entry[0].as_str() == ammo_types.first().map(String::as_str)
+                            })
+                            .and_then(|entry| entry[1][0].as_str())
+                            .map(str::to_owned),
+                        default_ammo: ammo_types
+                            .first()
+                            .and_then(|ty| rules.default_ammo.get(ty))
+                            .cloned(),
                         skill: skill.to_owned(),
                         mounts: *slot.mounts.unwrap_or_default(),
                         ammo_types,
@@ -355,16 +373,23 @@ impl Items {
                 let dont_recover_one_in = number(data, "dont_recover_one_in", 1)?;
                 ensure!(pellets > 0, "invalid shot count");
                 ensure!(dont_recover_one_in > 0, "invalid dont_recover_one_in");
+                let projectile = *slot.projectile.context("missing ammo data")?;
+                let loudness = number(data, "loudness", -1_i32)?;
                 self.ammo.insert(
                     item,
                     AmmoStats {
+                        loudness: if loudness < 0 {
+                            projectile.loudness()
+                        } else {
+                            loudness
+                        },
                         effects: super::FiringEffects::from_tags(&slot.effects),
                         ammo_type: ammo_type.to_owned(),
                         default_for_type: rules.default_ammo.get(ammo_type) == Some(&def.id),
                         dont_recover_one_in,
                         pellets,
                         half_angle: number(&data["shot"], "half_angle", 0)?,
-                        projectile: *slot.projectile.context("missing ammo data")?,
+                        projectile,
                     },
                 );
                 // CUSTOM_EXPLOSION uses the cartridge's own slot. Other
@@ -388,6 +413,15 @@ impl Items {
                     self.magazines.insert(
                         item,
                         MagazineStats {
+                            default_ammo: data["default_ammo"].as_str().map(str::to_owned).or_else(
+                                || {
+                                    ammo_types
+                                        .first()
+                                        .and_then(|ty| rules.default_ammo.get(ty))
+                                        .cloned()
+                                },
+                            ),
+                            count: number(data, "count", 0)?,
                             ammo_types,
                             capacity: positive(data, "capacity")?,
                             reload_time: number(data, "reload_time", 100)?,
@@ -480,5 +514,30 @@ impl ExplosionStats {
                 .unwrap_or(DamageType::Bullet),
             fragment_armor_percent: (multiplier * 100.0).round() as u16,
         }))
+    }
+}
+
+/// A magazine can start partially loaded. Apply each inherited adjustment
+/// once, as for a battery, and keep the separate reload time per round.
+#[test]
+fn inherited_magazine_count_is_adjusted_once_per_definition() {
+    let data = crate::Catalog::from_json(
+        r#"[
+            {"type":"MAGAZINE","id":"half","copy-from":"extended",
+             "proportional":{"count":0.5,"capacity":0.5,"reload_time":0.5}},
+            {"type":"MAGAZINE","id":"extended","copy-from":"standard",
+             "relative":{"count":2,"capacity":4,"reload_time":20}},
+            {"type":"MAGAZINE","id":"standard","ammo_type":"9mm",
+             "count":8,"capacity":12,"reload_time":60}
+        ]"#,
+    )
+    .unwrap();
+    for (id, expected) in [
+        ("standard", (8, 12, 60)),
+        ("extended", (10, 16, 80)),
+        ("half", (5, 8, 40)),
+    ] {
+        let mag = data.magazine_stats(data.item_kind(id).unwrap()).unwrap();
+        assert_eq!((mag.count, mag.capacity, mag.reload_time), expected, "{id}");
     }
 }

@@ -302,6 +302,7 @@ fn crowded_pack_reports_members_outside_the_spawn_radius() {
     let generated = GeneratedMap {
         map: map("......."),
         spawns: vec![Spawn {
+            firearm: None,
             kind: SpawnKind::Monster,
             id: "still".into(),
             position: p(0),
@@ -320,6 +321,7 @@ fn crowded_pack_reports_members_outside_the_spawn_radius() {
 #[test]
 fn impossible_encounters_fail_before_the_player_can_take_a_turn() {
     let marker = |id: &str, x, count| Spawn {
+        firearm: None,
         kind: SpawnKind::Monster,
         id: id.into(),
         position: p(x),

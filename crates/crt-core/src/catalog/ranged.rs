@@ -6,7 +6,7 @@ mod load;
 mod modes;
 mod modifications;
 pub(crate) use modifications::GunModRules;
-pub use modifications::{GunModError, GunModStats};
+pub use modifications::{GunModError, GunModStats, GunModWear};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,6 +38,8 @@ pub(crate) struct FiringEffects {
     pub(crate) recycled: bool,
     pub(crate) blackpowder: bool,
     pub(crate) non_fouling: bool,
+    #[serde(skip)]
+    pub(crate) skips_mod_wear: bool,
 }
 
 impl FiringEffects {
@@ -46,6 +48,9 @@ impl FiringEffects {
             recycled: tags.contains("RECYCLED"),
             blackpowder: tags.contains("BLACKPOWDER"),
             non_fouling: tags.contains("NON_FOULING"),
+            skips_mod_wear: ["LASER", "PLASMA", "EMP"]
+                .iter()
+                .any(|&key| tags.contains(key)),
         }
     }
 }
@@ -54,6 +59,10 @@ impl FiringEffects {
 /// still have an integral magazine. Magazine ids always use BN's string keys.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GunStats {
+    #[serde(skip)]
+    pub(crate) default_magazine: Option<String>,
+    #[serde(skip)]
+    pub(crate) default_ammo: Option<String>,
     pub skill: String,
     pub ammo_types: BTreeSet<String>,
     pub magazines: BTreeMap<String, BTreeSet<String>>,
@@ -91,6 +100,20 @@ pub struct GunStats {
 }
 
 impl GunStats {
+    /// Match item::gun_dispersion with or without the loaded ammunition.
+    pub fn gun_dispersion(&self, ammo: Option<&AmmoStats>) -> u16 {
+        let wear = self
+            .wear_dispersion
+            .saturating_mul(i32::from(self.wear_level));
+        let raw = self
+            .projectile
+            .dispersion
+            .saturating_add(wear)
+            .max(0)
+            .saturating_add(ammo.map_or(0, |a| a.projectile.dispersion));
+        ((f64::from(raw) / self.divider).round() as u16).max(1)
+    }
+
     /// Character::item_reload_cost for one insertion or loading an integral
     /// gun. Handling excludes the separate cost of obtaining the source.
     pub fn reload_cost(&self, strength: u8, handling: u32) -> u32 {
@@ -143,6 +166,8 @@ struct Projectile {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AmmoStats {
     #[serde(skip)]
+    pub loudness: i32,
+    #[serde(skip)]
     pub(crate) effects: FiringEffects,
     pub ammo_type: String,
     /// Whether this item is named by its caliber's ammunition_type.default.
@@ -155,6 +180,22 @@ pub struct AmmoStats {
     projectile: Projectile,
 }
 
+impl Projectile {
+    /// item_factory::finalize_pre uses integer accumulation before the logarithm.
+    fn loudness(&self) -> i32 {
+        if self.speed <= 342 {
+            return 20;
+        }
+        let n = self
+            .damage
+            .iter()
+            .fold(self.range.saturating_mul(2), |total, unit| {
+                (total as f32 + unit.noise()) as i32
+            });
+        (120. + (20. * f64::from(n.max(1)).log10()).floor()).min(191.) as i32
+    }
+}
+
 impl AmmoStats {
     pub(crate) fn recoil(&self) -> i32 {
         self.projectile.recoil
@@ -163,6 +204,10 @@ impl AmmoStats {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct MagazineStats {
+    #[serde(skip)]
+    pub(crate) default_ammo: Option<String>,
+    #[serde(skip)]
+    pub(crate) count: u16,
     pub ammo_types: BTreeSet<String>,
     pub capacity: u16,
     pub reload_time: u32,
@@ -296,14 +341,6 @@ impl Catalog {
             .filter(|unit| unit.amount > 0)
             .collect();
         let range = base.range.saturating_add(ammo_range).clamp(0, 60);
-        let wear = weapon
-            .wear_dispersion
-            .saturating_mul(i32::from(weapon.wear_level));
-        let dispersion = base
-            .dispersion
-            .saturating_add(wear)
-            .max(0)
-            .saturating_add(load.dispersion);
         let handling = f64::from(weapon.handling) / 10.0;
         let factor = if handling > 1.0 {
             1.0 / handling
@@ -315,7 +352,7 @@ impl Catalog {
             damage,
             impacts,
             range: ((range as f32 * draw) as u16).max(1),
-            dispersion: ((f64::from(dispersion) / weapon.divider).round() as u16).max(1),
+            dispersion: weapon.gun_dispersion(Some(round)),
             recoil: recoil as u32,
             speed: base
                 .speed

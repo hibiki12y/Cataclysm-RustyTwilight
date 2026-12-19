@@ -277,6 +277,18 @@ impl View {
                 Some(Recycled) => {
                     return tr("재생탄 불발. 다시 발사하세요.", "Reloaded round misfired.")
                 }
+                None if event.attachment.is_some_and(|part| part.destroyed) => {
+                    return tr(
+                        "발사 중 부착물이 파괴됐습니다.",
+                        "Attachment destroyed while firing.",
+                    )
+                }
+                None if event.attachment.is_some() => {
+                    return tr(
+                        "발사 중 부착물이 손상됐습니다.",
+                        "Attachment damaged while firing.",
+                    )
+                }
                 None if event.damage > 0 => {
                     return tr("발사 중 총기가 손상됐습니다.", "Gun damaged while firing.")
                 }

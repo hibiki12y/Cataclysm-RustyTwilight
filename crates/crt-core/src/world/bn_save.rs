@@ -195,7 +195,15 @@ impl Inventory<'_> {
                             .blocking_armor(kind)
                             .map_or(0, |(_, d)| d.max_damage),
                     );
-                if n < 0 || max == 0 || def.count_by_charges || def.liquid {
+                if let Some(part) = self
+                    .data
+                    .gun_mod_stats(kind)
+                    .and_then(|p| p.wear)
+                    .filter(|_| n > 0)
+                {
+                    ensure!(n as u32 <= part.max_damage, "excessive BN gunmod damage");
+                    gear.damage = Some(n as u32);
+                } else if n < 0 || max == 0 || def.count_by_charges || def.liquid {
                     self.warnings
                         .insert("Unsupported item wear or reinforcement was omitted.".into());
                 } else {
@@ -355,7 +363,11 @@ impl Inventory<'_> {
                 }
                 if gun.is_some()
                     && self.data.gun_mod_stats(k).is_some_and(|m| {
-                        m.supported || m.difficult || m.adds_firing_modes() || m.waterproof
+                        m.supported
+                            || m.difficult
+                            || m.adds_firing_modes()
+                            || m.waterproof
+                            || m.wear.is_some()
                     })
                 {
                     let part = self.item(child, None, depth + 1)?;
@@ -369,7 +381,7 @@ impl Inventory<'_> {
             }
             let configured =
                 self.data
-                    .assembled_gun(kind, &mods, crate::catalog::GunModRules::Reliability);
+                    .assembled_gun(kind, &mods, crate::catalog::GunModRules::Wear);
             ensure!(
                 mods.is_empty() || configured.is_ok(),
                 "incompatible BN gun modifications"

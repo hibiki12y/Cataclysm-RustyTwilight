@@ -21,9 +21,9 @@ pub use catalog::{
     AmmoStats, ArmorLayer, ArmorProfile, ArmorStats, AttackArea, AttackTiming, BandageStats,
     BandageTreatment, Bash, BatteryStats, Bionic, BodyPart, Catalog, Construction, ContainerStats,
     DamageType, DamageUnit, Debris, Definition, Device, DurabilityStats, ExplosionStats, FieldKind,
-    FoodStats, GunModError, GunModStats, GunReliability, GunStats, HarvestEntry, Injection,
-    InjuryRules, ItemDefinition, LifeCycle, MagazineStats, MartialStyle, Medicine, MeleeAttack,
-    ModifierRule, MonsterCombat, MonsterDefinition, Mutagen, Mutation, MutationAction,
+    FoodStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats, HarvestEntry,
+    Injection, InjuryRules, ItemDefinition, LifeCycle, MagazineStats, MartialStyle, Medicine,
+    MeleeAttack, ModifierRule, MonsterCombat, MonsterDefinition, Mutagen, Mutation, MutationAction,
     MutationCategory, MutationCost, MutationEffects, MutationModifiers, MutationPower, NeedsRates,
     Seed, ShotStats, Side, SiteRules, SpecialAttack, Spell, SpellEffect, SpellEnergy, SpellRules,
     SpellShape, StaminaRules, StatModifier, Tactics, Technique, TechniqueEffects,
@@ -32,22 +32,22 @@ pub use catalog::{
 };
 pub use geometry::{Direction, Point};
 pub use map::{Cell, Distance, FieldPlacement, Map, Route, TrapPlacement};
-pub use mapgen::{GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
+pub use mapgen::{FoundFirearm, GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
 pub use world::{community, vehicles};
 pub use world::{
     Action, ActiveBuff, ActiveExplosive, AnimalCare, ArmorDamage, AttackReport, AttackSource,
     BatteryState, BnSave, BodyTemperature, BuildActivity, BuildReport, BurstReport, ButcheryReport,
     CombatCondition, CombatReport, Combatant, Corpse, Crop, CropStage, DamageReport, Disease,
     EffectSymptoms, EquipmentBlock, Exposure, FoodState, FoodStorage, FoodTemperature, Freshness,
-    GridPower, GunCondition, GunEvent, GunFailure, GunModFailure, GunModKit, GunModOdds, HitResult,
-    HordeSighting, Infestation, Injuries, InjuryKind, Item, ItemInstance, LiquidStack, Load,
-    Monster, NativeModifier, NeedDeath, Needs, Outcome, PartHealth, Posture, PurificationPreview,
-    RadiationProtection, RadiationReading, RangedPreview, RangedReport, RangedWeaponState, Scan,
-    SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus, StartSite, SurgeryPreview,
-    SurgeryReport, Survivor, ThermalClothing, ThermalPart, TrapBlock, TrapChoice, TrapEffect,
-    TrapEvent, TrapOutcome, Visibility, WaterPurification, WeaponAttackUse, WeaponCondition,
-    WeaponWear, WeaponWearEvent, WheelHit, WirePlan, World, WorldSnapshot, Zombie, MOVES_PER_TURN,
-    PLAYER_DAMAGE, PLAYER_MAX_HP,
+    GridPower, GunCondition, GunEvent, GunFailure, GunModDamage, GunModFailure, GunModKit,
+    GunModOdds, HitResult, HordeSighting, Infestation, Injuries, InjuryKind, Item, ItemInstance,
+    LiquidStack, Load, Monster, NativeModifier, NeedDeath, Needs, Outcome, PartHealth, Posture,
+    PurificationPreview, RadiationProtection, RadiationReading, RangedPreview, RangedReport,
+    RangedWeaponState, Scan, SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus,
+    StartSite, SurgeryPreview, SurgeryReport, Survivor, ThermalClothing, ThermalPart, TrapBlock,
+    TrapChoice, TrapEffect, TrapEvent, TrapOutcome, Visibility, WaterPurification, WeaponAttackUse,
+    WeaponCondition, WeaponWear, WeaponWearEvent, WheelHit, WirePlan, World, WorldSnapshot, Zombie,
+    MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

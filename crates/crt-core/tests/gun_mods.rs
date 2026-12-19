@@ -452,3 +452,6 @@ mod reliability;
 
 #[path = "gun_mods/maintenance.rs"]
 mod maintenance;
+
+#[path = "gun_mods/wear.rs"]
+mod wear;

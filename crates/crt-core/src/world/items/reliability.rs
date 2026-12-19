@@ -32,6 +32,8 @@ pub struct GunEvent {
     pub cycled: bool,
     pub damage: u8,
     pub failure: Option<GunFailure>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<super::GunModDamage>,
 }
 
 impl GunCondition {
@@ -55,7 +57,7 @@ impl GunCondition {
         submerged: bool,
         rolls: &mut Random,
         event: &mut GunEvent,
-    ) -> Result<u8, GunFailure> {
+    ) -> Result<(), GunFailure> {
         use GunFailure::*;
         if self.spent {
             if event.fired > 0 {
@@ -81,6 +83,10 @@ impl GunCondition {
             return Err(Recycled);
         }
 
+        Ok(())
+    }
+
+    fn after_shot(&mut self, gun: GunReliability, ammo: &AmmoStats, rolls: &mut Random) -> u8 {
         let mut damage = u8::from(self.unlubricated && rolls.below(10_000) < u64::from(self.dirt));
         let fouls = !(ammo.effects.non_fouling || gun.effects.non_fouling || gun.non_fouling);
         let black = ammo.effects.blackpowder || gun.effects.blackpowder;
@@ -105,7 +111,7 @@ impl GunCondition {
         if self.dirt > 5000 && rolls.below(5_555_555_555_555) < u64::from(self.dirt).pow(3) {
             damage += 1;
         }
-        Ok(damage)
+        damage
     }
 }
 
@@ -190,14 +196,20 @@ impl World<'_> {
             &mut self.ranged.as_mut().expect("enabled").rolls,
             event,
         );
+        if let Err(reason) = result {
+            self.set_gun_condition(id, condition);
+            event.failure = Some(reason);
+            return false;
+        }
+        if self.gun_wear_enabled() && !gun.effects.skips_mod_wear && !round.effects.skips_mod_wear {
+            self.wear_attachments(round, event);
+        }
+        let damage = condition.after_shot(
+            gun,
+            round,
+            &mut self.ranged.as_mut().expect("enabled").rolls,
+        );
         self.set_gun_condition(id, condition);
-        let damage = match result {
-            Ok(damage) => damage,
-            Err(reason) => {
-                event.failure = Some(reason);
-                return false;
-            }
-        };
         // handle_gun_damage ignores inc_damage's destruction return value.
         // The gun is still held and usable at its maximum damage tier.
         for _ in 0..damage {

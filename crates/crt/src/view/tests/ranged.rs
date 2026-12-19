@@ -780,3 +780,45 @@ fn gun_reliability_shows_the_spent_casing_and_next_cycle() {
         ],
     );
 }
+
+/// Inspect the same consumable before and after mounting it. Fire through
+/// the normal cursor and check the destruction notice at every screen size.
+#[test]
+fn gun_wear_shows_part_damage_and_destruction_in_both_languages() {
+    let mut mission = range().mission;
+    let w = &mut mission.world;
+    w.prepare_gun_mods().unwrap();
+    w.prepare_advanced_gun_mods().unwrap();
+    w.prepare_burst_fire().unwrap();
+    w.prepare_gun_reliability().unwrap();
+    w.enable_repair_outcomes(7).unwrap();
+    w.prepare_gun_maintenance().unwrap();
+    w.prepare_gun_wear().unwrap();
+    w.seed_combat(42);
+    let kind = |id| crate::tests::catalog().item_kind(id).unwrap();
+    let gun = w.give_starting_item(kind("m4a1")).unwrap();
+    w.wield_starting_item(gun).unwrap();
+    for item in ["stanag30", "223"] {
+        w.give_starting_item(kind(item)).unwrap();
+    }
+    let part = w.give_starting_item(kind("bottle_suppressor")).unwrap();
+    let mut game = Session::new(mission);
+    game.replay(&format!(":;{part}")).unwrap();
+    check_views(&game, &[("손상 0/4000", "wear 0/4000")]);
+    game.key('g').unwrap();
+    let mut inspect = Session::new(game.initial.clone());
+    inspect.replay(game.commands()).unwrap();
+    inspect.replay(&format!(";{gun}g")).unwrap();
+    check_views(&inspect, &[("손상 0/4000", "wear 0/4000")]);
+    game.replay("*.").unwrap();
+    assert!(
+        game.mission
+            .world
+            .gun_event()
+            .unwrap()
+            .attachment
+            .unwrap()
+            .destroyed
+    );
+    check_views(&game, &[("부착물이 파괴", "Attachment destroyed")]);
+}

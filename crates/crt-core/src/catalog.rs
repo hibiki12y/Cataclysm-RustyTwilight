@@ -59,8 +59,8 @@ pub use mutations::{
 pub use protection::{ArmorLayer, ArmorProfile};
 pub(crate) use ranged::GunModRules;
 pub use ranged::{
-    AmmoStats, ExplosionStats, GunModError, GunModStats, GunReliability, GunStats, MagazineStats,
-    ShotStats,
+    AmmoStats, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats,
+    MagazineStats, ShotStats,
 };
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;

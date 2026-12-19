@@ -32,6 +32,8 @@ struct Feedback {
     target: Option<Kind>,
     pickups: Vec<(String, u16)>,
     wear: Option<(u64, String, bool)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rust: Vec<u64>,
     healed: u16,
     treated: Option<BodyPart>,
     stopped_running: bool,
@@ -242,6 +244,7 @@ impl<'a> World<'a> {
                     .iter()
                     .map(|&(kind, n)| (self.item_id(kind).to_owned(), n))
                     .collect(),
+                rust: self.last_rust.clone(),
                 wear: self
                     .last_weapon_wear
                     .map(|e| (e.id, self.item_id(e.kind).to_owned(), e.destroyed)),
@@ -599,6 +602,12 @@ impl<'a> World<'a> {
                 Ok((resolve(data, id)?, *n))
             })
             .collect::<Result<_>>()?;
+        ensure!(
+            f.rust.windows(2).all(|ids| ids[0] < ids[1])
+                && f.rust.iter().all(|&id| self.valid_rust(id)),
+            "invalid salt water damage record"
+        );
+        self.last_rust.clone_from(&f.rust);
         self.last_weapon_wear = if let Some((id, name, destroyed)) = &f.wear {
             ensure!(*id > 0 && *id <= last, "invalid weapon wear record");
             Some(WeaponWearEvent {

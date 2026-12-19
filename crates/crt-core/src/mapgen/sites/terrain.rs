@@ -57,6 +57,7 @@ fn draw_loot(
     for (id, count) in data.item_groups.roll(group, rng, &mut out.group_budget)? {
         out.reserve(1)?;
         out.spawns.push(Spawn {
+            firearm: None,
             kind: SpawnKind::Item,
             id,
             position: at,
@@ -180,6 +181,7 @@ fn underground<'a>(
             };
             out.reserve(1)?;
             out.spawns.push(Spawn {
+                firearm: None,
                 kind: SpawnKind::Item,
                 id: "corpse".into(),
                 position,
@@ -376,6 +378,7 @@ impl Map<'_> {
             if task.updates.is_empty() {
                 result.push((
                     Spawn {
+                        firearm: None,
                         kind: SpawnKind::Monster,
                         id: monster.clone(),
                         position: task.at,

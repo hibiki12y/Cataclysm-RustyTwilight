@@ -141,6 +141,7 @@ fn dead_monsters_and_their_drops_do_not_respawn() {
         GeneratedMap {
             map,
             spawns: vec![Spawn {
+                firearm: None,
                 kind: SpawnKind::Monster,
                 id: "still".into(),
                 position: p(0),

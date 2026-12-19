@@ -1388,6 +1388,10 @@ fn main() -> Result<()> {
                 }
                 if let Some(part) = data.gun_mod_stats(item) {
                     fields["gun_mod"] = serde_json::to_value(part)?;
+                    if let Some(wear) = part.wear {
+                        fields["gun_mod"]["supported"] = true.into();
+                        fields["gun_mod"]["wear"] = serde_json::to_value(wear)?;
+                    }
                     if part.waterproof {
                         fields["gun_mod"]["supported"] = true.into();
                         fields["gun_mod"]["waterproof"] = true.into();
@@ -1402,6 +1406,9 @@ fn main() -> Result<()> {
                     }
                 }
                 fields["ammo"] = serde_json::to_value(data.ammo_stats(item))?;
+                if let Some(ammo) = data.ammo_stats(item) {
+                    fields["ammo"]["loudness"] = ammo.loudness.into();
+                }
                 fields["magazine"] = serde_json::to_value(data.magazine_stats(item))?;
                 fields["explosion"] = serde_json::to_value(data.explosion_stats(item))?;
                 fields["throw_damage"] = serde_json::to_value(data.throw_damage(item, 8))?;
@@ -1943,9 +1950,16 @@ fn gun_report(
         "rounds":gun.rounds, "capacity":gun.capacity,"range":gun.range,
     });
     if world.gun_mods_enabled() {
-        value["gun_mods"]=world.gun_mods(id).map(|(part,kind)|serde_json::json!({
-            "instance":part,"item":world.item_id(kind),"location":world.map().catalog().gun_mod_stats(kind).map(|m|&m.location)
-        })).collect();
+        value["gun_mods"] = world.gun_mods(id).map(|(part, kind)| {
+            let mut row = serde_json::json!({
+                "instance":part,"item":world.item_id(kind),"location":world.map().catalog().gun_mod_stats(kind).map(|m|&m.location)
+            });
+            if let Some((damage, limit)) = world.gun_mod_damage(part) {
+                row["damage"] = damage.into();
+                row["max_damage"] = limit.into();
+            }
+            row
+        }).collect();
         if world.advanced_gun_mods_enabled() {
             value["damage_level"] = world.weapon_condition(id).map(|w| w.level).into();
             if world.bipod_fitted(id) {
@@ -2340,6 +2354,9 @@ fn report(game: &Mission) -> serde_json::Value {
             WeaponWear::Legacy => WeaponWear::Off,
             mode => mode,
         });
+        if !game.world.last_rust().is_empty() {
+            result["last_rust"] = json!(game.world.last_rust());
+        }
         if let Some(wear) = game.world.last_weapon_wear() {
             result["last_weapon_wear"] = json!({
                 "id": game.world.item_id(wear.kind),
@@ -2858,6 +2875,9 @@ fn report(game: &Mission) -> serde_json::Value {
                             "gunsmith":world.gun_mod_odds(it.id,Some(crt_core::GunModKit::Gunsmith)).ok(),
                             "blocked":world.gun_mod_cost(it.id,false).err().and_then(|outcome| if let crt_core::Outcome::GunModBlocked(reason) = outcome { Some(reason) }else{ None }),
                         });
+                    }
+                    if let Some((damage,limit)) = world.gun_mod_damage(it.id) {
+                        instance["gun_mod_wear"] = json!({"damage":damage,"max_damage":limit});
                     }
                     if let Some(count) = world.loose_rounds(it.id) {
                         instance["rounds"] = count.into();

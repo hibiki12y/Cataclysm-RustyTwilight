@@ -220,7 +220,9 @@ pub(super) fn validate_ranged(w: &World<'_>, state: &RangedState, last_id: u64) 
                         .and_then(|a| data.ammo_stats(a))
                         .is_some_and(|a| a.effects.recycled)
             }
-            None => event.fired > 0 && (event.cycled || event.damage > 0),
+            None => {
+                event.fired > 0 && (event.cycled || event.damage > 0 || event.attachment.is_some())
+            }
         };
         let report_ok = match &state.report {
             None => event.fired == 0,
@@ -238,6 +240,8 @@ pub(super) fn validate_ranged(w: &World<'_>, state: &RangedState, last_id: u64) 
         };
         ensure!(
             w.weapon_instance() == Some(event.weapon)
+                && event.attachment.map_or(true, |p| event.fired > 0
+                    && w.valid_mod_damage(event.weapon, p))
                 && failure_ok
                 && report_ok
                 && (!event.cycled || rules.chamber_spent)

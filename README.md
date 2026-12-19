@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.121.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.122.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1350,6 +1350,18 @@ cargo run --quiet --locked -- --load epsilon-v121.json --replay ''
 
 On B2 and B4 stand next to a fire door console and press **|**, the direction, **R** and **.**. On B6 step on a pressure plate to reveal the second elevator. Recover the document on B10 and report at the intercom.
 
+## Check suppressor wear
+
+Load the M4A1, pick up suppressor 12 in the shelter and attach it. Reopen the save and fire one shot east.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --ranged-kit m4a1 --shelter-item bottle_suppressor --replay ':w;12g' --save wear-v122.json
+cargo run --quiet --locked -- --load wear-v122.json --replay '*d.'
+cargo run --quiet --locked -- --ranged --item-info filter_suppressor
+```
+
+At seed 42 the suppressor breaks on the first shot. The magazine still holds 29 rounds. Look for the broken part's number in `gun_event.attachment`.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -1841,7 +1853,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.121.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.122.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
@@ -1990,7 +2002,7 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **123,533 checks** include
+run `just crt-compare` to compare Rust results with the C++ engine. The **131,410 checks** include 7,877 firearm and attachment checks,
 1,880 attribute and speed modifiers for 38 timed effects, 624 symptom fields, 42,055 recipe fields, 8,828 disassembly fields, 1,627 character checks, 165 focus and skill checks, 992 food and drink definitions, 2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 41,522 checks of melee and armor rules, 1,186 ranged checks,
 220 checks of body health, injured movement, bleeding and bandages,
 10,727 checks of monster stats, species, flags, factions, corpse shelf life and initial reactions across 631 types,

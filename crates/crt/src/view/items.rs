@@ -295,7 +295,11 @@ impl View {
                         Ok(_) => tr("G / Enter 분리", "G / Enter remove"),
                         Err(reason) => self.ranged_error(reason),
                     };
-                    format!("{hint}   #{} {}", it.id, part.location)
+                    let mut hint = format!("{hint}   #{} {}", it.id, part.location);
+                    if let Some((damage, limit)) = world.gun_mod_damage(it.id) {
+                        hint.push_str(&format!("  {} {damage}/{limit}", tr("손상", "wear")));
+                    }
+                    hint
                 },
             );
             lines.push(self.paint(WATER, line(&preview)));
@@ -407,7 +411,7 @@ impl View {
                     && !menu.aiming
                 {
                     if let Some(part) = world.map().catalog().gun_mod_stats(it.kind) {
-                        let hint = match world.gun_mod_cost(it.id, false) {
+                        let mut hint = match world.gun_mod_cost(it.id, false) {
                             Ok(moves)
                                 if world.advanced_gun_mods_enabled()
                                     && part.needs_installation_roll(world.burst_fire_enabled()) =>
@@ -452,6 +456,9 @@ impl View {
                             }
                             Err(reason) => self.ranged_error(reason).to_owned(),
                         };
+                        if let Some((damage, limit)) = world.gun_mod_damage(it.id) {
+                            hint.push_str(&format!("  {} {damage}/{limit}", tr("손상", "wear")));
+                        }
                         return Some(self.paint(WATER, line(&hint)));
                     }
                     if world.weapon_instance() == Some(it.id) {

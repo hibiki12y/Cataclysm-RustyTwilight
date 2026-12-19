@@ -385,6 +385,7 @@ impl MonsterGroups {
             results += 1;
             if count != 0 {
                 out.spawns.push(Spawn {
+                    firearm: None,
                     kind: SpawnKind::Monster,
                     id: id.to_owned(),
                     position,

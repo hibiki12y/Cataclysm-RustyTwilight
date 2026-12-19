@@ -17,6 +17,10 @@ pub(super) struct Impact {
 }
 
 impl Impact {
+    pub(super) fn noise(&self) -> f32 {
+        self.amount * 2. + self.penetration
+    }
+
     fn new(kind: DamageType) -> Self {
         Self {
             kind,

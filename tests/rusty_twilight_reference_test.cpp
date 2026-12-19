@@ -1,4 +1,5 @@
 #include "active_tile_data_def.h"
+#include "activity_handlers.h"
 #include "all_enum_values.h"
 #include "anatomy.h"
 #include "avatar.h"
@@ -19,11 +20,15 @@
 #include "game/damage.h"
 #include "game/mission.h"
 #include "game/monfaction.h"
+#include "game_constants.h"
+#include "gun_mode.h"
 #include "item.h"
 #include "item/ammo_effect.h"
 #include "item/drop_token.h"
+#include "item/fault.h"
 #include "item/harvest.h"
 #include "item_factory.h"
+#include "item_group.h"
 #include "itype.h"
 #include "iuse_actor.h"
 #include "json.h"
@@ -91,6 +96,7 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -2566,6 +2572,228 @@ auto write_spells(JsonOut& json) -> void {
     json.end_object();
 }
 
+/// Keep only modes that draw from the primary gun's magazine. A bayonet
+/// or an auxiliary barrel has a separate target and no primary burst size.
+auto primary_modes(const item& gun) -> std::map<std::string, int> {
+    auto result = std::map<std::string, int>{};
+    for (const auto& [id, mode] : gun.gun_all_modes()) {
+        if (!mode.melee() && mode.target == &gun) { result.emplace(id.str(), mode.qty); }
+    }
+    return result;
+}
+
+/// Test finalized guns after factory parts have occupied their mounts.
+/// Skip guns introduced by the test mod, but keep the original Glock 19
+/// whose magazine list is extended by that mod. UPS guns use another power source.
+auto write_gun_catalog(JsonOut& json) -> void {
+    const auto chamber = fault_id("fault_gun_chamber_spent");
+    for (const auto* type : item_controller->all()) {
+        if (!type->gun || type->gunmod || type->gun->ups_charges != 0 || type->gun->ammo.empty()
+            || (type->gun->clip == 0 && type->magazines.empty())
+            || (!type->src.empty() && type->src.front().second == mod_id("test_data"))) {
+            continue;
+        }
+        const auto& slot = *type->gun;
+        const auto gun = item::spawn(type->get_id());
+        const auto key = "gun." + type->get_id().str() + ".";
+        json.member(key + "modes", primary_modes(*gun));
+        json.member(key + "durability", slot.durability);
+        json.member(key + "tolerance", slot.blackpowder_tolerance);
+        json.member(key + "cycle", slot.min_cycle_recoil);
+        json.member(key + "chamber", gun->faults_potential().contains(chamber));
+        json.member(key + "never_jams", gun->has_flag(flag_NEVER_JAMS));
+        json.member(key + "primitive", gun->has_flag(flag_PRIMITIVE_RANGED_WEAPON));
+        json.member(key + "non_fouling", gun->has_flag(flag_NON_FOULING));
+        json.member(key + "waterproof", gun->has_flag(flag_WATERPROOF_GUN));
+        for (const auto* id :
+             {"dias", "llink", "universal_autolink", "universal_auto_conversion_kit", "glockswitch",
+              "autofire", "waterproof_gunmod", "bottle_suppressor", "filter_suppressor",
+              "crafted_suppressor", "shot_crafted_suppressor"}) {
+            const auto part = item::spawn(id);
+            const auto prefix = key + id;
+            const auto fits = gun->is_gunmod_compatible(*part).success();
+            json.member(prefix + ".fits", fits);
+            if (!fits) { continue; }
+            const auto fitted = item::spawn(type->get_id());
+            fitted->put_in(item::spawn(*part));
+            if (part->has_flag(flag_CONSUMABLE)) {
+                json.member(prefix + ".dispersion", fitted->gun_dispersion(false));
+            } else if (part->has_flag(flag_WATERPROOF_GUN)) {
+                json.member(prefix + ".sealed", fitted->has_flag(flag_WATERPROOF_GUN));
+            } else {
+                json.member(prefix + ".modes", primary_modes(*fitted));
+            }
+        }
+    }
+    for (const auto* id :
+         {"crafted_suppressor", "filter_suppressor", "bottle_suppressor",
+          "shot_crafted_suppressor"}) {
+        const auto part = item::spawn(id);
+        const auto key = "part." + part->typeId().str() + ".";
+        REQUIRE(part->has_flag(flag_CONSUMABLE));
+        json.member(key + "chance", part->type->gunmod->consume_chance);
+        json.member(key + "divisor", part->type->gunmod->consume_divisor);
+        json.member(key + "max", part->max_damage());
+    }
+    for (const auto* id : {"223", "bp_223", "556", "9mm", "shot_00", "arrow_wood"}) {
+        const auto ammo = item::spawn(id);
+        REQUIRE(ammo->is_ammo());
+        json.member("loudness." + ammo->typeId().str(), ammo->type->ammo->loudness);
+    }
+}
+
+/// Exercise magazine selection, clamping and explicit empty loads through
+/// the same modifier that BN invokes when it creates loot on a map.
+auto write_gun_loot(JsonOut& json) -> void {
+    for (const auto* id : {"m4a1", "glock_19", "sw_619", "stanag30"}) {
+        for (const auto n : {-1, 0, 5, 38}) {
+            auto rule = Item_modifier();
+            rule.damage = {2, 2};
+            rule.dirt = {427, 427};
+            rule.charges = {n, n};
+            rule.with_ammo = 100;
+            rule.with_magazine = 100;
+            const auto gun = rule.modify(item::spawn(id));
+            const auto key = string_format("loot.%s.%d.", id, n);
+            json.member(key + "rounds", gun->ammo_remaining());
+            json.member(key + "ammo", gun->ammo_current().str());
+            if (gun->is_gun()) {
+                json.member(
+                    key + "magazine",
+                    gun->magazine_current() ? gun->magazine_current()->typeId().str() : "-");
+                json.member(key + "damage", gun->damage() / itype::damage_scale);
+                json.member(key + "dirt", gun->get_var("dirt", 0));
+            }
+        }
+    }
+}
+
+/// A repeatable trigger sequence with fixed skill, loading and fouling.
+struct firearm_sample {
+    std::string gun;
+    std::string ammo;
+    int rounds;
+    int skill = 0;
+    int dirt = 0;
+    std::string part = {};
+    int triggers = 1;
+};
+
+/// Measure recoil, time and rounds. A second trigger tests casing ejection.
+/// A blocked trigger must preserve the consumable, ammunition and fouling.
+auto write_trigger(JsonOut& json, const firearm_sample& sample) -> void {
+    auto& you = get_avatar();
+    clear_character(you, false);
+    const auto pos = tripoint_bub_ms(g_half_mapsize_x, g_half_mapsize_y, 0);
+    you.setpos(pos);
+    auto gun = item::spawn(itype_id(sample.gun));
+    gun->ammo_set(itype_id(sample.ammo), sample.rounds);
+    if (!sample.part.empty()) { gun->put_in(item::spawn(itype_id(sample.part))); }
+    you.set_primary_weapon(std::move(gun));
+    you.set_skill_level(skill_id("rifle"), sample.skill);
+    auto& held = you.primary_weapon();
+    held.set_var("dirt", sample.dirt);
+    REQUIRE(held.gun_set_mode(gun_mode_id("AUTO")));
+    const auto qty = held.gun_current_mode().qty;
+    for (auto n = 0; n < sample.triggers; ++n) {
+        const auto scope = rng_scope(1U);
+        you.moves = 1000;
+        you.recoil = 100;
+        const auto recoil = held.gun_recoil(false);
+        const auto key = string_format(
+            "trigger.%s.%s.%s.%d.%d.%d.%d.", sample.gun, sample.ammo, sample.part, sample.rounds,
+            sample.skill, sample.dirt, n);
+        json.member(key + "requested", qty);
+        json.member(key + "penalty", ranged::burst_penalty(you, held, recoil));
+        json.member(key + "fired", ranged::fire_gun(you, pos + tripoint_rel_ms(5, 0, 0), qty));
+        json.member(key + "rounds", held.ammo_remaining());
+        json.member(key + "moves", 1000 - you.moves);
+        json.member(key + "recoil", you.recoil - 100);
+        json.member(key + "dirt", held.get_var("dirt", 0));
+        json.member(key + "blackpowder", held.has_fault(fault_id("fault_gun_blackpowder")));
+        json.member(key + "spent", held.has_fault(fault_id("fault_gun_chamber_spent")));
+        if (!sample.part.empty()) {
+            json.member(key + "fitted", held.gunmod_find(itype_id(sample.part)) != nullptr);
+        }
+    }
+}
+
+/// Run the native mending activity with real tools and solvents. The
+/// pneumatic gun opts out of lubrication, even when cleaning would add it.
+auto write_gun_service(JsonOut& json) -> void {
+    auto& you = get_avatar();
+    for (const auto& [id, fault] : fault::all()) {
+        if (!id.str().starts_with("fault_gun_") || id.str() == "fault_gun_clogged") { continue; }
+        for (const auto& [name, method] : fault.mending_methods()) {
+            for (const auto* type : {"m4a1", "pneumatic_shotgun"}) {
+                clear_character(you, false);
+                auto gun = item::spawn(type);
+                if (id.str() == "fault_gun_chamber_spent"
+                    && !gun->faults_potential().contains(id)) {
+                    continue;
+                }
+                you.i_add(item::spawn("screwdriver"));
+                you.i_add(item::spawn("pipe_cleaner"));
+                you.i_add(item::spawn("vinegar", calendar::turn, 5));
+                you.i_add(item::spawn("cooking_oil", calendar::turn, 2));
+                you.i_add(item::spawn("rag"));
+                gun->faults.emplace(id);
+                gun->set_var("dirt", 185);
+                if (method.also_mends) { gun->faults.emplace("fault_gun_unlubricated"); }
+                auto& target = you.i_add(std::move(gun));
+                REQUIRE(method.requirements->can_make_with_inventory(
+                    you.crafting_inventory(), is_crafting_component));
+                auto act = player_activity(activity_id("ACT_MEND_ITEM"));
+                act.name = id.str();
+                act.str_values.emplace_back(name);
+                act.targets.emplace_back(target);
+                activity_handlers::mend_item_finish(&act, &you);
+                const auto key = "service." + name + "." + type + ".";
+                json.member(key + "moves", to_moves<int>(method.time));
+                json.member(key + "remaining", target.has_fault(id));
+                json.member(key + "dirt", target.get_var("dirt", 0));
+                json.member(key + "unlubricated",
+                            target.has_fault(fault_id("fault_gun_unlubricated")));
+                json.member(key + "vinegar", you.charges_of(itype_id("vinegar")));
+                json.member(key + "oil", you.charges_of(itype_id("cooking_oil")));
+                json.member(key + "rag", you.amount_of(itype_id("rag")));
+                json.member(key + "driver", you.amount_of(itype_id("screwdriver")));
+                json.member(key + "brush", you.amount_of(itype_id("pipe_cleaner")));
+            }
+        }
+    }
+}
+
+/// Isolate firing and activity state from the earlier map and character samples.
+auto write_firearms(JsonOut& json) -> void {
+    const auto scope = rng_scope(42U);
+    clear_all_state();
+    json.member("firearms");
+    json.start_object();
+    write_gun_catalog(json);
+    write_gun_loot(json);
+    for (const auto skill : {0, 4, 10}) {
+        for (const auto n : {1, 3, 7}) {
+            write_trigger(
+                json, {.gun = "ar15", .ammo = "223", .rounds = n, .skill = skill, .part = "dias"});
+        }
+    }
+    for (const auto* ammo : {"223", "bp_223"}) {
+        for (const auto dirt : {0, 10000}) {
+            write_trigger(
+                json,
+                {.gun = "m4a1",
+                 .ammo = ammo,
+                 .rounds = 12,
+                 .dirt = dirt,
+                 .part = "bottle_suppressor",
+                 .triggers = 2});
+        }
+    }
+    write_gun_service(json);
+    json.end_object();
+}
+
 } // namespace
 
 /// Run explicitly with just crt-compare to check the Rust port against a freshly loaded BN world.
@@ -2647,6 +2875,7 @@ TEST_CASE("export_rusty_twilight_reference", "[.][crt]") {
     write_mutations(json);
     write_bionics(json);
     write_spells(json);
+    write_firearms(json);
     json.end_object();
     file.close();
     REQUIRE(file.good());

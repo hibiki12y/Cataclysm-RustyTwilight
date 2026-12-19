@@ -5,20 +5,42 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 
 use super::spawn::{defaulted, Range, SpawnRolls};
-use super::{ItemSource, Spawn, SpawnKind};
+use super::{firearms::Loot, FoundFirearm, GunModifier, ItemSource, Spawn, SpawnKind};
 use crate::{present, random::Random, Catalog, Point};
 
 /// One draw places the whole collection on the same square, including duplicate entries.
-fn place(out: &mut SpawnRolls, position: Point, items: Vec<(String, u32)>) -> Result<()> {
-    // The calling rule has already reserved one attempt for the draw itself.
+fn place(
+    out: &mut SpawnRolls,
+    position: Point,
+    items: Vec<Loot>,
+    catalog: &Catalog,
+    seed: u64,
+) -> Result<()> {
     out.reserve(u16::try_from(items.len().saturating_sub(1)).context("too many loot entries")?)?;
-    out.spawns
-        .extend(items.into_iter().map(|(id, count)| Spawn {
+    for Loot {
+        id,
+        count,
+        modifiers,
+    } in items
+    {
+        let firearm = (!modifiers.is_empty()
+            && catalog.item_kind(&id).is_some_and(|kind| {
+                catalog.gun_stats(kind).is_some() || catalog.magazine_stats(kind).is_some()
+            }))
+        .then(|| {
+            Box::new(FoundFirearm {
+                seed: seed ^ (out.spawns.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+                modifiers,
+            })
+        });
+        out.spawns.push(Spawn {
             kind: SpawnKind::Item,
             id,
             position,
             count,
-        }));
+            firearm,
+        });
+    }
     Ok(())
 }
 
@@ -88,8 +110,8 @@ impl ItemPlacement {
                     y: self.y.context("missing y coordinate")?.pick(rng),
                 },
             };
-            let items = self.item.roll(catalog, rng, &mut out.group_budget)?;
-            place(out, position, items)?;
+            let items = self.item.loot(catalog, rng, &mut out.group_budget)?;
+            place(out, position, items, catalog, rng.0)?;
         }
         Ok(())
     }
@@ -163,19 +185,31 @@ impl LootPlacement {
             if chance < 100 && rng.below(100) >= u64::from(chance) {
                 continue;
             }
-            let items = match &self.item {
-                Some(id) => vec![(id.clone(), 1)],
-                None => catalog.item_groups.roll(
-                    self.group.as_deref().context("missing loot group")?,
-                    rng,
-                    &mut out.group_budget,
-                )?,
+            let mut items = match &self.item {
+                Some(id) => vec![Loot {
+                    id: id.clone(),
+                    count: 1,
+                    modifiers: Vec::new(),
+                }],
+                None => ItemSource::named_group(self.group.clone().context("missing loot group")?)
+                    .loot(catalog, rng, &mut out.group_budget)?,
             };
+            // jmapgen_loot wraps its source in a new collection. Unlike
+            // jmapgen_item_group it forwards these two percentages.
+            if self.ammo != 0 || self.magazine != 0 {
+                for item in &mut items {
+                    item.modifiers.push(GunModifier {
+                        ammo: self.ammo,
+                        magazine: self.magazine,
+                        ..Default::default()
+                    });
+                }
+            }
             let position = Point {
                 x: self.x.pick(rng),
                 y: self.y.pick(rng),
             };
-            place(out, position, items)?;
+            place(out, position, items, catalog, rng.0)?;
         }
         Ok(())
     }

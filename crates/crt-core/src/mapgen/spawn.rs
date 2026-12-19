@@ -16,6 +16,8 @@ pub enum SpawnKind {
 /// One successful placement. Several placements may share a square.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Spawn {
+    /// Generated independently of placement draws so legacy maps keep their layout.
+    pub firearm: Option<Box<super::FoundFirearm>>,
     pub kind: SpawnKind,
     pub id: String,
     pub position: Point,
@@ -280,6 +282,7 @@ impl SpawnRule {
                 },
             };
             out.spawns.push(Spawn {
+                firearm: None,
                 kind,
                 id: id.to_owned(),
                 position,
@@ -415,6 +418,7 @@ mod tests {
             assert_eq!(
                 pack,
                 [Spawn {
+                    firearm: None,
                     kind: SpawnKind::Monster,
                     id: id.to_owned(),
                     position: AT,

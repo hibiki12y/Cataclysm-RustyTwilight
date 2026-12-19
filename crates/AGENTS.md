@@ -426,6 +426,13 @@
 - Use the same seed to initialize both worlds before restoring a zero-move
   BN save. Check that a different seed fails the initial symptom check.
   After firing, compare the actual chamber state, ammunition and elapsed time.
+- For BN firearm references, distinguish a gun introduced by TEST_DATA from a base
+  gun it extends. Glock 19 keeps its base identity when the last source adds a
+  test magazine. Check all 331 gun ids and both accepted and rejected fits.
 - Exercise mission turn-ins with a real pickup from an adjacent free
   square. The tower template must enter inventory before the intercom
   report, including on returning from a previously visited headquarters.
+- Resolve magazine capacity and count once in the shared item slot.
+  Check both dischargeable batteries and ordinary ammunition magazines
+  with a relative child followed by a proportional grandchild. A direct
+  assignment alone cannot detect the same operation being applied twice.

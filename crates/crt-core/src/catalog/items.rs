@@ -121,6 +121,8 @@ pub struct ItemDefinition {
     pub durability: Option<DurabilityStats>,
     #[serde(skip)]
     pub(crate) gun_durability: Option<DurabilityStats>,
+    #[serde(skip)]
+    pub(crate) max_damage: u32,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub liquid: bool,
     /// Kept out of the original item hash. Typed combat saves track it explicitly.
@@ -588,6 +590,7 @@ impl Sources {
                 next = next.checked_add(1).context("too many item definitions")?;
                 key
             };
+            loaded.definition.max_damage = loaded.max_damage.unwrap_or(4);
             loaded.definition.finish_attacks()?;
             catalog
                 .read_stats(item, &mut loaded, injuries)

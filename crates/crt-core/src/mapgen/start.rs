@@ -363,6 +363,7 @@ impl Fixture {
             let mut liquid_stack = |id: &str, count: u16| {
                 if count > 0 {
                     out.spawns.push(Spawn {
+                        firearm: None,
                         kind: SpawnKind::Item,
                         id: id.to_owned(),
                         position: p,

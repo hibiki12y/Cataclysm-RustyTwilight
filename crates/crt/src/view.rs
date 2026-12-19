@@ -599,6 +599,16 @@ impl View {
         if let Some(feedback) = self.craft_feedback(game, usize::from(cols).saturating_sub(2)) {
             return self.paint(WATER, format!("  {feedback}"));
         }
+        if let Some(&id) = game.world.last_rust().first() {
+            if let Some(item) = game.world.instance(id) {
+                let action = self.language.text("바닷물 부식", "Salt water corrosion");
+                let (_, name) = self.item(game, item.kind);
+                return self.paint(
+                    PINK,
+                    fit_name(&format!("  #{id}  {action}  {name}"), usize::from(cols)),
+                );
+            }
+        }
         if let Some(event) = game.world.last_weapon_wear() {
             let tr = |ko, en| self.language.text(ko, en);
             let action = if event.destroyed {

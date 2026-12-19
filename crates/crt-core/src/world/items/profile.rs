@@ -382,6 +382,7 @@ impl Outfit {
                     .or_else(|| def.fist_weapon.filter(|_| world.fist_gear).map(|(_, d)| d))
                     .map_or(0, |d| d.max_damage)
                     .max(world.armor_profile(kind).map_or(0, |d| d.max_damage))
+                    .max(world.additional_damage_limit(kind))
                     .max(if world.advanced_gun_mods_enabled() {
                         def.gun_durability.map_or(0, |d| d.max_damage)
                     } else {
@@ -416,9 +417,11 @@ impl Outfit {
                 let holder = world.insert_items(kind, 1, None)?;
                 if let Some(damage) = part.damage {
                     ensure!(
-                        world
+                        (1..=world
                             .weapon_durability(kind)
-                            .is_some_and(|d| (1..=d.max_damage).contains(&damage)),
+                            .map_or(0, |d| d.max_damage)
+                            .max(world.additional_damage_limit(kind)))
+                            .contains(&damage),
                         "invalid gunmod wear"
                     );
                     world.items.isolate(holder).damage = damage;
