@@ -171,6 +171,7 @@ enum Revision {
     StyleTraining,
     ScriptedRewards,
     RoofPermission,
+    CompanionRewards,
 }
 
 impl Revision {
@@ -320,6 +321,7 @@ impl Revision {
             "0.151.0" => Self::StyleTraining,
             "0.152.0" => Self::ScriptedRewards,
             "0.153.0" => Self::RoofPermission,
+            "0.154.0" => Self::CompanionRewards,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -828,6 +830,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::StyleTraining => Revision::StyleTraining,
             CampaignRules::ScriptedRewards => Revision::ScriptedRewards,
             CampaignRules::RoofPermission => Revision::RoofPermission,
+            CampaignRules::CompanionRewards => Revision::CompanionRewards,
         };
         ensure!(
             introduced <= revision,

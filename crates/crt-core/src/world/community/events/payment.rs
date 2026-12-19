@@ -77,20 +77,39 @@ struct Scripted {
     reply: Option<Terms>,
 }
 
+impl Payments {
+    pub(super) fn scripted_enabled(&self) -> bool {
+        self.scripted.is_some()
+    }
+}
+
 fn eligible(def: &MissionDefinition) -> bool {
     def.generic_rewards && def.value > 0
 }
 
 impl EventState {
-    pub(super) fn apply_payment(&mut self, step: &Step, def: &MissionDefinition) -> Result<()> {
+    pub(super) fn apply_payment(
+        &mut self,
+        step: &Step,
+        def: &MissionDefinition,
+        companion: bool,
+    ) -> Result<()> {
         if !step.unpaid {
-            if step.phase != Phase::Report || def.generic_rewards {
+            if step.phase != Phase::Report
+                || step.lesson.is_some()
+                || (def.generic_rewards && !companion)
+            {
                 return Ok(());
             }
             let Some(payments) = self.payments.as_mut() else {
                 return Ok(());
             };
-            let Some(reply) = payments.scripted.as_ref().and_then(|s| s.reply) else {
+            let reply = if def.generic_rewards {
+                payments.terms
+            } else {
+                payments.scripted.as_ref().and_then(|s| s.reply)
+            };
+            let Some(reply) = reply else {
                 return Ok(());
             };
             // Both available replies clear the mission with the same opinion.
@@ -107,7 +126,7 @@ impl EventState {
             );
         }
         ensure!(
-            step.phase == Phase::Report && eligible(def),
+            step.phase == Phase::Report && !companion && eligible(def),
             "invalid unpaid report"
         );
         let payments = self.payments.as_mut().context("payment choices disabled")?;
@@ -222,6 +241,7 @@ impl World<'_> {
                         .is_some_and(|q| q.status == QuestStatus::Active)
             })
             && self.npc_quest_at(id, index).is_some_and(eligible)
+            && self.mission_trade_credit_at(id, index).is_some()
     }
 
     pub fn volunteer_opinions(&self) -> Option<&BTreeMap<u32, VolunteerOpinion>> {

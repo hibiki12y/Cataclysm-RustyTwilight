@@ -72,6 +72,10 @@ struct Contact {
     skill: String,
     style: String,
     opinion: Opinion,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    walking: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    legacy_ally: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -398,6 +402,15 @@ impl Journal {
 
     pub(super) fn contact(&mut self, id: i32, npc: &Value) -> Result<()> {
         let mut c = Contact::deserialize(&npc["chatbin"])?;
+        // BN upgrades old followers on load. With the modern faction API
+        // FOLLOW, LEAD and WAIT can instead indicate a temporary escort.
+        c.walking = matches!(npc["attitude"].as_i64(), Some(3 | 5 | 6));
+        c.legacy_ally = npc["faction_api_ver"].as_i64().unwrap_or(0) < 2
+            && (c.walking
+                || matches!(npc["mission"].as_i64(), Some(6 | 9 | 10))
+                || npc["comp_mission_id"]
+                    .as_str()
+                    .is_some_and(|s| !s.is_empty()));
         let values = dialogue(npc)?;
         if !values.is_empty() {
             self.npc_dialogue.insert(id, values);
@@ -836,6 +849,12 @@ fn collect_items(item: &crate::character::StartingItem, found: &mut BTreeSet<Str
 }
 
 impl BnSave {
+    pub(in crate::world) fn companion_status(&self, template: &str) -> Option<(bool, bool)> {
+        let id = template.strip_prefix("bn_resident_")?.parse::<i32>().ok()?;
+        let c = self.missions.as_ref()?.contacts.get(&id)?;
+        Some((c.legacy_ally, c.walking))
+    }
+
     pub(in crate::world) fn mission_origin(&self) -> Option<crate::community::events::Origin> {
         let journal = self.missions.as_ref()?;
         let mut origin = crate::community::events::Origin {

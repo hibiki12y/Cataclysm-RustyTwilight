@@ -222,3 +222,127 @@ fn scripted_rewards_cover_the_catalog_and_preserve_generic_payment() {
         assert!(w.volunteer_opinions().is_none());
     }
 }
+
+fn companion_job(start: &str, end: &str, enabled: bool) -> World<'static> {
+    let rules = CommunityCatalog::from_json(&json!([
+        {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+        {"type":"faction","id":"your_followers","name":"friends","likes_u":0,"respects_u":0},
+        {"type":"faction","id":"no_faction","name":"independent","likes_u":0,"respects_u":0},
+        {"type":"npc_class","id":"helper","name":"helper"},
+        {"type":"npc","id":"guardian","name_suffix":"guardian","class":"helper","faction":"camp","mission_offered":"job"},
+        {"type":"talk_topic","id":"TALK_MISSION_SUCCESS","responses":[reply(),{
+            "topic":"TALK_MISSION_REWARD","effect":"mission_reward",
+            "condition":{"and":["mission_has_generic_rewards",{"not":"npc_friend"}]}
+        }]},
+        {"type":"mission_definition","id":"job","value":14400,"goal":"MGOAL_FIND_ITEM",
+         "item":"rock","start":{"effect":start},"end":{"effect":end}}
+    ]).to_string()).unwrap();
+    let mut w = blank(&checkout().0);
+    w.enable_community(&rules).unwrap();
+    w.spawn_npc("guardian", p(1)).unwrap();
+    w.enable_mission_events(None).unwrap();
+    w.enable_mission_rewards().unwrap();
+    w.enable_mission_payments(42).unwrap();
+    w.enable_mission_standing(42).unwrap();
+    w.enable_scripted_rewards().unwrap();
+    if enabled {
+        w.enable_companion_rewards(None).unwrap();
+    }
+    w
+}
+
+/// Preview and actually turn in jobs whose issuer joins or leaves during
+/// the scripts. Only the person, never the original faction, gets the extra favor.
+#[test]
+fn companion_rewards_follow_the_relationship_after_the_end_effect() {
+    for (start, end, companion) in [
+        ("", "npc_thankful", false),
+        ("", "follow", true),
+        ("follow_only", "npc_thankful", true),
+        ("follow_only", "stop_following", false),
+        ("follow_only", "assign_guard", false),
+        ("follow", "stop_following", true),
+        ("follow", "leave", false),
+    ] {
+        let mut w = companion_job(start, end, true);
+        let amount = (!companion).then_some(14_400);
+        assert_eq!(w.mission_trade_credit_at(1, 0), amount, "{start} {end}");
+        w.interact_npc(1, NpcAction::Accept).unwrap();
+        assert_eq!(w.mission_trade_credit_at(1, 0), amount);
+        assert_eq!(w.can_decline_payment(1, 0), !companion);
+        w.place_single_by_id(p(1), "rock").unwrap();
+        if companion {
+            let before = bytes(&w);
+            assert!(w.interact_npc(1, volunteer()).is_err());
+            assert_eq!(before, bytes(&w));
+        }
+        let report = w.interact_npc(1, complete()).unwrap();
+        assert_eq!(report.credit, amount.unwrap_or(0));
+        let opinion = w.mission_opinions().unwrap()[&1];
+        let expected = if companion {
+            (3, -1, 7, -2)
+        } else {
+            (0, 0, 3, -1)
+        };
+        assert_eq!(
+            (opinion.trust, opinion.fear, opinion.value, opinion.anger),
+            expected
+        );
+        assert!(w.volunteer_opinions().is_none());
+        assert_eq!(
+            w.reputation("camp").unwrap().likes,
+            if start == "follow" { 2 } else { 4 }
+        );
+        let mut fresh = companion_job(start, end, true);
+        fresh
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(bytes(&fresh), bytes(&w));
+    }
+}
+
+/// Asking a temporary escort to stop restores the trade offer. Asking a
+/// recruit to guard keeps their alliance, including after a save and reload.
+#[test]
+fn companion_rewards_replay_recruitment_and_reject_forged_escorts() {
+    for (enabled, recruit, credit) in [
+        (false, true, 14_400),
+        (true, false, 14_400),
+        (true, true, 0),
+    ] {
+        let new = || companion_job("follow_only", "", enabled);
+        let mut w = new();
+        w.interact_npc(1, NpcAction::Accept).unwrap();
+        if recruit {
+            w.interact_npc(1, NpcAction::Follow).unwrap();
+        }
+        w.interact_npc(1, NpcAction::Guard).unwrap();
+        let mut active = new();
+        active
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(bytes(&active), bytes(&w));
+        assert_eq!(active.can_decline_payment(1, 0), credit > 0);
+        active.place_single_by_id(p(1), "rock").unwrap();
+        assert_eq!(active.interact_npc(1, complete()).unwrap().credit, credit);
+        let saved = bytes(&active);
+        let mut fresh = new();
+        fresh
+            .restore_snapshot(&active.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(saved, bytes(&fresh));
+        if enabled {
+            let mut forged: Value = serde_json::from_slice(&saved).unwrap();
+            forged["community"]["events"]["escorts"] = json!([1]);
+            assert!(new()
+                .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| unreachable!())
+                .is_err());
+            let mut forged: Value = serde_json::from_slice(&saved).unwrap();
+            forged["community"]["events"]["history"][1]["phase"] =
+                json!(if recruit { "stop_escort" } else { "recruit" });
+            assert!(new()
+                .restore_snapshot(&serde_json::from_value(forged).unwrap(), |_| unreachable!())
+                .is_err());
+        }
+    }
+}

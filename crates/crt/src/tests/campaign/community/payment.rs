@@ -442,3 +442,51 @@ fn scripted_rewards_keep_the_armor_and_original_credit_rules_across_reloads() {
         assert_eq!(before, crate::report(&run.mission));
     }
 }
+
+/// Recruit the patient and compare the previous rules with the friend
+/// condition. Choosing a lesson still cures them without a second reply.
+#[test]
+fn companion_rewards_keep_training_and_remove_only_the_trade_option() {
+    for rules in [
+        CampaignRules::ScriptedRewards,
+        CampaignRules::CompanionRewards,
+    ] {
+        let mut run = job(rules, "MISSION_GET_INHALER", "inhaler");
+        run.replay("\"a.\"f.\"c").unwrap();
+        let mut run = resume(&run);
+        let info = run.community_info();
+        assert_eq!(info["mission"]["value"], 150_000);
+        assert_eq!(info["can_train"], true);
+        if rules == CampaignRules::ScriptedRewards {
+            assert_eq!(info["can_decline_payment"], true);
+            run.key('.').unwrap();
+            assert_eq!(resume(&run).mission.world.npc(1).unwrap().credit, 150_000);
+            continue;
+        }
+        assert_eq!(info["mission"]["trade_credit"], 0);
+        assert!(info.get("can_decline_payment").is_none());
+        assert!(run.key('u').is_err());
+        let mut train = resume(&run);
+        train.key('z').unwrap();
+        let mut train = resume(&train);
+        for language in [Language::Ko, Language::En] {
+            let text = language.text("거래 신용 없음", "No trade credit");
+            check_panel(&run, language, text);
+            check_panel(&train, language, text);
+            assert!(!language.actions(&run).1.iter().any(|(k, _)| *k == 'u'));
+        }
+        train.key('.').unwrap();
+        run.key('.').unwrap();
+        let (train, run) = (resume(&train), resume(&run));
+        let (lesson, clear) = (&train.mission.world, &run.mission.world);
+        assert_eq!(lesson.mission_rewards(), clear.mission_rewards());
+        assert!(lesson.pending_lesson(1).is_some());
+        assert!(clear.pending_lesson(1).is_none());
+        assert_eq!(lesson.mission_opinions().unwrap()[&1].trust, 0);
+        assert_eq!(clear.mission_opinions().unwrap()[&1].trust, 9);
+        for w in [lesson, clear] {
+            assert_eq!(w.npc(1).unwrap().credit, 0);
+            assert!(w.volunteer_opinions().is_none());
+        }
+    }
+}

@@ -104,14 +104,14 @@ impl State {
                     "invalid lesson teacher"
                 );
             }
-            if event.phase == Phase::Recruit {
+            if matches!(event.phase, Phase::Recruit | Phase::StopEscort) {
                 ensure!(
                     event.mission.is_empty()
                         && event.uid.is_none()
                         && event.pet_zone.is_none()
                         && !event.unpaid
-                        && replay.allies.insert(id),
-                    "invalid recruitment"
+                        && replay.change_company(id, event.phase),
+                    "invalid change of company"
                 );
                 continue;
             }
@@ -176,7 +176,7 @@ impl State {
                         event.at,
                     );
                 }
-                Phase::Recruit | Phase::Study(_) => unreachable!(),
+                Phase::Recruit | Phase::StopEscort | Phase::Study(_) => unreachable!(),
             }
             // Report to the faction in force before the end script. A
             // mission can recruit or dismiss its own giver on completion.
@@ -204,6 +204,7 @@ impl State {
             saved.next_mission_id == replay.next_mission_id
                 && saved.variables == replay.variables
                 && saved.allies == replay.allies
+                && saved.escorts == replay.escorts
                 && saved.payments == replay.payments
                 && saved.standing == replay.standing
                 && saved.lessons == replay.lessons

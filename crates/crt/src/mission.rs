@@ -678,6 +678,9 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::ScriptedRewards {
                     game.world.enable_scripted_rewards()?;
                 }
+                if self.campaign_rules >= CampaignRules::CompanionRewards {
+                    game.world.enable_companion_rewards(self.bn_import)?;
+                }
                 if self.campaign_rules >= CampaignRules::TeacherSkills {
                     game.world.enable_teacher_skills(seed)?;
                 }

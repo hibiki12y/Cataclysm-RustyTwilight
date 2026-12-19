@@ -605,15 +605,11 @@ impl View {
             }
             let hint = if training {
                 if let Some(job) = world.npc_quest_at(npc.id, menu.quest_index) {
-                    lines.push(self.paint(
-                        AMBER,
-                        line(&format!(
-                            "{} {}¢   {}",
-                            tr("대체할 신용", "Instead of"),
-                            job.value,
-                            job.name
-                        )),
-                    ));
+                    let amount = match world.mission_trade_credit_at(npc.id, menu.quest_index) {
+                        Some(credit) => format!("{} {credit}¢", tr("대체할 신용", "Instead of")),
+                        None => tr("거래 신용 없음", "No trade credit").to_owned(),
+                    };
+                    lines.push(self.paint(AMBER, line(&format!("{amount}   {}", job.name))));
                 }
                 let text = if menu.blocked {
                     tr("의뢰 조건을 확인하세요.", "Check the mission requirements.")
@@ -926,7 +922,9 @@ impl View {
                     });
                     let amount = if menu.input == Volunteer {
                         format!("{} {}¢", tr("포기할 신용", "Waive"), def.value)
-                    } else if let Some(credit) = world.mission_trade_credit(def) {
+                    } else if let Some(credit) =
+                        world.mission_trade_credit_at(npc.id, menu.quest_index)
+                    {
                         format!("{credit}¢")
                     } else {
                         tr("거래 신용 없음", "No trade credit").to_owned()

@@ -170,6 +170,8 @@ pub(super) struct Rules {
     #[serde(skip)]
     pub scripted_terms: Option<super::events::payment::Terms>,
     #[serde(skip)]
+    pub companion_rewards: bool,
+    #[serde(skip)]
     pub training_reward: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mission_chains: bool,
@@ -533,6 +535,14 @@ impl CommunityCatalog {
                 if effects(&row["id"]).any(|id| id == "TALK_MISSION_SUCCESS") {
                     rules.payment_terms = super::events::payment::Terms::read(&row, true);
                     rules.scripted_terms = super::events::payment::Terms::read(&row, false);
+                    rules.companion_rewards = effects(&row["responses"]).any(|reply| {
+                        reply["topic"] == "TALK_MISSION_REWARD"
+                            && reply["effect"] == "mission_reward"
+                            && reply["condition"]
+                                == serde_json::json!({
+                                    "and": ["mission_has_generic_rewards", {"not":"npc_friend"}]
+                                })
+                    });
                     // Accept the stock skill-training condition. A modified
                     // response with extra effects requires its own handler.
                     rules.training_reward = effects(&row["responses"]).any(|reply| {

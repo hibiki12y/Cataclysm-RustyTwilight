@@ -313,10 +313,13 @@ impl World<'_> {
                     self.reputation(&faction).is_some_and(|r| r.likes >= 0),
                     "faction distrusts you"
                 );
-                self.recruit(id);
+                self.change_company(id, Phase::Recruit);
                 self.npc_mut(id).duty = Duty::Follow;
             }
-            NpcAction::Guard => self.npc_mut(id).duty = Duty::Guard,
+            NpcAction::Guard => {
+                self.change_company(id, Phase::StopEscort);
+                self.npc_mut(id).duty = Duty::Guard;
+            }
             NpcAction::Settle => {
                 ensure!(npc.duty == Duty::Follow, "recruit this survivor first");
                 let at = npc.position;
@@ -335,6 +338,7 @@ impl World<'_> {
                     .saturating_add(std::mem::take(&mut n.food_kcal));
                 camp.water = camp.water.saturating_add(std::mem::take(&mut n.water));
                 n.duty = Duty::Settled;
+                self.change_company(id, Phase::StopEscort);
             }
             NpcAction::Forage => {
                 ensure!(npc.duty == Duty::Settled, "assign a resident to forage");
@@ -499,7 +503,7 @@ impl World<'_> {
                 }
                 self.pay_gifts(&def.rewards, report)?;
                 let credit = self
-                    .mission_trade_credit(&def)
+                    .mission_trade_credit_at(id, 0)
                     .filter(|_| !unpaid && lesson.is_none());
                 self.record_mission_event(id, Phase::Report, unpaid, lesson)?;
                 if let Some(credit) = credit {

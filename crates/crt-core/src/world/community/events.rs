@@ -1,5 +1,6 @@
 //! BN assignment and report hooks run inside the same staged operation as
 //! the item exchange. The source journal is read only, including its uids.
+mod companion;
 mod definition;
 mod lesson;
 pub(super) use lesson::Enrollment;
@@ -54,6 +55,8 @@ pub(super) struct EventState {
     rules: u64,
     pub(super) variables: MissionVariables,
     allies: BTreeSet<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    escorts: Option<BTreeSet<u32>>,
     history: Vec<Step>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     next_mission_id: Option<u32>,
@@ -93,6 +96,7 @@ pub(super) enum Phase {
     Contact(u32),
     Vault(super::VaultTopic),
     Recruit,
+    StopEscort,
     Study(lesson::Study),
 }
 
@@ -204,7 +208,8 @@ impl EventState {
         if phase == Phase::Report {
             self.mission_success(id, faction, def.value)?;
         }
-        self.apply_payment(step, def)?;
+        let companion = self.companion_after(step.giver, faction, def, QuestStatus::Active);
+        self.apply_payment(step, def, companion)?;
         self.enroll(step, def)?;
         ensure!(
             step.pet_zone.is_some()
@@ -228,9 +233,11 @@ impl EventState {
                 self.variables.contact(def, npc)?;
                 return Ok(None);
             }
-            Phase::Recruit | Phase::Study(_) => unreachable!("not a quest event"),
+            Phase::Recruit | Phase::StopEscort | Phase::Study(_) => {
+                unreachable!("not a quest event")
+            }
         };
-        let mut duty = None;
+        let mut relation = self.relation(id, faction);
         for effect in script {
             match effect {
                 Effect::Variable { npc, key, change } => {
@@ -244,21 +251,17 @@ impl EventState {
                         self.variables.residents.remove(&id);
                     }
                 }
-                Effect::Follow => {
-                    self.allies.insert(id);
-                    duty = Some(Duty::Follow);
-                }
-                Effect::FollowOnly => duty = Some(Duty::Follow),
-                Effect::Guard => duty = Some(Duty::Guard),
-                Effect::StopFollowing if !self.allies.contains(&id) => duty = Some(Duty::Guard),
-                Effect::StopGuard if self.allies.contains(&id) => duty = Some(Duty::Follow),
-                _ => {}
+                other => relation.apply(other),
             }
         }
+        let mut duty = self.remember_relation(id, relation);
         let leave = (self.rewards.is_some() && def.events.rewards.leaves(phase))
             .then(|| self.leave_faction(name));
         if let Some(rewards) = &mut self.rewards {
             rewards.apply(step, def, &mut self.allies, &mut duty, leave)?;
+        }
+        if duty == Some(Duty::Guard) {
+            self.stop_escort(id);
         }
         Ok(duty)
     }
@@ -317,6 +320,7 @@ impl World<'_> {
                 has_og_comm_freq: false,
             },
             allies: BTreeSet::new(),
+            escorts: None,
             history: Vec::new(),
             next_mission_id: origin.next_mission_id,
             rewards: None,
@@ -348,16 +352,16 @@ impl World<'_> {
         self.community.as_ref()?.data.missions().get(id)
     }
 
-    pub(super) fn recruit(&mut self, id: u32) {
+    pub(super) fn change_company(&mut self, id: u32, phase: Phase) {
         let c = self.community.as_mut().expect("community");
         if let Some(s) = &mut c.state.events {
-            if s.allies.insert(id) {
+            if s.change_company(id, phase) {
                 s.history.push(Step {
                     at: self.elapsed_moves,
                     giver: id,
                     uid: None,
                     mission: String::new(),
-                    phase: Phase::Recruit,
+                    phase,
                     pet_zone: None,
                     unpaid: false,
                     lesson: None,

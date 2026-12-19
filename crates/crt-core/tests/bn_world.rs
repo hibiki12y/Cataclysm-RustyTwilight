@@ -2267,3 +2267,83 @@ fn mission_rewards_remove_the_patients_medicine_once() {
 
 #[path = "bn_world/native_followups.rs"]
 mod native_followups;
+
+/// Import the same signed-up antibiotic job with each BN friendship source.
+/// A neutral resident keeps payment even with a modern companion assignment.
+#[test]
+fn companion_rewards_import_walking_faction_and_legacy_assignments() {
+    for (fields, companion) in [
+        (json!({"attitude":1}), false),
+        (json!({"attitude":1,"faction_api_ver":2}), false),
+        (json!({"attitude":5,"faction_api_ver":2}), true),
+        (json!({"attitude":3}), true),
+        (json!({"attitude":5}), true),
+        (json!({"attitude":6}), true),
+        (json!({"my_fac":"your_followers"}), true),
+        (json!({"mission":6,"faction_api_ver":1}), true),
+        (json!({"mission":9,"faction_api_ver":2}), false),
+        (json!({"mission":10}), true),
+        (json!({"comp_mission_id":"scout"}), true),
+        (
+            json!({"comp_mission_id":"scout","faction_api_ver":2}),
+            false,
+        ),
+    ] {
+        let files = Files::new();
+        edit_native(&files, "test.sav", |root| {
+            root["active_monsters"] = json!([]);
+            // A stale avatar entry alone cannot make a neutral NPC a friend.
+            if fields["faction_api_ver"] == 2 {
+                root["player"]["followers"] = json!([2]);
+            }
+        });
+        edit_native(&files, "o.-1.-1", |root| {
+            let npc = &mut root["npcs"][0];
+            npc.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+        });
+        let save = files.load().unwrap();
+        let save: BnSave = serde_json::from_slice(&serde_json::to_vec(&save).unwrap()).unwrap();
+        drop(files);
+        let new = || {
+            let mut w = start(&save);
+            w.enable_mission_events(Some(&save)).unwrap();
+            w.enable_mission_rewards().unwrap();
+            w.enable_mission_payments(42).unwrap();
+            w.enable_mission_standing(42).unwrap();
+            w.enable_scripted_rewards().unwrap();
+            w.enable_companion_rewards(Some(&save)).unwrap();
+            w
+        };
+        let mut w = new();
+        assert_eq!(w.can_decline_payment(1, 0), !companion, "{fields}");
+        if fields["attitude"] == 5 {
+            let mut stopped = new();
+            stopped.interact_npc(1, NpcAction::Guard).unwrap();
+            assert_eq!(
+                stopped.can_decline_payment(1, 0),
+                fields["faction_api_ver"] == 2
+            );
+        }
+        let report = w
+            .interact_npc(
+                1,
+                NpcAction::Complete {
+                    skills: Default::default(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            report.credit,
+            if companion { 0 } else { 150_000 },
+            "{fields}"
+        );
+        let mut fresh = new();
+        fresh
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(fresh.npc(1).unwrap().credit, report.credit);
+        assert_eq!(fresh.mission_opinions(), w.mission_opinions());
+    }
+}
