@@ -68,7 +68,12 @@ impl Vehicle {
             .sum()
     }
 
-    pub(super) fn switch_cooling(&mut self, data: &VehicleCatalog, kind: Cooling) -> Result<()> {
+    pub(super) fn switch_cooling(
+        &mut self,
+        data: &VehicleCatalog,
+        kind: Cooling,
+        powered: bool,
+    ) -> Result<()> {
         let parts = self
             .parts
             .iter()
@@ -79,7 +84,7 @@ impl Vehicle {
             .collect::<Vec<_>>();
         ensure!(!parts.is_empty(), "no working refrigeration unit");
         let turn_on = !parts.iter().any(|i| self.cooling_parts.contains(i));
-        ensure!(!turn_on || self.battery_j > 0, "no vehicle power");
+        ensure!(!turn_on || powered, "no vehicle power");
         for i in parts {
             if turn_on {
                 self.cooling_parts.insert(i);
@@ -92,7 +97,12 @@ impl Vehicle {
 
     /// CRT also lets the driver operate one physical appliance. BN's
     /// group switch above still turns a partially active group off.
-    pub(super) fn switch_compartment(&mut self, data: &VehicleCatalog, part: usize) -> Result<()> {
+    pub(super) fn switch_compartment(
+        &mut self,
+        data: &VehicleCatalog,
+        part: usize,
+        powered: bool,
+    ) -> Result<()> {
         ensure!(
             self.parts
                 .get(part)
@@ -100,15 +110,10 @@ impl Vehicle {
             "no working cooler at this mount"
         );
         if !self.cooling_parts.remove(&part) {
-            ensure!(self.battery_j > 0, "no vehicle power");
+            ensure!(powered, "no vehicle power");
             self.cooling_parts.insert(part);
         }
         Ok(())
-    }
-
-    pub(super) fn disconnect_cooling(&mut self) {
-        self.cooling_parts
-            .retain(|&i| self.battery_j > 0 && self.parts[i].hp > 0);
     }
 
     pub(super) fn release_mount(&mut self, index: usize) -> Result<()> {
@@ -276,9 +281,11 @@ impl World<'_> {
             );
             return Ok(());
         }
+        let powered = !v.cooling_parts.is_empty()
+            && self.vehicle_network_charge_j(v.id).is_some_and(|j| j > 0);
         ensure!(
             v.cooling_parts.iter().all(|&i| {
-                v.battery_j > 0
+                powered
                     && v.folded_item.is_none()
                     && v.parts
                         .get(i)

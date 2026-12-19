@@ -40,6 +40,8 @@ mod teacher_skills;
 mod travel;
 #[path = "bn_world/tuition.rs"]
 mod tuition;
+#[path = "bn_world/vehicle_cables.rs"]
+mod vehicle_cables;
 
 const MAP: &str = "maps/-1.-1.0/-1.-1.0.map";
 struct Files(PathBuf);

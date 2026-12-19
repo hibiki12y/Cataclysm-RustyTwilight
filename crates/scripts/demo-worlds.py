@@ -233,6 +233,31 @@ def occupied_bike(world, *, driving):
     submap(world, vehicles=[bike])
 
 
+def cable_bikes(world):
+    """The player can reach both bikes. The southern one alone has only 30 kJ."""
+    character(
+        world / "test.sav",
+        (2405, 2405, 0),
+        turn=43200,
+        worn=[item("backpack")],
+        inv=[
+            item("jumper_cable"),
+            item("jumper_cable_heavy"),
+            item("light_battery_cell"),
+        ],
+    )
+    bikes = []
+    for name, y, charge in [("North", 4, 250), ("South", 6, 30)]:
+        bike = bicycle(tandem=True)
+        bike.update(name=name, posx=5, posy=y)
+        # Keep the middle tile free for the survivor.
+        bike["parts"] = [part for part in bike["parts"] if part["id"] != "seat"]
+        battery = next(p for p in bike["parts"] if p["id"] == "small_storage_battery")
+        battery["base"]["charges"] = charge
+        bikes.append(bike)
+    submap(world, terrain=[["t_pavement", 144]], vehicles=bikes)
+
+
 def transport_border(world, *, bike):
     """A saddle on the surface or a powered bicycle and follower underground."""
     z = -1 if bike else 0
@@ -1251,6 +1276,7 @@ def main():
         taming(dest / "taming")
         transport_border(dest / "horse_border", bike=False)
         transport_border(dest / "bike_border", bike=True)
+        cable_bikes(dest / "cables")
         occupied_bike(dest / "driver", driving=True)
         occupied_bike(dest / "passenger", driving=False)
     except OSError as error:

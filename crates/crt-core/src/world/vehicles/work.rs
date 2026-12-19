@@ -75,6 +75,7 @@ impl World<'_> {
             self.hp > 0
                 && self.boarded_vehicle().is_none()
                 && self.nearby(&v)
+                && !self.vehicle_has_cables(id)
                 && !v.engine_on
                 && !v.lights_on,
             "park and leave vehicle before working"

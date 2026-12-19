@@ -521,3 +521,6 @@ fn individual_switches_keep_group_behavior_and_validate_the_mount() {
     act(&mut old, ToggleCooling(Freezer));
     assert_eq!(old.vehicle(1).unwrap().cooling_parts.len(), 2);
 }
+
+#[path = "vehicle_refrigeration/network.rs"]
+mod network;

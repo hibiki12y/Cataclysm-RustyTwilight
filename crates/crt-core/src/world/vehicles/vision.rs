@@ -46,6 +46,7 @@ impl World<'_> {
         let Some(fleet) = &self.fleet else { return };
         let mut sight = VehicleSight::default();
         for v in self.vehicles().filter(|v| v.zone == self.active_zone()) {
+            let lit = v.lights_on && fleet.state.supplied(v);
             let heading = Point { x: 1, y: 1 }.neighbor(v.facing).expect("neighbor");
             for (part, def) in v.working(&fleet.data) {
                 let Some(at) = v.position(part.offset) else {
@@ -54,11 +55,7 @@ impl World<'_> {
                 if def.flags.contains("OPAQUE") {
                     sight.opaque.insert(at);
                 }
-                if v.lights_on
-                    && v.battery_j > 0
-                    && def.epower < 0
-                    && def.flags.iter().any(|f| f.ends_with("_LIGHT"))
-                {
+                if lit && def.epower < 0 && def.flags.iter().any(|f| f.ends_with("_LIGHT")) {
                     sight.lamps.push(Lamp {
                         at,
                         dx: i32::from(heading.x) - 1,

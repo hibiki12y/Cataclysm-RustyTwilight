@@ -2,9 +2,12 @@
 //! rotates. All state, including parked vehicles, belongs to the campaign.
 mod assembly;
 mod boarding;
+mod cables;
+pub use cables::{CableOption, VehicleCable};
 mod data;
 mod drive;
 mod hazards;
+mod network;
 mod place;
 mod power;
 mod refrigeration;
@@ -96,6 +99,8 @@ pub(super) struct State {
     refrigeration: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     compartment_cooling: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cables: Option<cables::Cables>,
     vehicles: Vec<Vehicle>,
     boarded: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -422,6 +427,7 @@ impl World<'_> {
             let v = self.vehicle(id).context("missing generated vehicle")?;
             ensure!(
                 v.zone == self.active_zone()
+                    && !self.vehicle_has_cables(id)
                     && v.cargo.is_empty()
                     && !v.engine_on
                     && v.speed == 0

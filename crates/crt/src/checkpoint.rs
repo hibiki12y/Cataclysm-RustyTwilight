@@ -186,6 +186,7 @@ enum Revision {
     NativeSpellPractice,
     BookPractice,
     FungalInfection,
+    VehicleCables,
 }
 
 impl Revision {
@@ -350,6 +351,7 @@ impl Revision {
             "0.166.0" => Self::NativeSpellPractice,
             "0.167.0" => Self::BookPractice,
             "0.168.0" => Self::FungalInfection,
+            "0.169.0" => Self::VehicleCables,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -873,6 +875,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativeSpellPractice => Revision::NativeSpellPractice,
             CampaignRules::BookPractice => Revision::BookPractice,
             CampaignRules::FungalInfection => Revision::FungalInfection,
+            CampaignRules::VehicleCables => Revision::VehicleCables,
         };
         ensure!(
             introduced <= revision,

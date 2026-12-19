@@ -1,5 +1,6 @@
 //! Rebuild physical mounts, not a new roll of the named prototype. Restore
 //! through the fleet validator so saved cargo and every footprint are checked.
+mod cables;
 use super::super::{children, count};
 use super::{offset, valid_id, Inventory, Point, StartingItem, World};
 use crate::{
@@ -41,6 +42,8 @@ struct Part {
     passenger_id: Option<i32>,
     #[serde(default)]
     z_offset: i32,
+    #[serde(flatten)]
+    targets: cables::Targets,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +56,10 @@ pub(in crate::world::bn_save) struct Parked {
     facing: Direction,
     parts: Vec<VehiclePart>,
     battery_j: u64,
+    #[serde(skip)]
+    clips: Vec<cables::Clip>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cables: Vec<cables::Cable>,
     pub(in crate::world::bn_save) cargo: Vec<StartingItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cargo_parts: Vec<usize>,
@@ -107,6 +114,8 @@ impl RawVehicle {
             facing: DIR[((self.heading.rem_euclid(360) + 22) / 45) as usize % 8],
             parts: vec![],
             battery_j: 0,
+            clips: vec![],
+            cables: vec![],
             cargo: vec![],
             cargo_parts: vec![],
             cooling_parts: vec![],
@@ -158,6 +167,41 @@ impl RawVehicle {
                 charges: 0,
             };
             let contents = children(&p.base)?;
+            if def.flags.contains("POWER_TRANSFER") {
+                if p.flags & 32 != 0 {
+                    inventory
+                        .warnings
+                        .insert("Vehicle cables to the stationary grid are inactive.".into());
+                } else if let Some((remote, pivot)) = p.targets.endpoints() {
+                    ensure!(
+                        p.flags & 1 == 0
+                            && p.z_offset == 0
+                            && p.items.is_empty()
+                            && contents.is_empty()
+                            && item.tool_capacity > 0
+                            && def.item == part.part,
+                        "invalid BN vehicle cable mount"
+                    );
+                    if hp > 0 {
+                        // The two active base items are copies of one spool.
+                        // A detached spool is inactive with its full length.
+                        let mut base = p.base;
+                        base["active"] = false.into();
+                        base["charges"] = item.tool_capacity.into();
+                        result.clips.push(cables::Clip {
+                            mount: part.offset,
+                            remote,
+                            pivot,
+                            spool: inventory.item(&base, None, 0)?,
+                        });
+                    }
+                    continue;
+                } else {
+                    inventory
+                        .warnings
+                        .insert("A BN cable without a saved connection is inactive.".into());
+                }
+            }
             if let Some(battery) = item.battery {
                 let level = match contents {
                     [] => count(&p.base)?.unwrap_or(0),
@@ -212,6 +256,9 @@ impl RawVehicle {
     }
 }
 impl Parked {
+    pub(super) fn custom_chassis(&self) -> bool {
+        self.prototype == "none"
+    }
     pub(super) fn validate(&self, saved: impl Fn(Point) -> bool) -> Result<()> {
         ensure!(
             valid_id(&self.prototype)

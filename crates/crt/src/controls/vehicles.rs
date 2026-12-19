@@ -22,6 +22,7 @@ pub enum VehicleInput {
     Refuel,
     Charge,
     Discharge,
+    Cables,
     Repair,
     Remove,
     Install,
@@ -42,6 +43,7 @@ impl VehicleInput {
             Refuel => 'f',
             Charge => 'c',
             Discharge => 'u',
+            Cables => '=',
             Repair => 'm',
             Remove => 'x',
             Install => 'i',
@@ -74,6 +76,13 @@ impl VehicleInput {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct CableFeedback {
+    pub other: u32,
+    pub item: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct VehicleFeedback {
     pub id: u32,
     pub input: VehicleInput,
@@ -85,6 +94,41 @@ pub struct VehicleFeedback {
     /// Zero-based mount of the individual appliance switched this turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cooler: Option<usize>,
+    /// The far vehicle and the physical cable used by the last action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cable: Option<CableFeedback>,
+}
+
+impl VehicleFeedback {
+    pub(crate) fn valid_cable(self, world: &World) -> bool {
+        let Some(cable) = self.cable else {
+            return self.input != VehicleInput::Cables;
+        };
+        if self.input != VehicleInput::Cables
+            || !world.vehicle_cables_enabled()
+            || self.id == cable.other
+            || !world
+                .vehicle(cable.other)
+                .is_some_and(|v| v.zone == world.active_zone() && v.folded_item.is_none())
+        {
+            return false;
+        }
+        let link = world.vehicle_cables().iter().find(|link| {
+            (link.a == self.id && link.b == cable.other)
+                || (link.b == self.id && link.a == cable.other)
+        });
+        match self.produced {
+            0 => link.is_some_and(|link| link.item == cable.item),
+            1 => {
+                link.is_none()
+                    && world.is_vehicle_cable(cable.item)
+                    && world
+                        .instance(cable.item)
+                        .is_some_and(|item| item.position.is_none())
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -184,6 +228,8 @@ impl VehicleMenu {
         };
         if self.input.work() {
             v.parts.len()
+        } else if self.input == VehicleInput::Cables {
+            world.vehicle_cable_options(v.id).len()
         } else if self.input == VehicleInput::Coolers {
             Self::coolers(world, v.id).count()
         } else if self.input == VehicleInput::Drive {
@@ -214,6 +260,9 @@ impl VehicleMenu {
             }
         } else if v.is_none() {
             return vehicles.is_empty() && *self == Self::default();
+        }
+        if self.input == VehicleInput::Cables && !world.vehicle_cables_enabled() {
+            return false;
         }
         let count = self.len(world, v);
         if self.input == VehicleInput::Coolers
@@ -333,6 +382,7 @@ impl Mission<'_> {
     fn use_vehicle(&mut self, menu: &VehicleMenu, key: char) -> Result<()> {
         use VehicleInput::*;
         let mut cooler = None;
+        let mut cable = None;
         let (id, report) = if menu.input.independent() {
             let at = self
                 .world
@@ -367,6 +417,18 @@ impl Mission<'_> {
             let id = v.id;
             let report = if menu.input == Fold {
                 self.world.fold_vehicle(id)?
+            } else if menu.input == Cables {
+                let option = self
+                    .world
+                    .vehicle_cable_options(id)
+                    .into_iter()
+                    .nth(menu.index)
+                    .context("no vehicle cable action available")?;
+                cable = Some(CableFeedback {
+                    other: option.other,
+                    item: option.item,
+                });
+                self.world.vehicle_cable_action(id, option)?
             } else if menu.input.work() {
                 let work = match menu.input {
                     Repair => VehicleWork::Repair(menu.index),
@@ -499,6 +561,7 @@ impl Mission<'_> {
             transferred: report.transferred,
             produced: report.produced.len(),
             cooler,
+            cable,
         });
         self.last = None;
         if self.world.hp() == 0 {
@@ -509,6 +572,20 @@ impl Mission<'_> {
 }
 
 impl Session<'_> {
+    /// A transfer tab can be opened for inspection even without a usable
+    /// item. Keep its shortcuts in sync with the current vehicle's rows.
+    pub(crate) fn empty_vehicle_transfer(&self) -> bool {
+        let menu = &self.vehicle;
+        if self.mode != Mode::Vehicle
+            || !(menu.input.transfer() || menu.input == VehicleInput::Cables)
+        {
+            return false;
+        }
+        let world = &self.mission.world;
+        let nearby = VehicleMenu::nearby(world);
+        menu.len(world, nearby.get(menu.vehicle).copied()) == 0
+    }
+
     pub(crate) fn vehicle_info(&self) -> serde_json::Value {
         use serde_json::json;
         let world = &self.mission.world;
@@ -528,8 +605,17 @@ impl Session<'_> {
             info["selected"] = json!(v.id);
             info["capacity"] = json!(world.vehicle_capacity(v.id));
             info["storage"] = json!(world.vehicle_storage(v.id));
+            if world.vehicle_cables_enabled() {
+                info["network_charge_j"] = json!(world.vehicle_network_charge_j(v.id));
+            }
             if world.vehicle_refrigeration_enabled() {
                 info["holds"] = json!(world.cargo_holds(v.id));
+            }
+            if menu.input == VehicleInput::Cables {
+                let options = world.vehicle_cable_options(v.id);
+                info["rows"] = json!(options.len());
+                info["cable_options"] = json!(options);
+                return info;
             }
             info["rows"] = json!(menu.len(world, Some(v)));
             if menu.input.work() {
@@ -663,6 +749,7 @@ impl Session<'_> {
                 menu.editing = true;
                 menu.typing = false;
             }
+            '=' if world.vehicle_cables_enabled() && v.is_some() => menu.select(Cables),
             'j' if menu.input == Drive => {
                 let id = v.context("no vehicle nearby")?.id;
                 ensure!(

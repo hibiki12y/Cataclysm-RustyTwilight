@@ -256,6 +256,7 @@ impl BnSave {
                 vehicle.zone = id.clone();
                 fleet.push(vehicle);
             }
+            area.materialize_cables(w, &mut fleet[begin..])?;
             if idx > 0 {
                 let other = area.parked(w.map.catalog(), &fleet[begin..], self)?;
                 // No arrival square is specified. Importing the zone neither

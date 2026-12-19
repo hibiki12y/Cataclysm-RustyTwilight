@@ -73,6 +73,8 @@ impl World<'_> {
         vehicle.impact(data, self.map.catalog(), index, damage);
         let id = vehicle.id;
         *self.vehicle_mut(id) = vehicle;
+        self.reconcile_vehicle_power();
+        self.refresh_vehicle_sight();
         self.refresh_senses();
         true
     }
@@ -171,14 +173,22 @@ impl World<'_> {
                     next.vehicle_refrigeration_enabled(),
                     "refrigeration disabled"
                 );
-                v.switch_cooling(&data, kind)?;
+                v.switch_cooling(
+                    &data,
+                    kind,
+                    next.vehicle_network_charge_j(id).is_some_and(|j| j > 0),
+                )?;
             }
             ToggleCoolingAt(part) => {
                 ensure!(
                     next.compartment_cooling_enabled(),
                     "individual cooling switches disabled"
                 );
-                v.switch_compartment(&data, part)?;
+                v.switch_compartment(
+                    &data,
+                    part,
+                    next.vehicle_network_charge_j(id).is_some_and(|j| j > 0),
+                )?;
             }
             Store(item) | StoreAt { item, .. } => {
                 next.store_cargo(item)?;
@@ -222,25 +232,21 @@ impl World<'_> {
                 report.transferred = v.refill(&mut next, &data, item, amount)?;
             }
             Charge { item, amount } | Discharge { item, amount } => {
-                report.transferred = v.transfer(
-                    &mut next,
-                    &data,
-                    item,
-                    amount,
-                    matches!(action, Charge { .. }),
-                )?;
+                report.transferred =
+                    next.transfer_vehicle_power(id, item, amount, matches!(action, Charge { .. }))?;
+                // Keep remote writes in next and carry the local delta
+                // through the common vehicle commit below.
+                v.battery_j = next.vehicle(id).expect("active vehicle").battery_j;
             }
             ToggleLights => {
                 ensure!(
-                    v.lights_on || v.lamp_watts(&data) > 0 && v.battery_j > 0,
+                    v.lights_on
+                        || v.lamp_watts(&data) > 0
+                            && next.vehicle_network_charge_j(id).is_some_and(|j| j > 0),
                     "lights unavailable"
                 );
                 v.lights_on = !v.lights_on;
             }
-        }
-        v.disconnect_cooling();
-        if v.battery_j == 0 {
-            v.lights_on = false;
         }
         if next.boarded_vehicle().is_some() {
             next.move_passengers(&v);
@@ -249,6 +255,7 @@ impl World<'_> {
             }
         }
         *next.vehicle_mut(id) = v;
+        next.reconcile_vehicle_power();
         next.refresh_vehicle_sight();
         if next.active_zone() != self.active_zone() {
             next.arrive_hordes();
@@ -308,6 +315,9 @@ impl World<'_> {
             steer == 0 || v.working(data).any(|(_, d)| d.flags.contains("STEERABLE")),
             "steering unavailable"
         );
+        // BN releases UNMOUNT_ON_MOVE parts before the first rotation
+        // or step. A failed action discards both the drop and the drive.
+        report.produced.extend(self.shed_vehicle_cables(v.id));
         let mut heading = FACINGS
             .iter()
             .position(|&dir| dir == v.facing)
@@ -503,9 +513,5 @@ impl Vehicle {
         self.speed = 0;
         self.engine_on = false;
         self.battery_j = self.battery_j.min(self.capacity(data, items));
-        self.disconnect_cooling();
-        if self.battery_j == 0 || self.lamp_watts(data) == 0 {
-            self.lights_on = false;
-        }
     }
 }

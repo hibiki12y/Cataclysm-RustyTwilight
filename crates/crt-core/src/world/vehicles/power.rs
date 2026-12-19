@@ -33,6 +33,34 @@ impl Vehicle {
             .map(|(_, d)| u64::from(d.epower.unsigned_abs()))
             .sum()
     }
+    pub(super) fn accessory_watts(&self, data: &VehicleCatalog) -> u64 {
+        self.cooling_watts(data)
+            + if self.lights_on {
+                self.lamp_watts(data)
+            } else {
+                0
+            }
+    }
+    pub(super) fn panel_watts(&self, world: &World<'_>, data: &VehicleCatalog) -> u64 {
+        let Some(map) = world.zone_map(&self.zone) else {
+            return 0;
+        };
+        if map.elevation() < 0 || LevelCoord::from_zone_id(&self.zone).is_some_and(|c| c.z < 0) {
+            0
+        } else {
+            self.working(data)
+                .filter(|(p, d)| {
+                    d.flags.contains("SOLAR_PANEL")
+                        && d.epower > 0
+                        && self
+                            .position(p.offset)
+                            .and_then(|p| map.at(p))
+                            .is_some_and(|c| !c.terrain.flags.contains("INDOORS"))
+                })
+                .map(|(_, d)| d.epower as u64)
+                .sum()
+        }
+    }
     pub(super) fn source(&self, data: &VehicleCatalog, tile_cost: u16) -> Option<Source> {
         let mut pedals = None;
         for (_, engine) in self
@@ -140,30 +168,6 @@ impl Vehicle {
         world.drain_vessel(item, (wanted - left) as u16)?;
         Ok(wanted - left)
     }
-    pub(super) fn transfer(
-        &mut self,
-        world: &mut World<'_>,
-        data: &VehicleCatalog,
-        item: u64,
-        amount: u32,
-        charge: bool,
-    ) -> Result<u32> {
-        let cell = world.battery(item).context("not a battery")?;
-        let n = if charge {
-            u64::from(amount.min(cell.capacity - cell.charges)).min(self.charge())
-        } else {
-            u64::from(amount.min(cell.charges))
-                .min((self.capacity(data, world.map.catalog()) - self.battery_j) / 1000)
-        };
-        ensure!(n > 0, "no transferable power");
-        world.transfer_cell(item, n as u32, charge)?;
-        if charge {
-            self.battery_j -= n * 1000;
-        } else {
-            self.battery_j += n * 1000;
-        }
-        Ok(n as u32)
-    }
 }
 
 impl World<'_> {
@@ -179,40 +183,23 @@ impl World<'_> {
         };
         let second = u64::from(MOVES_PER_TURN);
         let end = self.elapsed_moves / second;
+        let mut darkened = fleet.advance_networks(self, start / second, end, &mut blackouts);
+        let cables = fleet.state.cables.as_ref();
         let data = &fleet.data;
-        let mut darkened = false;
         for v in &mut fleet.state.vehicles {
-            if v.folded_item.is_some() {
+            if v.folded_item.is_some() || cables.is_some_and(|c| c.members(v.id).is_some()) {
                 continue;
             }
             let mut time = start / second;
             if time >= end {
                 break;
             }
-            let mut load = v.cooling_watts(data) + if v.lights_on { v.lamp_watts(data) } else { 0 };
-            let Some(map) = self.zone_map(&v.zone) else {
-                continue;
-            };
-            let panels: u64 = if map.elevation() < 0
-                || LevelCoord::from_zone_id(&v.zone).is_some_and(|c| c.z < 0)
-            {
-                0
-            } else {
-                v.working(data)
-                    .filter(|(p, d)| {
-                        d.flags.contains("SOLAR_PANEL")
-                            && d.epower > 0
-                            && v.position(p.offset)
-                                .and_then(|p| map.at(p))
-                                .is_some_and(|c| !c.terrain.flags.contains("INDOORS"))
-                    })
-                    .map(|(_, d)| d.epower as u64)
-                    .sum()
-            };
+            let mut load = v.accessory_watts(data);
+            let panels = v.panel_watts(self, data);
             if panels == 0 && load == 0 {
                 continue;
             }
-            let capacity = v.capacity(data, map.catalog());
+            let capacity = v.capacity(data, self.map.catalog());
             while time < end {
                 let minute = time / 60 * 60;
                 let next = if panels == 0 {

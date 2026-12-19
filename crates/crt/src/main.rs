@@ -170,6 +170,8 @@ const HELP: &str =
                    Press $ near a vehicle. B boards or exits, E toggles the engine,
                    L toggles lights, Y the fridges and K the freezers.
                    J lists individual coolers. Choose a row and press . to switch it.
+                   $= shows power cables for parked vehicles. Choose a row with J/K
+                   or a number, then press . to connect or recover a jumper cable.
                    O stores cargo (< > to pick a hold), T retrieves it, F refuels,
                    C charges a cell and U charges the vehicle. M repairs, X removes
                    and I installs a part by /id. W/S throttle, A/D steer, 5 brakes.
@@ -2160,16 +2162,25 @@ fn report(game: &Mission) -> serde_json::Value {
         }
         if game.world.vehicles_enabled() {
             result["vehicles"] = json!(game.world.vehicles().collect::<Vec<_>>());
-            if game.world.vehicle_refrigeration_enabled() {
+            let cables = game.world.vehicle_cables_enabled();
+            if cables {
+                result["vehicle_cables"] = json!(game.world.vehicle_cables());
+            }
+            if cables || game.world.vehicle_refrigeration_enabled() {
                 for (row, v) in result["vehicles"]
                     .as_array_mut()
                     .expect("vehicle list")
                     .iter_mut()
                     .zip(game.world.vehicles())
                 {
-                    let holds = game.world.cargo_holds(v.id);
-                    if !v.cargo.is_empty() || holds.iter().any(|h| h.cooling.is_some()) {
-                        row["holds"] = json!(holds);
+                    if cables {
+                        row["network_charge_j"] = json!(game.world.vehicle_network_charge_j(v.id));
+                    }
+                    if game.world.vehicle_refrigeration_enabled() {
+                        let holds = game.world.cargo_holds(v.id);
+                        if !v.cargo.is_empty() || holds.iter().any(|h| h.cooling.is_some()) {
+                            row["holds"] = json!(holds);
+                        }
                     }
                 }
             }

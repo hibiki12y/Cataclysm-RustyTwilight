@@ -61,6 +61,7 @@ CASES = {
     "station": ("w", "wd", []),
     "stairs": ("[", "]", []),
     "fitted": ("[", "]", ["--seed", "42"]),
+    "cables": ("$=2.$]c1*40", ".$]=1.", ["--seed", "42"]),
     "driver": ("", "5", ["--seed", "42"]),
     "passenger": ("", "$b", ["--seed", "42"]),
     "trap": ("|6y", ".", ["--seed", "8"]),
@@ -335,6 +336,36 @@ def check_bike_border(initial, continued):
             raise RuntimeError(f"bicycle, passenger, charge or cargo changed in {zone}")
     if continued["elapsed_moves"] - initial["elapsed_moves"] != 400:
         raise RuntimeError("expected one brake and a three-square reverse crossing")
+
+
+def check_cables(initial, continued):
+    """Charge the cell from both bikes, then return the same cable at the far end."""
+    (link,) = initial["vehicle_cables"]
+    before = {item["id"]: item for item in initial["item_instances"]}
+    after = {item["id"]: item for item in continued["item_instances"]}
+    menu = initial["vehicle"]
+    cell = "light_battery_cell"
+    cable = "jumper_cable_heavy"
+    if not (
+        link["a"] == 1
+        and link["b"] == menu["selected"] == 2
+        and link["cable"] == cable
+        and cable not in before
+        and menu["input"] == "charge"
+        and menu["amount"] == 40
+        and [v["battery_j"] for v in initial["vehicles"]] == [250_000, 30_000]
+        and [v["network_charge_j"] for v in initial["vehicles"]] == [280_000, 280_000]
+        and before[cell]["battery"]["charges"] == 0
+        and after[cell]["instance"] == before[cell]["instance"]
+        and after[cell]["battery"]["charges"] == 40
+        and [v["battery_j"] for v in continued["vehicles"]] == [240_000, 0]
+        and [v["network_charge_j"] for v in continued["vehicles"]] == [240_000, 0]
+        and not continued["vehicle_cables"]
+        and continued["vehicle_report"]["produced"] == 1
+        and after[cable]["instance"] == link["item"]
+        and after[cable]["position"] is None
+    ):
+        raise RuntimeError("vehicle network charge or recovered cable changed")
 
 
 def check_seats(initial, continued, driving):
@@ -1072,6 +1103,8 @@ def check_world(binary, data, directory, source):
             raise RuntimeError("treatment or imported disease timers changed")
     if name == "horse_border":
         check_horse_border(initial, continued)
+    if name == "cables":
+        check_cables(initial, continued)
     if name in ("driver", "passenger"):
         check_seats(initial, continued, name == "driver")
     if name == "bike_border":

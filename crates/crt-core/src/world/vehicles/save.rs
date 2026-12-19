@@ -223,7 +223,7 @@ impl World<'_> {
             }
             ensure!(
                 v.battery_j <= v.capacity(data, map.catalog())
-                    && (!v.lights_on || v.battery_j > 0 && v.lamp_watts(data) > 0),
+                    && (!v.lights_on || v.lamp_watts(data) > 0),
                 "invalid vehicle energy"
             );
             ensure!(
@@ -233,6 +233,14 @@ impl World<'_> {
                 "invalid vehicle cargo"
             );
         }
+        self.validate_vehicle_cables(saved, &mut cargo)?;
+        ensure!(
+            saved
+                .vehicles
+                .iter()
+                .all(|v| !v.lights_on || saved.supplied(v)),
+            "unpowered vehicle lights"
+        );
         ensure!(
             boarded == saved.boarded
                 && cargo.len() == self.items.cargo.len()

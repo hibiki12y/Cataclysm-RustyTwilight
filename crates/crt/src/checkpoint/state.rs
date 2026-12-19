@@ -148,9 +148,23 @@ impl MissionState {
                     && (report.input == VehicleInput::Drive
                         || (!report.collision && report.moved == 0))
                     && (report.input.transfer() || report.transferred == 0)
+                    && report.valid_cable(&game.world)
                     && (report.produced == 0
-                        || (matches!(report.input, VehicleInput::Remove | VehicleInput::Fold)
-                            && report.produced == 1))
+                        || match report.input {
+                            // Clips come off before the first sweep. An impact
+                            // or map edge can still leave the driver in place.
+                            VehicleInput::Drive =>
+                                game.world.vehicle_cables_enabled()
+                                    && !game.world.vehicle_has_cables(report.id)
+                                    && game
+                                        .world
+                                        .boarded_vehicle()
+                                        .is_some_and(|v| v.id == report.id)
+                                    && report.produced < game.world.vehicles().count(),
+                            VehicleInput::Remove | VehicleInput::Fold | VehicleInput::Cables =>
+                                report.produced == 1,
+                            _ => false,
+                        })
                     && (!report.input.assembly() || game.world.vehicle_assembly_enabled())
                     && match report.cooler {
                         Some(part) =>

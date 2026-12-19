@@ -558,6 +558,9 @@
 - Compare the work in each saved period with the selected duration and
   the elapsed moves with the action report. A reader can slow down in
   the cold. Include the final partial turn in the work total.
+- Check native fleet features inside the BN save validation block.
+  Keep this separate from the rules for starting with a hazard. Test a
+  new map, a BN import and a checkpoint from before cables were added.
 - In a Cargo integration test, give a child module in a subdirectory an
   explicit #[path] relative to the test entry point. Check with rustc or
   cargo test because rustfmt alone can accept the wrong layout.
@@ -590,3 +593,6 @@
 - For a BN import round trip through a screen, prepare the mission,
   activate the imported compatibility data and then activate the start
   before creating the session. The checkpoint needs the original input.
+- Test an imported power network by changing a cable endpoint and a
+  single joule of the initial battery state. Reload must reject each edit
+  even if the current network can still supply the same consumers.

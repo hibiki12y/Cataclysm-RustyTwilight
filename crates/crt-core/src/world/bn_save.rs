@@ -330,7 +330,10 @@ impl Inventory<'_> {
                 !def.flags.contains("BOMB") && self.data.explosion_stats(kind).is_none(),
                 "a live BN explosive cannot be imported safely: {name}"
             );
-            if food.is_none() && (gear.gas_mask.is_none() || counter != 0) {
+            if active && def.use_actions.contains("CABLE_ATTACH") {
+                self.warnings
+                    .insert("Loose active cables keep their charge but start disconnected.".into());
+            } else if food.is_none() && (gear.gas_mask.is_none() || counter != 0) {
                 self.warnings
                     .insert("Active tools and non-food item timers are not resumed.".into());
             }
@@ -1078,6 +1081,15 @@ impl BnSave {
                 )?;
             }
             for vehicle in &area.fleet {
+                for spool in vehicle.cable_items() {
+                    gear(
+                        std::slice::from_ref(spool),
+                        &mut remaining,
+                        0,
+                        self.includes_actors(),
+                        self.native_inventory,
+                    )?;
+                }
                 gear(
                     &vehicle.cargo,
                     &mut remaining,

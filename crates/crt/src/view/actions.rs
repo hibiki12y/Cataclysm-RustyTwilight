@@ -559,6 +559,9 @@ impl Language {
                 }
                 options
             }
+            Mode::Vehicle if game.empty_vehicle_transfer() => {
+                vec![('g', tr("차량 메뉴", "Vehicle menu"))]
+            }
             Mode::Vehicle if game.vehicle.amount.is_some() => digits(),
             Mode::Vehicle if game.vehicle.input.targeted() => {
                 let mut buttons = vec![
@@ -621,6 +624,9 @@ impl Language {
                         })
                 {
                     tabs.insert(4, ('j', tr("냉장·냉동", "Coolers")));
+                }
+                if world.vehicle_cables_enabled() {
+                    tabs.push(('=', tr("전력 케이블", "Power cables")));
                 }
                 if world.passenger_only() {
                     tabs.retain(|(key, _)| !matches!(key, 'g' | 'e' | 'm' | 'i' | 'x'));

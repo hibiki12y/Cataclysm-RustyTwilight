@@ -456,6 +456,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             )?;
         }
         let mut commands = Vec::new();
+        let empty_transfer = game.empty_vehicle_transfer();
         if !game.editing() && !game.conversation_prompt() {
             if matches!(
                 game.mode,
@@ -469,7 +470,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             {
                 commands.extend([('[', tr("이전", "Prev")), (']', tr("다음", "Next"))]);
             }
-            if scrollable(game) {
+            if scrollable(game) && !empty_transfer {
                 commands.extend([('k', tr("위", "Up")), ('j', tr("아래", "Down"))]);
             }
             if scrollable(game)
@@ -514,7 +515,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                     && game.vehicle.input == crate::controls::VehicleInput::Drive
                     && (game.mission.world.boarded_vehicle().is_none()
                         || game.mission.world.passenger_only());
-                if !game.menu.aiming && !cannot_coast {
+                if !game.menu.aiming && !cannot_coast && !empty_transfer {
                     commands.push(('.', label));
                 }
             }

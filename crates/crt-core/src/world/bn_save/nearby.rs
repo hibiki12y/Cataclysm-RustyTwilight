@@ -247,6 +247,7 @@ impl Nearby {
             );
         }
         ensure!(self.fleet.len() <= 256, "too many BN vehicles");
+        self.validate_vehicle_cables()?;
         for vehicle in &self.fleet {
             vehicle.validate(saved)?;
         }
@@ -345,6 +346,7 @@ impl Nearby {
         if !starting && area.chunks.is_empty() {
             return Ok(None);
         }
+        area.resolve_vehicle_cables(inventory)?;
         area.validate(player, starting)?;
         if area.chunks.len() < 100 {
             inventory
@@ -514,6 +516,17 @@ impl BnSave {
             save.warnings.insert(warning);
         }
         preview.enable_vehicles(data.vehicle_catalog()?, save.calendar())?;
+        // Validate the same physical custom chassis and paired clips that
+        // populate_nearby will install in the campaign.
+        if save
+            .native_areas()
+            .any(|area| area.fleet.iter().any(vehicles::Parked::custom_chassis))
+        {
+            preview.enable_vehicle_assembly()?;
+        }
+        if save.has_vehicle_cables() {
+            preview.enable_vehicle_cables()?;
+        }
         save.populate_nearby(&mut preview)?;
         Ok(save)
     }

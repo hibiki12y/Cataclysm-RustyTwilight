@@ -21,6 +21,7 @@ impl Language {
             Take => self.text("꺼내기", "Retrieve"),
             Charge => self.text("전지 충전", "Charge cell"),
             Discharge => self.text("차량 충전", "Discharge cell"),
+            Cables => self.text("전력 케이블", "Power cables"),
             Refuel => self.text("주유", "Refuel"),
             Repair => self.text("수리", "Repair"),
             Remove => self.text("분리", "Remove"),
@@ -111,6 +112,29 @@ impl View {
                     "{}   {}   {time}s",
                     tr("충돌", "Collision"),
                     arrow(v.facing)
+                ));
+            }
+            if report.input == VehicleInput::Drive && report.produced > 0 {
+                return Some(fit_name(
+                    &format!(
+                        "$ {} {}   {} {:+}   {time}s",
+                        tr("떨어진 케이블", "Cables dropped"),
+                        report.produced,
+                        arrow(v.facing),
+                        v.speed
+                    ),
+                    width,
+                ));
+            }
+            if let Some(cable) = report.cable {
+                let action = if report.produced == 0 {
+                    tr("케이블 연결", "Cable connected")
+                } else {
+                    tr("케이블 회수", "Cable recovered")
+                };
+                return Some(fit_name(
+                    &format!("$ {action}  #{} ↔ #{}   {time}s", v.id, cable.other),
+                    width,
                 ));
             }
             if report.input != VehicleInput::Drive {
@@ -291,6 +315,7 @@ impl View {
             )),
             rule.clone(),
         ];
+        let mut empty_transfer = false;
         if let Some(identity) = &v.identity {
             let owner = identity.owner.as_deref().unwrap_or(tr("없음", "None"));
             let name = identity.name.as_deref().unwrap_or(&v.prototype);
@@ -340,10 +365,17 @@ impl View {
                     "O 싣기   T 꺼내기   F 주유",
                     "O store   T retrieve   F refuel",
                 )),
-                line(tr(
-                    "C 차량 → 전지   U 전지 → 차량",
-                    "C vehicle → cell   U cell → vehicle",
-                )),
+                line(if world.vehicle_cables_enabled() {
+                    tr(
+                        "C 차량 → 전지   U 전지 → 차량   = 케이블",
+                        "C vehicle → cell   U cell → vehicle   = cables",
+                    )
+                } else {
+                    tr(
+                        "C 차량 → 전지   U 전지 → 차량",
+                        "C vehicle → cell   U cell → vehicle",
+                    )
+                }),
             ]);
             if !world.passenger_only() {
                 lines.push(line(tr(
@@ -406,6 +438,14 @@ impl View {
                 };
                 lines.push(line(&format!("< > {}  {target}", tr("적재칸", "Hold"))));
             }
+            if menu.input == Cables {
+                let total = world.vehicle_network_charge_j(v.id).unwrap_or_default();
+                lines.push(line(&format!(
+                    "{} {total} J   {}",
+                    tr("전력망", "Network"),
+                    tr("거리/한계 (칸)", "distance/range (tiles)")
+                )));
+            }
             let page = usize::from(rows.saturating_sub(15)).max(1);
             let start = menu.index / page * page;
             let mut row = |i: usize, text: String| {
@@ -416,7 +456,44 @@ impl View {
                 };
                 lines.push(self.paint(color, line(&format!("{marker} {}   {text}", i + 1))));
             };
-            if menu.input == Coolers {
+            if menu.input == Cables {
+                let options = world.vehicle_cable_options(v.id);
+                empty_transfer = options.is_empty();
+                for (i, choice) in options.iter().enumerate().skip(start).take(page) {
+                    let action = if choice.disconnect {
+                        tr("회수", "Recover")
+                    } else {
+                        tr("연결", "Connect")
+                    };
+                    row(
+                        i,
+                        format!(
+                            "{action} #{}  {}/{}  {}",
+                            choice.other, choice.distance, choice.reach, choice.cable
+                        ),
+                    );
+                }
+                if let Some(choice) = options.get(menu.index) {
+                    if let Some(other) = world.vehicle(choice.other) {
+                        let name = other
+                            .identity
+                            .as_ref()
+                            .and_then(|v| v.name.as_deref())
+                            .unwrap_or_else(|| lang.vehicle_name(other));
+                        lines.push(line(&format!(
+                            "{} #{}   {} kJ   {name}",
+                            tr("물품", "Item"),
+                            choice.item,
+                            other.charge()
+                        )));
+                    }
+                } else {
+                    lines.push(line(tr(
+                        "케이블을 소지하고 두 차량을 범위 안에 세우세요.",
+                        "Carry a cable and park both vehicles in range.",
+                    )));
+                }
+            } else if menu.input == Coolers {
                 for (i, h) in holds
                     .iter()
                     .filter(|h| h.cooling.is_some())
@@ -475,6 +552,7 @@ impl View {
                     row(i, format!("#{id}  {name}{detail}"));
                 }
                 if items.is_empty() {
+                    empty_transfer = menu.input.transfer();
                     lines.push(line(tr("사용할 물품이 없습니다.", "No eligible items.")));
                 }
             }
@@ -494,7 +572,7 @@ impl View {
                     tr("< > 부품  / ID", "< > parts  / ID"),
                     &menu.part[offset..]
                 )));
-            } else if menu.input.transfer() {
+            } else if menu.input.transfer() && !empty_transfer {
                 let amount = menu
                     .amount
                     .map_or_else(|| tr("최대", "Max").into(), |n| n.to_string());
@@ -525,7 +603,9 @@ impl View {
                 "Backspace erase   Esc cancel",
             )));
         } else {
-            if menu.input != Drive {
+            if empty_transfer {
+                lines.push(line(tr("G 차량 메뉴", "G Vehicle menu")));
+            } else if menu.input != Drive {
                 lines.push(line(if world.passenger_only() {
                     tr(
                         "J/K 선택   숫자 행   . 실행   G 차량",

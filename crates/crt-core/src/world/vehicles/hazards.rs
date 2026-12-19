@@ -109,10 +109,6 @@ impl Vehicle {
         self.engine_on = false;
         self.speed = 0;
         self.battery_j = self.battery_j.min(self.capacity(data, catalog));
-        self.disconnect_cooling();
-        if self.battery_j == 0 || self.lamp_watts(data) == 0 {
-            self.lights_on = false;
-        }
     }
 }
 
@@ -365,6 +361,9 @@ impl World<'_> {
             }
             vehicle.stop_after_hit(data, catalog);
         }
+        // A parked vehicle may have a remote supply, and the blast can
+        // also destroy a battery powering vehicles outside its radius.
+        self.reconcile_vehicle_power();
         self.refresh_vehicle_sight();
     }
 }

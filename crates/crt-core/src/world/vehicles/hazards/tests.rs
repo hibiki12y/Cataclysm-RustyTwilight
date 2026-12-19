@@ -667,3 +667,85 @@ fn resident_webs_distinguish_passengers_from_followers_on_foot() {
     assert_eq!(w.field_at(exit, Web), 0);
     reload(initial, &w);
 }
+
+/// A weak wheel blast must leave a remotely powered freezer and lamp on.
+/// Destroying their only battery outside the appliance's blast radius
+/// must then turn both off immediately, including after a checkpoint.
+#[test]
+fn vehicle_network_blast_checks_the_supply_after_all_mounts_take_damage() {
+    use crate::vehicles::VehicleAction::{ToggleCoolingAt, ToggleLights};
+    let mut w = plain(32, p(9, 9), &[]);
+    enable(&mut w, 42, true);
+    w.enable_needs().unwrap();
+    w.enable_environment(Calendar::default(), 42).unwrap();
+    w.enable_food_temperature().unwrap();
+    w.enable_vehicle_assembly().unwrap();
+    w.enable_vehicle_refrigeration().unwrap();
+    w.enable_compartment_cooling().unwrap();
+    w.enable_vehicle_cables().unwrap();
+    let initial = w.clone();
+    w.spawn_vehicle("bicycle", p(10, 10), East, 0).unwrap();
+    let load = p(8, 9);
+    let supply = p(8, 6);
+    let data = source().0.vehicle_catalog().unwrap();
+    let mut saved = save(&w);
+    let cars = saved["vehicles"]["vehicles"].as_array_mut().unwrap();
+    for (id, at, energy, names) in [
+        (
+            2,
+            load,
+            0,
+            &["frame_vertical", "minifreezer", "headlight"][..],
+        ),
+        (3, supply, 10000, &["frame_vertical", "storage_battery"][..]),
+    ] {
+        let parts = names
+            .iter()
+            .map(|&part| {
+                json!({
+                    "part":part, "offset":[0,0], "hp":data.parts()[part].durability,
+                    "fuel":null, "charges":0
+                })
+            })
+            .collect::<Vec<_>>();
+        cars.push(json!({"id":id,"prototype":"none","zone":w.active_zone(),
+            "origin":at,"facing":East,"speed":0,"engine_on":false,"lights_on":false,
+            "parts":parts,"cargo":[],"battery_j":energy,"folded_item":null}));
+    }
+    w.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| unreachable!())
+        .unwrap();
+    let item = w
+        .give_starting_item(source().0.item_kind("jumper_cable").unwrap())
+        .unwrap();
+    let link = w
+        .vehicle_cable_options(2)
+        .into_iter()
+        .find(|o| o.item == item && o.other == 3)
+        .unwrap();
+    w.vehicle_cable_action(2, link).unwrap();
+    w.vehicle_action(2, ToggleCoolingAt(1)).unwrap();
+    w.vehicle_action(2, ToggleLights).unwrap();
+    w.vehicle_action(1, Board).unwrap();
+    let blast = |damage| ExplosionStats {
+        damage,
+        radius: 1,
+        fuse: 0,
+        fragment_damage: 0,
+        fragment_range: 0,
+        fragment_type: DamageType::Bullet,
+        fragment_armor_percent: 300,
+    };
+    let charge = w.vehicle(3).unwrap().battery_j;
+    assert!(charge > 145);
+    w.wheel_blast(data, load, load, blast(1));
+    assert!(w.vehicle(2).unwrap().lights_on);
+    assert!(w.cargo_holds(2)[0].enabled);
+    let mut w = reload(initial.clone(), &w);
+    w.advance_time(100).unwrap();
+    assert_eq!(w.vehicle(3).unwrap().battery_j, charge - 145);
+    w.wheel_blast(data, supply, supply, blast(500));
+    assert_eq!(w.vehicle_network_charge_j(2), Some(0));
+    assert!(!w.vehicle(2).unwrap().lights_on);
+    assert!(!w.cargo_holds(2)[0].enabled);
+    reload(initial, &w);
+}

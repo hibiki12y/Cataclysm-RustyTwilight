@@ -1,0 +1,257 @@
+//! Electrical connections between parked vehicles. A cable carries current
+//! both ways. Draw from (or charge) the local battery first, then visit each
+//! remote chassis once in order of attachment, breadth first.
+use super::{refrigeration::Blackouts, Fleet, State, Vehicle, World};
+use crate::MOVES_PER_TURN;
+use anyhow::{ensure, Context, Result};
+
+/// Both directions use joules. Only transfers to handheld cells must round
+/// down to whole kJ, and only after adding the entire network's reserves.
+#[derive(Clone, Copy)]
+enum Flow<'a> {
+    Draw,
+    Store(&'a [u64]),
+}
+
+impl Flow<'_> {
+    fn available(self, v: &Vehicle) -> u64 {
+        match self {
+            Self::Draw => v.battery_j,
+            Self::Store(capacities) => capacities[v.id as usize - 1].saturating_sub(v.battery_j),
+        }
+    }
+
+    fn apply(self, vehicles: &mut [Vehicle], order: &[u32], mut joules: u64) -> u64 {
+        for &id in order {
+            if joules == 0 {
+                break;
+            }
+            let v = &mut vehicles[id as usize - 1];
+            let amount = joules.min(self.available(v));
+            match self {
+                Self::Draw => v.battery_j -= amount,
+                Self::Store(_) => v.battery_j += amount,
+            }
+            joules -= amount;
+        }
+        joules
+    }
+}
+
+impl State {
+    /// Check only after validating identities and both cable endpoints.
+    pub(super) fn supplied(&self, v: &Vehicle) -> bool {
+        v.battery_j != 0
+            || self
+                .cables
+                .as_ref()
+                .and_then(|c| c.members(v.id))
+                .is_some_and(|members| {
+                    members
+                        .iter()
+                        .any(|&id| self.vehicles[id as usize - 1].battery_j > 0)
+                })
+    }
+
+    fn reserve(&self, order: &[u32], flow: Flow<'_>) -> u64 {
+        order
+            .iter()
+            .map(|&id| flow.available(&self.vehicles[id as usize - 1]))
+            .fold(0, u64::saturating_add)
+    }
+}
+
+impl World<'_> {
+    /// Total energy reachable from this vehicle, including fractional kJ.
+    pub fn vehicle_network_charge_j(&self, id: u32) -> Option<u64> {
+        let v = self.vehicle(id).filter(|v| v.folded_item.is_none())?;
+        let state = &self.fleet.as_ref()?.state;
+        Some(
+            state
+                .cables
+                .as_ref()
+                .and_then(|c| c.members(id))
+                .map_or(v.battery_j, |members| state.reserve(members, Flow::Draw)),
+        )
+    }
+
+    /// Called after a cable, battery or mount changes outside the clock.
+    /// A disconnected appliance never switches itself back on.
+    pub(in crate::world) fn reconcile_vehicle_power(&mut self) {
+        let Some(fleet) = self.fleet.as_mut() else {
+            return;
+        };
+        let mut darkened = false;
+        for i in 0..fleet.state.vehicles.len() {
+            let v = &fleet.state.vehicles[i];
+            if !v.lights_on && v.cooling_parts.is_empty() {
+                continue;
+            }
+            let powered = fleet.state.supplied(v);
+            let v = &mut fleet.state.vehicles[i];
+            v.cooling_parts
+                .retain(|&part| powered && v.parts[part].hp > 0);
+            if v.lights_on && (!powered || v.lamp_watts(&fleet.data) == 0) {
+                v.lights_on = false;
+                darkened = true;
+            }
+        }
+        if darkened {
+            self.refresh_vehicle_sight();
+        }
+    }
+
+    pub(super) fn transfer_vehicle_power(
+        &mut self,
+        id: u32,
+        item: u64,
+        amount: u32,
+        charge_cell: bool,
+    ) -> Result<u32> {
+        let cell = self.battery(item).context("not a battery")?;
+        let fleet = self.fleet.as_ref().context("vehicles disabled")?;
+        let order = fleet.state.power_order(id);
+        let mut capacities = Vec::new();
+        let (flow, limit) = if charge_cell {
+            (Flow::Draw, cell.capacity - cell.charges)
+        } else {
+            fleet.capacities(self, &order, &mut capacities);
+            (Flow::Store(&capacities), cell.charges)
+        };
+        let n = u64::from(amount.min(limit)).min(fleet.state.reserve(&order, flow) / 1000);
+        ensure!(n > 0, "no transferable power");
+        self.transfer_cell(item, n as u32, charge_cell)?;
+        let state = &mut self.fleet.as_mut().expect("enabled").state;
+        let rest = flow.apply(&mut state.vehicles, &order, n * 1000);
+        ensure!(rest == 0, "vehicle power changed during transfer");
+        Ok(n as u32)
+    }
+}
+
+struct Accessory {
+    order: Vec<u32>,
+    watts: u64,
+}
+
+impl Fleet {
+    /// Each fill visits only its connected vehicles. A draw needs no
+    /// capacity lookup, even if other zones have thousands of parked cars.
+    fn capacities(&self, world: &World<'_>, members: &[u32], result: &mut Vec<u64>) {
+        result.resize(self.state.vehicles.len(), 0);
+        for &id in members {
+            let i = id as usize - 1;
+            result[i] = self.state.vehicles[i].capacity(&self.data, world.map.catalog());
+        }
+    }
+
+    /// Resolve each connected component independently. Keep stable fleet
+    /// order for simultaneous loads (BN uses vehicle pointer order). Drain
+    /// before solar charging so a depleted fridge stays off after sunrise.
+    pub(super) fn advance_networks(
+        &mut self,
+        world: &World<'_>,
+        start: u64,
+        end: u64,
+        blackouts: &mut Blackouts,
+    ) -> bool {
+        let Some(cables) = self.state.cables.as_ref().filter(|_| start < end) else {
+            return false;
+        };
+        let mut darkened = false;
+        let mut capacities = Vec::new();
+        let second = u64::from(MOVES_PER_TURN);
+        for component in cables.components() {
+            let mut loads = Vec::new();
+            let mut panels = Vec::new();
+            for &id in component {
+                let v = &self.state.vehicles[id as usize - 1];
+                let watts = v.accessory_watts(&self.data);
+                if watts > 0 {
+                    loads.push(Accessory {
+                        order: self.state.power_order(id),
+                        watts,
+                    });
+                }
+                let watts = v.panel_watts(world, &self.data);
+                if watts > 0 {
+                    panels.push(Accessory {
+                        order: self.state.power_order(id),
+                        watts,
+                    });
+                }
+            }
+            if !panels.is_empty() {
+                self.capacities(world, component, &mut capacities);
+            }
+            let mut time = start;
+            while time < end && !(loads.is_empty() && panels.is_empty()) {
+                let minute = time / 60 * 60;
+                let next = if panels.is_empty() {
+                    end
+                } else {
+                    end.min(minute + 60)
+                };
+                let scale = if panels.is_empty() {
+                    0.0
+                } else {
+                    f64::from(self.calendar.at(minute * second).solar_light)
+                };
+                let solar = panels
+                    .iter()
+                    .map(|p| (p.watts as f64 * scale / 100.).round() as u64)
+                    .collect::<Vec<_>>();
+                let mut reserve = self.state.reserve(component, Flow::Draw);
+                let generation = solar.iter().any(|&w| w > 0);
+                if !generation && loads.is_empty() {
+                    time = next;
+                    continue;
+                }
+                while time < next {
+                    // With a single source or load, bulk work gives exactly
+                    // the same battery order and cutoff as individual ticks.
+                    let span = if !generation && loads.len() == 1 {
+                        (next - time).min(reserve.div_ceil(loads[0].watts).max(1))
+                    } else if loads.is_empty() && panels.len() <= 1 {
+                        next - time
+                    } else {
+                        1
+                    };
+                    for load in &loads {
+                        let draw = load.watts.saturating_mul(span);
+                        Flow::Draw.apply(&mut self.state.vehicles, &load.order, draw);
+                        reserve = reserve.saturating_sub(draw);
+                    }
+                    time += span;
+                    if reserve == 0 && !loads.is_empty() {
+                        for &id in component {
+                            let v = &mut self.state.vehicles[id as usize - 1];
+                            darkened |= v.lights_on;
+                            v.lights_on = false;
+                            if !v.cooling_parts.is_empty() {
+                                blackouts.insert(
+                                    id,
+                                    (time * second, std::mem::take(&mut v.cooling_parts)),
+                                );
+                            }
+                        }
+                        loads.clear();
+                    }
+                    for (panel, &watts) in panels.iter().zip(&solar) {
+                        let charge = watts.saturating_mul(span);
+                        let left = Flow::Store(&capacities).apply(
+                            &mut self.state.vehicles,
+                            &panel.order,
+                            charge,
+                        );
+                        reserve = reserve.saturating_add(charge - left);
+                    }
+                    if !generation && loads.is_empty() {
+                        break;
+                    }
+                }
+                time = next;
+            }
+        }
+        darkened
+    }
+}

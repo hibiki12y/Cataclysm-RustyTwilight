@@ -1,7 +1,39 @@
 //! Exercise vehicles through ordinary campaign keys and the real checkpoint codec.
+mod cables;
+
 use super::*;
 use crate::controls::VehicleInput;
 use crt_core::community::Duty;
+
+/// A blocked transfer still lets the player inspect the vehicle and
+/// go back. Neither the panel nor F1 should offer unavailable commands.
+fn check_empty_transfer(run: &Session) {
+    for language in [Language::Ko, Language::En] {
+        let (contextual, commands) = language.actions(run);
+        assert!(contextual);
+        assert_eq!(
+            commands,
+            [('g', language.text("차량 메뉴", "Vehicle menu"))]
+        );
+        let frame = View {
+            language,
+            color: false,
+        }
+        .frame(run, 56, 21);
+        assert!(
+            frame.contains(language.text("G 차량 메뉴", "G Vehicle menu")),
+            "{frame}"
+        );
+        assert!(
+            !frame.contains(language.text("* 수량", "* amount")),
+            "{frame}"
+        );
+        assert!(
+            !frame.contains(language.text(". 실행", ". confirm")),
+            "{frame}"
+        );
+    }
+}
 
 fn at_bike() -> Session<'static> {
     let (data, maps) = checkout();
