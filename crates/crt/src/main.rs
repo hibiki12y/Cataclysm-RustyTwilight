@@ -2192,13 +2192,30 @@ fn report(game: &Mission) -> serde_json::Value {
                     .collect::<Vec<_>>());
             }
             result["npcs"] = json!(game.world.npcs().collect::<Vec<_>>());
-            if game
+            let show_adjustments = game
+                .campaign
+                .as_ref()
+                .is_some_and(|campaign| campaign.rules >= mission::CampaignRules::NativeRecords);
+            let equipment: Vec<_> = game
                 .world
                 .npcs()
-                .any(|n| n.equipment_ids().next().is_some())
-            {
-                result["npc_items"]=json!(game.world.npcs().flat_map(|n|n.equipment_ids().map(move |id|(n.id,id)))
-                    .filter_map(|(owner,id)|game.world.cargo_item(id).map(|item|json!({"npc":owner,"instance":id,"id":game.world.item_id(item.kind),"count":item.count}))).collect::<Vec<_>>());
+                .flat_map(|npc| npc.equipment_ids().map(move |id| (npc.id, id)))
+                .filter_map(|(npc, id)| {
+                    let item = game.world.cargo_item(id)?;
+                    let mut row = json!({
+                        "npc": npc, "instance": id,
+                        "id": game.world.item_id(item.kind), "count": item.count,
+                    });
+                    if show_adjustments {
+                        if let Some(fit) = game.world.stored_garment_adjustments(id) {
+                            row["alterations"] = json!(fit);
+                        }
+                    }
+                    Some(row)
+                })
+                .collect();
+            if !equipment.is_empty() {
+                result["npc_items"] = json!(equipment);
             }
             result["camps"] = json!(game.world.camps().collect::<Vec<_>>());
             result["reputation"] = json!(game

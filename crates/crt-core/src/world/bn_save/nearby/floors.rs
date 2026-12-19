@@ -16,9 +16,30 @@ fn squares() -> impl Iterator<Item = Point> {
     (0..SIDE).flat_map(|y| (0..SIDE).map(move |x| Point { x, y }))
 }
 impl Nearby {
-    pub(super) fn world<'a>(&self, map: Map<'a>, at: Point, followups: bool) -> Result<World<'a>> {
+    pub(super) fn world<'a>(
+        &self,
+        map: Map<'a>,
+        at: Point,
+        save: &BnSave,
+        seed: u64,
+    ) -> Result<World<'a>> {
         let mut world = World::new(map, at)?;
-        world.items.analysis_files = followups.then(Default::default);
+        // Ground stacks, residents and cargo can carry the same FIT tags,
+        // installed gun parts and wear as the survivor. Select the rules
+        // before issuing any items, including those on parked maps.
+        if save.native_records {
+            world.items.native_inventory = true;
+            world.enable_repair_outcomes(seed)?;
+            world.enable_tailoring_adjustments()?;
+            world.enable_garment_sizing()?;
+            world.prepare_gun_mods()?;
+            world.prepare_advanced_gun_mods()?;
+            world.prepare_burst_fire()?;
+            world.prepare_gun_reliability()?;
+            world.prepare_gun_maintenance()?;
+            world.prepare_gun_wear()?;
+        }
+        world.items.analysis_files = save.includes_native_followups().then(Default::default);
         for (pos, items) in &self.ground {
             world.place_bn_stack(*pos, items)?;
         }
@@ -51,7 +72,7 @@ impl Nearby {
         &self,
         data: &'a Catalog,
         vehicles: &[Vehicle],
-        followups: bool,
+        save: &BnSave,
     ) -> Result<World<'a>> {
         let map = self.map(data, true)?;
         // Parked maps keep a last-player tile for the normal snapshot
@@ -71,7 +92,9 @@ impl Nearby {
         let at = squares()
             .find(|p| !occupied.contains(p) && map.standing_cost(*p).is_some())
             .context("no unoccupied tile on BN floor")?;
-        self.world(map, at, followups)
+        // Only the global workshop survives zone registration. No repair
+        // attempt runs while a parked map's initial items are materialized.
+        self.world(map, at, save, 0)
     }
 }
 impl BnSave {
@@ -227,11 +250,7 @@ impl BnSave {
                 fleet.push(vehicle);
             }
             if idx > 0 {
-                let other = area.parked(
-                    w.map.catalog(),
-                    &fleet[begin..],
-                    self.includes_native_followups(),
-                )?;
+                let other = area.parked(w.map.catalog(), &fleet[begin..], self)?;
                 // No arrival square is specified. Importing the zone neither
                 // discovers a staircase nor creates a monster pursuit.
                 w.enter_zone(&id, Some(other))?;

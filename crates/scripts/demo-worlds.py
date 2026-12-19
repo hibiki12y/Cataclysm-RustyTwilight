@@ -674,6 +674,35 @@ def batteries(*banks):
     return dict(furniture=furniture, active_furniture=active)
 
 
+def fitted_clothes(world):
+    """Two copies on connected floors and a third item worn by the guard."""
+    character(world / "test.sav", turn=43200)
+    guard = dict(
+        id=2,
+        name="Taylor",
+        abs_pos=[2402, 2400, 0],
+        my_fac="no_faction",
+        myclass="NC_SCAVENGER",
+        attitude=1,
+        str_max=8,
+        chatbin=dict(first_topic="TALK_NPC_EVAC_SURVIVOR"),
+        body=dict(torso=dict(hp_cur=83, hp_max=87)),
+        worn=[item("pants_cargo", item_tags=["FIT"])],
+        inv=[],
+    )
+    overmap(world, npcs=[guard])
+    for z, stairs, size in [
+        (0, "t_stairs_down", "OVERSIZE"),
+        (-1, "t_stairs_up", "UNDERSIZE"),
+    ]:
+        submap(
+            world,
+            z=z,
+            terrain=[stairs, ["t_floor", 143]],
+            items=[1, 0, [item("hoodie", item_tags=["FIT", size])]],
+        )
+
+
 def buildings(root):
     station = root / "station"
     character(station / CHARACTER, (2405, 2405, 0))
@@ -819,6 +848,7 @@ def main():
         missions(dest / "world", False)
         missions(dest / "badge", True)
         buildings(dest)
+        fitted_clothes(dest / "fitted")
         supplies(dest)
         traps(dest)
         effects(dest / "effects")

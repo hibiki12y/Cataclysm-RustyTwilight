@@ -11,6 +11,13 @@ fn fitted_encumbrance(value: u16) -> u16 {
 }
 
 impl World<'_> {
+    /// Report explicit tailoring on a stored garment without making someone
+    /// else's equipment available for the survivor's own repair actions.
+    pub fn stored_garment_adjustments(&self, id: u64) -> Option<Alterations> {
+        self.cargo_item(id)?;
+        self.items.alterations.get(&id).copied()
+    }
+
     pub fn garment_adjustments(&self, id: u64) -> Option<Alterations> {
         let item = self.instance(id)?;
         let def = self.item_definition(item.kind)?;

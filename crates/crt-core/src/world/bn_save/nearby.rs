@@ -461,6 +461,7 @@ impl BnSave {
             &mut inventory,
         )?);
         save.nearby = Some(area);
+        save.native_records = true;
         save.floors = Some(floors);
         // Join assignments after the signed positions and terrain names
         // of all imported residents and floors are available.
@@ -565,18 +566,22 @@ impl BnSave {
         }
         Some(info)
     }
-    /// Reconstruct the immutable starting map before applying CRT deltas.
+    /// A new world validates item records before installing the survivor.
+    pub fn includes_native_records(&self) -> bool {
+        self.native_records
+    }
+    /// Previews and standalone imports use a deterministic workshop seed.
     pub fn build_nearby<'a>(&self, data: &'a Catalog) -> Result<World<'a>> {
+        self.build_nearby_with_seed(data, 0)
+    }
+    /// Reconstruct the immutable starting map before applying CRT deltas.
+    pub fn build_nearby_with_seed<'a>(&self, data: &'a Catalog, seed: u64) -> Result<World<'a>> {
         self.validate()?;
         let area = self.nearby.as_ref().context("no BN world")?;
         let at = area
             .local(self.position.context("no BN position")?)
             .context("BN player outside map")?;
-        area.world(
-            area.map(data, self.includes_floors())?,
-            at,
-            self.includes_native_followups(),
-        )
+        area.world(area.map(data, self.includes_floors())?, at, self, seed)
     }
     /// Populate the confirmed terrain once survivor and campaign rules exist.
     pub fn populate_nearby(&self, world: &mut World<'_>) -> Result<()> {

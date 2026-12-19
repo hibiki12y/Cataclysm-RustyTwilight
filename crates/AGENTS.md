@@ -455,3 +455,7 @@
   Include automatic return visits, ignore the end marker and stop at the
   first repeated offer. Test a hand-in with the document in the survivor's
   hand as well as with a spare copy in the pack.
+- Check native gear on a resident, in cargo and on a different floor
+  before equipping the survivor. Cover fitted clothing and a modified,
+  loaded weapon. Reopen the original and the resumed save without the
+  BN files and compare the instance ids with the first import.

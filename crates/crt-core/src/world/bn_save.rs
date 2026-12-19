@@ -61,6 +61,8 @@ pub struct BnSave {
     missions: Option<Journal>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_inventory: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_records: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     base_height: Option<u16>,
     warnings: BTreeSet<String>,
@@ -795,6 +797,7 @@ impl BnSave {
         let save = Self {
             version,
             native_inventory: true,
+            native_records: false,
             base_height: Some(player.base_height.unwrap_or(175)),
             nearby: None,
             wiring: None,
@@ -942,6 +945,11 @@ impl BnSave {
         if let Some(actors) = &self.actors {
             actors.validate(self)?;
         }
+        ensure!(
+            !self.native_records
+                || (self.has_world() && self.native_inventory && self.includes_floors()),
+            "invalid BN item records"
+        );
         self.validate_floor_set()?;
         self.validate_wiring()?;
         if let Some(journal) = &self.missions {

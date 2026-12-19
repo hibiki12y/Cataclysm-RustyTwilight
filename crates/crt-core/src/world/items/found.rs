@@ -36,6 +36,12 @@ impl Ammunition {
                 .into_iter()
                 .map(|(id, val)| (id + offset, val)),
         );
+        self.modes.extend(
+            incoming
+                .modes
+                .into_iter()
+                .map(|(id, mode)| (id + offset, mode)),
+        );
         self.condition.extend(
             incoming
                 .condition

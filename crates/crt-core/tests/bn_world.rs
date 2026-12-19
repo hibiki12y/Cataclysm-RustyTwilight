@@ -20,6 +20,8 @@ fn data() -> &'static Catalog {
         Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
     })
 }
+#[path = "bn_world/native_records.rs"]
+mod native_records;
 #[path = "bn_world/travel.rs"]
 mod travel;
 
@@ -800,12 +802,18 @@ fn native_ladder_joins_both_sides_and_respects_tile_boundaries() {
 fn older_neighborhoods_keep_their_original_single_floor_simulation() {
     let files = Files::new();
     let mut old = serde_json::to_value(files.load().unwrap()).unwrap();
+    old.as_object_mut()
+        .unwrap()
+        .remove("native_records")
+        .unwrap();
     old.as_object_mut().unwrap().remove("floors").unwrap();
     old.as_object_mut().unwrap().remove("wiring").unwrap();
     old["nearby"]["origin"][2] = json!(3);
     old["position"][2] = json!(3);
     let save: BnSave = serde_json::from_value(old).unwrap();
+    assert!(!save.includes_native_records());
     let mut w = layered(&save);
+    assert!(!w.garment_sizing_enabled());
     assert_eq!(w.elevation(), 0);
     assert_eq!(w.map().absolute_position(w.player()), None);
     assert_eq!(save.world_position(w.player()), Some([-7, -7, 3]));

@@ -32,6 +32,7 @@ CASES = {
     "tailor": (";14m", ";14m", ["--seed", "388"]),
     "station": ("w", "wd", []),
     "stairs": ("[", "]", []),
+    "fitted": ("[", "]", ["--seed", "42"]),
     "trap": ("|6y", ".", ["--seed", "8"]),
     "radiation": ("#g", "sb#", []),
     "wounds": ("", ".", []),
@@ -121,6 +122,29 @@ def check_follower(initial, continued):
         and after["position"] == {"x": 50, "y": 60}
     ):
         raise RuntimeError("the webbed follower or immune guard changed")
+
+
+def check_fitted(initial, continued):
+    """Use the object ids to distinguish the copies even at identical map offsets."""
+    hoodies = []
+    for report, z, size in [(initial, -1, "undersize"), (continued, 0, "oversize")]:
+        (hoodie,) = [it for it in report["item_instances"] if it["id"] == "hoodie"]
+        fit = hoodie["armor"]["alterations"]
+        if not (
+            report["bn_import"]["current_position"] == [2400, 2400, z]
+            and fit["fitted"]
+            and fit["size"] == size
+        ):
+            raise RuntimeError("the active floor lost its own garment size")
+        hoodies.append(hoodie["instance"])
+    (pants,) = continued["npc_items"]
+    if not (
+        len(set(hoodies + [pants["instance"]])) == 3
+        and pants["npc"] == continued["npcs"][0]["id"]
+        and pants["id"] == "pants_cargo"
+        and pants["alterations"] == {"fitted": True, "reinforced": False}
+    ):
+        raise RuntimeError("fitted clothing changed owner or identity")
 
 
 def check_tailor(initial, continued):
@@ -312,6 +336,8 @@ def check_world(binary, data, directory, source):
             and npc["other_quests"][0]["status"] == "active"
         ):
             raise RuntimeError("native hand-in or follow-up changed on resume")
+    if name == "fitted":
+        check_fitted(initial, continued)
     if name == "doctor":
         offer = initial["community"]["quest"]
         npc = continued["npcs"][0]

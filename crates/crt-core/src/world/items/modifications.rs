@@ -55,7 +55,11 @@ impl<'a> World<'a> {
     }
 
     pub fn gun_mods_enabled(&self) -> bool {
-        self.gun_mods_enabled && self.ranged_enabled()
+        // BN world construction validates fitted weapons before the survivor
+        // and the combat RNG exist. Native items already carry their parts.
+        self.gun_mods_enabled
+            && (self.ranged_enabled()
+                || (self.items.native_inventory && self.gun_wear && self.map.native.is_some()))
     }
 
     /// A detachable default part is a physical item from the moment the

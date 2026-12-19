@@ -46,6 +46,12 @@ impl Items {
         // Generated ammunition, magazines and factory parts belong to the
         // incoming ground ids and must be shifted exactly once with them.
         self.ammo.import_ground(incoming.ammo, offset);
+        self.alterations.extend(
+            incoming
+                .alterations
+                .into_iter()
+                .map(|(id, a)| (id + offset, a)),
+        );
         self.native_tags.extend(
             incoming
                 .native_tags

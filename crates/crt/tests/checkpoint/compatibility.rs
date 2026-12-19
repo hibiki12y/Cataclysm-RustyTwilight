@@ -2875,6 +2875,7 @@ fn native_followups_resume_the_doctors_saved_offer_and_rewards() {
     let region = json!({"layers":vec![json!([["field",32400]]);21],
         "npcs":[{"id":2,"abs_pos":[-21,60,1],"name":"Kim","my_fac":"no_faction","myclass":"NC_DOCTOR",
             "attitude":1,"str_max":9,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR","missions_assigned":[7]},
+            "worn":[{"typeid":"pants_cargo","item_tags":["FIT"]}],
             "inv":[],"body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
     let master = json!({"next_mission_id":51,"active_missions":[{"uid":7,
         "type_id":"MISSION_GET_SOFTWARE","item_id":"software_medical","npc_id":2,
@@ -2889,7 +2890,28 @@ fn native_followups_resume_the_doctors_saved_offer_and_rewards() {
     }
     let map = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]]}]);
     fs::write(dir.join("maps/-1.0.1/-1.2.1.map"), map.to_string()).unwrap();
-    let original = crt.replay(&["--import-bn-world", path, "--replay", "\"c", "--save", SAVE]);
+    let original = crt.replay(&[
+        "--import-bn-world",
+        path,
+        "--seed",
+        "317",
+        "--replay",
+        "\"c",
+        "--save",
+        SAVE,
+    ]);
+    // A real evac NPC wears FIT-tagged clothes before assignment. The
+    // preview must not replace the campaign's workshop seed.
+    let saved: Value = serde_json::from_slice(&fs::read(crt.dir.join(SAVE)).unwrap()).unwrap();
+    let inventory = &saved["game"]["state"]["world"]["inventory"];
+    assert_eq!(inventory["workshop"]["seed"], 317);
+    let pants = &inventory["cargo"][0]["object"];
+    let worn = &original["npc_items"][0];
+    assert_eq!(worn["instance"], pants["id"]);
+    assert_eq!(worn["id"], "pants_cargo");
+    assert_eq!(worn["alterations"], pants["alterations"]);
+    assert_eq!(pants["kind"], "pants_cargo");
+    assert_eq!(pants["alterations"]["fitted"], true);
     fs::remove_dir_all(dir).unwrap();
     let offer = crt.replay(&["--load", SAVE, "--replay", ".\"n", "--save", "offer.json"]);
     let q = &offer["community"]["quest"];

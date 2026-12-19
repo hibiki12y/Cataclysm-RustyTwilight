@@ -241,6 +241,8 @@ impl Start<'_> {
             ensure!(
                 nearby.is_none()
                     || (self.campaign_rules >= CampaignRules::Neighborhood
+                        && save.includes_native_records()
+                            == (self.campaign_rules >= CampaignRules::NativeRecords)
                         && save.includes_native_followups()
                             == (self.campaign_rules >= CampaignRules::NativeFollowups)
                         && save.includes_native_targets()
@@ -899,7 +901,7 @@ impl<'a> Mission<'a> {
         let homestead = options.campaign && options.campaign_rules >= CampaignRules::Settlement;
         let nearby = options.bn_import.filter(|s| s.has_world());
         let mut world = if let Some(save) = nearby {
-            save.build_nearby(catalog)?
+            save.build_nearby_with_seed(catalog, seed)?
         } else {
             let map = if options.campaign && options.campaign_rules >= CampaignRules::Levels {
                 region.generate_layered(catalog)?
@@ -1122,13 +1124,19 @@ impl<'a> Mission<'a> {
             (start.is_some() && self.valley.is_some() && !options.campaign).then(|| self.clone());
         // Imported item tags must be applied to the exact physical copy
         // while constructing the starting inventory.
-        if options.campaign && options.campaign_rules >= CampaignRules::GarmentSizing {
+        if options.campaign
+            && options.campaign_rules >= CampaignRules::GarmentSizing
+            && !self.world.garment_sizing_enabled()
+        {
             self.world
                 .enable_repair_outcomes(options.seed.context("missing campaign seed")?)?;
             self.world.enable_tailoring_adjustments()?;
             self.world.enable_garment_sizing()?;
         }
-        if options.campaign && options.campaign_rules >= CampaignRules::GunMods {
+        if options.campaign
+            && options.campaign_rules >= CampaignRules::GunMods
+            && !self.world.gun_mods_enabled()
+        {
             self.world.prepare_gun_mods()?;
             if options.campaign_rules >= CampaignRules::AdvancedGunMods {
                 self.world.prepare_advanced_gun_mods()?;
@@ -1140,7 +1148,10 @@ impl<'a> Mission<'a> {
                 }
             }
         }
-        if options.campaign && options.campaign_rules >= CampaignRules::GunMaintenance {
+        if options.campaign
+            && options.campaign_rules >= CampaignRules::GunMaintenance
+            && !self.world.gun_maintenance_enabled()
+        {
             self.world.prepare_gun_maintenance()?;
             if options.campaign_rules >= CampaignRules::GunWear {
                 self.world.prepare_gun_wear()?;

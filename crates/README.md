@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.134.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.135.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1845,6 +1845,21 @@ cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_SCRAPPER_S
 
 활성 의뢰가 지정한 대화 상대는 같은 층에서 시야가 닿으면 최대 24칸까지 말을 걸 수 있습니다. [정찰탑 검사](crt-core/src/world/community/field/tests/cage.rs)는 두 경사로를 올라간 뒤 창을 통해 대화합니다. 거래와 영입, 의뢰 수락과 보고는 가까이에서만 가능합니다.
 
+## 계단을 오르내리며 맞춤 옷 확인하기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제 폴더를 한 번 만드세요. `demo/fitted`의 지상과 지하에는 같은 자리에 크기가 다른 후드티가 있습니다. **[**로 내려가 저장하고 **]**로 다시 올라옵니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/fitted/test.sav --seed 42 --replay '[' --save fitted-v135.json
+cargo run --quiet --locked -- --load fitted-v135.json --replay ']'
+```
+
+`item_instances`에서 지하의 2번 후드티는 `undersize`, 지상의 1번은 `oversize`입니다. `npc_items`에서 경비원 테일러의 3번 바지는 두 층 모두 `alterations.fitted`가 참입니다.
+
+[원본 장비 검사](crt-core/tests/bn_world/native_records.rs)는 주민의 옷과 차량에 실은 옷, 다른 층의 물건을 별개로 복원합니다. 총기의 기존 부착물, 장전 상태, 발사 방식과 오염도도 해당 물건에 남습니다. 장비를 지닌 주민이 있어도 생존자보다 먼저 불러오는 지도에서 같은 규칙으로 검사합니다.
+
+실제 BN에서 만든 의사 의뢰 저장 네 건은 각각 25개 구역, 별도 항생제 의뢰 월드는 50개 구역에서 확인했습니다. 예제로 생성하는 `demo/doctor`의 임무 번호는 실물 원본과 다릅니다. BN의 의뢰 평가액과 이미 정산된 거래 잔액은 별도입니다. CRT는 보고할 때 의뢰 평가액을 신용으로 더합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2423,7 +2438,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.134.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.133.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.135.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.134.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.
