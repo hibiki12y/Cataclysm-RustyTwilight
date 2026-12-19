@@ -136,6 +136,8 @@ pub(super) struct Rules {
     pub trade_topics: super::chains::TradeTopics,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mission_chains: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub native_provision: bool,
     #[serde(skip)]
     pub hash: u64,
     #[serde(skip)]

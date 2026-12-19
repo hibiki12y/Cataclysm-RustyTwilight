@@ -470,6 +470,7 @@ impl BnSave {
         save.position = Some(position);
         save.nearby = Some(area);
         save.native_records = true;
+        save.native_provision = true;
         save.floors = Some(floors);
         // Join assignments after the signed positions and terrain names
         // of all imported residents and floors are available.
@@ -580,6 +581,10 @@ impl BnSave {
     /// A new world validates item records before installing the survivor.
     pub fn includes_native_records(&self) -> bool {
         self.native_records
+    }
+    /// Older campaigns leave mission supplies on the ground.
+    pub fn includes_native_provision(&self) -> bool {
+        self.native_provision
     }
     /// Previews and standalone imports use a deterministic workshop seed.
     pub fn build_nearby<'a>(&self, data: &'a Catalog) -> Result<World<'a>> {

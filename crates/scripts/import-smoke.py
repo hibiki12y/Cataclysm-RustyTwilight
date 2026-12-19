@@ -25,6 +25,7 @@ CASES = {
     "world": ("", ".", []),
     "followup": ('"c', '."na.', ["--seed", "42"]),
     "doctor": ('"c."n', 'a."nc.', ["--seed", "42"]),
+    "empty_pockets": ('"a', ".", ["--seed", "42"]),
     "hunt": ('"m', "c.", ["--seed", "42"]),
     "workstation": ('"e.', '"c.', ["--seed", "42"]),
     "border": ('g>d"e.', "a" * 61 + '"c.', ["--seed", "42"]),
@@ -382,6 +383,21 @@ def check_world(binary, data, directory, source):
             raise RuntimeError("native hand-in or follow-up changed on resume")
     if name == "fitted":
         check_fitted(initial, continued)
+    if name == "empty_pockets":
+        gifts = continued["item_instances"]
+        if not (
+            initial["load"]["storage_ml"] == 0
+            and not initial["item_instances"]
+            and initial["community"]["quest"]["status"] == "offered"
+            and continued["npcs"][0]["quest"]["status"] == "active"
+            and continued["community_report"]["received"] == 2
+            and sorted(i["id"] for i in gifts) == ["usb_drive", "vacutainer"]
+            and all(
+                i["position"] == continued["player"] and not i["equipped"]
+                for i in gifts
+            )
+        ):
+            raise RuntimeError("overflowing medical supplies missed the floor")
     if name == "doctor":
         offer = initial["community"]["quest"]
         npc = continued["npcs"][0]
@@ -402,9 +418,14 @@ def check_world(binary, data, directory, source):
             and npc["credit"] == 330000
             and len(drives) == 2
             and original in drives
-            and drives[original] is None
-            and continued["player"] in drives.values()
-            and continued["inventory"]["usb_drive"] == 1
+            and all(pos is None for pos in drives.values())
+            and continued["inventory"]["usb_drive"] == 2
+            and continued["inventory"]["vacutainer"] == 1
+            and all(
+                not i["equipped"] and i["position"] is None
+                for i in continued["item_instances"]
+                if i["id"] in ("usb_drive", "vacutainer")
+            )
             and "software_blood_data" not in continued["inventory"]
             and initial["bn_import"]["missions"] == continued["bn_import"]["missions"]
         ):

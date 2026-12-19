@@ -2919,6 +2919,8 @@ fn native_followups_resume_the_doctors_saved_offer_and_rewards() {
     assert_eq!(q["followup_of"], 7);
     assert_eq!(q["status"], "offered");
     assert_eq!(offer["npcs"][0]["credit"], 80000);
+    assert_eq!(offer["inventory"]["usb_drive"], 1);
+    assert!(offer["inventory"].get("vacutainer").is_none());
     assert!(offer["community"]["conversation"]["offer"]
         .as_str()
         .unwrap()
@@ -2934,6 +2936,27 @@ fn native_followups_resume_the_doctors_saved_offer_and_rewards() {
     assert_eq!(accepted["community"]["quest"]["status"], "active");
     assert_eq!(accepted["community"]["native_objective"], "ready");
     assert_eq!(accepted["community_report"]["received"], 2);
+    assert_eq!(accepted["npcs"][0]["credit"], 80000);
+    assert_eq!(accepted["inventory"]["usb_drive"], 2);
+    assert_eq!(accepted["inventory"]["vacutainer"], 1);
+    let supplies = |state: &Value| {
+        state["item_instances"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["id"] == "usb_drive" || item["id"] == "vacutainer")
+            .map(|item| {
+                assert!(item["position"].is_null());
+                (item["id"].clone(), item["instance"].clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    let issued = supplies(&accepted);
+    assert_eq!(issued.len(), 3);
+    assert_eq!(
+        issued,
+        supplies(&crt.replay(&["--load", "active.json", "--replay", ""]))
+    );
     let done = crt.replay(&[
         "--load",
         "active.json",
@@ -2943,6 +2966,7 @@ fn native_followups_resume_the_doctors_saved_offer_and_rewards() {
         "done.json",
     ]);
     assert_eq!(done["npcs"][0]["credit"], 330000);
+    assert_eq!(issued, supplies(&done));
     assert_eq!(done["npcs"][0]["other_quests"][0]["status"], "completed");
     assert!(done["inventory"].get("software_blood_data").is_none());
     assert_eq!(

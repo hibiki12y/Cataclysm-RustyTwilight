@@ -466,3 +466,6 @@
   without gaining control after a reload.
 - Check coasting and accelerating separately. Braking from speed three
   moves the bicycle one tile without drawing power from its battery.
+- For native mission supplies, compare the offered, accepted and reported
+  inventory against the source. Check both with and without pockets and
+  keep the original USB separate from the new empty drive.

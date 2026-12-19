@@ -33,6 +33,14 @@ pub struct CargoHold<'a> {
     pub food: BTreeMap<u64, crate::FoodState>,
 }
 
+impl CargoHold<'_> {
+    fn fits(&self, volume: u64) -> bool {
+        self.working
+            && self.capacity_ml > 0
+            && volume <= self.capacity_ml.saturating_sub(self.used_ml)
+    }
+}
+
 impl PartDefinition {
     pub(in crate::world) fn cooler(&self) -> Option<Cooling> {
         if !self.flags.contains("CARGO")
@@ -226,6 +234,26 @@ impl World<'_> {
         rows.into_values().collect()
     }
 
+    /// BN put_into_vehicle_or_drop considers only cargo on the avatar's tile.
+    pub(in crate::world) fn stow_native_supply(&mut self, id: u64, volume: u64) -> Result<bool> {
+        let Some(v) = self.vehicle_at(self.player) else {
+            return Ok(false);
+        };
+        let Some(hold) = self
+            .cargo_holds(v.id)
+            .into_iter()
+            .find(|h| v.position(v.parts[h.part].offset) == Some(self.player) && h.fits(volume))
+        else {
+            return Ok(false);
+        };
+        let (vehicle, part) = (v.id, hold.part);
+        self.store_cargo(id)?;
+        let v = self.vehicle_mut(vehicle);
+        v.cargo.push(id);
+        v.cargo_parts.push(part);
+        Ok(true)
+    }
+
     pub(super) fn cargo_destination(
         &self,
         id: u32,
@@ -235,12 +263,7 @@ impl World<'_> {
         let size = self.cargo_size(item).context("missing cargo item")?;
         self.cargo_holds(id)
             .into_iter()
-            .find(|h| {
-                h.working
-                    && part.map_or(true, |i| h.part == i)
-                    && h.capacity_ml > 0
-                    && size <= h.capacity_ml.saturating_sub(h.used_ml)
-            })
+            .find(|h| part.map_or(true, |i| h.part == i) && h.fits(size))
             .map(|h| h.part)
             .context("no suitable cargo compartment")
     }

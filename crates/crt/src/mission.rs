@@ -241,6 +241,8 @@ impl Start<'_> {
             ensure!(
                 nearby.is_none()
                     || (self.campaign_rules >= CampaignRules::Neighborhood
+                        && save.includes_native_provision()
+                            == (self.campaign_rules >= CampaignRules::NativeProvision)
                         && save.includes_native_records()
                             == (self.campaign_rules >= CampaignRules::NativeRecords)
                         && (!save.includes_native_boarding()

@@ -806,6 +806,10 @@ fn older_neighborhoods_keep_their_original_single_floor_simulation() {
     let mut old = serde_json::to_value(files.load().unwrap()).unwrap();
     old.as_object_mut()
         .unwrap()
+        .remove("native_provision")
+        .unwrap();
+    old.as_object_mut()
+        .unwrap()
         .remove("native_records")
         .unwrap();
     old.as_object_mut().unwrap().remove("floors").unwrap();
@@ -813,6 +817,7 @@ fn older_neighborhoods_keep_their_original_single_floor_simulation() {
     old["nearby"]["origin"][2] = json!(3);
     old["position"][2] = json!(3);
     let save: BnSave = serde_json::from_value(old).unwrap();
+    assert!(!save.includes_native_provision());
     assert!(!save.includes_native_records());
     let mut w = layered(&save);
     assert!(!w.garment_sizing_enabled());

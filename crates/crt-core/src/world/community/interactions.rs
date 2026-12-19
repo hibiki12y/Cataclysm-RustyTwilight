@@ -396,7 +396,19 @@ impl World<'_> {
                 }
                 let convoy = def.encounter() == Some(super::Encounter::Convoy);
                 let supplies = def.supplies.clone();
-                self.pay_gifts(&supplies, report)?;
+                if quest.native_uid.is_some()
+                    && self
+                        .community
+                        .as_ref()
+                        .expect("enabled")
+                        .data
+                        .0
+                        .native_provision
+                {
+                    self.issue_native_supplies(&supplies, report)?;
+                } else {
+                    self.pay_gifts(&supplies, report)?;
+                }
                 if convoy {
                     self.issue_convoy(report)?;
                 }
@@ -519,6 +531,35 @@ impl World<'_> {
                 bail!("no mission alternative satisfied")
             }
             Goal::Unsupported => bail!("unsupported mission objective"),
+        }
+        Ok(())
+    }
+
+    /// BN's u_buy_item on assignment gives the player the actual items.
+    /// Keep purchases and final rewards on their existing delivery paths.
+    fn issue_native_supplies(&mut self, gifts: &[Gift], report: &mut NpcReport) -> Result<()> {
+        for gift in gifts {
+            if gift.container.is_some()
+                || self
+                    .map
+                    .catalog()
+                    .item_definition(&gift.item)
+                    .is_some_and(|def| def.liquid)
+            {
+                self.pay_gifts(std::slice::from_ref(gift), report)?;
+                continue;
+            }
+            let first = report.received.len();
+            self.make_product(
+                &gift.item,
+                u32::from(gift.count),
+                self.player,
+                None,
+                &mut report.received,
+            )?;
+            for &id in &report.received[first..] {
+                self.receive_native_supply(id)?;
+            }
         }
         Ok(())
     }

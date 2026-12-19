@@ -298,3 +298,236 @@ fn native_followups_analysis_moves_with_the_original_medium() {
     assert!(w.native_mission_files().is_empty());
     assert!(w.instance(id).is_some());
 }
+
+fn blood_offer(worn: Value, inv: Value) -> Files {
+    let f = doctor();
+    edit_native(&f, "test.sav", |s| {
+        s["player"]["active_missions"] = json!([]);
+        s["player"]["worn"] = worn;
+        s["player"]["inv"] = inv;
+    });
+    edit_native(&f, "o.-1.-1", |o| {
+        let chat = &mut o["npcs"][0]["chatbin"];
+        chat["missions_assigned"] = json!([]);
+        chat["missions"] = json!([7]);
+    });
+    f.write(
+        "master.gsav",
+        json!({"next_mission_id":8,"active_missions":[
+            {"uid":7,"type_id":BLOOD,"item_id":"software_blood_data","item_count":1,
+             "npc_id":2,"player_id":-1,"status":"yet_to_start","deadline":0}
+        ]}),
+    );
+    f
+}
+
+/// A 250 ml shirt holds the kit exactly. An old drive reduces that
+/// space, so only the second gift fits. Never discard existing items.
+#[test]
+fn native_provision_respects_storage_and_preserves_existing_items() {
+    let shirt = json!([{"typeid":"dress_shirt"}]);
+    for (worn, inv, carried) in [
+        (json!([]), json!([]), [false, false]),
+        (shirt.clone(), json!([]), [true, false]),
+        (shirt, json!([{"typeid":"usb_drive"}]), [false, true]),
+        (
+            json!([{"typeid":"jacket_leather"}]),
+            json!([]),
+            [true, true],
+        ),
+    ] {
+        let f = blood_offer(worn, inv);
+        let s = f.load().unwrap();
+        assert!(s.includes_native_provision());
+        let mut w = event_start(&s);
+        let initial = w
+            .instances()
+            .filter(|i| i.position.is_none())
+            .collect::<Vec<_>>();
+        let issued = w.interact_npc(1, NpcAction::Accept).unwrap();
+        assert_eq!(issued.received.len(), 2);
+        assert_eq!(issued.credit, 0);
+        assert_eq!(issued.elapsed, 100);
+        let mut w = resume(&s, &w);
+        for i in initial {
+            assert_eq!(w.instance(i.id), Some(i));
+        }
+        for ((id, name), inside) in issued
+            .received
+            .into_iter()
+            .zip(["vacutainer", "usb_drive"])
+            .zip(carried)
+        {
+            let i = w.instance(id).unwrap();
+            assert_eq!(w.item_id(i.kind), name);
+            assert_eq!(i.position, (!inside).then_some(w.player()));
+            assert!(!i.equipped);
+        }
+        let before = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+        assert!(w.interact_npc(1, NpcAction::Accept).is_err());
+        assert!(w.interact_npc(1, report()).is_err());
+        assert_eq!(serde_json::to_vec(&w.snapshot().unwrap()).unwrap(), before);
+    }
+}
+
+/// The avatar already exceeds the usual lifting limit. The doctor's
+/// direct gift still fits in a backpack and must not replace the anvil.
+#[test]
+fn native_provision_ignores_weight_when_volume_fits() {
+    let s = blood_offer(json!([{"typeid":"backpack"}]), json!([]))
+        .load()
+        .unwrap();
+    let mut w = event_start(&s);
+    let anvil = w
+        .give_starting_item(data().item_kind("anvil").unwrap())
+        .unwrap();
+    assert!(w.load().weight_mg > w.load().capacity_mg);
+    let issued = w.interact_npc(1, NpcAction::Accept).unwrap();
+    assert_eq!(issued.received.len(), 2);
+    let restored = resume(&s, &w);
+    for id in issued.received.into_iter().chain([anvil]) {
+        let item = restored.instance(id).unwrap();
+        assert!(item.position.is_none() && !item.equipped);
+    }
+}
+
+/// Board a bicycle with a basket on the driver's tile. Only gifts
+/// received aboard may join the existing cargo and survive a restart.
+#[test]
+fn native_provision_stows_overflow_only_on_the_occupied_mount() {
+    use crt_core::vehicles::VehicleAction;
+    let f = blood_offer(json!([]), json!([]));
+    let mut cells = map();
+    let bicycle = &mut cells[0]["vehicles"][0];
+    bicycle["posy"] = json!(6);
+    bicycle["parts"].as_array_mut().unwrap().push(json!({
+        "id":"saddle","base":{"typeid":"saddle"},"mount_dx":0,"mount_dy":0
+    }));
+    f.map(&cells);
+    let s = f.load().unwrap();
+    let make = || {
+        let mut w = s.build_nearby(data()).unwrap();
+        w.import_bn_save(&s).unwrap();
+        w.enable_environment(s.calendar(), 81).unwrap();
+        w.enable_food_temperature().unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), s.calendar())
+            .unwrap();
+        w.enable_vehicle_refrigeration().unwrap();
+        s.populate_nearby(&mut w).unwrap();
+        w.enable_mission_events(Some(&s)).unwrap();
+        w
+    };
+    for aboard in [false, true] {
+        let mut w = make();
+        let mut expected = w.vehicle(1).unwrap().cargo.clone();
+        assert_eq!(expected.len(), 1);
+        if aboard {
+            w.vehicle_action(1, VehicleAction::Board).unwrap();
+        }
+        let issued = w.interact_npc(1, NpcAction::Accept).unwrap();
+        assert_eq!(issued.received.len(), 2);
+        assert_eq!(issued.elapsed, 100);
+        if aboard {
+            expected.extend(&issued.received);
+        }
+        let mut restored = make();
+        restored
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(restored.cargo_holds(1)[0].items, expected);
+        for id in issued.received {
+            assert_eq!(restored.cargo_item(id).is_some(), aboard);
+            if !aboard {
+                assert_eq!(
+                    restored.instance(id).unwrap().position,
+                    Some(restored.player())
+                );
+            }
+        }
+    }
+}
+
+/// A pre-provision import must leave both gifts at the player's feet.
+/// Mixing a new delivery policy with the old save must fail validation.
+#[test]
+fn native_provision_keeps_legacy_delivery_and_binds_snapshots() {
+    let s = doctor().load().unwrap();
+    let mut raw = serde_json::to_value(&s).unwrap();
+    raw.as_object_mut()
+        .unwrap()
+        .remove("native_records")
+        .unwrap();
+    assert!(serde_json::from_value::<BnSave>(raw)
+        .unwrap()
+        .validate()
+        .is_err());
+    let mut raw = serde_json::to_value(&s).unwrap();
+    raw.as_object_mut()
+        .unwrap()
+        .remove("native_provision")
+        .unwrap();
+    let old: BnSave = serde_json::from_value(raw).unwrap();
+    assert!(!old.includes_native_provision());
+    let mut w = event_start(&old);
+    w.interact_npc(1, report()).unwrap();
+    let issued = w.interact_npc_quest(1, 1, NpcAction::Accept).unwrap();
+    assert_eq!(issued.received.len(), 2);
+    let w = resume(&old, &w);
+    for id in issued.received {
+        assert_eq!(w.instance(id).unwrap().position, Some(w.player()));
+    }
+    assert!(event_start(&s)
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
+}
+
+/// Stand on NOITEM terrain with and without a legal adjacent square.
+/// A failed second gift must undo the first and keep the offer actionable.
+#[test]
+fn native_provision_never_loses_overflow_on_restricted_terrain() {
+    use crt_core::{Action, Direction, Outcome};
+    for (worn, step) in [
+        (json!([]), false),
+        (json!([{"typeid":"dress_shirt"}]), true),
+        (json!([{"typeid":"jacket_leather"}]), true),
+    ] {
+        let f = blood_offer(worn, json!([]));
+        let mut row = map();
+        // The starting tile is on the southern edge of a three-row thicket.
+        row[0]["terrain"] = json!([["t_floor", 36], ["t_tree_young", 36], ["t_floor", 72]]);
+        row[0]["items"] = json!([]);
+        row[0]["furniture"] = json!([]);
+        f.map(&row);
+        let s = f.load().unwrap();
+        let mut w = event_start(&s);
+        if step {
+            assert_eq!(w.apply(Action::Step(Direction::North)), Outcome::Moved);
+        }
+        assert!(!w.can_drop_at(w.player()));
+        let before = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+        let result = w.interact_npc(1, NpcAction::Accept);
+        if w.load().storage_ml == 250 {
+            assert!(result
+                .unwrap_err()
+                .to_string()
+                .contains("no space for mission supply"));
+            assert_eq!(before, serde_json::to_vec(&w.snapshot().unwrap()).unwrap());
+            assert_eq!(
+                w.npc(1).unwrap().quest.as_ref().unwrap().status,
+                QuestStatus::Offered
+            );
+            continue;
+        }
+        let ids = result.unwrap().received;
+        assert_eq!(ids.len(), 2);
+        let restored = resume(&s, &w);
+        for id in ids {
+            let pos = restored.instance(id).unwrap().position;
+            if step {
+                assert!(pos.is_none());
+            } else {
+                assert!(restored.can_drop_at(pos.unwrap()));
+            }
+        }
+    }
+}

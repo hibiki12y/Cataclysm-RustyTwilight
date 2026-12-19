@@ -85,6 +85,7 @@ impl World<'_> {
     ) -> Result<()> {
         let catalog = self.map.catalog();
         let mut rules = (*catalog.community_catalog()?.standard().0).clone();
+        rules.native_provision = save.includes_native_provision();
         if let Some(j) = journal {
             for (uid, id, proof) in j.check_catalog(catalog, save)? {
                 rules

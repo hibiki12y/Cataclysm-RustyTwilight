@@ -546,6 +546,10 @@ def native_job(
     write(
         world / "master.gsav", dict(next_mission_id=next_uid, active_missions=[record])
     )
+    neighbor(world, x, profession, missions_assigned=[7])
+
+
+def neighbor(world, x, profession, **jobs):
     giver = dict(
         id=2,
         name="Neighbor",
@@ -555,7 +559,7 @@ def native_job(
         attitude=1,
         str_max=9,
         inv=[],
-        chatbin=dict(first_topic="TALK_NPC_EVAC_SURVIVOR", missions_assigned=[7]),
+        chatbin=dict(first_topic="TALK_NPC_EVAC_SURVIVOR", **jobs),
         body=dict(torso=dict(hp_cur=83, hp_max=87)),
     )
     overmap(world, npcs=[giver])
@@ -587,6 +591,24 @@ def doctor(world):
         item_id="software_medical",
         follow_up="MISSION_GET_ZOMBIE_BLOOD_ANAL",
     )
+    submap(world)
+
+
+def empty_pockets(world):
+    """Start next to a doctor with a blood test offer and no storage."""
+    character(world / "test.sav", (2404, 2400, 0), turn=43200, worn=[], inv=[])
+    job = dict(
+        uid=7,
+        type_id="MISSION_GET_ZOMBIE_BLOOD_ANAL",
+        item_id="software_blood_data",
+        item_count=1,
+        npc_id=2,
+        player_id=-1,
+        status="yet_to_start",
+        deadline=0,
+    )
+    write(world / "master.gsav", dict(next_mission_id=8, active_missions=[job]))
+    neighbor(world, 2404, "NC_DOCTOR", missions=[7])
     submap(world)
 
 
@@ -866,6 +888,7 @@ def main():
         followup(dest / "followup")
         hunted(dest / "hunt")
         doctor(dest / "doctor")
+        empty_pockets(dest / "empty_pockets")
         workstation(dest / "workstation")
         workstation(dest / "border", across_border=True)
         missions(dest / "world", False)

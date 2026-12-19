@@ -93,6 +93,28 @@ impl World<'_> {
         Ok(outfit.candidates.into_iter().map(|c| c.item.id).collect())
     }
 
+    /// BN adds gifts without a pickup, weight check or equipment change.
+    /// Resolve excess volume in grant order, keeping existing possessions
+    /// instead of randomly dropping an unrelated stack during replay.
+    pub(in crate::world) fn receive_native_supply(&mut self, id: u64) -> Result<()> {
+        let item = self.instance(id).context("missing mission supply")?;
+        let load = self.load();
+        let volume = self.dimensions(item).1;
+        if self.survivor.is_none() || volume <= load.storage_ml.saturating_sub(load.volume_ml) {
+            self.collect(item);
+        } else if !self.stow_native_supply(id, volume)? && !self.can_drop_at(self.player) {
+            let dest = Direction::ALL
+                .into_iter()
+                .filter_map(|d| self.player.neighbor(d))
+                .find(|&p| self.can_drop_at(p))
+                .context("no space for mission supply")?;
+            self.items.isolate(id).position = Some(dest);
+            self.items.remove_ground(self.player, item.kind, item.count);
+            self.items.add_ground(dest, item.kind, item.count);
+        }
+        Ok(())
+    }
+
     /// Remaining fuel of an integral tool. An empty tool is still a physical object.
     pub fn tool_charges(&self, id: u64) -> Option<u32> {
         let (_, batch) = self.items.batch(id)?;

@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.137.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.138.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1810,7 +1810,7 @@ cargo run --quiet --locked -- --import-bn-world demo/doctor/test.sav --seed 42 -
 cargo run --quiet --locked -- --load doctor-v132.json --replay 'a."nc.'
 ```
 
-첫 의뢰의 번호는 7이고 새 의뢰는 51입니다. 재개한 뒤 **A**, **.**으로 수락하고 두 번째 자료를 건넵니다. 신용은 80,000에서 330,000으로 늘어납니다. 원래 USB는 소지품에 있고, 의사가 지급한 USB와 채혈관은 발밑에 있습니다.
+첫 의뢰의 번호는 7이고 새 의뢰는 51입니다. 재개한 뒤 **A**, **.**으로 수락하고 두 번째 자료를 건넵니다. 신용은 80,000에서 330,000으로 늘어납니다. 원래 USB와 의사가 지급한 USB, 채혈관이 모두 소지품에 있습니다.
 
 [후속 의뢰 검사](crt-core/tests/bn_world/native_followups.rs)는 저장된 `follow_up`과 `next_mission_id`, 주민의 기존 제안 목록을 대조합니다. 번호가 겹치지 않도록 발급하고 원본의 `MISSION_NULL`에서는 연쇄를 끝냅니다. 혈액 자료에는 의뢰 번호가 없어도 실제 저장 매체가 필요합니다. 의뢰인이나 매체가 없을 때 임의로 만들지 않습니다. 반복 거래에서는 금 400개로 200개씩 두 번 납품하고 세 번째 제출을 거부하는지 확인합니다.
 
@@ -1889,6 +1889,21 @@ cargo run --quiet --locked -- --campaign --seed 42 --shelter-item microcentrifug
 첫 임무를 마치면 `community_recipes`에 `cattail_jelly`가 추가됩니다. 과학자의 경로는 `quest_route`에서 볼 수 있습니다. 들판 다음에 연구소가 나옵니다.
 
 [의뢰인 선택 검사](crt/src/tests/campaign/community/giver_routes.rs)는 임무 ID와 의뢰인으로 시작한 과학자의 후속 의뢰, 연구소 지하 5층, 사냥터와 부들 채집을 대조합니다. 별도 시작 건물을 지정하지 않으면 의뢰인의 첫 임무를 기준으로 지도를 준비합니다. 같은 임무를 주는 두 주민 중 누구를 골랐는지도 유지합니다. 이미 저장한 캠페인의 지도는 바꾸지 않습니다.
+
+## 수납 공간 없이 의뢰 수락하기
+
+`demo/empty_pockets`의 생존자는 물건을 넣을 주머니가 없습니다. 의사의 의뢰를 수락하기 직전에 저장한 뒤 **.**으로 확정하세요.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/empty_pockets/test.sav --seed 42 --replay '"a' --save tube-v138.json
+cargo run --quiet --locked -- --load tube-v138.json --replay '.'
+```
+
+`load.storage_ml`은 0입니다. `item_instances`에 있는 채혈관과 USB의 위치가 모두 생존자의 위치와 같습니다. 가죽 재킷을 입은 `demo/doctor`에서는 두 물건을 소지품에 넣습니다. 짐이 넘치면 기존 물건을 유지하고 새 물건을 내려놓습니다. 원본은 기존 물건도 무작위로 내려놓을 수 있습니다.
+
+[지급품 검사](crt-core/tests/bn_world/native_followups.rs)는 수납 여유가 0ml인 경우와 채혈관 한 개 분량인 250ml인 경우를 구분합니다. 새 임무를 수락할 때만 원본 순서대로 지급합니다. 넘친 물건은 탑승한 칸의 짐칸, 발밑, 인접한 빈칸 순으로 놓습니다. 어디에도 놓을 수 없으면 첫 물건 지급까지 취소합니다. 이 규칙은 원본에서 가져온 번호가 있는 의뢰의 일반 지급품에 적용합니다.
+
+BN에서 직접 저장한 의사 의뢰를 비교했습니다. USB 세 개를 소지한 원본에서 후속 의뢰를 수락하자 네 개가 됐고 채혈관은 한 개였습니다. 수납 공간이 없는 별도 생존자는 짐을 정리한 뒤 두 물건이 모두 발밑에 있었습니다. 이전 CRT 저장은 기존 물건 위치와 지급 방식을 유지합니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -2468,7 +2483,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.137.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.136.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.138.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.137.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

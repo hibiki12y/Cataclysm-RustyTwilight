@@ -114,6 +114,7 @@ fn native_records_do_not_relax_fit_checks_for_unrelated_items() {
     for legacy in [false, true] {
         let mut raw = serde_json::to_value(&save).unwrap();
         if legacy {
+            raw.as_object_mut().unwrap().remove("native_provision");
             raw.as_object_mut().unwrap().remove("native_records");
         } else {
             let gear = &mut raw["nearby"]["ground"][0][1][0];

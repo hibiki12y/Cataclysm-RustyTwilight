@@ -150,8 +150,9 @@ pub enum CampaignRules {
     MissionChains,
     NativeRecords,
     NativeBoarding,
-    #[default]
     GiverRoutes,
+    #[default]
+    NativeProvision,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

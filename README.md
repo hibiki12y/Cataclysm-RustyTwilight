@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.137.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.138.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1470,7 +1470,7 @@ cargo run --quiet --locked -- --import-bn-world demo/doctor/test.sav --seed 42 -
 cargo run --quiet --locked -- --load doctor-v132.json --replay 'a."nc.'
 ```
 
-The original assignment is 7 and the new one is 51. Resume, press **A** and **.** to accept, then hand in the analysis. Your credit increases from 80,000 to 330,000. The original drive stays in your inventory. The extra drive and blood collection tube from the doctor are at your feet.
+The original assignment is 7 and the new one is 51. Resume, press **A** and **.** to accept, then hand in the analysis. Your credit increases from 80,000 to 330,000. Your inventory now holds the original USB drive, another drive and the blood collection tube from the doctor.
 
 ## Cross a saved border on horseback or by e-bike
 
@@ -1531,6 +1531,17 @@ cargo run --quiet --locked -- --campaign --seed 42 --shelter-item microcentrifug
 ```
 
 Look for `cattail_jelly` under `community_recipes` after the river trip. The scientist’s `quest_route` starts with a field and a lab.
+
+## Accept a job without pockets
+
+The survivor in `demo/empty_pockets` has nowhere to carry supplies. Save just before accepting the doctor's assignment, then press **.** to confirm.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/empty_pockets/test.sav --seed 42 --replay '"a' --save tube-v138.json
+cargo run --quiet --locked -- --load tube-v138.json --replay '.'
+```
+
+`load.storage_ml` is zero. In `item_instances` the blood tube and USB drive now share the player's position. In `demo/doctor` a leather jacket holds both items. If the new supplies do not fit, CRT keeps your previous items and sets down the excess supplies. BN can also drop a randomly chosen item you already carried.
 
 ## Take a side trip
 
@@ -2023,7 +2034,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.137.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.138.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
