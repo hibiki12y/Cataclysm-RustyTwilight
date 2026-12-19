@@ -302,3 +302,63 @@ fn mission_rewards_cure_the_opener_once_and_resume_the_paid_report() {
         "",
     ]);
 }
+
+/// Scenario starts have no giver, keep the shelter resident's own job,
+/// and preserve the exact selected destination through checkpoint loading.
+#[test]
+fn mission_sites_checkpoint_distinguishes_a_scenario_from_a_resident_job() {
+    let crt = Sandbox::new("");
+    let id = "MISSION_HEIST_DRIVER";
+    let start = crt.replay(&[
+        "--campaign",
+        "--quest-id",
+        id,
+        "--replay",
+        ".",
+        "--save",
+        SAVE,
+    ]);
+    assert!(start.get("quest_giver").is_none());
+    assert_eq!(start["scenario_mission"]["id"], id);
+    assert!(start["scenario_mission"]["completed_at"].is_null());
+    assert_eq!(start["quest_route"], json!([{"map":"bank","region":[1,0]}]));
+    assert_eq!(start["npcs"][0]["quest"]["id"], JOB);
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+    crt.reject(&[
+        "--campaign",
+        "--quest-id",
+        id,
+        "--quest-giver",
+        "NPC_evac_shelter_survivor",
+        "--replay",
+        "",
+    ]);
+}
+
+/// The non-player jobs keep their chain owner and do not award credit for
+/// the skipped opener. The eastward route is rebuilt in the original order.
+#[test]
+fn mission_sites_checkpoint_preserves_the_escort_and_two_stops() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&[
+        "--campaign",
+        "--quest-id",
+        "MISSION_REACH_FEMA_CAMP",
+        "--replay",
+        "\"a.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(start["quest_giver"], "NPC_evac_shelter_survivor");
+    assert_eq!(start["npcs"][0]["duty"], "follow");
+    assert_eq!(start["npcs"][0]["completed"], json!([]));
+    assert_eq!(start["npcs"][0]["credit"], 0);
+    assert_eq!(
+        start["quest_route"],
+        json!([
+            {"map":"FEMA_entrance","region":[1,0]},
+            {"map":"farm_2","region":[2,0]}
+        ])
+    );
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

@@ -387,3 +387,11 @@ fn finish(
     }
     n.other_quests.push(Quest::offered(next.id.clone()));
 }
+
+impl MissionEvents {
+    /// The bank escort sets temporary NPCATT_FOLLOW and clears it on report.
+    pub(super) fn deposit_escort(&mut self) {
+        self.start.push(Effect::FollowOnly);
+        self.end.push(Effect::Guard);
+    }
+}

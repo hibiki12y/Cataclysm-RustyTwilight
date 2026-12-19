@@ -511,3 +511,5 @@ fn mission_events_radio_report_assigns_the_real_hub_and_releases_the_escort() {
 }
 
 mod rewards;
+
+mod sites;

@@ -18,8 +18,10 @@ impl<'a> Mission<'a> {
         quest_id: Option<&str>,
     ) -> Result<()> {
         let rules = data.community_catalog()?;
+        let initial_seed = self.seed().context("missing campaign seed")?;
         let campaign = self.campaign.as_mut().context("missing campaign")?;
         let reward_rules = campaign.rules >= super::CampaignRules::MissionRewards;
+        let site_rules = campaign.rules >= super::CampaignRules::MissionSites;
         let selected = quest_id.or_else(|| {
             if campaign.rules < super::CampaignRules::Objectives {
                 return None;
@@ -34,18 +36,43 @@ impl<'a> Mission<'a> {
                 campaign.building.is_none(),
                 "field assignment needs its own site"
             );
-            let (r, g) = if campaign.rules >= super::CampaignRules::MissionRewards {
-                rules.with_mission(id, quest_giver)?
-            } else {
-                rules.with_assignment(id, quest_giver)?
-            };
             campaign.quest_id = Some(id.into());
-            (r, Some(g))
+            if site_rules {
+                rules.with_mission_sites(id, quest_giver, data, campaign.maps, initial_seed)?
+            } else {
+                let (r, g) = if reward_rules {
+                    rules.with_mission(id, quest_giver)?
+                } else {
+                    rules.with_assignment(id, quest_giver)?
+                };
+                (r, Some(g))
+            }
         } else {
             (rules.standard(), None)
         };
         let quest_giver = owner.as_deref().or(quest_giver);
         self.world.enable_community(&rules)?;
+        let route = selected
+            .and_then(|id| rules.missions().get(id))
+            .filter(|q| site_rules && (q.scenario_goal() || q.uses_mission_route()));
+        if let Some(q) = route {
+            if q.scenario_goal() {
+                self.world.start_scenario_mission(&q.id)?;
+            }
+            let seed = self.seed().context("missing campaign seed")?;
+            let campaign = self.campaign.as_mut().context("missing campaign")?;
+            for (i, area) in Building::mission_route(data, campaign.maps, &rules, &q.id, seed)?
+                .into_iter()
+                .enumerate()
+            {
+                let region = crt_core::overmap::RegionCoord::new(i32::try_from(i + 1)?, 0);
+                let section = std::sync::Arc::new(area);
+                if i == 0 {
+                    campaign.quest_site = Some(section.clone());
+                }
+                campaign.field_route.insert(region, section);
+            }
+        }
         let home = self
             .valley
             .as_ref()
@@ -71,7 +98,7 @@ impl<'a> Mission<'a> {
             campaign.quest_giver = Some(id.into());
             // An explicit building keeps its normal placement. Otherwise
             // reserve the first real map named by this chain in the east.
-            if campaign.building.is_none() {
+            if campaign.building.is_none() && route.is_none() {
                 let mut seen = std::collections::BTreeSet::new();
                 let mut current = Some(quest);
                 while let Some(q) = current.filter(|q| seen.insert(q.id.as_str())) {

@@ -13,6 +13,8 @@ mod objectives;
 pub use import::NpcGear;
 pub(super) use import::{Resident, ResidentState};
 mod save;
+mod sites;
+pub use sites::ScenarioMission;
 mod turns;
 mod webs;
 pub use data::{
@@ -230,6 +232,8 @@ pub(super) struct State {
     rules: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     events: Option<events::EventState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scenario: Option<ScenarioMission>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     web_rolls: Option<Random>,
     npcs: Vec<Npc>,

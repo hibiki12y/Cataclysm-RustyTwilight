@@ -1,0 +1,392 @@
+//! A BN scenario can assign a mission with no NPC. Its progress belongs
+//! to the player even when the shelter resident dies or leaves the party.
+use super::{
+    data::effects, objectives::reached, Goal, MissionDefinition, QuestEvidence, State, World,
+};
+use crate::Point;
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub(super) struct SitePlan {
+    pub scenario: bool,
+    pub maps: Vec<String>,
+    pub updates: Vec<Value>,
+    placement: Option<Placement>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+enum Placement {
+    Diary,
+    DepositBox,
+}
+
+impl SitePlan {
+    pub(super) fn read(row: &Value) -> Self {
+        let start = &row["start"];
+        let maps = effects(&start["reveal_om_ter"])
+            .chain([&start["assign_mission_target"]["om_terrain"]])
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let placement = match (start.as_str(), row["item"].as_str()) {
+            (Some("place_priest_diary"), Some("priest_diary")) => Some(Placement::Diary),
+            (Some("place_deposit_box"), Some("safe_box")) if row["end"] == "deposit_box" => {
+                Some(Placement::DepositBox)
+            }
+            _ => None,
+        };
+        Self {
+            placement,
+            scenario: effects(&row["origins"])
+                .any(|v| v == "ORIGIN_GAME_START" || v == "ORIGIN_COMPUTER"),
+            maps,
+            updates: effects(&start["update_mapgen"])
+                .filter(|v| v.is_object())
+                .cloned()
+                .collect(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScenarioMission {
+    pub id: String,
+    pub completed_at: Option<u64>,
+    pub evidence: Option<QuestEvidence>,
+}
+
+impl ScenarioMission {
+    pub fn supports(id: &str) -> bool {
+        matches!(
+            id,
+            "MISSION_DOG_LOVER"
+                | "MISSION_HEIST_DRIVER"
+                | "MISSION_HEIST_NEIGHBORHOOD_WATCH"
+                | "MISSION_HELICOPTER_REFUEL"
+                | "MISSION_LAST_DELIVERY"
+                | "MISSION_ONE_BIG_NEST"
+                | "MISSION_TANK_SUPPLY_RUN"
+                | "MISSION_REACH_REFUGEE_CENTER"
+                | "MISSION_INFECTED_START_FIND_ANTIBIOTICS"
+        )
+    }
+}
+
+impl MissionDefinition {
+    pub fn scenario_goal(&self) -> bool {
+        self.site.scenario
+            && ScenarioMission::supports(&self.id)
+            && match &self.goal {
+                Goal::Visit(map) => {
+                    self.site.maps.iter().any(|v| map == v)
+                        || (self.id == "MISSION_REACH_REFUGEE_CENTER" && map == "refctr_S3e")
+                }
+                Goal::Item { item, count: 1 } => {
+                    self.id == "MISSION_INFECTED_START_FIND_ANTIBIOTICS" && item == "antibiotics"
+                }
+                _ => false,
+            }
+    }
+}
+
+impl World<'_> {
+    pub fn start_scenario_mission(&mut self, id: &str) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.scenario_mission().is_none()
+                && self
+                    .mission_definition(id)
+                    .is_some_and(MissionDefinition::scenario_goal),
+            "invalid starting mission"
+        );
+        self.community
+            .as_mut()
+            .expect("known mission")
+            .state
+            .scenario = Some(ScenarioMission {
+            id: id.into(),
+            completed_at: None,
+            evidence: None,
+        });
+        Ok(())
+    }
+
+    pub fn scenario_mission(&self) -> Option<&ScenarioMission> {
+        self.community.as_ref()?.state.scenario.as_ref()
+    }
+
+    pub(super) fn check_scenario(&mut self) {
+        let Some(q) = self
+            .scenario_mission()
+            .filter(|q| q.completed_at.is_none() && self.elapsed_moves > 0)
+        else {
+            return;
+        };
+        let goal = &self.mission_definition(&q.id).expect("scenario").goal;
+        let evidence = match goal {
+            Goal::Visit(map) if reached(&self.map, self.player, map) => QuestEvidence::Visit {
+                zone: self.active_zone().to_owned(),
+                position: self.player,
+            },
+            Goal::Item { item, count: 1 } => {
+                if !self
+                    .map
+                    .catalog()
+                    .item_kind(item)
+                    .is_some_and(|kind| self.count(kind) > 0)
+                {
+                    return;
+                }
+                let item = item.clone();
+                let Ok(instance) = self.deliver_carried_item(&item) else {
+                    return;
+                };
+                QuestEvidence::Delivery {
+                    zone: self.active_zone().to_owned(),
+                    position: self.player,
+                    instance,
+                }
+            }
+            _ => return,
+        };
+        let q = self
+            .community
+            .as_mut()
+            .expect("community")
+            .state
+            .scenario
+            .as_mut()
+            .expect("scenario");
+        q.completed_at = Some(self.elapsed_moves);
+        q.evidence = Some(evidence);
+    }
+
+    pub(super) fn validate_scenario(&self, saved: &State) -> Result<()> {
+        let Some(q) = &saved.scenario else {
+            ensure!(
+                self.scenario_mission().is_none(),
+                "missing starting mission"
+            );
+            return Ok(());
+        };
+        ensure!(
+            self.scenario_mission()
+                .is_some_and(|original| original.id == q.id)
+                && q.completed_at
+                    .map_or(true, |t| t > 0 && t <= self.elapsed_moves),
+            "invalid starting mission"
+        );
+        let def = self
+            .mission_definition(&q.id)
+            .context("unknown starting mission")?;
+        ensure!(
+            q.completed_at.is_some() == q.evidence.is_some(),
+            "missing scenario evidence"
+        );
+        match (&def.goal, &q.evidence) {
+            (Goal::Visit(map), Some(QuestEvidence::Visit { zone, position })) => ensure!(
+                self.zone_map(zone)
+                    .is_some_and(|m| reached(m, *position, map)),
+                "invalid scenario destination"
+            ),
+            (Goal::Visit(map), None) => ensure!(
+                q.completed_at.is_none()
+                    && !self
+                        .visited_zones()
+                        .any(|zone| self.zone_map(zone).is_some_and(|m| {
+                            m.section
+                                .iter()
+                                .chain(m.floor_sections.iter())
+                                .any(|s| s.map == *map)
+                        })),
+                "missing scenario visit"
+            ),
+            (
+                Goal::Item { item, count: 1 },
+                Some(QuestEvidence::Delivery {
+                    zone,
+                    position,
+                    instance,
+                }),
+            ) => ensure!(
+                *instance > 0
+                    && *instance <= self.items.last_id
+                    && self.zone_map(zone).and_then(|m| m.at(*position)).is_some()
+                    && self
+                        .instance(*instance)
+                        .map_or(true, |it| self.item_id(it.kind) == item),
+                "invalid scenario hand-in"
+            ),
+            (Goal::Item { count: 1, .. }, None) => {}
+            _ => anyhow::bail!("invalid scenario progress"),
+        }
+        Ok(())
+    }
+}
+
+impl MissionDefinition {
+    /// These records have a concrete issuer and an implemented start effect.
+    /// Other BN updates still require terminals, underground floors or scripts.
+    pub fn uses_mission_route(&self) -> bool {
+        self.site.placement.is_some()
+            || matches!(
+                self.id.as_str(),
+                "MISSION_GET_RECORD_PATIENT"
+                    | "MISSION_GET_RECORD_WEATHER"
+                    | "MISSION_GET_RELIC"
+                    | "MISSION_REACH_FEMA_CAMP"
+                    | "MISSION_REACH_FARM_HOUSE"
+                    | "MISSION_EXPLORE_SARCOPHAGUS"
+                    | "MISSION_KILL_JABBERWOCK"
+                    | "MISSION_KILL_100_Z"
+                    | "MISSION_RECRUIT_TRACKER"
+                    | "MISSION_GET_BLACK_BOX"
+                    | "MISSION_GET_DEPUTY_BADGE"
+                    | "MISSION_ROBOFAC_MERC_1_GOLD"
+                    | "MISSION_ROBOFAC_MERC_1_RETURN_TO_HUB"
+                    | "MISSION_KILL_SLIMES"
+                    | "MISSION_HUNT_ANTS"
+                    | "MISSION_LEARN_ABOUT_CATTAIL_JELLY"
+                    | "MISSION_CABIN_CHEMIST_SET_TRADE_ROUTE"
+                    | "MISSION_LUMBERMILL_SET_TRADE_ROUTE"
+                    | "MISSION_SCRAPPER_SET_TRADE_ROUTE"
+            )
+    }
+
+    pub fn route_maps(&self) -> &[String] {
+        if let Goal::Visit(map) | Goal::Person { map, .. } = &self.goal {
+            std::slice::from_ref(map)
+        } else if self.uses_mission_route() && self.id != "MISSION_LEARN_ABOUT_CATTAIL_JELLY" {
+            &self.site.maps
+        } else {
+            &[]
+        }
+    }
+
+    pub(crate) fn route_updates(&self) -> &[Value] {
+        &self.site.updates
+    }
+}
+
+impl Placement {
+    /// Choose the original BN furniture or vault floor in map space, then
+    /// retain local coordinates so the regular delivery path rotates once.
+    fn locate(self, map: &crate::Map<'_>, rng: &mut crate::random::Random) -> Result<Point> {
+        let section = map.section.as_ref().context("missing mission footprint")?;
+        let mut preferred = Vec::new();
+        let mut fallback = Vec::new();
+        for y in 0..24 {
+            for x in 0..24 {
+                let local = Point { x, y };
+                let p = section
+                    .translate(local)
+                    .context("invalid mission placement")?;
+                let cell = map.at(p).context("invalid mission terrain")?;
+                if !map.supported(cell)
+                    || (cell.terrain.cost == 0
+                        && !super::super::items::has_flag(cell, "PLACE_ITEM"))
+                    || !crate::Direction::ALL
+                        .into_iter()
+                        .filter_map(|dir| p.neighbor(dir))
+                        .any(|at| map.standing_cost(at).is_some())
+                {
+                    continue;
+                }
+                let matches = match self {
+                    Self::Diary => cell.furniture.is_some_and(|f| {
+                        matches!(
+                            f.id.as_str(),
+                            "f_bed" | "f_dresser" | "f_indoor_plant" | "f_cupboard"
+                        )
+                    }),
+                    Self::DepositBox => {
+                        cell.terrain.id == "t_floor"
+                            && crate::Direction::ALL
+                                .into_iter()
+                                .filter_map(|dir| p.neighbor(dir))
+                                .any(|at| {
+                                    map.at(at).is_some_and(|c| c.terrain.id == "t_wall_metal")
+                                })
+                    }
+                };
+                if matches {
+                    preferred.push(local);
+                } else if (6..=17).contains(&p.x) && (6..=17).contains(&p.y) {
+                    fallback.push(local);
+                }
+            }
+        }
+        let choices = if preferred.is_empty() {
+            fallback
+        } else {
+            preferred
+        };
+        ensure!(!choices.is_empty(), "no valid mission item tile");
+        Ok(choices[rng.below(choices.len() as u64) as usize])
+    }
+}
+
+impl super::CommunityCatalog {
+    pub(super) fn prepare_story_sites(
+        &mut self,
+        id: &str,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<()> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut key = Some(id.to_owned());
+        let rules = std::sync::Arc::make_mut(&mut self.0);
+        while let Some(id) = key.filter(|id| seen.insert(id.clone())) {
+            let Some(def) = rules.missions.get_mut(&id) else {
+                break;
+            };
+            key = def.followup.clone();
+            let Some(placement) = def.site.placement else {
+                continue;
+            };
+            let Goal::Item { item, count: 1 } = &def.goal else {
+                anyhow::bail!("unexpected mission item requirement")
+            };
+            let mut rng = crate::random::Random(seed ^ 0x7374_6f72_795f_6974);
+            let name = match placement {
+                Placement::Diary => format!("house_{:02}", 1 + rng.below(6)),
+                Placement::DepositBox => {
+                    def.events.deposit_escort();
+                    // BN mission_end::deposit_box first rolls one in four,
+                    // then one in three if the katana roll did not succeed.
+                    let weapon = if rng.below(4) == 0 {
+                        "katana"
+                    } else if rng.below(3) == 0 {
+                        "m4a1"
+                    } else {
+                        "deagle_44"
+                    };
+                    ensure!(
+                        data.item_kind(weapon).is_some(),
+                        "missing deposit box reward"
+                    );
+                    def.rewards.push(super::Gift {
+                        item: weapon.into(),
+                        count: 1,
+                        container: None,
+                    });
+                    "bank".into()
+                }
+            };
+            let generated = maps.build_start(data, &name, seed)?;
+            let at = placement.locate(&generated.map, &mut rng)?;
+            def.site.maps = vec![name.clone()];
+            def.events.rewards.delivery = Some(super::events::rewards::Delivery {
+                map: name,
+                item: item.clone(),
+                extras: Vec::new(),
+                at,
+            });
+        }
+        Ok(())
+    }
+}

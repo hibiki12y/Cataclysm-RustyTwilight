@@ -123,6 +123,7 @@ enum Revision {
     Parasites,
     TechniqueChecks,
     AnimalCare,
+    MissionSites,
 }
 
 impl Revision {
@@ -224,6 +225,7 @@ impl Revision {
             "0.102.0" => Self::Parasites,
             "0.103.0" => Self::TechniqueChecks,
             "0.104.0" => Self::AnimalCare,
+            "0.105.0" => Self::MissionSites,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -682,6 +684,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Parasites => Revision::Parasites,
             CampaignRules::TechniqueChecks => Revision::TechniqueChecks,
             CampaignRules::AnimalCare => Revision::AnimalCare,
+            CampaignRules::MissionSites => Revision::MissionSites,
         };
         ensure!(
             introduced <= revision,
@@ -993,7 +996,11 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         game.quest_id.as_ref().map_or(true, |id| game
             .campaign_rules
             .is_some_and(|r| r >= crate::mission::CampaignRules::Objectives)
-            && game.quest_giver.is_some()
+            && (game.quest_giver.is_some()
+                || game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::MissionSites)
+                    && crt_core::community::ScenarioMission::supports(id))
             && game.site.is_none()
             && !id.is_empty()
             && !id.chars().any(char::is_control)),

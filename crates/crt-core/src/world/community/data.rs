@@ -112,6 +112,8 @@ pub struct MissionDefinition {
     /// Versioned independently so old campaigns keep their original hash.
     #[serde(skip)]
     pub events: super::MissionEvents,
+    #[serde(skip)]
+    pub(super) site: super::sites::SitePlan,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -258,6 +260,7 @@ fn mission(id: &str, row: &Value) -> Result<MissionDefinition> {
         advice: text(&dialogue["advice"]).to_owned(),
         success: text(&dialogue["success"]).to_owned(),
         events: super::MissionEvents::read(row),
+        site: super::sites::SitePlan::read(row),
         supplies: gifts(&row["start"]),
         rewards: gifts(&row["end"]),
         recipes: effects(&row["end"]["effect"])

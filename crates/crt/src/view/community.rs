@@ -208,7 +208,28 @@ impl View {
                 ];
             }
         }
+        let scenario = world.scenario_mission().and_then(|q| {
+            let def = world.mission_definition(&q.id)?;
+            let status = if q.completed_at.is_some() {
+                tr("완료", "Complete")
+            } else if matches!(def.goal, Goal::Visit(_)) {
+                tr("동쪽", "East")
+            } else {
+                tr("소지품에 추가", "Pick up")
+            };
+            Some(self.paint(
+                AMBER,
+                line(&format!(
+                    "{}   {status}   {}",
+                    tr("시작 임무", "Starting mission"),
+                    lang.mission_goal(&def.goal, 0, 0)
+                )),
+            ))
+        });
         let Some(npc) = menu.selected(world) else {
+            if let Some(text) = scenario {
+                return vec![title, rule, text, close];
+            }
             return vec![
                 title,
                 rule,
@@ -300,6 +321,10 @@ impl View {
             )));
         }
         let mut reserved = 15 + u16::from(npc.gear.is_some());
+        if let Some(text) = scenario {
+            lines.push(text);
+            reserved += 1;
+        }
         if let Some(c) = npc.native_contact.as_ref().filter(|_| menu.input == Talk) {
             lines.push(line(&format!(
                 "BN {} {:+}  {} {:+}  {} {:+}  {} {:+}",
@@ -387,7 +412,21 @@ impl View {
                     let mut goal = lang.mission_goal(&def.goal, q.kills, def.kills);
                     let delivery = def
                         .mission_item_site()
-                        .filter(|_| world.mission_rewards().is_some());
+                        .filter(|_| world.mission_rewards().is_some())
+                        .or_else(|| {
+                            let campaign = session.mission.campaign.as_ref()?;
+                            if !matches!(def.goal, Goal::Item { .. })
+                                || campaign.quest_giver.as_ref() != Some(&npc.template)
+                                || campaign.rules < crate::mission::CampaignRules::MissionSites
+                            {
+                                return None;
+                            }
+                            campaign
+                                .field_route
+                                .values()
+                                .find(|site| def.route_maps().contains(&site.id))
+                                .map(|site| site.id.as_str())
+                        });
                     if let Some(map) = delivery {
                         goal.push_str(&format!(" @ {map}"));
                     }

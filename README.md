@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.104.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.105.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1162,6 +1162,18 @@ cargo run --quiet --locked -- --load taming-v104.json --replay 'h_8h_8m'
 
 Resume, press **H** to remove the saddle, then **_8H** to put the same saddle back on. Mount again with **_8M**. You can ride again without another meal.
 
+## Save a bank destination and start an escort
+
+The first campaign asks you to reach the bank. Wait once and save. Reload to see the bank east of the valley at `(1,0)`. The shelter resident still has a separate job to offer.
+
+```sh
+cargo run --quiet --locked -- --campaign --quest-id MISSION_HEIST_DRIVER --replay '.' --save bank-v105.json
+cargo run --quiet --locked -- --load bank-v105.json --replay ''
+cargo run --quiet --locked -- --campaign --quest-id MISSION_REACH_FEMA_CAMP --replay '"a.' --save fema-v105.json
+```
+
+The last command starts a new campaign. Press **"** to talk and **A** then **.** to accept the escort. The resident follows you. The route east leads to the FEMA camp entrance and then a farm.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -1653,7 +1665,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.104.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.105.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

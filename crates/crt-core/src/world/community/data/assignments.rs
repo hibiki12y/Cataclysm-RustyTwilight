@@ -335,6 +335,10 @@ impl CommunityCatalog {
             owner == task.giver || task.giver == "NPC_evac_shelter_survivor",
             "incorrect mission giver"
         );
+        self.with_chain(id, owner)
+    }
+
+    fn with_chain(&self, id: &str, owner: &str) -> Result<(Self, String)> {
         let mut rules = self.0.as_ref().clone();
         let npc = rules
             .templates
@@ -393,5 +397,76 @@ impl CommunityCatalog {
         fp.record(&(&rules, id, owner))?;
         rules.hash = fp.finish();
         Ok((Self(Arc::new(rules)), owner.into()))
+    }
+}
+
+impl CommunityCatalog {
+    /// A secondary mission can inherit the BN opener without creating
+    /// credit, gifts or dialogue variables for any skipped step.
+    fn opener_chain(&self, id: &str) -> bool {
+        self.missions()
+            .values()
+            .filter(|q| q.events.rewards.opener)
+            .any(|q| {
+                let mut current = Some(q);
+                for _ in 0..self.missions().len() {
+                    let Some(step) = current else { break };
+                    if step.id == id {
+                        return true;
+                    }
+                    current = step.followup.as_ref().and_then(|v| self.missions().get(v));
+                }
+                false
+            })
+    }
+
+    /// Resolve standalone starts separately from the resident's mission book.
+    /// Preserve the previous rules for missions with no new destinations.
+    pub fn with_mission_sites(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        let def = self.missions().get(id).context("unknown mission")?;
+        let (mut catalog, owner) = if def.scenario_goal() {
+            ensure!(giver.is_none(), "starting mission has no quest giver");
+            (self.standard(), None)
+        } else if def.uses_mission_route() && matches!(def.goal, Goal::Assignment(_)) {
+            let (rules, owner) = self.with_assignment(id, giver)?;
+            (rules, Some(owner))
+        } else if def.uses_mission_route() {
+            ensure!(def.goal != Goal::Unsupported, "unsupported route objective");
+            let owner = chain_issuer(id, &self.0)
+                .or_else(|| match id {
+                    "MISSION_ROBOFAC_MERC_1_GOLD" | "MISSION_ROBOFAC_MERC_1_RETURN_TO_HUB" => {
+                        Some("robofac_merc_1")
+                    }
+                    _ if self.opener_chain(id) => Some("NPC_evac_shelter_survivor"),
+                    _ => None,
+                })
+                .context("mission requires its original issuer")?;
+            ensure!(
+                giver.map_or(true, |g| g == owner),
+                "incorrect mission giver"
+            );
+            let (rules, g) = self.with_chain(id, owner)?;
+            (rules, Some(g))
+        } else {
+            let (rules, g) = self.with_mission(id, giver)?;
+            return Ok((rules, Some(g)));
+        };
+        catalog.prepare_story_sites(id, data, maps, seed)?;
+        let mut hash = Fingerprint::new();
+        hash.record(&(catalog.0.as_ref(), id, &owner))?;
+        for (name, mission) in catalog.missions() {
+            if mission.uses_mission_route() || mission.scenario_goal() {
+                hash.record(&(name, &mission.site))?;
+            }
+        }
+        Arc::make_mut(&mut catalog.0).hash = hash.finish();
+        Ok((catalog, owner))
     }
 }

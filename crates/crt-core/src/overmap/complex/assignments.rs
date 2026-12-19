@@ -225,3 +225,112 @@ impl<'a> Building<'a> {
         })
     }
 }
+
+impl<'a> Building<'a> {
+    /// Follow real BN destinations in order. Only the requested section
+    /// counts as explored, even for a multi-section overmap special.
+    pub fn mission_route(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        rules: &crate::community::CommunityCatalog,
+        id: &str,
+        seed: u64,
+    ) -> Result<Vec<Self>> {
+        let sites = data.site_catalog()?;
+        let mut route = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut current = rules.missions().get(id);
+        while let Some(step) = current.filter(|q| seen.insert(&q.id)) {
+            if matches!(step.goal, Goal::Assignment(_)) {
+                route.push(Self::assignment(data, maps, &sites, step, seed)?);
+            } else if step.mission_item_site().is_some() {
+                route.push(Self::mission_item_section(data, maps, step, seed)?);
+            } else if !step.route_maps().is_empty() {
+                let mut candidate = None;
+                for name in step.route_maps() {
+                    let area = Self::route_section(data, maps, &sites, step, name, seed);
+                    if area.is_ok() {
+                        candidate = Some(area);
+                        break;
+                    }
+                    candidate = Some(area);
+                }
+                route.push(candidate.context("missing mission destination")??);
+            }
+            ensure!(route.len() <= 16, "too many mission sites");
+            current = step
+                .followup
+                .as_ref()
+                .and_then(|key| rules.missions().get(key));
+        }
+        ensure!(
+            route
+                .iter()
+                .rev()
+                .skip(1)
+                .all(|area| area.gate(Direction::East).is_some()),
+            "disconnected mission route"
+        );
+        Ok(route)
+    }
+
+    fn route_section(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        sites: &SiteCatalog,
+        quest: &MissionDefinition,
+        id: &str,
+        seed: u64,
+    ) -> Result<Self> {
+        let updates = quest.route_updates();
+        let mut generated = sites.mission_map(data, maps, id, updates, seed)?;
+        let section = generated
+            .map
+            .section
+            .clone()
+            .context("missing mission footprint")?;
+        let anchor = match &quest.goal {
+            Goal::Person { at, .. } => {
+                section.translate(*at).context("invalid contact position")?
+            }
+            Goal::Item { item, .. } => generated
+                .spawns
+                .iter()
+                .find(|spawn| spawn.id == *item)
+                .map_or(Point { x: 12, y: 12 }, |spawn| spawn.position),
+            _ => Point { x: 12, y: 12 },
+        };
+        let entry = entrance(&mut generated.map, anchor, false)?;
+        entrance(&mut generated.map, entry, true)?;
+        let rolls = generated.map.roll_mission_spawns(updates, seed)?;
+        let mut initial = World::from_sector(generated, seed)?;
+        for (spawn, _) in rolls {
+            ensure!(
+                data.spawn_enabled(spawn.kind, &spawn.id),
+                "mission population disabled by mod"
+            );
+            let at = section
+                .translate(spawn.position)
+                .context("invalid population position")?;
+            for _ in 0..spawn.count {
+                place_actor(&mut initial, at, entry, &spawn.id)?;
+            }
+        }
+        let gates = {
+            let connected = initial.map().connected_to(entry);
+            SIDES.map(|dir| gate(&initial, dir, &connected))
+        };
+        ensure!(gates[3].is_some(), "no western entrance to {id}");
+        let ground = Floor {
+            initial,
+            sections: vec![section],
+            offset: [0, 0],
+        };
+        Ok(Self {
+            id: id.into(),
+            seed,
+            floors: BTreeMap::from([(0, ground)]),
+            gates,
+        })
+    }
+}

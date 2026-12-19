@@ -61,7 +61,17 @@ impl World<'_> {
         Ok(())
     }
 
-    pub(in crate::world) fn hand_in(&mut self, name: &str, mut remaining: u32) -> Result<()> {
+    pub(in crate::world) fn hand_in(&mut self, name: &str, remaining: u32) -> Result<()> {
+        self.deliver_items(name, remaining, false).map(drop)
+    }
+
+    /// A scenario without a giver consumes one carried item. Nearby shelves
+    /// are valid for a deliberate NPC hand-in, but never for auto-completion.
+    pub(in crate::world) fn deliver_carried_item(&mut self, name: &str) -> Result<u64> {
+        self.deliver_items(name, 1, true)
+    }
+
+    fn deliver_items(&mut self, name: &str, mut remaining: u32, carried: bool) -> Result<u64> {
         let kind = self
             .map
             .catalog()
@@ -70,7 +80,12 @@ impl World<'_> {
         if self.item_definition(kind).is_some_and(|def| def.liquid) {
             let containers: Vec<_> = self
                 .instances()
-                .filter(|it| !it.equipped && it.position.map_or(true, |p| self.can_access_items(p)))
+                .filter(|it| {
+                    !it.equipped
+                        && it
+                            .position
+                            .map_or(true, |p| !carried && self.can_access_items(p))
+                })
                 .filter_map(|it| {
                     let stack = self.contents(it.id)?;
                     (stack.kind == kind
@@ -85,14 +100,16 @@ impl World<'_> {
                 self.remove_liquid_portions(id, given as u16);
                 remaining -= given;
                 if remaining == 0 {
-                    return Ok(());
+                    return Ok(id);
                 }
             }
             anyhow::bail!("need {remaining} more {name}")
         }
         let ids: Vec<_> = self
             .instances()
-            .filter(|it| it.kind == kind && self.transferable(it.id))
+            .filter(|it| {
+                it.kind == kind && (!carried || it.position.is_none()) && self.transferable(it.id)
+            })
             .map(|it| it.id)
             .collect();
         for id in ids {
@@ -110,7 +127,7 @@ impl World<'_> {
             }
             remaining -= u32::from(given);
             if remaining == 0 {
-                return Ok(());
+                return Ok(id);
             }
         }
         anyhow::bail!("need {remaining} more {name}")

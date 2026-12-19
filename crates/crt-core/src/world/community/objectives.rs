@@ -38,7 +38,7 @@ fn contains(section: &SiteSection, p: Point) -> bool {
         && p.y.checked_sub(section.origin.y).is_some_and(|d| d < 24)
 }
 
-fn reached(map: &Map<'_>, at: Point, destination: &str) -> bool {
+pub(super) fn reached(map: &Map<'_>, at: Point, destination: &str) -> bool {
     map.at(at).is_some() && sections(map).any(|s| s.map == destination && contains(s, at))
 }
 
@@ -64,6 +64,7 @@ impl World<'_> {
     /// Run after movement and when a crossing lands directly at the goal.
     pub(super) fn record_visits(&mut self) {
         self.record_safety();
+        self.check_scenario();
         let Some(c) = &self.community else { return };
         if !c.state.npcs.iter().any(|n| {
             n.quest.as_ref().is_some_and(|q| {

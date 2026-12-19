@@ -290,3 +290,25 @@ fn mission_rewards_show_danas_map_target_in_both_languages() {
         )
     });
 }
+
+/// The starting job is visible next to a resident and without one. Both
+/// languages retain the real destination and the direction to walk.
+#[test]
+fn mission_sites_show_scenario_separately_from_the_nearest_resident() {
+    for templates in [&["NPC_evac_shelter_survivor"][..], &[]] {
+        let mut game = neighbors(templates);
+        game.mission
+            .world
+            .start_scenario_mission("MISSION_DOG_LOVER")
+            .unwrap();
+        game.replay("\"").unwrap();
+        screens(&game, |lang, screen| {
+            assert!(
+                screen.contains(lang.text("시작 임무", "Starting mission")),
+                "{screen}"
+            );
+            assert!(screen.contains(lang.text("동쪽", "East")), "{screen}");
+            assert!(screen.contains("s_petstore"), "{screen}");
+        });
+    }
+}

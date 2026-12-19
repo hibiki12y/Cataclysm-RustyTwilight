@@ -1672,7 +1672,10 @@ fn main() -> Result<()> {
                     || quest_id.is_some()
                     || character.is_some()
                     || saved.as_ref().is_some_and(|s| {
-                        s.character.is_some() || s.site.is_some() || s.quest_giver.is_some()
+                        s.character.is_some()
+                            || s.site.is_some()
+                            || s.quest_giver.is_some()
+                            || s.quest_id.is_some()
                     }) {
                     load_start_maps()?
                 } else {
@@ -2123,6 +2126,9 @@ fn report(game: &Mission) -> serde_json::Value {
             result["community_report"] = json!(game.community_report());
             if let Some(variables) = game.world.mission_variables() {
                 result["mission_variables"] = json!(variables);
+            }
+            if let Some(mission) = game.world.scenario_mission() {
+                result["scenario_mission"] = json!(mission);
             }
             if let Some(rewards) = game.world.mission_rewards() {
                 result["mission_rewards"] = json!(rewards);

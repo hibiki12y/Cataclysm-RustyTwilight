@@ -35,6 +35,10 @@ impl Query {
                 record["events"] = json!(mission.events);
                 record["mission_rewards"] = json!(mission.mission_reward_effects());
                 record["objective_supported"] = (mission.goal != Goal::Unsupported).into();
+                record["starting_mission"] = json!(mission.scenario_goal());
+                if mission.scenario_goal() || mission.uses_mission_route() {
+                    record["mission_destinations"] = json!(mission.route_maps());
+                }
                 println!("{record}");
             }
             Self::Factions(Some(id)) => {

@@ -307,10 +307,21 @@ impl super::SiteCatalog {
         task: &crate::community::Assignment,
         seed: u64,
     ) -> Result<GeneratedMap<'a>> {
-        let mut generated = match task.map.as_str() {
+        self.mission_map(data, maps, &task.map, &task.updates, seed)
+    }
+
+    pub(crate) fn mission_map<'a>(
+        &self,
+        data: &'a Catalog,
+        maps: &crate::MapLibrary,
+        terrain: &str,
+        updates: &[serde_json::Value],
+        seed: u64,
+    ) -> Result<GeneratedMap<'a>> {
+        let mut generated = match terrain {
             "field" => {
                 let mut body = serde_json::json!({"rows":vec![" ".repeat(24);24],"fill_ter":"t_region_groundcover"});
-                if let Some(overlay) = task.updates.iter().find(|u| u.get("rows").is_some()) {
+                if let Some(overlay) = updates.iter().find(|u| u.get("rows").is_some()) {
                     for key in ["rows", "terrain", "furniture", "place_loot"] {
                         if let Some(value) = overlay.get(key) {
                             body[key] = value.clone();
@@ -325,7 +336,7 @@ impl super::SiteCatalog {
                 let cells = self
                     .terrain
                     .forests
-                    .get(&task.map)
+                    .get(terrain)
                     .context("missing forest biome")?
                     .generate(data, &mut rng, &mut out)?;
                 let mut map = Map::from_cells(data, SECTOR_SIZE, SECTOR_SIZE, cells);
@@ -336,12 +347,12 @@ impl super::SiteCatalog {
                     spawns: out.spawns,
                 }
             }
-            "lab" | "ice_lab" => super::lab::underground(data, maps, &task.map, seed)?,
-            _ => maps.build_expedition(data, &task.map, seed)?,
+            "lab" | "ice_lab" => super::lab::underground(data, maps, terrain, seed)?,
+            _ => maps.build_expedition(data, terrain, seed)?,
         };
         if generated.map.section.is_none() {
             generated.map.section = Some(super::SiteSection {
-                map: task.map.clone(),
+                map: terrain.to_owned(),
                 origin: Point { x: 0, y: 0 },
                 turns: 0,
             });
@@ -359,13 +370,39 @@ impl Map<'_> {
         task: &crate::community::Assignment,
         seed: u64,
     ) -> Result<Vec<(Spawn, bool)>> {
-        use super::super::{MonsterPlacement, SpawnRule};
         use crate::community::Objective;
+        let mut result = self.roll_mission_spawns(&task.updates, seed)?;
+        if let Objective::Hunt { monster, .. } | Objective::Rescue { monster, .. } = &task.action {
+            if task.updates.is_empty() {
+                result.push((
+                    Spawn {
+                        kind: SpawnKind::Monster,
+                        id: monster.clone(),
+                        position: task.at,
+                        count: 1,
+                    },
+                    true,
+                ));
+            }
+            ensure!(
+                result.iter().any(|(_, target)| *target),
+                "mission did not generate any targets"
+            );
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn roll_mission_spawns(
+        &self,
+        updates: &[serde_json::Value],
+        seed: u64,
+    ) -> Result<Vec<(Spawn, bool)>> {
+        use super::super::{MonsterPlacement, SpawnRule};
         let mut rolled = SpawnRolls::default();
         let mut result = Vec::new();
         let mut rng = Random(seed ^ 0x7175_6573_7473);
         let size = Some((self.width(), self.height()));
-        for update in &task.updates {
+        for update in updates {
             for key in ["place_monster", "place_monsters"] {
                 for row in update[key].as_array().into_iter().flatten() {
                     let target = row["target"] == true;
@@ -385,23 +422,6 @@ impl Map<'_> {
                     result.extend(rolled.spawns.drain(..).map(|s| (s, target)));
                 }
             }
-        }
-        if let Objective::Hunt { monster, .. } | Objective::Rescue { monster, .. } = &task.action {
-            if task.updates.is_empty() {
-                result.push((
-                    Spawn {
-                        kind: SpawnKind::Monster,
-                        id: monster.clone(),
-                        position: task.at,
-                        count: 1,
-                    },
-                    true,
-                ));
-            }
-            ensure!(
-                result.iter().any(|(_, target)| *target),
-                "mission did not generate any targets"
-            );
         }
         Ok(result)
     }
