@@ -449,3 +449,66 @@ fn difficulty_ids(row: &Value, attacks: &mut BTreeSet<String>, emissions: &mut B
         }
     }
 }
+
+impl super::Catalog {
+    /// Standalone scrolls need just their own monsters. Already selected
+    /// pack overlays and base monster parents always take precedence.
+    pub(super) fn load_summon_types(&mut self, root: &Path) -> Result<()> {
+        for file in [
+            "monsters.json",
+            "monsters/monsters.json",
+            "monsters/demon_spider.json",
+        ] {
+            let rows: Vec<Value> = serde_json::from_str(&super::read_data_file(&root.join(file))?)?;
+            for row in rows {
+                let Some(id) = row["id"].as_str() else {
+                    continue;
+                };
+                if self.monster_definition(id).is_some()
+                    || !matches!(
+                        id,
+                        "mon_mirror_image"
+                            | "mon_animated_blade"
+                            | "mon_summoned_zombie"
+                            | "mon_summoned_skeleton"
+                            | "mon_summoned_zougar"
+                            | "mon_wisp"
+                            | "mon_demon_spiderling"
+                    )
+                {
+                    continue;
+                }
+                let mut def = if let Some(parent) = row["copy-from"].as_str() {
+                    let Some(base) = self.monster_definition(parent) else {
+                        continue;
+                    };
+                    // These three BN children override their name and path
+                    // settings only. Do not approximate other inherited data.
+                    if row.as_object().expect("definition").keys().any(|k| {
+                        !matches!(
+                            k.as_str(),
+                            "id" | "type" | "copy-from" | "name" | "description" | "path_settings"
+                        )
+                    }) {
+                        continue;
+                    }
+                    base.clone()
+                } else {
+                    let mut def = MonsterDefinition::blank();
+                    let mut combat = MonsterSource::default();
+                    combat.apply(&row)?;
+                    def.apply(&row)?;
+                    def.combat = combat.finish(&def.flags);
+                    def.player_relation = Factions::default().to_player(&def.default_faction)?;
+                    def
+                };
+                if row.get("copy-from").is_some() {
+                    def.apply(&row)?;
+                }
+                id.clone_into(&mut def.id);
+                self.monsters.definitions.insert(id.to_owned(), def);
+            }
+        }
+        Ok(())
+    }
+}

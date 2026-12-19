@@ -83,6 +83,7 @@ enum Revision {
     NativeActors,
     Hordes,
     NativeMissions,
+    SpellEffects,
 }
 
 impl Revision {
@@ -144,6 +145,7 @@ impl Revision {
             "0.62.0" => Self::NativeActors,
             "0.63.0" => Self::Hordes,
             "0.64.0" => Self::NativeMissions,
+            "0.65.0" => Self::SpellEffects,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -562,6 +564,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativeActors => Revision::NativeActors,
             CampaignRules::Hordes => Revision::Hordes,
             CampaignRules::NativeMissions => Revision::NativeMissions,
+            CampaignRules::SpellEffects => Revision::SpellEffects,
         };
         ensure!(
             introduced <= revision,
@@ -796,6 +799,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 .campaign_rules
                 .is_some_and(|r| r >= crate::mission::CampaignRules::Implants),
         "invalid advanced implant rules"
+    );
+    ensure!(
+        game.powers.spell_effects
+            == (game.powers.magical_nights
+                && game
+                    .campaign_rules
+                    .is_some_and(|r| r >= crate::mission::CampaignRules::SpellEffects)),
+        "invalid extended spell rules"
     );
     ensure!(
         game.powers.arcana

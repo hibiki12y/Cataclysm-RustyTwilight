@@ -124,6 +124,8 @@ const HELP: &str =
                    Learn Phase Door with 0M2. or create a reading light with 0M3.
                    Use --shelter-item priest_beginner for a healing and blessing
                    manual north of camp, or spell_scroll_summon_cats to summon.
+                   Try spell_scroll_crystallize_mana for a crystal and 60s of
+                   fatigue, or martial_note_sprint for a directed dash.
                    These options require a new campaign. Saves retain the choice.
   --character-info Resolve a character and equipment as JSON (default seed 42).
   --list-scenarios List BN scenario IDs. --list-professions accepts --scenario ID.
@@ -732,6 +734,7 @@ fn main() -> Result<()> {
                 powers.magical_nights = true;
                 powers.spell_progression = true;
                 powers.arcana = true;
+                powers.spell_effects = true;
                 continue;
             }
             Some("--wandering-hordes") => {
@@ -2209,7 +2212,7 @@ fn report(game: &Mission) -> serde_json::Value {
                             "supported":w.map().catalog().spells().filter(|s|s.supported()).count(),
                             "allies": w.npcs().filter(|n| !w.companion_spells(n.id).is_empty()).map(|n|json!({"id":n.id,"effects":w.companion_spells(n.id)})).collect::<Vec<_>>(),
                             "creations":w.instances().filter_map(|it|Some(json!({"instance":it.id,"effect":w.conjuration(it.id)?}))).collect::<Vec<_>>(),
-                            "summons":w.monsters().iter().filter(|m|m.summon_until().is_some()&&w.can_see(m.position)).map(|m|json!({"id":m.kind.id(),"position":m.position,"until":m.summon_until(),"attitude":m.attitude(w.player())})).collect::<Vec<_>>()
+                            "summons":w.monsters().iter().filter(|m|m.summon_until().is_some()&&w.can_see(m.position)).map(|m|json!({"id":m.kind.id(),"position":m.position,"until":m.summon_until().filter(|&end|end!=u64::MAX),"attitude":m.attitude(w.player())})).collect::<Vec<_>>()
                         });
                     }
                     magic["affected"] = json!(w

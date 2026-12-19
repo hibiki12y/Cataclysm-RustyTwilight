@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.64.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.65.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -839,6 +839,19 @@ cargo run --quiet --locked -- --load badge-v064.json --replay 'c.'
 
 [의뢰 기록](crt-core/src/world/bn_save/nearby/journal.rs)은 BN 의뢰 번호로 진행·완료·실패 기록과 제안을 구분합니다. 예제의 3번 의뢰를 마치면 주민의 장부는 154,830이 됩니다. 같은 보상은 두 번 받을 수 없습니다.
 
+## 마나 결정과 피로 효과 확인하기
+
+`--magical-nights`로 시작해 두루마리를 주운 뒤 **0 M**으로 주문을 배웁니다. 아래 예제는 첫 시전에 실패한 뒤 두 번째 시전 직전에 저장합니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --magical-nights --freeform --intelligence 20 --shelter-item spell_scroll_crystallize_mana --replay 'w0m.0s.0s' --save crystal-v065.json
+cargo run --quiet --locked -- --load crystal-v065.json --replay '.'
+```
+
+시전을 확정하면 소지품에 `crystallized_mana` 한 회분이 생깁니다. `powers.magic.effects`에는 `mana_fatigue`가 60초 동안 남습니다.
+
+[주문 효과 검사](crt-core/tests/spell_effects.rs)는 물품 생성, 분신 소환, 지혈 보호와 연쇄 효과를 확인합니다. 기본 데이터와 Magical Nights의 주문 폴더만 합치면 288개 중 180개를 처리합니다. 이 중 Magical Nights 고유 주문은 179개 중 158개이며, 교재로 배울 수 있는 주문은 122개입니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1417,7 +1430,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.64.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.63.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.65.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.64.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

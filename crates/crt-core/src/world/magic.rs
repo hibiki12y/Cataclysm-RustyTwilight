@@ -2,6 +2,8 @@
 //! damage. Preview performs the same checks without paying energy or drawing.
 
 mod arcana;
+mod chain;
+mod displacement;
 mod effects;
 mod progression;
 mod summons;
@@ -63,6 +65,8 @@ pub struct SpellHit {
     pub position: Point,
     pub monster: String,
     pub damage: DamageReport,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub additional_damage: Vec<DamageReport>,
     pub killed: bool,
 }
 
@@ -248,6 +252,23 @@ impl<'a> World<'a> {
             .any(|m| m.position == p && m.attitude(self.player) == MonsterAttitude::Attack)
     }
 
+    fn spell_scale(&self, spell: &Spell, survivor: crate::Survivor) -> f64 {
+        let mut delta = 0;
+        for (scaled, value) in [
+            (spell.scale_int, self.spell_intelligence()),
+            (
+                spell.rules.as_ref().is_some_and(|r| r.scale_per),
+                self.perception(),
+            ),
+            (spell.scale_dex, survivor.dexterity),
+            (spell.scale_str, survivor.strength),
+        ] {
+            if scaled {
+                delta += i32::from(value) - 8;
+            }
+        }
+        self.map.catalog().spell_stat_scale() * f64::from(delta)
+    }
     pub fn preview_spell(&self, id: &str, target: Point) -> Result<SpellPreview> {
         let state = self.magic.as_ref().context("magic disabled")?;
         let &level = state.known.get(id).context("unknown spell")?;
@@ -267,9 +288,19 @@ impl<'a> World<'a> {
                 "spell requires an active environment"
             );
         }
+        ensure!(self.valid_spell_chain(spell), "unavailable followup effect");
+        if spell.flags.contains("SWAP_POS") && effect != SpellEffect::Blink {
+            ensure!(self.swap_target(spell, target), "invalid swap target");
+        }
         let valid = match effect {
+            SpellEffect::Push | SpellEffect::Swap | SpellEffect::Dash => {
+                self.displacement_target(spell, target)
+            }
             SpellEffect::Attack(_) => {
-                if target == self.player {
+                if spell.flags.contains("RANDOM_TARGET") {
+                    !self.seeker_targets(spell, level).is_empty()
+                        && (target == self.player || self.spell_enemy(target))
+                } else if target == self.player {
                     spell.rules.is_some()
                         && (spell.targets.contains("self")
                             || range == 0
@@ -314,23 +345,13 @@ impl<'a> World<'a> {
             target
         };
         let survivor = self.spell_survivor().expect("magic survivor");
-        let mut delta = 0;
-        for (scaled, value) in [
-            (spell.scale_int, self.spell_intelligence()),
-            (
-                spell.rules.as_ref().is_some_and(|r| r.scale_per),
-                self.perception(),
-            ),
-            (spell.scale_dex, survivor.dexterity),
-            (spell.scale_str, survivor.strength),
-        ] {
-            if scaled {
-                delta += i32::from(value) - 8;
-            }
-        }
-        let scale = self.map.catalog().spell_stat_scale() * f64::from(delta);
-        let mut cost = spell.energy_cost(level);
-        let mut moves = spell.casting_time(level);
+        let scale = self.spell_scale(spell, survivor);
+        let (mut cost, mut moves) =
+            if self.weapon().is_some() && spell.flags.contains("MOD_MELEE_MOVES") {
+                spell.weapon_costs(level, self.stamina_cost(), self.attack_cost())
+            } else {
+                (spell.energy_cost(level), spell.casting_time(level))
+            };
         let hands = !spell.flags.contains("NO_HANDS");
         if hands {
             let n = (self.hand_encumbrance(Side::Left) + self.hand_encumbrance(Side::Right))
@@ -403,6 +424,15 @@ impl<'a> World<'a> {
                     .and_then(|id| self.weapon_condition(id))
                     .map_or(0, |w| w.level);
                 let edge = weapon.cutting_at_level(wear);
+                if !r.melee_types.is_empty() {
+                    if let SpellEffect::Attack(ty) = effect {
+                        return self
+                            .spell_weapon_damage(spell)
+                            .into_iter()
+                            .find(|u| u.kind == ty)
+                            .map(|u| u.amount);
+                    }
+                }
                 if spell.flags.contains("ADD_MELEE_DAM") {
                     Some(edge.max(weapon.bashing_at_level(wear)))
                 } else if r.melee_edge && weapon.edge_type() == crate::DamageType::Cut {
@@ -440,7 +470,7 @@ impl<'a> World<'a> {
     /// Stage area attacks in a copy so failed loot placement cannot partially
     /// kill the group, spend mana or advance any of the random streams.
     pub fn cast_spell(&mut self, id: &str, target: Point) -> Result<SpellReport> {
-        let cast = self.preview_spell(id, target)?;
+        let mut cast = self.preview_spell(id, target)?;
         let spell = self.map.catalog().spell(id).expect("learned");
         let mut next = self.clone();
         next.clear_action_feedback();
@@ -461,6 +491,11 @@ impl<'a> World<'a> {
                 experience,
                 self_damage: 0,
             });
+        }
+        if spell.flags.contains("RANDOM_TARGET") {
+            let candidates = self.seeker_targets(spell, cast.level);
+            cast.target = candidates[state.rolls.below(candidates.len() as u64) as usize];
+            cast.impact = self.spell_impact(cast.target);
         }
         let (lo, hi) = cast.power;
         let power = if lo == hi {
@@ -489,15 +524,60 @@ impl<'a> World<'a> {
         } else {
             next.modify_energy(cast.energy, -i64::from(cast.cost));
         }
+        let mut staged = chain::Staged::default();
+        next.resolve_effect(spell, cast, power, &mut result, &mut staged)?;
+        next.advance_clock(Outcome::Waited, 0, cast.moves, next.load());
+        if next.hp > 0 {
+            for (id, cast, power) in staged.creations {
+                let effect = next.map.catalog().spell(&id).expect("validated creation");
+                next.cast_arcane(effect, cast, power)?;
+            }
+            for (id, level) in staged.enchantments {
+                let effect = next
+                    .map
+                    .catalog()
+                    .spell(&id)
+                    .expect("validated enchantment");
+                next.timed_spell(effect, level, None);
+            }
+            if next.map.catalog().extended_spells() {
+                next.observe();
+            }
+        }
+        for (kind, cells) in staged.fields {
+            next.place_spell_field(kind, cells);
+        }
+        *self = next;
+        Ok(result)
+    }
+
+    fn resolve_effect(
+        &mut self,
+        spell: &Spell,
+        cast: SpellPreview,
+        power: i32,
+        result: &mut SpellReport,
+        staged: &mut chain::Staged,
+    ) -> Result<()> {
         let effect = spell.effect.expect("supported");
         match effect {
+            SpellEffect::Push | SpellEffect::Dash | SpellEffect::Swap => {
+                self.displace(spell, cast, power, result)?
+            }
             SpellEffect::Attack(kind) => {
                 let mut index = 0;
-                while index < next.zombies.len() {
-                    let m = &next.zombies[index];
+                while index < self.zombies.len() {
+                    let m = &self.zombies[index];
                     let pos = m.position;
-                    if m.attitude(next.player) != MonsterAttitude::Attack
-                        || !next.spell_hits(spell, cast, pos)
+                    let hostile = m.attitude(self.player) == MonsterAttitude::Attack;
+                    let friend = m.attitude(self.player) == MonsterAttitude::Friend;
+                    if !(hostile
+                        && (!self.map.catalog().extended_spells()
+                            || spell.targets.contains("hostile"))
+                        || self.map.catalog().extended_spells()
+                            && friend
+                            && spell.targets.contains("ally"))
+                        || !self.spell_hits(spell, cast, pos)
                     {
                         index += 1;
                         continue;
@@ -509,7 +589,7 @@ impl<'a> World<'a> {
                         amount: raw,
                         penetration: spell.penetration(cast.level),
                     };
-                    if let Some(d) = next.monster_definition(m.kind) {
+                    if let Some(d) = self.monster_definition(m.kind) {
                         d.combat.mitigate(&mut unit);
                     }
                     let damage = DamageReport {
@@ -518,7 +598,27 @@ impl<'a> World<'a> {
                         blocked: raw - unit.amount,
                         dealt: unit.amount.min(m.hp),
                     };
-                    let outcome = next.damage_monster_rows(index, damage.dealt, &[damage]);
+                    let mut rows = vec![damage];
+                    let mut total = damage.dealt;
+                    for mut extra in self
+                        .spell_weapon_damage(spell)
+                        .into_iter()
+                        .filter(|u| u.kind != kind)
+                    {
+                        let raw = extra.amount;
+                        if let Some(d) = self.monster_definition(m.kind) {
+                            d.combat.mitigate(&mut extra);
+                        }
+                        let dealt = extra.amount.min(m.hp.saturating_sub(total));
+                        total += dealt;
+                        rows.push(DamageReport {
+                            kind: extra.kind,
+                            raw,
+                            blocked: raw - extra.amount,
+                            dealt,
+                        });
+                    }
+                    let outcome = self.damage_monster_rows(index, total, &rows);
                     ensure!(
                         outcome != Outcome::Blocked,
                         "cannot place spell victim loot"
@@ -528,57 +628,69 @@ impl<'a> World<'a> {
                         position: pos,
                         monster,
                         damage,
+                        additional_damage: rows.into_iter().skip(1).collect(),
                         killed,
                     });
                     if !killed {
-                        next.timed_spell(spell, cast.level, Some(index));
+                        self.timed_spell(spell, cast.level, Some(index));
                         index += 1;
                     }
                 }
                 if spell.rules.is_some()
                     && spell.targets.contains("self")
-                    && next.spell_hits(spell, cast, next.player)
+                    && self.spell_hits(spell, cast, self.player)
                 {
                     let mut unit = DamageUnit {
                         kind,
                         amount: power.clamp(0, 65535) as u16,
                         penetration: spell.penetration(cast.level),
                     };
-                    next.protect(BodyPart::Torso, &mut unit, None, 100);
-                    next.implant_protect(BodyPart::Torso, &mut unit, 100);
-                    next.receive_units(BodyPart::Torso, [(kind, unit.amount)], false);
-                    result.self_damage = next.damage_taken;
+                    self.protect(BodyPart::Torso, &mut unit, None, 100);
+                    self.implant_protect(BodyPart::Torso, &mut unit, 100);
+                    self.receive_units(BodyPart::Torso, [(kind, unit.amount)], false);
+                    result.self_damage = self.damage_taken;
+                }
+                if spell.flags.contains("SWAP_POS") {
+                    self.swap_spell_position(cast.target)?;
                 }
             }
-            SpellEffect::Heal | SpellEffect::Enchant if target != self.player => {
-                result.healed = next.aid_companion(spell, cast, power)?;
+            SpellEffect::Heal | SpellEffect::Enchant if cast.target != self.player => {
+                if self.can_aid(spell, cast.target) {
+                    result.healed = result
+                        .healed
+                        .saturating_add(self.aid_companion(spell, cast, power)?);
+                }
+            }
+            SpellEffect::Create if self.map.catalog().extended_spells() => {
+                staged.creations.push((spell.id.clone(), cast, power));
             }
             SpellEffect::Create
             | SpellEffect::Transform
             | SpellEffect::Teleport
             | SpellEffect::Blink
             | SpellEffect::Redistribute
-            | SpellEffect::Summon => next.cast_arcane(spell, cast, power)?,
-            SpellEffect::Enchant => next.timed_spell(spell, cast.level, None),
-            SpellEffect::Heal => {
-                result.healed =
-                    next.heal_spell(power.unsigned_abs().min(u32::from(u16::MAX)) as u16)
+            | SpellEffect::Summon => self.cast_arcane(spell, cast, power)?,
+            SpellEffect::Enchant if self.map.catalog().extended_spells() => {
+                staged.enchantments.push((spell.id.clone(), cast.level));
             }
-            SpellEffect::Recover(source) => next.modify_energy(source, i64::from(power)),
+            SpellEffect::Enchant => self.timed_spell(spell, cast.level, None),
+            SpellEffect::Heal => {
+                result.healed = result.healed.saturating_add(
+                    self.heal_spell(power.unsigned_abs().min(u32::from(u16::MAX)) as u16),
+                )
+            }
+            SpellEffect::Recover(source) => self.modify_energy(source, i64::from(power)),
             SpellEffect::Noise => {
-                next.noise(cast.impact, power.clamp(1, 255) as u8, next.elapsed_moves)
+                self.noise(cast.impact, power.clamp(1, 255) as u8, self.elapsed_moves)
             }
         }
         if spell.flags.contains("LOUD") {
-            next.noise(next.player, 90, next.elapsed_moves);
+            self.noise(self.player, 90, self.elapsed_moves);
         }
-        let field = next.spell_field(spell, cast);
-        next.advance_clock(Outcome::Waited, 0, cast.moves, next.load());
-        if let Some((kind, cells)) = field {
-            next.place_spell_field(kind, cells);
+        if let Some(field) = self.spell_field(spell, cast) {
+            staged.fields.push(field);
         }
-        *self = next;
-        Ok(result)
+        self.cast_followups(spell, cast, result, staged)
     }
     fn modify_energy(&mut self, energy: SpellEnergy, delta: i64) {
         let change =

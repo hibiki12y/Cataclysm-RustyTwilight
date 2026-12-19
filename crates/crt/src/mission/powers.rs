@@ -82,6 +82,8 @@ pub struct PowerOptions {
     pub arcana: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub implants: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub spell_effects: bool,
 }
 
 impl PowerOptions {
@@ -99,7 +101,8 @@ impl PowerOptions {
     ) -> Result<()> {
         ensure!(
             (!self.spell_progression || self.magical_nights)
-                && (!self.arcana || self.spell_progression),
+                && (!self.arcana || self.spell_progression)
+                && (!self.spell_effects || self.arcana),
             "progression requires magic"
         );
         if self.implants {
@@ -109,7 +112,9 @@ impl PowerOptions {
             // The overlay already supplied the pack's spells and items.
             // Preserve replacements selected by subsequent packs.
             if let Some(root) = selected_magic {
-                if self.arcana {
+                if self.spell_effects {
+                    catalog.enable_spell_effects(root)?;
+                } else if self.arcana {
                     catalog.enable_arcana(root)?;
                 } else if self.spell_progression {
                     catalog.enable_spell_progression(root)?;
@@ -125,7 +130,9 @@ impl PowerOptions {
                 "missing Magical Nights spells"
             );
             if self.spell_progression {
-                if self.arcana {
+                if self.spell_effects {
+                    catalog.enable_spell_effects(&root)?;
+                } else if self.arcana {
                     catalog.enable_arcana(&root)?;
                 } else {
                     catalog.enable_spell_progression(&root)?;
@@ -266,7 +273,8 @@ impl PowerOptions {
         if self.magical_nights {
             ensure!(
                 self.spell_progression == data.spell_progression()
-                    && self.arcana == data.arcana_enabled(),
+                    && self.arcana == data.arcana_enabled()
+                    && self.spell_effects == data.extended_spells(),
                 "spell rules do not match campaign"
             );
             if imported {

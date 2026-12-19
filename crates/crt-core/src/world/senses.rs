@@ -276,7 +276,7 @@ struct Sight {
 impl World<'_> {
     fn sight(&self) -> Sight {
         Sight {
-            blinded: self.bile_blinded(),
+            blinded: self.bile_blinded() || self.conjured_blindness(),
             player: self.player,
             implant: self
                 .implant_light()
@@ -430,7 +430,8 @@ impl World<'_> {
         }
         self.senses.as_ref().map_or_else(
             || {
-                (!self.bile_blinded() || distance(self.player, p) <= 1)
+                (!(self.bile_blinded() || self.conjured_blindness())
+                    || distance(self.player, p) <= 1)
                     && self.sees(self.player, p)
                     && self
                         .environment

@@ -248,7 +248,9 @@ impl PowersReport {
                     (self.complete || world.spell_progression() && plain && self.units == 0)
                         && self.experience.is_some() == world.spell_progression()
                         && world.known_spells().next().is_some()
-                        && (self.healed == 0 || self.units == 0 && self.hits == 0)
+                        && (self.healed == 0
+                            || self.units == 0 && self.hits == 0
+                            || world.map().catalog().extended_spells())
                 }
             }
     }
@@ -534,7 +536,8 @@ impl PowersMenu {
                 report.units = result
                     .hits
                     .iter()
-                    .map(|hit| u32::from(hit.damage.dealt))
+                    .flat_map(|hit| std::iter::once(&hit.damage).chain(&hit.additional_damage))
+                    .map(|row| u32::from(row.dealt))
                     .sum();
                 report.hits = result.hits.len();
                 report.healed = result.healed;
@@ -922,6 +925,14 @@ impl PowersMenu {
                         menu["status"] = json!(rules.status);
                         menu["components"] = json!(rules.components);
                         menu["affected"] = json!(world.spell_targets(&spell.id, p).ok());
+                        if world.map().catalog().extended_spells() {
+                            menu["followups"] = json!(rules
+                                .followups()
+                                .map(|(id, hit_self)| json!({"id":id,"hit_self":hit_self}))
+                                .collect::<Vec<_>>());
+                            menu["random_target"] = json!(spell.flags.contains("RANDOM_TARGET"));
+                            menu["effect"] = json!(spell.effect);
+                        }
                     }
                 }
             }

@@ -411,6 +411,10 @@ impl World<'_> {
         Ok(())
     }
 
+    pub(super) fn set_conjured_count(&mut self, id: u64, count: u16) {
+        self.items.portions.insert(id, count);
+    }
+
     pub(super) fn insert_items(
         &mut self,
         item: Item,

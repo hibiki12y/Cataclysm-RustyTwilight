@@ -207,7 +207,19 @@ impl World<'_> {
             self.invalidate_visibility();
         }
     }
+    pub(in crate::world) fn clear_spell_poison(&mut self) {
+        if let Some(effects) = self.tactics.as_mut().and_then(|t| t.effects.as_mut()) {
+            effects.conditions.remove(&Poisoned);
+            effects.conditions.remove(&Weakened);
+        }
+        if let Some(needs) = &mut self.needs {
+            needs.sickness_seconds = 0;
+        }
+    }
     fn inflict(&mut self, kind: CombatCondition, now: u64, seconds: u16) {
+        if matches!(kind, Poisoned | Weakened) && self.has_spell_effect("adventure_cure") {
+            return;
+        }
         if kind == Downed && self.martial_bonuses(self.weapon(), now).throw_immune {
             return;
         }

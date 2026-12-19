@@ -27,6 +27,10 @@ impl Monster<'_> {
         if self.summon.as_ref().is_some_and(|s| s.friendly) {
             return MonsterAttitude::Friend;
         }
+        // Permanent hostile summons must not inherit a neutral base faction.
+        if self.summon_until() == Some(u64::MAX) {
+            return MonsterAttitude::Attack;
+        }
         #[cfg(feature = "lua")]
         match (self.kind.id(), self.lua_value("lua_ai_mode")) {
             ("mon_lua_ai_debug", Some("ignore")) => return MonsterAttitude::Ignore,

@@ -10,16 +10,35 @@ fn laboratory(items: &[&str], spells: &[(&str, u8)]) -> Mission<'static> {
 }
 
 fn with_rules(items: &[&str], spells: &[(&str, u8)], progression: bool) -> Mission<'static> {
+    power_lab(items, spells, progression, false)
+}
+
+fn power_lab(
+    items: &[&str],
+    spells: &[(&str, u8)],
+    progression: bool,
+    extended: bool,
+) -> Mission<'static> {
     let mut game = campaign(None).mission;
+    static EXTENDED: OnceLock<Catalog> = OnceLock::new();
     static DATA: OnceLock<Catalog> = OnceLock::new();
     static ADVANCED: OnceLock<Catalog> = OnceLock::new();
-    let source = if progression { &ADVANCED } else { &DATA };
+    let source = if extended {
+        &EXTENDED
+    } else if progression {
+        &ADVANCED
+    } else {
+        &DATA
+    };
     let data = source.get_or_init(|| {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         let mut data = Catalog::load(&root.join("json")).unwrap();
         data.load_spells(&root.join("mods/MagicalNights/Spells"))
             .unwrap();
-        if progression {
+        if extended {
+            data.enable_spell_effects(&root.join("mods/MagicalNights"))
+                .unwrap();
+        } else if progression {
             data.enable_spell_progression(&root.join("mods/MagicalNights"))
                 .unwrap();
         }
@@ -47,7 +66,9 @@ fn with_rules(items: &[&str], spells: &[(&str, u8)], progression: bool) -> Missi
     world
         .enable_bionics(&["bio_power_storage", "bio_batteries"], 1000)
         .unwrap();
-    world.enable_magic(10, spells).unwrap();
+    world
+        .enable_magic(if extended { 20 } else { 10 }, spells)
+        .unwrap();
     for &name in items {
         world
             .give_starting_item(data.item_kind(name).unwrap())
@@ -633,4 +654,34 @@ fn generator_and_sterilization_screen() {
     let mut same = Session::new(initial);
     same.replay(s.commands()).unwrap();
     assert_eq!(state(&same.mission.world), state(&s.mission.world));
+}
+
+/// The real spell panel must show both the child's destination and the
+/// selected displacement action without drawing any random targets.
+#[test]
+fn spell_effects_describe_cost_target_and_child() {
+    let mut initial = power_lab(&[], &[("blood_suck", 5), ("force_push", 15)], true, true);
+    let target = Point { x: 12, y: 10 };
+    initial.world.spawn_monster(target, "mon_zombie").unwrap();
+    let mut s = Session::new(initial.clone());
+    let before = state(&s.mission.world);
+    s.replay("0s;").unwrap();
+    screens(&s, |lang, screen| {
+        for label in [
+            lang.text("추가 효과 1", "Follow-ups 1"),
+            "light_healing",
+            lang.text("자신", "self"),
+        ] {
+            assert!(screen.contains(label), "{label} in {screen}");
+        }
+    });
+    s.replay("2;").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(screen.contains(lang.text("밀기", "Push")), "{screen}");
+        assert!(screen.contains(lang.text("마나", "Mana")), "{screen}");
+    });
+    assert_eq!(before, state(&s.mission.world));
+    s.key('.').unwrap();
+    assert!(s.mission.world.monsters()[0].position.x > target.x);
+    replayed(initial, &s);
 }

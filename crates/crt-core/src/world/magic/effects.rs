@@ -82,7 +82,7 @@ impl World<'_> {
         if effects.is_empty() {
             return Ok(());
         }
-        let state = self.magic.as_ref().context("missing spellcaster")?;
+        self.magic.as_ref().context("missing spellcaster")?;
         let mut ids = BTreeSet::new();
         for e in effects {
             let spell = self
@@ -94,7 +94,7 @@ impl World<'_> {
             ensure!(
                 self.spell_progression()
                     && ids.insert(&e.spell)
-                    && state.known.get(&e.spell).is_some_and(|&lv| lv >= e.level)
+                    && self.knows_effect_source(&e.spell, e.level)
                     && (1..=r.intensity_cap).contains(&e.intensity)
                     && (1..=r.longest(e.level, spell.flags.contains("RANDOM_DURATION")))
                         .contains(&e.seconds)
@@ -126,7 +126,15 @@ impl World<'_> {
     pub(in crate::world) fn spell_bonus(&self, f: impl Fn(&SpellRules) -> i16) -> i32 {
         self.spell_effects()
             .iter()
-            .map(|e| i32::from(f(e.rules(self.map.catalog()))))
+            .map(|e| {
+                let rules = e.rules(self.map.catalog());
+                let intensity = if rules.status.as_deref() == Some("bio_boost") {
+                    e.intensity
+                } else {
+                    1
+                };
+                i32::from(f(rules)) * i32::from(intensity)
+            })
             .sum()
     }
     pub(in crate::world) fn spell_survivor(&self) -> Option<Survivor> {
@@ -180,10 +188,73 @@ impl World<'_> {
                 level,
                 duration,
             );
+            if r.status.as_deref() == Some("adventure_cure") {
+                self.clear_spell_poison();
+            }
             self.invalidate_visibility();
         }
     }
+
+    /// Roll once per elapsed second of each active modifier, keeping the
+    /// spell RNG stream identical across waits, activities and save/resume.
+    fn spell_metabolism(&mut self, turns: u64) {
+        if turns == 0 || self.hp == 0 || self.spell_effects().is_empty() {
+            return;
+        }
+        let data = self.map.catalog();
+        let active: Vec<_> = self
+            .spell_effects()
+            .iter()
+            .filter_map(|e| {
+                let rows = &e.rules(data).modifiers.as_ref()?.periodic;
+                (!rows.is_empty()).then_some((turns.min(u64::from(e.seconds)), rows))
+            })
+            .collect();
+        for second in 0..active.iter().map(|(time, _)| *time).max().unwrap_or(0) {
+            for &(duration, rows) in &active {
+                if second >= duration {
+                    continue;
+                }
+                for (name, value, chance) in rows {
+                    if *chance > 1
+                        && self
+                            .magic
+                            .as_mut()
+                            .expect("enabled")
+                            .rolls
+                            .below(u64::from(*chance))
+                            != 0
+                    {
+                        continue;
+                    }
+                    let Some(n) = &mut self.needs else {
+                        return;
+                    };
+                    match name.as_str() {
+                        "fatigue" => n.charge_needs(0, 0, *value),
+                        "hunger" => n.charge_needs(*value, 0, 0),
+                        "thirst" => n.charge_needs(0, *value, 0),
+                        "health" => n.health = n.health.saturating_add(*value).clamp(-200, 200),
+                        "vomit" => n.vomit(),
+                        "pain" => self.spell_pain(-i64::from(*value)),
+                        "stamina" => {
+                            self.modify_energy(super::SpellEnergy::Stamina, i64::from(*value))
+                        }
+                        _ => unreachable!("validated physical modifier"),
+                    }
+                    if self.needs.as_ref().is_some_and(|n| n.death.is_some()) {
+                        self.die_from_needs();
+                        return;
+                    }
+                }
+            }
+        }
+    }
     pub(in crate::world) fn expire_spells(&mut self, turns: u64) {
+        self.spell_metabolism(turns);
+        if self.has_spell_effect("adventure_cure") {
+            self.clear_spell_poison();
+        }
         if self.arcana_enabled() {
             self.expire_conjurations(turns);
         }

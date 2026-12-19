@@ -1,5 +1,6 @@
 //! Expand only an explicitly selected spell pack. Legacy spellbooks and
 //! fingerprints must retain their original set of supported definitions.
+use super::chains::Followup;
 use super::{damage, energy, Catalog, Scale, Spell, SpellEffect, SpellEnergy};
 use crate::crafting::{RecipeCatalog, Requirements};
 use crate::{random::Random, FieldKind};
@@ -34,6 +35,14 @@ pub struct SpellRules {
     pub difficulty: u8,
     pub scale_per: bool,
     pub(crate) melee_edge: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) followups: Vec<Followup>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) melee_types: Vec<crate::DamageType>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) targets: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) modifiers: Option<Box<PhysicalEffect>>,
     pub components: Option<Requirements>,
     pub status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -48,7 +57,54 @@ pub struct SpellRules {
     duration: Scale,
     dot: Scale,
 }
+/// The subset of BN's effect_type modifiers consumed by physical spell effects.
+#[derive(Debug, Serialize)]
+pub(crate) struct PhysicalEffect {
+    pub(crate) cap: u32,
+    pub(crate) periodic: Vec<(String, i32, u32)>,
+}
+
+impl PhysicalEffect {
+    fn read(mods: &Value) -> Result<Self> {
+        let cap = mods
+            .get("max_duration")
+            .map(|v| {
+                u32::try_from(super::super::food::duration(v).context("bad effect duration")?)
+                    .context("invalid effect cap")
+            })
+            .transpose()?
+            .unwrap_or(u32::MAX);
+        let base = &mods["base_mods"];
+        let mut periodic = Vec::new();
+        for stat in [
+            "fatigue", "hunger", "thirst", "health", "stamina", "pain", "vomit",
+        ] {
+            let amount = base[format!("{stat}_min")][0].as_i64();
+            let chance = base[format!("{stat}_chance")][0].as_u64();
+            if amount.is_some() || chance.is_some() {
+                let denominator = u32::try_from(chance.unwrap_or(1))?;
+                ensure!(denominator > 0, "invalid effect probability");
+                periodic.push((
+                    stat.to_owned(),
+                    i32::try_from(amount.unwrap_or(1))?,
+                    denominator,
+                ));
+            }
+        }
+        Ok(Self { cap, periodic })
+    }
+}
+
 impl SpellRules {
+    /// Additional effects run in source order and share the outer casting cost.
+    pub fn followups(&self) -> impl ExactSizeIterator<Item = (&str, bool)> {
+        self.followups.iter().map(|s| (s.id.as_str(), s.hit_self))
+    }
+
+    fn duration_cap(&self) -> u32 {
+        self.modifiers.as_ref().map_or(u32::MAX, |m| m.cap)
+    }
+
     pub fn field_kind(&self) -> Option<FieldKind> {
         self.field.as_ref().map(|f| f.kind)
     }
@@ -70,12 +126,13 @@ impl SpellRules {
 
     /// BN converts duration in moves to whole seconds before adding an effect.
     pub fn duration(&self, level: u8) -> u32 {
-        self.duration.at(level).max(0) as u32 / 100
+        (self.duration.at(level).max(0) as u32 / 100).min(self.duration_cap())
     }
     pub(crate) fn longest(&self, level: u8, random: bool) -> u32 {
         if random {
             self.duration(level)
                 .max(self.duration.limit.max(0) as u32 / 100)
+                .min(self.duration_cap())
         } else {
             self.duration(level)
         }
@@ -93,12 +150,19 @@ impl Catalog {
     /// Read BN's actual requirement groups and effect modifiers before the
     /// physical manuals are filtered by the available spell implementations.
     pub fn enable_spell_progression(&mut self, root: &Path) -> Result<()> {
-        self.resolve_magic(root, false)
+        self.resolve_magic(root, false, false)
     }
 
     /// Load only physical objects named by creation spells. The full mod
     /// overlay may already have provided those objects and all its books.
     pub fn enable_arcana(&mut self, root: &Path) -> Result<()> {
+        self.load_arcana(root, false)
+    }
+    /// Keep previous campaigns on the original roster and fingerprints.
+    pub fn enable_spell_effects(&mut self, root: &Path) -> Result<()> {
+        self.load_arcana(root, true)
+    }
+    fn load_arcana(&mut self, root: &Path, extended: bool) -> Result<()> {
         ensure!(
             !self.spell_progression(),
             "spell progression already enabled"
@@ -125,14 +189,18 @@ impl Catalog {
         for file in ["ethereal_items.json", "class_items.json"] {
             self.load_conjurations(&root.join("items").join(file), &objects)?;
         }
-        self.resolve_magic(root, true)?;
+        if extended {
+            self.load_conjurations(&root.join("items/mana_crystals.json"), &objects)?;
+            self.load_summon_types(root)?;
+        }
+        self.resolve_magic(root, true, extended)?;
         for file in ["spell_scrolls.json", "martial_notes.json"] {
             self.load_spellbooks(&root.join("items").join(file))?;
         }
         Ok(())
     }
 
-    fn resolve_magic(&mut self, root: &Path, arcana: bool) -> Result<()> {
+    fn resolve_magic(&mut self, root: &Path, arcana: bool, extended: bool) -> Result<()> {
         ensure!(
             !self.spell_progression(),
             "spell progression already enabled"
@@ -148,12 +216,21 @@ impl Catalog {
         for (id, original) in &self.magic.spells {
             let mut spell = Spell::read(&original.original)?;
             spell
-                .expand(&effects, &recipes, arcana.then_some(self))
+                .expand(&effects, &recipes, arcana.then_some(self), extended)
                 .with_context(|| format!("reading spell {id}"))?;
             spells.insert(id.clone(), spell);
         }
+        if extended {
+            super::chains::validate(&mut spells);
+        }
         self.magic.spells = spells;
-        self.magic.progression = Some(if arcana { 2 } else { 1 });
+        self.magic.progression = Some(if extended {
+            3
+        } else if arcana {
+            2
+        } else {
+            1
+        });
         Ok(())
     }
 }
@@ -164,6 +241,7 @@ impl Spell {
         effects: &BTreeMap<String, Value>,
         recipes: &RecipeCatalog,
         arcana: Option<&Catalog>,
+        extended: bool,
     ) -> Result<()> {
         let row = &self.original;
         self.effect = None;
@@ -174,31 +252,43 @@ impl Spell {
             && self.flags.contains("SWAP_POS")
             && self.targets.contains("ground")
             && self.power.base == 0;
-        if [
-            "extra_effects",
-            "spell_components",
-            "targeted_monster_ids",
-            "effect_filter",
-            "min_accuracy",
-        ]
-        .iter()
-        .any(|k| row.get(*k).is_some())
+        let melee = extended
+            && self.flags.contains("PHYSICAL")
+            && row["energy_source"] == "STAMINA"
+            && self.flags.contains("MOD_MELEE_MOVES")
+            && self.flags.contains("MOD_MELEE_STAM");
+        let swap = extended
+            && self.flags.contains("SWAP_POS")
+            && name == "target_attack"
+            && self.targets.contains("hostile");
+        // Unscaled monster-only attacks use the monster spell actor. There is
+        // no player spellbook path for those automatic summons.
+        let permanent = extended
+            && self.scale_int
+            && name == "summon"
+            && self.flags.contains("HOSTILE_SUMMON")
+            && self.flags.contains("PERMANENT");
+        if !extended && row.get("extra_effects").is_some()
+            || row.get("targeted_monster_ids").is_some() && !swap
+            || self.flags.contains("RANDOM_TARGET")
+                && !(extended && self.id == "manatouched_seeker_bolts")
+            || !melee
+                && (self.flags.contains("MOD_MELEE_STAM") || self.flags.contains("MOD_MELEE_MOVES"))
+            || ["spell_components", "effect_filter", "min_accuracy"]
+                .iter()
+                .any(|k| row.get(*k).is_some())
             || [
                 "RANDOM_AOE",
-                "RANDOM_TARGET",
-                "MOD_MELEE_STAM",
                 "MOD_MELEE_DAMAGE",
-                "MOD_MELEE_MOVES",
                 "WONDER",
                 "DIVIDE_DAMAGE",
                 "DAMAGE_TERRAIN",
             ]
             .iter()
             .any(|k| self.flags.contains(*k))
-            || self.flags.contains("SWAP_POS") && !blink
-            || self.flags.contains("PERMANENT") && !creates
-            || self.energy.base < 0
-            || self.time.base < 0
+            || self.flags.contains("SWAP_POS") && !blink && !swap
+            || self.flags.contains("PERMANENT") && !creates && !permanent
+            || (self.energy.base < 0 || self.time.base < 0) && !melee
             || self.level_cap > 60
         {
             return Ok(());
@@ -240,7 +330,30 @@ impl Spell {
         };
         // CRT melee weapons currently expose bash and one cutting or stabbing edge.
         // Only accept a bonus we can combine into the spell's own damage type.
-        let melee_edge = if let Some(kinds) = row.get("melee_dam") {
+        let mut melee_types = Vec::new();
+        let melee_edge = if melee {
+            use crate::DamageType::*;
+            let Some(list) = row["melee_dam"].as_array() else {
+                return Ok(());
+            };
+            for kind in list {
+                match kind.as_str() {
+                    Some("physical") => melee_types.extend([Bash, Cut, Stab]),
+                    Some("elemental") => melee_types.extend([Acid, Heat, Cold, Electric]),
+                    Some(k) => {
+                        if let Some(d) = damage(k) {
+                            melee_types.push(d)
+                        } else {
+                            return Ok(());
+                        }
+                    }
+                    None => return Ok(()),
+                }
+            }
+            melee_types.sort_unstable();
+            melee_types.dedup();
+            false
+        } else if let Some(kinds) = row.get("melee_dam") {
             let Some(kinds) = kinds.as_array() else {
                 return Ok(());
             };
@@ -287,6 +400,17 @@ impl Spell {
         let mut mods = &Value::Null;
         let mut product = None;
         let effect = match row["effect"].as_str() {
+            Some("directed_push")
+                if extended
+                    && hostile
+                    && self.range(self.level_cap) > 0
+                    && power != 0
+                    && self.radius.base == 0 =>
+            {
+                Some(SpellEffect::Push)
+            }
+            Some("dash") if extended && self.targets.contains("ground") => Some(SpellEffect::Dash),
+            Some("target_attack") if swap && power == 0 => Some(SpellEffect::Swap),
             Some("ter_transform")
                 if self.targets.contains("ground")
                     && arcana.and_then(|d| d.spell_transform(effect_str)).is_some() =>
@@ -307,7 +431,7 @@ impl Spell {
             }
             Some("summon")
                 if self.targets.contains("ground")
-                    && duration.base >= 100
+                    && (duration.base >= 100 || permanent)
                     && arcana
                         .and_then(|d| d.monster_definition(effect_str))
                         .is_some() =>
@@ -335,6 +459,16 @@ impl Spell {
                 };
                 if !effect_str.is_empty() {
                     match effect_str {
+                        "bio_boost"
+                        | "blademaster_repose"
+                        | "mana_fatigue"
+                        | "bio_weave"
+                        | "adventure_cure"
+                        | "biomancer_visceral_side_effects"
+                            if extended && own =>
+                        {
+                            mods = effects.get(effect_str).context("missing physical effect")?;
+                        }
                         "downed" | "stunned" | "blind" if hostile => {}
                         "cold" | "bio_acidburn" if duration.base == 0 && power > 0 => {}
                         "magic_slowed"
@@ -364,7 +498,9 @@ impl Spell {
                     && status.is_none()
                 {
                     Some(SpellEffect::Heal)
-                } else if hostile && (power > 0 || self.power.limit > 0 || status.is_some()) {
+                } else if (hostile || extended && own && power > 0)
+                    && (power > 0 || self.power.limit > 0 || status.is_some())
+                {
                     damage(row["damage_type"].as_str().unwrap_or("true")).map(SpellEffect::Attack)
                 } else if own && status.is_some() && power == 0 {
                     Some(SpellEffect::Enchant)
@@ -395,6 +531,30 @@ impl Spell {
             difficulty: u8::try_from(row["difficulty"].as_u64().unwrap_or(0))?,
             scale_per: row["scale_per"] == true,
             melee_edge,
+            melee_types,
+            modifiers: (extended
+                && !mods.is_null()
+                && matches!(
+                    effect_str,
+                    "bio_boost"
+                        | "blademaster_repose"
+                        | "mana_fatigue"
+                        | "bio_weave"
+                        | "adventure_cure"
+                        | "biomancer_visceral_side_effects"
+                ))
+            .then(|| PhysicalEffect::read(mods).map(Box::new))
+            .transpose()?,
+            targets: row
+                .get("targeted_monster_ids")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()?
+                .unwrap_or_default(),
+            followups: row
+                .get("extra_effects")
+                .map(|v| serde_json::from_value(v.clone()))
+                .transpose()?
+                .unwrap_or_default(),
             speed: modifier("base_mods", "speed_mod"),
             speed_step: modifier("scaling_mods", "speed_mod"),
             intensity_cap: u8::try_from(mods["max_intensity"].as_u64().unwrap_or(1))?.max(1),

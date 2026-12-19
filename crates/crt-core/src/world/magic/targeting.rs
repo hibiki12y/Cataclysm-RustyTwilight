@@ -91,11 +91,58 @@ impl World<'_> {
         Some((kind, cells))
     }
 
+    /// Include each visible hostile once even if several child blasts could hit.
+    fn chain_hits(&self, spell: &Spell, cast: SpellPreview, p: Point) -> bool {
+        if matches!(spell.effect, Some(crate::SpellEffect::Attack(_)))
+            && spell.targets.contains("hostile")
+            && self.spell_hits(spell, cast, p)
+        {
+            return true;
+        }
+        spell.rules.as_ref().is_some_and(|r| {
+            r.followups.iter().any(|step| {
+                let child = self.map.catalog().spell(&step.id).expect("validated child");
+                let level = step.level(cast.level, child);
+                let target = if step.hit_self {
+                    self.player
+                } else {
+                    cast.target
+                };
+                let area = SpellPreview {
+                    level,
+                    target,
+                    range: child.range(level),
+                    radius: child.radius(level),
+                    impact: if child.projectile {
+                        self.spell_impact(target)
+                    } else {
+                        target
+                    },
+                    ..cast
+                };
+                self.chain_hits(child, area, p)
+            })
+        })
+    }
+
     /// A preview only counts visible hostiles, including for shots whose
     /// blast reaches unobserved tiles.
     pub fn spell_targets(&self, id: &str, target: Point) -> anyhow::Result<Vec<Point>> {
         let cast = self.preview_spell(id, target)?;
         let spell = self.map.catalog().spell(id).expect("known spell");
+        if spell.flags.contains("RANDOM_TARGET") {
+            return Ok(self.seeker_targets(spell, cast.level));
+        }
+        if matches!(
+            spell.effect,
+            Some(crate::SpellEffect::Push | crate::SpellEffect::Swap)
+        ) {
+            return Ok(self
+                .spell_enemy(target)
+                .then_some(target)
+                .into_iter()
+                .collect());
+        }
         if !matches!(spell.effect, Some(crate::SpellEffect::Attack(_))) {
             return Ok(vec![]);
         }
@@ -105,7 +152,11 @@ impl World<'_> {
             .filter(|m| {
                 m.attitude(self.player) == crate::MonsterAttitude::Attack
                     && self.can_see(m.position)
-                    && self.spell_hits(spell, cast, m.position)
+                    && if self.map.catalog().extended_spells() {
+                        self.chain_hits(spell, cast, m.position)
+                    } else {
+                        self.spell_hits(spell, cast, m.position)
+                    }
             })
             .map(|m| m.position)
             .collect())

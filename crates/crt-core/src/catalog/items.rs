@@ -243,7 +243,8 @@ impl Catalog {
             if !ids.contains(id)
                 || self.item_kind(id).is_some()
                 || row.get("copy-from").is_some()
-                || !matches!(row["type"].as_str(), Some("GENERIC" | "ARMOR" | "TOOL"))
+                || !(matches!(row["type"].as_str(), Some("GENERIC" | "ARMOR" | "TOOL"))
+                    || (row["type"] == "AMMO" && id == "crystallized_mana"))
             {
                 continue;
             }

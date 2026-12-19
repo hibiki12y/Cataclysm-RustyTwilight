@@ -82,9 +82,13 @@ impl<'a> World<'a> {
                 && (FIRST..FIRST + MAX).contains(&slot)
                 && s.cast_at <= zone_clock
                 && s.until > self.elapsed_moves
-                && s.cast_at
-                    .checked_add(u64::from(rules.duration(s.level)) * 100)
-                    == Some(s.until)
+                && if spell.flags.contains("PERMANENT") {
+                    self.map.catalog().extended_spells() && s.until == u64::MAX
+                } else {
+                    s.cast_at
+                        .checked_add(u64::from(rules.duration(s.level)) * 100)
+                        == Some(s.until)
+                }
                 && (spell.flags.contains("HOSTILE_50")
                     || s.friendly != spell.flags.contains("HOSTILE_SUMMON")),
             "invalid summon"
@@ -121,10 +125,13 @@ impl<'a> World<'a> {
                 spell: spell.id.clone(),
                 level: cast.level,
                 cast_at: self.elapsed_moves,
-                until: self
-                    .elapsed_moves
-                    .checked_add(duration)
-                    .context("summon clock overflow")?,
+                until: if spell.flags.contains("PERMANENT") {
+                    u64::MAX
+                } else {
+                    self.elapsed_moves
+                        .checked_add(duration)
+                        .context("summon clock overflow")?
+                },
             };
             let m = self.restore_summon(&summon, p, slot, self.elapsed_moves)?;
             self.zombies

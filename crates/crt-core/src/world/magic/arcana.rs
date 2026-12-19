@@ -73,6 +73,16 @@ impl World<'_> {
     pub fn conjuration(&self, id: u64) -> Option<&SpellStatus> {
         self.magic.as_ref()?.creations.get(&id)
     }
+    pub(in crate::world) fn conjured_blindness(&self) -> bool {
+        self.map.catalog().extended_spells()
+            && self.magic.as_ref().is_some_and(|m| {
+                m.creations.iter().any(|(&id, effect)| {
+                    effect.spell == "overcharge_burn"
+                        && self.instance(id).is_some_and(|it| it.position.is_none())
+                })
+            })
+    }
+
     pub(in crate::world) fn conjured_light(&self) -> u16 {
         if !self.arcana_enabled() {
             return 0;
@@ -130,9 +140,22 @@ impl World<'_> {
         }
         let temporary =
             !spell.flags.contains("PERMANENT") && self.map.catalog().food_stats(kind).is_none();
-        for i in 0..count {
+        // A sub-second ethereal object expires in the casting turn.
+        if temporary
+            && self.map.catalog().extended_spells()
+            && spell.rules.as_ref().expect("creation").duration(level) == 0
+        {
+            return Ok(());
+        }
+        let packed = self.map.catalog().extended_spells()
+            && def.count_by_charges
+            && count <= def.default_charges;
+        for i in 0..if packed { 1 } else { count } {
             let stored = !self.manual_pickup() || self.can_store(kind, 1, false);
             let id = self.insert_items(kind, 1, None)?;
+            if packed {
+                self.set_conjured_count(id, count);
+            }
             let equippable = matches!(self.gear_change(id), Outcome::Worn(_))
                 || self.weapon().is_none() && matches!(self.gear_change(id), Outcome::Wielded(_));
             if i == 0 && equippable {
@@ -304,7 +327,7 @@ impl World<'_> {
                     && spell.effect == Some(SpellEffect::Create)
                     && !spell.flags.contains("PERMANENT")
                     && self.product(spell) == Some(kind)
-                    && state.known.get(&e.spell).is_some_and(|&lv| lv >= e.level)
+                    && self.knows_effect_source(&e.spell, e.level)
                     && e.intensity == 1
                     && (1..=spell.rules.as_ref().expect("creation").duration(e.level))
                         .contains(&e.seconds),

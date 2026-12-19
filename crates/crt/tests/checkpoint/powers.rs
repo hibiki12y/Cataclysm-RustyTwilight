@@ -609,3 +609,43 @@ fn implant_tank_startup_and_replay() {
     ]);
     crt.reject(&["--load", SAVE, "--implant-kit", "--replay", ""]);
 }
+
+/// Read a real crystal scroll, save after the failed first cast and resume
+/// for a successful one. The physical charge and linked fatigue must both
+/// survive a second process boundary without replaying the cost.
+#[test]
+fn linked_spell_cost_survives_process_boundaries() {
+    let crt = Sandbox::new("");
+    let start = [
+        "--campaign",
+        "--magical-nights",
+        "--freeform",
+        "--intelligence",
+        "20",
+        "--shelter-item",
+        "spell_scroll_crystallize_mana",
+    ];
+    let pending = crt.replay(&[&start[..], &["--replay", "w0m.0s.0s", "--save", SAVE]].concat());
+    assert_eq!(
+        pending["powers_menu"]["followups"],
+        json!([{"id":"mana_fatigue","hit_self":false}])
+    );
+    assert_eq!(pending["powers"]["report"]["complete"], false);
+    assert_eq!(pending["powers"]["magic"]["effects"], json!([]));
+    assert!(pending["inventory"].get("crystallized_mana").is_none());
+    let after = crt.replay(&["--load", SAVE, "--replay", ".", "--save", "crystal.json"]);
+    assert_eq!(after["inventory"]["crystallized_mana"], 1);
+    assert_eq!(
+        after["powers"]["magic"]["effects"][0]["spell"],
+        "mana_fatigue"
+    );
+    assert_eq!(after["powers"]["magic"]["effects"][0]["seconds"], 60);
+    assert_eq!(
+        after,
+        crt.replay(&["--load", "crystal.json", "--replay", ""])
+    );
+    assert_eq!(
+        after,
+        crt.replay(&[&start[..], &["--replay", "w0m.0s.0s."]].concat())
+    );
+}

@@ -294,6 +294,7 @@ impl Injuries {
         part: BodyPart,
         units: impl IntoIterator<Item = (DamageType, u16)>,
         bleed_flag: bool,
+        can_bleed: bool,
         rules: &InjuryRules,
         rolls: &mut Random,
     ) -> u16 {
@@ -306,7 +307,8 @@ impl Injuries {
             }
             total = total.saturating_add(damage);
             pierced |= matches!(kind, DamageType::Cut | DamageType::Stab);
-            if damage > 15
+            if can_bleed
+                && damage > 15
                 && matches!(
                     kind,
                     DamageType::Cut | DamageType::Stab | DamageType::Bullet
@@ -326,7 +328,7 @@ impl Injuries {
         if total == 0 {
             return 0;
         }
-        if bleed_flag && pierced && total > 6 {
+        if can_bleed && bleed_flag && pierced && total > 6 {
             rules.add_bleed(&mut target.bleeding, &mut target.bleed_seconds, 6 * 60);
         }
         self.pain = self.pain.saturating_add(total / 2);
@@ -484,6 +486,9 @@ impl World<'_> {
         wound.wound_seconds = wound.wound_seconds.max(1);
     }
     pub(super) fn infect_bite(&mut self, part: BodyPart) {
+        if self.has_spell_effect("bio_weave") {
+            return;
+        }
         if let Some(health) = &mut self.injuries {
             health.parts[part.main_index()].bite();
         }
@@ -492,7 +497,7 @@ impl World<'_> {
         if damage == 0 {
             return;
         }
-        let Some(injuries) = &mut self.injuries else {
+        if self.injuries.is_none() {
             let lost = damage.min(self.hp);
             self.hp -= lost;
             self.damage_taken = self.damage_taken.saturating_add(lost);
@@ -504,7 +509,7 @@ impl World<'_> {
             InjuryKind::Stab => DamageType::Stab,
             InjuryKind::Bullet => DamageType::Bullet,
             InjuryKind::Bite => {
-                injuries.parts[part.main_index()].bite();
+                self.infect_bite(part);
                 DamageType::Biological
             }
         };
@@ -512,6 +517,9 @@ impl World<'_> {
     }
 
     pub(super) fn contact_bleed(&mut self, part: BodyPart, seconds: u16) {
+        if self.has_spell_effect("bio_weave") {
+            return;
+        }
         let wound = &mut self.injuries.as_mut().expect("combat injuries").parts[part.main_index()];
         self.map.catalog().injury_rules().add_bleed(
             &mut wound.bleeding,
@@ -525,10 +533,12 @@ impl World<'_> {
         units: impl IntoIterator<Item = (DamageType, u16)>,
         bleed_flag: bool,
     ) {
+        let can_bleed = !self.has_spell_effect("bio_weave");
         let lost = self.injuries.as_mut().expect("enabled").hit(
             part,
             units,
             bleed_flag,
+            can_bleed,
             self.map.catalog().injury_rules(),
             &mut self.injury_rolls,
         );

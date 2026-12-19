@@ -243,6 +243,10 @@
 - Test a real BN hazmat suit both in the pack and worn. Its hands, feet
   and mouth do not add extra melee targets or prevent wearing the suit.
   Select gear rules before importing the survivor and gate legacy saves.
+- When testing spells that add melee damage, deploy and retract a real
+  implant as well as wielding a physical weapon. BN reads the default
+  attack amount. Do not apply weapon penetration to the spell or invent
+  an inventory instance to represent a deployed implant.
 - Load CRT Expansion when changing mutation costs. Vampire and Wendigo
   serum both reduce fatigue. Keep all four IV costs signed and check
   the needs bounds after injecting and restoring a rested survivor.

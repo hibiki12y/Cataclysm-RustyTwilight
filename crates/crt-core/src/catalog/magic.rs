@@ -1,6 +1,7 @@
 //! BN spell definitions. Optional spell packs can be added before creating
 //! a world, independently of terrain, monster and profession data.
 
+mod chains;
 mod progression;
 use super::{Catalog, DamageType};
 use anyhow::{ensure, Result};
@@ -36,6 +37,9 @@ pub enum SpellEffect {
     Blink,
     Redistribute,
     Transform,
+    Push,
+    Dash,
+    Swap,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -148,6 +152,22 @@ impl Spell {
         } else {
             (p, p)
         }
+    }
+    /// Negative base values with MOD_MELEE_* are multipliers of the
+    /// character's current attack, not negative energy or free actions.
+    pub(crate) fn weapon_costs(&self, level: u8, stamina: u32, moves: u32) -> (u32, u32) {
+        let price = |base: Scale, weapon: u32, flag: &str| {
+            let weapon = if self.flags.contains(flag) { weapon } else { 0 };
+            if base.base < 0 && weapon > 0 {
+                (f64::from(weapon) * base.inc) as u32
+            } else {
+                weapon.saturating_add_signed(base.at(level))
+            }
+        };
+        (
+            price(self.energy, stamina, "MOD_MELEE_STAM"),
+            price(self.time, moves, "MOD_MELEE_MOVES"),
+        )
     }
     pub fn energy_cost(&self, level: u8) -> u32 {
         self.energy.at(level).max(0) as u32
@@ -303,7 +323,10 @@ impl Catalog {
         self.magic.transformations.get(id)
     }
     pub fn arcana_enabled(&self) -> bool {
-        self.magic.progression == Some(2)
+        self.magic.progression.is_some_and(|v| v >= 2)
+    }
+    pub fn extended_spells(&self) -> bool {
+        self.magic.progression == Some(3)
     }
     pub fn load_spells(&mut self, root: &Path) -> Result<usize> {
         ensure!(

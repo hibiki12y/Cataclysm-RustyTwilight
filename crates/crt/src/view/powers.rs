@@ -882,6 +882,22 @@ impl View {
                                 SpellShape::Projectile => tr("투사체", "Shot"),
                                 SpellShape::Blast => tr("지정", "Target"),
                             };
+                            let shape = match spell.effect {
+                                Some(crt_core::SpellEffect::Push) if spell.power(level).0 < 0 => {
+                                    tr("당기기", "Pull")
+                                }
+                                Some(crt_core::SpellEffect::Push) => tr("밀기", "Push"),
+                                Some(crt_core::SpellEffect::Dash) => tr("돌진", "Dash"),
+                                _ if spell.flags.contains("SWAP_POS")
+                                    && w.map().catalog().extended_spells() =>
+                                {
+                                    tr("위치 교환", "Swap")
+                                }
+                                _ if spell.flags.contains("RANDOM_TARGET") => {
+                                    tr("무작위", "Random")
+                                }
+                                _ => shape,
+                            };
                             details.push(format!(
                                 "{shape}  {name} ({},{})  {} {affected}",
                                 p.x,
@@ -908,7 +924,21 @@ impl View {
                                 cast.power.1,
                                 seconds(cast.moves.into())
                             ));
-                            if let Some(part) = cast.blood_part {
+                            if let Some(r) =
+                                spell.rules.as_ref().filter(|r| r.followups().len() > 0)
+                            {
+                                let (id, own) = r.followups().next().expect("has child");
+                                let target = if own {
+                                    tr(" · 자신", " · self")
+                                } else {
+                                    ""
+                                };
+                                details.push(format!(
+                                    "{} {} · {id}{target}",
+                                    tr("추가 효과", "Follow-ups"),
+                                    r.followups().len()
+                                ));
+                            } else if let Some(part) = cast.blood_part {
                                 details.push(format!(
                                     "{} {}",
                                     tr("채혈 부위", "Blood from"),
