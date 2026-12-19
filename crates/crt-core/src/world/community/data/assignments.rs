@@ -661,6 +661,49 @@ impl CommunityCatalog {
         revised.with_mission_sites(id, giver, data, maps, seed)
     }
 
+    /// Accept the final Robofac request directly without credit for the
+    /// previous assignments. The file is part of the physics lab mapgen.
+    pub fn with_anomaly(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        use super::super::convoy::{JOB, PROTOTYPE};
+        const LIGHT: &str = "MISSION_ROBOFAC_INTERCOM_3";
+        const ANOMALY: &str = "MISSION_ROBOFAC_INTERCOM_4";
+        if !matches!(id, PROTOTYPE | JOB | LIGHT | ANOMALY) {
+            return self.with_photonics(id, giver, data, maps, seed);
+        }
+        let mut revised = self.clone();
+        let job = Arc::make_mut(&mut revised.0)
+            .missions
+            .get_mut(ANOMALY)
+            .context("missing physics job")?;
+        job.enable_encounter()?;
+        ensure!(
+            job.rewards
+                .iter()
+                .any(|gift| gift.item == "RobofacCoin" && gift.count == 4),
+            "missing physics job payment"
+        );
+        if id == ANOMALY {
+            revised.with_mission_sites(id, giver, data, maps, seed)
+        } else {
+            ensure!(
+                revised
+                    .missions()
+                    .get(LIGHT)
+                    .and_then(|m| m.followup.as_deref())
+                    == Some(ANOMALY),
+                "invalid physics follow-up"
+            );
+            revised.with_photonics(id, giver, data, maps, seed)
+        }
+    }
+
     /// Add both underground destinations to the doctor's route. The cargo
     /// station's head scientist offers an independent cleanup job on site.
     pub fn with_lab_routes(
@@ -924,6 +967,7 @@ impl CommunityCatalog {
                     "MISSION_ROBOFAC_INTERCOM_1"
                     | "MISSION_ROBOFAC_INTERCOM_2"
                     | "MISSION_ROBOFAC_INTERCOM_3"
+                    | "MISSION_ROBOFAC_INTERCOM_4"
                         if def.encounter().is_some() =>
                     {
                         Some("robofac_intercom")

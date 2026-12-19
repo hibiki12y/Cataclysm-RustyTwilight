@@ -1,5 +1,6 @@
 //! Assemble connected BN city buildings and overmap specials one floor at a time.
 //! Floor plans come from relative overmap coordinates, never from suffixes on names.
+mod anomaly;
 mod expedition;
 pub(super) mod lab;
 pub(super) mod laboratory;

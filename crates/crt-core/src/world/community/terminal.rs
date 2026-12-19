@@ -68,14 +68,7 @@ impl Log {
 /// entries. A separate stream keeps a replay independent of ambient AI.
 fn failure(seed: u64, index: usize, computer: u8, intelligence: u8) -> Option<AnalyzerResult> {
     let mut rng = Random(seed ^ 0x6c61_625f_6d6b_6976 ^ (index as u64).rotate_left(32));
-    let mut dice = computer;
-    if intelligence < 8 && rng.below(2) == 0 {
-        dice = dice.saturating_sub(rng.below(u64::from(9 - intelligence)) as u8);
-    } else if intelligence > 8 && rng.below(3) == 0 {
-        dice = dice.saturating_add(rng.below(u64::from(intelligence - 7)) as u8);
-    }
-    let mut roll = |n| (0..n).map(|_| 1 + rng.below(6)).sum::<u64>();
-    if roll(dice) >= roll(SECURITY) {
+    if World::computer_access(&mut rng, computer, intelligence, SECURITY) {
         return None;
     }
     Some(match rng.below(3) {
@@ -86,6 +79,24 @@ fn failure(seed: u64, index: usize, computer: u8, intelligence: u8) -> Option<An
 }
 
 impl<'a> World<'a> {
+    /// The analyzer and the firebreak terminal use the same computer
+    /// skill and intelligence check, with separate persistent random rolls.
+    pub(in crate::world) fn computer_access(
+        rng: &mut Random,
+        computer: u8,
+        intelligence: u8,
+        security: u8,
+    ) -> bool {
+        let mut dice = computer;
+        if intelligence < 8 && rng.below(2) == 0 {
+            dice = dice.saturating_sub(rng.below(u64::from(9 - intelligence)) as u8);
+        } else if intelligence > 8 && rng.below(3) == 0 {
+            dice = dice.saturating_add(rng.below(u64::from(intelligence - 7)) as u8);
+        }
+        let mut roll = |n| (0..n).map(|_| 1 + rng.below(6)).sum::<u64>();
+        roll(dice) >= roll(security)
+    }
+
     pub fn analyzer(&self) -> Option<Analyzer> {
         let site = self.map.assignment.as_ref()?;
         if site.id != JOB {

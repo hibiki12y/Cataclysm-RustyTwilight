@@ -228,10 +228,11 @@ impl World<'_> {
             .collect::<Result<BTreeSet<_>>>()?;
         for coord in coords.iter().filter(|c| c.z != 0) {
             let map = self.zone_map(&coord.zone_id()).context("missing floor")?;
-            if let Some(0) = map.lift_level() {
+            if let Some(z) = map.lift_level(Vertical::Up) {
+                let upper = LevelCoord { z, ..*coord };
                 let surface = self
-                    .zone_map(&coord.region.zone_id())
-                    .context("missing lift surface")?;
+                    .zone_map(&upper.zone_id())
+                    .context("missing upper lift landing")?;
                 ensure!(
                     (0..map.height()).any(|y| (0..map.width())
                         .any(|x| map.lift_to(Point { x, y }, surface).is_some())),

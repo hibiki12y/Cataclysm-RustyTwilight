@@ -25,6 +25,7 @@ pub enum HomesteadInput {
     Light,
     Douse,
     Card,
+    Security,
     Gate,
     Fence,
     Descend,
@@ -36,6 +37,13 @@ impl HomesteadInput {
     pub(crate) fn available(self, game: &Mission) -> bool {
         match self {
             Self::Card | Self::Gate | Self::Fence | Self::Descend => game.levels_enabled(),
+            Self::Security => {
+                game.campaign
+                    .as_ref()
+                    .is_some_and(|c| c.rules >= crate::mission::CampaignRules::Anomaly)
+                    && game.region_name() == "physics_microlab"
+                    && matches!(game.world.elevation(), -2 | -4)
+            }
             Self::Wire => game.world.has_native_networks(),
             Self::Light | Self::Douse => game.world.weather().is_some(),
             Self::Disarm => game.world.traps_enabled(),
@@ -59,6 +67,7 @@ impl HomesteadInput {
             Self::Light => 'l',
             Self::Douse => 'e',
             Self::Card => 'c',
+            Self::Security => 'r',
             Self::Gate => 'g',
             Self::Fence => 'u',
             Self::Descend => 'n',
@@ -430,6 +439,7 @@ impl Mission<'_> {
                 building.descend_ledge(&mut next, target)?;
                 true
             }
+            Security => next.unlock_firebreak(target)?,
             Card => {
                 next.use_science_id(target)?;
                 true
@@ -699,7 +709,7 @@ impl Session<'_> {
             _ => {
                 let input = [
                     Inspect, Build, Till, Sow, Harvest, Fill, Switch, Move, Bash, Light, Douse,
-                    Card, Gate, Fence, Descend, Disarm, Wire, Deploy,
+                    Card, Security, Gate, Fence, Descend, Disarm, Wire, Deploy,
                 ]
                 .into_iter()
                 .find(|input| input.key() == key && input.available(&self.mission))

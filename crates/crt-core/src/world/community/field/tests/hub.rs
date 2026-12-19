@@ -148,3 +148,37 @@ fn photonics_routes_keep_a_single_hub_and_gate_the_next_assignment() {
         }
     }
 }
+
+/// Start each intercom stage independently. Later destinations are reserved
+/// once, while prior jobs cannot issue supplies, currency or a merchant camp.
+#[test]
+fn anomaly_chain_starts_at_each_requested_stage() {
+    let d = data();
+    let book = d.data.community_catalog().unwrap();
+    let last = "MISSION_ROBOFAC_INTERCOM_4";
+    assert!(book
+        .with_photonics(last, None, &d.data, &d.maps, 42)
+        .is_err());
+    for (id, count, gifts) in [
+        ("MISSION_ROBOFAC_INTERCOM_1", 5, 0),
+        ("MISSION_ROBOFAC_INTERCOM_2", 4, 2),
+        (JOB, 3, 0),
+        (last, 1, 0),
+    ] {
+        let (rules, owner) = book.with_anomaly(id, None, &d.data, &d.maps, 42).unwrap();
+        let route = Building::mission_route(&d.data, &d.maps, &rules, id, 42).unwrap();
+        assert_eq!(route.len(), count);
+        let physics = route.last().unwrap();
+        assert_eq!(physics.id, "physics_microlab");
+        assert!(physics.sections(-10).is_some());
+        let mut w = base(&rules, owner.as_deref().unwrap());
+        w.enable_mission_events(None).unwrap();
+        w.enable_mission_rewards().unwrap();
+        assert!(!physics.available(&w));
+        let report = w.interact_npc(1, NpcAction::Accept).unwrap();
+        assert_eq!(report.received.len(), gifts);
+        assert_eq!(physics.available(&w), id == last);
+        assert!(w.factory_camp().is_none());
+        assert!(!w.instances().any(|it| w.item_id(it.kind) == "RobofacCoin"));
+    }
+}

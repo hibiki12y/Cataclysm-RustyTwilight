@@ -27,6 +27,7 @@ impl Language {
             Switch => self.text("전원 전환", "Switch appliance"),
             Wire => self.text("전력망 배선", "Grid wiring"),
             Card => self.text("연구소 출입증", "Science ID"),
+            Security => self.text("보안 단말기", "Security terminal"),
             Gate => self.text("레버 조작", "Gate lever"),
             Fence => self.text("울타리 넘기", "Climb fence"),
             Descend => self.text("난간 내려가기", "Descend ledge"),
@@ -108,6 +109,12 @@ impl View {
         }
         let result = if report.completed {
             lang.text("완료", "Done")
+        } else if report.input == HomesteadInput::Security {
+            if game.world.firebreak_console(report.target) {
+                lang.text("경보", "Alarm")
+            } else {
+                lang.text("작동 중단", "Shutdown")
+            }
         } else if report.input == HomesteadInput::Fence {
             lang.text("미끄러짐", "Slipped")
         } else if report.input == HomesteadInput::Bash {
@@ -472,6 +479,15 @@ impl View {
                 } else {
                     tr("L 점화   E 물로 끄기", "L light fire   E douse with water")
                 }));
+                if world.can_see(target) && world.firebreak_console(target) {
+                    lines.push(self.paint(
+                        MINT,
+                        line(tr(
+                            "R 방화문 잠금 해제 (보안 5)",
+                            "R unlock fire doors (security 5)",
+                        )),
+                    ));
+                }
                 if game.levels_enabled()
                     && world.can_see(target)
                     && world
@@ -705,6 +721,10 @@ impl View {
                     Fence => tr(
                         "곧장 철망을 넘습니다. 미끄러질 수 있습니다.",
                         "Climb straight across. You may slip.",
+                    ),
+                    Security => tr(
+                        "보안 실패 시 경보 또는 단말기 고장",
+                        "Failure triggers an alarm or shutdown.",
                     ),
                     Card => tr(
                         "출입증으로 문을 열고 포탑을 정지합니다.",

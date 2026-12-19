@@ -261,9 +261,10 @@ impl<'a> Building<'a> {
             if let Some(kind) = step.encounter() {
                 use crate::community::Encounter;
                 let mut area = match kind {
-                    Encounter::Microlab | Encounter::Logistics | Encounter::Security => {
-                        Self::laboratory(data, maps, &sites, step, seed)?
-                    }
+                    Encounter::Anomaly
+                    | Encounter::Microlab
+                    | Encounter::Logistics
+                    | Encounter::Security => Self::laboratory(data, maps, &sites, step, seed)?,
                     Encounter::Office => Self::office_tower(data, maps, &sites, seed)?,
                     Encounter::Necropolis => {
                         let mut vault = Self::new(&sites, data, maps, "Necropolis", seed)?;

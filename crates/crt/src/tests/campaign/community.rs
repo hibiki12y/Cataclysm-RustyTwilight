@@ -901,3 +901,44 @@ fn photonics_offer_displays_the_basement_in_both_languages() {
     }
     assert_eq!(s.mission.world.elapsed_moves(), 0);
 }
+
+/// The quest is issued by the intercom, and the last shaft is at B10.
+/// Only accepting the job makes the eastern route available.
+#[test]
+fn anomaly_destination_is_on_the_intercom_panel() {
+    let (data, maps) = checkout();
+    let mut run = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            quest_id: Some("MISSION_ROBOFAC_INTERCOM_4"),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    assert!(run.mission.region_exit(Direction::East).is_none());
+    run.replay("\"m").unwrap();
+    let mut run = resume(&run);
+    for (language, label) in [
+        (Language::Ko, "물리 연구소 B10"),
+        (Language::En, "Physics lab B10"),
+    ] {
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            let frame = View {
+                language,
+                color: false,
+            }
+            .frame(&run, cols, rows);
+            assert!(
+                frame.contains(label) && frame.contains("physics_anomaly_epsilon"),
+                "{frame}"
+            );
+        }
+    }
+    run.replay("a.").unwrap();
+    let run = resume(&run);
+    assert!(run.mission.region_exit(Direction::East).is_some());
+    assert!(!run.mission.world.quest_ready(1));
+}

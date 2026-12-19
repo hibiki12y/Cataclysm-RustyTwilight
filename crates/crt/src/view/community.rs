@@ -623,6 +623,9 @@ impl View {
                         let target = def.encounter_map()?;
                         let name = match target {
                             "microlab_generic" => tr("마이크로랩", "Microlab"),
+                            "microlab_portal_elevator_nether_glass" => {
+                                tr("물리 연구소", "Physics lab")
+                            }
                             "underground_lab_cargo_stationA_sub_station" => {
                                 tr("물류센터", "Logistics")
                             }

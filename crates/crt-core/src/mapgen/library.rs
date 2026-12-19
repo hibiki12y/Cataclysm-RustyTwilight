@@ -61,6 +61,7 @@ pub struct MapLibrary {
     pub(super) mission_chunks: BTreeMap<String, Value>,
     lab_methods: std::collections::BTreeSet<String>,
     security: BTreeMap<String, Value>,
+    pub(super) shifts: BTreeMap<String, Value>,
     levels: levels::Levels,
     collapsed: BTreeMap<i8, (Targets, Value)>,
 }
@@ -366,6 +367,14 @@ impl MapLibrary {
         }
         if entry["method"] != "json" || entry["disabled"] == true {
             return Ok(());
+        }
+        if self.starts.is_some() {
+            if let Some(
+                id @ ("microlab_portal_elevator_physics_shift" | "microlab_nether_glass_shift"),
+            ) = entry["update_mapgen_id"].as_str()
+            {
+                self.shifts.insert(id.to_owned(), entry["object"].clone());
+            }
         }
         if entry["om_terrain"].is_null() && !entry["nested_mapgen_id"].is_string() {
             return Ok(());

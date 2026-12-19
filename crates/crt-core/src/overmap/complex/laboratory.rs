@@ -17,20 +17,29 @@ impl<'a> Building<'a> {
         seed: u64,
     ) -> Result<Self> {
         let micro = step.encounter() == Some(Encounter::Microlab);
-        let id = if micro {
+        let physics = step.encounter() == Some(Encounter::Anomaly);
+        let id = if physics {
+            "physics_microlab"
+        } else if micro {
             "4x4_microlab_surface"
         } else {
             "lab_mutagen_6_level"
         };
-        let levels: &[i8] = if micro {
+        let levels: &[i8] = if physics {
+            &[0, -1, -2, -3, -4, -6, -10]
+        } else if micro {
             &[0, -2]
         } else {
             &[0, -1, -2, -3, -4, -5]
         };
         let mut floors = BTreeMap::new();
         for &z in levels {
-            let mut layer = sites.laboratory_floor(data, maps, micro, z, seed)?;
-            if !micro && z == -4 {
+            let mut layer = if physics {
+                sites.physics_floor(data, maps, z, seed)?
+            } else {
+                sites.laboratory_floor(data, maps, micro, z, seed)?
+            };
+            if !physics && z == -4 {
                 layer.holdout(maps, step.route_updates(), seed)?;
             }
             if micro && z == -2 {
@@ -67,7 +76,17 @@ impl<'a> Building<'a> {
                     );
                 }
             }
-            if z == -4 {
+            if z == -10 {
+                let count = initial
+                    .instances()
+                    .filter(|it| {
+                        initial.item_id(it.kind) == "physics_anomaly_epsilon"
+                            && it.position.is_some()
+                    })
+                    .count();
+                ensure!(count == 1, "missing or repeated PROCEDURE 025-EPSILON");
+            }
+            if !physics && z == -4 {
                 ensure!(
                     initial.instances().any(|i| initial.item_id(i.kind)
                         == "classified_file_docmission"
@@ -129,7 +148,7 @@ impl<'a> Building<'a> {
         }
         let to = LevelCoord {
             region: at.region,
-            z: world.map().lift_level()?,
+            z: world.map().lift_level(dir)?,
         };
         if (dir == Vertical::Down) != (to.z < at.z) {
             return None;
@@ -144,18 +163,26 @@ impl<'a> Building<'a> {
 }
 
 impl crate::Map<'_> {
-    fn lift_section(&self) -> Option<(&crate::overmap::SiteSection, i8)> {
-        self.floor_sections
-            .iter()
-            .find_map(|s| match (self.elevation(), s.map.as_str()) {
-                (0, "microlab_generic_surface") => Some((s, -2)),
-                (-2, "microlab_generic_surface_connector") => Some((s, 0)),
-                _ => None,
-            })
+    // B6 has two independent shafts. Match both the section and direction
+    // before translating the player's local square to the next landing.
+    fn lift_section(&self, dir: Vertical) -> Option<(&crate::overmap::SiteSection, i8)> {
+        use Vertical::{Down, Up};
+        self.floor_sections.iter().find_map(|s| {
+            let z = match (self.elevation(), s.map.as_str(), dir) {
+                (0, "microlab_generic_surface", Down) => -2,
+                (-2, "microlab_generic_surface_connector", Up) => 0,
+                (-4, "microlab_portal_elevator", Down) => -6,
+                (-6, "microlab_portal_elevator", Up) => -4,
+                (-6, "microlab_portal_elevator_physics_glass", Down) => -10,
+                (-10, "microlab_portal_elevator_nether_glass", Up) => -6,
+                _ => return None,
+            };
+            Some((s, z))
+        })
     }
 
-    pub(in crate::overmap) fn lift_level(&self) -> Option<i8> {
-        Some(self.lift_section()?.1)
+    pub(in crate::overmap) fn lift_level(&self, dir: Vertical) -> Option<i8> {
+        Some(self.lift_section(dir)?.1)
     }
 
     fn working_lift(&self, p: Point) -> bool {
@@ -171,8 +198,13 @@ impl crate::Map<'_> {
     }
 
     pub(in crate::overmap) fn lift_to(&self, p: Point, dest: &crate::Map<'_>) -> Option<Point> {
-        let (src, z) = self.lift_section()?;
-        let (to, back) = dest.lift_section()?;
+        let dir = if dest.elevation() < self.elevation() {
+            Vertical::Down
+        } else {
+            Vertical::Up
+        };
+        let (src, z) = self.lift_section(dir)?;
+        let (to, back) = dest.lift_section(dir.opposite())?;
         if !self.working_lift(p)
             || z != dest.elevation()
             || back != self.elevation()

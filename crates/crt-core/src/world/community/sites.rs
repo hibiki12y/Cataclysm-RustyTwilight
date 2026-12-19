@@ -425,6 +425,7 @@ impl super::CommunityCatalog {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub(crate) enum Encounter {
+    Anomaly,
     Microlab,
     Logistics,
     Security,
@@ -467,6 +468,11 @@ impl MissionDefinition {
             "MISSION_GET_BLACK_BOX_TRANSCRIPT" => {
                 (Encounter::Analyzer, "lab", "black_box_transcript")
             }
+            "MISSION_ROBOFAC_INTERCOM_4" => (
+                Encounter::Anomaly,
+                "microlab_portal_elevator_nether_glass",
+                "physics_anomaly_epsilon",
+            ),
             "MISSION_SCIENCE_REP_4" => (Encounter::Microlab, "microlab_generic", "labmap_mission"),
             "MISSION_SCIENCE_REP_5" => (
                 Encounter::Logistics,

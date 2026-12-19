@@ -11,6 +11,80 @@ fn controlled(m: &Monster<'_>) -> bool {
 }
 
 impl World<'_> {
+    /// Microlab firebreaks have a pair of consoles. Other lab computers
+    /// keep their own actions and cannot be used as a security terminal.
+    pub fn firebreak_console(&self, at: Point) -> bool {
+        self.map.at(at).is_some_and(|c| c.terrain.id == "t_console")
+            && self.map.floor_sections.iter().any(|s| {
+                s.map == "microlab_generic_firebreak"
+                    && Overmap::sector_of(s.origin) == Overmap::sector_of(at)
+            })
+    }
+
+    /// Original UNLOCK SECURITY DOORS action. Failure shuts the adjacent
+    /// console down or sounds an alarm. Neither outcome uses an ID card.
+    pub fn unlock_firebreak(&mut self, at: Point) -> Result<bool> {
+        let mut console = self.work_square(at)?;
+        ensure!(self.firebreak_console(at), "not a firebreak console");
+        let data = self.map.catalog();
+        let closed = data
+            .terrain("t_door_metal_c")
+            .context("missing metal door")?;
+        let broken = data
+            .terrain("t_console_broken")
+            .context("missing broken console")?;
+        let p = self.player;
+        let doors = (p.y.saturating_sub(8)..=p.y.saturating_add(8))
+            .flat_map(|y| {
+                (p.x.saturating_sub(8)..=p.x.saturating_add(8)).map(move |x| Point { x, y })
+            })
+            .filter(|q| {
+                let dx = u32::from(q.x.abs_diff(p.x));
+                let dy = u32::from(q.y.abs_diff(p.y));
+                dx * dx + dy * dy <= 64
+            })
+            .filter_map(|q| {
+                let cell = self.map.at(q)?;
+                (cell.terrain.id == "t_door_metal_locked").then_some((q, cell))
+            })
+            .collect::<Vec<_>>();
+        ensure!(!doors.is_empty(), "no locked security doors nearby");
+        const SECURITY: u8 = 5;
+        let computer = self.skill("computer");
+        let intelligence =
+            self.effective_intelligence(self.training().map_or(8, |t| t.stats.intelligence));
+        let rng = &mut self
+            .settlement
+            .as_mut()
+            .context("missing settlement")?
+            .rolls;
+        let passed = Self::computer_access(rng, computer, intelligence, SECURITY);
+        let mut cost = 10 * (5 + 2 * u32::from(SECURITY)) / (1 + u32::from(computer));
+        if passed {
+            cost += 30;
+            for (q, mut door) in doors {
+                door.terrain = closed;
+                self.edit_site(q, door);
+            }
+        } else if rng.below(2) == 0 {
+            console.terrain = broken;
+            self.edit_site(at, console);
+        } else {
+            self.noise(p, 100, self.elapsed_moves);
+        }
+        self.practice(
+            "computer",
+            if passed {
+                15 + u32::from(SECURITY) * 3
+            } else {
+                7
+            },
+            10,
+        );
+        self.work(self.elapsed_cost(cost))?;
+        Ok(passed)
+    }
+
     /// Swipe one carried lab ID. A swipe at an already unlocked entrance still
     /// disarms nearby hostile turrets, but only newly unlocked doors cost a card.
     pub fn use_science_id(&mut self, reader: Point) -> Result<usize> {

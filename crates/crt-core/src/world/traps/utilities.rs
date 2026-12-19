@@ -78,6 +78,9 @@ impl World<'_> {
 
     pub(super) fn trap_active(&self, t: &Trap) -> bool {
         effects::active(t)
+            || (t.action == "map_regen"
+                && self.settlement_enabled()
+                && self.map.shift.as_ref().is_some_and(|s| s.trap == t.id))
             || self.trap_effects_enabled()
                 && (t.action == "telepad"
                     || t.action == "lua" && self.scripted_trap(t) && self.trap_scripts_enabled())

@@ -106,6 +106,14 @@ pub(crate) struct NativeFloor {
     pub(crate) offsets: std::collections::BTreeMap<(u16, u16), i16>,
 }
 
+/// Regenerated from an update_mapgen id. Only the resulting terrain
+/// changes and spent pressure pads are written to a save.
+#[derive(Clone, Debug)]
+pub(crate) struct LabShift<'a> {
+    pub trap: String,
+    pub changes: Vec<(Point, Cell<'a>)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Map<'a> {
     catalog: &'a Catalog,
@@ -123,6 +131,7 @@ pub struct Map<'a> {
     pub(crate) section_seed: Option<u64>,
     pub(crate) supply_drop: bool,
     pub(crate) territory: Option<(String, Point, Point)>,
+    pub(crate) shift: Option<std::sync::Arc<LabShift<'a>>>,
     pub(crate) assignment: Option<std::sync::Arc<crate::community::FieldSite>>,
     // Regenerated with each building floor. Quest evidence is checked against
     // this layout rather than trusting the destination written in a save.
@@ -154,6 +163,7 @@ impl<'a> Map<'a> {
             section_seed: None,
             supply_drop: false,
             territory: None,
+            shift: None,
             assignment: None,
             floor_sections: Vec::new().into(),
             width,

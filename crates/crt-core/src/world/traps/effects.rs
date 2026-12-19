@@ -273,6 +273,28 @@ impl World<'_> {
             );
         let action = t.action.as_str();
         match action {
+            "map_regen" => {
+                if let Some(shift) = self
+                    .map
+                    .shift
+                    .clone()
+                    .filter(|s| s.trap == t.id && self.settlement_enabled())
+                {
+                    for &(at, cell) in &shift.changes {
+                        self.edit_site(at, cell);
+                    }
+                    let pads = self
+                        .map
+                        .initial_traps()
+                        .iter()
+                        .filter(|pad| pad.id == t.id)
+                        .map(|pad| index(&self.map, pad.position))
+                        .collect::<Vec<_>>();
+                    for pad in pads {
+                        self.trap_area_mut().remove(pad);
+                    }
+                }
+            }
             "telepad" => {
                 noise = 70;
                 effect = Some(self.telepad(actor));

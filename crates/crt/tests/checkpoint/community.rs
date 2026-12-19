@@ -372,7 +372,7 @@ fn mission_encounters_checkpoint_keeps_the_issuer_and_accepted_site() {
         (
             "MISSION_ROBOFAC_INTERCOM_1",
             "robofac_intercom",
-            json!([{"map":"field","region":[1,0]},{"map":"road_ew","region":[2,0]},{"map":"hub_01","region":[3,0]},{"map":"office_tower_collapsed","region":[4,0]}]),
+            json!([{"map":"field","region":[1,0]},{"map":"road_ew","region":[2,0]},{"map":"hub_01","region":[3,0]},{"map":"office_tower_collapsed","region":[4,0]},{"map":"physics_microlab","region":[5,0]}]),
         ),
         (
             "MISSION_INVESTIGATE_CULT",
@@ -621,4 +621,34 @@ fn photonics_checkpoint_preserves_the_unvisited_tower() {
         .iter()
         .all(|i| i["id"] != "template_photonics" && i["id"] != "RobofacCoin"));
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// A process restart keeps the unfulfilled intercom request, without
+/// generating either the lab document or its payment at the shelter.
+#[test]
+fn anomaly_checkpoint_requires_recovery_at_the_physics_lab() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&[
+        "--campaign",
+        "--quest-id",
+        "MISSION_ROBOFAC_INTERCOM_4",
+        "--replay",
+        "\"a.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(start["quest_giver"], "robofac_intercom");
+    assert_eq!(
+        start["quest_route"],
+        json!([{"map":"physics_microlab","region":[1,0]}])
+    );
+    assert!(start["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|it| it["id"] != "physics_anomaly_epsilon" && it["id"] != "RobofacCoin"));
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let bytes = fs::read(crt.dir.join(SAVE)).unwrap();
+    crt.reject(&["--load", SAVE, "--replay", "\"c.", "--save", SAVE]);
+    assert_eq!(bytes, fs::read(crt.dir.join(SAVE)).unwrap());
 }
