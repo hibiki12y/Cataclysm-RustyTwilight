@@ -60,7 +60,10 @@ impl World<'_> {
             let (home, original, born) = super::migration::origin(&z.visitors, id, slot, z.arrived);
             let born = actor.mission_pet.as_ref().map_or(born, |p| p.at);
             ensure!(
-                (born >= z.arrived || actor.mission_pet.is_none()) && born <= now,
+                (born >= z.arrived
+                    || actor.mission_pet.is_none()
+                    || z.visitors.contains_key(&slot))
+                    && born <= now,
                 "invalid monster origin date"
             );
             // A lab reader removes its turrets without a kill or a corpse.

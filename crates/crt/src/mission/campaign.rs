@@ -122,8 +122,9 @@ pub enum CampaignRules {
     MissionSites,
     EffectSymptoms,
     BurstFire,
-    #[default]
     MissionEncounters,
+    #[default]
+    MountedTravel,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -681,8 +682,13 @@ impl Mission<'_> {
             (at, Some(world))
         };
         let before = self.world.elapsed_moves();
-        let cost = self.world.elapsed_cost(MOVES_PER_TURN);
-        self.world.enter_zone_at(&id, fresh, arrival)?;
+        let cost = if self.world.is_riding() {
+            self.world.ride_across_boundary(&id, fresh, arrival)?
+        } else {
+            let cost = self.world.elapsed_cost(MOVES_PER_TURN);
+            self.world.enter_zone_at(&id, fresh, arrival)?;
+            cost
+        };
         if let Some(name) = name {
             campaign.names.insert(coord, name);
         }

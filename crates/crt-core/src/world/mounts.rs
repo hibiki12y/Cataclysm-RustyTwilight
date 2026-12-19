@@ -1,7 +1,9 @@
 //! A ridden animal remains a live monster. Its immutable spawn slot survives
 //! removals before it in the vector, and only this slot may share the player
-//! square. Other zones, vehicles and teleporters require dismounting first.
+//! square. Surface gates can move the pair together. Other transfers
+//! still require dismounting first.
 mod care;
+mod travel;
 pub use care::AnimalCare;
 pub(super) use care::Care;
 
@@ -33,6 +35,8 @@ pub(super) struct Mounts {
         skip_serializing_if = "Option::is_none"
     )]
     care: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    travel: bool,
     slot: Option<usize>,
 }
 
@@ -146,6 +150,7 @@ impl<'a> World<'a> {
             rules: hash.finish(),
             height,
             care: None,
+            travel: false,
             slot,
         });
         let previous = self.ridden_index().map(|i| {
@@ -208,7 +213,7 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn restore_mounts(&mut self, saved: Option<Mounts>) -> Result<()> {
-        let setup = |state: Mounts| (state.height, state.rules, state.care);
+        let setup = |state: Mounts| (state.height, state.rules, state.care, state.travel);
         ensure!(
             self.mounts.map(setup) == saved.map(setup),
             "changed animal mount rules"

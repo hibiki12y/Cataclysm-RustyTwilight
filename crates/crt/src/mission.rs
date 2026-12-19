@@ -681,6 +681,9 @@ impl Start<'_> {
                     if self.campaign_rules >= CampaignRules::AnimalCare {
                         game.world.enable_animal_care()?;
                     }
+                    if self.campaign_rules >= CampaignRules::MountedTravel {
+                        game.world.enable_mounted_travel()?;
+                    }
                 }
             }
             return Ok(game);

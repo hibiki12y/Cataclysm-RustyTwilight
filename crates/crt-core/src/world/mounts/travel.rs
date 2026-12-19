@@ -1,0 +1,102 @@
+//! A surface crossing moves the existing creature through the population
+//! ledger. Its arrival slot is local, while its loot, history and original
+//! assignment or spawn identity remain bound to its home map.
+use super::{Point, World};
+use crate::overmap::RegionCoord;
+use anyhow::{ensure, Context, Result};
+
+impl<'a> World<'a> {
+    pub fn enable_mounted_travel(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.animal_care_enabled()
+                && !self.mounted_travel_enabled()
+                && self.lifecycle_enabled()
+                && self.advanced_tactics_enabled(),
+            "mounted travel requires a new campaign with creature migration"
+        );
+        self.mounts.as_mut().expect("animal care").travel = true;
+        Ok(())
+    }
+
+    pub fn mounted_travel_enabled(&self) -> bool {
+        self.mounts.is_some_and(|m| m.travel)
+    }
+
+    /// Called for a single step through a campaign's surface gate. The
+    /// caller registers residents before paying the returned travel time.
+    /// Any refused landing leaves both maps and their populations unchanged.
+    pub fn ride_across_boundary(
+        &mut self,
+        id: &str,
+        destination: Option<Self>,
+        arrival: Point,
+    ) -> Result<u32> {
+        let i = self.ridden_index().context("no ridden animal")?;
+        let animal = &self.zombies[i];
+        ensure!(
+            self.mounted_travel_enabled()
+                && animal.webbed() == 0
+                && !self
+                    .map
+                    .assignment
+                    .as_ref()
+                    .is_some_and(|a| a.targets.contains(&animal.spawn_index)),
+            "cannot leave with this animal"
+        );
+        self.validate_mount()?;
+        let old = self.active_zone().to_owned();
+        let source = RegionCoord::from_zone_id(&old).context("not a surface region")?;
+        let target = RegionCoord::from_zone_id(id).context("not a surface region")?;
+        let map = destination
+            .as_ref()
+            .map(Self::map)
+            .or_else(|| self.zone_map(id))
+            .context("missing destination")?;
+        ensure!(
+            self.map.native.is_none()
+                && map.native.is_none()
+                && self.map.elevation() == 0
+                && map.elevation() == 0
+                && Self::surface_crossing((source, &self.map, self.player), (target, map, arrival)),
+            "not a neighboring surface gate"
+        );
+        let base = self.distance.cost(
+            self.map
+                .standing_cost(self.player)
+                .context("blocked departure")?,
+            map.standing_cost(arrival).context("blocked arrival")?,
+            false,
+        );
+        let cost = self.elapsed_cost(self.movement_cost(base, false, false));
+        let mut next = self.clone();
+        let mut mount = next.zombies.remove(i);
+        next.release_mount();
+        next.enter_zone_at(id, destination, arrival)?;
+        next.lifecycle
+            .as_mut()
+            .context("missing migration state")?
+            .migrate(&old, id, &mut mount);
+        let slot = mount.spawn_index;
+        let place = next.zombies.partition_point(|m| m.spawn_index < slot);
+        ensure!(
+            !next
+                .zombies
+                .get(place)
+                .is_some_and(|m| m.spawn_index == slot)
+                && !next.zombies.iter().any(|m| m.position == arrival),
+            "occupied arrival or animal slot"
+        );
+        mount.position = arrival;
+        next.zombies.insert(place, mount);
+        next.mounts.as_mut().expect("mounted travel").slot = Some(slot);
+        ensure!(next.can_ride_to(arrival), "unsafe landing for the animal");
+        next.validate_mount()?;
+        next.enter_monster_web(place);
+        *self = next;
+        Ok(cost)
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -59,17 +59,7 @@ impl Pursuit {
         if a.z != 0 || b.z != 0 {
             return false;
         }
-        use Direction::*;
-        [North, East, South, West].into_iter().any(|d| {
-            a.region.neighbor(d) == Some(b.region)
-                && match d {
-                    East => self.exit.x == src.width() - 1 && self.entry.x == 0,
-                    West => self.exit.x == 0 && self.entry.x == dst.width() - 1,
-                    North => self.exit.y == 0 && self.entry.y == dst.height() - 1,
-                    South => self.exit.y == src.height() - 1 && self.entry.y == 0,
-                    _ => false,
-                }
-        })
+        World::surface_crossing((a.region, src, self.exit), (b.region, dst, self.entry))
     }
 }
 fn gap(a: Point, b: Point) -> u16 {
@@ -102,6 +92,25 @@ fn habitat(map: &Map<'_>, actor: &Monster<'_>, at: Point) -> bool {
 }
 
 impl<'a> World<'a> {
+    /// A gate joins opposite edges. Valley, building and frontier maps
+    /// can differ in size, so the two transverse coordinates need not match.
+    pub(in crate::world) fn surface_crossing(
+        (from, src, exit): (crate::overmap::RegionCoord, &Map, Point),
+        (to, dst, entry): (crate::overmap::RegionCoord, &Map, Point),
+    ) -> bool {
+        use Direction::*;
+        [North, East, South, West].into_iter().any(|d| {
+            from.neighbor(d) == Some(to)
+                && match d {
+                    East => exit.x == src.width() - 1 && entry.x == 0,
+                    West => exit.x == 0 && entry.x == dst.width() - 1,
+                    North => exit.y == 0 && entry.y == dst.height() - 1,
+                    South => exit.y == src.height() - 1 && entry.y == 0,
+                    _ => false,
+                }
+        })
+    }
+
     pub(in crate::world) fn cancel_pursuits(&mut self) {
         if let Some(s) = self.lifecycle.as_mut() {
             s.pursuits.clear();

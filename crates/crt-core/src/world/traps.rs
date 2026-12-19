@@ -351,7 +351,22 @@ impl<'a> World<'a> {
     pub(super) fn on_player_trap(&mut self) {
         // BN's movement-only field pass handles slipping. Web contact
         // occurs after traps, on the square where the survivor ended up.
-        self.resolve_player_trap();
+        if let Some(i) = self
+            .ridden_index()
+            .filter(|_| self.mounted_travel_enabled())
+        {
+            // game::place_player puts the mount on the trap. A telepad
+            // can move the animal away, in which case the rider stays here.
+            self.resolve_monster_trap(i, self.elapsed_moves);
+            if self
+                .ridden_animal()
+                .is_some_and(|m| m.position != self.player)
+            {
+                self.release_mount();
+            }
+        } else {
+            self.resolve_player_trap();
+        }
         if self.hp > 0 {
             self.enter_player_web();
         }

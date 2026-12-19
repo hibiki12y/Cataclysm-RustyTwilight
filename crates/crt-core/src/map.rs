@@ -79,7 +79,7 @@ pub enum Distance {
 }
 
 impl Distance {
-    fn cost(self, start: u16, end: u16, diagonal: bool) -> u32 {
+    pub(crate) fn cost(self, start: u16, end: u16, diagonal: bool) -> u32 {
         // map::combined_movecost multiplies before dividing, including on odd sums.
         let factor = if diagonal && self == Self::Circular {
             71

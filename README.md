@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.108.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.109.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1207,6 +1207,17 @@ cargo run --quiet --locked -- --load prototype-v108.json --replay ''
 
 Defeat the prototype at the scene to recover its I/O recorder. Pick up the recorder and take it back to the issuer to finish the job.
 
+## Ride Daisy into town
+
+Run `python3 crates/scripts/demo-worlds.py demo` first. Bring the clay back with Eddie. Fit Daisy's saddle near the eastern exit, mount her and cross into town.
+
+```sh
+cargo run --quiet --locked -- --import-bn demo/rider.sav --quest-id MISSION_ISHERWOOD_EDDIE_3 --seed 42 --replay '"a."f.adg>>>>>>>>"c._8h_8msd' --save rider-v109.json
+cargo run --quiet --locked -- --load rider-v109.json --replay a
+```
+
+Load the save and press **A** to ride her back into the valley.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -1698,7 +1709,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.108.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.109.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

@@ -35,7 +35,7 @@ pub(super) fn origin<'a>(
 impl Lifecycle {
     /// Called after both endpoints are clear. The living actor, all prior
     /// transformations and previous revival counts move as one.
-    fn migrate(&mut self, from: &str, to: &str, actor: &mut Monster<'_>) {
+    pub(in crate::world) fn migrate(&mut self, from: &str, to: &str, actor: &mut Monster<'_>) {
         let source = self.zones.get_mut(from).expect("source population");
         let prior = actor.spawn_index;
         let home = source.visitors.remove(&prior).unwrap_or_else(|| Origin {
@@ -108,7 +108,12 @@ impl<'a> World<'a> {
                     self.advanced_tactics_enabled()
                         && home.zone != *dest
                         && (VISITOR..2 * VISITOR).contains(&slot)
-                        && home.slot < VISITOR
+                        && (home.slot < VISITOR
+                            || (self.mounted_travel_enabled()
+                                && home.slot >= super::super::community::events::PET_SLOT
+                                && crate::overmap::RegionCoord::from_zone_id(&home.zone)
+                                    .is_some()
+                                && crate::overmap::RegionCoord::from_zone_id(dest).is_some()))
                         && state
                             .zones
                             .get(&home.zone)
@@ -126,10 +131,20 @@ impl<'a> World<'a> {
                             .as_ref()
                             .is_some_and(|s| s.targets.contains(&home.slot))
                     })
-                    .and_then(|map| map.zombies.get(home.slot))
+                    .and_then(|map| {
+                        map.zombies
+                            .binary_search_by_key(&home.slot, |m| m.spawn_index)
+                            .ok()
+                            .map(|index| &map.zombies[index])
+                    })
                     .context("unknown migrant source")?;
                 ensure!(
-                    original.spawn_index == home.slot,
+                    original.spawn_index == home.slot
+                        && (home.slot < VISITOR
+                            || original
+                                .mission_pet
+                                .as_ref()
+                                .is_some_and(|p| p.at >= home.born && original.is_animal_mount())),
                     "changed native spawn order"
                 );
                 let mut actor = original.clone();
@@ -146,6 +161,8 @@ impl<'a> World<'a> {
         for (id, actors) in incoming {
             let dest = maps.get_mut(id).context("unknown migration destination")?;
             dest.zombies.extend(actors);
+            // Mission animals have high, stable slots above all visitors.
+            dest.zombies.sort_unstable_by_key(|m| m.spawn_index);
         }
         Ok(deployed)
     }

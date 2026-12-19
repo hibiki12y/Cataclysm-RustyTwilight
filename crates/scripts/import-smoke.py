@@ -46,6 +46,11 @@ CASES = {
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
     "mounts": ("_6md", "@gd_2d", ["--seed", "42"]),
     "taming": ("_6t_6h_6m_2d_8", "h_8h_8m", ["--seed", "42"]),
+    "rider": (
+        '"a."f.adg>>>>>>>>"c._8h_8msd',
+        "a",
+        ["--quest-id", "MISSION_ISHERWOOD_EDDIE_3", "--seed", "42"],
+    ),
 }
 
 
@@ -126,6 +131,38 @@ def check_tailor(initial, continued):
             and report["work_report"]["repair"]["outcome"] == result
         ):
             raise RuntimeError(f"hoodie was not {result}")
+
+
+def check_mounted_travel(initial, continued):
+    """Eddie's cow and the fitted tack have one identity on both maps."""
+    before = None
+    for state, zone in [(initial, "frontier/1/0"), (continued, "valley")]:
+        pets = state["mission_pets"]
+        ridden = [m for m in state["monsters"] if m.get("ridden")]
+        if not (
+            state["active_zone"] == zone
+            and len(pets) == len(ridden) == 1
+            and pets[0]["name"] == "Daisy"
+            and ridden[0]["position"] == state["player"]
+            and ridden[0]["saddled"]
+            and ridden[0]["animal_care"]["removable"]
+        ):
+            raise RuntimeError(f"lost the mounted quest animal in {zone}")
+        cow = ridden[0]
+        care = cow["animal_care"]
+        identity = (
+            cow["combat_status"]["origin"],
+            cow["hp"],
+            care["tack_id"],
+            care["weight_mg"],
+        )
+        if (
+            identity[0][0] != "valley"
+            or identity[2] is None
+            or before not in (None, identity)
+        ):
+            raise RuntimeError("animal origin, health, saddle or weight changed")
+        before = identity
 
 
 def check_world(binary, data, directory, source):
@@ -289,6 +326,8 @@ def check_world(binary, data, directory, source):
             and continued["injuries"]["parts"]["arm_l"]["wound_seconds"] < 55
         ):
             raise RuntimeError("treatment or imported disease timers changed")
+    if name == "rider":
+        check_mounted_travel(initial, continued)
     if name == "taming":
         horse = initial["monsters"][0]
         before = horse["animal_care"]

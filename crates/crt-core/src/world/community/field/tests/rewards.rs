@@ -367,6 +367,9 @@ fn mission_rewards_allow_riding_a_real_unsaddled_animal() {
     initial.enable_web_fields().unwrap();
     initial.enable_animal_mounts(175).unwrap();
     initial.enable_animal_care().unwrap();
+    initial.enable_monster_tactics().unwrap();
+    initial.enable_advanced_tactics().unwrap();
+    initial.enable_mounted_travel().unwrap();
     let mut w = initial.clone();
     w.interact_npc(1, NpcAction::Accept).unwrap();
     turn_in(&mut w, "clay_lump", 1000);
@@ -397,7 +400,33 @@ fn mission_rewards_allow_riding_a_real_unsaddled_animal() {
     assert!(cow.saddled());
     assert_eq!(cow.pet_name(), Some("Daisy"));
     assert_eq!(w.animal_care(cow).unwrap().tack_id, Some(tack));
+    // Daisy was awarded on an older map. A newer region has no native
+    // slot for the cow and must regenerate her from the original quest.
+    let fresh = || {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":[".....",".....","....."],"fill_ter":"t_floor"}))
+                .unwrap();
+        World::new(spec.build(&data().data).unwrap(), Point { x: 2, y: 1 }).unwrap()
+    };
+    let reload = |w: &World<'static>| {
+        let mut restored = initial.clone();
+        restored
+            .restore_snapshot(&w.snapshot().unwrap(), |_| Ok(fresh()))
+            .unwrap();
+        assert_eq!(bytes(&restored), bytes(w));
+        restored
+    };
+    assert_eq!(at.y, 0);
+    let cost = w
+        .ride_across_boundary("frontier/0/-1", Some(fresh()), Point { x: 2, y: 2 })
+        .unwrap();
+    w.advance_travel(cost).unwrap();
+    let mut w = reload(&w);
+    assert_eq!(w.ridden_animal().unwrap().pet_name(), Some("Daisy"));
+    let cost = w.ride_across_boundary("valley", None, at).unwrap();
+    w.advance_travel(cost).unwrap();
+    let mut w = reload(&w);
     w.dismount_animal(back).unwrap();
     w.toggle_animal_tack(direction).unwrap();
-    assert_eq!(resume(&w, &initial).instance(tack).unwrap().position, None);
+    assert_eq!(reload(&w).instance(tack).unwrap().position, None);
 }

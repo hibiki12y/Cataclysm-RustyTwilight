@@ -289,3 +289,58 @@ fn animal_care_panel_tracks_food_skill_weight_and_remounted_tack() {
         replay.mission.world.elapsed_moves()
     );
 }
+
+/// Ride through the real valley and city gates with the normal direction
+/// keys. Check the return hint, animal identity and replayed elapsed time.
+#[test]
+fn mounted_travel_uses_the_same_exit_keys_in_the_valley_and_city() {
+    use crt_core::Direction::{East, West};
+    let mut game = campaign(None);
+    game.replay("aeddvag>>>>>>>>").unwrap();
+    let gate = game.mission.region_exit(East).unwrap();
+    let west = gate.neighbor(West).unwrap();
+    let world = &mut game.mission.world;
+    assert_eq!(world.player(), gate);
+    world.practice("survival", 100_000, 1);
+    assert!(world.skill("survival") >= 1);
+    for name in ["cattlefodder", "horse_tack"] {
+        let id = world.place_single_by_id(west, name).unwrap();
+        assert!(matches!(
+            world.apply(crt_core::Action::Pickup(id)),
+            Outcome::PickedUp(_)
+        ));
+    }
+    world.spawn_monster(west, "mon_horse").unwrap();
+    let start = game.mission;
+    let mut game = Session::new(start.clone());
+    game.replay("_4t_4h_4md").unwrap();
+    assert_eq!(game.mission.world.player(), gate);
+    let hp = game.mission.world.ridden_animal().unwrap().hp;
+    game.key('d').unwrap();
+    assert_eq!(game.mission.world.active_zone(), "frontier/1/0");
+    screens(&game, |lang, screen| {
+        assert!(screen.contains(lang.text("탑승 중", "Riding")), "{screen}");
+        assert!(
+            screen.contains(lang.text("[A] ← 황혼 계곡", "[A] ← Dusk Valley")),
+            "{screen}"
+        );
+    });
+    game.key('a').unwrap();
+    let mut replay = Session::new(start);
+    replay.replay(game.commands()).unwrap();
+    for session in [&game, &replay] {
+        let world = &session.mission.world;
+        let mount = world.ridden_animal().unwrap();
+        assert_eq!(world.active_zone(), "valley");
+        assert_eq!(
+            (mount.kind.id(), mount.hp, mount.position),
+            ("mon_horse", hp, gate)
+        );
+        assert!(mount.saddled());
+        assert_eq!(world.monster_origin(mount).0, "valley");
+    }
+    assert_eq!(
+        game.mission.world.elapsed_moves(),
+        replay.mission.world.elapsed_moves()
+    );
+}

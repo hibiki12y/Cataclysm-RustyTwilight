@@ -37,8 +37,8 @@ def character(path, position=(2400, 2400, 0), monsters=(), turn=0, **traits):
         int_max=8,
         per_max=8,
         stamina=8000,
-        **traits,
     )
+    player.update(traits)
     write(path, dict(turn=turn, player=player, active_monsters=monsters))
 
 
@@ -85,6 +85,21 @@ def survivors(root):
         magic=dict(mana=613, spellbook=[dict(id="magic_missile", xp=5332)]),
     )
 
+    # The 1,000 requested lumps arrive loose. Step off the starting
+    # square and back to collect the overflow before heading to the gate.
+    character(
+        root / "rider.sav",
+        turn=43200,
+        name="Rider",
+        str_max=16,
+        dex_max=14,
+        per_max=10,
+        stamina=10000,
+        skills={"survival": 4, "melee": 10, "bashing": 10, "dodge": 10},
+        worn=[item("backpack"), item("jacket_leather")],
+        weapon=item("bat_metal_bolted"),
+        inv=[item("horse_tack")] + [item("clay_lump") for _ in range(1000)],
+    )
     character(
         root / "tailor.sav",
         turn=90062,
