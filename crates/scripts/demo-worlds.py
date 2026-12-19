@@ -382,19 +382,20 @@ def shield(world):
     submap(world, 0, 0)
 
 
+def effect(name, duration, intensity=1, bp="num_bp", index=12):
+    return {
+        str(index): dict(
+            eff_type=name,
+            bp=bp,
+            duration=duration,
+            intensity=intensity,
+            start_turn=1234,
+        )
+    }
+
+
 def effects(world):
     """An adjacent zombie stays visible during blindness but cannot act while stunned."""
-
-    def effect(name, duration, intensity=1, bp="num_bp", index=12):
-        return {
-            str(index): dict(
-                eff_type=name,
-                bp=bp,
-                duration=duration,
-                intensity=intensity,
-                start_turn=1234,
-            )
-        }
 
     monster = dict(
         typeid="mon_zombie",
@@ -451,6 +452,47 @@ def symptoms(world):
         },
     )
     submap(world)
+
+
+def last_filter(world):
+    """Spend the final gas mask charge while a separate hood protects the eyes."""
+    character(
+        world / "test.sav",
+        (5, 5, 0),
+        turn=43200,
+        worn=[item("mask_gas", charges=1), item("hood_fsurvivor")],
+    )
+    submap(world, 0, 0, fields=[5, 5, ["fd_fungal_haze", 1, 0]])
+
+
+def fungus(world):
+    """Haze converts the ant while fungicidal gas harms a stunned fungal zombie."""
+
+    character(
+        world / "test.sav",
+        (5, 5, 0),
+        turn=43200,
+        worn=[item("backpack")],
+        inv=[item("antifungal", charges=5), item("fungicide", charges=400)],
+        effects=dict(
+            fungus=effect("fungus", 3601), spores=effect("spores", 540, 2, "torso", 0)
+        ),
+        monsters=[
+            dict(typeid="mon_ant", pos_abs=[2, 2, 0], hp=17, speed=100),
+            dict(
+                typeid="mon_zombie_fungus",
+                pos_abs=[8, 8, 0],
+                hp=60,
+                effects=dict(stunned=effect("stunned", 20)),
+            ),
+        ],
+    )
+    submap(
+        world,
+        0,
+        0,
+        fields=[2, 2, ["fd_fungal_haze", 1, 0], 8, 8, ["fd_fungicidal_gas", 2, 0]],
+    )
 
 
 def parasites(world):
@@ -1198,6 +1240,8 @@ def main():
         effects(dest / "effects")
         illness(dest / "illness")
         modifiers(dest / "modifiers")
+        fungus(dest / "fungus")
+        last_filter(dest / "mask")
         parasites(dest / "parasites")
         symptoms(dest / "symptoms")
         shield(dest / "shield")

@@ -337,6 +337,7 @@ impl World<'_> {
             return moves;
         }
         let period = if self.needs().is_some_and(Needs::needs_symptom_checks)
+            || self.fungal_symptoms_at(self.elapsed_moves / u64::from(MOVES_PER_TURN))
             || self.timed_symptoms_at(self.elapsed_moves / u64::from(MOVES_PER_TURN))
         {
             MOVES_PER_TURN
@@ -362,7 +363,7 @@ impl World<'_> {
 
     /// Return the interruption cost for a paid action. A long wait or
     /// activity handles interruptions at each scheduling boundary instead.
-    pub(super) fn advance_needs(&mut self, start: u64) -> u32 {
+    pub(super) fn advance_needs(&mut self, start: u64, per_turn_stamina: bool) -> u32 {
         if self.hp == 0 || self.needs.is_none() {
             return 0;
         }
@@ -372,7 +373,7 @@ impl World<'_> {
         let seconds = (self.elapsed_moves / u64::from(MOVES_PER_TURN)
             - start / u64::from(MOVES_PER_TURN)) as u32;
         if seconds > 0 && self.parasites_enabled() {
-            delay = self.advance_symptoms(start);
+            delay = self.advance_symptoms(start, per_turn_stamina);
             if self.hp == 0 {
                 return 0;
             }

@@ -50,14 +50,14 @@ pub use combat::{
 };
 pub use disease::Disease;
 pub use environment::{
-    BodyTemperature, Exposure, RadiationProtection, RadiationReading, Scan, ThermalClothing,
-    ThermalPart,
+    BodyTemperature, EnvironmentalProtection, Exposure, FungalInfection, RadiationProtection,
+    RadiationReading, Scan, ThermalClothing, ThermalPart,
 };
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
-    BatteryState, FoodState, FoodStorage, FoodTemperature, Freshness, GunCondition, GunEvent,
-    GunFailure, GunModDamage, GunModFailure, GunModKit, GunModOdds, Item, ItemInstance,
-    LiquidStack, RangedWeaponState, WaterPurification, WeaponCondition,
+    BatteryState, FoodState, FoodStorage, FoodTemperature, Freshness, FungicideTaste, GasMask,
+    GunCondition, GunEvent, GunFailure, GunModDamage, GunModFailure, GunModKit, GunModOdds, Item,
+    ItemInstance, LiquidStack, RangedWeaponState, WaterPurification, WeaponCondition,
 };
 pub use lifecycle::{ButcheryReport, Corpse, HordeSighting};
 pub use magic::{
@@ -341,6 +341,7 @@ pub struct World<'a> {
     environment: Option<environment::Environment>,
     traps: Option<traps::State>,
     radiation_gear: bool,
+    filter_gear: bool,
     shield_gear: bool,
     gun_mods_enabled: bool,
     fist_gear: bool,
@@ -416,6 +417,7 @@ impl<'a> World<'a> {
             environment: None,
             traps: None,
             radiation_gear: false,
+            filter_gear: false,
             shield_gear: false,
             gun_mods_enabled: false,
             fist_gear: false,
@@ -961,7 +963,7 @@ impl<'a> World<'a> {
         self.advance_mutation_powers(start);
         #[cfg(feature = "lua")]
         self.lua_item_ticks(turns);
-        self.advance_stamina(result, cost, turns, load, reach);
+        let per_turn_stamina = self.advance_stamina(result, cost, turns, load, reach);
         #[cfg(feature = "lua")]
         self.lua_rpg_clock(start);
         // The breaking blow still uses the weapon's original damage, time,
@@ -980,14 +982,14 @@ impl<'a> World<'a> {
             self.advance_zombies(elapsed);
         }
         self.retire_buffs();
-        self.retire_combat_conditions();
         self.use_oxygen(turns);
         self.advance_environment(start);
+        self.retire_combat_conditions();
         self.advance_lifecycle(start, false);
         self.advance_hordes(start);
         self.advance_settlement(start);
         self.spend_lamp_power(elapsed);
-        let symptom_delay = self.advance_needs(start);
+        let symptom_delay = self.advance_needs(start, per_turn_stamina);
         self.advance_settlements(start);
         if self.vehicle_hazards_enabled() {
             self.release_dead_riders();

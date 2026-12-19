@@ -3,6 +3,7 @@
 
 mod fields;
 mod hazards;
+pub use hazards::FungalInfection;
 mod physiology;
 mod radiation;
 pub use radiation::{RadiationProtection, RadiationReading, Scan};
@@ -17,7 +18,7 @@ use super::{
 use crate::{random::Random, Calendar, FieldKind, Point, Weather, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use fields::Fields;
-pub use physiology::Exposure;
+pub use physiology::{EnvironmentalProtection, Exposure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -28,7 +29,7 @@ const MINUTE: u64 = 60 * SECOND;
 #[serde(deny_unknown_fields)]
 pub(super) struct Environment {
     #[serde(skip)]
-    calendar: Calendar,
+    pub(super) calendar: Calendar,
     #[serde(skip)]
     pub(super) seed: u64,
     #[serde(skip)]
@@ -160,7 +161,7 @@ impl World<'_> {
                 .as_ref()
                 .and_then(|e| e.hazards.as_ref())
                 .is_some_and(hazards::Hazards::corroding);
-            let tick = if occupied || radiation || corroding {
+            let tick = if occupied || radiation || corroding || self.inhaled_at(previous * SECOND) {
                 previous + 1
             } else {
                 (previous / 60 + 1) * 60
@@ -173,6 +174,12 @@ impl World<'_> {
             }
             if occupied && self.hp > 0 {
                 self.breathe(tick);
+            }
+            if !self.items.expiring_filters.is_empty() {
+                self.expire_filters();
+            }
+            if tick <= end {
+                self.inhaled_poison_turn(tick);
             }
             let hazards = self.hazard_fields_enabled();
             if hazards {
@@ -314,6 +321,7 @@ impl World<'_> {
             abilities,
             e.hazards.is_some(),
             self.trap_scripts_enabled(),
+            self.fungal_monsters_enabled(),
         )?;
         for (id, fields) in &saved.parked {
             fields.validate(
@@ -321,6 +329,7 @@ impl World<'_> {
                 abilities,
                 e.hazards.is_some(),
                 self.trap_scripts_enabled(),
+                self.fungal_monsters_enabled(),
             )?;
         }
         self.environment = Some(Environment {

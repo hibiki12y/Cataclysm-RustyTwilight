@@ -170,7 +170,7 @@ impl World<'_> {
         }
     }
 
-    fn change_stamina(&mut self, delta: i32) {
+    pub(super) fn change_stamina(&mut self, delta: i32) {
         let maximum = self.stamina_max();
         let s = self.survivor.as_mut().expect("native survivor");
         s.stamina = s.stamina.saturating_add_signed(delta).min(maximum);
@@ -180,18 +180,20 @@ impl World<'_> {
         }
     }
 
-    fn harmful_cough(&mut self, state: &mut EffectSymptoms, turn: u64) {
-        state.last_harmful_cough = turn;
+    /// Fungal and timed effects each have their own random stream.
+    /// Return whether a cough at low stamina injured the torso.
+    pub(super) fn harmful_cough(&mut self, rolls: &mut Random) -> bool {
         let amount = self.stamina_max() / 20;
         let before = self.survivor.expect("native survivor").stamina;
         self.change_stamina(-(amount as i32));
         if before < amount
-            && state.rolls.below(u64::from(amount)) < u64::from(amount - before)
-            && state.rolls.below(6) == 0
+            && rolls.below(u64::from(amount)) < u64::from(amount - before)
+            && rolls.below(6) == 0
         {
             self.effect_hurt(BodyPart::Torso, 1, false);
-            state.last_hurt_turn = turn;
+            return true;
         }
+        false
     }
 
     /// Skip symptom-free seconds. Recovery follows the saved calendar,
@@ -281,13 +283,91 @@ impl World<'_> {
         coughing
     }
 
-    fn apply_symptom(&mut self, event: Event, state: &mut EffectSymptoms, p: &mut Infestation) {
+    // Inhaled effects also occur in new campaigns with no imported symptom
+    // tracker. The injury is the same in both cases. Only the timestamps
+    // belong to the imported patient.
+    fn apply_injury_pulse(&mut self, event: Event, state: Option<&mut EffectSymptoms>) {
         let Event {
             pulse,
             amount,
             part,
             turn,
+            ..
+        } = event;
+        if pulse.kind == Symptom::Pain {
+            let before = self.injuries().expect("injuries enabled").pain();
+            let amount = pulse.bounded(i32::from(before), amount);
+            if amount < 0 || !self.has_mutation("NOPAIN") {
+                self.spell_pain(-i64::from(amount));
+                if let Some(state) = state.filter(|_| amount > 0) {
+                    state.last_pain_turn = turn;
+                }
+            }
+        } else {
+            debug_assert_eq!(pulse.kind, Symptom::Damage);
+            self.effect_hurt(part, amount, true);
+            if let Some(state) = state.filter(|_| amount > 0) {
+                state.last_hurt_turn = turn;
+            }
+        }
+    }
+
+    /// Resolve both poisons after this second's contact. Separate streams
+    /// keep an ordinary patient's rolls identical after crossing a threshold.
+    pub(super) fn inhaled_poison_turn(&mut self, turn: u64) {
+        let start = (turn - 1) * SECOND;
+        if self.hp == 0 || !self.inhaled_at(start) {
+            return;
+        }
+        let when = self
+            .environment
+            .as_ref()
+            .expect("environment")
+            .calendar
+            .seconds(turn * SECOND);
+        let data = self.map.catalog();
+        let mut state = self.needs().and_then(|n| n.effect_symptoms);
+        let mut pulses = Vec::new();
+        for (kind, effect) in self.inhaled_modifiers_at(start) {
+            let stream = if kind == crate::CombatCondition::Poisoned {
+                u64::MAX
+            } else {
+                u64::MAX - 1
+            };
+            let mut rolls = self.field_rolls(turn, crate::FieldKind::FungicidalGas, stream);
+            for rule in &data.gas_rule(kind).expect("gas rule").symptoms {
+                let pulse = rule.at(1, effect.resisted);
+                if !matches!(pulse.kind, Symptom::Pain | Symptom::Damage) {
+                    continue;
+                }
+                let scale = if pulse.sizing { self.size_factor() } else { 1. };
+                if let Some(amount) = pulse.draw(when, scale, &mut rolls) {
+                    pulses.push(Event {
+                        pulse,
+                        amount,
+                        part: BodyPart::Torso,
+                        turn,
+                        strong: false,
+                    });
+                }
+            }
+        }
+        for event in pulses {
+            self.apply_injury_pulse(event, state.as_mut());
+            if self.hp == 0 {
+                break;
+            }
+        }
+        self.needs.as_mut().expect("fungal patient").effect_symptoms = state;
+    }
+
+    fn apply_symptom(&mut self, event: Event, state: &mut EffectSymptoms, p: &mut Infestation) {
+        let Event {
+            pulse,
+            amount,
+            turn,
             strong,
+            ..
         } = event;
         use Symptom::*;
         let n = self.needs.as_mut().expect("native patient");
@@ -305,22 +385,7 @@ impl World<'_> {
                 }
             }
             Fatigue if !n.sleeping => n.fatigue = change(n.fatigue).max(0),
-            Pain => {
-                let before = self.injuries().expect("native injuries").pain();
-                let amount = pulse.bounded(i32::from(before), amount);
-                if amount < 0 || !self.has_mutation("NOPAIN") {
-                    self.spell_pain(-i64::from(amount));
-                    if amount > 0 {
-                        state.last_pain_turn = turn;
-                    }
-                }
-            }
-            Damage => {
-                self.effect_hurt(part, amount, true);
-                if amount > 0 {
-                    state.last_hurt_turn = turn;
-                }
-            }
+            Pain | Damage => self.apply_injury_pulse(event, Some(state)),
             Sleep if !n.sleeping && state.pending_sleep_seconds == 0 && amount > 0 => {
                 if !self.is_riding() && self.boarded_vehicle().is_none() {
                     state.pending_sleep_seconds = (amount as u32).min(86400);
@@ -333,7 +398,10 @@ impl World<'_> {
             }
             Cough if p.cough_suppress_seconds == 0 => {
                 if pulse.harmful {
-                    self.harmful_cough(state, turn);
+                    state.last_harmful_cough = turn;
+                    if self.harmful_cough(&mut state.rolls) {
+                        state.last_hurt_turn = turn;
+                    }
                 }
                 self.cough(p, turn);
             }

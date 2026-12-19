@@ -260,6 +260,7 @@ impl Display<'_, '_> {
             FieldKind::NuclearGas => ("fd_nuke_gas", "☢", AMBER),
             FieldKind::Web => ("fd_web", "}", WHITE),
             FieldKind::FungalHaze => ("fd_fungal_haze", "≋", AQUA),
+            FieldKind::FungicidalGas => ("fd_fungicidal_gas", "8", WHITE),
             FieldKind::Acid => ("fd_acid", "5", AQUA),
             FieldKind::Electricity => ("fd_electricity", "9", AMBER),
             FieldKind::Water => ("fd_water", "~", AQUA),
@@ -267,7 +268,9 @@ impl Display<'_, '_> {
             FieldKind::Fog => ("fd_fog", "~", WHITE),
         };
         let mut mask = 0;
-        if self.atlas.connected(id) {
+        if self.atlas.connected(id)
+            || (kind == FieldKind::FungicidalGas && self.atlas.connected("fd_tear_gas"))
+        {
             for (i, dir) in SIDES.into_iter().enumerate() {
                 if pos
                     .neighbor(dir)
@@ -278,10 +281,16 @@ impl Display<'_, '_> {
                 }
             }
         }
-        if !self
+        let mut drawn = self
             .atlas
-            .draw(&mut self.canvas, id, square, variant(pos), mask)?
-        {
+            .draw(&mut self.canvas, id, square, variant(pos), mask)?;
+        // BN's field definition uses tear gas as the fallback for older tilesets.
+        if !drawn && kind == FieldKind::FungicidalGas {
+            drawn = self
+                .atlas
+                .draw(&mut self.canvas, "fd_tear_gas", square, variant(pos), mask)?;
+        }
+        if !drawn {
             self.center(square, 1, glyph, color)?;
         }
         for i in 0..i32::from(level) {

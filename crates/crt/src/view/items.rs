@@ -213,8 +213,7 @@ impl View {
             lines[1] = self.paint(AMBER, line(&q));
             lines[2] = self.paint(WATER, line(help));
         }
-        // Reserve one line for contents or battery controls without changing
-        // pages as the cursor moves.
+        // Keep the page stable across containers, masks, shields and batteries.
         let show_details = menu.pour_from.is_some()
             || world.equipment_blocks_enabled()
                 && items
@@ -225,6 +224,7 @@ impl View {
                     .item_definition(it.kind)
                     .is_some_and(|def| def.container.is_some())
                     || (power_controls && world.battery(it.id).is_some())
+                    || world.gas_mask(it.id).is_some()
             });
         // Keep the page stable when moving between a meal, a drink and
         // equipment. A serving can expose two effect lines or a safety warning.
@@ -542,7 +542,39 @@ impl View {
                 .and_then(|it| self.liquid_label(&session.mission, it.id))
                 .unwrap_or_default();
             if menu.pour_from.is_none() && !menu.editing && !menu.aiming {
-                if let Some(shield) = selected
+                if let Some((it, mask)) = selected.and_then(|it| Some((it, world.gas_mask(it.id)?)))
+                {
+                    let preview;
+                    let status = if mask.active && it.equipped {
+                        tr("필터 사용 중", "Filter in use")
+                    } else if mask.active {
+                        tr("필터 준비됨  착용 시 작동", "Filter ready  Wear to use")
+                    } else if world.tool_charges(it.id) == Some(0) {
+                        tr("필터 소진", "Filter empty")
+                    } else if !nearby
+                        && !session.mission.phase.finished()
+                        && world.can_prepare_gas_mask(it.id)
+                    {
+                        let action = tr("A 필터 준비", "A prepare filter");
+                        match world
+                            .item_definition(it.kind)
+                            .map(|def| def.charges_per_use)
+                        {
+                            Some(cost) if cost > 0 => {
+                                preview = format!("{action}   {} −{cost}", tr("잔량", "Charges"));
+                                &preview
+                            }
+                            _ => action,
+                        }
+                    } else {
+                        tr("필터 미준비", "Filter off")
+                    };
+                    contents = format!(
+                        "{status}   {} {}/100",
+                        tr("흡수", "Absorbed"),
+                        mask.absorbed
+                    );
+                } else if let Some(shield) = selected
                     .filter(|it| {
                         world.equipment_blocks_enabled()
                             && it.equipped

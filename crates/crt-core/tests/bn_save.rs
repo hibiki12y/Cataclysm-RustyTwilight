@@ -1029,9 +1029,15 @@ fn imported_effects_keep_distinct_clocks_across_a_snapshot() {
     use crt_core::{FieldKind, ThermalPart};
     let source = BnSave::parse(&encoded(afflicted()), data()).unwrap();
     assert!(source.includes_imported_effects());
-    for prefix in ["Corrosion intensity", "Fungal infection"] {
-        assert!(source.warnings().iter().any(|s| s.starts_with(prefix)));
-    }
+    assert!(source.has_fungal_duration());
+    assert!(source
+        .warnings()
+        .iter()
+        .any(|s| s.starts_with("Corrosion intensity")));
+    assert!(!source
+        .warnings()
+        .iter()
+        .any(|s| s.starts_with("Fungal infection")));
     assert!(!source
         .warnings()
         .iter()
@@ -1075,6 +1081,8 @@ fn imported_effects_keep_distinct_clocks_across_a_snapshot() {
     assert_eq!(restored.corrosion_seconds(ThermalPart::FootR), 21);
     assert_eq!(restored.exposure().unwrap().fungal_penalty, 10);
     let mut wrong = serde_json::to_value(restored.snapshot().unwrap()).unwrap();
+    assert_eq!(wrong["imported_effects"]["fungus"], 3);
+    assert_eq!(wrong["imported_effects"]["fungus_seconds"], 123);
     wrong["imported_effects"]["shared"]["blind"] = json!(1);
     let wrong = serde_json::from_value(wrong).unwrap();
     assert!(start()
@@ -1322,3 +1330,9 @@ mod modifiers;
 
 #[path = "bn_save/parasites.rs"]
 mod parasites;
+
+#[path = "bn_save/fungal_patients.rs"]
+mod fungal_patients;
+
+#[path = "bn_save/spore_routes.rs"]
+mod spore_routes;

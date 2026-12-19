@@ -234,7 +234,7 @@ impl World<'_> {
                     {
                         true
                     }
-                    Mouth => self.map.catalog().mask(item).is_some(),
+                    Mouth => self.respirator(item).is_some(),
                     region => region.covered(stats, self.shield_side()),
                 };
                 if !worn {

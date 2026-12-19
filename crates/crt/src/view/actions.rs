@@ -198,9 +198,13 @@ impl Language {
                 if carried && world.ranged_enabled() {
                     actions.push(('@', tr("던지기", "Throw")));
                 }
-                if carried && world.gun_mods_enabled() && !mission.phase.finished() {
+                if carried && !mission.phase.finished() {
                     let rows = game.menu.rows(world, game.mode);
-                    if let Some(it) = game.menu.index(&rows).map(|index| rows[index]) {
+                    let selected = game.menu.index(&rows).map(|index| rows[index]);
+                    if selected.is_some_and(|it| world.can_prepare_gas_mask(it.id)) {
+                        actions.push(('a', tr("필터 준비", "Prepare filter")));
+                    }
+                    if let Some(it) = selected.filter(|_| world.gun_mods_enabled()) {
                         if world.gun_mods(it.id).next().is_some()
                             && world.weapon_instance() == Some(it.id)
                         {

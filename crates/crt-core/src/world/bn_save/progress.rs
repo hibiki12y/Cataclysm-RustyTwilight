@@ -166,7 +166,7 @@ impl Progress {
             ensure!(valid_id(&module.id), "invalid BN implant id");
             let Some(b) = data
                 .bionic(&module.id)
-                .filter(|b| data.surgical_bionic(b) || b.food_parasite_immune)
+                .filter(|b| data.surgical_bionic(b) || b.food_parasite_immune || b.taste_blocker())
             else {
                 warnings.insert("Unsupported bionic modules were omitted.".into());
                 continue;
@@ -188,7 +188,7 @@ impl Progress {
                     }
                 }
             }
-            if module.powered && data.surgical_switch(b) {
+            if module.powered && (data.surgical_switch(b) || b.taste_blocker()) {
                 result.active.insert(module.id.clone());
             } else if module.powered || module.ammo_count != 0 {
                 warnings.insert("Some bionic activation or ammunition states were reset.".into());

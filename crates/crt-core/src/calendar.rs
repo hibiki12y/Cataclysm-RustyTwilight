@@ -84,7 +84,7 @@ impl Calendar {
         self.season_days
     }
 
-    fn seconds(self, moves: u64) -> u64 {
+    pub(crate) fn seconds(self, moves: u64) -> u64 {
         self.start_seconds + moves / SECOND
     }
 

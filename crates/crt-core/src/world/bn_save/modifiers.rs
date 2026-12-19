@@ -17,6 +17,10 @@ struct Entry {
 }
 
 impl Entry {
+    fn poison(&self) -> bool {
+        matches!(self.id.as_str(), "poison" | "badpoison")
+    }
+
     fn valid(&self, rule: &ModifierRule) -> bool {
         (1..=rule.max_intensity).contains(&self.intensity)
             && (rule.max_duration == 0 || self.seconds <= rule.max_duration)
@@ -116,7 +120,8 @@ impl Modifiers {
             ensure!(
                 crate::catalog::status::IDS.contains(&e.id.as_str())
                     && BODY.contains(&e.part.as_str())
-                    && (1..=i32::MAX as u32).contains(&e.seconds)
+                    && e.seconds <= i32::MAX as u32
+                    && (e.seconds != 0 || e.poison())
                     && (1..=1000).contains(&e.intensity)
                     && last.map_or(true, |k| k < key),
                 "invalid or duplicate BN modifier"
@@ -172,7 +177,7 @@ impl Modifiers {
             };
             let mut duration = seconds.min(cap);
             if let Some(prior) = spans.iter_mut().rev().find(|s| {
-                s.entry.id == id && s.entry.part == "num_bp" && s.active(u64::from(start))
+                s.entry.id == id && s.entry.part == "num_bp" && s.active(u64::from(start), false)
             }) {
                 // Keep the original remaining time visible up to this instant.
                 prior.replaced = Some(start);
@@ -196,7 +201,7 @@ impl Modifiers {
                 data.modifier_rule(&span.entry.id)
                     .is_some_and(|r| !r.symptoms.is_empty())
             })
-            .map(|span| u64::from(span.start) + u64::from(span.entry.seconds))
+            .map(|span| span.end() + u64::from(span.entry.poison()))
             .max()
             .unwrap_or(0);
         Ok(Schedule {
@@ -245,10 +250,15 @@ struct Span {
 }
 
 impl Span {
-    fn active(&self, second: u64) -> bool {
+    fn end(&self) -> u64 {
+        u64::from(self.start) + u64::from(self.entry.seconds)
+    }
+
+    fn active(&self, second: u64, final_poison_turn: bool) -> bool {
         self.replaced.map_or(true, |end| second < u64::from(end))
-            && (u64::from(self.start)..u64::from(self.start) + u64::from(self.entry.seconds))
-                .contains(&second)
+            && u64::from(self.start) <= second
+            && (second < self.end()
+                || (final_poison_turn && second == self.end() && self.entry.poison()))
     }
 }
 
@@ -276,10 +286,21 @@ impl World<'_> {
     /// Check a symptom tick within a longer action. Its time is measured in
     /// whole seconds since import, before the tick consumes the next second.
     pub(in crate::world) fn native_modifier_active_at(&self, id: &str, second: u64) -> bool {
+        self.active_modifier(id, second, false)
+    }
+
+    pub(in crate::world) fn whole_body_modifier_active_at(&self, id: &str, second: u64) -> bool {
+        self.active_modifier(id, second, true)
+    }
+
+    fn active_modifier(&self, id: &str, second: u64, whole_body: bool) -> bool {
         self.native_modifiers.as_ref().is_some_and(|s| {
-            s.spans
-                .iter()
-                .any(|span| span.entry.id == id && span.active(second))
+            s.spans.iter().any(|span| {
+                span.entry.id == id
+                    && (!whole_body || span.entry.part == "num_bp")
+                    && span.active(second, self.fungal_infections_enabled())
+                    && !self.cleared_modifier_at(id, second)
+            })
         })
     }
 
@@ -297,7 +318,10 @@ impl World<'_> {
             schedule
                 .spans
                 .iter()
-                .filter(move |span| span.active(second))
+                .filter(move |span| {
+                    span.active(second, self.fungal_infections_enabled())
+                        && !self.cleared_modifier_at(&span.entry.id, second)
+                })
                 .map(move |span| {
                     let e = &span.entry;
                     let rule = self
@@ -305,11 +329,7 @@ impl World<'_> {
                         .catalog()
                         .modifier_rule(&e.id)
                         .expect("validated BN modifier");
-                    let resisted = rule.resist_traits.iter().any(|id| self.has_mutation(id))
-                        || rule
-                            .resist_effects
-                            .iter()
-                            .any(|id| self.native_modifier_active_at(id, second));
+                    let resisted = self.resists_modifier(rule, second);
                     let start = u64::from(span.start);
                     let intensity = e.level(rule, u64::from(schedule.turn) + start, second - start);
                     let [strength, dexterity, perception, intelligence, speed] =
@@ -317,7 +337,7 @@ impl World<'_> {
                     NativeModifier {
                         id: &e.id,
                         part: &e.part,
-                        remaining_moves: (start + u64::from(e.seconds)) * m - moves,
+                        remaining_moves: (span.end() * m).saturating_sub(moves),
                         intensity,
                         resisted,
                         strength,
@@ -330,11 +350,23 @@ impl World<'_> {
         })
     }
 
+    pub(in crate::world) fn resists_modifier(&self, rule: &ModifierRule, second: u64) -> bool {
+        rule.resist_traits.iter().any(|id| self.has_mutation(id))
+            || rule
+                .resist_effects
+                .iter()
+                .any(|id| self.native_modifier_active_at(id, second))
+    }
+
     pub(in crate::world) fn native_bonus(
         &self,
         attribute: impl Fn(NativeModifier<'_>) -> i32,
     ) -> i32 {
         self.native_modifiers()
+            .chain(
+                self.inhaled_modifiers_at(self.elapsed_moves)
+                    .map(|(_, e)| e),
+            )
             .map(attribute)
             .map(i64::from)
             .sum::<i64>()

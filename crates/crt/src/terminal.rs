@@ -10,7 +10,7 @@ use crossterm::terminal::{
 use crossterm::{execute, queue};
 
 use crate::checkpoint::{Autosave, Slot};
-use crate::controls::{Mode, Notice, Session};
+use crate::controls::{Mode, Notice, Session, VehicleInput};
 use crate::view::{Language, View, MIN_COLS, MIN_ROWS};
 
 /// F1 is a local overlay. Opening, paging or canceling does not touch the
@@ -101,8 +101,19 @@ impl Actions {
 
 /// Site directions are keypad inputs. WASD would select wiring, sowing
 /// or construction details instead of moving the target cursor.
-fn arrow_key(mode: Mode, code: KeyCode) -> Option<char> {
-    let (up, left, down, right) = match mode {
+fn arrow_key(session: &Session, code: KeyCode) -> Option<char> {
+    if session.mode == Mode::Carried && code == KeyCode::Left {
+        return session.menu.carried_left_arrow();
+    }
+    // Only vehicle lists use J/K for navigation. On the drive screen K
+    // switches every freezer and advances the clock.
+    if session.mode == Mode::Vehicle
+        && session.vehicle.input == VehicleInput::Drive
+        && matches!(code, KeyCode::Up | KeyCode::Down)
+    {
+        return None;
+    }
+    let (up, left, down, right) = match session.mode {
         Mode::Homestead | Mode::Mobility => ('8', '4', '2', '6'),
         Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers => ('k', '[', 'j', ']'),
         _ => ('w', 'a', 's', 'd'),
@@ -243,7 +254,7 @@ pub fn play(
                 }
                 _ if session.editing() => continue,
                 KeyCode::Char(ch) => ch,
-                code => match arrow_key(session.mode, code) {
+                code => match arrow_key(session, code) {
                     Some(ch) => ch,
                     None => continue,
                 },
@@ -280,7 +291,7 @@ mod tests {
                 (KeyCode::Up, Direction::North),
                 (KeyCode::Right, Direction::East),
             ] {
-                s.key(arrow_key(s.mode, code).unwrap()).unwrap();
+                s.key(arrow_key(&s, code).unwrap()).unwrap();
                 assert_eq!(s.homestead.input, input);
                 assert_eq!(s.homestead.target, dir);
                 assert!(s.homestead.valid(&s.mission, s.mode));
@@ -288,6 +299,56 @@ mod tests {
         }
         assert_eq!(s.mission.world.elapsed_moves(), 0);
         assert!(s.commands().is_empty());
+    }
+
+    /// Only an explicit A may prepare the selected mask. Left still
+    /// means west when choosing a drop square for that same item.
+    #[test]
+    fn carried_left_arrow_does_not_prepare_the_mask() {
+        let mut s = crate::tests::traps::imported_hazards(None, 0, 8);
+        let world = &mut s.mission.world;
+        let kind = world.map().catalog().item_kind("mask_gas").unwrap();
+        let id = world.give_starting_item(kind).unwrap();
+        s.replay(&format!(";{id}")).unwrap();
+        assert_eq!(arrow_key(&s, KeyCode::Left), None);
+        assert!(s.mission.world.can_prepare_gas_mask(id));
+        s.key('a').unwrap();
+        assert!(s.mission.world.gas_mask(id).unwrap().active);
+        assert_eq!(s.commands(), format!(";{id}a"));
+        assert_eq!(s.mission.world.elapsed_moves(), 0);
+        s.replay(&format!(";{id}d")).unwrap();
+        assert_eq!(arrow_key(&s, KeyCode::Left), Some('a'));
+    }
+
+    /// Open a parked food truck. Vertical arrows must only move the
+    /// cooler list cursor, while a deliberate K still powers the freezer.
+    #[test]
+    fn vehicle_arrows_do_not_toggle_the_freezer() {
+        let mut s = crate::tests::traps::imported_hazards(None, 0, 8);
+        let mut origin = s.mission.world.player();
+        origin.x += 4;
+        origin.y += 2;
+        let id = s
+            .mission
+            .world
+            .spawn_vehicle("food_truck", origin, crt_core::Direction::East, 50)
+            .unwrap();
+        s.key('$').unwrap();
+        assert_eq!(arrow_key(&s, KeyCode::Up), None);
+        assert_eq!(arrow_key(&s, KeyCode::Down), None);
+        assert_eq!(arrow_key(&s, KeyCode::Left), Some('['));
+        assert_eq!(arrow_key(&s, KeyCode::Right), Some(']'));
+        s.key('j').unwrap();
+        s.key(arrow_key(&s, KeyCode::Down).unwrap()).unwrap();
+        assert_eq!(s.vehicle.index, 1);
+        s.key(arrow_key(&s, KeyCode::Up).unwrap()).unwrap();
+        assert_eq!(s.vehicle.index, 0);
+        assert_eq!(s.mission.world.elapsed_moves(), 0);
+        assert!(s.commands().is_empty());
+        s.replay("gk").unwrap();
+        assert_eq!(s.commands(), "$k");
+        assert_eq!(s.mission.world.elapsed_moves(), 100);
+        assert_eq!(s.mission.world.vehicle(id).unwrap().cooling_parts.len(), 1);
     }
 
     /// Opening and paging the terminal chooser must fit the minimum screen

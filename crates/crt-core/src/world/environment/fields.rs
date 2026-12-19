@@ -116,6 +116,7 @@ impl Fields {
         abilities: bool,
         hazards: bool,
         sprinklers: bool,
+        fungus: bool,
     ) -> Result<()> {
         for kind in [FieldKind::Web, FieldKind::FungalHaze] {
             if !abilities && !map.conditions.as_ref().is_some_and(|s| s.allows(kind)) {
@@ -131,6 +132,7 @@ impl Fields {
             for (k, c) in cell {
                 ensure!(
                     (*k != FieldKind::Water || sprinklers)
+                        && (*k != FieldKind::FungicidalGas || fungus)
                         && (hazards
                             || !k.requires_arcana()
                             || map.catalog().arcana_enabled()
@@ -378,6 +380,7 @@ impl World<'_> {
                 && self.map.at(p).is_some()
                 && (1..=3).contains(&intensity)
                 && (kind != FieldKind::Water || self.trap_scripts_enabled())
+                && (kind != FieldKind::FungicidalGas || self.fungal_monsters_enabled())
                 && (self.hazard_fields_enabled()
                     || !kind.requires_arcana()
                     || self.arcana_enabled()

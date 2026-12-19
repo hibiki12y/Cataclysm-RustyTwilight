@@ -273,6 +273,8 @@ impl World<'_> {
         })
     }
 
+    /// Return whether symptom processing will recover stamina one turn at
+    /// a time. Decide before the environment can add or remove a haze field.
     pub(super) fn advance_stamina(
         &mut self,
         result: Outcome,
@@ -280,9 +282,9 @@ impl World<'_> {
         turns: u64,
         load: Load,
         reach: bool,
-    ) {
+    ) -> bool {
         let Some(mut s) = self.survivor else {
-            return;
+            return false;
         };
         let rules = self.survivor_stamina_rules();
         let burn = match result {
@@ -309,10 +311,15 @@ impl World<'_> {
         // When timed symptoms can spend stamina, recover once before
         // each roll. Bulk recovery would lose intervening gains at the cap.
         let first = self.elapsed_moves / u64::from(super::MOVES_PER_TURN) - turns;
-        if !self.timed_symptoms_at(first) {
+        let per_turn = self.timed_symptoms_at(first)
+            || self.fungal_symptoms_at(first)
+            || self.fungal_infections_enabled()
+                && self.field_at(self.player, crate::FieldKind::FungalHaze) > 0;
+        if !per_turn {
             s.stamina = (u64::from(s.stamina) + turns * u64::from(rules.regen))
                 .min(u64::from(rules.maximum)) as u32;
         }
         self.survivor = Some(s);
+        per_turn
     }
 }

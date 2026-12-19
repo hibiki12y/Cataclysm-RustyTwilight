@@ -56,6 +56,17 @@ impl Timers {
     pub(super) fn start_cooldown(&mut self, kind: SpecialAttack, seconds: u32) {
         self.ready.insert(kind, u64::from(seconds) * SECOND);
     }
+    /// monster::poly starts every attack of the replacement type on cooldown.
+    pub(super) fn reset_attacks(&mut self, def: &MonsterDefinition, at: u64, effects: bool) {
+        self.ready.clear();
+        for (&attack, timing) in def.tactics.available(true, effects) {
+            self.ready.insert(
+                attack,
+                at.saturating_add(u64::from(timing.cooldown) * SECOND),
+            );
+        }
+    }
+
     pub(super) fn release_grip(&mut self) {
         self.holding_until = 0;
     }
@@ -540,6 +551,7 @@ impl<'a> World<'a> {
                     self.elapsed_moves,
                     self.map.catalog(),
                     self.water_sources_enabled(),
+                    self.fungal_infections_enabled(),
                 )?;
             }
             ensure!(

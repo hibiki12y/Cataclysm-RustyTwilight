@@ -11,8 +11,7 @@ impl World<'_> {
         zones: impl Iterator<Item = &'b str>,
     ) -> Result<u64> {
         ensure!(
-            self.lifecycle.as_ref().map(|s| (s.rules, s.decay_rules))
-                == saved.map(|s| (s.rules, s.decay_rules)),
+            self.lifecycle.as_ref().map(Lifecycle::rules) == saved.map(Lifecycle::rules),
             "monster lifecycle rules changed"
         );
         let Some(saved) = saved else { return Ok(0) };
@@ -54,10 +53,17 @@ impl World<'_> {
             z.arrived <= now && (id != "valley" || z.arrived == 0),
             "invalid arrival time"
         );
+        // This is the source zone's last active move. A dose may have
+        // left no live actor here, even when it released several spores.
+        ensure!(
+            z.spores.map_or(true, |release| release.at < now),
+            "spore release after zone closed"
+        );
         let present: BTreeSet<_> = live.collect();
         for actor in &mut initial.zombies {
             let slot = actor.spawn_index;
-            let (home, original, born) = super::migration::origin(&z.visitors, id, slot, z.arrived);
+            let (home, original, born) =
+                super::migration::origin(&z.visitors, id, slot, z.born(slot));
             let born = actor.mission_pet.as_ref().map_or(born, |p| p.at);
             ensure!(
                 (born >= z.arrived
@@ -82,7 +88,7 @@ impl World<'_> {
             ensure!(
                 f.dead != present.contains(&slot)
                     && (f.dead || f.remains.is_none())
-                    && (f.dead || f.evolved || f.revivals > 0),
+                    && (f.dead || f.evolved || f.revivals > 0 || f.fungus.is_some()),
                 "inconsistent mortality"
             );
             let advanced = self.advanced_tactics_enabled();
@@ -103,7 +109,24 @@ impl World<'_> {
                 .saturating_sub(born);
             // The legacy format records a single transformation with no date.
             let legacy = (f.evolved && !advanced).then_some(None);
-            for recorded in f.stages.iter().copied().map(Some).chain(legacy) {
+            if let Some(turn) = f.fungus {
+                ensure!(
+                    s.fungus.is_some()
+                        && usize::from(turn.stage) <= f.stages.len()
+                        && turn.at >= born
+                        && turn.at - born <= lifetime,
+                    "invalid fungal conversion time"
+                );
+            }
+            let mut could_revive = false;
+            for (index, recorded) in f.stages.iter().copied().map(Some).chain(legacy).enumerate() {
+                if let Some(turn) = f.fungus.filter(|t| usize::from(t.stage) == index) {
+                    ensure!(
+                        (turn.at - born) / DAY >= due,
+                        "fungal conversion before evolution"
+                    );
+                    could_revive = actor.restore_fungus(initial.map.catalog(), turn)?;
+                }
                 let (days, def) = initial
                     .map
                     .catalog()
@@ -116,11 +139,19 @@ impl World<'_> {
                 );
                 actor.transform(def);
             }
+            if let Some(turn) = f.fungus.filter(|t| usize::from(t.stage) == f.stages.len()) {
+                ensure!(
+                    (turn.at - born) / DAY >= due,
+                    "fungal conversion before evolution"
+                );
+                could_revive = actor.restore_fungus(initial.map.catalog(), turn)?;
+            }
             let def = initial.map.catalog().monster_definition(actor.kind.id());
             let revives = def.is_some_and(|d| d.flags.contains("REVIVES"));
             if f.revivals > 0 {
                 ensure!(
-                    (revives || f.evolved) && u64::from(f.revivals) <= (now - born) / REVIVAL,
+                    (revives || f.evolved || could_revive)
+                        && u64::from(f.revivals) <= (now - born) / REVIVAL,
                     "invalid revival history"
                 );
                 let def = def.context("unknown revived monster")?;

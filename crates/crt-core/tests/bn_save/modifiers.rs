@@ -29,12 +29,15 @@ fn check<'a>(world: &'a World<'_>, id: &str) -> crt_core::NativeModifier<'a> {
 #[test]
 fn effect_table_and_fractional_penalties() {
     let catalog = data();
-    assert_eq!(catalog.modifier_rules().len(), 38);
+    assert_eq!(catalog.modifier_rules().len(), 39);
     let count: usize = catalog
         .modifier_rules()
         .map(|(_, rule)| 10 * usize::from(rule.max_intensity))
         .sum();
-    assert_eq!(count, 1880);
+    assert_eq!(count, 1890);
+    let poison = catalog.modifier_rule("poison").unwrap();
+    assert_eq!(poison.values(1, false), [-2, -1, -2, 0, 0]);
+    assert_eq!(poison.values(1, true), [0, -1, -1, 0, 0]);
     let toxin = catalog.modifier_rule("paralyzepoison").unwrap();
     assert_eq!(toxin.values(6, false), [0, -2, 0, 0, -30]);
     assert_eq!(toxin.values(6, true), [0, -1, 0, 0, -18]);
@@ -327,7 +330,12 @@ fn symptom_profiles_distinguish_rolls_from_numeric_changes() {
             }
         }
     }
-    assert_eq!(fields, 624);
+    assert_eq!(fields, 648);
+    assert_eq!(
+        profiles("poison", 1, false)["PAIN"],
+        [1, 0, 20, 33333, 1, 0]
+    );
+    assert_eq!(profiles("poison", 1, true)["HURT"], [1, 0, 0, 1852, 1, 0]);
 }
 
 /// The final active second must still restore two stamina. The comedown

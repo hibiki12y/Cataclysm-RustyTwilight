@@ -7,7 +7,7 @@ fn border(name: &str, riding: bool) -> Session<'static> {
 }
 
 fn border_with_passenger(name: &str, riding: bool, passenger: bool) -> Session<'static> {
-    let (data, maps) = populated_catalog();
+    let (data, _) = populated_catalog();
     let dir = std::env::temp_dir().join(format!("crt-crossing-{name}-{}", std::process::id()));
     let path = dir.join("traveler.sav");
     fs::create_dir_all(dir.join("maps/-1.-1.0")).unwrap();
@@ -46,21 +46,7 @@ fn border_with_passenger(name: &str, riding: bool, passenger: bool) -> Session<'
     }
     let save = crt_core::BnSave::load_world(&path, data);
     fs::remove_dir_all(dir).unwrap();
-    let save = save.unwrap();
-    let mut mission = Start {
-        campaign: true,
-        seed: Some(42),
-        bn_import: Some(&save),
-        ..Default::default()
-    }
-    .prepare(data, Some(maps))
-    .unwrap();
-    let setup = crate::compat::Options::default()
-        .setup(data, None, Some(save))
-        .unwrap();
-    crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
-    mission.activate_start().unwrap();
-    Session::new(mission)
+    imported_campaign(save.unwrap(), Start::default())
 }
 
 /// A crossing is a single step between adjacent BN squares. The normal

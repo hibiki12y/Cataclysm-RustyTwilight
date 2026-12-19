@@ -165,6 +165,8 @@ pub struct ItemDefinition {
     #[serde(skip)]
     pub(crate) medicine: Option<(super::Medicine, super::FoodStats)>,
     #[serde(skip)]
+    pub(crate) fungicide: Option<(super::FoodStats, i32)>,
+    #[serde(skip)]
     pub(crate) soft: bool,
     /// BN allows reinforcement only for an eligible material and negative minimum damage.
     #[serde(skip)]
@@ -239,6 +241,8 @@ pub(super) struct ItemCatalog {
     pub(super) garments: BTreeMap<Item, ArmorStats>,
     pub(super) radiation_suits: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     pub(super) masks: BTreeMap<Item, (ArmorStats, ArmorProfile, u16)>,
+    // Helmet respirators use the new campaign rules and their own fingerprint.
+    filter_hoods: BTreeMap<Item, (ArmorStats, ArmorProfile, u16)>,
     pub(super) profiles: BTreeMap<Item, ArmorProfile>,
     extremities: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     blockers: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
@@ -248,6 +252,10 @@ pub(super) struct ItemCatalog {
 }
 
 impl Catalog {
+    pub(crate) fn filter_hood(&self, item: Item) -> Option<(ArmorStats, ArmorProfile, u16)> {
+        self.items.filter_hoods.get(&item).copied()
+    }
+
     /// Return only items that can specify a side when importing a BN save.
     pub(crate) fn shield_gear(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
         self.blocking_armor(item)
@@ -625,6 +633,12 @@ impl Sources {
                     .materials
                     .iter()
                     .any(|m| materials.get(m).is_some_and(|x| x.reinforces));
+            if loaded.slot["use_action"] == "FUNGICIDE" && def.kind == "COMESTIBLE" {
+                def.fungicide = loaded
+                    .food
+                    .serving(def)
+                    .map(|stats| (stats, loaded.food.fun));
+            }
             if loaded.slot["use_action"] == "PURIFY_SMART" {
                 def.smart_shot = loaded.food.smart_shot();
             }
@@ -633,6 +647,8 @@ impl Sources {
             } else {
                 None
             };
+            let hood = mask.filter(|m| m.covers(crate::BodyPart::Head));
+            let mask = mask.filter(|_| hood.is_none());
             let armor = catalog
                 .armor
                 .get(&item)
@@ -660,6 +676,19 @@ impl Sources {
                     .map(|m| m.wet_loss.unwrap_or(20))
                     .max()
                     .unwrap_or(0);
+                if let Some(stats) = hood {
+                    let profile = ArmorProfile::read(
+                        stats,
+                        def,
+                        &loaded.slot,
+                        &cloth,
+                        loaded.max_damage.unwrap_or(4),
+                    )?;
+                    let filter = serde_json::from_value(
+                        loaded.slot["environmental_protection_with_filter"].clone(),
+                    )?;
+                    catalog.filter_hoods.insert(item, (stats, profile, filter));
+                }
                 if armor.is_none() {
                     if let Some(stats) = ArmorStats::blocking_armor(def, &loaded.slot) {
                         if let Ok(profile) = ArmorProfile::read(

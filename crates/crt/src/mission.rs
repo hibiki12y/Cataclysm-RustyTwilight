@@ -168,6 +168,14 @@ pub struct Start<'s> {
 }
 
 impl Start<'_> {
+    // Respirators need the weather rules during starting equipment selection.
+    // Older imports must keep their original outfit and item placement.
+    fn imports_respirators(self) -> bool {
+        self.campaign
+            && self.bn_import.is_some()
+            && self.campaign_rules >= CampaignRules::FungalInfection
+    }
+
     pub fn build<'a>(self, data: &'a Catalog, maps: Option<&'a MapLibrary>) -> Result<Mission<'a>> {
         let mut mission = self.prepare(data, maps)?;
         mission.activate_start()?;
@@ -195,7 +203,10 @@ impl Start<'_> {
         );
         ensure!(
             self.hazard.is_none()
-                || self.campaign && self.campaign_rules >= CampaignRules::Environment,
+                || self.campaign
+                    && self.campaign_rules >= CampaignRules::Environment
+                    && (self.campaign_rules >= CampaignRules::FungalInfection
+                        || !matches!(self.hazard, Some((crt_core::FieldKind::FungicidalGas, _)))),
             "hazards require a new campaign"
         );
         ensure!(
@@ -296,6 +307,12 @@ impl Start<'_> {
                         == (self.campaign_rules >= CampaignRules::Radiation)
                     && (save.base_speed().is_none()
                         || self.campaign_rules >= CampaignRules::NativeSpeed)
+                    && (self.campaign_rules >= CampaignRules::FungalInfection
+                        || !save.has_fungal_duration()
+                            && !save.has_fungicidal_gas()
+                            && !save.has_bad_poison()
+                            && !save.has_fungicide_morale()
+                            && !save.has_gas_mask_state())
                     && (!save.has_disabled_training()
                         || self.campaign_rules >= CampaignRules::NativeSpellPractice)
                     && (!save.has_skill_recovery()
@@ -358,6 +375,8 @@ impl Start<'_> {
                                         true
                                     } else if self.powers.surgery_kit {
                                         data.surgical_bionic(b)
+                                            || self.campaign_rules >= CampaignRules::FungalInfection
+                                                && b.taste_blocker()
                                     } else {
                                         b.supported()
                                     }
@@ -490,7 +509,9 @@ impl Start<'_> {
                 }
             }
             if self.campaign_rules >= CampaignRules::Thermoregulation {
-                game.world.enable_environment(campaign.calendar, seed)?;
+                if !self.imports_respirators() {
+                    game.world.enable_environment(campaign.calendar, seed)?;
+                }
                 game.world.enable_thermoregulation()?;
             }
             if let Some(profile) = profile {
@@ -591,17 +612,15 @@ impl Start<'_> {
                     game.world.enable_water_sources(seed)?;
                 }
                 campaign.hazard = self.hazard;
-                if !campaign.starts_away() {
-                    if let Some((kind, level)) = self.hazard {
-                        game.world.add_field(game.world.player(), kind, level)?;
-                    }
-                }
             }
             if self.campaign_rules >= CampaignRules::Mobility {
                 game.world.enable_mobility(game.world.skill("swimming"))?;
             }
             if self.campaign_rules >= CampaignRules::Tactics {
                 game.world.enable_lifecycle(seed)?;
+                if self.campaign_rules >= CampaignRules::FungalInfection {
+                    game.world.enable_fungal_monsters()?;
+                }
                 if self.campaign_rules >= CampaignRules::CorpseDecay {
                     game.world.enable_corpse_decay()?;
                 }
@@ -637,6 +656,11 @@ impl Start<'_> {
                 }
             }
             let calendar = campaign.calendar;
+            if !campaign.starts_away() {
+                if let Some((kind, level)) = self.hazard {
+                    game.world.add_field(game.world.player(), kind, level)?;
+                }
+            }
             if self.campaign_rules >= CampaignRules::Powers {
                 campaign.powers = self.powers;
                 self.powers.enable(
@@ -648,6 +672,9 @@ impl Start<'_> {
                 if self.powers.augmentation_kit {
                     game.stock_doses()?;
                 }
+            }
+            if self.campaign_rules >= CampaignRules::FungalInfection {
+                game.world.enable_fungal_infections()?;
             }
             if self.campaign_rules >= CampaignRules::Senses {
                 game.world.enable_senses(calendar)?;
@@ -1243,7 +1270,16 @@ impl<'a> Mission<'a> {
         if options.campaign && options.campaign_rules >= CampaignRules::Radiation {
             self.world.prepare_radiation_gear()?;
         }
+        if options.campaign && options.campaign_rules >= CampaignRules::FungalInfection {
+            self.world.prepare_filter_gear()?;
+        }
         if let Some(save) = options.bn_import {
+            if options.imports_respirators() {
+                self.world.enable_environment(
+                    save.calendar(),
+                    options.seed.context("missing campaign seed")?,
+                )?;
+            }
             self.world
                 .import_bn_with_implants(save, options.powers.kit_implants())?;
             if save.has_world() && save.includes_effect_symptoms() {

@@ -2287,6 +2287,7 @@ auto write_survivor_modifiers(JsonOut& json) -> void {
     const auto ids = std::array{
         "dazed",
         "antitoxin",
+        "poison",
         "badpoison",
         "tpollen",
         "paralyzepoison",

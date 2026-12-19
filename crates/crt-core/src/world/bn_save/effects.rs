@@ -91,6 +91,14 @@ pub(in crate::world) struct SurvivorEffects {
     pub(in crate::world) shared: Shared,
     invisible: u32,
     pub(in crate::world) fungus: u8,
+    /// BN counts time up for this permanent effect. Old saves only knew
+    /// the intensity and keep the former speed and treatment behavior.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) fungus_seconds: Option<u32>,
     pub(in crate::world) corrosion: [u8; 11],
 }
 
@@ -178,9 +186,7 @@ impl SurvivorEffects {
                     "invalid BN fungal infection"
                 );
                 self.fungus = intensity as u8;
-                warnings.insert(
-                    "Fungal infection retains its speed penalty and treatment only.".into(),
-                );
+                self.fungus_seconds = Some(seconds);
             }
             "corroding" if !permanent => {
                 ensure!(seconds <= 30 && intensity <= 5, "invalid BN corrosion");
@@ -215,6 +221,9 @@ impl SurvivorEffects {
             })
             && self.invisible <= i32::MAX as u32
             && self.fungus <= 3
+            && self.fungus_seconds.map_or(true, |n| {
+                self.fungus > 0 && (1..=i32::MAX as u32).contains(&n)
+            })
             && self.corrosion[ThermalPart::Mouth as usize] == 0
             && self.corrosion.iter().all(|&n| n <= 30)
     }

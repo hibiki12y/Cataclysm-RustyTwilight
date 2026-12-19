@@ -49,6 +49,12 @@ struct Object {
     water_poison: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     charges: Option<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    gas_mask: Option<super::GasMask>,
     damage: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     provenance: Option<super::crafting::History>,
@@ -327,6 +333,7 @@ impl World<'_> {
             count: batch.count,
             position: batch.position,
             charges: batch.stored_charges,
+            gas_mask: batch.gas_mask.filter(|_| self.fungal_infections_enabled()),
             damage: batch.damage,
             provenance: self.items.provenance.get(&id).cloned(),
             alterations: self.items.alterations.get(&id).copied(),
@@ -428,6 +435,7 @@ impl World<'_> {
             count: obj.count,
             contents: None,
             stored_charges: obj.charges,
+            gas_mask: obj.gas_mask,
             damage: obj.damage,
         };
         ids.reserve(obj.id, batch.units(), self.items.last_id)?;
@@ -442,6 +450,17 @@ impl World<'_> {
                 if batch.units() == 1
                     && def.is_some_and(|d| d.tool_capacity > 0 && level <= d.tool_capacity) => {}
             _ => anyhow::bail!("invalid stored charge for {}", obj.kind),
+        }
+        if let Some(mask) = obj.gas_mask {
+            ensure!(
+                !installed
+                    && obj.count == 1
+                    && self.fungal_infections_enabled()
+                    && data.gas_mask_filter(kind).is_some()
+                    && def.is_some_and(|d| mask
+                        .valid_charge(obj.charges.unwrap_or(d.tool_initial), d.charges_per_use)),
+                "invalid gas mask state"
+            );
         }
         if obj.damage > 0 {
             let max = self
@@ -514,6 +533,9 @@ impl World<'_> {
             ensure!(batch.born_at <= 0, "invalid sealed food age");
         }
         batch.validate_rot(self)?;
+        if obj.gas_mask.is_some_and(|mask| mask.active) && obj.charges == Some(0) {
+            self.items.expiring_filters.push(obj.id);
+        }
         let q = self.items.quantities.entry(kind).or_default();
         q.total = q
             .total

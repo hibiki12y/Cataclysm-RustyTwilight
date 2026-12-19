@@ -53,6 +53,7 @@ impl Language {
             FieldKind::NuclearGas => self.text("방사성 가스", "Nuclear gas"),
             FieldKind::Web => self.text("거미줄", "Web"),
             FieldKind::FungalHaze => self.text("균류 안개", "Fungal haze"),
+            FieldKind::FungicidalGas => self.text("살균 가스", "Fungicidal gas"),
             FieldKind::Acid => self.text("산성 액체", "Acid"),
             FieldKind::Electricity => self.text("전류", "Electricity"),
             FieldKind::Water => self.text("물웅덩이", "Water puddle"),
@@ -70,6 +71,7 @@ fn symbol(kind: FieldKind) -> (u8, char) {
         FieldKind::NuclearGas => (AMBER, '☢'),
         FieldKind::Web => (PALE, '}'),
         FieldKind::FungalHaze => (MINT, '≋'),
+        FieldKind::FungicidalGas => (PALE, '8'),
         FieldKind::Acid => (MINT, '5'),
         FieldKind::Electricity => (AMBER, '9'),
         FieldKind::Water => (WATER, '~'),
@@ -327,10 +329,29 @@ impl View {
                 forecast.wind_kmh
             )));
         }
-        lines.push(rule);
+        if let Some(protection) = world.environmental_protection() {
+            lines.push(line(&format!(
+                "{}  {} {}  {} {}",
+                tr("환경 방호", "Protection"),
+                tr("입", "Mouth"),
+                protection.mouth,
+                tr("눈", "Eyes"),
+                protection.eyes,
+            )));
+        } else {
+            lines.push(rule);
+        }
         let mut contact = Vec::new();
         if world.hazard_fields_enabled() {
-            if body.fungal_penalty > 0 {
+            if let Some(fungus) = world.fungal_infection() {
+                contact.push(format!(
+                    "{} {} · {}s · −{}",
+                    tr("균류 감염", "Fungal infection"),
+                    fungus.intensity,
+                    fungus.seconds,
+                    body.fungal_penalty
+                ));
+            } else if body.fungal_penalty > 0 {
                 contact.push(format!(
                     "{} −{}",
                     tr("균류 감염", "Fungal infection"),

@@ -170,6 +170,10 @@ impl<'a> World<'a> {
             "unfinished radiation setup"
         );
         ensure!(
+            self.filter_gear == self.fungal_infections_enabled(),
+            "unfinished filter setup"
+        );
+        ensure!(
             self.shield_gear == self.equipment_blocks_enabled(),
             "unfinished shield setup"
         );
@@ -372,6 +376,7 @@ impl<'a> World<'a> {
         generated += next.restore_mission_pets(s.community.as_ref(), &mut generated_zones)?;
         generated += next.restore_analyzer(s.community.as_ref(), &mut generated_zones)?;
         generated += next.restore_cabin_population(s.community.as_ref(), &mut generated_zones)?;
+        generated += next.restore_spores(&mut generated_zones)?;
         generated += next.route_original_monsters(&mut generated_zones)?;
         next.restore_back_bay(s.community.as_ref(), &mut generated_zones)?;
         next.restore_camp_upgrades(s.community.as_ref(), &mut generated_zones)?;
@@ -471,7 +476,17 @@ impl<'a> World<'a> {
             profile.validate_with_max(u32::MAX)?;
             let mut original = self.survivor.context("missing original survivor")?;
             if let Some(learned) = &s.training {
-                learned.validate(self.training.as_ref().context("training disabled")?)?;
+                let initial = self.training.as_ref().context("training disabled")?;
+                learned.validate(initial)?;
+                ensure!(
+                    learned.valid_taste(
+                        initial,
+                        self.taste_minutes(s.elapsed_moves),
+                        self.fungal_infections_enabled(),
+                        s.elapsed_moves > 0
+                    ),
+                    "invalid fungicide morale"
+                );
                 original.melee = learned.level("melee");
             }
             ensure!(

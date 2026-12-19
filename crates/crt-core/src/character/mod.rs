@@ -3,6 +3,7 @@
 mod gear;
 mod select;
 mod training;
+pub(crate) use training::FungicideMorale;
 pub use training::{equilibrium, fatigue_cap, Training};
 
 use std::collections::{BTreeMap, BTreeSet};

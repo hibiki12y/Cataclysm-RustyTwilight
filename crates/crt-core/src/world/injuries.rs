@@ -595,6 +595,21 @@ impl World<'_> {
         if amount <= 0 || !self.has_mutation("NOPAIN") {
             self.spell_pain(-i64::from(amount / 2));
         }
+        self.effect_damage(part, amount, bypass_med);
+    }
+
+    /// Character::hurtall draws once, adds pain once and then applies the
+    /// same wound to every main part. Armor never rolls six separate times.
+    pub(super) fn hurt_all(&mut self, amount: i32) {
+        if !self.has_mutation("NOPAIN") {
+            self.spell_pain(-i64::from(amount));
+        }
+        for part in BodyPart::MAIN {
+            self.effect_damage(part, amount, true);
+        }
+    }
+
+    fn effect_damage(&mut self, part: BodyPart, amount: i32, bypass_med: bool) {
         let target = &mut self.injuries.as_mut().expect("native injuries").parts[part.main_index()];
         let hp = amount.unsigned_abs().min(u32::from(u16::MAX)) as u16;
         if amount < 0 {

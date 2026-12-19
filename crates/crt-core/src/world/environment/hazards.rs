@@ -7,6 +7,8 @@ use crate::{BodyPart, DamageType, DamageUnit, Posture};
 use FieldKind::{Acid, ColdAir, Electricity, Fire, FungalHaze};
 use ThermalPart::*;
 
+mod fungus;
+pub use fungus::FungalInfection;
 mod monsters;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -16,6 +18,12 @@ pub(super) struct Hazards {
     // Hands and feet have separate exposure timers, even though they
     // share HP with the arms and legs.
     corrosion: [u8; 11],
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    fungus: Option<fungus::FungalState>,
 }
 
 impl Hazards {
@@ -60,6 +68,7 @@ impl World<'_> {
         self.environment.as_mut().expect("body climate").hazards = Some(Hazards {
             rules: self.map.catalog().hazard_fields_hash(include_water)?,
             corrosion: self.imported_effects.map_or([0; 11], |e| e.corrosion),
+            fungus: None,
         });
         if self.imported_effects.is_some_and(|e| e.fungus > 0) {
             self.apply_fungal_infection();
@@ -91,6 +100,7 @@ impl World<'_> {
             "incompatible hazard field rules"
         );
         if let Some(h) = &saved.hazards {
+            self.validate_fungal_state(saved, h.fungus.as_ref())?;
             ensure!(
                 h.corrosion[Mouth as usize] == 0
                     && h.corrosion.iter().all(|&n| n <= 30)
@@ -106,7 +116,7 @@ impl World<'_> {
         Ok(())
     }
 
-    fn field_rolls(&self, second: u64, kind: FieldKind, actor: u64) -> Random {
+    pub(in crate::world) fn field_rolls(&self, second: u64, kind: FieldKind, actor: u64) -> Random {
         let seed = self.environment.as_ref().expect("enabled").seed;
         let mut rng = Random(seed ^ 0x6861_7a61_7264_7300 ^ kind as u64);
         Random(Random(rng.next() ^ second).next() ^ actor)
@@ -261,6 +271,7 @@ impl World<'_> {
             ColdAir => self.hazard_immune(DamageType::Cold),
             FieldKind::Smoke | FieldKind::ToxicGas => level < 3 && self.inside_vehicle(),
             FungalHaze => self.has_mutation("THRESH_MYCUS"),
+            FieldKind::FungicidalGas => self.inside_vehicle(),
             _ => false,
         };
         if blocked {
@@ -367,6 +378,7 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn cure_fungus(&mut self) {
+        self.remove_fungal_infection();
         self.environment
             .as_mut()
             .expect("enabled")
@@ -385,8 +397,14 @@ impl World<'_> {
         if self.inside_vehicle() && rng.below(4) != 0 {
             return;
         }
-        if penetrates(&mut rng, 4, mouth) || penetrates(&mut rng, 4, eyes) {
-            self.apply_fungal_infection();
+        let inhaled = penetrates(&mut rng, 4, mouth);
+        let contacted = penetrates(&mut rng, 4, eyes);
+        if inhaled || contacted {
+            if self.fungal_infections_enabled() {
+                self.queue_fungal_contact(second, u8::from(inhaled) + u8::from(contacted));
+            } else {
+                self.apply_fungal_infection();
+            }
         }
     }
 

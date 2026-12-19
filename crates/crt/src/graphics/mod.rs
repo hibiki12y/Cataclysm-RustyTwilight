@@ -245,6 +245,7 @@ impl Client {
             return Some(Key(ch));
         }
         let ch = match (session.mode, key) {
+            (Mode::Carried, Keycode::LEFT) => session.menu.carried_left_arrow()?,
             (Mode::Homestead, Keycode::UP) => '8',
             (Mode::Homestead, Keycode::DOWN) => '2',
             (Mode::Homestead, Keycode::LEFT) => '4',

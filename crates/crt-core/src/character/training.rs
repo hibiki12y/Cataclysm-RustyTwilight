@@ -1,5 +1,8 @@
 //! SkillLevel::train and the morale/fatigue curve from character_effects.cpp.
 //! Practice has a separate random stream so studying cannot reroll a hit.
+mod taste;
+pub(crate) use taste::FungicideMorale;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Result};
@@ -27,6 +30,12 @@ pub struct Training {
     pub experience: u64,
     pub focus: u16,
     pub morale: i16,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) fungicide_morale: Option<FungicideMorale>,
     #[cfg(feature = "lua")]
     #[serde(skip)]
     pub(crate) damaged_soul: bool,
@@ -109,6 +118,7 @@ impl Training {
             experience: 0,
             focus: 100,
             morale: 0,
+            fungicide_morale: None,
             #[cfg(feature = "lua")]
             damaged_soul: false,
             rolls: Random(seed ^ 0x6c65_6172_6e69_6e67),
@@ -194,9 +204,9 @@ impl Training {
     pub fn effective_morale(&self) -> i16 {
         #[cfg(feature = "lua")]
         if self.damaged_soul {
-            return self.morale.saturating_sub(20);
+            return self.morale_with_taste().saturating_sub(20);
         }
-        self.morale
+        self.morale_with_taste()
     }
     pub fn adjust_morale(&mut self, amount: i16) {
         self.morale = self.morale.saturating_add(amount).clamp(-200, 400);

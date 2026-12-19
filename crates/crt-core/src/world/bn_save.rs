@@ -148,6 +148,8 @@ struct Player {
     progress: progress::Native,
     #[serde(default)]
     effects: Value,
+    #[serde(default)]
+    morale: Value,
     focus_pool: Option<i32>,
     #[serde(default)]
     martial_arts_data: MartialArts,
@@ -197,6 +199,37 @@ fn mission_tag(value: Option<&Value>) -> Result<Option<i32>> {
     }
 }
 
+fn mask_state(
+    row: &Value,
+    active: bool,
+    filter: u16,
+    charged_or_primed: bool,
+) -> Result<Option<crate::GasMask>> {
+    ensure!(
+        row.get("item_vars").map_or(true, Value::is_object),
+        "invalid BN mask variables"
+    );
+    let read = |name: &str| -> Result<Option<u16>> {
+        match row["item_vars"].get(name) {
+            None => Ok(None),
+            Some(Value::String(n)) => Ok(Some(n.parse().context("invalid BN mask variable")?)),
+            Some(n) => Ok(Some(u16::deserialize(n)?)),
+        }
+    };
+    let absorbed = read("gas_absorbed")?.unwrap_or(0);
+    let expected = if active { filter } else { 0 };
+    ensure!(
+        read("overwrite_env_resist")?.unwrap_or(expected) == expected
+            && absorbed < 100
+            && (!active || charged_or_primed),
+        "invalid BN gas mask state"
+    );
+    Ok((active || absorbed > 0).then_some(crate::GasMask {
+        active,
+        absorbed: absorbed as u8,
+    }))
+}
+
 impl Inventory<'_> {
     fn item(&mut self, row: &Value, flag: Option<&str>, depth: u8) -> Result<StartingItem> {
         self.remaining = self.remaining.checked_sub(1).context("too many BN items")?;
@@ -227,6 +260,12 @@ impl Inventory<'_> {
                     .map_or(0, |d| d.max_damage)
                     .max(self.data.armor_profile(kind).map_or(0, |d| d.max_damage))
                     .max(def.gun_durability.map_or(0, |d| d.max_damage))
+                    .max(
+                        self.data
+                            .respirator(kind)
+                            .filter(|_| self.native_world && def.use_actions.contains("GASMASK"))
+                            .map_or(0, |(_, d, _)| d.max_damage),
+                    )
                     .max(
                         self.data
                             .blocking_armor(kind)
@@ -278,12 +317,20 @@ impl Inventory<'_> {
             .map(i32::deserialize)
             .transpose()?
             .unwrap_or(0);
+        if let Some(filter) = self.data.gas_mask_filter(kind) {
+            gear.gas_mask = mask_state(
+                row,
+                active,
+                filter,
+                def.charges_per_use > 0 || gear.charges.is_some_and(|n| n > 0),
+            )?;
+        }
         if active || counter != 0 {
             ensure!(
                 !def.flags.contains("BOMB") && self.data.explosion_stats(kind).is_none(),
                 "a live BN explosive cannot be imported safely: {name}"
             );
-            if food.is_none() {
+            if food.is_none() && (gear.gas_mask.is_none() || counter != 0) {
                 self.warnings
                     .insert("Active tools and non-food item timers are not resumed.".into());
             }
@@ -330,7 +377,9 @@ impl Inventory<'_> {
             }
         }
         ensure!(
-            def.medicine.is_none()
+            (def.medicine.is_none()
+                && !def.use_actions.contains("ANTIFUNGAL")
+                && !def.use_actions.contains("FUNGICIDE"))
                 || !tags
                     .iter()
                     .any(|s| matches!(s.as_str(), "NO_INGEST" | "INEDIBLE")),
@@ -896,6 +945,10 @@ impl BnSave {
                     depth < 24
                         && item.count == 1
                         && item.mission_uid.map_or(true, |uid| native && uid > 0)
+                        && item.gas_mask.map_or(true, |mask| inventory
+                            && item.container.is_none()
+                            && item.charges.is_some()
+                            && mask.valid())
                         && item
                             .rot_seconds
                             .map_or(true, |n| inventory && (1..=i32::MAX as u32).contains(&n))
@@ -1054,6 +1107,23 @@ impl BnSave {
             self.native_inventory,
         )
     }
+    /// Older campaigns had no way to activate or resume a partially spent mask.
+    pub fn has_gas_mask_state(&self) -> bool {
+        fn contains_mask(items: &[StartingItem]) -> bool {
+            items.iter().any(|item| {
+                item.gas_mask.is_some()
+                    || contains_mask(&item.contents)
+                    || contains_mask(&item.gun_mods)
+            })
+        }
+        contains_mask(&self.profile.items)
+            || self.native_areas().any(|area| {
+                area.carried_stacks().any(contains_mask)
+                    || area.fleet.iter().any(|v| contains_mask(&v.cargo))
+                    || area.ground.iter().any(|(_, items)| contains_mask(items))
+            })
+    }
+
     pub fn includes_native_inventory(&self) -> bool {
         self.native_inventory
     }

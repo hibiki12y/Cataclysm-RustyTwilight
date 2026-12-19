@@ -392,6 +392,8 @@
 - Resolve carried item ids separately for `--import-bn` and `--import-bn-world`.
   The valley and a native map can assign different ids to the same imported
   pack. Check the selected id again after saving and removing the BN files.
+  In inventory tests, filter by name and read the carried instance id
+  from the live world before comparing a dose preview with its result.
 - Verify fit and size independently on both copies of a garment. The
   loincloth keeps OVERSIZE even after fitting. Its zero encumbrance
   prevents a size multiplier from being applied or displayed.
@@ -556,3 +558,35 @@
 - Compare the work in each saved period with the selected duration and
   the elapsed moves with the action report. A reader can slow down in
   the cold. Include the final partial turn in the work total.
+- In a Cargo integration test, give a child module in a subdirectory an
+  explicit #[path] relative to the test entry point. Check with rustc or
+  cargo test because rustfmt alone can accept the wrong layout.
+
+- When an action adds a permanent monster, reopen the checkpoint made
+  after the action. Check living and dead slots, loot and the kill count
+  against the regenerated source map. Run the example with its original
+  BN files unavailable and compare the final report and checkpoint bytes.
+- Verify repeated gas exposure, overlapping imported effects and the
+  final active turn with the same input split before a second boundary.
+  A whole-body hit adds pain once for all six main parts.
+- Check the first cough at full stamina, simultaneous fungal spasm and
+  vomiting, and the remaining nausea after the first decay. Compare a
+  multi-second action with the same elapsed time split across a save.
+- With a gas mask selected in the carried list, press Left in both
+  clients and compare saves. The filter must stay idle. A or the filter
+  action prepares it, and Left after D still drops it to the west.
+- Check the toxic gas walk with the mask idle, prepared in a pack and
+  prepared on the face. Count the return step as well as the wait.
+  Replay the command from both guides when the activation rules change.
+- For imported respirators, prepare the weather rules before fitting
+  equipment. Verify eye and mouth protection independently with the
+  original worn items, including head coverage on a sealed suit.
+  For layered filters, check each charge count and the base protection
+  of an empty mask that remains worn. Test a cowl's final activation
+  charge across the next whole second, including a turn in clean air.
+- Test vehicle arrows by sending real terminal keys. On the drive screen
+  the up arrow must leave the freezer, power and clock unchanged. In a
+  component list both vertical arrows still select rows.
+- For a BN import round trip through a screen, prepare the mission,
+  activate the imported compatibility data and then activate the start
+  before creating the session. The checkpoint needs the original input.

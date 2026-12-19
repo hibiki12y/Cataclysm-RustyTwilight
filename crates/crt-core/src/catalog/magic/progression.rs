@@ -297,7 +297,12 @@ impl Spell {
             let Ok(kind) = serde_json::from_value::<FieldKind>(id.clone()) else {
                 return Ok(());
             };
-            if arcana.is_none() || matches!(kind, FieldKind::Web | FieldKind::FungalHaze) {
+            if arcana.is_none()
+                || matches!(
+                    kind,
+                    FieldKind::Web | FieldKind::FungalHaze | FieldKind::FungicidalGas
+                )
+            {
                 return Ok(());
             }
             let intensity = Scale::read(

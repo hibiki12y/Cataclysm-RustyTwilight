@@ -1447,6 +1447,17 @@ impl View {
             format!(" {}", self.objective(session, cols)),
             match session.notice {
                 Some(Notice::Saved) => self.paint(MINT, tr(" 저장했습니다.", " Game saved.")),
+                Some(Notice::MaskPrepared { worn }) => self.paint(
+                    MINT,
+                    if worn {
+                        tr(" 필터를 준비했습니다.", " Mask filter ready.")
+                    } else {
+                        tr(
+                            " 필터를 준비했습니다. 마스크를 착용하세요.",
+                            " Filter ready. Wear the mask for protection.",
+                        )
+                    },
+                ),
                 Some(Notice::SaveFailed) => self.paint(
                     DANGER,
                     tr(

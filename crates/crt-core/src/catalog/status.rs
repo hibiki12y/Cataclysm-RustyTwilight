@@ -14,6 +14,7 @@ use symptoms::SymptomRule;
 pub(crate) const IDS: &[&str] = &[
     "dazed",
     "antitoxin",
+    "poison",
     "badpoison",
     "tpollen",
     "paralyzepoison",

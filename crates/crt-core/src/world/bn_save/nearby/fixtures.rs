@@ -6,6 +6,16 @@ use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 use std::collections::HashSet;
 
+impl super::BnSave {
+    pub fn has_fungicidal_gas(&self) -> bool {
+        self.native_areas().any(|area| {
+            area.conditions
+                .as_ref()
+                .is_some_and(|c| c.allows(crate::FieldKind::FungicidalGas))
+        })
+    }
+}
+
 impl Conditions {
     pub(super) fn read_submap(
         &mut self,
@@ -53,7 +63,7 @@ impl Conditions {
                         ensure!(value.is_boolean(), "invalid BN electricity flag");
                     }
                 }
-                // Native imports only use the six general field rules. A spell
+                // Native imports use the general field rules. A spell
                 // pack can add extra runtime effects to a new campaign.
                 let Some(kind) =
                     kind.filter(|k| !k.requires_arcana() && *k != crate::FieldKind::Water)

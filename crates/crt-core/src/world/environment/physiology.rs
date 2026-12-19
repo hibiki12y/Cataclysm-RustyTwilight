@@ -65,13 +65,22 @@ impl Exposure {
     }
 }
 
+/// Effective environmental resistance after damage, worn layers and mutations.
+/// Compare mouth and eyes separately against the field's own thresholds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct EnvironmentalProtection {
+    pub mouth: u16,
+    pub eyes: u16,
+}
+
 #[derive(Default)]
 struct Gear {
     warmth: i32,
     waterproof: bool,
+    gas_proof: bool,
     sealed: bool,
     heat: u16,
-    filter: Option<u64>,
+    filters: Vec<u64>,
     mouth: u16,
     eyes: u16,
 }
@@ -79,6 +88,10 @@ struct Gear {
 impl World<'_> {
     fn climate_gear(&self) -> Gear {
         let mut gear = Gear::default();
+        let fungal = self.fungal_infections_enabled();
+        if fungal && self.has_mutation("SEESLEEP") {
+            gear.eyes = 8;
+        }
         for id in self.worn_armor_ids() {
             let kind = self.instance(id).expect("worn").kind;
             let Some(def) = self.item_definition(kind) else {
@@ -87,23 +100,36 @@ impl World<'_> {
             let Some(stats) = self.armor_stats(kind) else {
                 continue;
             };
+            gear.gas_proof |= def.flags.contains("GAS_PROOF");
             let damage = self.armor_damage(id).unwrap_or(0);
-            if let Some((_, mask, filter)) = self.map.catalog().mask(kind) {
-                gear.mouth = mask.environmental_protection(damage);
-                if filter > gear.mouth && self.tool_charges(id).is_some_and(|n| n > 0) {
-                    gear.mouth = filter;
-                    gear.filter = Some(id);
+            let mut filtered = None;
+            if let Some((_, mask, filter)) = self.respirator(kind) {
+                let mut protection = mask.environmental_protection(damage);
+                if fungal && self.gas_mask(id).is_some_and(|m| m.active) {
+                    protection = mask.environmental_protection_with(damage, filter);
+                    filtered = Some(protection);
+                    gear.filters.push(id);
+                } else if !fungal
+                    && filter > protection
+                    && self.tool_charges(id).is_some_and(|n| n > 0)
+                {
+                    protection = filter;
+                    filtered = Some(filter);
+                    gear.filters.push(id);
                 }
+                gear.mouth = if fungal {
+                    gear.mouth.saturating_add(protection)
+                } else {
+                    protection
+                };
             }
             if self.hazard_fields_enabled() {
                 if let Some(profile) = self.armor_profile(kind) {
                     let env = profile.environmental_protection(damage);
-                    if stats.covers(BodyPart::Eyes) {
-                        gear.eyes = gear.eyes.saturating_add(if gear.filter == Some(id) {
-                            gear.mouth
-                        } else {
-                            env
-                        });
+                    // Character::get_env_resist counts a helmet once, even
+                    // when the same garment also lists the eyes explicitly.
+                    if stats.covers(BodyPart::Eyes) || fungal && stats.covers(BodyPart::Head) {
+                        gear.eyes = gear.eyes.saturating_add(filtered.unwrap_or(env));
                     }
                     if stats.suit_contact[2] {
                         gear.mouth = gear.mouth.saturating_add(env);
@@ -129,12 +155,29 @@ impl World<'_> {
         gear
     }
 
+    /// Use the same protection for the report, the weather panel and the next breath.
+    pub fn environmental_protection(&self) -> Option<EnvironmentalProtection> {
+        self.fungal_infections_enabled().then(|| {
+            let gear = self.climate_gear();
+            EnvironmentalProtection {
+                mouth: gear.mouth,
+                eyes: gear.eyes,
+            }
+        })
+    }
+
     /// Visible exposure at the current square after deterministic barriers.
     /// Partial coverage rolls remain private until the next actual hit.
     pub fn field_exposure(&self, kind: FieldKind) -> u8 {
         let n = self.contact_intensity(kind);
         if n == 0 || !self.hazard_fields_enabled() {
             return n;
+        }
+        if kind == FieldKind::FungicidalGas {
+            let gear = self.climate_gear();
+            if gear.gas_proof && gear.mouth >= 15 && gear.eyes >= 15 {
+                return 0;
+            }
         }
         if matches!(kind, Smoke | ToxicGas | FieldKind::FungalHaze) {
             let gear = self.climate_gear();
@@ -175,6 +218,11 @@ impl World<'_> {
         if fungal {
             self.fungal_contact(second, gear.mouth, gear.eyes);
         }
+        let fungicide =
+            self.fungal_infections_enabled() && self.field_at(p, FieldKind::FungicidalGas) > 0;
+        if fungicide {
+            self.fungicidal_gas_contact(second, gear.mouth);
+        }
         let nuclear = self.field_at(p, NuclearGas);
         let fire = self.field_at(p, Fire);
         let shield = if nuclear > 0 && self.radiation_enabled() {
@@ -213,9 +261,19 @@ impl World<'_> {
                 damage = damage.saturating_add(lo + e.rolls.below(1 + u64::from(hi - lo)) as u16);
             }
         }
-        if (smoke > 0 || toxic > 0 || fungal) && second % 10 == 0 {
-            if let Some(id) = gear.filter {
-                self.spend_tool_charges(id, 1);
+        if !gear.filters.is_empty() {
+            if self.fungal_infections_enabled() {
+                // The last charge protects this tick. BN counts each gas once,
+                // regardless of intensity, before consuming at most one charge.
+                let amount = self
+                    .fields_at(p)
+                    .map(|(kind, _)| u32::from(rules[&kind].gas_absorption))
+                    .sum();
+                for id in gear.filters {
+                    self.absorb_gas(id, amount);
+                }
+            } else if (smoke > 0 || toxic > 0 || fungal || fungicide) && second % 10 == 0 {
+                self.spend_tool_charges(gear.filters[0], 1);
             }
         }
         self.environmental_damage(DamageType::Biological, damage);
@@ -238,7 +296,10 @@ impl World<'_> {
 
     pub(super) fn thermal_tick(&mut self, second: u64) {
         let regional = self.thermoregulation_enabled();
-        if self.hazard_fields_enabled() && self.has_mutation("THRESH_MYCUS") {
+        if self.hazard_fields_enabled()
+            && !self.fungal_infections_enabled()
+            && self.has_mutation("THRESH_MYCUS")
+        {
             self.environment
                 .as_mut()
                 .expect("enabled")

@@ -524,3 +524,76 @@ fn storm_projectiles_obey_window_geometry() {
         resumed(initial, &w);
     }
 }
+
+/// Real adventurer's cure clears both native poisons and protects a
+/// survivor from a new gas dose. Only fresh exposures after it wears
+/// off can poison the survivor again, including after a snapshot.
+#[test]
+fn fungal_adventurer_cure_removes_native_poison_without_reapplying_it() {
+    use crt_core::{BnSave, CombatCondition};
+    let raw = json!({"turn":43200,"player":{
+        "name":"Lin","str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+        "magic":{"mana":500,"spellbook":[{"id":"adventurers_cure","xp":80156}]},
+        "stamina":8000,"inv":[{"typeid":"potato"},{"typeid":"birchbark"}],
+        "effects":{
+            "poison":{"12":{"bp":12,"eff_type":"poison","duration":1800,"intensity":1}},
+            "badpoison":{"12":{"bp":12,"eff_type":"badpoison","duration":1800,"intensity":1}}
+        }
+    }});
+    let bn = BnSave::parse(&format!("# version 30\n{raw}"), data()).unwrap();
+    let mut w = blank();
+    w.seed_combat(42);
+    w.import_bn_save(&bn).unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
+    bn.apply_combat_conditions(&mut w).unwrap();
+    w.enable_lifecycle(81).unwrap();
+    w.enable_environment(bn.calendar(), 29).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_fungal_monsters().unwrap();
+    w.enable_fungal_infections().unwrap();
+    assert_eq!(w.spell_progress("adventurers_cure").unwrap().xp, 80_156);
+    let initial = w.clone();
+    for id in ["poison", "badpoison"] {
+        assert!(w.native_modifier_active(id));
+    }
+    cast(&mut w, "adventurers_cure", p(1));
+    assert!(w.has_spell_effect("adventure_cure"));
+    let mut w = resumed(initial.clone(), &w);
+    for id in ["poison", "badpoison"] {
+        assert!(!w.native_modifier_active(id));
+    }
+    w.add_field(p(1), FieldKind::FungicidalGas, 1).unwrap();
+    w.advance_time(100).unwrap();
+    assert!(!w
+        .combat_conditions()
+        .contains_key(&CombatCondition::Poisoned));
+    let mut bad = save(&w);
+    bad["environment"]["hazards"]["fungus"]["cleared_poison"] = json!(w.elapsed_moves() / 100 + 1);
+    assert!(restore(&mut initial.clone(), bad).is_err());
+    assert_eq!(
+        w.apply(crt_core::Action::Step(crt_core::Direction::East)),
+        crt_core::Outcome::Moved
+    );
+    while w.has_spell_effect("adventure_cure") {
+        w.advance_time(1000).unwrap();
+        assert!(w.elapsed_moves() < 200_000);
+    }
+    let mut w = resumed(initial.clone(), &w);
+    for id in ["poison", "badpoison"] {
+        assert!(!w.native_modifier_active(id));
+    }
+    w.add_field(w.player(), FieldKind::FungicidalGas, 1)
+        .unwrap();
+    // Casting and walking need not end on whole-second boundaries.
+    let until_tick = 100 - (w.elapsed_moves() % 100) as u32;
+    w.advance_time(until_tick - 1).unwrap();
+    assert!(!w
+        .combat_conditions()
+        .contains_key(&CombatCondition::Poisoned));
+    w.advance_time(1).unwrap();
+    assert_eq!(w.combat_conditions()[&CombatCondition::Poisoned], 1000);
+    resumed(initial, &w);
+}

@@ -15,11 +15,13 @@ pub enum CombatCondition {
     Downed,
     Dazed,
     Poisoned,
+    BadlyPoisoned,
     Weakened,
     Unsteady,
     Blinded,
 }
 use CombatCondition::*;
+mod gas;
 
 impl Affliction {
     fn condition(self) -> Option<CombatCondition> {
@@ -35,6 +37,9 @@ impl Affliction {
 
 impl CombatCondition {
     pub(in crate::world) fn max_seconds(self, data: &Catalog) -> u16 {
+        if self == BadlyPoisoned {
+            return 1800;
+        }
         let kind = self;
         let mut max = 0;
         for (attack, profile) in data.monster_definitions().flat_map(|d| &d.tactics.profiles) {
@@ -60,15 +65,34 @@ impl CombatCondition {
 pub(super) struct CombatEffects {
     pub(super) rules: u64,
     conditions: BTreeMap<CombatCondition, u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    inhaled_poison: bool,
 }
 impl CombatEffects {
-    pub(super) fn validate(&self, now: u64, data: &Catalog, water: bool) -> Result<()> {
+    pub(super) fn validate(
+        &self,
+        now: u64,
+        data: &Catalog,
+        water: bool,
+        fungus: bool,
+    ) -> Result<()> {
+        ensure!(
+            !self.inhaled_poison || (fungus && self.conditions.contains_key(&Poisoned)),
+            "invalid gas exposure"
+        );
         for (&kind, &until) in &self.conditions {
-            let max =
-                kind.max_seconds(data)
-                    .max(if water && kind == Poisoned { 4 * 60 } else { 0 });
+            let inhaled = kind == BadlyPoisoned || (kind == Poisoned && self.inhaled_poison);
+            let limit = if inhaled {
+                data.gas_duration(kind)
+            } else {
+                u64::from(kind.max_seconds(data).max(if water && kind == Poisoned {
+                    4 * 60
+                } else {
+                    0
+                })) * SECOND
+            };
             ensure!(
-                until > now && until - now <= u64::from(max) * SECOND,
+                (!inhaled || (fungus && now >= SECOND)) && until > now && until - now <= limit,
                 "invalid combat condition clock"
             );
         }
@@ -91,6 +115,7 @@ impl World<'_> {
         self.tactics.as_mut().expect("advanced").effects = Some(CombatEffects {
             rules,
             conditions: BTreeMap::new(),
+            inhaled_poison: false,
         });
         Ok(())
     }
@@ -144,7 +169,14 @@ impl World<'_> {
         [
             (Downed, 50),
             (Dazed, 10),
-            (Poisoned, 10),
+            (
+                Poisoned,
+                if self.combat_effects().is_some_and(|e| e.inhaled_poison) {
+                    0
+                } else {
+                    10
+                },
+            ),
             (Weakened, 15),
             (Unsteady, 25),
         ]
@@ -156,6 +188,15 @@ impl World<'_> {
         [
             (Downed, 4.),
             (Dazed, 2.),
+            (
+                Poisoned,
+                if self.combat_effects().is_some_and(|e| e.inhaled_poison) {
+                    1.
+                } else {
+                    0.
+                },
+            ),
+            (BadlyPoisoned, 2.),
             (Weakened, 1.),
             (Unsteady, 2.),
             (Blinded, 4.),
@@ -172,7 +213,9 @@ impl World<'_> {
         for (&kind, &end) in &effects.conditions {
             if end > self.elapsed_moves {
                 result = result.min(end - self.elapsed_moves);
-                if kind == Poisoned {
+                if kind == BadlyPoisoned || (kind == Poisoned && effects.inhaled_poison) {
+                    result = result.min(SECOND - self.elapsed_moves % SECOND);
+                } else if kind == Poisoned {
                     result = result.min(5 * SECOND - self.elapsed_moves % (5 * SECOND));
                 }
             }
@@ -185,6 +228,7 @@ impl World<'_> {
         }
         let Some(&until) = self
             .combat_effects()
+            .filter(|e| !e.inhaled_poison)
             .and_then(|e| e.conditions.get(&Poisoned))
         else {
             return;
@@ -205,21 +249,27 @@ impl World<'_> {
         };
         let blind = effects.conditions.contains_key(&Blinded);
         effects.conditions.retain(|_, v| *v > self.elapsed_moves);
+        effects.inhaled_poison &= effects.conditions.contains_key(&Poisoned);
         if blind && !effects.conditions.contains_key(&Blinded) {
             self.invalidate_visibility();
         }
     }
     pub(in crate::world) fn clear_spell_poison(&mut self) {
+        self.clear_native_poison();
         if let Some(effects) = self.tactics.as_mut().and_then(|t| t.effects.as_mut()) {
             effects.conditions.remove(&Poisoned);
             effects.conditions.remove(&Weakened);
+            effects.conditions.remove(&BadlyPoisoned);
+            effects.inhaled_poison = false;
         }
         if let Some(needs) = &mut self.needs {
             needs.sickness_seconds = 0;
         }
     }
     pub(in crate::world) fn inflict(&mut self, kind: CombatCondition, now: u64, seconds: u16) {
-        if matches!(kind, Poisoned | Weakened) && self.has_spell_effect("adventure_cure") {
+        if matches!(kind, Poisoned | BadlyPoisoned | Weakened)
+            && self.has_spell_effect("adventure_cure")
+        {
             return;
         }
         if kind == Downed && self.martial_bonuses(self.weapon(), now).throw_immune {

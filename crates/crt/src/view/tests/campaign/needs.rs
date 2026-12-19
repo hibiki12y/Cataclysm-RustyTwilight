@@ -4,14 +4,6 @@
 use super::*;
 use crate::mission::CampaignRules;
 
-fn shows(game: &Session, labels: &[(&str, &str)]) {
-    screens(game, |lang, screen| {
-        for (ko, en) in labels {
-            assert!(screen.contains(lang.text(ko, en)), "{screen}");
-        }
-    });
-}
-
 /// Inspect the apple on the floor, eat it, then check the inventory and
 /// a second food. The preview must match the meal and subsequent fullness.
 #[test]
@@ -438,4 +430,92 @@ fn parasites_inventory_names_and_double_pain_fit_both_languages() {
     );
     game.replay("!;/apple.").unwrap();
     shows(&game, &[("+95 kcal", "+95 kcal")]);
+}
+
+/// Import two medicines and a taste modifier. Compare the selected
+/// powder's forecast with a real dose at and just above the power limit,
+/// then check the next serving against the remaining power and morale.
+#[test]
+fn fungicide_taste_preview_follows_the_selected_pack_and_implant() {
+    let (data, maps) = populated_catalog();
+    for (powered, energy, paid) in [
+        (false, 15001, false),
+        (true, 15000, false),
+        (true, 15001, true),
+    ] {
+        let raw = serde_json::json!({"turn":43200,"player":{
+            "name":"Lin","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+            "worn":[{"typeid":"backpack"}],
+            "inv":[{"typeid":"antifungal","charges":5},{"typeid":"fungicide","charges":400}],
+            "my_bionics":[{"id":"bio_power_storage"},{"id":"bio_taste_blocker","powered":powered}],
+            "power_level":format!("{energy} J"),"max_power_level":"100 kJ"
+        }});
+        let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+        let mut game = Session::new(
+            Start {
+                campaign: true,
+                seed: Some(42),
+                bn_import: Some(&save),
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap(),
+        );
+        game.replay(";/antifungal.").unwrap();
+        screens(&game, |lang, screen| {
+            assert!(
+                screen.contains("antifungal") && screen.contains("×5"),
+                "{screen}"
+            );
+            assert!(
+                !screen.contains(lang.text("사기 →", "Morale →")),
+                "{screen}"
+            );
+        });
+        game.replay(";;/fungicide.").unwrap();
+        let w = &game.mission.world;
+        let powder = w
+            .instances()
+            .find(|it| it.position.is_none() && w.item_id(it.kind) == "fungicide")
+            .unwrap()
+            .id;
+        let preview = game.mission.world.fungicide_taste_preview(powder).unwrap();
+        let morale = if paid { 0 } else { -15 };
+        assert_eq!(preview.morale, morale);
+        assert_eq!(preview.power_spent_j, if paid { 15000 } else { 0 });
+        screens(&game, |lang, screen| {
+            assert_eq!(
+                screen.contains(lang.text("미각 장치 -15000 J", "Taste CBM -15000 J")),
+                paid,
+                "{screen}"
+            );
+            assert!(
+                screen.contains(&format!("{} → {morale:+}", lang.text("사기", "Morale"))),
+                "{screen}"
+            );
+            assert!(screen.contains(lang.text("각성 -7", "Stim -7")), "{screen}");
+            assert!(
+                screen.contains("×400") && screen.contains("+0 kcal"),
+                "{screen}"
+            );
+        });
+        let w = &game.mission.world;
+        assert_eq!(w.elapsed_moves(), 0);
+        assert_eq!(w.bionic_power_j(), energy);
+        assert_eq!(w.training().unwrap().effective_morale(), 0);
+        game.key('!').unwrap();
+        let w = &game.mission.world;
+        assert_eq!(w.bionic_power_j(), energy - preview.power_spent_j);
+        assert_eq!(w.training().unwrap().effective_morale(), preview.morale);
+        assert_eq!(w.food(powder).unwrap().portions, 399);
+        game.replay(";/fungicide.").unwrap();
+        let next = game.mission.world.fungicide_taste_preview(powder).unwrap();
+        assert_eq!(next.power_spent_j, 0);
+        assert_eq!(next.morale, if paid { -15 } else { -21 });
+        game.key('!').unwrap();
+        assert_eq!(
+            game.mission.world.training().unwrap().effective_morale(),
+            next.morale
+        );
+    }
 }

@@ -185,6 +185,7 @@ pub(super) struct Slot {
     kcal: i32,
     quench: i32,
     healthy: i32,
+    pub(super) fun: i32,
     stimulant: i32,
     fatigue_mod: i32,
     parasites: i32,
@@ -205,6 +206,7 @@ impl Slot {
             ("stim", &mut self.stimulant),
             ("fatigue_mod", &mut self.fatigue_mod),
             ("healthy", &mut self.healthy),
+            ("fun", &mut self.fun),
             ("parasites", &mut self.parasites),
         ] {
             if let Some(n) = assigned(record, key, i64::from(*field), Value::as_i64)? {
@@ -288,7 +290,7 @@ impl Slot {
         self.serving(def)
     }
 
-    fn serving(&self, def: &ItemDefinition) -> Option<FoodStats> {
+    pub(super) fn serving(&self, def: &ItemDefinition) -> Option<FoodStats> {
         let flags = &def.flags;
         if flags.contains("INEDIBLE") || flags.contains("NO_INGEST") {
             return None;

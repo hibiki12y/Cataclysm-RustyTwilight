@@ -428,8 +428,11 @@ impl ArmorStats {
         let Some(parts) = string_set(&record["covers"]).ok() else {
             return Ok(None);
         };
+        let hood = parts.contains("head") && record["use_action"] == "GASMASK";
         if !parts.contains("mouth")
-            || !parts.iter().all(|s| matches!(s.as_str(), "mouth" | "eyes"))
+            || !parts
+                .iter()
+                .all(|s| matches!(s.as_str(), "mouth" | "eyes") || hood && s == "head")
             || record["material_thickness"].as_u64().unwrap_or(0) == 0
             || record["coverage"].as_u64().unwrap_or(0) == 0
         {
@@ -437,6 +440,7 @@ impl ArmorStats {
         }
         let mut hits = [false; BodyPart::ALL.len()];
         hits[BodyPart::Eyes as usize] = parts.contains("eyes");
+        hits[BodyPart::Head as usize] = hood;
         let coverage = positive(record, "coverage")?;
         ensure!(coverage <= 100, "invalid respirator coverage");
         Ok(Some(Self {

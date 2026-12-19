@@ -6,7 +6,7 @@ use std::fs;
 /// follow-up must show its own ID, status and readiness at both sizes.
 #[test]
 fn native_followups_show_the_selected_job_and_its_real_item() {
-    let (data, maps) = populated_catalog();
+    let (data, _) = populated_catalog();
     let dir = std::env::temp_dir().join(format!("crt-followups-{}", std::process::id()));
     fs::create_dir_all(dir.join("maps/-1.-1.0")).unwrap();
     let source = json!({"turn":43200,"player":{"id":1,"name":"Explorer","abs_pos":[-7,-7,0],
@@ -33,21 +33,7 @@ fn native_followups_show_the_selected_job_and_its_real_item() {
     fs::write(dir.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
     let save = crt_core::BnSave::load_world(&dir.join("doc.sav"), data);
     fs::remove_dir_all(dir).unwrap();
-    let save = save.unwrap();
-    let mut mission = Start {
-        campaign: true,
-        seed: Some(42),
-        bn_import: Some(&save),
-        ..Default::default()
-    }
-    .prepare(data, Some(maps))
-    .unwrap();
-    let setup = crate::compat::Options::default()
-        .setup(data, None, Some(save))
-        .unwrap();
-    crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
-    mission.activate_start().unwrap();
-    let mut s = Session::new(mission);
+    let mut s = imported_campaign(save.unwrap(), Start::default());
     s.replay("\"c.\"n").unwrap();
     screens(&s, |lang, screen| {
         for label in [

@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.167.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.168.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -12,6 +12,7 @@ cargo run --release --locked -- --campaign --lang en --save twilight.json
 
 - [Explore](#explore-beyond-the-valley), [find food](#eat-drink-and-sleep), [craft](#craft-and-cook-in-the-shelter) and [build a home](#build-power-the-shelter-and-grow-food).
 - [Recruit a companion](#travel-with-a-survivor), [take a job](#visit-a-mission-site-and-report-back) or [drive](#drive-and-service-a-vehicle).
+- [Check a fungal infection](#check-and-treat-a-fungal-infection).
 - [Block a hit](#block-a-hit-with-a-riot-shield), [fit a garment](#fit-one-garment) or [refrigerate food](#load-apples-into-a-food-truck).
 - [Check a mission chain](#check-a-mission-chain-and-deliver-a-trade-agreement) or [cross a saved border](#cross-a-saved-border-on-horseback-or-by-e-bike).
 - [Bring a BN survivor and load mods](#bring-a-bn-survivor-and-load-mods) or [try the shorter survival mission](#play-survival-mode).
@@ -200,13 +201,12 @@ cargo run --quiet --locked -- --campaign --replay '#' --save forecast-v027.json
 cargo run --quiet --locked -- --load forecast-v027.json --replay '#~3~3~3#'
 cargo run --quiet --locked -- --campaign --replay '|3l.+/water_clean.*2.|3e.|3'
 cargo run --quiet --locked -- --campaign --hazard fd_fire:3 --replay 'a~1#'
-cargo run --quiet --locked -- --campaign --hazard fd_toxic_gas:3 --replay 'w;78es~1#'
+cargo run --quiet --locked -- --campaign --hazard fd_toxic_gas:3 --replay 'w;78e;78as~1#'
 ```
 
 On seed 42, press **|3L.** to light a stick on the southeast bench with a match from the north shelf.
 Boil two servings of water over the fire to conserve the battery. **|3E.** uses one serving of water to reduce fire intensity by one. Smoke lingers after the flames go out.
-Use `--hazard` to start in fire, smoke, toxic gas or radioactive gas of intensity 1–3. The last example moves north, puts on a gas mask and steps back into the gas.
-The mask spends one filter charge per ten seconds in smoke or toxic gas.
+Use `--hazard` to start in fire, smoke, toxic gas or radioactive gas of intensity 1–3. In the last example, move north, put on mask 78 with `;78e` and prepare its filter with `;78a`. Step back into the gas and wait one minute. On seed 42, the mask has 92 charges left and has absorbed 75 points toward the next charge.
 
 ## Explore basements and buildings
 
@@ -1890,6 +1890,35 @@ cargo run --quiet --locked -- --import-bn-world demo/book_timed/test.sav --magic
 
 The first example saves with Magic Missile selected at 4,880 XP. After loading, the next point raises the spell level and ends the session. The last example sets an hour of practice. The reader slows down in the cold, so the session takes 1 hour, 14 minutes and 56 seconds. Skill training is off. Only the spell gains XP.
 
+## Check and treat a fungal infection
+
+Open the weather panel with **#** to check the infection stage, elapsed seconds and speed penalty. Open the inventory with **;**, select the antifungal tablets and take a dose with **!**. Spores on the body can cause another infection after treatment.
+
+Run `python3 crates/scripts/demo-worlds.py demo` to create the examples.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/fungus/test.sav --seed 42 --replay '.;2' --save fungus-v168.json
+cargo run --quiet --locked -- --load fungus-v168.json --replay '!;3!' --save treated-v168.json
+cargo run --quiet --locked -- --load treated-v168.json --replay '#'
+```
+
+An ant changes into its fungal form and the infection reaches stage two at 3,602 seconds. Resume to take one tablet and one dose of agricultural fungicide. In this example, the powder releases spores onto four surrounding squares. The last command reopens the treated survivor with all four spores. Fungicide reduces stimulation and the health modifier even if treatment fails. An active Taste Modifier can prevent the morale loss. It needs more than 15 kJ of stored power, or more than 7 kJ for a Gourmand. It draws exactly that amount when it works.
+
+## Check the last filter charge
+
+Press **;** to select a gas mask, then **A** to prepare its filter. Wear it with **E** to get protection. A scavenger cowl uses one charge when you prepare it. Press **#** to check the protection of your mouth and eyes separately.
+
+Use the `mask` world created by `python3 crates/scripts/demo-worlds.py demo`. A survivor is wearing a hood and a mask with one charge left in fungal haze.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/mask/test.sav --seed 42 --replay ';1a......#' --save mask-v168.json
+cargo run --quiet --locked -- --load mask-v168.json --replay '#.#'
+```
+
+After six seconds the mask has absorbed 90 points. Mouth protection is 16 and eye protection is 26. The seventh breath uses the final charge. The mask and hood stay on. The panel now reads 1 and 11 and shows the next exposure.
+
+Each active, worn filter absorbs 12 points per second in smoke and 15 for each of toxic gas, fungicidal gas and fungal haze. At 100 or more it spends one charge and resets to zero. Campaigns started in v0.167.0 or earlier keep the automatic ten-second rule.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -2381,7 +2410,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.167.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.168.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,
@@ -2530,8 +2559,8 @@ cargo test --workspace --locked
 
 Use `--data-dir PATH` to select another BN `data/json` directory.
 With the [BN build dependencies](docs/en/dev/building/cmake.md) and [just](https://just.systems/),
-run `just crt-compare` to compare Rust results with the C++ engine. The **131,410 checks** include 7,877 firearm and attachment checks,
-1,880 attribute and speed modifiers for 38 timed effects, 624 symptom fields, 42,055 recipe fields, 8,828 disassembly fields, 1,627 character checks, 165 focus and skill checks, 992 food and drink definitions, 2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 41,522 checks of melee and armor rules, 1,186 ranged checks,
+run `just crt-compare` to compare Rust results with the C++ engine. The **131,444 checks** include 7,877 firearm and attachment checks,
+1,890 attribute and speed modifiers for 39 timed effects, 648 symptom fields, 42,055 recipe fields, 8,828 disassembly fields, 1,627 character checks, 165 focus and skill checks, 992 food and drink definitions, 2,285 calendar and sunlight readings, 6,336 terrain and furniture squares from 11 maps, 41,522 checks of melee and armor rules, 1,186 ranged checks,
 220 checks of body health, injured movement, bleeding and bandages,
 10,727 checks of monster stats, species, flags, factions, corpse shelf life and initial reactions across 631 types,
 seven checks of death drop groups and guaranteed prisoner clothing,

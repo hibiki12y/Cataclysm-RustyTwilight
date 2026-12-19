@@ -93,18 +93,38 @@ impl World<'_> {
         .clamp(1, 20) as u8
     }
 
+    /// Native saves may start part way through a calendar minute.
+    pub(super) fn taste_minutes(&self, elapsed: u64) -> u64 {
+        let phase = self.imported_effects.map_or(0, |e| e.phase() % 60);
+        (elapsed / u64::from(MOVES_PER_TURN) + phase) / 60
+    }
+
     pub(super) fn advance_training(&mut self, start: u64, result: Outcome) {
         if self.training.is_none() || self.hp == 0 {
             return;
         }
         const MINUTE: u64 = 60 * MOVES_PER_TURN as u64;
-        for _ in start / MINUTE..self.elapsed_moves / MINUTE {
+        let mut last_taste = self.taste_minutes(start);
+        for minute in start / MINUTE..self.elapsed_moves / MINUTE {
+            let now = self.taste_minutes((minute + 1) * MINUTE);
+            self.training
+                .as_mut()
+                .expect("training enabled")
+                .advance_taste(now - last_taste);
+            last_taste = now;
             let fatigue = self.needs.as_ref().map_or(0, |n| n.fatigue);
             let pain = self.perceived_pain();
             self.training
                 .as_mut()
                 .expect("training enabled")
                 .minute(fatigue, pain);
+        }
+        let now = self.taste_minutes(self.elapsed_moves);
+        if now > last_taste {
+            self.training
+                .as_mut()
+                .expect("training enabled")
+                .advance_taste(now - last_taste);
         }
         match result {
             Outcome::Missed | Outcome::Hit | Outcome::Killed => {

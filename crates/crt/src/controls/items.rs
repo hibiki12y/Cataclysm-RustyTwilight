@@ -71,6 +71,12 @@ pub struct ItemMenu {
 }
 
 impl ItemMenu {
+    /// In the carried list, only a drop direction and a maintenance
+    /// requirement use A for navigation. Preparing a mask needs a real A.
+    pub(crate) fn carried_left_arrow(&self) -> Option<char> {
+        (self.aiming || self.maintenance.is_some()).then_some('a')
+    }
+
     pub fn valid(&self, mode: Mode) -> bool {
         if !mode.item_list() {
             return *self == Self::default();
@@ -582,6 +588,14 @@ impl Session<'_> {
                     self.mission.item_work(id, task)?;
                 }
                 self.record_item_work(id, &key.to_string());
+            }
+            ('a', None) if carried && !self.mission.phase.finished() => {
+                let it = selected()?;
+                self.mission.world.prepare_gas_mask(it.id)?;
+                self.mission.last = None;
+                self.mission.clear_work_reports();
+                self.record_item_work(it.id, "a");
+                self.notice = Some(super::Notice::MaskPrepared { worn: it.equipped });
             }
             ('!', None) if world.needs().is_some() && !self.mission.phase.finished() => {
                 self.act(key, Action::Consume(selected()?.id));

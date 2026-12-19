@@ -30,6 +30,13 @@ pub struct StartingItem {
     /// Native BN accumulated rot of the food or contained drink in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rot_seconds: Option<u32>,
+    /// Filter preparation and gas absorbed by this physical BN mask.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub gas_mask: Option<crate::GasMask>,
     pub charges: Option<u32>,
     pub ammo: Option<String>,
     /// An existing detachable magazine. Do not substitute another compatible size.

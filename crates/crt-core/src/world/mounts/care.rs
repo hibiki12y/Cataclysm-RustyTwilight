@@ -34,6 +34,16 @@ pub struct AnimalCare {
 }
 
 impl Monster<'_> {
+    /// Losing allegiance leaves any physical tack on the creature, so
+    /// killing it later can still release exactly one copy of the item.
+    pub(in crate::world) fn forget_feeding(&mut self) {
+        if let Some(care) = &mut self.timers.care {
+            care.fed_until = 0;
+            if *care == Care::default() {
+                self.timers.care = None;
+            }
+        }
+    }
     pub(in crate::world) fn tamed_by_feeding(&self) -> bool {
         self.timers.care.is_some_and(|care| care.fed_until != 0)
     }
@@ -237,7 +247,11 @@ impl World<'_> {
                 self.animal_care_enabled()
                     && care != Care::default()
                     && m.summon.is_none()
-                    && m.is_animal_mount()
+                    && (m.is_animal_mount()
+                        || care.fed_until == 0
+                            && self.fungal_monsters_enabled()
+                            && m.definition
+                                .is_some_and(|d| d.species.contains("FUNGUS") && d.animal_mount()))
                     && (care.fed_until == 0
                         || (m.can_tame()
                             && (DAY..self.elapsed_moves.saturating_add(DAY))

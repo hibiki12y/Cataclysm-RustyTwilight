@@ -86,7 +86,7 @@ impl World<'_> {
             }
         }
         if self.environment.is_some() {
-            if let Some((_, mask, _)) = self.map.catalog().mask(item) {
+            if let Some((_, mask, _)) = self.respirator(item) {
                 return Some(mask);
             }
         }
@@ -202,6 +202,15 @@ impl World<'_> {
     /// displace both items, which must fit into the remaining pockets together.
     fn overlaps(&self, old_id: u64, new: Item, stats: ArmorStats) -> bool {
         let old = self.items.batches[&old_id].kind;
+        let data = self.map.catalog();
+        if self.filter_gear
+            && data.gas_mask_filter(old).is_some()
+            && data.gas_mask_filter(new).is_some()
+        {
+            // BN permits overlapping respirators, but a second rigid helmet
+            // must still displace the first one.
+            return data.filter_hood(old).is_some() && data.filter_hood(new).is_some();
+        }
         if old == new {
             return true;
         }
@@ -227,8 +236,22 @@ impl World<'_> {
                     .any(|side| stats.covers_foot(side) && previous.covers_foot(side)))
     }
 
+    /// Character::can_wear permits at most MAX_WORN_PER_TYPE copies.
+    pub(super) fn filter_limit_reached(&self, kind: Item) -> bool {
+        if !self.filter_gear || self.map.catalog().gas_mask_filter(kind).is_none() {
+            return false;
+        }
+        let only_one = self
+            .item_definition(kind)
+            .is_some_and(|d| d.flags.contains("ONLY_ONE"));
+        self.worn_armor_ids()
+            .filter(|id| self.items.batches[id].kind == kind)
+            .nth(usize::from(!only_one))
+            .is_some()
+    }
+
     pub(super) fn free_armor_slot(&self, kind: Item, stats: ArmorStats) -> bool {
-        if self.mutation_blocks_gear(kind) {
+        if self.mutation_blocks_gear(kind) || self.filter_limit_reached(kind) {
             return false;
         }
         let worn = &self.items.worn;

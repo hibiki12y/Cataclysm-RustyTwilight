@@ -270,8 +270,14 @@ impl ArmorProfile {
     }
 
     pub fn environmental_protection(self, damage: u32) -> u16 {
+        self.environmental_protection_with(damage, 0)
+    }
+
+    pub(crate) fn environmental_protection_with(self, damage: u32, filter: u16) -> u16 {
         let max = self.max_damage as f32 * 1000. + 1.;
-        (f32::from(self.environmental) * (max - damage.min(self.max_damage) as f32 * 1000.) / max)
+        (f32::from(self.environmental.max(filter))
+            * (max - damage.min(self.max_damage) as f32 * 1000.)
+            / max)
             .round() as u16
     }
     pub fn resistance(self, kind: DamageType, damage: u32) -> u16 {

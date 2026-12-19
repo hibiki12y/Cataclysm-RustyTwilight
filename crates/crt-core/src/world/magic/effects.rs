@@ -145,10 +145,10 @@ impl World<'_> {
         {
             s.dexterity = self.rpg_attribute(s.dexterity, 1);
         }
-        s.dexterity = (i32::from(s.dexterity)
-            + self.implant_stat("DEX")
-            + self.native_bonus(|e| e.dexterity))
-        .clamp(1, 20) as u8;
+        s.dexterity =
+            (i32::from(s.dexterity) + self.implant_stat("DEX") + self.native_bonus(|e| e.dexterity)
+                - i32::from(self.fungal_infection().is_some()))
+            .clamp(1, 20) as u8;
         if !self.spell_effects().is_empty() {
             s.strength =
                 (i32::from(s.strength) + self.spell_bonus(|r| r.strength)).clamp(1, 20) as u8;

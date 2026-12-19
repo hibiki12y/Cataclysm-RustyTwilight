@@ -18,7 +18,7 @@ impl World<'_> {
         let base = self.mutation_modifiers().strength.apply(base);
         #[cfg(feature = "lua")]
         let base = self.rpg_attribute(base, 0).min(40);
-        let bonus = self.native_bonus(|e| e.strength);
+        let bonus = self.native_bonus(|e| e.strength) - self.fungal_strength_penalty();
         if !self.surgery_enabled() {
             return if bonus == 0 {
                 base

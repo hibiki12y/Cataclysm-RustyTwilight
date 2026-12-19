@@ -168,6 +168,7 @@ impl World<'_> {
         };
         80 * u32::from(p.last_cough_turn > start / SECOND)
             + MOVES_PER_TURN * u32::from(p.last_vomit_turn > start / SECOND)
+            + self.fungal_delay_since(start)
     }
 
     pub(super) fn vomit_woke_sleeper(&self, start: u64) -> bool {
@@ -190,12 +191,12 @@ impl World<'_> {
         self.noise(self.player, 4, turn * SECOND);
     }
 
-    pub(super) fn advance_symptoms(&mut self, start: u64) -> u32 {
-        let timed = self.timed_symptoms_at(start / SECOND);
+    pub(super) fn advance_symptoms(&mut self, start: u64, per_turn_stamina: bool) -> u32 {
         let n = self.needs().expect("parasites enabled");
         let mut p = n.infestation.expect("parasites enabled");
         let profiles = n.effect_symptoms.is_some();
-        if !timed && !n.symptomatic() {
+        let fungal = self.fungal_symptoms_at(start / SECOND);
+        if !per_turn_stamina && !fungal && !n.symptomatic() {
             if profiles {
                 self.recover_between(start / SECOND, self.elapsed_moves / SECOND);
             }
@@ -216,13 +217,14 @@ impl World<'_> {
         let phase = self.imported_effects.map_or(0, |e| e.phase());
         let resistant_trait = self.has_mutation("POISRESIST");
         let strong = self.has_mutation("STRONGSTOMACH");
+        let native_intensity = self.fungal_infections_enabled();
         let vomit_rate = 2 - u64::from(strong)
             + 2 * u64::from(self.has_mutation("WEAKSTOMACH"))
             + 4 * u64::from(self.has_mutation("NAUSEA"))
             + 4 * u64::from(self.has_mutation("VOMITOUS"));
         let was_blind = p.blind_seconds > 0;
         for turn in start / SECOND + 1..=self.elapsed_moves / SECOND {
-            if timed {
+            if per_turn_stamina {
                 self.recover_symptom_stamina();
             }
             let resistant =
@@ -231,7 +233,14 @@ impl World<'_> {
             let poisoned = n.sickness_seconds > 0;
             let nausea = p.nausea_seconds;
             let modifier = if nausea > 0 && n.stomach_kcal > 0 {
-                vomit_rate * 5 * u64::from(nausea.div_ceil(300))
+                // BN sets intensity to 1 + duration / int_dur_factor.
+                // Exactly 300 and 600 seconds belong to the higher tier.
+                let intensity = if native_intensity {
+                    (1 + nausea / 300).min(3)
+                } else {
+                    nausea.div_ceil(300)
+                };
+                vomit_rate * 5 * u64::from(intensity)
             } else {
                 vomit_rate
             };
@@ -263,6 +272,11 @@ impl World<'_> {
             }
             let coughing = self.timed_symptom_turn(turn, &mut p, modifier, strong || nausea > 0);
             delay = delay.saturating_add(coughing);
+            if fungal && self.hp > 0 {
+                delay = delay.saturating_add(
+                    self.fungal_symptom_turn(turn, &mut p, nausea, modifier, resistant),
+                );
+            }
             // Vomiting empties the stomach, so repeated rolls on the same
             // turn can only cause one interruption.
             if p.last_vomit_turn == turn {

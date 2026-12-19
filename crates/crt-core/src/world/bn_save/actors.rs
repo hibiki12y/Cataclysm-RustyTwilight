@@ -27,6 +27,14 @@ struct SavedEffect {
 
 pub(super) fn effects(
     table: &Value,
+    visit: impl FnMut(&str, &str, u32, u16, bool) -> Result<()>,
+) -> Result<()> {
+    read_effects(table, false, visit)
+}
+
+fn read_effects(
+    table: &Value,
+    survivor: bool,
     mut visit: impl FnMut(&str, &str, u32, u16, bool) -> Result<()>,
 ) -> Result<()> {
     if table.is_null() {
@@ -61,6 +69,7 @@ pub(super) fn effects(
                                 | "blind"
                                 | "invisibility"
                                 | "fungus"
+                                | "badpoison"
                                 | "corroding"
                                 | "foodpoison"
                                 | "tapeworm"
@@ -76,7 +85,11 @@ pub(super) fn effects(
                         )),
                 "invalid BN effect duration"
             );
-            if row.duration > 0 {
+            // BN keeps a poison row through its zero-duration turn.
+            // A missing row means the effect has already been removed.
+            if row.duration > 0
+                || (survivor && !row.permanent && matches!(id.as_str(), "poison" | "badpoison"))
+            {
                 ensure!(row.intensity > 0, "invalid BN effect intensity");
                 visit(id, name, row.duration as u32, row.intensity, row.permanent)?;
             }
@@ -126,6 +139,12 @@ pub(super) struct Actors {
     )]
     disabled_training: BTreeSet<String>,
     focus: u16,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    fungicide_morale: Option<crate::character::FungicideMorale>,
 }
 
 impl Actors {
@@ -144,6 +163,7 @@ impl Actors {
             exercise: BTreeMap::new(),
             recovery: BTreeMap::new(),
             disabled_training: BTreeSet::new(),
+            fungicide_morale: crate::character::FungicideMorale::read(&player.morale)?,
             focus: player.focus_pool.unwrap_or(100).clamp(1, 400) as u16,
         };
         if player.focus_pool.is_some_and(|f| !(1..=400).contains(&f)) {
@@ -176,8 +196,9 @@ impl Actors {
         }
         let mut modifiers = Modifiers::default();
         let mut imported = SurvivorEffects::new(player.healthy, turn, warnings)?;
-        effects(
+        read_effects(
             &player.effects,
+            true,
             |id, bp, mut seconds, intensity, permanent| {
                 if id == "riding" {
                     // A world import verifies the original active_monsters index separately.
@@ -236,6 +257,7 @@ impl Actors {
                         "downed" => Some(Downed),
                         "stunned" => Some(Dazed),
                         "poison" => Some(Poisoned),
+                        "badpoison" => Some(BadlyPoisoned),
                         "venom_weaken" => Some(Weakened),
                         "bouldering" => Some(Unsteady),
                         "boomered" => Some(Blinded),
@@ -281,6 +303,7 @@ impl Actors {
         ensure!(
             self.effects.map_or(true, |e| e.valid(save.turn))
                 && (1..=400).contains(&self.focus)
+                && self.fungicide_morale.map_or(true, |t| t.valid())
                 && self.disabled_training.iter().all(|id| {
                     !id.trim().is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)
                 })
@@ -353,6 +376,7 @@ impl Actors {
         world.enable_training(save.profile())?;
         let training = world.training.as_mut().expect("enabled");
         training.focus = self.focus;
+        training.fungicide_morale = self.fungicide_morale;
         training.practice = self.exercise.clone();
         training.recovery.clone_from(&self.recovery);
         training
@@ -417,6 +441,25 @@ impl BnSave {
 
     pub fn includes_imported_effects(&self) -> bool {
         self.actors.as_ref().is_some_and(|a| a.effects.is_some())
+    }
+
+    pub fn has_fungicide_morale(&self) -> bool {
+        self.actors
+            .as_ref()
+            .is_some_and(|a| a.fungicide_morale.is_some())
+    }
+
+    pub fn has_bad_poison(&self) -> bool {
+        self.actors
+            .as_ref()
+            .is_some_and(|a| a.conditions.contains_key(&CombatCondition::BadlyPoisoned))
+    }
+
+    pub fn has_fungal_duration(&self) -> bool {
+        self.actors
+            .as_ref()
+            .and_then(|a| a.effects?.fungus_seconds)
+            .is_some()
     }
 
     pub fn has_disabled_training(&self) -> bool {

@@ -234,7 +234,7 @@ impl<'a> World<'a> {
             let covered = l.restricts_gear.iter().any(|part| match part.as_str() {
                 "hand_l" => armor.covers_hand(Side::Left, None),
                 "hand_r" => armor.covers_hand(Side::Right, None),
-                "mouth" => self.map.catalog().mask(kind).is_some(),
+                "mouth" => self.respirator(kind).is_some(),
                 id => BodyPart::from_id(id).is_some_and(|part| armor.covers(part)),
             });
             if !covered {

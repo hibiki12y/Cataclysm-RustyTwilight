@@ -272,6 +272,17 @@ impl Outfit {
         let def = data
             .definition_for_item(kind)
             .context("missing starting item definition")?;
+        if let Some(mask) = gear.gas_mask {
+            ensure!(
+                gear.count == 1
+                    && gear.container.is_none()
+                    && data.gas_mask_filter(kind).is_some()
+                    && gear.charges.is_some_and(
+                        |n| n <= def.tool_capacity && mask.valid_charge(n, def.charges_per_use)
+                    ),
+                "invalid starting gas mask"
+            );
+        }
         let ammo = gear.ammo.as_deref().map(resolve).transpose()?;
         let magazine = gear.magazine.as_deref().map(resolve).transpose()?;
         let parts = gear
@@ -406,6 +417,12 @@ impl Outfit {
             };
             ensure!(count > 0, "empty starting pack");
             let id = self.insert(world, kind, count, gear, outer.is_none())?;
+            if let Some(mask) = gear.gas_mask {
+                world.items.isolate(id).gas_mask = Some(mask);
+                if mask.active && gear.charges == Some(0) {
+                    world.items.expiring_filters.push(id);
+                }
+            }
             if let Some(a) = gear.alterations {
                 world.items.isolate(id);
                 world.items.alterations.insert(id, a);
@@ -416,6 +433,14 @@ impl Outfit {
                     .or_else(|| def.fist_weapon.filter(|_| world.fist_gear).map(|(_, d)| d))
                     .map_or(0, |d| d.max_damage)
                     .max(world.armor_profile(kind).map_or(0, |d| d.max_damage))
+                    // The BN loader places ground stacks before enabling the weather.
+                    .max(
+                        data.respirator(kind)
+                            .filter(|_| {
+                                world.items.native_inventory && def.use_actions.contains("GASMASK")
+                            })
+                            .map_or(0, |(_, p, _)| p.max_damage),
+                    )
                     .max(world.additional_damage_limit(kind))
                     .max(if world.advanced_gun_mods_enabled() {
                         def.gun_durability.map_or(0, |d| d.max_damage)
@@ -445,6 +470,7 @@ impl Outfit {
                         && part.container.is_none()
                         && part.flags.is_empty()
                         && part.shield_side.is_none()
+                        && part.gas_mask.is_none()
                         && part.rot_seconds.is_none(),
                     "invalid nested gun modification"
                 );
@@ -565,7 +591,10 @@ impl Outfit {
     }
 
     fn equip(mut self, world: &mut World<'_>) -> StartingEquipment {
-        // Prefer storage when several garments compete for one clothing layer.
+        // BN can save two overlapping outer garments. When masks are
+        // available during import, keep the protective suit on the survivor.
+        // Earlier campaigns selected the garment with the most storage.
+        let protect = world.items.native_inventory && world.environment.is_some();
         let mut armor: Vec<_> = self
             .candidates
             .iter()
@@ -573,7 +602,8 @@ impl Outfit {
             .filter_map(|c| Some((c.item, world.armor_stats(c.item.kind)?, c.shield_side)))
             .collect();
         armor.sort_by_key(|(it, _, _)| {
-            Reverse(world.item_definition(it.kind).expect("gear").storage_ml)
+            let def = world.item_definition(it.kind).expect("gear");
+            Reverse((protect && def.flags.contains("GAS_PROOF"), def.storage_ml))
         });
         let mut load = world.load();
         for (it, stats, side) in armor {

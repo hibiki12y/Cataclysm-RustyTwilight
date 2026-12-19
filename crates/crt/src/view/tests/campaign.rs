@@ -5,6 +5,7 @@ mod community;
 mod crafting;
 mod homestead;
 mod levels;
+mod masks;
 mod mobility;
 mod native_followups;
 mod native_travel;
@@ -30,6 +31,25 @@ fn campaign(kit: Option<&str>) -> Session<'static> {
     Session::new(start.build(data, Some(maps)).unwrap())
 }
 
+/// Match the CLI startup path so the checkpoint can reconstruct its BN input.
+fn imported_campaign(save: crt_core::BnSave, start: Start<'_>) -> Session<'static> {
+    let (data, maps) = populated_catalog();
+    let mut mission = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..start
+    }
+    .prepare(data, Some(maps))
+    .unwrap();
+    let setup = crate::compat::Options::default()
+        .setup(data, None, Some(save))
+        .unwrap();
+    crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
+    mission.activate_start().unwrap();
+    Session::new(mission)
+}
+
 fn screens(session: &Session, check: impl Fn(Language, &str)) {
     for language in [Language::Ko, Language::En] {
         for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
@@ -46,6 +66,14 @@ fn screens(session: &Session, check: impl Fn(Language, &str)) {
             check(language, &screen);
         }
     }
+}
+
+fn shows(game: &Session, labels: &[(&str, &str)]) {
+    screens(game, |lang, screen| {
+        for (ko, en) in labels {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        }
+    });
 }
 
 /// Distinguish tile coordinates from neighboring region addresses. The

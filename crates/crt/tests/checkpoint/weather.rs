@@ -131,20 +131,38 @@ fn pre_contact_fire_keeps_torso_only_damage() {
     assert_eq!(old, crt.replay(&["--load", "old.json", "--replay", "r~1#"]));
 }
 
-/// Both survivors pick up the same filter. Only wearing it prevents gas
-/// inhalation. Six ten-second intervals consume six charges in the mask.
+/// Step back into the same gas with the mask in the pack, idle on the
+/// face or prepared. Only a worn, prepared mask filters all 61 breaths.
 #[test]
 fn the_mask_has_to_be_worn_to_filter_the_air() {
     let crt = Sandbox::new("");
     let opts = ["--campaign", "--hazard", "fd_toxic_gas:3", "--replay"];
-    let bare = crt.replay(&[&opts[..], &["ws~1#"]].concat());
-    assert_eq!(bare["exposure"]["poison"], 24);
-    assert_eq!(instance(&bare, 78)["tool_charges"], 100);
-    let masked = crt.replay(&[&opts[..], &["w;78es~1#", "--save", SAVE]].concat());
+    for (keys, worn, active, poison) in [
+        ("ws~1#", false, false, 24),
+        ("w;78as~1#", false, true, 24),
+        ("w;78es~1#", true, false, 18),
+    ] {
+        let exposed = crt.replay(&[&opts[..], &[keys]].concat());
+        let mask = instance(&exposed, 78);
+        assert_eq!(exposed["exposure"]["poison"], poison, "{keys}");
+        assert_eq!(exposed["field_exposure"]["fd_toxic_gas"], 3);
+        assert_eq!(mask["equipped"], worn);
+        assert_eq!(mask["tool_charges"], 100);
+        assert_eq!(mask["gas_mask"], json!({"active":active, "absorbed":0}));
+    }
+    let masked = crt.replay(&[&opts[..], &["w;78e;78as~1#", "--save", SAVE]].concat());
     assert_eq!(masked["hp"], 100);
+    assert_eq!(masked["elapsed_moves"], 6300);
     assert_eq!(masked["exposure"]["poison"], 0);
-    assert_eq!(instance(&masked, 78)["equipped"], true);
-    assert_eq!(instance(&masked, 78)["tool_charges"], 94);
+    assert_eq!(masked["field_exposure"]["fd_toxic_gas"], 0);
+    assert_eq!(
+        masked["environmental_protection"],
+        json!({"mouth":16,"eyes":16})
+    );
+    let mask = instance(&masked, 78);
+    assert_eq!(mask["equipped"], true);
+    assert_eq!(mask["tool_charges"], 92);
+    assert_eq!(mask["gas_mask"], json!({"active":true, "absorbed":75}));
     assert_eq!(masked, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
 

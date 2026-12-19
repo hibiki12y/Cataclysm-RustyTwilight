@@ -207,7 +207,8 @@ const HELP: &str =
                    or N to descend a ledge. Check drop height before confirming with .
   --hazard FIELD:INTENSITY   Start a new campaign in a field at intensity 1-3.
                    Choose fd_fire, fd_acid, fd_electricity, fd_cold_air2, fd_smoke,
-                   fd_toxic_gas, fd_nuke_gas, fd_fungal_haze, fd_web or fd_fog.
+                   fd_toxic_gas, fd_nuke_gas, fd_fungal_haze, fd_fungicidal_gas,
+                   fd_web or fd_fog.
                    Use # for weather, field contact and exposure.
                    G/S scan the ground/self with a Geiger counter and light cell.
                    B reads an implanted dosimeter. # closes the panel.
@@ -307,6 +308,8 @@ Try --survival --shelter-item light_battery_cell --replay 'w;12c.;12u40.'.
 Esc or the menu key cancels. Try --survival --replay \",12. ;12e ;12d6\".
 Step into a monster to strike. In the valley, look for Z (zombie), z (decayed)
 or B (tough). In an encounter, use , to pick up loot from the adjacent square.
+In a new campaign, select a mask with ; and press A to prepare its filter.
+Wear it with E for protection. The item list shows the remaining filter charges.
 Select a worn shield with ; and its number. Use [ for the left side or ] for the right.
 Try --survival --armor-kit --replay 'w;14e;13e;13]'.
 Inspect weapon condition with ; or i. A broken weapon leaves your hands empty.
@@ -2099,6 +2102,12 @@ fn report(game: &Mission) -> serde_json::Value {
                 result["local_temperature_c"] = json!(game.world.local_temperature_c());
             }
             result["exposure"] = json!(game.world.exposure());
+            if let Some(protection) = game.world.environmental_protection() {
+                result["environmental_protection"] = json!(protection);
+            }
+            if let Some(infection) = game.world.fungal_infection() {
+                result["fungal_infection"] = json!(infection);
+            }
             if game.world.hazard_fields_enabled() {
                 result["field_exposure"] = json!(game
                     .world
@@ -2935,6 +2944,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     if let Some(charges) = game.world.tool_charges(it.id) {
                         instance["tool_charges"] = charges.into();
                     }
+                }
+                if let Some(mask) = game.world.gas_mask(it.id) {
+                    instance["gas_mask"] = json!(mask);
                 }
                 if let Some(food) = game.world.food(it.id) {
                     let mut value = json!(food);

@@ -206,3 +206,110 @@ fn weather_explains_acid_and_corrosion_without_advancing_the_clock() {
     assert_eq!(game.mission.world.elapsed_moves(), elapsed);
     assert_eq!(game.mission.world.damage_taken(), damage);
 }
+
+/// Start in the gas through the same hazard option as the CLI. Both
+/// languages must identify it before and after reopening the weather panel.
+#[test]
+fn fungicidal_gas_has_its_own_name_and_symbol_after_reload() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        hazard: Some((FieldKind::FungicidalGas, 2)),
+        ..Default::default()
+    };
+    let mut run = Session::new(start.build(data, Some(maps)).unwrap());
+    for language in [Language::Ko, Language::En] {
+        let map = sized_frame(&run, language, 80, 24);
+        assert!(
+            map.contains(language.text("# 8 살균 가스 2", "# 8 Fungicidal gas 2")),
+            "{map}"
+        );
+    }
+    run.key('#').unwrap();
+    let bytes = crate::checkpoint::encode(data, &run).unwrap();
+    let restored = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    for game in [&run, &restored] {
+        screens(game, |lang, screen| {
+            for label in [
+                lang.text("현 위치   8 2", "Here   8 2"),
+                lang.text("살균 가스", "Fungicidal gas"),
+                lang.text("# / Esc 닫기", "# / Esc back"),
+            ] {
+                assert!(screen.contains(label), "{label}: {screen}");
+            }
+        });
+        assert_eq!(game.mission.world.elapsed_moves(), 0);
+    }
+}
+
+/// A dense cloud is visible on the neighboring tile. Neither client may
+/// reveal the radioactive field behind the cloud through remembered terrain.
+#[test]
+fn fungicidal_gas_hides_the_field_behind_it() {
+    let mut run = climate();
+    let world = &mut run.mission.world;
+    let east = world.player().neighbor(Direction::East).unwrap();
+    let behind = east.neighbor(Direction::East).unwrap();
+    world.add_field(behind, FieldKind::NuclearGas, 1).unwrap();
+    assert!(world.can_see(behind));
+    world.add_field(east, FieldKind::FungicidalGas, 3).unwrap();
+    assert!(!world.can_see(behind));
+    #[cfg(feature = "graphics")]
+    {
+        assert_eq!(
+            crate::view::graphical::hazard(world, east),
+            Some((FieldKind::FungicidalGas, 3))
+        );
+        assert_eq!(crate::view::graphical::hazard(world, behind), None);
+    }
+    screens(&run, |_, screen| {
+        assert!(screen.contains("@8") || screen.contains("@ 8"), "{screen}");
+        assert!(!screen.contains('☢'), "{screen}");
+    });
+}
+
+/// Load the same BN outfit on both sides of the campaign upgrade.
+/// The weather panel must report the actual exposure after reopening the save.
+#[test]
+fn fungal_import_preserves_the_campaign_respirator_rules_on_reload() {
+    use crate::{checkpoint, mission::CampaignRules};
+
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":43200,"player":{
+        "name":"Ara","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+        "worn":[{"typeid":"rebreather_on","charges":60},{"typeid":"hazmat_suit"}]
+    }});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    for (rules, blocked) in [
+        (CampaignRules::BookPractice, false),
+        (CampaignRules::FungalInfection, true),
+    ] {
+        let mut game = imported_campaign(
+            save.clone(),
+            Start {
+                campaign_rules: rules,
+                hazard: Some((FieldKind::FungalHaze, 1)),
+                ..Default::default()
+            },
+        );
+        game.key('#').unwrap();
+        let bytes = checkpoint::encode(data, &game).unwrap();
+        let copy = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        for run in [&game, &copy] {
+            let w = &run.mission.world;
+            assert_eq!(w.elapsed_moves(), 0);
+            assert_eq!(w.field_exposure(FieldKind::FungalHaze), u8::from(!blocked));
+            assert_eq!(w.worn_armor_ids().count(), if blocked { 2 } else { 1 });
+            screens(run, |lang, screen| {
+                let exposure = if blocked {
+                    lang.text("균류 안개 차단", "Fungal haze blocked")
+                } else {
+                    lang.text("균류 안개 1", "Fungal haze 1")
+                };
+                assert!(screen.contains(exposure), "{screen}");
+            });
+        }
+    }
+}

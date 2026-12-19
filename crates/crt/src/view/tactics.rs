@@ -72,6 +72,7 @@ impl Language {
                     Downed => self.text("넘어짐", "Down"),
                     Dazed => self.text("멍함", "Dazed"),
                     Poisoned => self.text("중독", "Poisoned"),
+                    BadlyPoisoned => self.text("심한 중독", "Badly poisoned"),
                     Weakened => self.text("쇠약", "Weakened"),
                     Unsteady => self.text("휘청임", "Unsteady"),
                     Blinded => self.text("담즙 실명", "Bile blindness"),

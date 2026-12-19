@@ -75,6 +75,8 @@ CASES = {
     "illness": ("];2", "!;3![", ["--seed", "42"]),
     "modifiers": ("]@e3", "@..[@e", ["--seed", "42"]),
     "symptoms": (".@e", "@.", ["--seed", "36"]),
+    "mask": (";1a......#", "#.#", ["--seed", "42"]),
+    "fungus": (".;2", "!;3!", ["--seed", "42"]),
     "parasites": (".;2", "!;3!", ["--seed", "42"]),
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
     "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
@@ -118,6 +120,58 @@ def check_shield(report, turn):
         and not items[4]["equipped"]
     ):
         raise RuntimeError(f"shield equipment or block changed on turn {turn}")
+
+
+def check_mask(initial, continued):
+    """The seventh protected breath consumes the last charge and leaves the hood on."""
+    for state, active in [(initial, True), (continued, False)]:
+        (mask,) = (i for i in state["item_instances"] if i["id"] == "mask_gas")
+        resistance = 16 if active else 1
+        if not (
+            state["elapsed_moves"] == (600 if active else 700)
+            and mask["equipped"]
+            and mask["tool_charges"] == int(active)
+            and mask["gas_mask"] == {"active": active, "absorbed": 90 if active else 0}
+            and state["environmental_protection"]
+            == {"mouth": resistance, "eyes": resistance + 10}
+            and state["field_exposure"]["fd_fungal_haze"] == int(not active)
+            and "fungal_infection" not in state
+        ):
+            raise RuntimeError("gas mask protection or filter exhaustion changed")
+
+
+def check_fungus(initial, continued):
+    """Check the first infection transition and both physical doses across a reload."""
+    before = {i["id"]: i for i in initial["item_instances"]}
+    after = {i["id"]: i for i in continued["item_instances"]}
+    for name, count in (("antifungal", 5), ("fungicide", 400)):
+        if not (
+            before[name]["instance"] == after[name]["instance"]
+            and before[name]["food"]["portions"] == count
+            and after[name]["food"]["portions"] == count - 1
+        ):
+            raise RuntimeError(f"{name} changed its pack or used the wrong dose")
+    ant, zombie = initial["monsters"]
+    (spores,) = initial["tactics"]["native_modifiers"]
+    if not (
+        initial["fungal_infection"] == {"intensity": 2, "seconds": 3602}
+        and initial["exposure"]["fungal_penalty"] == 10
+        and spores["id"] == "spores"
+        and spores["part"] == "torso"
+        and spores["remaining_moves"] == 54_000 - initial["elapsed_moves"]
+        and ant["id"] == "mon_ant_fungus"
+        and ant["hp"] == 17
+        and zombie["id"] == "mon_zombie_fungus"
+        and 0 < zombie["hp"] < 60
+        and "fungal_infection" not in continued
+        and not continued["exposure"].get("fungal_penalty")
+        and not continued["tactics"].get("native_modifiers")
+        and sum(m["id"] == "mon_spore" for m in continued["monsters"]) == 4
+        and continued["needs"]["stimulant"] == -7
+        and continued["needs"]["effect_symptoms"]["health_target"] == -7
+        and continued["training"]["morale"] == -15
+    ):
+        raise RuntimeError("fungal stage, field exposure or fungicide effects changed")
 
 
 def check_coolers(initial, continued):
@@ -650,7 +704,7 @@ def check_spell_lesson(name, initial, continued):
 
 
 def check_world(binary, data, directory, source):
-    """Resume one example and compare both the report and saved game to direct play."""
+    """Reopen both checkpoints without BN and compare continued play to direct play."""
     folder = directory / "demo"
     is_world = source.parent != folder
     name = source.parent.name if is_world else source.stem
@@ -679,18 +733,23 @@ def check_world(binary, data, directory, source):
         )
         if result.returncode:
             raise RuntimeError(
-                f"{name} failed for {keys!r}: {result.stderr.decode(errors='replace')}"
+                f"{name} failed for {Path(start[1]).name} with {keys!r}: "
+                f"{result.stderr.decode(errors='replace')}"
             )
         return json.loads(result.stdout)
+
+    def check_reload(saved, output, expected):
+        if replay(["--load", saved], "", output) != expected:
+            raise RuntimeError(f"{saved.name} changed the report on reload")
+        if output.read_bytes() != saved.read_bytes():
+            raise RuntimeError(f"{saved.name} changed the checkpoint on reload")
 
     initial = replay(origin, first, slot)
     resumed = directory / f"{name}-resumed.json"
     direct = directory / f"{name}-direct.json"
     hidden = folder.rename(directory / "unavailable")
     try:
-        restored = replay(["--load", slot], "", resumed)
-        if restored != initial or resumed.read_bytes() != slot.read_bytes():
-            raise RuntimeError(f"{name} changed on reload")
+        check_reload(slot, resumed, initial)
         if approval:
             # A checkpoint identifies its mods but cannot approve running them.
             denied = subprocess.run(
@@ -718,6 +777,9 @@ def check_world(binary, data, directory, source):
             ):
                 raise RuntimeError(f"{name} overwrote a slot without Lua approval")
         continued = replay(["--load", resumed], second, resumed)
+        # Both play paths can write the same invalid checkpoint, for
+        # example when the last action spawns a new monster.
+        check_reload(resumed, directory / f"{name}-reloaded.json", continued)
     finally:
         hidden.rename(folder)
     if name == "followup":
@@ -968,6 +1030,10 @@ def check_world(binary, data, directory, source):
             raise RuntimeError(
                 "suppression, cough delay or seeded stamina loss changed"
             )
+    if name == "mask":
+        check_mask(initial, continued)
+    if name == "fungus":
+        check_fungus(initial, continued)
     if name == "parasites":
         before, after = initial["needs"], continued["needs"]
         species = ("tapeworm", "bloodworms", "brainworms", "paincysts")

@@ -2,10 +2,13 @@
 //! never rolls or duplicates its equipment. Each slot has at most one body.
 
 mod decay;
+mod fungus;
 mod harvest;
+pub(super) use fungus::Conversion;
 mod migration;
 pub use migration::HordeSighting;
 mod restore;
+mod spores;
 
 use super::{Monster, World, MOVES_PER_TURN};
 use crate::{Map, MonsterDefinition, Point, ZombieKind};
@@ -47,6 +50,12 @@ struct Fate {
     /// Cumulative days, derived again at load time from the original slot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     stages: Vec<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    fungus: Option<Conversion>,
     revivals: u32,
     dead: bool,
     remains: Option<Corpse>,
@@ -56,6 +65,12 @@ struct Fate {
 #[serde(deny_unknown_fields)]
 struct Population {
     arrived: u64,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    spores: Option<spores::Release>,
     changed: BTreeMap<usize, Fate>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     visitors: BTreeMap<usize, migration::Origin>,
@@ -64,6 +79,12 @@ struct Population {
 #[serde(deny_unknown_fields)]
 pub(super) struct Lifecycle {
     rules: u64,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    fungus: Option<fungus::Rules>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     decay_rules: Option<u64>,
     #[serde(skip)]
@@ -125,6 +146,7 @@ impl Population {
     fn new(arrived: u64) -> Self {
         Self {
             arrived,
+            spores: None,
             changed: BTreeMap::new(),
             visitors: BTreeMap::new(),
         }
@@ -144,7 +166,8 @@ impl Population {
                 continue;
             }
             let slot = actor.spawn_index;
-            let (home, original, born) = migration::origin(&self.visitors, id, slot, self.arrived);
+            let (home, original, born) =
+                migration::origin(&self.visitors, id, slot, self.born(slot));
             let born = actor.mission_pet.as_ref().map_or(born, |p| p.at);
             let age = now.saturating_sub(born) / DAY;
             if age == 0 {
@@ -232,6 +255,7 @@ impl World<'_> {
         self.lifecycle = Some(Lifecycle {
             rules: self.map.catalog().life_hash(seed)?,
             decay_rules: None,
+            fungus: None,
             seed,
             zones: BTreeMap::from([(self.active_zone().into(), Population::new(0))]),
             pursuits: BTreeMap::new(),
@@ -288,18 +312,14 @@ impl World<'_> {
             .zombies
             .iter()
             .rev()
-            .find(|m| m.spawn_index < super::community::events::PET_SLOT)
+            .find(|m| m.spawn_index < spores::FIRST)
             .map_or(0, |m| m.spawn_index + 1)
             .max(self.after_retired_slot())
             .max(self.rescued_slot(self.active_zone()).map_or(0, |i| i + 1));
         self.lifecycle
             .as_ref()
             .and_then(|s| s.zones.get(self.active_zone()))
-            .and_then(|z| {
-                z.changed
-                    .range(..super::community::events::PET_SLOT)
-                    .next_back()
-            })
+            .and_then(|z| z.changed.range(..spores::FIRST).next_back())
             .map_or(live, |(&slot, _)| live.max(slot + 1))
     }
 
@@ -364,13 +384,11 @@ impl World<'_> {
             .entry(self.active_zone().into())
             .or_insert_with(|| Population::new(now));
         population.revive(self, now);
+        let aged = |born| start.saturating_sub(born) / DAY != now.saturating_sub(born) / DAY;
         if reenter
-            || population
-                .visitors
-                .values()
-                .any(|v| start.saturating_sub(v.born) / DAY != now.saturating_sub(v.born) / DAY)
-            || start.saturating_sub(population.arrived) / DAY
-                != now.saturating_sub(population.arrived) / DAY
+            || aged(population.arrived)
+            || population.spores.is_some_and(|release| aged(release.at))
+            || population.visitors.values().any(|v| aged(v.born))
         {
             let id = self.zones.active.as_deref().unwrap_or("valley");
             let advanced = self.advanced_tactics_enabled();

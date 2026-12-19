@@ -30,6 +30,18 @@ pub struct FoodState {
     pub stats: FoodStats,
 }
 
+/// Immediate cost of a dose, before the action advances the clock.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FungicideTaste {
+    pub power_spent_j: u64,
+    pub morale: i16,
+}
+
+enum TasteCost {
+    Power(u64),
+    Morale { penalty: u16, cap: u16 },
+}
+
 impl FoodState {
     pub fn remaining_seconds(&self) -> Option<u64> {
         if self.stats.spoils_seconds == 0 {
@@ -54,8 +66,9 @@ impl World<'_> {
     pub fn food(&self, id: u64) -> Option<FoodState> {
         self.needs()?;
         let item = self.instance(id)?;
-        if self.antifungal(item.kind) {
-            let portions = self.item_definition(item.kind)?.default_charges.max(1);
+        if self.antifungal(item.kind) || self.fungicide(item.kind) {
+            let def = self.item_definition(item.kind)?;
+            let portions = def.default_charges.max(1);
             return Some(FoodState {
                 id,
                 kind: item.kind,
@@ -64,7 +77,7 @@ impl World<'_> {
                 temperature: None,
                 freshness: Freshness::Stable,
                 preserved: false,
-                stats: FoodStats {
+                stats: def.fungicide.map(|(stats, _)| stats).unwrap_or(FoodStats {
                     kcal: 0,
                     quench: 0,
                     portions,
@@ -77,7 +90,7 @@ impl World<'_> {
                     unsafe_to_eat: false,
                     parasites: 0,
                     contamination: 0,
-                },
+                }),
             });
         }
         let (_, batch) = self.items.batch(id)?;
@@ -87,6 +100,13 @@ impl World<'_> {
             |paused| self.food_temperature_at(self.active_zone(), batch.position, paused),
             true,
         )
+    }
+
+    fn fungicide(&self, item: Item) -> bool {
+        self.fungal_infections_enabled()
+            && self
+                .item_definition(item)
+                .is_some_and(|d| d.fungicide.is_some())
     }
 
     fn antifungal(&self, item: Item) -> bool {
@@ -199,6 +219,7 @@ impl World<'_> {
         let medicine = self.medicine(food.kind);
         if self.oxygen().is_some()
             && (self.antifungal(food.kind)
+                || self.fungicide(food.kind)
                 || medicine == Some(Medicine::Antiparasitic)
                 || (medicine.is_some() && !self.has_mutation("WATERSLEEP")))
         {
@@ -236,8 +257,75 @@ impl World<'_> {
         if let Some(medicine) = self.medicine(kind) {
             needs.take_medicine(medicine);
         }
-        needs.absorb(self.food(id)?.stats, no_bloat);
+        let stats = self.food(id)?.stats;
+        if self.fungicide(kind) {
+            self.absorb_fungicide(&mut needs, stats);
+        } else {
+            needs.absorb(stats, no_bloat);
+        }
         Some(needs)
+    }
+
+    // Character::consume_med applies the chemical's health modifier and
+    // stimulant even if the agricultural powder fails to cure infection.
+    fn absorb_fungicide(&self, needs: &mut crate::Needs, stats: FoodStats) {
+        let health = if self.has_mutation("PROJUNK2") {
+            0
+        } else {
+            stats.healthy
+        };
+        if let Some(state) = &mut needs.effect_symptoms {
+            state.health_target = i32::from(state.health_target)
+                .saturating_add(health)
+                .clamp(-200, 200) as i16;
+            needs.medication(0, stats.stimulant);
+        } else {
+            needs.medication(health, stats.stimulant);
+        }
+    }
+
+    fn fungicide_taste(&self, kind: Item) -> Option<TasteCost> {
+        let (_, fun) = self.item_definition(kind)?.fungicide?;
+        if fun >= 0 || !self.fungal_infections_enabled() {
+            return None;
+        }
+        let base = fun.unsigned_abs().min(90) as u16;
+        let (penalty, cap) = if base > 1 && self.has_mutation("GOURMAND") {
+            (base / 2, base)
+        } else {
+            (base, (base * 6).min(90))
+        };
+        let cost = u64::from(penalty) * 1000;
+        if self.bionic_active("bio_taste_blocker") && self.bionic_power_j() > cost {
+            Some(TasteCost::Power(cost))
+        } else {
+            Some(TasteCost::Morale { penalty, cap })
+        }
+    }
+
+    /// Preview the same choice as consumption. Existing bad taste combines
+    /// with the new dose, so subtracting the raw penalty would be misleading.
+    pub fn fungicide_taste_preview(&self, id: u64) -> Option<FungicideTaste> {
+        let item = self.instance(id)?;
+        let cost = self.fungicide_taste(item.kind)?;
+        if !matches!(self.consume_preview(id), Outcome::Consumed(_)) {
+            return None;
+        }
+        let training = self.training()?;
+        Some(match cost {
+            TasteCost::Power(power_spent_j) => FungicideTaste {
+                power_spent_j,
+                morale: training.effective_morale(),
+            },
+            TasteCost::Morale { penalty, cap } => {
+                let mut next = training.clone();
+                next.taste_fungicide(penalty, cap);
+                FungicideTaste {
+                    power_spent_j: 0,
+                    morale: next.effective_morale(),
+                }
+            }
+        })
     }
 
     pub fn consume_cost(&self, id: u64) -> Option<u32> {
@@ -257,6 +345,22 @@ impl World<'_> {
             .contains("NO_BLOAT");
         let poison = self.contents(id).map_or(0, |s| s.poison);
         self.remove_portion(id, food);
+        if self.fungicide(kind) {
+            let mut needs = self.needs().expect("survival").clone();
+            self.absorb_fungicide(&mut needs, food.stats);
+            self.needs = Some(needs);
+            match self.fungicide_taste(kind) {
+                Some(TasteCost::Power(cost)) => self.change_implant_power(-(cost as i64)),
+                Some(TasteCost::Morale { penalty, cap }) => {
+                    if let Some(training) = &mut self.training {
+                        training.taste_fungicide(penalty, cap);
+                    }
+                }
+                None => {}
+            }
+            self.apply_fungicide();
+            return Ok(kind);
+        }
         if self.antifungal(kind) {
             self.cure_fungus();
             return Ok(kind);

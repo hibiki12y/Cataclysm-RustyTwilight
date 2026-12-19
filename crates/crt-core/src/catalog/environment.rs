@@ -35,6 +35,9 @@ pub enum FieldKind {
     ColdAir,
     #[serde(rename = "fd_water")]
     Water,
+    // Append to keep the previous field roll streams stable.
+    #[serde(rename = "fd_fungicidal_gas")]
+    FungicidalGas,
 }
 
 impl FieldKind {
@@ -57,6 +60,9 @@ pub(crate) struct FieldRules {
     pub convection: [i16; 3],
     #[serde(skip)]
     pub eye_protection: u16,
+    // Included only in the opt-in fungal campaign fingerprint.
+    #[serde(skip)]
+    pub gas_absorption: u16,
     #[serde(skip)]
     pub dangerous: [bool; 3],
     #[serde(skip)]
@@ -85,6 +91,7 @@ impl FieldRules {
             Fog => (50, 300, 55, 0, [true; 3]),
             ColdAir => (5, 6000, 100, 0, [false; 3]),
             Water => (30, 0, 0, 0, [false; 3]),
+            FungicidalGas => (30, 60, 100, 15, [false, false, true]),
         };
         Self {
             half_life: if kind == Electricity { 2 } else { minutes * 60 },
@@ -92,6 +99,7 @@ impl FieldRules {
             underwater_age: match kind {
                 Acid => 120,
                 NuclearGas => 1800,
+                FungicidalGas => 3000,
                 ColdAir => 60,
                 _ => 0,
             },
@@ -102,6 +110,12 @@ impl FieldRules {
             },
             dangerous: [!matches!(kind, ColdAir | Fog | Web); 3],
             eye_protection: if kind == FungalHaze { 15 } else { 0 },
+            gas_absorption: match kind {
+                Smoke => 12,
+                ToxicGas | FungalHaze | FungicidalGas => 15,
+                Fog => 5,
+                _ => 0,
+            },
             immune_traits: match kind {
                 Acid => vec!["ACIDPROOF".into()],
                 FungalHaze => vec!["M_IMMUNE".into()],
@@ -141,6 +155,9 @@ impl FieldRules {
             }
         }
         ensure!(self.half_life > 0, "zero field half-life");
+        if let Some(n) = row.get("gas_absorption_factor") {
+            self.gas_absorption = serde_json::from_value(n.clone())?;
+        }
         if let Some(n) = row.get("percent_spread") {
             self.spread = serde_json::from_value(n.clone())?;
             ensure!(self.spread <= 100, "invalid field spread");
@@ -229,7 +246,10 @@ fn legacy_fields<S: serde::Serializer>(
         .filter(|(key, _)| {
             !matches!(
                 key,
-                FieldKind::Web | FieldKind::FungalHaze | FieldKind::Water
+                FieldKind::Web
+                    | FieldKind::FungalHaze
+                    | FieldKind::Water
+                    | FieldKind::FungicidalGas
             ) && !key.requires_arcana()
         })
         .collect::<BTreeMap<_, _>>()
@@ -256,6 +276,7 @@ impl Default for Climate {
                 Fog,
                 ColdAir,
                 Water,
+                FungicidalGas,
             ]
             .into_iter()
             .map(|k| (k, FieldRules::defaults(k)))
@@ -313,7 +334,8 @@ impl Catalog {
     pub(crate) fn hazard_fields_hash(&self, include_water: bool) -> Result<u64> {
         let mut hash = Fingerprint::new();
         for (kind, rules) in &self.climate.fields {
-            if *kind == FieldKind::Water && !include_water {
+            // Fungicidal gas has its own opt-in lifecycle fingerprint.
+            if *kind == FieldKind::FungicidalGas || *kind == FieldKind::Water && !include_water {
                 continue;
             }
             hash.record(&(

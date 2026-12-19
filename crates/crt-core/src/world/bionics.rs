@@ -74,9 +74,9 @@ impl Bionics {
             ensure!(
                 (test_module(b)
                     || if surgical {
-                        // The parasite rules fingerprint this extra passive
-                        // capability separately from the legacy implant hash.
-                        data.surgical_bionic(b) || b.food_parasite_immune
+                        // The parasite and fungal rules add capabilities
+                        // without changing the old surgical catalog hash.
+                        data.surgical_bionic(b) || b.food_parasite_immune || b.taste_blocker()
                     } else {
                         b.supported()
                     })
@@ -118,7 +118,7 @@ impl Bionics {
                 && data.bionic(id).is_some_and(|b| (test_module(b)
                     && b.flags.contains("BIONIC_TOGGLED"))
                     || if surgical {
-                        data.surgical_switch(b)
+                        data.surgical_switch(b) || b.taste_blocker()
                     } else {
                         b.switchable()
                     })),
@@ -141,7 +141,9 @@ impl Bionics {
             return true;
         }
         if self.surgery.is_some() {
-            b.surgical_switch() || self.devices.is_some() && b.advanced_switch()
+            b.surgical_switch()
+                || b.taste_blocker()
+                || self.devices.is_some() && b.advanced_switch()
         } else {
             b.switchable()
         }

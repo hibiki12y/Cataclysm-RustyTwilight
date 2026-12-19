@@ -74,6 +74,9 @@ pub struct MonsterDefinition {
     pub(crate) lua_ai: super::mods::AiDefinition,
     #[serde(skip)]
     pub life: super::LifeCycle,
+    /// BN monster::make_fungus target. Older campaigns ignore this rule.
+    #[serde(skip)]
+    pub fungalize_into: Option<String>,
     pub melee_dice: u8,
     pub melee_dice_sides: u8,
     pub attack_cost: u16,
@@ -126,6 +129,7 @@ impl MonsterDefinition {
             #[cfg(feature = "lua")]
             lua_ai: Default::default(),
             life: super::LifeCycle::default(),
+            fungalize_into: None,
             melee_dice: 0,
             melee_dice_sides: 0,
             attack_cost: 100,
@@ -195,6 +199,17 @@ impl MonsterDefinition {
         #[cfg(feature = "lua")]
         self.lua_ai.apply(record);
         self.life.apply(record)?;
+        if let Some(target) = record.get("fungalize_into") {
+            self.fungalize_into = if target == "" {
+                None
+            } else {
+                Some(
+                    identifier(target)
+                        .context("invalid fungalize_into")?
+                        .to_owned(),
+                )
+            };
+        }
         number(record, "speed", &mut self.speed)?;
         number(record, "vision_night", &mut self.vision_night)?;
         number(record, "vision_day", &mut self.vision_day)?;

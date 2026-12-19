@@ -10,6 +10,7 @@ mod fire;
 mod firing;
 mod food;
 mod found;
+mod gas_mask;
 mod liquids;
 mod modifications;
 mod profile;
@@ -28,7 +29,8 @@ pub use ammunition::RangedWeaponState;
 pub(super) use armor::Worn;
 pub use batteries::BatteryState;
 pub use durability::WeaponCondition;
-pub use food::{FoodState, Freshness};
+pub use food::{FoodState, Freshness, FungicideTaste};
+pub use gas_mask::GasMask;
 pub use liquids::LiquidStack;
 pub use modifications::{GunModFailure, GunModKit, GunModOdds};
 pub use temperature::{FoodStorage, FoodTemperature};
@@ -109,6 +111,7 @@ pub(super) struct Batch {
     pub(super) contents: Option<LiquidStack>,
     /// Batteries and tools with explicit charge levels keep them across drops.
     stored_charges: Option<u32>,
+    gas_mask: Option<GasMask>,
     /// Food clock in moves. Negative timestamps preserve accumulated BN rot
     /// from before the import. A factory seal pauses this clock at turn zero.
     born_at: i128,
@@ -164,6 +167,9 @@ pub(super) struct Items {
     /// and count from the import. The mission log owns subsequent removals.
     pub(super) analysis_files: Option<BTreeMap<u64, (Item, u16)>>,
     food_clock: Option<temperature::FoodClock>,
+    /// A cowl may spend its last charge on activation. Rebuilt from the
+    /// active flag and explicit zero charge when a checkpoint is opened.
+    pub(super) expiring_filters: Vec<u64>,
     /// First instance id to batch. As items move, only their location changes.
     batches: BTreeMap<u64, Batch>,
     pub(super) cargo: BTreeMap<u64, Batch>,
@@ -545,6 +551,7 @@ impl World<'_> {
             },
             count,
             contents: None,
+            gas_mask: None,
             stored_charges: self
                 .item_definition(item)
                 .and_then(|def| def.battery)
@@ -910,6 +917,7 @@ impl World<'_> {
                     count,
                     contents: None,
                     stored_charges: None,
+                    gas_mask: None,
                     born_at: 0,
                     rot_delta: 0,
                     damage: 0,
@@ -987,7 +995,7 @@ impl World<'_> {
             return Outcome::Blocked;
         };
         let kind = item.kind;
-        if !item.equipped && self.mutation_blocks_gear(kind) {
+        if !item.equipped && (self.mutation_blocks_gear(kind) || self.filter_limit_reached(kind)) {
             return Outcome::Blocked;
         }
         if !item.equipped && self.incompatible_gear(item) {
@@ -1146,7 +1154,7 @@ impl World<'_> {
             }
         }
         if self.environment.is_some() {
-            if let Some((stats, _, _)) = self.map.catalog().mask(item) {
+            if let Some((stats, _, _)) = self.respirator(item) {
                 return Some(stats);
             }
         }

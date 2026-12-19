@@ -11,6 +11,12 @@ const MAX: usize = 128;
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct Summon {
     pub(in crate::world) friendly: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(in crate::world) fungus: Option<crate::world::lifecycle::Conversion>,
     spell: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hatch: Option<Point>,
@@ -18,6 +24,12 @@ pub(in crate::world) struct Summon {
     cast_at: u64,
     until: u64,
 }
+impl Summon {
+    pub(in crate::world) fn friendly(&self) -> bool {
+        self.friendly && self.fungus.map_or(true, |f| f.loyal)
+    }
+}
+
 impl Monster<'_> {
     pub fn summon_until(&self) -> Option<u64> {
         self.summon
@@ -75,6 +87,7 @@ impl<'a> World<'a> {
                     && self.map.catalog().spawn_enabled(SpawnKind::Monster, id)
                     && s.spell.is_empty()
                     && s.friendly
+                    && s.fungus.is_none()
                     && s.level == 0
                     && s.until == u64::MAX
                     && s.cast_at <= zone_clock
@@ -124,6 +137,15 @@ impl<'a> World<'a> {
         let mut actor = Monster::revived(slot, p, def);
         actor.hp = actor.stats.hp;
         actor.summon = Some(s.clone());
+        if let Some(turn) = s.fungus {
+            ensure!(
+                self.fungal_monsters_enabled()
+                    && turn.stage == 0
+                    && (s.cast_at..=zone_clock).contains(&turn.at),
+                "invalid summoned fungus"
+            );
+            actor.restore_fungus(self.map.catalog(), turn)?;
+        }
         Ok(actor)
     }
 
@@ -134,6 +156,7 @@ impl<'a> World<'a> {
         self.restore_summon(
             &Summon {
                 friendly: true,
+                fungus: None,
                 spell: String::new(),
                 hatch: Some(hatch),
                 level: 0,
@@ -175,6 +198,7 @@ impl<'a> World<'a> {
                 && (!spell.flags.contains("HOSTILE_50") || rolls.below(1001) < 500);
             let summon = Summon {
                 friendly,
+                fungus: None,
                 spell: spell.id.clone(),
                 hatch: None,
                 level: cast.level,
@@ -215,7 +239,7 @@ impl<'a> World<'a> {
         let friends: Vec<_> = self
             .zombies
             .iter()
-            .filter(|m| m.summon.as_ref().is_some_and(|s| s.friendly))
+            .filter(|m| m.summon.as_ref().is_some_and(Summon::friendly))
             .map(|m| m.spawn_index)
             .collect();
         for slot in friends {

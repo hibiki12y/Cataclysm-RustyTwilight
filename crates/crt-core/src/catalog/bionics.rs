@@ -92,6 +92,14 @@ impl Bionic {
         self.social != [0, 0] && !self.flags.contains("BIONIC_TOGGLED")
     }
 
+    /// The mouth implant charges per dose. Its switch costs no power
+    /// between meals in the original data.
+    pub fn taste_blocker(&self) -> bool {
+        self.id == "bio_taste_blocker"
+            && self.flags.contains("BIONIC_TOGGLED")
+            && (self.upkeep_j == 0 || self.time == 1)
+    }
+
     pub fn generator(&self) -> bool {
         matches!(
             self.id.as_str(),

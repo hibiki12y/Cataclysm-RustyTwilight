@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 struct Contact {
     damage: u16,
     moves: u16,
+    haze: u16,
+    fungicide: u16,
 }
 
 fn heat_modifier(def: Option<&MonsterDefinition>) -> i16 {
@@ -51,6 +53,7 @@ impl World<'_> {
                 false
             }
             FieldKind::FungalHaze => !flag("NO_BREATHE") && !def.species.contains("FUNGUS"),
+            FieldKind::FungicidalGas => def.species.contains("FUNGUS"),
             FieldKind::Smoke | FieldKind::ToxicGas | FieldKind::NuclearGas => !flag("NO_BREATHE"),
             FieldKind::Acid => !flag("ACIDPROOF") && !flag("FLIES"),
             _ => true,
@@ -108,6 +111,8 @@ impl World<'_> {
                     hit.damage += resist(DamageType::Biological, n);
                     hit.moves += n;
                 }
+                FieldKind::FungalHaze if breathe && self.fungal_monsters_enabled() => hit.haze = n,
+                FieldKind::FungicidalGas if self.fungal_monsters_enabled() => hit.fungicide = n,
                 FieldKind::NuclearGas if breathe => {
                     let (min_moves, max_moves, lo, hi) =
                         [(0, 15, 0, 12), (20, 50, 10, 25), (60, 120, 30, 50)]
@@ -146,7 +151,30 @@ impl World<'_> {
         }
         for i in (0..self.zombies.len()).rev() {
             self.enter_monster_web(i);
-            let contact = self.monster_contact(i, second, second - first_second - 1);
+            let mut contact = self.monster_contact(i, second, second - first_second - 1);
+            let slot = self.zombies[i].spawn_index;
+            if contact.haze > 0 {
+                let n = contact.haze;
+                if !self.convert_monster(i, second * u64::from(crate::MOVES_PER_TURN)) {
+                    let mut rng = self.field_rolls(second, FieldKind::FungalHaze, 1 + slot as u64);
+                    contact.moves += roll(&mut rng, 10 * n, 30 * n);
+                    contact.damage += roll(&mut rng, 0, 10 * n);
+                }
+                // Truncating the HP ratio can kill a badly injured creature.
+                if !self.zombies.get(i).is_some_and(|m| m.spawn_index == slot) {
+                    continue;
+                }
+            }
+            if contact.fungicide > 0
+                && self
+                    .monster_definition(self.zombies[i].kind)
+                    .is_some_and(|d| d.species.contains("FUNGUS"))
+            {
+                let n = contact.fungicide;
+                let mut rng = self.field_rolls(second, FieldKind::FungicidalGas, 1 + slot as u64);
+                contact.moves += roll(&mut rng, 10 * n, 30 * n);
+                contact.damage += roll(&mut rng, 4, 7 * n);
+            }
             let actor = &mut self.zombies[i];
             if contact.damage >= actor.hp {
                 self.kill_monster(i);

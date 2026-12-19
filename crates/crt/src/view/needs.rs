@@ -307,6 +307,16 @@ impl View {
             if medicine.is_none() || next.stomach_kcal != n.stomach_kcal {
                 effects.push(format!("{:+} kcal", next.stomach_kcal - n.stomach_kcal));
             }
+            if let Some(taste) = world.fungicide_taste_preview(id) {
+                if taste.power_spent_j > 0 {
+                    effects.push(format!(
+                        "{} -{} J",
+                        tr("미각 장치", "Taste CBM"),
+                        taste.power_spent_j
+                    ));
+                }
+                effects.push(format!("{} → {:+}", tr("사기", "Morale"), taste.morale));
+            }
             for (label, before, after) in [
                 (tr("갈증", "Thirst"), n.thirst, next.thirst),
                 (tr("피로", "Fatigue"), n.fatigue, next.fatigue),

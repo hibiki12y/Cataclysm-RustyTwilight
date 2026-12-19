@@ -338,7 +338,9 @@ impl<'a> World<'a> {
             return None;
         }
         data.bionic(name).filter(|b| {
-            (data.surgical_bionic(b) || self.parasites_enabled() && b.food_parasite_immune)
+            (data.surgical_bionic(b)
+                || self.parasites_enabled() && b.food_parasite_immune
+                || self.fungal_infections_enabled() && b.taste_blocker())
                 && difficulty(data, &def.id).is_ok()
         })
     }

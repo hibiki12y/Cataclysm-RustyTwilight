@@ -76,6 +76,7 @@ impl Mode {
 pub enum Notice {
     Saved,
     SaveFailed,
+    MaskPrepared { worn: bool },
     SectorGate,
 }
 

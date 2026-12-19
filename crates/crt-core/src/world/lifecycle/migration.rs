@@ -41,7 +41,7 @@ impl Lifecycle {
         let home = source.visitors.remove(&prior).unwrap_or_else(|| Origin {
             zone: from.into(),
             slot: prior,
-            born: source.arrived,
+            born: source.born(prior),
         });
         let history = source.changed.remove(&prior);
         let target = self.zones.get_mut(to).expect("destination population");
@@ -104,20 +104,23 @@ impl<'a> World<'a> {
                     deployed += 1;
                     continue;
                 }
+                let source = state
+                    .zones
+                    .get(&home.zone)
+                    .context("unknown migrant origin")?;
+                let spore = source.spore_birth(home.slot).is_some();
                 ensure!(
                     self.advanced_tactics_enabled()
                         && home.zone != *dest
                         && (VISITOR..2 * VISITOR).contains(&slot)
                         && (home.slot < VISITOR
+                            || spore
                             || (self.mounted_travel_enabled()
                                 && home.slot >= super::super::community::events::PET_SLOT
                                 && crate::overmap::RegionCoord::from_zone_id(&home.zone)
                                     .is_some()
                                 && crate::overmap::RegionCoord::from_zone_id(dest).is_some()))
-                        && state
-                            .zones
-                            .get(&home.zone)
-                            .is_some_and(|z| z.arrived == home.born)
+                        && source.born(home.slot) == home.born
                         && !self.is_retired(&home.zone, home.slot)
                         && away.entry(&home.zone).or_default().insert(home.slot),
                     "invalid or duplicate migrant origin"
@@ -141,6 +144,7 @@ impl<'a> World<'a> {
                 ensure!(
                     original.spawn_index == home.slot
                         && (home.slot < VISITOR
+                            || spore
                             || original
                                 .mission_pet
                                 .as_ref()
