@@ -45,7 +45,7 @@ impl World<'_> {
             saved.rules == community.state.rules
                 && saved.web_rolls.is_some() == community.state.web_rolls.is_some()
                 && saved.npcs.len() <= MAX_NPCS
-                && saved.factions.keys().eq(data.factions().keys()),
+                && saved.valid_factions(data),
             "NPC rules changed"
         );
         ensure!(
@@ -59,6 +59,7 @@ impl World<'_> {
             .iter()
             .filter_map(|id| self.zone_map(id))
             .find(|m| m.hub_stop().is_some_and(|stop| stop > 0));
+        let mut starting_factions = Vec::with_capacity(saved.npcs.len());
         let mut occupied = HashSet::new();
         let mut recipes = std::collections::BTreeSet::new();
         let mut kills = 0_u64;
@@ -71,6 +72,7 @@ impl World<'_> {
             let guard_home =
                 hub.filter(|_| i >= community.state.npcs.len() && saved.recruited(n.id));
             let initial = saved.initial_faction(template, guard_home.unwrap_or(map));
+            starting_factions.push(initial);
             let [low, high] = data.classes()[&template.class]
                 .strength
                 .map(|v| (8 + i32::from(v)).clamp(1, 40) as u16);
@@ -80,7 +82,10 @@ impl World<'_> {
                     && n.faction == saved.expected_faction(n.id, initial)
                     && n.hostile
                         == (template.hostile
-                            || data.factions()[&n.faction].hostile
+                            || saved
+                                .faction_rule(data, &n.faction)
+                                .context("unknown saved NPC faction")?
+                                .hostile
                             || saved.challenged(n.id))
                     && (low..=high).contains(&n.strength)
                     && n.hp <= n.max_hp()
@@ -229,7 +234,7 @@ impl World<'_> {
                 "invalid camp"
             );
         }
-        saved.validate_events(community, self.elapsed_moves)?;
+        saved.validate_events(community, self.elapsed_moves, &starting_factions)?;
         self.community.as_mut().expect("enabled").state = saved.clone();
         Ok(())
     }

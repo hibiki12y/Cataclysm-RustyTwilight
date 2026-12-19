@@ -123,6 +123,9 @@ impl World<'_> {
                 if let Some(f) = rules.factions.get_mut(id) {
                     f.likes = standing.likes;
                     f.respect = standing.respect;
+                    if let Some(power) = standing.power {
+                        f.power = power;
+                    }
                 }
             }
         }

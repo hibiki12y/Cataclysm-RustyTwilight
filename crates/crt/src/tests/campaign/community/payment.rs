@@ -171,3 +171,36 @@ fn mission_payment_shows_the_original_reply_after_waiving_credit() {
     assert_eq!(w.npc(1).unwrap().credit, 0);
     assert_eq!(w.volunteer_opinions().unwrap()[&1], opinion);
 }
+
+/// Compare two answers to the same offer. The standard opinion and power
+/// increment are independent of payment and remain readable after a restart.
+#[test]
+fn mission_standing_survives_both_payment_choices() {
+    let mut run = job(
+        CampaignRules::MissionStanding,
+        "MISSION_GET_INHALER",
+        "inhaler",
+    );
+    run.replay("\"a.\"u").unwrap();
+    let mut paid = resume(&run);
+    paid.replay("c.\"").unwrap();
+    run.replay(".\"").unwrap();
+    for (s, credit) in [(resume(&run), 0), (resume(&paid), 150_000)] {
+        let w = &s.mission.world;
+        let r = w.reputation("no_faction").unwrap();
+        assert_eq!((r.likes, r.respect, r.power), (4, 4, Some(5)));
+        let o = w.mission_opinions().unwrap()[&1];
+        assert_eq!((o.value, o.anger), (8, -1));
+        assert_eq!(w.npc(1).unwrap().credit, credit);
+        assert_eq!(w.volunteer_opinions().is_some(), credit == 0);
+        for (lang, needle) in [
+            (Language::Ko, "임무 평가 +8"),
+            (Language::En, "Jobs Value +8"),
+        ] {
+            check_panel(&s, lang, needle);
+            if credit == 0 {
+                check_panel(&s, lang, lang.text("무보수 신뢰 +9", "Unpaid Trust +9"));
+            }
+        }
+    }
+}

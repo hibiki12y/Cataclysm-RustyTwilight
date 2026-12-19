@@ -148,6 +148,7 @@ impl World<'_> {
         let ticks = self.elapsed_moves / period - start / period;
         let rates = self.map.catalog().needs_rates();
         let mut deceased = Vec::new();
+        let mut failures = Vec::new();
         for n in &mut c.state.npcs {
             for _ in 0..ticks {
                 if !n.alive() {
@@ -183,17 +184,19 @@ impl World<'_> {
                 deceased.push(n.id);
             }
             let dead = !n.alive();
-            let standing = c.state.factions.get_mut(&n.faction).expect("faction");
+            let id = n.id;
             for q in n.quests_mut().filter(|q| q.status == QuestStatus::Active) {
                 if dead
                     || q.deadline
                         .is_some_and(|deadline| self.elapsed_moves > deadline)
                 {
                     q.status = QuestStatus::Failed;
-                    standing.likes = standing.likes.saturating_sub(3);
-                    standing.respect = standing.respect.saturating_sub(1);
+                    failures.push(id);
                 }
             }
+        }
+        for id in failures {
+            self.earn_trust(id, -3);
         }
         for id in deceased {
             self.release_resident_gear(id);

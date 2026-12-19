@@ -680,6 +680,23 @@ impl View {
             reserved += 2;
         }
         if let Some(o) = world
+            .mission_opinions()
+            .and_then(|opinions| opinions.get(&npc.id))
+            .filter(|_| menu.input == Talk)
+        {
+            lines.push(line(&format!(
+                "{} {} {:+}  {} {:+}  {} {}",
+                tr("임무", "Jobs"),
+                tr("평가", "Value"),
+                o.value,
+                tr("분노", "Anger"),
+                o.anger,
+                tr("세력 힘", "Power"),
+                rep.power.unwrap_or_default(),
+            )));
+            reserved += 1;
+        }
+        if let Some(o) = world
             .volunteer_opinions()
             .and_then(|opinions| opinions.get(&npc.id))
             .filter(|_| menu.input == Talk)

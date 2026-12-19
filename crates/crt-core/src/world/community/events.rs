@@ -5,7 +5,9 @@ pub(super) mod payment;
 mod pets;
 pub use payment::VolunteerOpinion;
 mod restore;
+mod standing;
 pub(in crate::world) use pets::{Pet, PET_SLOT};
+pub use standing::MissionOpinion;
 pub(super) mod rewards;
 use super::{
     CommunityCatalog, Duty, Goal, MissionDefinition, Npc, Objective, Quest, QuestStatus, World,
@@ -56,6 +58,8 @@ pub(super) struct EventState {
     rewards: Option<MissionRewards>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     payments: Option<payment::Payments>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    standing: Option<standing::Standing>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -167,9 +171,22 @@ impl EventState {
             .any(|s| s.uid == Some(uid) && s.phase == Phase::Report && s.at == when)
     }
 
-    fn apply(&mut self, step: &Step, def: &MissionDefinition) -> Result<Option<Duty>> {
+    pub(super) fn standing_enabled(&self) -> bool {
+        self.standing.is_some()
+    }
+
+    fn apply(
+        &mut self,
+        step: &Step,
+        def: &MissionDefinition,
+        faction: &str,
+        name: &str,
+    ) -> Result<Option<Duty>> {
         let id = step.giver;
         let phase = step.phase;
+        if phase == Phase::Report {
+            self.mission_success(id, faction, def.value)?;
+        }
         self.apply_payment(step, def)?;
         ensure!(
             step.pet_zone.is_some()
@@ -220,8 +237,10 @@ impl EventState {
                 _ => {}
             }
         }
+        let leave = (self.rewards.is_some() && def.events.rewards.leaves(phase))
+            .then(|| self.leave_faction(name));
         if let Some(rewards) = &mut self.rewards {
-            rewards.apply(step, def, &mut self.allies, &mut duty)?;
+            rewards.apply(step, def, &mut self.allies, &mut duty, leave)?;
         }
         Ok(duty)
     }
@@ -284,6 +303,7 @@ impl World<'_> {
             next_mission_id: origin.next_mission_id,
             rewards: None,
             payments: None,
+            standing: None,
         };
         for n in &c.state.npcs {
             if let Some(flags) = origin.residents.get(&n.template) {
@@ -352,7 +372,7 @@ impl World<'_> {
             pet_zone: (s.rewards.is_some() && def.events.rewards.pet(phase).is_some())
                 .then(|| n.zone.clone()),
         };
-        let duty = s.apply(&step, def)?;
+        let duty = s.apply(&step, def, &n.faction, &n.name)?;
         let physical = s.rewards.as_ref().map(|r| r.changes(&step, def));
         s.history.push(step);
         if let Some(changes) = physical {

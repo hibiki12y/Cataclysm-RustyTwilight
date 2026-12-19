@@ -89,7 +89,12 @@ fn wetland_errand_consumes_twenty_stalks_and_teaches_a_recipe() {
     let paid = crt.replay(&["--load", SAVE, "--replay", home, "--save", SAVE]);
     assert_eq!(paid["community_report"]["completed"], JOB);
     assert_eq!(paid["community_recipes"], json!(["cattail_jelly"]));
-    assert_eq!(paid["reputation"]["no_faction"]["likes"], 5);
+    // mission_success gives even a zero-value job one point of standing.
+    assert_eq!(
+        paid["reputation"]["no_faction"],
+        json!({"likes":1, "respect":1, "power":2})
+    );
+    assert_eq!(paid["npcs"][0]["credit"], 0);
     assert_eq!(paid["npcs"][0]["quest"]["status"], "completed");
     let items = paid["item_instances"].as_array().unwrap();
     assert!(items

@@ -44,6 +44,9 @@ pub struct Faction {
     pub name: String,
     pub likes: i16,
     pub respect: i16,
+    // Included only in the mission standing fingerprint.
+    #[serde(skip)]
+    pub(crate) power: i32,
     pub hostile: bool,
 }
 
@@ -140,6 +143,10 @@ pub(super) struct Rules {
     pub templates: BTreeMap<String, NpcTemplate>,
     pub classes: BTreeMap<String, Class>,
     pub factions: BTreeMap<String, Faction>,
+    // A native journal overrides live standings, never the template from
+    // which a newly independent survivor creates their own faction.
+    #[serde(skip)]
+    pub solo_template: Option<Faction>,
     pub missions: BTreeMap<String, MissionDefinition>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub native_reports: BTreeMap<i32, super::NativeReport>,
@@ -569,6 +576,11 @@ impl CommunityCatalog {
                             name: text(&row["name"]).into(),
                             likes: serde_json::from_value(row["likes_u"].clone())?,
                             respect: serde_json::from_value(row["respects_u"].clone())?,
+                            power: row
+                                .get("power")
+                                .map(|p| serde_json::from_value(p.clone()))
+                                .transpose()?
+                                .unwrap_or_default(),
                             hostile: row["relations"]["your_followers"]["kill on sight"] == true,
                         },
                     )
@@ -589,6 +601,7 @@ impl CommunityCatalog {
                 }
             }
         }
+        rules.solo_template = rules.factions.get("no_faction").cloned();
         for npc in rules.templates.values() {
             ensure!(
                 rules.classes.contains_key(&npc.class) && rules.factions.contains_key(&npc.faction),

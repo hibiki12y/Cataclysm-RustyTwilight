@@ -155,8 +155,9 @@ pub enum CampaignRules {
     MissionPayment,
     MissionDialogue,
     NativeMissionWorld,
-    #[default]
     BackBay,
+    #[default]
+    MissionStanding,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

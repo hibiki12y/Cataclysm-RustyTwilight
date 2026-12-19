@@ -32,6 +32,7 @@ impl State {
         &self,
         c: &Community,
         now: u64,
+        starting_factions: &[&str],
     ) -> Result<()> {
         ensure!(
             self.events.is_some() == c.state.events.is_some(),
@@ -151,7 +152,16 @@ impl State {
                 }
                 Phase::Recruit => unreachable!(),
             }
-            replay.apply(event, def)?;
+            // Report to the faction in force before the end script. A
+            // mission can recruit or dismiss its own giver on completion.
+            let faction = replay
+                .rewards
+                .as_ref()
+                .and_then(|r| r.residents.get(&id))
+                .and_then(|r| r.faction.as_deref())
+                .unwrap_or(starting_factions[id as usize - 1])
+                .to_owned();
+            replay.apply(event, def, &faction, &n.name)?;
             n.select_quest(slot)?;
         }
         if let Some(drop) = &self.supply_drop {
@@ -162,6 +172,7 @@ impl State {
                 && saved.variables == replay.variables
                 && saved.allies == replay.allies
                 && saved.payments == replay.payments
+                && saved.standing == replay.standing
                 && saved.rewards == replay.rewards,
             "invalid mission variables"
         );

@@ -10,7 +10,8 @@ mod dialogue;
 pub use dialogue::MissionTopic;
 pub(in crate::world) mod events;
 pub use events::{
-    MissionEvents, MissionRewards, MissionVariables, ResidentRewards, VolunteerOpinion,
+    MissionEvents, MissionOpinion, MissionRewards, MissionVariables, ResidentRewards,
+    VolunteerOpinion,
 };
 mod factory;
 pub use factory::MerchantCamp;
@@ -115,6 +116,8 @@ impl Quest {
 pub struct Reputation {
     pub likes: i16,
     pub respect: i16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub power: Option<i32>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -283,6 +286,10 @@ pub(super) struct State {
     web_rolls: Option<Random>,
     npcs: Vec<Npc>,
     factions: BTreeMap<String, Reputation>,
+    // Only ordinary gifts and failures can change these after a departure.
+    // Keep the issued baseline separately checkable against the BN template.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    solo_relations: BTreeMap<String, Reputation>,
     camps: BTreeMap<String, Camp>,
     populated: BTreeSet<String>,
     recipes: BTreeSet<String>,
@@ -313,15 +320,7 @@ impl World<'_> {
         let factions = data
             .factions()
             .iter()
-            .map(|(id, group)| {
-                (
-                    id.clone(),
-                    Reputation {
-                        likes: group.likes,
-                        respect: group.respect,
-                    },
-                )
-            })
+            .map(|(id, group)| (id.clone(), group.into()))
             .collect();
         let mut fingerprint = crate::fingerprint::Fingerprint::new();
         fingerprint.record(&(data.0.hash, self.map.catalog().needs_rates()))?;
@@ -369,12 +368,33 @@ impl World<'_> {
         self.community.as_ref()?.state.camps.get(self.active_zone())
     }
     pub fn reputation(&self, faction: &str) -> Option<Reputation> {
-        self.community
-            .as_ref()?
+        let c = self.community.as_ref()?;
+        let mut total = *c
             .state
-            .factions
+            .solo_relations
             .get(faction)
-            .copied()
+            .or_else(|| c.state.factions.get(faction))?;
+        if let Some(gain) = c
+            .state
+            .events
+            .as_ref()
+            .and_then(|s| s.standing_gain(faction))
+        {
+            let add = |base: i16| {
+                i32::from(base)
+                    .saturating_add(gain)
+                    .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+            };
+            total.likes = add(total.likes);
+            total.respect = add(total.respect);
+            total.power = Some(
+                c.state
+                    .faction_rule(&c.data, faction)?
+                    .power
+                    .saturating_add(gain),
+            );
+        }
+        Some(total)
     }
     pub fn community_recipes(&self) -> impl Iterator<Item = &str> {
         self.community

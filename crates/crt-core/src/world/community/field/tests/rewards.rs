@@ -294,6 +294,17 @@ fn mission_rewards_follow_and_leave_change_the_original_resident_only() {
         .is_err());
 
     let barry = start("MISSION_ISHERWOOD_BARRY_1");
+    let (w, site) = return_barry(&barry);
+    let w = restore(&w, &site, &barry);
+    assert_eq!(w.npc(1).unwrap().duty, Duty::Guard);
+    assert_eq!(w.npc(1).unwrap().faction, "no_faction");
+    assert_eq!(w.npc_topic(1).unwrap(), "TALK_STRANGER_FRIENDLY");
+    assert!(w
+        .instances()
+        .any(|it| w.item_id(it.kind) == "hsurvivor_suit"));
+}
+
+fn return_barry(barry: &World<'static>) -> (World<'static>, Building<'static>) {
     let mut w = barry.clone();
     w.interact_npc(1, NpcAction::Follow).unwrap();
     w.interact_npc(1, NpcAction::Accept).unwrap();
@@ -309,13 +320,103 @@ fn mission_rewards_follow_and_leave_change_the_original_resident_only() {
     let at = w.npc(1).unwrap().position;
     approach(&mut w, at);
     w.interact_npc(1, report()).unwrap();
-    let w = restore(&w, &site, &barry);
-    assert_eq!(w.npc(1).unwrap().duty, Duty::Guard);
-    assert_eq!(w.npc(1).unwrap().faction, "no_faction");
+    (w, site)
+}
+
+/// Barry's report improves the family's standing before he leaves. A new
+/// private faction uses the original BN template, even when the imported
+/// journal has already raised the shared no_faction scores.
+#[test]
+fn mission_standing_barry_leaves_with_a_fresh_independent_faction() {
+    let mut initial = start("MISSION_ISHERWOOD_BARRY_1");
+    let c = initial.community.as_mut().unwrap();
+    let live = std::sync::Arc::make_mut(&mut c.data.0)
+        .factions
+        .get_mut("no_faction")
+        .unwrap();
+    live.likes = 3;
+    live.respect = 3;
+    live.power = 4;
+    c.state
+        .factions
+        .insert("no_faction".into(), (&*live).into());
+    initial.enable_mission_standing(42).unwrap();
+    let solo = "solo_Barry Isherwood";
+    let family = "isherwood_family";
+    let old = initial.reputation(family).unwrap();
+    let shared = initial.reputation("no_faction").unwrap();
+    assert_eq!(
+        (shared.likes, shared.respect, shared.power),
+        (3, 3, Some(4))
+    );
+    assert_eq!(initial.reputation(solo), None);
+    let (w, site) = return_barry(&initial);
+    let mut w = restore(&w, &site, &initial);
+    let n = w.npc(1).unwrap();
+    assert_eq!(n.faction, solo);
+    assert_eq!(n.duty, Duty::Guard);
     assert_eq!(w.npc_topic(1).unwrap(), "TALK_STRANGER_FRIENDLY");
-    assert!(w
-        .instances()
-        .any(|it| w.item_id(it.kind) == "hsurvivor_suit"));
+    let earned = w.reputation(family).unwrap();
+    assert_eq!(
+        (earned.likes, earned.respect, earned.power),
+        (old.likes + 2, old.respect + 2, Some(old.power.unwrap() + 2))
+    );
+    let private = w.reputation(solo).unwrap();
+    assert_eq!(
+        (private.likes, private.respect, private.power),
+        (0, 0, Some(1))
+    );
+    assert_eq!(w.reputation("no_faction"), Some(shared));
+    assert_eq!(
+        w.instances()
+            .filter(|it| w.item_id(it.kind) == "hsurvivor_suit")
+            .count(),
+        1
+    );
+    let paid = bytes(&w);
+    assert!(w.interact_npc(1, report()).is_err());
+    assert_eq!(bytes(&w), paid);
+
+    for (path, value) in [
+        ("/factions/solo_Barry Isherwood/likes", json!(5)),
+        ("/events/standing/independent", json!(["solo_other"])),
+        ("/events/standing/gains/isherwood_family", json!(3)),
+        ("/npcs/0/faction", json!("no_faction")),
+        ("/events/rewards/residents/1/faction", json!("no_faction")),
+        (
+            "/factions/solo_Barry Isherwood",
+            json!({"likes":0,"respect":0,"power":1}),
+        ),
+        ("/factions", json!({})),
+    ] {
+        let mut row: serde_json::Value = serde_json::from_slice(&paid).unwrap();
+        *row["community"].pointer_mut(path).unwrap() = value;
+        let mut fresh = initial.clone();
+        assert!(
+            fresh
+                .restore_snapshot(&serde_json::from_value(row).unwrap(), |_| site.fresh(0))
+                .is_err(),
+            "{path}"
+        );
+        assert_eq!(bytes(&fresh), bytes(&initial));
+    }
+
+    let beside = w.npc(1).unwrap().position;
+    assert!(w.can_access_items(beside));
+    let gift = w.place_single_by_id(beside, "jerky").unwrap();
+    assert!(matches!(
+        w.apply(Action::Pickup(gift)),
+        Outcome::PickedUp(_)
+    ));
+    w.interact_npc(1, NpcAction::Donate(gift)).unwrap();
+    let w = restore(&w, &site, &initial);
+    let private = w.reputation(solo).unwrap();
+    assert_eq!(
+        (private.likes, private.respect, private.power),
+        (1, 1, Some(1))
+    );
+    assert_eq!(w.reputation(family), Some(earned));
+    assert_eq!(w.reputation("no_faction"), Some(shared));
 }
 
 /// Boris's damaged shelter can have a closed west wall. The mission

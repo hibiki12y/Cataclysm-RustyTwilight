@@ -478,3 +478,10 @@
   assignments expose the selected UID in `community.quest`. For an
   ordinary shelter job use `npcs` to verify its status, even with an
   open community menu. Confirm both choices from the same save.
+- Place test donations on an accessible neighboring square. Initial
+  item placement rejects the player's square. Pick up the physical item
+  before donating it and verify the recipient's faction after loading.
+- After changing faction standing, check a zero-value job in both
+  the campaign and the separate-process checkpoint tests. Return the
+  borrowed duffelbag and twenty stalks, then verify all three faction
+  scores, the seven portions of jelly and the recipe after reopening.

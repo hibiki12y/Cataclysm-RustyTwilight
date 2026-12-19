@@ -3017,6 +3017,21 @@ fn mission_payment_can_waive_a_selected_native_followup() {
     let paid = crt.replay(&["--load", SAVE, "--replay", "c."]);
     assert_eq!(unpaid["npcs"][0]["credit"], 80_000);
     assert_eq!(paid["npcs"][0]["credit"], 330_000);
+    // Measured with BN's doctor. Reporting the second task adds six
+    // points to all three scores before the choice of payment.
+    assert_eq!(
+        pending["reputation"]["no_faction"],
+        json!({"likes":3,"respect":3,"power":4})
+    );
+    assert_eq!(
+        unpaid["reputation"]["no_faction"],
+        json!({"likes":9,"respect":9,"power":10})
+    );
+    assert_eq!(
+        unpaid["mission_opinions"]["1"],
+        json!({"value":17,"anger":-2})
+    );
+    assert_eq!(unpaid["mission_opinions"], paid["mission_opinions"]);
     let opinion = &unpaid["volunteer_opinions"]["1"];
     assert_eq!(opinion["waived_credit"], 250_000);
     assert_eq!(opinion["trust"], 12);

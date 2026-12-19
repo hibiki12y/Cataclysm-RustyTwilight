@@ -2227,7 +2227,9 @@ fn report(game: &Mission) -> serde_json::Value {
             result["reputation"] = json!(game
                 .world
                 .npcs()
-                .filter_map(|npc| Some((&npc.faction, game.world.reputation(&npc.faction)?)))
+                .map(|npc| &npc.faction)
+                .chain(game.world.rewarded_factions())
+                .filter_map(|id| Some((id, game.world.reputation(id)?)))
                 .collect::<std::collections::BTreeMap<_, _>>());
             result["community_report"] = json!(game.community_report());
             if let Some(variables) = game.world.mission_variables() {
@@ -2259,6 +2261,9 @@ fn report(game: &Mission) -> serde_json::Value {
             }
             if let Some(mission) = game.world.scenario_mission() {
                 result["scenario_mission"] = json!(mission);
+            }
+            if let Some(changes) = game.world.mission_opinions() {
+                result["mission_opinions"] = json!(changes);
             }
             if let Some(changes) = game.world.volunteer_opinions() {
                 result["volunteer_opinions"] = json!(changes);

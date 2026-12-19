@@ -155,6 +155,11 @@ impl Program {
             _ => &[],
         }
     }
+    pub(super) fn leaves(&self, phase: Phase) -> bool {
+        self.actions(phase)
+            .iter()
+            .any(|a| matches!(a, Action::Leave))
+    }
     pub(super) fn pet(&self, phase: Phase) -> Option<(&str, &str)> {
         self.actions(phase).iter().find_map(|a| match a {
             Action::Pet { kind, name } => Some((kind.as_str(), name.as_str())),
@@ -187,6 +192,7 @@ pub struct MissionRewards {
 pub(super) struct Changes {
     pet: Option<(usize, Pet)>,
     faction: Option<String>,
+    leaves: bool,
     removed: Vec<String>,
     traits: Vec<String>,
 }
@@ -198,6 +204,7 @@ impl MissionRewards {
         def: &MissionDefinition,
         allies: &mut BTreeSet<u32>,
         duty: &mut Option<Duty>,
+        leave: Option<String>,
     ) -> Result<()> {
         let id = step.giver;
         let mut issued = false;
@@ -228,7 +235,7 @@ impl MissionRewards {
                         Action::Leave => {
                             allies.remove(&id);
                             *duty = Some(Duty::Guard);
-                            resident.faction = Some("no_faction".into());
+                            resident.faction.clone_from(&leave);
                         }
                         Action::Thank => resident.thanked = true,
                         Action::Investigate(allowed) => {
@@ -288,6 +295,7 @@ impl MissionRewards {
         Changes {
             pet,
             faction,
+            leaves: def.events.rewards.leaves(step.phase),
             removed,
             traits,
         }
@@ -383,11 +391,16 @@ impl World<'_> {
             );
         }
         if let Some(faction) = changes.faction {
-            let c = self.community.as_ref().expect("community");
-            ensure!(
-                c.data.factions().get(&faction).is_some_and(|f| !f.hostile),
-                "invalid mission faction"
-            );
+            let c = self.community.as_mut().expect("community");
+            let rule = c
+                .state
+                .faction_rule(&c.data, &faction)
+                .filter(|f| !f.hostile)
+                .context("invalid mission faction")?;
+            if changes.leaves && c.state.independent(&faction) {
+                c.state.solo_relations.remove(&faction);
+                c.state.factions.insert(faction.clone(), rule.into());
+            }
             self.npc_mut(id).faction = faction;
         }
         for name in changes.removed {

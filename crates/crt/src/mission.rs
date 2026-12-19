@@ -672,6 +672,9 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::MissionPayment {
                     game.world.enable_mission_payments(seed)?;
                 }
+                if self.campaign_rules >= CampaignRules::MissionStanding {
+                    game.world.enable_mission_standing(seed)?;
+                }
             }
             if self.wandering_hordes {
                 game.world.enable_hordes()?;

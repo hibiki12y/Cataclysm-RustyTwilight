@@ -123,7 +123,9 @@ impl World<'_> {
             .mission_rewards()
             .and_then(|r| r.residents.get(&id))
             .is_some_and(|r| {
-                r.faction.as_deref() == Some("no_faction") || (r.thanked && topic != "TALK_FRIEND")
+                r.faction.as_deref().is_some_and(|f| {
+                    f == "no_faction" || f.strip_prefix("solo_") == Some(n.name.as_str())
+                }) || (r.thanked && topic != "TALK_FRIEND")
             });
         Ok(if friendly {
             "TALK_STRANGER_FRIENDLY"
@@ -188,8 +190,8 @@ impl World<'_> {
 
     pub(super) fn earn_trust(&mut self, id: u32, points: i16) {
         let community = self.community.as_mut().expect("enabled");
-        let faction = &community.state.npcs[id as usize - 1].faction;
-        let r = community.state.factions.get_mut(faction).expect("faction");
+        let faction = community.state.npcs[id as usize - 1].faction.clone();
+        let r = community.state.trust_mut(&faction);
         r.likes = r.likes.saturating_add(points);
         r.respect = r.respect.saturating_add(points.signum());
     }
@@ -456,7 +458,14 @@ impl World<'_> {
                 report.learned = def.recipes;
                 let c = self.community.as_mut().expect("enabled");
                 c.state.recipes.extend(report.learned.iter().cloned());
-                self.earn_trust(id, 5);
+                if !c
+                    .state
+                    .events
+                    .as_ref()
+                    .is_some_and(|s| s.standing_enabled())
+                {
+                    self.earn_trust(id, 5);
+                }
             }
             NpcAction::Abandon => {
                 let mut lethal = false;

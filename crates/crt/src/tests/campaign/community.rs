@@ -82,7 +82,10 @@ fn shore_errand_survives_load() {
         w.npc(1).unwrap().quest.as_ref().unwrap().status,
         QuestStatus::Completed
     );
-    assert_eq!(w.reputation("no_faction").unwrap().likes, 5);
+    // A zero-value job still earns one point of faction standing.
+    assert_eq!(w.reputation("no_faction").unwrap().likes, 1);
+    assert_eq!(w.reputation("no_faction").unwrap().respect, 1);
+    assert_eq!(w.mission_opinions().unwrap()[&1].value, 1);
     assert!(w.instance(bag).is_none());
     assert!(!w.instances().any(|i| w.item_id(i.kind) == "cattail_stalk"));
     assert!(w.learned_from_npcs("cattail_jelly"));
@@ -329,6 +332,18 @@ fn visit_a_named_section_and_report_back() {
     assert_eq!(s.mission.region_name(), "dairy_farm_isherwood_W");
     turn_in(&mut s, "MISSION_ISHERWOOD_BARRY_1", 20_000);
     assert_eq!(s.mission.community_report().unwrap().received, 1);
+    let restored = resume(&s);
+    let solo = "solo_Barry Isherwood";
+    assert_eq!(restored.mission.world.npc(1).unwrap().faction, solo);
+    let report = crate::report(&restored.mission);
+    assert_eq!(
+        report["reputation"][solo],
+        serde_json::json!({"likes":0, "respect":0, "power":1})
+    );
+    assert_eq!(
+        report["reputation"]["isherwood_family"],
+        serde_json::json!({"likes":32, "respect":22, "power":12})
+    );
 }
 
 /// The second Carlos errand needs an explicit conversation. Browsing the

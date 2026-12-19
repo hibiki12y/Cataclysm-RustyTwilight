@@ -685,3 +685,41 @@ fn native_mission_world_restores_a_departed_escorts_own_faction() {
         assert!(err.to_string().contains("invalid BN NPC class or faction"));
     }
 }
+
+/// Import a mid-chain save whose faction has never been introduced to the
+/// survivor. Its existing bonuses must count once, even across a reload.
+#[test]
+fn mission_standing_restores_an_unlisted_native_faction_and_its_power() {
+    let files = jobs(vec![
+        json!({"uid":7,"type_id":"MISSION_KILL_JABBERWOCK","npc_id":2,"player_id":1,
+            "status":"in_progress","deadline":0,"step":1,"target":[-1,-1,0],
+            "value":200000,"monster_kill_goal":-1,"follow_up":"MISSION_KILL_100_Z"}),
+    ]);
+    edit_native(&files, "master.gsav", |master| {
+        master["factions"] = json!([
+            {"id":"no_faction","known_by_u":false,"likes_u":3,"respects_u":3,"power":4},
+            {"id":"solo_Unrelated","known_by_u":false,"likes_u":17,"respects_u":2,"power":1}
+        ]);
+    });
+    let save = files.load().unwrap();
+    let start = || {
+        let mut world = event_start(&save);
+        world.enable_mission_standing(42).unwrap();
+        world
+    };
+    let mut w = start();
+    let initial = w.reputation("no_faction").unwrap();
+    assert_eq!(
+        (initial.likes, initial.respect, initial.power),
+        (3, 3, Some(4))
+    );
+    assert!(w.reputation("solo_Unrelated").is_none());
+    w.interact_npc(1, complete()).unwrap();
+    let rep = w.reputation("no_faction").unwrap();
+    assert_eq!((rep.likes, rep.respect, rep.power), (8, 8, Some(9)));
+    let mut copy = start();
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(copy.reputation("no_faction"), Some(rep));
+    assert_eq!(copy.mission_opinions(), w.mission_opinions());
+}

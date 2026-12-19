@@ -79,8 +79,7 @@ impl EventState {
         let terms = payments.terms.context("missing no-payment reply")?;
         // npc_trading::cash_to_favor scales cents to dollars and rolls
         // only the fractional part. Keep this stream independent of combat.
-        let scaled = (f64::from(def.value) / 100.).sqrt();
-        let favor = scaled as i32 + i32::from(payments.rng.uniform() < scaled.fract());
+        let favor = super::standing::cash_to_favor(def.value, &mut payments.rng);
         let opinion = payments.opinions.entry(step.giver).or_default();
         opinion.trust = opinion
             .trust

@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.142.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.143.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1964,6 +1964,22 @@ cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 
 
 [창고 회귀 검사](crt/src/tests/campaign/community/back_bay.rs)는 `evac_center_9`에서 24마리를 처치하고 복귀합니다. 보고 직전과 직후에 각각 저장을 다시 엽니다. [완료 처리](crt-core/src/world/community/back_bay.rs)는 원본 `end.update_mapgen` 사각형의 양 끝 (0, 23)과 (1, 23)을 포함하며 그 옆의 벽은 유지합니다. 이전 규칙으로 시작한 캠페인에는 이 변경을 소급하지 않습니다.
 
+## 의사가 내린 두 의뢰의 평판 비교하기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제 폴더를 한 번 만듭니다. 의료용 소프트웨어를 전달해 신용 80,000을 받은 뒤 의사의 두 번째 의뢰를 수락합니다. 보상 선택 직전의 같은 저장에서 무보수 보고와 유급 보고를 비교하세요.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/doctor/test.sav --seed 42 --replay '"c."na."nu' --save favor-v143.json
+cargo run --quiet --locked -- --load favor-v143.json --replay '.'
+cargo run --quiet --locked -- --load favor-v143.json --replay 'c.'
+```
+
+두 경우 모두 `mission_opinions`에 기록된 의사의 평가는 17, 분노는 −2입니다. `reputation`에서 소속 세력의 호감과 존중은 각각 9, 힘은 10입니다. 무보수로 보고하면 첫 의뢰의 신용만 남고, 유급으로 보고하면 신용이 330,000이 됩니다.
+
+[평판 계산](crt-core/src/world/community/events/standing.rs)은 BN의 `mission_success`를 따릅니다. 달러 단위 평가액의 제곱근을 소수부에 비례한 확률로 반올림해 호의 수치를 정합니다. 의뢰인 평가는 1에 호의의 5분의 1을 더한 만큼 오르고 분노는 1 떨어집니다. 소속 세력의 호감·존중·힘은 1에 호의의 10분의 1을 더한 값만큼 오르며 한 번에 최대 10입니다. 각 나눗셈의 나머지는 버립니다. `volunteer_opinions`와 `native_contact`에는 무보수로 인한 추가 변화와 가져온 원래 의견이 따로 남습니다.
+
+BN에서 의사의 두 의뢰와 농가·낙농장 방문 두 건을 비교했습니다. 배리가 떠날 때 직전 소속이 성공 점수를 받고, 새 독립 세력은 원본 `no_faction`의 기본값에서 시작합니다. 이전 캠페인은 원래의 정산을 유지합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2542,7 +2558,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.142.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.141.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.143.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.142.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

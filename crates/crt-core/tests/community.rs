@@ -1,6 +1,8 @@
 //! NPC placement, real inventory hand-ins, barter, combat and camp upkeep.
 #[path = "community/payment.rs"]
 mod payment;
+#[path = "community/standing.rs"]
+mod standing;
 
 use crt_core::{
     community::{CommunityCatalog, Duty, Goal, NpcAction, QuestStatus},

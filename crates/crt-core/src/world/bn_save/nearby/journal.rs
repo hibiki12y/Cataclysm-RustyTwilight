@@ -512,18 +512,23 @@ impl Journal {
             .transpose()?
             .unwrap_or(1)
             .max(1) as u32;
+        let catalog = data.community_catalog()?;
         if let Some(rows) = master.get("factions") {
             for row in rows.as_array().context("invalid BN factions")? {
                 let id = row["id"]
                     .as_str()
                     .filter(|s| valid_id(s))
                     .context("invalid BN faction")?;
-                if row["known_by_u"] != true {
+                // Even an undiscovered faction such as no_faction earns
+                // standing on reports. A dynamic solo faction still needs
+                // a known record and a matching resident to be imported.
+                if row["known_by_u"] != true && !catalog.factions().contains_key(id) {
                     continue;
                 }
                 let standing = Reputation {
                     likes: i16::deserialize(&row["likes_u"])?,
                     respect: i16::deserialize(&row["respects_u"])?,
+                    power: row.get("power").map(i32::deserialize).transpose()?,
                 };
                 ensure!(
                     self.factions.insert(id.to_owned(), standing).is_none(),
@@ -531,7 +536,6 @@ impl Journal {
                 );
             }
         }
-        let catalog = data.community_catalog()?;
         let mut seen = HashSet::new();
         for row in master["active_missions"]
             .as_array()
