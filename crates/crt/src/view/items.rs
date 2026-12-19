@@ -405,7 +405,10 @@ impl View {
                 {
                     if let Some(part) = world.map().catalog().gun_mod_stats(it.kind) {
                         let hint = match world.gun_mod_cost(it.id, false) {
-                            Ok(moves) if world.advanced_gun_mods_enabled() && part.difficult => {
+                            Ok(moves)
+                                if world.advanced_gun_mods_enabled()
+                                    && part.needs_installation_roll(world.burst_fire_enabled()) =>
+                            {
                                 let odds = world.gun_mod_odds(it.id, None).expect("checked part");
                                 let label = if part.permanent {
                                     tr("영구", "Permanent")

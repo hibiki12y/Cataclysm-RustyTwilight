@@ -245,7 +245,12 @@ impl Outfit {
             .iter()
             .map(|part| resolve(&part.id))
             .collect::<Result<Vec<_>>>()?;
-        let configured = data.assembled_gun(kind, &parts, world.advanced_gun_mods_enabled());
+        let configured = data.assembled_gun(
+            kind,
+            &parts,
+            world.advanced_gun_mods_enabled(),
+            world.burst_fire_enabled(),
+        );
         if !parts.is_empty() {
             ensure!(
                 world.gun_mods_enabled()
@@ -253,6 +258,18 @@ impl Outfit {
                     && gear.container.is_none()
                     && configured.is_ok(),
                 "invalid starting gun modifications"
+            );
+        }
+        if let Some(mode) = &gear.fire_mode {
+            ensure!(
+                world.burst_fire_enabled()
+                    && gear.count == 1
+                    && gear.container.is_none()
+                    && mode != "DEFAULT"
+                    && configured
+                        .as_deref()
+                        .is_ok_and(|gun| gun.modes.contains_key(mode)),
+                "invalid starting firing mode"
             );
         }
         if let Some(mag) = magazine {
@@ -377,6 +394,7 @@ impl Outfit {
                     part.count == 1
                         && part.contents.is_empty()
                         && part.gun_mods.is_empty()
+                        && part.fire_mode.is_none()
                         && part.magazine.is_none()
                         && part.ammo.is_none()
                         && part.charges.unwrap_or_default() == 0
@@ -398,6 +416,10 @@ impl Outfit {
                 }
                 world.install_mod(id, holder);
                 self.issued.installed.push(holder);
+            }
+            if let Some(mode) = &gear.fire_mode {
+                world.items.isolate(id);
+                world.items.ammo.modes.insert(id, mode.clone());
             }
             if let Some(mag) = magazine {
                 let holder = world.insert_items(mag, 1, None)?;

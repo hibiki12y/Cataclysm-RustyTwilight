@@ -368,11 +368,9 @@ impl Session<'_> {
             {
                 let it = selected()?;
                 ensure!(
-                    world
-                        .map()
-                        .catalog()
-                        .gun_mod_stats(it.kind)
-                        .is_some_and(|part| part.difficult),
+                    world.map().catalog().gun_mod_stats(it.kind).is_some_and(
+                        |part| part.needs_installation_roll(world.burst_fire_enabled())
+                    ),
                     "select a difficult gun modification"
                 );
                 let kit = if key == 'h' {

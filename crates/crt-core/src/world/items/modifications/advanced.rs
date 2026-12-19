@@ -61,7 +61,9 @@ impl World<'_> {
             charges: 0,
             source: None,
         };
-        if self.advanced_gun_mods_enabled() && part.difficult {
+        if self.advanced_gun_mods_enabled()
+            && part.needs_installation_roll(self.burst_fire_enabled())
+        {
             let gun = data
                 .gun_stats(self.instance(weapon).expect("held gun").kind)
                 .expect("validated gun");

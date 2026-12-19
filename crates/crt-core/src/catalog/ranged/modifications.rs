@@ -88,6 +88,12 @@ pub struct GunModStats {
     /// field and old hashes always describe the first gunmod ruleset.
     #[serde(skip)]
     pub difficult: bool,
+    #[serde(skip)]
+    pub modes: BTreeMap<String, u16>,
+    #[serde(skip)]
+    pub(crate) mode_difficulty: Option<bool>,
+    #[serde(skip)]
+    other_effects: bool,
     pub handling: i32,
     pub dispersion: i32,
     pub range: i32,
@@ -207,9 +213,12 @@ impl GunModStats {
         damage::assign(record, "damage_modifier", &mut self.damage)?;
         // A second gun, automatic mode, UPS drain or special projectile needs
         // its own firing path. Never silently attach it as a passive bonus.
-        self.special |= [
+        if let Some(modes) = record.get("mode_modifier") {
+            self.modes = super::modes::read(modes)?;
+            self.special = true;
+        }
+        self.other_effects |= [
             "gun_data",
-            "mode_modifier",
             "ups_charges_modifier",
             "ups_charges_multiplier",
             "ammo_effects",
@@ -217,13 +226,14 @@ impl GunModStats {
         ]
         .iter()
         .any(|key| record.get(key).is_some());
+        self.special |= self.other_effects;
         Ok(())
     }
 
     pub(super) fn finish(&mut self, def: &ItemDefinition) {
         self.permanent = def.flags.contains("IRREMOVABLE");
-        let passive = !self.location.is_empty()
-            && !self.special
+        let conventional = !self.location.is_empty()
+            && !self.other_effects
             && !def.count_by_charges
             && ![
                 "MELEE_GUNMOD",
@@ -233,8 +243,19 @@ impl GunModStats {
             ]
             .iter()
             .any(|&flag| def.flags.contains(flag));
-        self.difficult = passive && def.flags.contains("INSTALL_DIFFICULT");
+        let difficult = def.flags.contains("INSTALL_DIFFICULT");
+        self.mode_difficulty = (conventional && !self.modes.is_empty()).then_some(difficult);
+        let passive = conventional && !self.special;
+        self.difficult = passive && difficult;
         self.supported = passive && !self.difficult;
+    }
+
+    pub fn needs_installation_roll(&self, burst_fire: bool) -> bool {
+        self.difficult || burst_fire && self.mode_difficulty == Some(true)
+    }
+
+    pub fn adds_firing_modes(&self) -> bool {
+        self.mode_difficulty.is_some()
     }
 
     pub(crate) fn conversion(&self) -> bool {
@@ -301,7 +322,7 @@ impl Catalog {
 
     /// Non-removable factory parts are integral to the template. Unsupported
     /// factory attachments still occupy their original slot, e.g. an auxiliary gun.
-    pub(crate) fn integral_mods(&self, weapon: Item) -> impl Iterator<Item = Item> + '_ {
+    pub(crate) fn integral_mods(&self, weapon: Item) -> impl DoubleEndedIterator<Item = Item> + '_ {
         self.gun_stats(weapon)
             .into_iter()
             .flat_map(|g| {
@@ -334,7 +355,7 @@ impl Catalog {
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let mut equipped: Vec<_> = self.default_mods(weapon).collect();
         equipped.extend_from_slice(parts);
-        self.assembled_gun(weapon, &equipped, false)
+        self.assembled_gun(weapon, &equipped, false, false)
     }
 
     /// Fit parts under advanced campaign rules without changing old callers.
@@ -345,7 +366,18 @@ impl Catalog {
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let mut equipped: Vec<_> = self.default_mods(weapon).collect();
         equipped.extend_from_slice(parts);
-        self.assembled_gun(weapon, &equipped, true)
+        self.assembled_gun(weapon, &equipped, true, false)
+    }
+
+    /// Test a new loadout, including mechanisms that supply firing modes.
+    pub fn burst_configured_gun(
+        &self,
+        weapon: Item,
+        parts: &[Item],
+    ) -> Result<Cow<'_, GunStats>, GunModError> {
+        let mut equipped: Vec<_> = self.default_mods(weapon).collect();
+        equipped.extend_from_slice(parts);
+        self.assembled_gun(weapon, &equipped, true, true)
     }
 
     /// A saved or live weapon carries its detachable factory parts explicitly.
@@ -355,6 +387,7 @@ impl Catalog {
         weapon: Item,
         parts: &[Item],
         advanced: bool,
+        burst: bool,
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         use GunModError::*;
         let base = self.gun_stats(weapon).ok_or(Incompatible)?;
@@ -378,7 +411,8 @@ impl Catalog {
         }
         for &kind in parts {
             let part = self.gun_mod_stats(kind).ok_or(Missing)?;
-            if !(part.supported || advanced && part.difficult) {
+            if !(part.supported || advanced && part.difficult || burst && part.adds_firing_modes())
+            {
                 return Err(Unsupported);
             }
             if !seen.insert(kind) {
@@ -398,6 +432,20 @@ impl Catalog {
             }
             conversion |= part.conversion();
             part.attach(&mut gun, item);
+        }
+        if burst {
+            // BN inserts parts before the base weapon. The earliest fitted
+            // part wins each duplicate key, even when it replaces DEFAULT.
+            for kind in self
+                .integral_mods(weapon)
+                .chain(parts.iter().copied())
+                .rev()
+            {
+                let part = self.gun_mod_stats(kind).expect("fitted part");
+                if part.adds_firing_modes() {
+                    gun.modes.extend(part.modes.clone());
+                }
+            }
         }
         if conversion && advanced {
             // BN takes the first caliber replacement and first magazine

@@ -232,20 +232,60 @@ impl World<'_> {
     }
 
     pub(super) fn fire(&mut self, target: Point) -> Result<u32, Outcome> {
-        let shot = self.shot(target)?;
-        let ammo = self.consume_round().ok_or(Outcome::NoAmmo)?;
-        debug_assert_eq!(ammo, shot.ammo);
-        self.survivor.as_mut().expect("ranged survivor").stamina -= shot.draw_stamina;
+        let mut shot = self.shot(target)?;
+        let mut fired = 0;
+        let mut hits = 0;
+        // A burst keeps its original square. Each round traces the changed
+        // map again, so killing a bystander can open a path to the target.
+        for _ in 0..shot.preview.shots {
+            if self.hp == 0 || self.weapon_instance().is_none() {
+                break;
+            }
+            let Some(ammo) = self.consume_round() else {
+                break;
+            };
+            debug_assert_eq!(ammo, shot.ammo);
+            if fired == 0 {
+                self.survivor.as_mut().expect("ranged survivor").stamina -= shot.draw_stamina;
+                let state = self.ranged_state();
+                state.aim = Some(target);
+                state.recoil = if shot.reload_and_shoot {
+                    MAX_RECOIL
+                } else {
+                    (shot.start_recoil + f64::from(shot.stats.recoil)).min(MAX_RECOIL)
+                };
+            }
+            hits += u16::from(self.fire_shell(target, &shot, fired == 0));
+            fired += 1;
+        }
+        if fired == 0 {
+            return Err(Outcome::NoAmmo);
+        }
+        // BN queries gun_recoil after consuming the last round. An empty
+        // chamber contributes zero. A blast that broke aim takes precedence.
+        if self.burst_fire_enabled()
+            && !shot.reload_and_shoot
+            && self.aim_target() == Some(target)
+            && self.wielded_ranged().is_some_and(|g| g.rounds == 0)
+        {
+            self.ranged_state().recoil = shot.start_recoil;
+        }
+        if let Some(mut burst) = shot.burst.take() {
+            burst.fired = fired;
+            burst.hits = hits;
+            self.ranged_state()
+                .report
+                .as_mut()
+                .expect("fired projectile")
+                .burst = Some(burst);
+        }
+        Ok(shot.preview.move_cost)
+    }
+
+    fn fire_shell(&mut self, target: Point, shot: &super::Shot, first: bool) -> bool {
+        let mut hit = false;
         let catalog = self.map.catalog();
-        let projectile = self.item_id(ammo).to_owned();
-        let state = self.ranged_state();
-        state.aim = Some(target);
-        state.recoil = if shot.reload_and_shoot {
-            MAX_RECOIL
-        } else {
-            (shot.start_recoil + f64::from(shot.stats.recoil)).min(MAX_RECOIL)
-        };
-        let deviation = shot.dispersion.roll(&mut state.rolls);
+        let deviation = shot.dispersion.roll(&mut self.ranged_state().rolls);
         let pellets = shot.stats.pellets.max(1);
         for pellet in 0..pellets {
             let spread = if pellets > 1 {
@@ -264,32 +304,34 @@ impl World<'_> {
             );
             self.ranged_state().rolls = rolls;
             for contact in &flight.contacts {
+                hit |= contact.result == HitResult::Hit;
                 self.projectile_hit(contact, &shot.stats.damage, Some(&shot.stats));
             }
-            if pellet == 0 {
+            if first && pellet == 0 {
                 self.ranged_state().report = Some(RangedReport {
                     target,
                     impact: flight.impact,
-                    projectile: projectile.clone(),
+                    projectile: self.item_id(shot.ammo).to_owned(),
                     path: flight.path,
                     pellets,
                     explosion_radius: shot.stats.explosion.map_or(0, |e| e.radius),
                     thrown: None,
+                    burst: None,
                 });
             }
             if let Some(stats) = shot.stats.explosion {
                 self.blast(flight.landing, stats);
             } else if pellets == 1 {
                 let chance = catalog
-                    .ammo_stats(ammo)
+                    .ammo_stats(shot.ammo)
                     .map_or(1, |a| a.dont_recover_one_in);
                 if chance > 1 && self.ranged_state().rolls.below(u64::from(chance)) != 0 {
                     // A recoverable projectile is lost if the tile cannot hold another item.
-                    self.recover_projectile(flight.landing, ammo);
+                    self.recover_projectile(flight.landing, shot.ammo);
                 }
             }
         }
-        Ok(shot.preview.move_cost)
+        hit
     }
 
     pub(super) fn throw_item(&mut self, id: u64, target: Point) -> Result<u32, Outcome> {
@@ -336,6 +378,7 @@ impl World<'_> {
             pellets: 1,
             explosion_radius: explosive.map_or(0, |e| e.radius),
             thrown: Some(id),
+            burst: None,
         });
         if let Some(stats) = explosive {
             self.arm_explosive(projectile, flight.landing, stats);

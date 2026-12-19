@@ -200,7 +200,44 @@ pub(super) fn validate_ranged(w: &World<'_>, state: &RangedState, last_id: u64) 
         previous = bomb.detonate_at;
     }
     if let Some(report) = &state.report {
-        resolve(data, &report.projectile)?;
+        let ammo = resolve(data, &report.projectile)?;
+        if let Some(burst) = &report.burst {
+            let gun = w
+                .fitted_gun_stats(burst.weapon)
+                .context("missing burst weapon")?;
+            let load = w
+                .ranged_weapon(burst.weapon)
+                .context("invalid burst load")?;
+            let shot = data
+                .configured_shot(&gun, ammo, 8)
+                .context("invalid burst ammo")?;
+            // Only a dry magazine or a lethal blast can shorten a trigger.
+            // The mode can change for free after firing, so check the mode
+            // stored in this report independently of the current selection.
+            let spent = if gun.reload_and_shoot {
+                burst.fired == 1
+            } else {
+                load.ammo.map_or(true, |round| round == ammo)
+                    && burst.fired <= load.capacity.saturating_sub(load.rounds) / gun.ammo_to_fire
+                    && (burst.fired == burst.requested
+                        || load.rounds < gun.ammo_to_fire
+                        || w.hp == 0)
+            };
+            ensure!(
+                w.burst_fire_enabled()
+                    && w.weapon_instance() == Some(burst.weapon)
+                    && report.thrown.is_none()
+                    && report.pellets == shot.pellets
+                    && burst.penalty <= shot.recoil.saturating_mul(3)
+                    && spent
+                    && burst.requested > 1
+                    && gun.modes.get(&burst.mode) == Some(&burst.requested)
+                    && burst.fired > 0
+                    && burst.fired <= burst.requested
+                    && burst.hits <= burst.fired,
+                "invalid burst report"
+            );
+        }
         ensure!(
             w.map.at(report.target).is_some()
                 && w.map.at(report.impact).is_some()

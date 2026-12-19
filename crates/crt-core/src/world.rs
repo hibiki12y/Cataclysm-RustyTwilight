@@ -67,7 +67,7 @@ pub use mounts::AnimalCare;
 pub use mutations::PurificationPreview;
 pub use needs::{NeedDeath, Needs};
 pub use parasites::Infestation;
-pub use ranged::{ActiveExplosive, RangedPreview, RangedReport};
+pub use ranged::{ActiveExplosive, BurstReport, RangedPreview, RangedReport};
 pub use senses::Visibility;
 pub use settlement::{BuildActivity, BuildReport, Crop, CropStage, GridPower, WirePlan};
 pub use snapshot::WorldSnapshot;
@@ -337,6 +337,7 @@ pub struct World<'a> {
     gun_mods_enabled: bool,
     fist_gear: bool,
     advanced_gun_mods: bool,
+    burst_fire: bool,
     mobility: Option<mobility::Mobility>,
     mounts: Option<mounts::Mounts>,
     tactics: Option<tactics::TacticsState>,
@@ -407,6 +408,7 @@ impl<'a> World<'a> {
             gun_mods_enabled: false,
             fist_gear: false,
             advanced_gun_mods: false,
+            burst_fire: false,
             mobility: None,
             mounts: None,
             tactics: None,

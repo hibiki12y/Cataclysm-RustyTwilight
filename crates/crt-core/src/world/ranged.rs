@@ -1,4 +1,4 @@
-//! Single-shot fire, deliberate aim and throwing for an untrained human.
+//! Single shots, bursts, deliberate aim and throwing.
 //! All costs here are raw moves. World::apply converts them to elapsed time once.
 
 mod explosion;
@@ -24,6 +24,21 @@ pub struct RangedPreview {
     pub move_cost: u32,
     pub aim_cost: u32,
     pub blocked_at: Option<Point>,
+    /// Shots possible with the current load, distinct from pellets per shot.
+    pub shots: u16,
+    pub burst_penalty: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BurstReport {
+    pub weapon: u64,
+    pub mode: String,
+    pub requested: u16,
+    pub fired: u16,
+    /// Count at most one hit per shell, even when several pellets hit.
+    pub hits: u16,
+    pub penalty: u32,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
@@ -37,6 +52,8 @@ pub struct RangedReport {
     pub pellets: u16,
     pub explosion_radius: u16,
     pub thrown: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub burst: Option<BurstReport>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
@@ -68,6 +85,7 @@ impl RangedState {
 
 struct Shot {
     ammo: Item,
+    burst: Option<BurstReport>,
     stats: ShotStats,
     preview: RangedPreview,
     start_recoil: f64,
@@ -266,9 +284,8 @@ impl World<'_> {
         }
         let current = self.wielded_ranged().ok_or(Outcome::NoGun)?;
         let catalog = self.map.catalog();
-        let gun = &*self
-            .fitted_gun_stats(self.weapon_instance().ok_or(Outcome::NoGun)?)
-            .ok_or(Outcome::NoGun)?;
+        let weapon_id = self.weapon_instance().ok_or(Outcome::NoGun)?;
+        let gun = &*self.fitted_gun_stats(weapon_id).ok_or(Outcome::NoGun)?;
         let profile = self.spell_survivor().expect("ranged survivor");
         let required = if gun.str_draw {
             gun.min_strength.div_ceil(2)
@@ -313,6 +330,38 @@ impl World<'_> {
             .configured_shot(gun, ammo, profile.strength)
             .ok_or(Outcome::NoAmmo)?;
         let distance = self.check_target(target, stats.range)?;
+        let mode = self.fire_mode(weapon_id);
+        let requested = mode.and_then(|id| gun.modes.get(id)).copied().unwrap_or(1);
+        let skill = self.skill(&gun.skill).min(10);
+        // ranged::burst_penalty depends on the chosen mode, even when only
+        // one shell is left. The same dispersion is rolled anew for each shot.
+        let burst = mode.filter(|_| requested > 1).map(|id| {
+            let control = (f32::from(profile.strength) * 0.5 + f32::from(skill)).max(1.);
+            let kick = stats
+                .recoil
+                .saturating_sub(10 * u32::from(profile.dexterity));
+            BurstReport {
+                weapon: weapon_id,
+                mode: id.to_owned(),
+                requested,
+                fired: 0,
+                hits: 0,
+                penalty: (3. * kick as f32 / control) as u32,
+            }
+        });
+        let burst_penalty = burst.as_ref().map_or(0, |b| b.penalty);
+        let shots = if gun.reload_and_shoot {
+            1
+        } else {
+            requested.min(current.rounds / gun.ammo_to_fire)
+        };
+        let mut move_cost = stats.fire_time.saturating_add(reload_cost);
+        if self.burst_fire_enabled() {
+            let (minimum, reduction) = gun.attack_time;
+            move_cost = move_cost
+                .saturating_sub(reduction.saturating_mul(u32::from(skill)))
+                .max(minimum);
+        }
         let start_recoil = self.recoil_at(target);
         let (aim_cost, aimed_recoil) = self.aim_steps(target, start_recoil, gun, current.weapon);
         let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
@@ -328,7 +377,7 @@ impl World<'_> {
                 f64::from(arms) / 5.0,
                 ((30.0 + 5.0 * weapon) * (1.0 - aim) + perception * 2.0).max(0.0)
                     + self.weather().map_or(0., |w| f64::from(w.ranged_penalty)),
-                start_recoil,
+                start_recoil + f64::from(burst_penalty),
             ],
             multiplier: if gun.str_draw
                 && u16::from(profile.strength) * 4 < u16::from(gun.min_strength) * 3
@@ -342,12 +391,15 @@ impl World<'_> {
             range: stats.range,
             distance,
             aim_cost,
-            move_cost: stats.fire_time.saturating_add(reload_cost),
+            shots,
+            burst_penalty,
+            move_cost,
             blocked_at: self.blocked_at(target),
             dispersion: dispersion.maximum(),
         };
         Ok(Shot {
             ammo,
+            burst,
             stats,
             preview,
             start_recoil,
@@ -425,6 +477,8 @@ impl World<'_> {
         let eyes = self.clothing_encumbrance(BodyPart::Eyes).saturating_sub(8) * 10;
         let dispersion = difficulty / 2 + penalty + u64::from(eyes);
         Ok(RangedPreview {
+            shots: 1,
+            burst_penalty: 0,
             range,
             distance,
             move_cost: u32::try_from(cost).unwrap_or(u32::MAX),

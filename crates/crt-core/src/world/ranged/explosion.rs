@@ -97,6 +97,7 @@ impl World<'_> {
                 explosion_radius: bomb.stats.radius,
                 pellets: 0,
                 thrown: None,
+                burst: None,
             });
             self.blast_at(bomb.position, bomb.stats, now);
         }

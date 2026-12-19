@@ -81,7 +81,9 @@ impl<'a> World<'a> {
         }
         let parts = self.mod_kinds(id);
         let advanced = self.advanced_gun_mods_enabled();
-        let mut gun = data.assembled_gun(kind, &parts, advanced).ok()?;
+        let mut gun = data
+            .assembled_gun(kind, &parts, advanced, self.burst_fire_enabled())
+            .ok()?;
         if advanced {
             let level = self.weapon_condition(id).map_or(0, |w| w.level);
             if level > 0 {
@@ -151,14 +153,24 @@ impl<'a> World<'a> {
             // Keep every dependent optic in the player's possession. Ask for
             // its removal first instead of silently detaching several IDs.
             catalog
-                .assembled_gun(it.kind, &parts, self.advanced_gun_mods_enabled())
+                .assembled_gun(
+                    it.kind,
+                    &parts,
+                    self.advanced_gun_mods_enabled(),
+                    self.burst_fire_enabled(),
+                )
                 .map_err(|_| err(MountInUse))?;
             destination =
                 self.return_location(self.item_definition(kind).expect("gunmod").volume_for(1))?;
         } else {
             parts.push(kind);
             catalog
-                .assembled_gun(it.kind, &parts, self.advanced_gun_mods_enabled())
+                .assembled_gun(
+                    it.kind,
+                    &parts,
+                    self.advanced_gun_mods_enabled(),
+                    self.burst_fire_enabled(),
+                )
                 .map_err(err)?;
             if part.skills.iter().any(|(name, &level)| {
                 self.skill(if name == "weapon" { &gun.skill } else { name }) < level
@@ -236,6 +248,13 @@ impl<'a> World<'a> {
                     .get_mut(&kind)
                     .expect("fitted part")
                     .carried += 1;
+            }
+            if self.items.ammo.modes.get(&weapon).is_some_and(|mode| {
+                !self
+                    .fitted_gun_stats(weapon)
+                    .is_some_and(|gun| gun.modes.contains_key(mode))
+            }) {
+                self.items.ammo.modes.remove(&weapon);
             }
             Outcome::GunModRemoved(kind)
         } else {

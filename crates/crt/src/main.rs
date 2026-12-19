@@ -217,6 +217,7 @@ const HELP: &str =
                    --survival, --encounter or --item-info. Use : to reload, - to unload,
                    * to target, [ or ] to cycle, + to aim and . to fire. * cancels.
                    To throw an item, use ; then its number and @, aim and press .
+                   In campaign aim mode press M to cycle firing modes where available.
                    In campaigns select a carried gun mod in ; and press G to install.
                    On the wielded gun, G lists parts. Select one and press G to remove.
   --ranged-kit ID  Start with an unloaded weapon, compatible ammunition, any required
@@ -1379,9 +1380,16 @@ fn main() -> Result<()> {
             }
             if ranged {
                 fields["gun"] = serde_json::to_value(data.gun_stats(item))?;
+                if let Some(stats) = data.gun_stats(item) {
+                    fields["gun"]["modes"] = serde_json::to_value(&stats.modes)?;
+                }
                 if let Some(part) = data.gun_mod_stats(item) {
                     fields["gun_mod"] = serde_json::to_value(part)?;
-                    if part.difficult {
+                    if part.adds_firing_modes() {
+                        fields["gun_mod"]["supported"] = true.into();
+                        fields["gun_mod"]["modes"] = serde_json::to_value(&part.modes)?;
+                    }
+                    if part.needs_installation_roll(true) {
                         fields["gun_mod"]["difficult"] = true.into();
                         fields["gun_mod"]["supported"] = true.into();
                     }
@@ -1939,6 +1947,17 @@ fn gun_report(
             }
         }
         if let Some(stats) = world.fitted_gun_stats(id) {
+            if let Some(mode) = world.fire_mode(id) {
+                value["mode"] = mode.into();
+                value["modes"] = serde_json::json!(stats.modes);
+                let count = stats.modes[mode];
+                value["shots_ready"] = if stats.reload_and_shoot {
+                    u16::from(gun.ammo.is_some())
+                } else {
+                    count.min(gun.rounds / stats.ammo_to_fire)
+                }
+                .into();
+            }
             value["sight_dispersion"] = stats.sight_dispersion.into();
         }
         if let Some(shot) = world.loaded_shot(id) {
@@ -2782,7 +2801,7 @@ fn report(game: &Mission) -> serde_json::Value {
                     if let Some(gun) = world.ranged_weapon(it.id) {
                         instance["gun"] = gun_report(world, it.id, gun);
                     }
-                    if world.advanced_gun_mods_enabled() && world.map().catalog().gun_mod_stats(it.kind).is_some_and(|part|part.difficult) {
+                    if world.advanced_gun_mods_enabled() && world.map().catalog().gun_mod_stats(it.kind).is_some_and(|part|part.needs_installation_roll(world.burst_fire_enabled())) {
                         instance["installation"] = json!({
                             "manual":world.gun_mod_odds(it.id,None).ok(),
                             "firearm":world.gun_mod_odds(it.id,Some(crt_core::GunModKit::Firearm)).ok(),

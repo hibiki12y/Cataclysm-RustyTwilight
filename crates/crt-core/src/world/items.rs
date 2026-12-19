@@ -7,6 +7,7 @@ mod commerce;
 mod crafting;
 mod durability;
 mod fire;
+mod firing;
 mod food;
 mod liquids;
 mod modifications;

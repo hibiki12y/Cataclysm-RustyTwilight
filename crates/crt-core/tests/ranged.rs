@@ -608,3 +608,80 @@ fn ranged_noise_uses_the_real_source_and_detonation_time() {
     assert_eq!(w.apply(Shoot(p(7))), Outcome::Fired);
     assert_eq!(w.sound_at(w.player()), 130);
 }
+
+fn burst_range<'a>(data: &'a Catalog, ammo: &str) -> World<'a> {
+    let mut w = world(data, "......");
+    w.prepare_gun_mods().unwrap();
+    w.prepare_advanced_gun_mods().unwrap();
+    w.prepare_burst_fire().unwrap();
+    let gun = take(&mut w, "automatic");
+    assert!(matches!(w.apply(ToggleInstance(gun)), Outcome::Wielded(_)));
+    take(&mut w, ammo);
+    assert_eq!(w.apply(Reload), Outcome::Reloaded);
+    w.cycle_fire_mode().unwrap();
+    w
+}
+
+/// Fire through a low-health interceptor. The next round must trace the
+/// map again, and the original square must stay selected after either kill.
+#[test]
+fn burst_fire_retraces_each_round_after_a_kill() {
+    let data = fixture(vec![
+        json!({"type":"GUN","id":"automatic","copy-from":"pistol","burst":4}),
+        json!({"type":"MONSTER","id":"weak","copy-from":"dummy","hp":10}),
+    ]);
+    let mut w = burst_range(&data, "round");
+    for at in [p(1), p(2)] {
+        w.spawn_monster(at, "weak").unwrap();
+    }
+    steady(&mut w, p(2));
+    assert_eq!(w.apply(Shoot(p(2))), Outcome::Fired);
+    assert!(w.monsters().is_empty());
+    let shot = w.ranged_report().unwrap();
+    assert_eq!((shot.target, shot.impact), (p(2), p(1)));
+    let burst = shot.burst.as_ref().unwrap();
+    assert_eq!((burst.requested, burst.fired, burst.hits), (4, 4, 2));
+    assert_eq!(w.combat_report().unwrap().attacks.len(), 2);
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 0);
+}
+
+/// A pair of two-pellet shells spends two rounds. Count each shell once
+/// in the burst report while retaining all four individual combat hits.
+#[test]
+fn burst_fire_counts_shell_hits_separately_from_pellets() {
+    let data = fixture(vec![
+        json!({"type":"GUN","id":"automatic","copy-from":"pistol","modes":[["DOUBLE","both",2],["REACH","reach",3,["MELEE"]]]}),
+        json!({"type":"AMMO","id":"buck","copy-from":"round","shot":{"count":2,"half_angle":1}}),
+    ]);
+    let mut w = burst_range(&data, "buck");
+    w.spawn_monster(p(1), "dummy").unwrap();
+    steady(&mut w, p(1));
+    assert_eq!(w.apply(Shoot(p(1))), Outcome::Fired);
+    let shot = w.ranged_report().unwrap();
+    let burst = shot.burst.as_ref().unwrap();
+    assert_eq!(
+        (burst.mode.as_str(), burst.fired, burst.hits, shot.pellets),
+        ("DOUBLE", 2, 2, 2)
+    );
+    assert_eq!(w.combat_report().unwrap().attacks.len(), 4);
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 2);
+    w.cycle_fire_mode().unwrap();
+    assert_eq!(w.fire_mode(w.weapon_instance().unwrap()), Some("DEFAULT"));
+}
+
+/// A lethal blast on the first shot ends the burst immediately. Neither
+/// the remaining rounds nor the report should imply extra projectiles.
+#[test]
+fn burst_fire_stops_on_a_lethal_first_blast() {
+    let data = fixture(vec![
+        json!({"type":"GUN","id":"automatic","copy-from":"pistol","burst":4}),
+        json!({"type":"AMMO","id":"he","copy-from":"round","effects":["CUSTOM_EXPLOSION"],"explosion":{"damage":500,"radius":4}}),
+    ]);
+    let mut w = burst_range(&data, "he");
+    assert_eq!(w.apply(Shoot(p(1))), Outcome::Fired);
+    assert_eq!(w.hp(), 0);
+    let burst = w.ranged_report().unwrap().burst.as_ref().unwrap();
+    assert_eq!((burst.requested, burst.fired), (4, 1));
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 3);
+    assert_eq!(w.aim_target(), None);
+}

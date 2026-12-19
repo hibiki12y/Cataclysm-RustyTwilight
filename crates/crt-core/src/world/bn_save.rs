@@ -357,7 +357,7 @@ impl Inventory<'_> {
                     && self
                         .data
                         .gun_mod_stats(k)
-                        .is_some_and(|m| m.supported || m.difficult)
+                        .is_some_and(|m| m.supported || m.difficult || m.adds_firing_modes())
                 {
                     let part = self.item(child, None, depth + 1)?;
                     ensure!(
@@ -368,12 +368,26 @@ impl Inventory<'_> {
                     gear.gun_mods.push(part);
                 }
             }
-            let configured = self.data.assembled_gun(kind, &mods, true);
+            let configured = self.data.assembled_gun(kind, &mods, true, true);
             ensure!(
                 mods.is_empty() || configured.is_ok(),
                 "incompatible BN gun modifications"
             );
             let gun = configured.as_deref().ok();
+            if let Some(mode) = row
+                .get("mode")
+                .or_else(|| row["item_vars"].get("item::mode"))
+            {
+                let id = mode.as_str().context("invalid BN firing mode")?;
+                if id != "DEFAULT" && gun.is_some() {
+                    if gun.is_some_and(|g| g.modes.contains_key(id)) {
+                        gear.fire_mode = Some(id.to_owned());
+                    } else {
+                        self.warnings
+                            .insert("Unavailable BN firing mode was reset.".into());
+                    }
+                }
+            }
             // Integral guns use curammo and charges. Detachable magazines
             // are physical items and can themselves contain a round stack.
             let mut loaded = None;
@@ -800,6 +814,7 @@ impl BnSave {
                             .iter()
                             .chain(&item.container)
                             .chain(&item.magazine)
+                            .chain(&item.fire_mode)
                             .all(|id| text(id))
                         && (item.magazine.is_none() || item.container.is_none())
                         && (item.ammo.is_none() || item.charges.is_some_and(|n| n > 0))

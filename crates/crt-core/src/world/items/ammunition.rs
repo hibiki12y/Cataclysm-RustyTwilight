@@ -33,6 +33,7 @@ pub(super) struct Installed {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Ammunition {
+    pub(super) modes: BTreeMap<u64, String>,
     pub(super) loads: BTreeMap<u64, Load>,
     pub(super) mods: BTreeMap<u64, Vec<Installed>>,
     pub(super) installed: BTreeMap<u64, Installed>,
@@ -47,6 +48,7 @@ impl Ammunition {
     }
     pub(super) fn discard(&mut self, id: u64, quantities: &mut BTreeMap<Item, Quantities>) {
         self.loads.remove(&id);
+        self.modes.remove(&id);
         for part in self.mods.remove(&id).into_iter().flatten() {
             quantities
                 .get_mut(&part.batch.kind)

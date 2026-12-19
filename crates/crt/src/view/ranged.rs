@@ -171,6 +171,16 @@ impl View {
             shot.impact.x,
             shot.impact.y,
         );
+        if let Some(burst) = &shot.burst {
+            result.push_str(&format!(
+                "  {} {}/{}  {} {}",
+                tr("연사", "Burst"),
+                burst.fired,
+                burst.requested,
+                tr("명중", "Hits"),
+                burst.hits
+            ));
+        }
         if shot.explosion_radius > 0 {
             result.push_str(&format!(
                 "   {} {}",
@@ -439,7 +449,18 @@ impl View {
             }
         } else if let Some(gun) = world.wielded_ranged() {
             rows.push(self.paint(PALE, label(self.item(game, gun.weapon).1)));
-            rows.push(label(&self.ammo_text(world, &gun, false)));
+            let mut ammo = self.ammo_text(world, &gun, false);
+            if let Some(id) = world.weapon_instance() {
+                if let Some(mode) = world.fire_mode(id) {
+                    if let Some(stats) = world.fitted_gun_stats(id) {
+                        let count = stats.modes[mode];
+                        if count > 1 || stats.modes.len() > 1 {
+                            ammo.push_str(&format!("  {mode} ×{count}"));
+                        }
+                    }
+                }
+            }
+            rows.push(label(&ammo));
             rows.push(label(&format!(
                 "{} {}",
                 tr("반동", "Recoil"),
@@ -475,7 +496,15 @@ impl View {
                 } else {
                     tr("발사", "Fire")
                 };
-                rows.push(label(&format!(". {action} {}s", time(preview.move_cost))));
+                let count = if preview.shots > 1 {
+                    format!(" ×{}", preview.shots)
+                } else {
+                    String::new()
+                };
+                rows.push(label(&format!(
+                    ". {action}{count} {}s",
+                    time(preview.move_cost)
+                )));
                 rows.push(if let Some(point) = sight.intercept {
                     self.paint(
                         AMBER,
@@ -560,7 +589,7 @@ impl View {
         }
     }
 
-    pub(super) fn aim_keys(&self, cursor: AimCursor) -> [String; 2] {
+    pub(super) fn aim_keys(&self, cursor: AimCursor, world: &World) -> [String; 2] {
         let tr = |ko, en| self.language.text(ko, en);
         let controls = if cursor.thrown.is_some() {
             tr(
@@ -577,6 +606,11 @@ impl View {
             tr(
                 " * / Esc 취소   P 저장   R 재시작   Q 종료",
                 " * / Esc cancel   P save   R restart   Q quit",
+            )
+        } else if world.can_cycle_fire_mode() {
+            tr(
+                " * 취소 M 사격 모드 : 장전 - 해제 P 저장 R 재시작 Q 종료",
+                " * cancel M mode : load - unload P save R reset Q quit",
             )
         } else {
             tr(

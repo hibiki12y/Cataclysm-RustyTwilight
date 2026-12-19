@@ -69,6 +69,8 @@ pub(in crate::world) struct Record {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     gun_mods: Vec<Object>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    fire_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     load: Option<(String, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loose: Option<u16>,
@@ -169,6 +171,9 @@ impl World<'_> {
             hash.record(&"BN gun modifications")?;
             if self.advanced_gun_mods_enabled() {
                 hash.record(&"BN difficult attachments and mounted recoil")?;
+                if self.burst_fire_enabled() {
+                    hash.record(&"BN firing modes")?;
+                }
             }
         }
         if let Some(workshop) = &self.items.workshop {
@@ -266,6 +271,13 @@ impl World<'_> {
                     definition.map(|d| &d.weapon_categories),
                 ))?;
             }
+            if self.burst_fire_enabled() {
+                hash.record(&(
+                    data.gun_stats(kind).map(|g| (&g.modes, g.attack_time)),
+                    data.gun_mod_stats(kind)
+                        .map(|m| (&m.modes, m.mode_difficulty)),
+                ))?;
+            }
             if self.ranged_enabled() {
                 hash.record(&(
                     data.gun_stats(kind),
@@ -309,6 +321,7 @@ impl World<'_> {
         Record {
             object: self.save_object(id, batch),
             magazine,
+            fire_mode: ammo.modes.get(&id).cloned(),
             gun_mods: ammo
                 .mods
                 .get(&id)
@@ -545,6 +558,7 @@ impl World<'_> {
             batch.kind,
             &self.mod_kinds(id),
             self.advanced_gun_mods_enabled(),
+            self.burst_fire_enabled(),
         );
         ensure!(
             rec.gun_mods.is_empty() || configured.is_ok(),
@@ -555,6 +569,16 @@ impl World<'_> {
         } else {
             data.gun_stats(batch.kind)
         };
+        if let Some(mode) = &rec.fire_mode {
+            ensure!(
+                self.burst_fire_enabled()
+                    && batch.units() == 1
+                    && mode != "DEFAULT"
+                    && gun.is_some_and(|g| g.modes.contains_key(mode)),
+                "invalid saved firing mode"
+            );
+            self.items.ammo.modes.insert(id, mode.clone());
+        }
         let mut holder = id;
         let mut magazine = None;
         if let Some(mag) = &rec.magazine {

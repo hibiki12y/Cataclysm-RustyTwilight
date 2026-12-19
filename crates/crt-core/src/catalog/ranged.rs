@@ -3,6 +3,7 @@
 
 mod damage;
 mod load;
+mod modes;
 mod modifications;
 pub use modifications::{GunModError, GunModStats};
 
@@ -34,6 +35,11 @@ pub struct GunStats {
     pub sight_dispersion: u16,
     /// Untrained attack cost, before drawing an arrow or paying to aim.
     pub fire_time: u32,
+    /// Ballistic modes supplied by the weapon and its fitted parts.
+    #[serde(skip)]
+    pub modes: BTreeMap<String, u16>,
+    #[serde(skip)]
+    pub(crate) attack_time: (u32, u32),
     #[serde(skip)]
     pub(crate) mounts: modifications::Mounts,
     #[serde(skip)]

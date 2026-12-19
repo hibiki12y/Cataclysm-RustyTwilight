@@ -22,6 +22,7 @@ pub(in crate::catalog) struct Rules {
     divider: Option<f64>,
     wear_dispersion: Option<i32>,
     times: BTreeMap<String, u32>,
+    attack_times: BTreeMap<String, (u32, u32)>,
     effects: BTreeMap<String, ExplosionStats>,
 }
 
@@ -46,6 +47,10 @@ impl Rules {
                 let cost = positive::<u32>(info, "base_time")?;
                 let minimum = number(info, "min_time", 0)?;
                 self.times.insert(id.to_owned(), cost.max(minimum));
+                self.attack_times.insert(
+                    id.to_owned(),
+                    (minimum, number(info, "time_reduction_per_level", 0)?),
+                );
             }
         } else if record["name"] == "DISPERSION_PER_GUN_DAMAGE" {
             ensure!(
@@ -140,6 +145,10 @@ impl Slot {
                 .apply(record);
         }
         if kind == "GUN" {
+            ensure!(
+                record.get("modes").is_none() || record.get("burst").is_none(),
+                "cannot specify both burst and modes"
+            );
             self.mounts
                 .get_or_insert_with(Default::default)
                 .apply(record)?;
@@ -182,6 +191,7 @@ impl Slot {
                 ("sight_dispersion", 30),
                 ("handling", -1),
                 ("durability", 0),
+                ("burst", 1),
             ],
             "AMMO" => &[("dont_recover_one_in", 1)],
             "MAGAZINE" => &[("reload_time", 100)],
@@ -295,6 +305,8 @@ impl Items {
                             number(data, "sight_dispersion", 30)?
                         },
                         fire_time: rules.fire_time(skill),
+                        attack_time: rules.attack_times.get(skill).copied().unwrap_or_default(),
+                        modes: super::modes::base(data)?,
                         handling,
                         reliability: number(data, "durability", 0)?,
                         wear_dispersion: rules.wear_dispersion.unwrap_or(30),

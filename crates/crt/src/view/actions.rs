@@ -140,6 +140,9 @@ impl Language {
                 if game.aim.is_some_and(|aim| aim.thrown.is_some()) {
                     actions.push(('.', tr("던지기", "Throw")));
                 } else {
+                    if world.can_cycle_fire_mode() {
+                        actions.push(('m', tr("사격 모드", "Fire mode")));
+                    }
                     actions.extend([
                         ('+', tr("정밀 조준", "Aim")),
                         ('.', tr("발사", "Fire")),
@@ -201,7 +204,9 @@ impl Language {
                                     .map()
                                     .catalog()
                                     .gun_mod_stats(it.kind)
-                                    .is_some_and(|p| p.difficult)
+                                    .is_some_and(|p| {
+                                        p.needs_installation_roll(world.burst_fire_enabled())
+                                    })
                             {
                                 actions.push(('h', tr("화기 수리 도구 100", "Firearm kit 100")));
                                 actions.push(('n', tr("총포 수리 도구 25", "Gunsmith kit 25")));

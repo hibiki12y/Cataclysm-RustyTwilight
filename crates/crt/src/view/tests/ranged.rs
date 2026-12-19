@@ -696,3 +696,51 @@ fn advanced_gun_mod_keys_show_odds_and_keep_the_selected_part() {
         Outcome::GunModBlocked(crt_core::GunModError::Permanent)
     );
 }
+
+/// Switch the live aiming cursor to AUTO without losing its target or
+/// spending time, then replay the canonical commands through the same UI.
+#[test]
+fn burst_fire_changes_mode_in_the_aiming_cursor() {
+    let mut mission = range().mission;
+    let w = &mut mission.world;
+    w.prepare_gun_mods().unwrap();
+    w.prepare_advanced_gun_mods().unwrap();
+    w.prepare_burst_fire().unwrap();
+    let kind = |id| crate::tests::catalog().item_kind(id).unwrap();
+    let rifle = w.give_starting_item(kind("m4a1")).unwrap();
+    w.wield_starting_item(rifle).unwrap();
+    for item in ["stanag30", "223"] {
+        w.give_starting_item(kind(item)).unwrap();
+    }
+    let mut game = Session::new(mission);
+    game.replay(":*+").unwrap();
+    let time = game.mission.world.elapsed_moves();
+    let rounds = game.mission.world.wielded_ranged().unwrap().rounds;
+    game.key('M').unwrap();
+    assert_eq!(game.mission.world.elapsed_moves(), time);
+    assert_eq!(game.aim.unwrap().target, EAST);
+    check_views(
+        &game,
+        &[
+            ("M 사격 모드", "M mode"),
+            ("AUTO ×4", "AUTO ×4"),
+            (". 발사 ×4", ". Fire ×4"),
+        ],
+    );
+    game.key('.').unwrap();
+    assert_eq!(
+        game.mission.world.wielded_ranged().unwrap().rounds,
+        rounds - 4
+    );
+    check_views(&game, &[("연사 4/4", "Burst 4/4")]);
+    let mut copy = Session::new(game.initial.clone());
+    copy.replay(game.commands()).unwrap();
+    assert_eq!(
+        copy.mission.world.ranged_report(),
+        game.mission.world.ranged_report()
+    );
+    assert_eq!(
+        copy.mission.world.wielded_ranged(),
+        game.mission.world.wielded_ranged()
+    );
+}

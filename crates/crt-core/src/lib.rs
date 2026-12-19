@@ -36,7 +36,7 @@ pub use mapgen::{GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind
 pub use world::{community, vehicles};
 pub use world::{
     Action, ActiveBuff, ActiveExplosive, AnimalCare, ArmorDamage, AttackReport, AttackSource,
-    BatteryState, BnSave, BodyTemperature, BuildActivity, BuildReport, ButcheryReport,
+    BatteryState, BnSave, BodyTemperature, BuildActivity, BuildReport, BurstReport, ButcheryReport,
     CombatCondition, CombatReport, Combatant, Corpse, Crop, CropStage, DamageReport, Disease,
     EffectSymptoms, EquipmentBlock, Exposure, FoodState, FoodStorage, FoodTemperature, Freshness,
     GridPower, GunModFailure, GunModKit, GunModOdds, HitResult, HordeSighting, Infestation,

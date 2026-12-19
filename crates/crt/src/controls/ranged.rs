@@ -112,6 +112,15 @@ impl Session<'_> {
                 return Ok(());
             }
             '[' | ']' => cursor.cycle(world, key == '['),
+            'm' if cursor.thrown.is_none() => {
+                self.mission.world.cycle_fire_mode()?;
+                // Selection is free. Record it independently of the live
+                // cursor so replay resumes movement before the next action.
+                self.legacy_pickup = None;
+                self.commands.truncate(self.committed);
+                self.commands.push_str("*m*");
+                self.commit_commands();
+            }
             ':' | '-' if cursor.thrown.is_none() => {
                 self.act(
                     key,

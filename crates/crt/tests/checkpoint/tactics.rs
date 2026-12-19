@@ -435,3 +435,34 @@ fn technique_checks_preserve_a_snatch_with_a_knife_equipped() {
     assert_eq!(confirmed["elapsed_moves"], menu["elapsed_moves"]);
     assert_eq!(confirmed, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Resume a burst already aimed before shutdown. The selected gun, cursor,
+/// remaining rounds and every projectile roll must match continuous play.
+#[test]
+fn burst_fire_resumes_an_aimed_rifle_and_the_last_report() {
+    let crt = Sandbox::new("");
+    let start = [
+        "--campaign",
+        "--seed",
+        "42",
+        "--ranged-kit",
+        "m4a1",
+        "--replay",
+    ];
+    let before = crt.replay(&[&start[..], &[":*dm+", "--save", SAVE]].concat());
+    let gun = &before["equipment"]["ranged"];
+    assert_eq!(gun["mode"], "AUTO");
+    assert_eq!(gun["modes"], json!({"DEFAULT":1,"AUTO":4}));
+    assert_eq!(gun["shots_ready"], 4);
+    let fired = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    let burst = &fired["ranged_report"]["burst"];
+    assert_eq!(burst["mode"], "AUTO");
+    assert_eq!(burst["requested"], 4);
+    assert_eq!(burst["fired"], 4);
+    assert_eq!(
+        fired["equipment"]["ranged"]["rounds"],
+        gun["rounds"].as_u64().unwrap() - 4
+    );
+    assert_eq!(fired, crt.replay(&[&start[..], &[":*dm+."]].concat()));
+    assert_eq!(fired, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

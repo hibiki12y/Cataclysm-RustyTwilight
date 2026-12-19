@@ -1621,7 +1621,7 @@ impl View {
             }
             lines.push(format!(" {}", self.paint(PALE, message)));
             if let Some(cursor) = session.aim {
-                lines.extend(self.aim_keys(cursor));
+                lines.extend(self.aim_keys(cursor, &game.world));
             } else if game.phase.finished() && (game.in_sector() || game.campaign.is_some()) {
                 lines.push(
                     tr(
