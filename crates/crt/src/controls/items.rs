@@ -378,17 +378,21 @@ impl Session<'_> {
                 );
             }
             (_, Some(_)) => bail!("select a destination container"),
-            ('b' | 'm' | 'z', None)
+            ('b' | 'm' | 'z' | 'y', None)
                 if self.mission.recipes().is_some() && !self.mission.phase.finished() =>
             {
                 use crt_core::crafting::ItemWork;
-                let task = match key {
-                    'b' => ItemWork::Study,
-                    'm' => ItemWork::Repair,
-                    _ => ItemWork::Dismantle,
-                };
                 let id = selected()?.id;
-                self.mission.item_work(id, task)?;
+                if key == 'y' {
+                    self.mission.purify_water(id)?;
+                } else {
+                    let task = match key {
+                        'b' => ItemWork::Study,
+                        'm' => ItemWork::Repair,
+                        _ => ItemWork::Dismantle,
+                    };
+                    self.mission.item_work(id, task)?;
+                }
                 self.cancel();
                 self.legacy_pickup = None;
                 self.commands.truncate(self.committed);

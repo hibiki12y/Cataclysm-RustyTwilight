@@ -199,6 +199,7 @@ impl World<'_> {
             .expect("edible item")
             .flags
             .contains("NO_BLOAT");
+        let poison = self.contents(id).map_or(0, |s| s.poison);
         self.remove_portion(id, food);
         if self.antifungal(kind) {
             self.cure_fungus();
@@ -209,6 +210,9 @@ impl World<'_> {
             no_bloat,
             self.map.catalog().needs_rates(),
         );
+        if poison > 0 {
+            self.consume_water_poison(poison);
+        }
         self.consume_mutagen(kind);
         Ok(kind)
     }

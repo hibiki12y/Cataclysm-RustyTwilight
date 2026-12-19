@@ -44,6 +44,8 @@ struct Object {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     liquid: Option<(u64, String, u16)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    water_poison: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     charges: Option<u32>,
     damage: u32,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -213,6 +215,7 @@ impl World<'_> {
             born_at: batch.born_at,
             rot_delta: batch.rot_delta
                 + self.items.food_clock.as_ref().map_or(0, |c| c.pending(id)),
+            water_poison: batch.contents.map(|s| s.poison).filter(|&n| n > 0),
             liquid: batch
                 .contents
                 .map(|l| (l.id, self.item_id(l.kind).to_owned(), l.charges)),
@@ -319,6 +322,20 @@ impl World<'_> {
                 "invalid item damage"
             );
         }
+        if let Some(n) = obj.water_poison {
+            ensure!(
+                self.water_sources_enabled()
+                    && obj
+                        .liquid
+                        .as_ref()
+                        .is_some_and(|(_, name, _)| match name.as_str() {
+                            "water" => (1..=4).contains(&n),
+                            "water_sewage" => (1..=7).contains(&n),
+                            _ => false,
+                        }),
+                "invalid water contamination"
+            );
+        }
         if let Some((id, name, charges)) = &obj.liquid {
             let host = def.context("missing container")?;
             let slot = host.container.context("liquid without a container")?;
@@ -342,6 +359,7 @@ impl World<'_> {
                 id: *id,
                 kind: liquid,
                 charges: *charges,
+                poison: obj.water_poison.unwrap_or(0),
             });
         }
         if batch.born_at < 0 {

@@ -62,9 +62,11 @@ pub(super) struct CombatEffects {
     conditions: BTreeMap<CombatCondition, u64>,
 }
 impl CombatEffects {
-    pub(super) fn validate(&self, now: u64, data: &Catalog) -> Result<()> {
+    pub(super) fn validate(&self, now: u64, data: &Catalog, water: bool) -> Result<()> {
         for (&kind, &until) in &self.conditions {
-            let max = kind.max_seconds(data);
+            let max =
+                kind.max_seconds(data)
+                    .max(if water && kind == Poisoned { 4 * 60 } else { 0 });
             ensure!(
                 until > now && until - now <= u64::from(max) * SECOND,
                 "invalid combat condition clock"
@@ -216,7 +218,7 @@ impl World<'_> {
             needs.sickness_seconds = 0;
         }
     }
-    fn inflict(&mut self, kind: CombatCondition, now: u64, seconds: u16) {
+    pub(in crate::world) fn inflict(&mut self, kind: CombatCondition, now: u64, seconds: u16) {
         if matches!(kind, Poisoned | Weakened) && self.has_spell_effect("adventure_cure") {
             return;
         }

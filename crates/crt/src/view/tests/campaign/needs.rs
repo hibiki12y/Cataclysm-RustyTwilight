@@ -295,3 +295,39 @@ fn frozen_apple_keeps_its_meal_action_and_displays_paused_rot() {
         ],
     );
 }
+
+/// Follow a real pump draw in both languages. The source preview shows
+/// the risk, the bottle shows the tablet cost, and treatment clears both.
+#[test]
+fn water_source_and_treatment_use_the_selected_bottle() {
+    let (data, maps) = populated_catalog();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(24),
+            shelter_item: Some("pur_tablets"),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    game.replay("aeddvawssssssssssssss;58!|4f").unwrap();
+    shows(
+        &game,
+        &[("오염 확률 1/3", "Poison risk 1/3"), ("#58", "#58")],
+    );
+    game.replay(".;58").unwrap();
+    shows(
+        &game,
+        &[("위험", "Unsafe"), ("Y 정수 #12 ×1", "Y purify #12 ×1")],
+    );
+    game.replay("y;58").unwrap();
+    shows(&game, &[("깨끗한 물 ×2", "clean water ×2")]);
+    screens(&game, |lang, screen| {
+        assert!(
+            !screen.contains(lang.text("Y 정수", "Y purify")),
+            "{screen}"
+        );
+    });
+}

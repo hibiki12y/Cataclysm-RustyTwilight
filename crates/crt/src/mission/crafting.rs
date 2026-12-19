@@ -108,6 +108,17 @@ impl<'a> Mission<'a> {
         self.campaign.as_ref().map(|c| &c.learned)
     }
 
+    pub fn purify_water(&mut self, id: u64) -> Result<()> {
+        ensure!(!self.phase.finished(), "work is unavailable");
+        self.world.purify_water(id)?;
+        if self.world.hp() == 0 {
+            self.phase = Phase::Dead;
+        }
+        self.last = None;
+        self.clear_work_reports();
+        Ok(())
+    }
+
     pub fn item_work(&mut self, id: u64, action: ItemWork) -> Result<()> {
         ensure!(!self.phase.finished(), "work is unavailable");
         let recipes = self.recipes().context("crafting is unavailable")?;

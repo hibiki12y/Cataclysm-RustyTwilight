@@ -8,6 +8,17 @@ use serde_json::Value;
 use super::{items::assigned, Catalog, ItemDefinition};
 use crate::Item;
 
+/// Only always-on, inline enchantments confer food poison immunity here.
+pub(super) fn poison_immunity(enchantments: &Value) -> bool {
+    enchantments.as_array().into_iter().flatten().any(|entry| {
+        entry.get("condition").is_none()
+            && entry.get("conditions").is_none()
+            && entry["flags"]
+                .as_array()
+                .is_some_and(|flags| flags.iter().any(|flag| flag == "FOOD_POISON_IMMUNE"))
+    })
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct FoodStats {
     /// Template energy, before the raw food penalty.

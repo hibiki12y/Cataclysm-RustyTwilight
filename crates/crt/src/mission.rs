@@ -522,6 +522,9 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::FoodTemperature {
                     game.world.enable_food_temperature()?;
                 }
+                if self.campaign_rules >= CampaignRules::WaterSources {
+                    game.world.enable_water_sources(seed)?;
+                }
                 campaign.hazard = self.hazard;
                 if !campaign.starts_away() {
                     if let Some((kind, level)) = self.hazard {

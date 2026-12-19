@@ -150,7 +150,9 @@ const HELP: &str =
                    / to filter, J/K to select, A/D for requirements and . to work.
                    Work up to 10 minutes at once. Use |> to resume or |- to abandon.
                    T tills, S sows a carried seed, H harvests, V switches power,
-                   F fills a nearby vessel from a pump or river. Boil raw water with +.
+                   F shows contamination risk and fills a vessel from a pump or river.
+                   Boil raw water with + or select the bottle and press Y to use a
+                   water purifier or tablets. Try --shelter-item pur_tablets.
                    M moves furniture to a second direction and X bashes the square.
                    L lights firewood with matches. E spends water to douse a fire.
                    Press 5 to wait and search for traps. Walking also searches.
@@ -2564,6 +2566,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     value["effective_kcal"] = food.stats.effective_kcal().into();
                     value["remaining_seconds"] = json!(food.remaining_seconds());
                     value["consume_moves"] = json!(game.world.consume_cost(it.id));
+                    if let Some(plan) = game.world.water_purification(it.id) {
+                        value["purification"] = json!(plan);
+                    }
                     instance["food"] = value;
                 }
                 if game.world.ranged_enabled() {
@@ -2612,13 +2617,17 @@ fn report(game: &Mission) -> serde_json::Value {
                         .contents(it.id)
                         .map(|s| {
                             let liquid = game.world.item_definition(s.kind).expect("placed liquid");
-                            json!({
+                            let mut contents = json!({
                                 "instance": s.id,
                                 "id": game.world.item_id(s.kind),
                                 "charges": s.charges,
                                 "volume_ml": liquid.volume_for(s.charges),
                                 "weight_mg": liquid.weight_for(s.charges),
-                            })
+                            });
+                            if s.poison > 0 {
+                                contents["poison"] = s.poison.into();
+                            }
+                            contents
                         })
                         .into();
                 }

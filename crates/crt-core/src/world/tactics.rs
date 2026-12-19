@@ -519,7 +519,11 @@ impl<'a> World<'a> {
         );
         if let Some(t) = s {
             if let Some(effects) = &t.effects {
-                effects.validate(self.elapsed_moves, self.map.catalog())?;
+                effects.validate(
+                    self.elapsed_moves,
+                    self.map.catalog(),
+                    self.water_sources_enabled(),
+                )?;
             }
             ensure!(
                 match (t.last, t.last_attacker.as_deref()) {

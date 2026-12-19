@@ -20,7 +20,9 @@ impl World<'_> {
         if let Some(saved) = saved {
             let current = self.settlement.as_ref().expect("enabled");
             ensure!(
-                current.rules == saved.rules && saved.zones.keys().map(String::as_str).eq(ids),
+                current.rules == saved.rules
+                    && current.water_rolls.is_some() == saved.water_rolls.is_some()
+                    && saved.zones.keys().map(String::as_str).eq(ids),
                 "settlement rules or zones changed"
             );
             let networks = super::network::Networks::restore(

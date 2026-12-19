@@ -541,7 +541,20 @@ impl View {
                                     world.item_id(it.kind)
                                 )),
                             ));
-                            lines.push(line(&format!("+{n}  {}", world.item_id(kind))));
+                            let mut label = format!("+{n}  {}", world.item_id(kind));
+                            if world.water_sources_enabled() {
+                                let time = seconds(u64::from(
+                                    world.elapsed_cost(u32::from(n) * crt_core::MOVES_PER_TURN),
+                                ));
+                                label.push_str(&format!("  {time}s"));
+                                if let Some(chance) = world.water_poison_chance(target) {
+                                    label.push_str(&format!(
+                                        "  {} 1/{chance}",
+                                        tr("오염 확률", "Poison risk")
+                                    ));
+                                }
+                            }
+                            lines.push(line(&label));
                         }
                         (Some(_), None) => lines.push(line(tr(
                             "담을 수 있는 용기가 없습니다.",

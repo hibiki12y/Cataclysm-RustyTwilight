@@ -227,6 +227,19 @@ impl View {
         if stats.unsafe_to_eat {
             warnings.push(tr("위험", "Unsafe").into());
         }
+        if world.water_sources_enabled() && world.item_id(food.kind) == "water" {
+            if let Some(plan) = world.water_purification(id) {
+                warnings.push(format!(
+                    "Y {} #{} ×{} {}s",
+                    tr("정수", "purify"),
+                    plan.tool,
+                    plan.charges,
+                    seconds(u64::from(plan.moves))
+                ));
+            } else {
+                warnings.push(tr("끓이거나 정수 도구 필요", "Boil or use a purifier").into());
+            }
+        }
         if stats.raw {
             warnings.push(tr("날것", "Raw").into());
         }

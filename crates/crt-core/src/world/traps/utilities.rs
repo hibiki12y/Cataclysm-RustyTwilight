@@ -191,13 +191,10 @@ impl World<'_> {
         else {
             return;
         };
+        let acidic = weather.acidic;
         let rate = [0., 0.5, 1., 2., 4.][usize::from(weather.precipitation)];
         let data = self.map.catalog();
-        let Some(kind) = data.item_kind(if weather.acidic {
-            "water_acid"
-        } else {
-            "water"
-        }) else {
+        let Some(kind) = data.item_kind(if acidic { "water_acid" } else { "water" }) else {
             return;
         };
         let Some(weight) = data
@@ -245,7 +242,10 @@ impl World<'_> {
                 ))
                 .min(free);
             if charges > 0 {
-                let _ = self.add_liquid(id, kind, charges);
+                let first = !acidic && self.contents(id).is_none();
+                if self.add_liquid(id, kind, charges).is_ok() && first {
+                    self.check_funnel_water(id);
+                }
             }
         }
     }

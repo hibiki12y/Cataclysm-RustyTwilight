@@ -95,8 +95,9 @@ pub enum CampaignRules {
     RpgTraitSelection,
     TeleporterControls,
     FoodTemperature,
-    #[default]
     RpgScaling,
+    #[default]
+    WaterSources,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

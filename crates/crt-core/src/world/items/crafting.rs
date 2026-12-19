@@ -425,6 +425,7 @@ impl World<'_> {
                     id: self.items.last_id,
                     kind,
                     charges: n,
+                    poison: 0,
                 }
             }
         };

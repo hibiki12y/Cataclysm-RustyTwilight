@@ -13,6 +13,7 @@ mod profile;
 pub(super) mod snapshot;
 mod temperature;
 mod vehicle;
+mod water;
 mod zones;
 
 pub use ammunition::RangedWeaponState;
@@ -22,6 +23,7 @@ pub use durability::WeaponCondition;
 pub use food::{FoodState, Freshness};
 pub use liquids::LiquidStack;
 pub use temperature::{FoodStorage, FoodTemperature};
+pub use water::WaterPurification;
 pub(super) use zones::Ground;
 
 use std::collections::{BTreeMap, HashMap};

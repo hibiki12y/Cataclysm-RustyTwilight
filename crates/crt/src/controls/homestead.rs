@@ -527,6 +527,22 @@ impl Session<'_> {
                         .get(menu.index)
                         .map(|v| game.world.tank_transfer(p, v.id)));
                 }
+                if let Some(p) = menu.square(game).filter(|&p| {
+                    game.world.water_sources_enabled() && game.world.sprinkler_tank(p).is_none()
+                }) {
+                    if let Some(n) = game.world.water_poison_chance(p) {
+                        details["poison_one_in"] = json!(n);
+                    }
+                    if let (Some(kind), Some(it)) =
+                        (game.world.source_liquid(p), vessels.get(menu.index))
+                    {
+                        let n = game.world.remaining_charges(it.id, kind);
+                        details["fill_charges"] = json!(n);
+                        details["fill_moves"] = json!(game
+                            .world
+                            .elapsed_cost(u32::from(n) * crt_core::MOVES_PER_TURN));
+                    }
+                }
                 details["liquid"] = json!(menu
                     .square(game)
                     .and_then(|p| game.world.source_liquid(p))

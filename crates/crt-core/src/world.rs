@@ -50,7 +50,7 @@ pub use environment::{
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
     BatteryState, FoodState, FoodStorage, FoodTemperature, Freshness, Item, ItemInstance,
-    LiquidStack, RangedWeaponState, WeaponCondition,
+    LiquidStack, RangedWeaponState, WaterPurification, WeaponCondition,
 };
 pub use lifecycle::{ButcheryReport, Corpse, HordeSighting};
 pub use magic::{SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus};

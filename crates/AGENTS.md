@@ -45,6 +45,9 @@
 - In manual survival, carry both water kit vessels in the leather jacket. Pouring once
   raises storage use from 550 to 800 ml. A second pour must leave time and contents
   unchanged until the bottle is dropped. Check both vessel and liquid ids on reload.
+- When an item conversion changes whether food spoils, reload the
+  result after cooling. Stable items cannot carry pre-import rot or a
+  temperature correction, even when their former contents were perishable.
 - Compare a rigid bottle's remaining capacity directly when the other vessel is empty.
   A failed pour from an empty source says nothing about the receiving bottle.
 - Check v0.13.0 saves against their original rule fields. After saving again, verify
@@ -320,3 +323,9 @@
 - Test cancellation after a numeric choice on both a short Lua menu
   and a list with ten or more entries. Check the on-screen hint, then
   enter row 10 and cancel without committing a command or spending time.
+- Test water collection with an empty or partly filled vessel at the
+  source. In combat, check the actual elapsed time after waiting before
+  assuming the survivor can drink again. Give cookware to the survivor
+  or place it on an adjacent tile when building a test kitchen.
+- Compare a funnel's first serving with a later top-up. Sampling
+  contamination must not alter the rain volume or reroll existing water.

@@ -11,6 +11,8 @@ pub struct LiquidStack {
     pub id: u64,
     pub kind: Item,
     pub charges: u16,
+    /// BN's poison strength per serving, carried by the liquid, not its vessel.
+    pub poison: u8,
 }
 
 struct Pour {
@@ -191,6 +193,7 @@ impl World<'_> {
             id,
             kind: liquid,
             charges,
+            poison: 0,
         });
         self.items.last_id = id;
         Ok(id)
@@ -245,6 +248,7 @@ impl World<'_> {
         let destination = match self.contents(to) {
             Some(mut existing) => {
                 existing.charges += 1;
+                existing.poison = existing.poison.max(stack.poison);
                 existing
             }
             None => LiquidStack {
@@ -257,6 +261,7 @@ impl World<'_> {
                 },
                 kind: stack.kind,
                 charges: 1,
+                poison: stack.poison,
             },
         };
         // An extra charge can make a wielded container a two-handed weapon.

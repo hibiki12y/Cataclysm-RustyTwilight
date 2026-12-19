@@ -211,3 +211,74 @@ fn previous_workbench_and_construction_queries_use_distinct_rules() {
     crt.reject(&["--load", SAVE, "--replay", "|"]);
     assert_eq!(old, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Save with a pump selected, then again with the bottle open. A fresh
+/// process must apply exactly the displayed time and use just one tablet.
+#[test]
+fn water_source_roll_and_purification_resume_on_the_same_liquid() {
+    let crt = Sandbox::new("");
+    let pump = crt.replay(&[
+        "--campaign",
+        "--seed",
+        "24",
+        "--shelter-item",
+        "pur_tablets",
+        "--replay",
+        "aeddvawssssssssssssss;58!|4f",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(pump["homestead"]["poison_one_in"], 3);
+    assert_eq!(pump["homestead"]["fill_charges"], 1);
+    assert_eq!(pump["homestead"]["vessel"], 58);
+    let raw = crt.replay(&["--load", SAVE, "--replay", ".;58", "--save", SAVE]);
+    assert_eq!(
+        raw["homestead_report"]["moves"],
+        pump["homestead"]["fill_moves"]
+    );
+    let bottle = instance(&raw, 58);
+    assert_eq!(bottle["contents"]["poison"], 4);
+    assert_eq!(bottle["contents"]["instance"], 59);
+    let plan = &bottle["food"]["purification"];
+    assert_eq!(plan["tool"], 12);
+    assert_eq!(plan["charges"], 1);
+    let clean = crt.replay(&["--load", SAVE, "--replay", "y", "--save", SAVE]);
+    assert_eq!(
+        clean["elapsed_moves"].as_u64().unwrap() - raw["elapsed_moves"].as_u64().unwrap(),
+        plan["moves"]
+    );
+    let contents = &instance(&clean, 58)["contents"];
+    assert_eq!(contents["instance"], 59);
+    assert_eq!(contents["id"], "water_clean");
+    assert_eq!(contents["charges"], 2);
+    assert!(contents.get("poison").is_none());
+    assert_eq!(instance(&clean, 12)["pack_charges"], 14);
+    assert_eq!(instance(&clean, 13)["pack_charges"], 15);
+    let bytes = fs::read(crt.dir.join(SAVE)).unwrap();
+    crt.reject(&["--load", SAVE, "--replay", ";58y", "--save", SAVE]);
+    assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), bytes);
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), clean);
+}
+
+/// Carry an empty bottle to the same well. A poisoned drink must leave
+/// both the illness and the remaining serving intact on reload.
+#[test]
+fn water_source_poison_survives_drinking_and_reloading() {
+    let crt = Sandbox::new("");
+    let poisoned = crt.replay(&[
+        "--campaign",
+        "--seed",
+        "24",
+        "--shelter-item",
+        "bottle_plastic",
+        "--replay",
+        "aeddvawssssssssssssss|4f.;12!",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(instance(&poisoned, 12)["contents"]["charges"], 1);
+    assert_eq!(instance(&poisoned, 12)["contents"]["poison"], 4);
+    assert_eq!(poisoned["needs"]["sickness_seconds"], 7197);
+    assert_eq!(poisoned["tactics"]["conditions"]["poisoned"], 23742);
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), poisoned);
+}

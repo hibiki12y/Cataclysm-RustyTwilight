@@ -37,6 +37,8 @@ pub(super) struct Settlement {
     pub(super) calendar: Calendar,
     rules: u64,
     rolls: Random,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) water_rolls: Option<Random>,
     zones: BTreeMap<String, Site>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     networks: Option<network::Networks>,
@@ -148,10 +150,46 @@ impl<'a> World<'a> {
             calendar,
             rules: self.map.catalog().site_hash(calendar)?,
             rolls: Random(self.combat.0 ^ 0x6372_745f_6661_726d),
+            water_rolls: None,
             zones: BTreeMap::new(),
             networks: None,
         });
         self.enter_settlement(0);
+        Ok(())
+    }
+
+    pub fn enable_water_sources(&mut self, seed: u64) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0
+                && self.hp > 0
+                && self.settlement_enabled()
+                && self.food_temperature_enabled()
+                && !self.water_sources_enabled(),
+            "water quality requires a new settlement with food temperature"
+        );
+        let data = self.map.catalog();
+        let state = self.settlement.as_mut().expect("settlement");
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        hash.record(&("water_sources", state.rules, seed))?;
+        for m in data.mutations().filter(|m| m.food_poison_immune) {
+            hash.record(&("mutation", &m.id))?;
+        }
+        for b in data.bionics().filter(|b| b.food_poison_immune) {
+            hash.record(&("bionic", &b.id))?;
+        }
+        for name in ["water", "water_clean", "water_sewage", "salt_water"] {
+            hash.record(&(name, data.item_definition(name)))?;
+        }
+        for id in data.item_ids() {
+            if let Some(d) = data
+                .item_definition(id)
+                .filter(|d| d.use_actions.contains("WATER_PURIFIER"))
+            {
+                hash.record(&(id, d, d.tool_capacity, d.tool_initial, &d.tool_cells))?;
+            }
+        }
+        state.rules = hash.finish();
+        state.water_rolls = Some(Random(seed ^ 0x7761_7465_725f_626e));
         Ok(())
     }
 
@@ -484,7 +522,9 @@ impl<'a> World<'a> {
         ensure!(amount > 0, "no room for this liquid");
         let before = self.load();
         let mut next = self.clone();
+        let poison = next.draw_water_poison(p);
         next.add_liquid(vessel, liquid, amount)?;
+        next.mix_water_poison(vessel, poison);
         next.validate_liquid_load(before)?;
         next.work(self.elapsed_cost(100 * u32::from(amount)))?;
         *self = next;

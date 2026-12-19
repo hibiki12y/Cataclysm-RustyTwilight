@@ -23,6 +23,9 @@ fn catalog(temp: i16) -> Catalog {
         {"type":"furniture","id":"powered","copy-from":"fridge","active":["steady_consumer",{"power":15,"consume_every":"120 s","transform":{"id":"idle"}}]},
         {"type":"COMESTIBLE","id":"pear","comestible_type":"FOOD","calories":90,"weight":"100 g","volume":"250 ml","spoils_in":"1 hour"},
         {"type":"COMESTIBLE","id":"milk","copy-from":"pear","phase":"liquid","comestible_type":"DRINK","quench":20},
+        {"type":"COMESTIBLE","id":"water","copy-from":"milk"},
+        {"type":"COMESTIBLE","id":"water_clean","copy-from":"water","spoils_in":0},
+        {"type":"COMESTIBLE","id":"pur_tablets","comestible_type":"MED","weight":"1 g","volume":"250 ml","charges":15,"stack_size":100,"use_action":"WATER_PURIFIER"},
         {"type":"COMESTIBLE","id":"bread","copy-from":"pear","spoils_in":0},
         {"type":"GENERIC","id":"cup","weight":"20 g","volume":"100 ml","container_data":{"contains":"750 ml","seals":true,"watertight":true}},
         {"type":"base_weather","id":"default","spring_temp":temp,"summer_temp":temp,"autumn_temp":temp,"winter_temp":temp,
@@ -358,4 +361,31 @@ fn bn_glass_appliances_lose_cooling_after_a_real_blackout() {
         w.food(fridge).unwrap().age_seconds,
         w.food(freezer).unwrap().age_seconds + 124
     );
+}
+
+/// Raw water can spoil in modified data. Cool it for one minute, purify
+/// it and reload. A stable drink keeps its physical age, without rot.
+#[test]
+fn a_chilled_water_batch_can_become_a_stable_drink() {
+    let data = catalog(27);
+    for (row, age) in [(".z", 0), (".f", 12), ("..", 120)] {
+        let mut w = game(&data, row, true);
+        w.enable_water_sources(2).unwrap();
+        let mut copy = w.clone();
+        let vessel = w.place_single_by_id(p(1), "cup").unwrap();
+        let id = w
+            .place_liquid(vessel, data.item_kind("water").unwrap(), 2)
+            .unwrap();
+        w.give_starting_item(data.item_kind("pur_tablets").unwrap())
+            .unwrap();
+        w.advance_time(MINUTE).unwrap();
+        assert_eq!(w.food(vessel).unwrap().age_seconds, age);
+        w.purify_water(vessel).unwrap();
+        let after = w.food(vessel).unwrap();
+        assert_eq!((after.id, after.portions, after.age_seconds), (id, 2, 62));
+        assert_eq!(after.freshness, Freshness::Stable);
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(save(&w), save(&copy));
+    }
 }
