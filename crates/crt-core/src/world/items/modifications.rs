@@ -19,6 +19,19 @@ struct Change {
 }
 
 impl<'a> World<'a> {
+    pub(in crate::world) fn gun_mod_rules(&self) -> crate::catalog::GunModRules {
+        use crate::catalog::GunModRules;
+        if self.gun_reliability_enabled() {
+            GunModRules::Reliability
+        } else if self.burst_fire_enabled() {
+            GunModRules::Burst
+        } else if self.advanced_gun_mods_enabled() {
+            GunModRules::Advanced
+        } else {
+            GunModRules::Passive
+        }
+    }
+
     /// Select the equipment rules before importing a profession or BN save.
     pub fn prepare_gun_mods(&mut self) -> Result<()> {
         ensure!(
@@ -82,7 +95,7 @@ impl<'a> World<'a> {
         let parts = self.mod_kinds(id);
         let advanced = self.advanced_gun_mods_enabled();
         let mut gun = data
-            .assembled_gun(kind, &parts, advanced, self.burst_fire_enabled())
+            .assembled_gun(kind, &parts, self.gun_mod_rules())
             .ok()?;
         if advanced {
             let level = self.weapon_condition(id).map_or(0, |w| w.level);
@@ -153,24 +166,14 @@ impl<'a> World<'a> {
             // Keep every dependent optic in the player's possession. Ask for
             // its removal first instead of silently detaching several IDs.
             catalog
-                .assembled_gun(
-                    it.kind,
-                    &parts,
-                    self.advanced_gun_mods_enabled(),
-                    self.burst_fire_enabled(),
-                )
+                .assembled_gun(it.kind, &parts, self.gun_mod_rules())
                 .map_err(|_| err(MountInUse))?;
             destination =
                 self.return_location(self.item_definition(kind).expect("gunmod").volume_for(1))?;
         } else {
             parts.push(kind);
             catalog
-                .assembled_gun(
-                    it.kind,
-                    &parts,
-                    self.advanced_gun_mods_enabled(),
-                    self.burst_fire_enabled(),
-                )
+                .assembled_gun(it.kind, &parts, self.gun_mod_rules())
                 .map_err(err)?;
             if part.skills.iter().any(|(name, &level)| {
                 self.skill(if name == "weapon" { &gun.skill } else { name }) < level

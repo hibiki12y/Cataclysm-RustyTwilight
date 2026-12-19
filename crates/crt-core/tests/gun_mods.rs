@@ -446,3 +446,6 @@ mod advanced;
 
 #[path = "gun_mods/burst.rs"]
 mod burst;
+
+#[path = "gun_mods/reliability.rs"]
+mod reliability;

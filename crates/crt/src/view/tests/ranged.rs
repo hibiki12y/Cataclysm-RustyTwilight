@@ -744,3 +744,39 @@ fn burst_fire_changes_mode_in_the_aiming_cursor() {
         game.mission.world.wielded_ranged()
     );
 }
+
+/// Fire a real black-powder load from the cursor. Verify that the stopped
+/// burst and the manual cycle cost remain visible in both languages.
+#[test]
+fn gun_reliability_shows_the_spent_casing_and_next_cycle() {
+    let mut mission = range().mission;
+    let w = &mut mission.world;
+    w.prepare_gun_mods().unwrap();
+    w.prepare_advanced_gun_mods().unwrap();
+    w.prepare_burst_fire().unwrap();
+    w.prepare_gun_reliability().unwrap();
+    w.seed_combat(42);
+    let kind = |id| crate::tests::catalog().item_kind(id).unwrap();
+    let id = w.give_starting_item(kind("m4a1")).unwrap();
+    w.wield_starting_item(id).unwrap();
+    for item in ["stanag30", "bp_223"] {
+        w.give_starting_item(kind(item)).unwrap();
+    }
+    let mut game = Session::new(mission);
+    game.replay(":*m.").unwrap();
+    let event = game.mission.world.gun_event().unwrap();
+    assert_eq!(event.failure, Some(crt_core::GunFailure::SpentChamber));
+    assert_eq!(event.fired, 1);
+    check_views(
+        &game,
+        &[("연사 1/4", "Burst 1/4"), ("탄피가 걸려", "Burst stopped")],
+    );
+    game.key('*').unwrap();
+    check_views(
+        &game,
+        &[
+            ("탄피 +50", "Cycle +50"),
+            (". 발사 ×4 1.25s", ". Fire ×4 1.25s"),
+        ],
+    );
+}

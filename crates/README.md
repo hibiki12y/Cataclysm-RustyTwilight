@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.109.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.110.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1505,6 +1505,21 @@ cargo run --quiet --locked -- --load rider-v109.json --replay a
 
 시드 42에서 점토 1,000개를 제출하면 데이지를 받습니다. **_8H**로 북쪽의 데이지에게 안장을 얹고 **_8M**으로 탑니다. 왕복 후 `mission_pets`와 `monsters`에서 같은 동물의 이름과 출신 지역, 체력, 안장 번호를 확인할 수 있습니다. 이 예제에서는 안장 번호가 17입니다.
 
+## 기계 고장 뒤에 다시 쏘기
+
+시드 899에서 M4A1의 첫 연사는 기계 고장으로 멈춥니다. `gun_event.failure`가 `mechanical`이고 탄창에는 30발이 그대로 남습니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 899 --ranged-kit m4a1 --replay ':*dm+.' --save jam-v110.json
+cargo run --quiet --locked -- --load jam-v110.json --replay '*d.'
+```
+
+재개해서 다시 쏘면 네 발이 나가고 26발이 남습니다.
+
+매 발마다 탄약을 쓰기 전에 오염, 수중 불발, 기계 고장과 재생탄 불발을 판정합니다. 첫 발이 막혀도 방아쇠를 당기는 시간과 반동이 적용됩니다. 약실에 탄피가 걸리면 다음 사격에서 먼저 행동력 50을 써서 빼냅니다. 총기별 오염·흑색화약 잔여물·윤활 상태와 걸린 탄피는 `equipment.ranged.condition`에 표시됩니다. 방수 부착물은 사수가 물에 잠긴 경우에 생기는 불발을 막습니다. 비나 얕은 물에는 이 판정이 없습니다.
+
+원본과 기본 총기 331종의 고장 관련 수치와 호환 여부 2,979개를 별도로 대조했습니다. 난수열은 CRT 저장에 포함됩니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2083,7 +2098,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.109.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.108.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.110.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.109.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

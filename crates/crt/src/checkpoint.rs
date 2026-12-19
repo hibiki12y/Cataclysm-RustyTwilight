@@ -128,6 +128,7 @@ enum Revision {
     BurstFire,
     MissionEncounters,
     MountedTravel,
+    GunReliability,
 }
 
 impl Revision {
@@ -234,6 +235,7 @@ impl Revision {
             "0.107.0" => Self::BurstFire,
             "0.108.0" => Self::MissionEncounters,
             "0.109.0" => Self::MountedTravel,
+            "0.110.0" => Self::GunReliability,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -697,6 +699,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::BurstFire => Revision::BurstFire,
             CampaignRules::MissionEncounters => Revision::MissionEncounters,
             CampaignRules::MountedTravel => Revision::MountedTravel,
+            CampaignRules::GunReliability => Revision::GunReliability,
         };
         ensure!(
             introduced <= revision,

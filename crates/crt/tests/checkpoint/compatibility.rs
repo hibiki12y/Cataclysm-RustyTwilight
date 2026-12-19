@@ -2636,3 +2636,38 @@ fn symptom_blackout_settles_once_before_save() {
     fs::remove_file(crt.dir.join(file)).unwrap();
     assert_eq!(report, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Fire once from a BN load, remove the original file and resume in a
+/// second process. The spent casing must cost 50 moves exactly once.
+#[test]
+fn gun_reliability_resumes_a_spent_case_without_the_bn_source() {
+    let crt = Sandbox::new("");
+    let file = "blackpowder.sav";
+    let raw = write_survivor(&crt, file);
+    let mut source: Value = serde_json::from_str(raw.split_once('\n').unwrap().1).unwrap();
+    source["player"]["weapon"] = json!({"typeid":"m4a1","item_vars":{"item::mode":"AUTO","dirt":"0"},
+        "contents":{"items":[{"typeid":"stanag30","contents":[{"typeid":"bp_223","charges":12}]}]}});
+    fs::write(crt.dir.join(file), format!("# version 30\n{source}")).unwrap();
+    let start = crt.replay(&[
+        "--import-bn",
+        file,
+        "--seed",
+        "1",
+        "--replay",
+        "*d.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(start["gun_event"]["failure"], "spent_chamber");
+    assert_eq!(start["gun_event"]["cycled"], false);
+    assert_eq!(start["equipment"]["ranged"]["rounds"], 11);
+    assert_eq!(start["equipment"]["ranged"]["condition"]["dirt"], 185);
+    let direct = crt.replay(&["--import-bn", file, "--seed", "1", "--replay", "*d.*d."]);
+    fs::remove_file(crt.dir.join(file)).unwrap();
+    let resumed = crt.replay(&["--load", SAVE, "--replay", "*d."]);
+    assert_eq!(resumed, direct);
+    assert_eq!(resumed["gun_event"]["cycled"], true);
+    assert_eq!(resumed["equipment"]["ranged"]["condition"]["dirt"], 370);
+    assert_eq!(resumed["equipment"]["ranged"]["rounds"], 10);
+    assert_eq!(resumed["elapsed_moves"], 200);
+}

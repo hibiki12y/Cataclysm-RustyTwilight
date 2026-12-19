@@ -37,6 +37,8 @@ pub struct StartingItem {
     pub gun_mods: Vec<StartingItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fire_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gun_condition: Option<crate::GunCondition>,
     pub container: Option<String>,
     pub contents: Vec<StartingItem>,
     pub flags: BTreeSet<String>,

@@ -33,6 +33,7 @@ pub(super) struct Installed {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Ammunition {
+    pub(super) condition: BTreeMap<u64, super::GunCondition>,
     pub(super) modes: BTreeMap<u64, String>,
     pub(super) loads: BTreeMap<u64, Load>,
     pub(super) mods: BTreeMap<u64, Vec<Installed>>,
@@ -49,6 +50,7 @@ impl Ammunition {
     pub(super) fn discard(&mut self, id: u64, quantities: &mut BTreeMap<Item, Quantities>) {
         self.loads.remove(&id);
         self.modes.remove(&id);
+        self.condition.remove(&id);
         for part in self.mods.remove(&id).into_iter().flatten() {
             quantities
                 .get_mut(&part.batch.kind)
@@ -456,6 +458,9 @@ impl World<'_> {
         {
             return Err(Outcome::HandsBusy);
         }
+        if self.fouled_reload(weapon) {
+            cost = cost.saturating_add(2500);
+        }
         Ok(Reload {
             weapon,
             insert,
@@ -520,6 +525,7 @@ impl World<'_> {
                 .and_modify(|l| l.rounds += load.rounds)
                 .or_insert(load);
         }
+        self.loosen_debris(weapon);
         Ok(cost)
     }
 

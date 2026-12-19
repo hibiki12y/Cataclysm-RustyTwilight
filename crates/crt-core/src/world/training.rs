@@ -88,14 +88,18 @@ impl World<'_> {
                     self.adjust_morale(3);
                 }
             }
-            Outcome::Fired => {
+            Outcome::Fired | Outcome::Misfire => {
                 let gun = self
                     .wielded_ranged()
                     .and_then(|g| self.map.catalog().gun_stats(g.weapon));
                 if let Some(gun) = gun {
-                    self.practice(&gun.skill, 10, 10);
+                    self.practice(
+                        &gun.skill,
+                        if result == Outcome::Misfire { 5 } else { 10 },
+                        10,
+                    );
                 }
-                self.practice("gun", 6, 10);
+                self.practice("gun", if result == Outcome::Misfire { 5 } else { 6 }, 10);
             }
             Outcome::Thrown => {
                 self.practice("throw", 8, 10);

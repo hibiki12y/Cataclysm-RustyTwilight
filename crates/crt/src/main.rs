@@ -218,6 +218,8 @@ const HELP: &str =
                    * to target, [ or ] to cycle, + to aim and . to fire. * cancels.
                    To throw an item, use ; then its number and @, aim and press .
                    In campaign aim mode press M to cycle firing modes where available.
+                   Firing cycles a spent casing for 50 extra moves. Unload and reload
+                   heavily fouled guns to loosen debris. Seals prevent wet misfires.
                    In campaigns select a carried gun mod in ; and press G to install.
                    On the wielded gun, G lists parts. Select one and press G to remove.
   --ranged-kit ID  Start with an unloaded weapon, compatible ammunition, any required
@@ -1382,9 +1384,14 @@ fn main() -> Result<()> {
                 fields["gun"] = serde_json::to_value(data.gun_stats(item))?;
                 if let Some(stats) = data.gun_stats(item) {
                     fields["gun"]["modes"] = serde_json::to_value(&stats.modes)?;
+                    fields["gun"]["reliability"] = serde_json::to_value(stats.reliability)?;
                 }
                 if let Some(part) = data.gun_mod_stats(item) {
                     fields["gun_mod"] = serde_json::to_value(part)?;
+                    if part.waterproof {
+                        fields["gun_mod"]["supported"] = true.into();
+                        fields["gun_mod"]["waterproof"] = true.into();
+                    }
                     if part.adds_firing_modes() {
                         fields["gun_mod"]["supported"] = true.into();
                         fields["gun_mod"]["modes"] = serde_json::to_value(&part.modes)?;
@@ -1947,6 +1954,10 @@ fn gun_report(
             }
         }
         if let Some(stats) = world.fitted_gun_stats(id) {
+            if let Some(state) = world.gun_condition(id) {
+                value["condition"] = serde_json::json!(state);
+                value["reliability"] = serde_json::json!(stats.reliability);
+            }
             if let Some(mode) = world.fire_mode(id) {
                 value["mode"] = mode.into();
                 value["modes"] = serde_json::json!(stats.modes);
@@ -2570,6 +2581,9 @@ fn report(game: &Mission) -> serde_json::Value {
         if world.ranged_enabled() {
             result["ranged"] = true.into();
             result["ranged_report"] = json!(world.ranged_report());
+            if let Some(event) = world.gun_event() {
+                result["gun_event"] = json!(event);
+            }
             result["recoil"] = world.recoil().into();
             result["aim_target"] = json!(world.aim_target());
             result["active_explosives"] = json!(world.active_explosives());

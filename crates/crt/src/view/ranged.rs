@@ -242,6 +242,50 @@ impl View {
 
     pub(super) fn projectile_message(&self, game: &Mission, thrown: bool) -> &'static str {
         let tr = |ko, en| self.language.text(ko, en);
+        if let Some(event) = game.world.gun_event() {
+            use crt_core::GunFailure::*;
+            match event.failure {
+                Some(SpentChamber) => {
+                    return tr(
+                        "탄피가 걸려 연사가 멈췄습니다.",
+                        "Burst stopped. Spent casing.",
+                    )
+                }
+                Some(Fouled) => {
+                    return if game
+                        .world
+                        .gun_condition(event.weapon)
+                        .is_some_and(|state| state.dirt > 7800)
+                    {
+                        tr("오염으로 불발. 재장전하세요.", "Fouled. Unload and reload.")
+                    } else {
+                        tr("오염으로 불발. 다시 발사하세요.", "Fouled. Try again.")
+                    }
+                }
+                Some(Underwater) => {
+                    return tr(
+                        "수중 불발. 방수 장치가 필요합니다.",
+                        "Wet misfire. Fit seals.",
+                    )
+                }
+                Some(Mechanical) => {
+                    return tr(
+                        "총기 작동 불량. 다시 발사하세요.",
+                        "Malfunction. Try again.",
+                    )
+                }
+                Some(Recycled) => {
+                    return tr("재생탄 불발. 다시 발사하세요.", "Reloaded round misfired.")
+                }
+                None if event.damage > 0 => {
+                    return tr("발사 중 총기가 손상됐습니다.", "Gun damaged while firing.")
+                }
+                None if event.cycled => {
+                    return tr("탄피를 빼고 발사했습니다.", "Cycled and fired.")
+                }
+                None => {}
+            }
+        }
         let mut missed = false;
         let mut dodged = false;
         let attacks = game
@@ -376,6 +420,23 @@ impl View {
         let gun = world.ranged_weapon(id)?;
         let tr = |ko, en| self.language.text(ko, en);
         let mut text = format!("  #{id}  {}", self.ammo_text(world, &gun, false));
+        if let Some(state) = world.gun_condition(id) {
+            if state.spent {
+                text.push_str(tr("  탄피 걸림", "  Spent casing"));
+            }
+            if state.dirt > 0 {
+                text.push_str(&format!("  {} {}", tr("오염", "Dirt"), state.dirt));
+            }
+            if state.unlubricated {
+                text.push_str(tr("  윤활 부족", "  Dry"));
+            }
+            if world
+                .fitted_gun_stats(id)
+                .is_some_and(|g| g.reliability.waterproof)
+            {
+                text.push_str(tr("  방수", "  Waterproof"));
+            }
+        }
         if world.advanced_gun_mods_enabled()
             && world.bipod_fitted(id)
             && world.weapon_instance() == Some(id)
@@ -461,11 +522,18 @@ impl View {
                 }
             }
             rows.push(label(&ammo));
-            rows.push(label(&format!(
-                "{} {}",
-                tr("반동", "Recoil"),
-                world.target_recoil(target)
-            )));
+            let mut recoil = format!("{} {}", tr("반동", "Recoil"), world.target_recoil(target));
+            if let Some(state) = world
+                .weapon_instance()
+                .and_then(|id| world.gun_condition(id))
+            {
+                if state.spent {
+                    recoil.push_str(tr("  탄피 +50", "  Cycle +50"));
+                } else if state.dirt > 0 {
+                    recoil.push_str(&format!("  {} {}", tr("오염", "Dirt"), state.dirt));
+                }
+            }
+            rows.push(label(&recoil));
         }
         match &sight.preview {
             Ok(preview) => {

@@ -1122,6 +1122,9 @@ impl<'a> Mission<'a> {
                 self.world.prepare_advanced_gun_mods()?;
                 if options.campaign_rules >= CampaignRules::BurstFire {
                     self.world.prepare_burst_fire()?;
+                    if options.campaign_rules >= CampaignRules::GunReliability {
+                        self.world.prepare_gun_reliability()?;
+                    }
                 }
             }
         }

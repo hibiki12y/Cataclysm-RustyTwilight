@@ -942,7 +942,7 @@ impl View {
         let description;
         let text = match outcome {
             Outcome::Aimed => tr("조준했습니다.", "Aimed."),
-            Outcome::Fired | Outcome::Thrown => {
+            Outcome::Fired | Outcome::Misfire | Outcome::Thrown => {
                 self.projectile_message(game, outcome == Outcome::Thrown)
             }
             Outcome::Reloaded => tr("장전했습니다.", "Reloaded."),

@@ -354,10 +354,9 @@ impl Inventory<'_> {
                     continue;
                 }
                 if gun.is_some()
-                    && self
-                        .data
-                        .gun_mod_stats(k)
-                        .is_some_and(|m| m.supported || m.difficult || m.adds_firing_modes())
+                    && self.data.gun_mod_stats(k).is_some_and(|m| {
+                        m.supported || m.difficult || m.adds_firing_modes() || m.waterproof
+                    })
                 {
                     let part = self.item(child, None, depth + 1)?;
                     ensure!(
@@ -368,7 +367,9 @@ impl Inventory<'_> {
                     gear.gun_mods.push(part);
                 }
             }
-            let configured = self.data.assembled_gun(kind, &mods, true, true);
+            let configured =
+                self.data
+                    .assembled_gun(kind, &mods, crate::catalog::GunModRules::Reliability);
             ensure!(
                 mods.is_empty() || configured.is_ok(),
                 "incompatible BN gun modifications"
@@ -386,6 +387,28 @@ impl Inventory<'_> {
                         self.warnings
                             .insert("Unavailable BN firing mode was reset.".into());
                     }
+                }
+            }
+            if let Some(gun) = gun {
+                let faults = row
+                    .get("faults")
+                    .map(BTreeSet::<String>::deserialize)
+                    .transpose()?
+                    .unwrap_or_default();
+                let dirt = match row["item_vars"].get("dirt") {
+                    None => 0,
+                    Some(Value::String(n)) => n.parse::<u16>().context("invalid BN gun dirt")?,
+                    Some(n) => u16::deserialize(n)?,
+                };
+                let state = crate::GunCondition {
+                    dirt,
+                    blackpowder: faults.contains("fault_gun_blackpowder"),
+                    unlubricated: faults.contains("fault_gun_unlubricated"),
+                    spent: faults.contains("fault_gun_chamber_spent"),
+                };
+                if state != crate::GunCondition::default() {
+                    state.validate(gun.reliability)?;
+                    gear.gun_condition = Some(state);
                 }
             }
             // Integral guns use curammo and charges. Detachable magazines

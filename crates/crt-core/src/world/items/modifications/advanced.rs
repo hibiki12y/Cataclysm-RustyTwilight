@@ -85,8 +85,13 @@ impl World<'_> {
                 + (i32::from(dex) + i32::from(int) - 24) * 2
                 - i32::from(wear) * 10;
             odds.success = roll.clamp(0, 100) as u8;
-            odds.damage = (f64::from(100 - odds.success)
-                * (f64::from(10 - gun.reliability.min(9)) / 10.0)) as u8;
+            let durability = if self.gun_reliability_enabled() {
+                gun.reliability.durability
+            } else {
+                gun.legacy_durability
+            };
+            odds.damage =
+                (f64::from(100 - odds.success) * (f64::from(10 - durability.min(9)) / 10.0)) as u8;
         }
         if let Some(kit) = kit {
             let missing = Outcome::GunModBlocked(GunModError::ToolRequired);

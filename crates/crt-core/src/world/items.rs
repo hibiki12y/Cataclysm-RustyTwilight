@@ -12,6 +12,8 @@ mod food;
 mod liquids;
 mod modifications;
 mod profile;
+mod reliability;
+pub use reliability::{GunCondition, GunEvent, GunFailure};
 pub(super) mod snapshot;
 mod tailoring;
 mod temperature;

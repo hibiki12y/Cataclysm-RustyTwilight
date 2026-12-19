@@ -199,6 +199,54 @@ pub(super) fn validate_ranged(w: &World<'_>, state: &RangedState, last_id: u64) 
         );
         previous = bomb.detonate_at;
     }
+    if let Some(event) = state.gun_event {
+        use crate::GunFailure::*;
+        let current = w
+            .gun_condition(event.weapon)
+            .context("missing gun condition")?;
+        let gun = w
+            .fitted_gun_stats(event.weapon)
+            .context("missing weapon for failure")?;
+        let rules = gun.reliability;
+        let failure_ok = match event.failure {
+            Some(SpentChamber) => current.spent && event.fired > 0,
+            Some(Fouled) => !rules.never_jams && current.dirt > 0,
+            Some(Underwater) => !rules.waterproof,
+            Some(Mechanical) => !rules.never_jams,
+            Some(Recycled) => {
+                rules.effects.recycled
+                    || w.wielded_ranged()
+                        .and_then(|g| g.ammo)
+                        .and_then(|a| data.ammo_stats(a))
+                        .is_some_and(|a| a.effects.recycled)
+            }
+            None => event.fired > 0 && (event.cycled || event.damage > 0),
+        };
+        let report_ok = match &state.report {
+            None => event.fired == 0,
+            Some(report) if report.path.is_empty() && report.explosion_radius > 0 => true,
+            Some(report) => {
+                report.thrown.is_none()
+                    && report.burst.as_ref().map_or(
+                        event.fired == 1 && event.failure.is_none(),
+                        |b| {
+                            b.fired == event.fired
+                                && (event.failure.is_none() || b.fired < b.requested)
+                        },
+                    )
+            }
+        };
+        ensure!(
+            w.weapon_instance() == Some(event.weapon)
+                && failure_ok
+                && report_ok
+                && (!event.cycled || rules.chamber_spent)
+                && u16::from(event.damage) <= event.fired.saturating_mul(2)
+                && u32::from(event.damage)
+                    <= w.weapon_condition(event.weapon).map_or(0, |d| d.damage),
+            "invalid firearm event"
+        );
+    }
     if let Some(report) = &state.report {
         let ammo = resolve(data, &report.projectile)?;
         if let Some(burst) = &report.burst {
@@ -211,7 +259,7 @@ pub(super) fn validate_ranged(w: &World<'_>, state: &RangedState, last_id: u64) 
             let shot = data
                 .configured_shot(&gun, ammo, 8)
                 .context("invalid burst ammo")?;
-            // Only a dry magazine or a lethal blast can shorten a trigger.
+            // A dry magazine, lethal blast or firing fault can end a burst.
             // The mode can change for free after firing, so check the mode
             // stored in this report independently of the current selection.
             let spent = if gun.reload_and_shoot {
@@ -221,6 +269,7 @@ pub(super) fn validate_ranged(w: &World<'_>, state: &RangedState, last_id: u64) 
                     && burst.fired <= load.capacity.saturating_sub(load.rounds) / gun.ammo_to_fire
                     && (burst.fired == burst.requested
                         || load.rounds < gun.ammo_to_fire
+                        || state.gun_event.is_some_and(|event| event.failure.is_some())
                         || w.hp == 0)
             };
             ensure!(

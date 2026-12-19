@@ -5,6 +5,7 @@ mod damage;
 mod load;
 mod modes;
 mod modifications;
+pub(crate) use modifications::GunModRules;
 pub use modifications::{GunModError, GunModStats};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +16,39 @@ use super::{Catalog, DamageType, DamageUnit, ItemDefinition};
 use crate::Item;
 use damage::Impact;
 pub(super) use load::{Items, Rules, Slot};
+
+/// Values used by ranged::handle_gun_damage. Durability determines the
+/// probability of mechanical failure separately from the item's wear tier.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct GunReliability {
+    pub durability: u8,
+    pub blackpowder_tolerance: u16,
+    pub min_cycle_recoil: i32,
+    pub chamber_spent: bool,
+    pub never_jams: bool,
+    pub primitive: bool,
+    pub non_fouling: bool,
+    pub waterproof: bool,
+    pub underwater: bool,
+    pub(crate) effects: FiringEffects,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct FiringEffects {
+    pub(crate) recycled: bool,
+    pub(crate) blackpowder: bool,
+    pub(crate) non_fouling: bool,
+}
+
+impl FiringEffects {
+    fn from_tags(tags: &BTreeSet<String>) -> Self {
+        Self {
+            recycled: tags.contains("RECYCLED"),
+            blackpowder: tags.contains("BLACKPOWDER"),
+            non_fouling: tags.contains("NON_FOULING"),
+        }
+    }
+}
 
 /// Properties of the unloaded weapon. A revolver can list speedloaders and
 /// still have an integral magazine. Magazine ids always use BN's string keys.
@@ -43,7 +77,10 @@ pub struct GunStats {
     #[serde(skip)]
     pub(crate) mounts: modifications::Mounts,
     #[serde(skip)]
-    pub(crate) reliability: u8,
+    pub reliability: GunReliability,
+    /// Pre-reliability saves used only the top-level durability field.
+    #[serde(skip)]
+    pub(crate) legacy_durability: u8,
     #[serde(skip)]
     pub(crate) wear_dispersion: i32,
     #[serde(skip)]
@@ -105,6 +142,8 @@ struct Projectile {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AmmoStats {
+    #[serde(skip)]
+    pub(crate) effects: FiringEffects,
     pub ammo_type: String,
     /// Whether this item is named by its caliber's ammunition_type.default.
     /// A partial catalog may omit either that record or the matching round.
@@ -114,6 +153,12 @@ pub struct AmmoStats {
     pub pellets: u16,
     pub half_angle: u16,
     projectile: Projectile,
+}
+
+impl AmmoStats {
+    pub(crate) fn recoil(&self) -> i32 {
+        self.projectile.recoil
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

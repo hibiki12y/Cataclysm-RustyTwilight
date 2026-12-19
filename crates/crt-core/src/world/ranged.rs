@@ -75,6 +75,8 @@ pub(super) struct RangedState {
     pub(super) recoil: f64,
     pub(super) explosives: Vec<ActiveExplosive>,
     pub(super) report: Option<RangedReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) gun_event: Option<crate::GunEvent>,
 }
 
 impl RangedState {
@@ -98,7 +100,7 @@ struct Shot {
 #[derive(Clone, Copy)]
 struct Dispersion {
     weapon: f64,
-    linear: [f64; 4],
+    linear: [f64; 5],
     multiplier: f64,
 }
 
@@ -125,6 +127,7 @@ impl World<'_> {
             recoil: MAX_RECOIL,
             explosives: Vec::new(),
             report: None,
+            gun_event: None,
         });
         Ok(())
     }
@@ -362,6 +365,12 @@ impl World<'_> {
                 .saturating_sub(reduction.saturating_mul(u32::from(skill)))
                 .max(minimum);
         }
+        if self
+            .gun_condition(weapon_id)
+            .is_some_and(|state| state.spent)
+        {
+            move_cost = move_cost.saturating_add(50);
+        }
         let start_recoil = self.recoil_at(target);
         let (aim_cost, aimed_recoil) = self.aim_steps(target, start_recoil, gun, current.weapon);
         let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
@@ -370,6 +379,10 @@ impl World<'_> {
         // affects the sight penalty and practice reduces the skill penalty.
         let aim = f64::from(self.skill(&gun.skill) + self.skill("gun")) / 20.0;
         let perception = 8.0 - f64::from(self.perception());
+        // Seals prevent wet misfires. Only a gun designed for use underwater
+        // avoids the extra dispersion there, at the cost of accuracy on land.
+        let wrong_medium =
+            self.gun_reliability_enabled() && self.oxygen().is_some() != gun.reliability.underwater;
         let dispersion = Dispersion {
             weapon,
             linear: [
@@ -377,6 +390,7 @@ impl World<'_> {
                 f64::from(arms) / 5.0,
                 ((30.0 + 5.0 * weapon) * (1.0 - aim) + perception * 2.0).max(0.0)
                     + self.weather().map_or(0., |w| f64::from(w.ranged_penalty)),
+                if wrong_medium { 150.0 } else { 0.0 },
                 start_recoil + f64::from(burst_penalty),
             ],
             multiplier: if gun.str_draw
@@ -385,7 +399,8 @@ impl World<'_> {
                 4.0
             } else {
                 2.0
-            } * self.implant_dispersion(),
+            } * self.implant_dispersion()
+                * if wrong_medium { 4.0 } else { 1.0 },
         };
         let preview = RangedPreview {
             range: stats.range,
@@ -508,7 +523,7 @@ impl World<'_> {
                 state.recoil = shot.aimed_recoil;
                 Ok((Outcome::Aimed, shot.preview.aim_cost))
             }
-            Action::Shoot(target) => Ok((Outcome::Fired, self.fire(target)?)),
+            Action::Shoot(target) => self.fire(target),
             Action::Throw { id, target } => Ok((Outcome::Thrown, self.throw_item(id, target)?)),
             _ => Err(Outcome::Blocked),
         }

@@ -15,6 +15,14 @@ use super::super::{
 };
 use super::{damage, Catalog, GunStats, Impact, Item, ItemDefinition};
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum GunModRules {
+    Passive,
+    Advanced,
+    Burst,
+    Reliability,
+}
+
 type Tags = BTreeSet<String>;
 type Locations = BTreeMap<String, u16>;
 
@@ -94,6 +102,8 @@ pub struct GunModStats {
     pub(crate) mode_difficulty: Option<bool>,
     #[serde(skip)]
     other_effects: bool,
+    #[serde(skip)]
+    pub waterproof: bool,
     pub handling: i32,
     pub dispersion: i32,
     pub range: i32,
@@ -232,6 +242,11 @@ impl GunModStats {
 
     pub(super) fn finish(&mut self, def: &ItemDefinition) {
         self.permanent = def.flags.contains("IRREMOVABLE");
+        self.waterproof = def.id == "waterproof_gunmod"
+            && def.flags.contains("WATERPROOF_GUN")
+            && !self.location.is_empty()
+            && !self.special
+            && !def.count_by_charges;
         let conventional = !self.location.is_empty()
             && !self.other_effects
             && !def.count_by_charges
@@ -280,7 +295,13 @@ impl GunModStats {
         {
             return false;
         }
-        self.acceptable.is_empty() || !self.acceptable.is_disjoint(&base.ammo_types)
+        // A category or ammo match returns before BN's duplicate-property
+        // checks. Some already waterproof models still accept the seals.
+        if !self.acceptable.is_empty() {
+            return !self.acceptable.is_disjoint(&base.ammo_types);
+        }
+        !(self.waterproof && base.reliability.waterproof
+            || part.id == "tuned_mechanism" && base.reliability.never_jams)
     }
 
     fn attach(&self, gun: &mut GunStats, def: &ItemDefinition) {
@@ -289,6 +310,9 @@ impl GunModStats {
             *amount = amount.saturating_add(count);
         }
         gun.mounts.disable_sights |= def.flags.contains("DISABLE_SIGHTS");
+        gun.reliability.waterproof |= def.flags.contains("WATERPROOF_GUN");
+        gun.reliability.never_jams |= def.flags.contains("NEVER_JAMS");
+        gun.reliability.non_fouling |= def.flags.contains("NON_FOULING");
         if let (Some(sight), Some(speed)) = (self.sight_dispersion, self.aim_speed) {
             gun.mounts.sights.push((sight, speed));
         }
@@ -355,7 +379,7 @@ impl Catalog {
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let mut equipped: Vec<_> = self.default_mods(weapon).collect();
         equipped.extend_from_slice(parts);
-        self.assembled_gun(weapon, &equipped, false, false)
+        self.assembled_gun(weapon, &equipped, GunModRules::Passive)
     }
 
     /// Fit parts under advanced campaign rules without changing old callers.
@@ -366,7 +390,7 @@ impl Catalog {
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let mut equipped: Vec<_> = self.default_mods(weapon).collect();
         equipped.extend_from_slice(parts);
-        self.assembled_gun(weapon, &equipped, true, false)
+        self.assembled_gun(weapon, &equipped, GunModRules::Advanced)
     }
 
     /// Test a new loadout, including mechanisms that supply firing modes.
@@ -377,7 +401,18 @@ impl Catalog {
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         let mut equipped: Vec<_> = self.default_mods(weapon).collect();
         equipped.extend_from_slice(parts);
-        self.assembled_gun(weapon, &equipped, true, true)
+        self.assembled_gun(weapon, &equipped, GunModRules::Burst)
+    }
+
+    /// Include working seals, with all factory parts in their original slots.
+    pub fn reliable_configured_gun(
+        &self,
+        weapon: Item,
+        parts: &[Item],
+    ) -> Result<Cow<'_, GunStats>, GunModError> {
+        let mut equipped: Vec<_> = self.default_mods(weapon).collect();
+        equipped.extend_from_slice(parts);
+        self.assembled_gun(weapon, &equipped, GunModRules::Reliability)
     }
 
     /// A saved or live weapon carries its detachable factory parts explicitly.
@@ -386,10 +421,12 @@ impl Catalog {
         &self,
         weapon: Item,
         parts: &[Item],
-        advanced: bool,
-        burst: bool,
+        rules: GunModRules,
     ) -> Result<Cow<'_, GunStats>, GunModError> {
         use GunModError::*;
+        let advanced = rules >= GunModRules::Advanced;
+        let burst = rules >= GunModRules::Burst;
+        let reliability = rules >= GunModRules::Reliability;
         let base = self.gun_stats(weapon).ok_or(Incompatible)?;
         if parts.is_empty() && self.integral_mods(weapon).next().is_none() {
             return Ok(Cow::Borrowed(base));
@@ -411,7 +448,10 @@ impl Catalog {
         }
         for &kind in parts {
             let part = self.gun_mod_stats(kind).ok_or(Missing)?;
-            if !(part.supported || advanced && part.difficult || burst && part.adds_firing_modes())
+            if !(part.supported
+                || advanced && part.difficult
+                || burst && part.adds_firing_modes()
+                || reliability && part.waterproof)
             {
                 return Err(Unsupported);
             }

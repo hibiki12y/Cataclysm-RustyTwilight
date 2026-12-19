@@ -245,12 +245,7 @@ impl Outfit {
             .iter()
             .map(|part| resolve(&part.id))
             .collect::<Result<Vec<_>>>()?;
-        let configured = data.assembled_gun(
-            kind,
-            &parts,
-            world.advanced_gun_mods_enabled(),
-            world.burst_fire_enabled(),
-        );
+        let configured = data.assembled_gun(kind, &parts, world.gun_mod_rules());
         if !parts.is_empty() {
             ensure!(
                 world.gun_mods_enabled()
@@ -259,6 +254,19 @@ impl Outfit {
                     && configured.is_ok(),
                 "invalid starting gun modifications"
             );
+        }
+        if let Some(state) = gear.gun_condition {
+            ensure!(
+                world.gun_reliability_enabled() && gear.count == 1 && gear.container.is_none(),
+                "unexpected starting gun condition"
+            );
+            state.validate(
+                configured
+                    .as_deref()
+                    .ok()
+                    .context("condition without a gun")?
+                    .reliability,
+            )?;
         }
         if let Some(mode) = &gear.fire_mode {
             ensure!(
@@ -395,6 +403,7 @@ impl Outfit {
                         && part.contents.is_empty()
                         && part.gun_mods.is_empty()
                         && part.fire_mode.is_none()
+                        && part.gun_condition.is_none()
                         && part.magazine.is_none()
                         && part.ammo.is_none()
                         && part.charges.unwrap_or_default() == 0
@@ -416,6 +425,10 @@ impl Outfit {
                 }
                 world.install_mod(id, holder);
                 self.issued.installed.push(holder);
+            }
+            if let Some(state) = gear.gun_condition {
+                world.items.isolate(id);
+                world.items.ammo.condition.insert(id, state);
             }
             if let Some(mode) = &gear.fire_mode {
                 world.items.isolate(id);

@@ -55,9 +55,9 @@ pub use environment::{
 };
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
-    BatteryState, FoodState, FoodStorage, FoodTemperature, Freshness, GunModFailure, GunModKit,
-    GunModOdds, Item, ItemInstance, LiquidStack, RangedWeaponState, WaterPurification,
-    WeaponCondition,
+    BatteryState, FoodState, FoodStorage, FoodTemperature, Freshness, GunCondition, GunEvent,
+    GunFailure, GunModFailure, GunModKit, GunModOdds, Item, ItemInstance, LiquidStack,
+    RangedWeaponState, WaterPurification, WeaponCondition,
 };
 pub use lifecycle::{ButcheryReport, Corpse, HordeSighting};
 pub use magic::{SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus};
@@ -161,6 +161,7 @@ pub enum Outcome<I = Item> {
     Missed,
     Aimed,
     Fired,
+    Misfire,
     Thrown,
     NoAmmo,
     OutOfRange,
@@ -232,6 +233,7 @@ impl<I> Outcome<I> {
             Self::Missed => Outcome::Missed,
             Self::Aimed => Outcome::Aimed,
             Self::Fired => Outcome::Fired,
+            Self::Misfire => Outcome::Misfire,
             Self::Thrown => Outcome::Thrown,
             Self::NoAmmo => Outcome::NoAmmo,
             Self::OutOfRange => Outcome::OutOfRange,
@@ -338,6 +340,7 @@ pub struct World<'a> {
     fist_gear: bool,
     advanced_gun_mods: bool,
     burst_fire: bool,
+    gun_reliability: bool,
     mobility: Option<mobility::Mobility>,
     mounts: Option<mounts::Mounts>,
     tactics: Option<tactics::TacticsState>,
@@ -409,6 +412,7 @@ impl<'a> World<'a> {
             fist_gear: false,
             advanced_gun_mods: false,
             burst_fire: false,
+            gun_reliability: false,
             mobility: None,
             mounts: None,
             tactics: None,
@@ -653,6 +657,7 @@ impl<'a> World<'a> {
         }
         if let Some(state) = &mut self.ranged {
             state.report = None;
+            state.gun_event = None;
         }
         self.last_weapon_wear = None;
         self.damage_dealt = 0;
@@ -881,7 +886,10 @@ impl<'a> World<'a> {
         ) {
             return result;
         }
-        if !matches!(result, Outcome::Aimed | Outcome::Fired | Outcome::Waited) {
+        if !matches!(
+            result,
+            Outcome::Aimed | Outcome::Fired | Outcome::Misfire | Outcome::Waited
+        ) {
             self.reset_aim();
         }
         if result == Outcome::Missed && !self.martial_selection_enabled() {

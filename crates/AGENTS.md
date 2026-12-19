@@ -423,3 +423,6 @@
 - Compare --import-bn and --import-bn-world using the same timed
   symptom and seed. A native map skips the valley setup that seeds
   combat. Verify both the suppressed and unsuppressed event on replay.
+- Use the same seed to initialize both worlds before restoring a zero-move
+  BN save. Check that a different seed fails the initial symptom check.
+  After firing, compare the actual chamber state, ammunition and elapsed time.

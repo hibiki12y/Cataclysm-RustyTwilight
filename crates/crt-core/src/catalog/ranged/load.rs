@@ -106,6 +106,8 @@ pub(in crate::catalog) struct Slot {
     modification: Option<Box<super::GunModStats>>,
     projectile: Option<Box<Projectile>>,
     effects: BTreeSet<String>,
+    faults: BTreeSet<String>,
+    firing_durability: i64,
     thrown: Option<Vec<DamageUnit>>,
 }
 
@@ -149,6 +151,16 @@ impl Slot {
                 record.get("modes").is_none() || record.get("burst").is_none(),
                 "cannot specify both burst and modes"
             );
+            // Item_factory reads the nested gun_data after the outer fields.
+            for row in [record, &record["gun_data"]] {
+                if let Some(value) =
+                    assigned(row, "durability", self.firing_durability, Value::as_i64)?
+                {
+                    self.firing_durability = value;
+                }
+            }
+            tags(record, "faults", &mut self.faults)?;
+            tags(record, "ammo_effects", &mut self.effects)?;
             self.mounts
                 .get_or_insert_with(Default::default)
                 .apply(record)?;
@@ -191,6 +203,8 @@ impl Slot {
                 ("sight_dispersion", 30),
                 ("handling", -1),
                 ("durability", 0),
+                ("blackpowder_tolerance", 8),
+                ("min_cycle_recoil", 0),
                 ("burst", 1),
             ],
             "AMMO" => &[("dont_recover_one_in", 1)],
@@ -308,7 +322,23 @@ impl Items {
                         attack_time: rules.attack_times.get(skill).copied().unwrap_or_default(),
                         modes: super::modes::base(data)?,
                         handling,
-                        reliability: number(data, "durability", 0)?,
+                        legacy_durability: number(data, "durability", 0)?,
+                        reliability: super::GunReliability {
+                            durability: u8::try_from(slot.firing_durability)?,
+                            underwater: def.flags.contains("UNDERWATER_GUN"),
+                            blackpowder_tolerance: number(data, "blackpowder_tolerance", 8)?,
+                            min_cycle_recoil: i32::try_from(number(
+                                data,
+                                "min_cycle_recoil",
+                                0_u32,
+                            )?)?,
+                            chamber_spent: slot.faults.contains("fault_gun_chamber_spent"),
+                            never_jams: def.flags.contains("NEVER_JAMS"),
+                            primitive: def.flags.contains("PRIMITIVE_RANGED_WEAPON"),
+                            non_fouling: def.flags.contains("NON_FOULING"),
+                            waterproof: def.flags.contains("WATERPROOF_GUN"),
+                            effects: super::FiringEffects::from_tags(&slot.effects),
+                        },
                         wear_dispersion: rules.wear_dispersion.unwrap_or(30),
                         wear_level: 0,
                         divider: rules.divider.unwrap_or(18.0),
@@ -328,6 +358,7 @@ impl Items {
                 self.ammo.insert(
                     item,
                     AmmoStats {
+                        effects: super::FiringEffects::from_tags(&slot.effects),
                         ammo_type: ammo_type.to_owned(),
                         default_for_type: rules.default_ammo.get(ammo_type) == Some(&def.id),
                         dont_recover_one_in,

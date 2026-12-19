@@ -231,21 +231,31 @@ impl World<'_> {
         self.combat_state().record(report);
     }
 
-    pub(super) fn fire(&mut self, target: Point) -> Result<u32, Outcome> {
+    pub(super) fn fire(&mut self, target: Point) -> Result<(Outcome, u32), Outcome> {
         let mut shot = self.shot(target)?;
-        let mut fired = 0;
+        let mut event = crate::GunEvent {
+            weapon: self.weapon_instance().expect("previewed gun"),
+            ..Default::default()
+        };
         let mut hits = 0;
         // A burst keeps its original square. Each round traces the changed
         // map again, so killing a bystander can open a path to the target.
         for _ in 0..shot.preview.shots {
-            if self.hp == 0 || self.weapon_instance().is_none() {
+            if self.hp == 0 || self.weapon_instance() != Some(event.weapon) {
                 break;
+            }
+            let wear = event.damage;
+            if !self.check_gun(shot.ammo, &mut event) {
+                break;
+            }
+            if event.damage > wear {
+                shot.stats = self.loaded_shot(event.weapon).expect("loaded gun");
             }
             let Some(ammo) = self.consume_round() else {
                 break;
             };
             debug_assert_eq!(ammo, shot.ammo);
-            if fired == 0 {
+            if event.fired == 0 {
                 self.survivor.as_mut().expect("ranged survivor").stamina -= shot.draw_stamina;
                 let state = self.ranged_state();
                 state.aim = Some(target);
@@ -255,11 +265,25 @@ impl World<'_> {
                     (shot.start_recoil + f64::from(shot.stats.recoil)).min(MAX_RECOIL)
                 };
             }
-            hits += u16::from(self.fire_shell(target, &shot, fired == 0));
-            fired += 1;
+            hits += u16::from(self.fire_shell(target, &shot, event.fired == 0));
+            event.fired += 1;
         }
-        if fired == 0 {
-            return Err(Outcome::NoAmmo);
+        if event.failure.is_some() || event.cycled || event.damage > 0 {
+            self.ranged_state().gun_event = Some(event);
+        }
+        if event.fired == 0 {
+            if event.failure.is_none() {
+                return Err(Outcome::NoAmmo);
+            }
+            // BN still applies the attack time and post-trigger recoil.
+            let state = self.ranged_state();
+            state.aim = Some(target);
+            state.recoil = if shot.reload_and_shoot {
+                MAX_RECOIL
+            } else {
+                (shot.start_recoil + f64::from(shot.stats.recoil)).min(MAX_RECOIL)
+            };
+            return Ok((Outcome::Misfire, shot.preview.move_cost));
         }
         // BN queries gun_recoil after consuming the last round. An empty
         // chamber contributes zero. A blast that broke aim takes precedence.
@@ -271,7 +295,7 @@ impl World<'_> {
             self.ranged_state().recoil = shot.start_recoil;
         }
         if let Some(mut burst) = shot.burst.take() {
-            burst.fired = fired;
+            burst.fired = event.fired;
             burst.hits = hits;
             self.ranged_state()
                 .report
@@ -279,7 +303,7 @@ impl World<'_> {
                 .expect("fired projectile")
                 .burst = Some(burst);
         }
-        Ok(shot.preview.move_cost)
+        Ok((Outcome::Fired, shot.preview.move_cost))
     }
 
     fn fire_shell(&mut self, target: Point, shot: &super::Shot, first: bool) -> bool {
@@ -347,7 +371,7 @@ impl World<'_> {
                 .throw_damage_with_weight(item.kind, survivor.strength, weight);
         let dispersion = Dispersion {
             weapon: f64::from(preview.dispersion),
-            linear: [0.0; 4],
+            linear: [0.0; 5],
             multiplier: 1.0,
         };
         let mut rolls = self.ranged_state().rolls;
