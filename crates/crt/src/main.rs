@@ -1801,6 +1801,9 @@ fn main() -> Result<()> {
                 }
                 if session.mission.campaign.is_some() {
                     state["guide_exit"] = serde_json::to_value(session.guide_exit)?;
+                    if let Some(stair) = session.guide_stair {
+                        state["guide_stair"] = serde_json::to_value(stair)?;
+                    }
                     if session.mode == Mode::Weather {
                         state["forecast"] = serde_json::json!(session.mission.forecast());
                     }

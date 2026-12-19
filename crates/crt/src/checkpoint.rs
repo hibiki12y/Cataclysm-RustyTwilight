@@ -142,6 +142,7 @@ enum Revision {
     Anomaly,
     GunWear,
     DialogueModifiers,
+    StairGuide,
 }
 
 impl Revision {
@@ -262,6 +263,7 @@ impl Revision {
             "0.121.0" => Self::Anomaly,
             "0.122.0" => Self::GunWear,
             "0.123.0" => Self::DialogueModifiers,
+            "0.124.0" => Self::StairGuide,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -323,6 +325,8 @@ pub(crate) struct Checkpoint {
     clock: Option<crate::mission::ClockStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     guide_exit: Option<crt_core::Direction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guide_stair: Option<crt_core::Point>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) encounter: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -739,6 +743,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::Anomaly => Revision::Anomaly,
             CampaignRules::GunWear => Revision::GunWear,
             CampaignRules::DialogueModifiers => Revision::DialogueModifiers,
+            CampaignRules::StairGuide => Revision::StairGuide,
         };
         ensure!(
             introduced <= revision,
@@ -803,14 +808,22 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 && game.encounter.is_none()
                 && game.sector.is_none()
                 && game.legacy_pickup.is_none()
-                && game.guide == game.guide_exit.is_some()
+                && game.guide == (game.guide_exit.is_some() || game.guide_stair.is_some())
+                && (game.guide_stair.is_none()
+                    || (game.guide_exit.is_none()
+                        && game
+                            .campaign_rules
+                            .is_some_and(|r| r >= crate::mission::CampaignRules::StairGuide)))
                 && game
                     .guide_exit
                     .map_or(true, |dir| crate::mission::SIDES.contains(&dir)),
             "invalid saved campaign"
         );
     } else {
-        ensure!(game.guide_exit.is_none(), "exit guide outside a campaign");
+        ensure!(
+            game.guide_exit.is_none() && game.guide_stair.is_none(),
+            "exit guide outside a campaign"
+        );
     }
     if let Some(id) = &game.sector {
         ensure!(
@@ -1368,6 +1381,11 @@ pub fn restore_authorized<'a>(
         "no such exit in this area"
     );
     session.guide_exit = saved.guide_exit;
+    ensure!(
+        saved.guide_stair.map_or(true, |at| session.known_stair(at)),
+        "unknown stairs on this floor"
+    );
+    session.guide_stair = saved.guide_stair;
     session.sleeping = saved.sleeping;
     Ok(session)
 }
@@ -1422,6 +1440,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .map(|b| b.id.clone()),
         clock: session.initial.campaign.as_ref().map(|c| c.clock_start),
         guide_exit: session.guide_exit,
+        guide_stair: session.guide_stair,
         encounter: session.initial.encounter.as_ref().map(|e| e.id.clone()),
         sector: session.initial.sector_id().map(str::to_owned),
         survival: session.initial.survival,

@@ -167,6 +167,7 @@ pub struct Session<'a> {
     pub menu: ItemMenu,
     pub guide: bool,
     pub guide_exit: Option<Direction>,
+    pub guide_stair: Option<crt_core::Point>,
     pub sleeping: bool,
     pub notice: Option<Notice>,
     // Retain state changes (including free drops) and one failed attempt for the status line.
@@ -196,6 +197,7 @@ impl<'a> Session<'a> {
             menu: ItemMenu::default(),
             guide: false,
             guide_exit: None,
+            guide_stair: None,
             sleeping: false,
             notice: None,
             commands: String::new(),
@@ -229,6 +231,11 @@ impl<'a> Session<'a> {
     }
 
     fn commit_commands(&mut self) {
+        // Construction or destruction can remove the selected stair.
+        if self.guide_stair.is_some_and(|p| !self.known_stair(p)) {
+            self.guide_stair = None;
+            self.guide = false;
+        }
         // Older action-only files are limited to 1 MiB and must be compared
         // verbatim on upgrade. Trim longer live histories in blocks.
         if self.commands.len() > 1024 * 1024 {
@@ -730,6 +737,10 @@ impl<'a> Session<'a> {
             };
             return Ok(());
         }
+        if self.mode == Mode::Overmap && key == 'g' && self.mission.stair_guide_enabled() {
+            self.next_exit();
+            return Ok(());
+        }
         if self.mode == Mode::Overmap && !matches!(key, 'm' | 'r') {
             bail!("close the overmap with m first");
         }
@@ -818,6 +829,7 @@ impl<'a> Session<'a> {
                 self.mission = self.initial.clone();
                 self.guide = false;
                 self.guide_exit = None;
+                self.guide_stair = None;
                 self.cancel();
                 self.legacy_pickup = None;
                 self.commands.clear();

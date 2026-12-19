@@ -81,3 +81,95 @@ fn tower_keys_respect_the_real_upper_limit() {
     assert_eq!(game.mission.world.player(), start);
     assert_eq!(game.mission.world.elapsed_moves(), 1200);
 }
+
+/// Pick a stair from the paused map, then walk back to its actual tile.
+/// Both local translations must explain the final, separate ascent.
+#[test]
+fn stair_guide_shows_the_walk_and_stops_before_the_floor_change() {
+    let mut run = stairs(Vertical::Down);
+    run.key('[').unwrap();
+    let landing = run.mission.world.player();
+    run.replay("dddm").unwrap();
+    assert_ne!(run.mission.world.player(), landing);
+    let elapsed = run.mission.world.elapsed_moves();
+    let commands = run.commands().to_owned();
+    run.key('g').unwrap();
+    assert_eq!(run.mode, Mode::Overmap);
+    assert_eq!(run.guide_stair, Some(landing));
+    assert!(run.key('>').is_err());
+    screens(&run, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("발견한 계단", "Known stairs")),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(&format!(
+                "* ↑ {} ({},{})",
+                lang.text("계단", "Stairs"),
+                landing.x,
+                landing.y
+            )),
+            "{screen}"
+        );
+        assert!(
+            screen.contains(lang.text("G 계단 순환", "G cycle stairs")),
+            "{screen}"
+        );
+    });
+    run.key('m').unwrap();
+    assert!(run.key(']').is_err());
+    assert_eq!(run.guide_stair, Some(landing));
+    screens(&run, |lang, screen| {
+        assert!(screen.contains(lang.text("도보", "Walk")), "{screen}");
+        assert!(
+            screen.contains(lang.text("> 자동 이동", "> auto-walk")),
+            "{screen}"
+        );
+        assert!(screen.contains('•'), "{screen}");
+    });
+    assert_eq!(run.mission.world.elapsed_moves(), elapsed);
+    assert_eq!(run.commands(), commands);
+    run.key('>').unwrap();
+    assert_eq!(run.mission.world.player(), landing);
+    assert_eq!(run.mission.world.elevation(), -1);
+    assert!(run.mission.world.elapsed_moves() > elapsed);
+    screens(&run, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("] 위층으로", "] upstairs")),
+            "{screen}"
+        )
+    });
+    run.key(']').unwrap();
+    assert_eq!(run.mission.world.elevation(), 0);
+    assert_eq!(run.guide_stair, None);
+    assert!(!run.guide);
+}
+
+/// The last tower floor only has a downward ladder. Cycle it off,
+/// reselect it and restart, then check the legacy non-surface controls.
+#[test]
+fn stair_guide_cycles_the_roof_without_changing_old_campaigns() {
+    let mut run = stairs(Vertical::Up);
+    run.replay("]]]]]]g").unwrap();
+    assert_eq!(run.guide_stair, Some(run.mission.world.player()));
+    run.key('m').unwrap();
+    screens(&run, |lang, screen| {
+        assert!(
+            screen.contains(&format!("* ↓ {}", lang.text("계단", "Stairs"))),
+            "{screen}"
+        );
+        assert!(screen.contains("Z+6"), "{screen}");
+    });
+    run.key('g').unwrap();
+    assert_eq!(run.guide_stair, None);
+    assert!(!run.guide);
+    run.replay("gr").unwrap();
+    assert!(run.guide_stair.is_none());
+    assert_eq!(run.mission.world.elapsed_moves(), 0);
+    let mut old = stairs(Vertical::Down);
+    old.mission.campaign.as_mut().unwrap().rules = crate::mission::CampaignRules::DialogueModifiers;
+    old.replay("[gm").unwrap();
+    assert!(old.guide_stair.is_none());
+    assert!(old.key('g').is_err());
+    assert_eq!(old.mission.world.elapsed_moves(), 100);
+}

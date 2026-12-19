@@ -527,6 +527,12 @@ impl Display<'_, '_> {
                 )?;
             }
         }
+        if let Some(pos) = game
+            .guide_stair
+            .filter(|&p| p != world.player() && !hidden(world, p))
+        {
+            self.brackets(view.square(pos), AMBER)?;
+        }
         for pos in [mission.target(), mission.sector_gate()]
             .into_iter()
             .flatten()

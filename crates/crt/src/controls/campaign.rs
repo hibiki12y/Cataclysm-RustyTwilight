@@ -10,6 +10,14 @@ impl Session<'_> {
     pub(super) fn next_exit(&mut self) {
         use Direction::*;
         if self.mission.world.elevation() != 0 {
+            if self.mission.stair_guide_enabled() && !self.mission.phase.finished() {
+                let next = self.known_stairs().find(|p| {
+                    self.guide_stair
+                        .map_or(true, |at| (p.y, p.x) > (at.y, at.x))
+                });
+                self.guide_stair = next;
+                self.guide = next.is_some();
+            }
             return;
         }
         let order = [East, South, West, North];
@@ -28,13 +36,20 @@ impl Session<'_> {
         if self.mission.phase.finished() {
             return Ok(());
         }
-        let dir = self.guide_exit.context("choose an exit with g first")?;
-        let target = self.mission.region_exit(dir).context("no exit here")?;
-        let route = self
-            .mission
-            .world
-            .walking_route(target)
-            .context("no walking route to exit")?;
+        let (target, error) = if self.mission.stair_guide_enabled() {
+            let at = self
+                .guide_stair
+                .filter(|&p| self.known_stair(p))
+                .context("choose stairs with g first")?;
+            (at, "no walking route to stairs")
+        } else {
+            let dir = self.guide_exit.context("choose an exit with g first")?;
+            (
+                self.mission.region_exit(dir).context("no exit here")?,
+                "no walking route to exit",
+            )
+        };
+        let route = self.mission.world.walking_route(target).context(error)?;
         for step in route.steps {
             // Never spend an entire trip fighting an unseen enemy or
             // walking while hit. Resolve the first collision and stop.

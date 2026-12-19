@@ -137,8 +137,9 @@ pub enum CampaignRules {
     Photonics,
     Anomaly,
     GunWear,
-    #[default]
     DialogueModifiers,
+    #[default]
+    StairGuide,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -433,6 +434,14 @@ impl Mission<'_> {
             .as_ref()
             .and_then(Campaign::stairs)
             .is_some_and(|s| s.ascent_only && s.matches_vertical(&self.world, Vertical::Up))
+    }
+
+    pub(crate) fn stair_guide_enabled(&self) -> bool {
+        self.world.elevation() != 0
+            && self
+                .campaign
+                .as_ref()
+                .is_some_and(|c| c.rules >= crate::mission::CampaignRules::StairGuide)
     }
 
     pub fn levels_enabled(&self) -> bool {

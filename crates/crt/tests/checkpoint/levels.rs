@@ -405,3 +405,24 @@ fn layered_ice_lab_keeps_all_three_floors() {
     assert_eq!(back["lab"], mid["lab"]);
     assert_eq!(back["stairs"]["down"], true);
 }
+
+/// Load the paused map in a separate process and auto-walk to the saved
+/// landing. Only the explicit stair key may return to the surface.
+#[test]
+fn stair_guide_resumes_before_the_return_to_the_surface() {
+    let crt = Sandbox::new("");
+    let paused = crt.replay(&["--campaign", "--replay", "y[^dddddm g", "--save", SAVE]);
+    assert_eq!(paused["guide_stair"], json!({"x":11,"y":15}));
+    assert!(paused["guide_exit"].is_null());
+    let back = crt.replay(&["--load", SAVE, "--replay", "m>", "--save", SAVE]);
+    assert_eq!(back["active_zone"], "level/0/0/-1");
+    assert_eq!(back["player"], json!([11, 15]));
+    assert!(back["elapsed_moves"].as_u64() > paused["elapsed_moves"].as_u64());
+    assert_eq!(back["stairs"], json!({"up":true,"down":false}));
+    let home = crt.replay(&["--load", SAVE, "--replay", "]"]);
+    assert!(home.get("guide_stair").is_none());
+    assert_eq!(
+        home,
+        crt.replay(&["--campaign", "--replay", "y[^dddddaaaa]"])
+    );
+}

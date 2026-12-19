@@ -1274,6 +1274,8 @@ impl View {
                 .iter()
                 .find(|exit| exit.direction == direction)
                 .and_then(|exit| Guide::to(game, exit.position))
+        } else if let Some(at) = session.guide_stair {
+            Guide::to(game, at)
         } else {
             Guide::plan(game)
         }
@@ -1335,7 +1337,8 @@ impl View {
                 let cell = map.at(pos).expect("coordinates within map bounds");
                 let in_sight = game.world.can_see(pos);
                 let hidden = game.world.senses_enabled() && !in_sight;
-                let guided = guide.as_ref().is_some_and(|g| g.path.contains(&pos));
+                let guided = Some(pos) != session.guide_stair
+                    && guide.as_ref().is_some_and(|g| g.path.contains(&pos));
                 let monster = visible.iter().find(|m| m.position == pos);
                 let marker = sight
                     .filter(|s| pos != player && (!hidden || pos == s.target))

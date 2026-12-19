@@ -149,7 +149,21 @@ impl View {
             if let Some(hint) = stairs {
                 lines.push(self.paint(MINT, hint));
             }
-            lines.push(tr("M 지역 지도", "M map").into());
+            if game.stair_guide_enabled() {
+                if let Some(at) = session.guide_stair {
+                    lines.push(self.paint(AMBER, self.stair_label(game, at)));
+                    if let Some(plan) = guide {
+                        lines.push(self.paint(MINT, plan.hint(game, self.language)));
+                    } else if at != here {
+                        lines.push(self.paint(RUST, tr("경로 없음", "No route")));
+                    }
+                    lines.push(tr("G 다음  > 자동 이동", "G next  > auto-walk").into());
+                } else {
+                    lines.push(tr("G 계단 선택  M 지도", "G stairs  M map").into());
+                }
+            } else {
+                lines.push(tr("M 지역 지도", "M map").into());
+            }
             return lines;
         };
         let gate = exit.position;
@@ -185,6 +199,79 @@ impl View {
         } else {
             tr("G 출구 선택  M 지도", "G cycle exits  M map").into()
         });
+        lines
+    }
+
+    fn stair_label(&self, game: &Mission, at: Point) -> String {
+        let cell = game
+            .world
+            .map()
+            .at(at)
+            .expect("selected stair is on this floor");
+        let symbol = match (Vertical::Up.available(cell), Vertical::Down.available(cell)) {
+            (true, true) => "↕",
+            (true, false) => "↑",
+            (false, true) => "↓",
+            (false, false) => "?",
+        };
+        format!(
+            "{symbol} {} ({},{})",
+            self.language.text("계단", "Stairs"),
+            at.x,
+            at.y
+        )
+    }
+
+    /// The first page follows the selection. All reachable and blocked
+    /// stairs remain selectable, even when the terminal has only 21 rows.
+    fn stair_list(&self, session: &Session) -> Vec<String> {
+        let game = &session.mission;
+        if !game.stair_guide_enabled() || game.phase.finished() {
+            return Vec::new();
+        }
+        let tr = |ko, en| self.language.text(ko, en);
+        let known: Vec<_> = session.known_stairs().collect();
+        let selected = known.iter().position(|&p| Some(p) == session.guide_stair);
+        let floor = game.world.elevation();
+        let mut lines = vec![self.paint(
+            PALE,
+            format!(
+                "  Z{floor:+}   {}  {}",
+                tr("발견한 계단", "Known stairs"),
+                known.len()
+            ),
+        )];
+        let first = selected
+            .unwrap_or(0)
+            .saturating_sub(1)
+            .min(known.len().saturating_sub(3));
+        for &at in known.iter().skip(first).take(3) {
+            let active = Some(at) == session.guide_stair;
+            let marker = if active { '*' } else { ' ' };
+            let hint = if at == game.world.player() {
+                tr("현재 위치", "Here").to_owned()
+            } else if active {
+                Guide::to(game, at).map_or_else(
+                    || tr("경로 없음", "No route").to_owned(),
+                    |p| p.hint(game, self.language),
+                )
+            } else {
+                offset(self.language, game.world.player(), at)
+            };
+            lines.push(self.paint(
+                if active { AMBER } else { WATER },
+                format!("  {marker} {}  {hint}", self.stair_label(game, at)),
+            ));
+        }
+        if !known.is_empty() {
+            lines.push(
+                tr(
+                    "  G 계단 순환   M 지도 닫기   > 자동 이동",
+                    "  G cycle stairs   M close map   > auto-walk",
+                )
+                .into(),
+            );
+        }
         lines
     }
 
@@ -255,6 +342,7 @@ impl View {
             if let Some(hint) = self.stair_hint(game) {
                 lines.push(hint.into());
             }
+            lines.extend(self.stair_list(session));
             lines.push(
                 tr(
                     "@ 현재 위치   ? 지도 없음   M 닫기",
@@ -293,7 +381,11 @@ impl View {
             self.paint(AMBER, tr("@  현재 지역", "@  Current region")),
             self.paint(MINT, tr("●  방문한 지역", "●  Visited")),
             self.paint(WATER, tr("+  미방문 이웃", "+  Unvisited neighbor")),
-            self.paint(AMBER, tr("[ ] 선택한 출구", "[ ] Selected exit")),
+            if game.stair_guide_enabled() {
+                self.paint(AMBER, tr("* 선택한 계단", "* Selected stairs"))
+            } else {
+                self.paint(AMBER, tr("[ ] 선택한 출구", "[ ] Selected exit"))
+            },
             if game.levels_enabled() {
                 tr("[ 아래로   ] 위로", "[ down   ] up").into()
             } else {
@@ -358,6 +450,7 @@ impl View {
                     )
                 ));
             }
+            lines.extend(self.stair_list(session));
             lines.push(format!(
                 "  {}",
                 tr(

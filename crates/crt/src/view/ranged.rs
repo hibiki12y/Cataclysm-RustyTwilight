@@ -104,7 +104,12 @@ impl View {
 
     pub(super) fn ranged_keys(&self, game: &Mission) -> [String; 2] {
         let tr = |ko, en| self.language.text(ko, en);
-        let first = if game.campaign.is_some() {
+        let first = if game.stair_guide_enabled() {
+            tr(
+                " WASD O/C 문 / 공격 . 대기 M 지도 G 계단 I 가방 F 치료",
+                " WASD O/C door / hit . wait M map G stairs I bag F heal",
+            )
+        } else if game.campaign.is_some() {
             tr(
                 " WASD O/C 문 / 공격 . 대기 M 지도 G 출구 I 가방 F 치료",
                 " WASD O/C door / reach . wait M map G exit I bag F treat",

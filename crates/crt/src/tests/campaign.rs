@@ -46,6 +46,7 @@ fn resume(session: &Session) -> Session<'static> {
         crate::report(&session.mission)
     );
     assert_eq!(restored.guide_exit, session.guide_exit);
+    assert_eq!(restored.guide_stair, session.guide_stair);
     restored
 }
 
@@ -192,4 +193,39 @@ fn campaign_seed_sweep() {
     for seed in 0..1024 {
         verify_crossing(seed, seed as usize % 4);
     }
+}
+
+/// Reopen a remembered landing in darkness. Bogus or conflicting
+/// selections must fail even when the checkpoint has a valid checksum.
+#[test]
+fn stair_guide_validates_saved_choices_against_the_current_floor() {
+    let (data, maps) = checkout();
+    let mut run = start(42);
+    run.replay("y[").unwrap();
+    let landing = run.mission.world.player();
+    // The landing gets light from the surface. Walk past the wall
+    // beyond its door so the route has to use remembered terrain.
+    run.replay("dddddssssmg").unwrap();
+    assert!(!run.mission.world.can_see(landing));
+    assert!(run.mission.world.remembered(landing).is_some());
+    assert_eq!(run.guide_stair, Some(landing));
+    let mut next = resume(&run);
+    assert_eq!(next.mode, Mode::Overmap);
+    let reject = |s: &Session| {
+        let bytes = checkpoint::encode(data, s).unwrap();
+        assert!(checkpoint::decode_with_maps(&bytes, data, maps).is_err());
+    };
+    run.guide_exit = Some(Direction::East);
+    reject(&run);
+    run.guide_exit = None;
+    run.guide_stair = Some(run.mission.world.player());
+    reject(&run);
+    next.replay("m>").unwrap();
+    assert_eq!(next.mission.world.player(), landing);
+    next.key(']').unwrap();
+    let mut home = resume(&next);
+    assert!(!home.guide && home.guide_stair.is_none());
+    home.guide = true;
+    home.guide_stair = Some(home.mission.world.player());
+    reject(&home);
 }
