@@ -21,6 +21,9 @@ pub struct StartingItem {
     /// The arm chosen in BN belongs only to this particular worn shield.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shield_side: Option<crate::Side>,
+    /// BN item_tags belong to one copy, even when its type is shared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alterations: Option<crate::crafting::Alterations>,
     /// Native BN accumulated rot of the food or contained drink in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rot_seconds: Option<u32>,

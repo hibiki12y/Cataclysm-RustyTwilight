@@ -150,6 +150,8 @@ impl View {
                         use crt_core::crafting::RepairOutcome::*;
                         match work.repair.as_ref().map(|r| r.outcome) {
                             Some(Refitted) => tr("치수 맞춤 완료", "Refitted"),
+                            Some(Downsized) => tr("작은 체형에 맞게 줄임", "Downsized"),
+                            Some(Upsized) => tr("일반 치수로 늘림", "Upsized"),
                             Some(Reinforced) => tr("보강 완료", "Reinforced"),
                             Some(Unchanged)
                                 if work

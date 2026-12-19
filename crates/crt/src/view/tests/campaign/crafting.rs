@@ -288,3 +288,64 @@ fn fitting_shows_risk_supplies_and_cost_before_spending_thread() {
         );
     }
 }
+
+/// The two size adjustments share the normal repair key. Inspect a worn
+/// BN hoodie on both terminal sizes before spending thread and after success.
+#[test]
+fn a_mismatched_hoodie_shows_the_wearers_resize_action() {
+    let (data, maps) = populated_catalog();
+    for tiny in [true, false] {
+        let mut raw = serde_json::json!({"turn":90062,"player":{"name":"Tailor","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,
+            "skills":{"tailor":{"level":6}},"worn":[{"typeid":"hoodie","item_tags":["FIT"]}]}});
+        if tiny {
+            raw["player"]["mutations"] = serde_json::json!({"SMALL2":{}});
+        } else {
+            raw["player"]["worn"][0]["item_tags"] = serde_json::json!(["FIT", "UNDERSIZE"]);
+        }
+        let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+        let start = Start {
+            campaign: true,
+            seed: Some(388),
+            bn_import: Some(&save),
+            ..Default::default()
+        };
+        let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+        let id = game.mission.world.armor_instance().unwrap();
+        game.replay(&format!(";{id}")).unwrap();
+        screens(&game, |lang, screen| {
+            let hints = if tiny {
+                [
+                    lang.text("M 줄이기", "M downsize"),
+                    lang.text("너무 큼", "Too big"),
+                    "12→6",
+                ]
+            } else {
+                [
+                    lang.text("M 늘리기", "M upsize"),
+                    lang.text("너무 작음", "Too small"),
+                    "18→6",
+                ]
+            };
+            for hint in hints {
+                assert!(screen.contains(hint), "{hint}\n{screen}");
+            }
+        });
+        game.key('m').unwrap();
+        screens(&game, |lang, screen| {
+            let hint = if tiny {
+                lang.text("작은 체형에 맞게 줄임", "Downsized")
+            } else {
+                lang.text("일반 치수로 늘림", "Upsized")
+            };
+            assert!(screen.contains(hint), "{hint}\n{screen}");
+        });
+        assert_eq!(
+            game.mission
+                .world
+                .armor_instance_stats(id)
+                .unwrap()
+                .encumbrance,
+            6
+        );
+    }
+}

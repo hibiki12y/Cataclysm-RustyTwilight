@@ -243,14 +243,17 @@ fn fitting_a_loose_garment_preserves_its_identity_across_restarts() {
     let crt = Sandbox::new("");
     let setup = ["--campaign", "--seed", "61", "--shelter-item", "loincloth"];
     let fitted = crt.replay(&[&setup[..], &["--replay", ",12m", "--save", SAVE]].concat());
-    assert_eq!(
-        instance(&fitted, 12)["armor"]["alterations"],
-        json!({"fitted":true,"reinforced":false})
-    );
-    assert_eq!(
-        instance(&fitted, 13)["armor"]["alterations"]["fitted"],
-        false
-    );
+    // Both copies retain the type's OVERSIZE flag. BN ignores sizing
+    // for unencumbering garments even after the physical copy is fitted.
+    for (id, fit) in [(12, true), (13, false)] {
+        let armor = &instance(&fitted, id)["armor"];
+        assert_eq!(
+            armor["alterations"],
+            json!({"fitted":fit,"reinforced":false,"size":"oversize"})
+        );
+        assert_eq!(armor["encumbrance"], 0);
+        assert!(armor.get("size_multiplier").is_none());
+    }
     let report = &fitted["work_report"];
     assert_eq!(report["repair"]["outcome"], "refitted");
     assert_eq!(report["repair"]["chance"]["success"], 200);
@@ -262,5 +265,53 @@ fn fitting_a_loose_garment_preserves_its_identity_across_restarts() {
     assert_eq!(
         fitted,
         crt.replay(&[&setup[..], &["--replay", ",12m"]].concat())
+    );
+}
+
+/// The BN character file can disappear after import. Use the real inventory
+/// key twice across processes and keep the same hoodie's size and work report.
+#[test]
+fn native_hoodie_refit_and_resize_survive_replacing_the_same_slot() {
+    let crt = Sandbox::new("");
+    let raw = json!({"turn":90062,"player":{
+        "name":"Tailor","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,
+        "skills":{"tailor":{"level":6}},"mutations":{"SMALL2":{}},
+        "worn":[{"typeid":"hoodie"}]
+    }});
+    let path = "tailor.sav";
+    fs::write(crt.dir.join(path), format!("# version 30\n{raw}")).unwrap();
+    let start = crt.replay(&[
+        "--seed",
+        "388",
+        "--import-bn",
+        path,
+        "--replay",
+        "",
+        "--save",
+        SAVE,
+    ]);
+    let shirt = start["item_instances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|it| it["equipped"] == true && it["id"] == "hoodie")
+        .unwrap();
+    assert_eq!(shirt["armor"]["encumbrance"], 24);
+    assert_eq!(shirt["armor"]["size_multiplier"], 2);
+    let id = shirt["instance"].as_u64().unwrap();
+    fs::remove_file(crt.dir.join(path)).unwrap();
+    let keys = format!(";{id}m");
+    for (outcome, enc) in [("refitted", 12), ("downsized", 6)] {
+        let result = crt.replay(&["--load", SAVE, "--replay", &keys, "--save", SAVE]);
+        let repair = &result["work_report"]["repair"];
+        assert_eq!(repair["outcome"], outcome);
+        assert_eq!(repair["chance"]["tailoring"]["after"], enc);
+        assert_eq!(instance(&result, id)["armor"]["encumbrance"], enc);
+        assert_eq!(result, crt.replay(&["--load", SAVE, "--replay", ""]));
+    }
+    let final_state = crt.replay(&["--load", SAVE, "--replay", ""]);
+    assert_eq!(
+        instance(&final_state, id)["armor"]["alterations"]["size"],
+        "undersize"
     );
 }

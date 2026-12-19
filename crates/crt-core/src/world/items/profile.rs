@@ -212,6 +212,16 @@ impl Outfit {
                 "invalid starting shield side"
             );
         }
+        if let Some(a) = gear.alterations {
+            ensure!(
+                world.garment_sizing_enabled()
+                    && gear.count == 1
+                    && gear.container.is_none()
+                    && !a.reinforced
+                    && world.valid_alterations(kind, gear.damage.unwrap_or(0), a),
+                "invalid native garment size or fit"
+            );
+        }
         if gear.rot_seconds.is_some() {
             ensure!(
                 data.food_stats(kind).is_some_and(|f| f.spoils_seconds > 0)
@@ -315,6 +325,10 @@ impl Outfit {
             };
             ensure!(count > 0, "empty starting pack");
             let id = self.insert(world, kind, count, gear, outer.is_none())?;
+            if let Some(a) = gear.alterations {
+                world.items.isolate(id);
+                world.items.alterations.insert(id, a);
+            }
             if let Some(damage) = gear.damage {
                 let max = data
                     .combat_durability(kind)

@@ -5,7 +5,7 @@ mod recipe;
 mod service;
 pub(crate) use service::RepairChoice;
 pub use service::{
-    Adjustment, Alterations, Chapter, ItemWork, Recovery, RepairChance, RepairOutcome,
+    Adjustment, Alterations, Chapter, GarmentSize, ItemWork, Recovery, RepairChance, RepairOutcome,
     RepairResult, TailoringPreview, WorkReport,
 };
 mod requirements;

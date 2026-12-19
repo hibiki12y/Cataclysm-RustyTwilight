@@ -104,8 +104,9 @@ pub enum CampaignRules {
     TailoringAdjustments,
     ShieldBlocks,
     ResidentWebs,
-    #[default]
     CompartmentCooling,
+    #[default]
+    GarmentSizing,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

@@ -474,11 +474,13 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::Crafting {
                 campaign.recipes = Some(data.recipe_catalog()?);
-                if self.campaign_rules >= CampaignRules::RepairOutcomes {
-                    game.world.enable_repair_outcomes(seed)?;
-                }
-                if self.campaign_rules >= CampaignRules::TailoringAdjustments {
-                    game.world.enable_tailoring_adjustments()?;
+                if self.campaign_rules < CampaignRules::GarmentSizing {
+                    if self.campaign_rules >= CampaignRules::RepairOutcomes {
+                        game.world.enable_repair_outcomes(seed)?;
+                    }
+                    if self.campaign_rules >= CampaignRules::TailoringAdjustments {
+                        game.world.enable_tailoring_adjustments()?;
+                    }
                 }
                 if let Some(save) = self.bn_import {
                     campaign
@@ -1061,6 +1063,14 @@ impl<'a> Mission<'a> {
             .or_else(|| combat.then(InjuryStart::default));
         let baseline =
             (start.is_some() && self.valley.is_some() && !options.campaign).then(|| self.clone());
+        // Imported item tags must be applied to the exact physical copy
+        // while constructing the starting inventory.
+        if options.campaign && options.campaign_rules >= CampaignRules::GarmentSizing {
+            self.world
+                .enable_repair_outcomes(options.seed.context("missing campaign seed")?)?;
+            self.world.enable_tailoring_adjustments()?;
+            self.world.enable_garment_sizing()?;
+        }
         if options.campaign && options.campaign_rules >= CampaignRules::ShieldBlocks {
             self.world.prepare_shields()?;
         }

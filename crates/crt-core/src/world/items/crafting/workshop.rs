@@ -22,6 +22,8 @@ pub(in crate::world::items) struct Workshop {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     tailoring: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    sizing: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     job: Option<Job>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -111,6 +113,7 @@ impl World<'_> {
             rules,
             attempts: 0,
             tailoring: false,
+            sizing: None,
             job: None,
         });
         Ok(())
@@ -131,6 +134,30 @@ impl World<'_> {
     }
     pub fn tailoring_enabled(&self) -> bool {
         self.items.workshop.as_ref().is_some_and(|w| w.tailoring)
+    }
+
+    /// Resolve body size from active mutations at each use. A later
+    /// mutation or purification can change the fit of every worn copy.
+    pub fn enable_garment_sizing(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0 && self.tailoring_enabled() && !self.garment_sizing_enabled(),
+            "garment sizing requires a fresh tailoring workshop"
+        );
+        let mut hash = crate::fingerprint::Fingerprint::new();
+        for m in self.map().catalog().mutations() {
+            if let Some(size) = &m.body_size {
+                hash.record(&(&m.id, size))?;
+            }
+        }
+        self.items.workshop.as_mut().expect("tailoring").sizing = Some(hash.finish());
+        Ok(())
+    }
+
+    pub fn garment_sizing_enabled(&self) -> bool {
+        self.items
+            .workshop
+            .as_ref()
+            .is_some_and(|w| w.sizing.is_some())
     }
 
     pub fn repair_outcomes(&self) -> bool {
@@ -165,6 +192,7 @@ impl World<'_> {
             w.rules == initial.rules
                 && w.seed == initial.seed
                 && w.tailoring == initial.tailoring
+                && w.sizing == initial.sizing
                 && w.attempts <= self.elapsed_moves,
             "changed workshop rules or seed"
         );
@@ -207,6 +235,10 @@ impl World<'_> {
                             && match j.adjustment {
                                 Some(Adjustment::Refit) =>
                                     def.flags.contains("VARSIZE") && !def.flags.contains("FIT"),
+                                Some(Adjustment::Downsize | Adjustment::Upsize) =>
+                                    w.sizing.is_some()
+                                        && def.flags.contains("VARSIZE")
+                                        && !def.flags.contains("OVERSIZE"),
                                 Some(Adjustment::Reinforce) => def.reinforceable,
                                 None => false,
                             })),
@@ -354,6 +386,8 @@ impl World<'_> {
             let difficulty = f32::from(base)
                 + match change {
                     Some((Adjustment::Refit, ..)) => limit as f32,
+                    // BN adds no action difficulty for changing size.
+                    Some((Adjustment::Downsize | Adjustment::Upsize, ..)) => 0.,
                     Some((Adjustment::Reinforce, ..)) => limit as f32 + 2.,
                     None => f32::from(crate::catalog::damage_level(batch.damage, limit)),
                 };
@@ -628,7 +662,10 @@ impl World<'_> {
         let kind = self.instance(id).context("missing repair target")?.kind;
         let roll = rng.uniform() as f32;
         let (outcome, after) = if roll > 1. - m.damage {
-            if m.before == m.limit {
+            if self.garment_reinforced(id) {
+                self.absorb_reinforcement(id, 1);
+                (RepairOutcome::Damaged, Some(0))
+            } else if m.before == m.limit {
                 (RepairOutcome::Destroyed, None)
             } else {
                 (RepairOutcome::Damaged, Some(m.before + 1))
@@ -636,6 +673,8 @@ impl World<'_> {
         } else if roll < m.success {
             match m.chance.tailoring.map(|t| t.action) {
                 Some(Adjustment::Refit) => (RepairOutcome::Refitted, Some(0)),
+                Some(Adjustment::Downsize) => (RepairOutcome::Downsized, Some(0)),
+                Some(Adjustment::Upsize) => (RepairOutcome::Upsized, Some(0)),
                 Some(Adjustment::Reinforce) => (RepairOutcome::Reinforced, Some(0)),
                 None => (RepairOutcome::Repaired, Some(m.before - 1)),
             }
@@ -644,7 +683,11 @@ impl World<'_> {
         };
         let mut needed = if matches!(
             outcome,
-            RepairOutcome::Repaired | RepairOutcome::Refitted | RepairOutcome::Reinforced
+            RepairOutcome::Repaired
+                | RepairOutcome::Refitted
+                | RepairOutcome::Downsized
+                | RepairOutcome::Upsized
+                | RepairOutcome::Reinforced
         ) {
             (m.amount.floor() as u32 + u32::from((rng.uniform() as f32) < m.amount.fract()))
                 .max(1)
@@ -663,6 +706,14 @@ impl World<'_> {
             match outcome {
                 RepairOutcome::Refitted => {
                     self.items.alterations.entry(id).or_default().fitted = true
+                }
+                RepairOutcome::Downsized | RepairOutcome::Upsized => {
+                    let a = self.items.alterations.entry(id).or_default();
+                    a.size = (outcome == RepairOutcome::Downsized)
+                        .then_some(crate::crafting::GarmentSize::Undersize);
+                    if *a == Default::default() {
+                        self.items.alterations.remove(&id);
+                    }
                 }
                 RepairOutcome::Reinforced => {
                     self.items.alterations.entry(id).or_default().reinforced = true

@@ -96,8 +96,13 @@ impl View {
                         (false, true) => tr("보강 ", "Reinforced "),
                         _ => "",
                     });
+            let size = match world.garment_size_multiplier(id) {
+                Some(2) => tr("너무 큼 ", "Too big "),
+                Some(3) => tr("너무 작음 ", "Too small "),
+                _ => "",
+            };
             format!(
-                "  #{id}  {fitted}{} {}%  {} {}  {parts}",
+                "  #{id}  {size}{fitted}{} {}%  {} {}  {parts}",
                 tr("피복률", "Cover"),
                 armor.coverage,
                 tr("부담", "Enc"),

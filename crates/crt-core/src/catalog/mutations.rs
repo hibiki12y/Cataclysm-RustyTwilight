@@ -36,6 +36,10 @@ impl Mutagen {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Mutation {
     pub id: String,
+    // Older mutation fingerprints predate clothing sizing. The workshop
+    // hashes the resolved body sizes only when this rule is enabled.
+    #[serde(default, skip_serializing)]
+    pub(crate) body_size: Option<String>,
     #[serde(default, deserialize_with = "super::string_set")]
     pub category: BTreeSet<String>,
     #[serde(default, deserialize_with = "super::string_set")]

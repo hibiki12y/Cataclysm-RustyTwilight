@@ -199,8 +199,22 @@ impl<'a> Mission<'a> {
                 use crt_core::crafting::RepairOutcome::*;
                 let expected = match m.outcome {
                     Repaired => m.before.checked_sub(1),
-                    Refitted | Reinforced => Some(0),
+                    Refitted | Downsized | Upsized | Reinforced => Some(0),
                     Unchanged => Some(m.before),
+                    Damaged
+                        if m.before == 0
+                            && m.after == Some(0)
+                            && self.world.garment_sizing_enabled()
+                            && m.chance.tailoring.is_some_and(|t| {
+                                matches!(
+                                    t.action,
+                                    crt_core::crafting::Adjustment::Downsize
+                                        | crt_core::crafting::Adjustment::Upsize
+                                )
+                            }) =>
+                    {
+                        Some(0)
+                    }
                     Damaged => m.before.checked_add(1),
                     Destroyed => None,
                 };
@@ -213,6 +227,8 @@ impl<'a> Mission<'a> {
                     use crt_core::crafting::Adjustment;
                     let state = self.world.garment_adjustments(r.item);
                     self.world.tailoring_enabled()
+                        && (self.world.garment_sizing_enabled()
+                            || !matches!(t.action, Adjustment::Downsize | Adjustment::Upsize))
                         && m.before == 0
                         && t.moves >= r.moves
                         && t.after <= t.encumbrance
@@ -226,6 +242,23 @@ impl<'a> Mission<'a> {
                             Refitted => {
                                 t.action == Adjustment::Refit && state.is_some_and(|a| a.fitted)
                             }
+                            Downsized | Upsized => {
+                                let down = m.outcome == Downsized;
+                                self.world.garment_sizing_enabled()
+                                    && t.action
+                                        == if down {
+                                            Adjustment::Downsize
+                                        } else {
+                                            Adjustment::Upsize
+                                        }
+                                    && state.is_some_and(|a| {
+                                        a.fitted
+                                            && a.size
+                                                == down.then_some(
+                                                    crt_core::crafting::GarmentSize::Undersize,
+                                                )
+                                    })
+                            }
                             Reinforced => {
                                 t.action == Adjustment::Reinforce
                                     && state.is_some_and(|a| a.reinforced)
@@ -234,7 +267,8 @@ impl<'a> Mission<'a> {
                             _ => true,
                         }
                 } else {
-                    m.before > 0 && !matches!(m.outcome, Refitted | Reinforced)
+                    m.before > 0
+                        && !matches!(m.outcome, Refitted | Downsized | Upsized | Reinforced)
                 };
                 ensure!(
                     m.chance.needed > 0
@@ -243,8 +277,10 @@ impl<'a> Mission<'a> {
                         && m.after == expected
                         && m.after == actual
                         && (m.outcome == Destroyed) == self.world.instance(r.item).is_none()
-                        && matches!(m.outcome, Repaired | Refitted | Reinforced)
-                            != r.consumption.components.is_empty()
+                        && matches!(
+                            m.outcome,
+                            Repaired | Refitted | Downsized | Upsized | Reinforced
+                        ) != r.consumption.components.is_empty()
                         && r.consumption
                             .components
                             .iter()

@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.90.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.91.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -990,6 +990,24 @@ cargo run --quiet --locked -- --load truck-v090.json --replay '.$j1.~2$j'
 
 첫 명령은 세 번째 장치를 고른 채 저장합니다. 이어서 그 장치를 켜고 첫 번째 장치를 끈 뒤 5분을 기다립니다. 작동 중인 부품 번호는 JSON 기준 8과 10이고 전지에는 77,320J가 남습니다.
 
+## 작은 체격에 맞춰 옷 줄이기
+
+아래 두 줄을 `tailor.sav`에 저장합니다.
+
+```text
+# version 30
+{"turn":90062,"player":{"name":"Tailor","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,"skills":{"tailor":{"level":6}},"mutations":{"SMALL2":{}},"worn":[{"typeid":"hoodie"}]}}
+```
+
+**;**에서 입고 있는 14번 후드티를 골라 **M**으로 수선합니다. 한 번은 몸에 맞추고 다시 한 번은 크기를 줄입니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn tailor.sav --seed 388 --replay ';14m' --save tailor-v091.json
+cargo run --quiet --locked -- --load tailor-v091.json --replay ';14m'
+```
+
+후드티의 부담이 24에서 12로, 다시 6으로 줄어듭니다. 매번 이동력 1,000과 재봉 도구 1회분을 씁니다. 두 번째 수선 결과는 `downsized`입니다.
+
 ## 대피소에서 다른 구역으로 가기
 
 생존 임무에 `--sector cave`를 붙이고 대피소에서 **>**를 누르면 동굴로 들어갑니다.
@@ -1466,7 +1484,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.90.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.91.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

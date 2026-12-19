@@ -248,6 +248,29 @@ impl Inventory<'_> {
                     .all(|s| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)),
             "invalid BN item tags"
         );
+        if matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") && !def.count_by_charges {
+            use crate::crafting::{Alterations, GarmentSize};
+            let has = |tag: &str| tags.iter().any(|s| s == tag);
+            let fitted = has("FIT") && def.flags.contains("VARSIZE") && !def.flags.contains("FIT");
+            let size = if has("UNDERSIZE") {
+                Some(GarmentSize::Undersize)
+            } else if has("resized_small") {
+                Some(GarmentSize::ResizedSmall)
+            } else if has("OVERSIZE") {
+                Some(GarmentSize::Oversize)
+            } else if has("resized_large") {
+                Some(GarmentSize::ResizedLarge)
+            } else {
+                None
+            };
+            if fitted || size.is_some() {
+                gear.alterations = Some(Alterations {
+                    fitted,
+                    size,
+                    reinforced: false,
+                });
+            }
+        }
         let inner = children(row)?;
         let hazard = tags.iter().any(|s| {
             matches!(
@@ -691,6 +714,10 @@ impl BnSave {
                         && item
                             .damage
                             .map_or(true, |n| native && n > 0 && item.container.is_none())
+                        && item.alterations.map_or(true, |a| inventory
+                            && !a.reinforced
+                            && (a.fitted || a.size.is_some())
+                            && item.container.is_none())
                         && (item.shield_side.is_none()
                             || (native
                                 && depth == 0

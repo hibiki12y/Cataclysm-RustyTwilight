@@ -80,6 +80,8 @@ impl Chapter {
 pub enum RepairOutcome {
     Repaired,
     Refitted,
+    Downsized,
+    Upsized,
     Reinforced,
     Unchanged,
     Damaged,
@@ -90,6 +92,8 @@ pub enum RepairOutcome {
 #[serde(rename_all = "snake_case")]
 pub enum Adjustment {
     Refit,
+    Downsize,
+    Upsize,
     Reinforce,
 }
 
@@ -103,11 +107,24 @@ pub struct TailoringPreview {
     pub after: u16,
 }
 
+/// A repair actor sets or removes UNDERSIZE. Permanent clothing mods
+/// survive a change of body size without turning into an adjustable seam.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GarmentSize {
+    Undersize,
+    Oversize,
+    ResizedSmall,
+    ResizedLarge,
+}
+
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Alterations {
     pub fitted: bool,
     pub reinforced: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<GarmentSize>,
 }
 
 /// Chances in hundredths of one percent, before spending any resources.

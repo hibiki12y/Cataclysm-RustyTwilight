@@ -600,6 +600,8 @@ impl View {
             use crt_core::crafting::Adjustment;
             let action = match t.action {
                 Adjustment::Refit => tr("맞춤", "fit"),
+                Adjustment::Downsize => tr("줄이기", "downsize"),
+                Adjustment::Upsize => tr("늘리기", "upsize"),
                 Adjustment::Reinforce => tr("보강", "reinforce"),
             };
             let mut line = format!(

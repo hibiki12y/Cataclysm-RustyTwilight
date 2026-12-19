@@ -378,3 +378,6 @@
   the same cooling options. After storing food, the original world has
   already spent time. Keep a second unit of the same type switched off
   and compare both ages just before and after a parked power outage.
+- Verify fit and size independently on both copies of a garment. The
+  loincloth keeps OVERSIZE even after fitting. Its zero encumbrance
+  prevents a size multiplier from being applied or displayed.

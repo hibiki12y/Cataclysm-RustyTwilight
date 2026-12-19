@@ -214,3 +214,139 @@ fn new_and_converted_clothes_follow_the_original_recipe_fit_rules() {
         resume(&start, &w);
     }
 }
+
+/// Only body_size TINY doubles the loose and fitted burden. Interrupt
+/// the resize just before it finishes and check the spare and old rules.
+#[test]
+fn tiny_survivor_refits_then_downsizes_one_physical_copy() {
+    use crt_core::crafting::GarmentSize;
+    let (catalog, recipes) = data();
+    let mut old = wardrobe(388, 6, true);
+    old.enable_mutations(&["SMALL2"]).unwrap();
+    assert_eq!(old.armor_instance_stats(1).unwrap().encumbrance, 12);
+    let mut start = old.clone();
+    start.enable_garment_sizing().unwrap();
+    let mut w = start.clone();
+    wear(&mut w);
+    assert_eq!(w.clothing_encumbrance(BodyPart::Torso), 24);
+    let preview = w.repair_preview(recipes, 1, &Default::default()).unwrap();
+    let fit = preview.tailoring.unwrap();
+    assert_eq!(
+        (fit.action, fit.encumbrance, fit.after),
+        (Adjustment::Refit, 24, 12)
+    );
+    let done = w.item_work(recipes, 1, ItemWork::Repair).unwrap();
+    assert_eq!(done.repair.unwrap().outcome, RepairOutcome::Refitted);
+    assert_eq!(w.clothing_encumbrance(BodyPart::Torso), 12);
+    let preview = w.repair_preview(recipes, 1, &Default::default()).unwrap();
+    let size = preview.tailoring.unwrap();
+    assert_eq!(
+        (size.action, size.encumbrance, size.after),
+        (Adjustment::Downsize, 12, 6)
+    );
+    assert_eq!(
+        (preview.success, preview.damage, preview.needed),
+        (1840, 0, 2)
+    );
+    let report = w
+        .item_work_for(recipes, 1, ItemWork::Repair, 999, &Default::default())
+        .unwrap();
+    assert_eq!(report.remaining, Some(1));
+    assert_eq!(w.tool_charges(3), Some(49));
+    let mut w = resume(&start, &w);
+    let done = w.item_work(recipes, 1, ItemWork::Repair).unwrap();
+    assert_eq!(done.moves, 1);
+    assert_eq!(done.repair.unwrap().outcome, RepairOutcome::Downsized);
+    assert_eq!(w.tool_charges(3), Some(48));
+    assert_eq!(w.clothing_encumbrance(BodyPart::Torso), 6);
+    assert_eq!(
+        w.garment_adjustments(1).unwrap().size,
+        Some(GarmentSize::Undersize)
+    );
+    assert_eq!(w.armor_instance_stats(2).unwrap().encumbrance, 24);
+    assert_eq!(
+        w.repair_preview(recipes, 1, &Default::default())
+            .unwrap()
+            .tailoring
+            .unwrap()
+            .action,
+        Adjustment::Reinforce
+    );
+    resume(&start, &w);
+    assert!(old
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
+    let state: Value = serde_json::from_slice(&bytes(&w)).unwrap();
+    refuse(
+        &start,
+        state.clone(),
+        "/inventory/carried/0/object/alterations/size",
+        json!("oversize"),
+    );
+    refuse(&start, state, "/inventory/workshop/sizing", json!(0));
+    for (id, expected) in [
+        ("SMALL", 15),
+        ("SMALL_OK", 15),
+        ("SMALL2", 30),
+        ("SMALL2_OK", 30),
+        ("HUGE", 15),
+    ] {
+        let mut game = wardrobe(388, 6, true);
+        game.enable_garment_sizing().unwrap();
+        game.enable_mutations(&[id]).unwrap();
+        let jacket = game
+            .give_starting_item(catalog.item_kind("jacket_leather").unwrap())
+            .unwrap();
+        assert_eq!(
+            game.armor_instance_stats(jacket).unwrap().encumbrance,
+            expected,
+            "{id}"
+        );
+    }
+}
+
+/// BN stores FIT and UNDERSIZE on the concrete item. A normal survivor
+/// can upsize it while a separate clothing mod stays on its original copy.
+#[test]
+fn native_undersize_and_fit_survive_import_and_can_be_adjusted() {
+    use crt_core::{crafting::GarmentSize, BnSave};
+    let (catalog, recipes) = data();
+    let raw = json!({"turn":90062,"player":{"name":"Tailor","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,
+        "skills":{"tailor":{"level":6}},
+        "worn":[{"typeid":"hoodie","item_tags":["FIT","UNDERSIZE"]}],
+        "inv":[{"typeid":"jacket_leather","item_tags":["FIT","resized_small"]},{"typeid":"hoodie","item_tags":["OVERSIZE","FIT"]}]}});
+    let save = BnSave::parse(&format!("# version 30\n{raw}"), catalog).unwrap();
+    let mut start = fresh(catalog, "t_floor");
+    start.enable_repair_outcomes(388).unwrap();
+    start.enable_tailoring_adjustments().unwrap();
+    start.enable_garment_sizing().unwrap();
+    start.import_bn_save(&save).unwrap();
+    start.place_single_by_id(pos(1), "sewing_kit").unwrap();
+    start.place_item_by_id(pos(1), "rag", 6).unwrap();
+    assert_eq!(start.armor_instance_stats(1).unwrap().encumbrance, 18);
+    assert_eq!(start.armor_instance_stats(2).unwrap().encumbrance, 21);
+    assert_eq!(start.armor_instance_stats(3).unwrap().encumbrance, 6);
+    let mut w = resume(&start, &start);
+    let preview = w
+        .repair_preview(recipes, 1, &Default::default())
+        .unwrap()
+        .tailoring
+        .unwrap();
+    assert_eq!(
+        (preview.action, preview.encumbrance, preview.after),
+        (Adjustment::Upsize, 18, 6)
+    );
+    let result = w.item_work(recipes, 1, ItemWork::Repair).unwrap();
+    assert_eq!(result.repair.unwrap().outcome, RepairOutcome::Upsized);
+    assert_eq!(w.clothing_encumbrance(BodyPart::Torso), 6);
+    assert_eq!(w.garment_adjustments(1).unwrap().size, None);
+    assert_eq!(
+        w.garment_adjustments(2).unwrap().size,
+        Some(GarmentSize::ResizedSmall)
+    );
+    assert_eq!(
+        w.garment_adjustments(3).unwrap().size,
+        Some(GarmentSize::Oversize)
+    );
+    resume(&start, &w);
+}

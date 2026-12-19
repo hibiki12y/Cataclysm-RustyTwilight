@@ -2594,6 +2594,11 @@ fn report(game: &Mission) -> serde_json::Value {
                         if game.world.tailoring_enabled() {
                             instance["armor"]["alterations"] =
                                 json!(game.world.garment_adjustments(it.id));
+                            if let Some(multiplier) =
+                                game.world.garment_size_multiplier(it.id).filter(|&n| n > 1)
+                            {
+                                instance["armor"]["size_multiplier"] = json!(multiplier);
+                            }
                         }
                         if let Some(profile) = game
                             .world

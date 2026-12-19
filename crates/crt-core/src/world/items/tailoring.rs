@@ -2,7 +2,7 @@
 //! wear step below pristine condition and gives the wearer no extra armor.
 use super::{Item, World};
 use crate::{
-    crafting::{Adjustment, Alterations},
+    crafting::{Adjustment, Alterations, GarmentSize},
     ArmorStats,
 };
 
@@ -22,15 +22,68 @@ impl World<'_> {
         let mut current = self.items.alterations.get(&id).copied().unwrap_or_default();
         current.fitted |=
             self.tailoring_enabled() && def.flags.contains("VARSIZE") && def.flags.contains("FIT");
+        if self.garment_sizing_enabled() && current.size.is_none() {
+            current.size = if def.flags.contains("UNDERSIZE") {
+                Some(GarmentSize::Undersize)
+            } else if def.flags.contains("resized_small") {
+                Some(GarmentSize::ResizedSmall)
+            } else if def.flags.contains("OVERSIZE") {
+                Some(GarmentSize::Oversize)
+            } else if def.flags.contains("resized_large") {
+                Some(GarmentSize::ResizedLarge)
+            } else {
+                None
+            };
+        }
         Some(current)
+    }
+
+    /// BN treats only TINY as a different clothing size. SMALL is still
+    /// human-sized for this calculation. Fit precedes the size penalty.
+    fn tiny_wearer(&self) -> bool {
+        self.garment_sizing_enabled()
+            && self.mutations().find_map(|m| m.body_size.as_deref()) == Some("TINY")
+    }
+
+    fn garment_encumbrance(&self, base: u16, a: Alterations) -> u16 {
+        let fitted = if a.fitted {
+            fitted_encumbrance(base)
+        } else {
+            base
+        };
+        fitted.saturating_mul(self.size_multiplier(a))
+    }
+
+    fn size_multiplier(&self, a: Alterations) -> u16 {
+        let small = matches!(
+            a.size,
+            Some(GarmentSize::Undersize | GarmentSize::ResizedSmall)
+        );
+        match (self.tiny_wearer(), small) {
+            (true, false) => 2,
+            (false, true) => 3,
+            _ => 1,
+        }
+    }
+
+    /// Encumbrance penalty for the selected garment and current body.
+    /// An unencumbering layer has no size in BN.
+    pub fn garment_size_multiplier(&self, id: u64) -> Option<u16> {
+        if !self.garment_sizing_enabled()
+            || self.armor_stats(self.instance(id)?.kind)?.encumbrance == 0
+        {
+            return None;
+        }
+        Some(self.size_multiplier(self.garment_adjustments(id)?))
     }
 
     /// Unlike armor_stats, resolves the actual fitted copy before applying
     /// per-limb attack, stamina, encumbrance and handling penalties.
     pub fn armor_instance_stats(&self, id: u64) -> Option<ArmorStats> {
         let mut stats = self.armor_stats(self.instance(id)?.kind)?;
-        if self.tailoring_enabled() && self.garment_adjustments(id)?.fitted {
-            stats.encumbrance = fitted_encumbrance(stats.encumbrance);
+        if self.tailoring_enabled() {
+            stats.encumbrance =
+                self.garment_encumbrance(stats.encumbrance, self.garment_adjustments(id)?);
         }
         Some(stats)
     }
@@ -46,8 +99,13 @@ impl World<'_> {
             && !def.flags.contains("FIT")
             && (matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
                 || self.armor_stats(kind).is_some());
-        (a.fitted || a.reinforced)
+        (a.fitted || a.reinforced || a.size.is_some())
             && !def.count_by_charges
+            && (a.size.is_none()
+                || (self.garment_sizing_enabled()
+                    && matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
+                    && (a.size != Some(GarmentSize::Undersize)
+                        || (def.flags.contains("VARSIZE") && !def.flags.contains("OVERSIZE")))))
             && (!a.fitted || variable)
             && (!a.reinforced
                 || (damage == 0
@@ -89,7 +147,7 @@ impl World<'_> {
     pub(super) fn fit_products(&mut self, ids: &[u64]) {
         let fit = Alterations {
             fitted: true,
-            reinforced: false,
+            ..Alterations::default()
         };
         for &id in ids {
             if self
@@ -108,7 +166,9 @@ impl World<'_> {
         }
         let kind = self.instance(id)?.kind;
         let alterations = self.items.alterations.get(&id).copied().unwrap_or_default();
-        let current = self.armor_instance_stats(id)?.encumbrance;
+        let base = self.armor_stats(kind)?.encumbrance;
+        let effective = self.garment_adjustments(id)?;
+        let current = self.garment_encumbrance(base, effective);
         if !alterations.fitted
             && self.valid_alterations(
                 kind,
@@ -119,7 +179,30 @@ impl World<'_> {
                 },
             )
         {
-            return Some((Adjustment::Refit, current, fitted_encumbrance(current)));
+            let after = self.garment_encumbrance(
+                base,
+                Alterations {
+                    fitted: true,
+                    ..effective
+                },
+            );
+            return Some((Adjustment::Refit, current, after));
+        }
+        let def = self.item_definition(kind)?;
+        if self.garment_sizing_enabled()
+            && base > 0
+            && effective.fitted
+            && !def.flags.contains("OVERSIZE")
+            && !def.flags.contains("UNDERSIZE")
+        {
+            let change = match (self.tiny_wearer(), effective.size) {
+                (true, None) => Some(Adjustment::Downsize),
+                (false, Some(GarmentSize::Undersize)) => Some(Adjustment::Upsize),
+                _ => None,
+            };
+            if let Some(action) = change {
+                return Some((action, current, fitted_encumbrance(base)));
+            }
         }
         if !alterations.reinforced
             && self.valid_alterations(
@@ -151,7 +234,7 @@ impl World<'_> {
             return wear;
         }
         altered.reinforced = false;
-        if !altered.fitted {
+        if !altered.fitted && altered.size.is_none() {
             self.items.alterations.remove(&id);
         }
         wear - 1
