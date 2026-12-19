@@ -164,13 +164,21 @@ impl World<'_> {
                 return false;
             };
             let Some(QuestEvidence::Person {
-                npc, spoken: false, ..
+                npc,
+                spoken: false,
+                ref zone,
+                ..
             }) = q.evidence
             else {
                 return false;
             };
             q.status == QuestStatus::Active
                 && npc == id
+                && (self.mission_variables().is_none()
+                    || (zone == self.active_zone()
+                        && self
+                            .npc(id)
+                            .is_some_and(|n| n.alive() && !n.hostile && n.zone == *zone)))
                 && matches!(
                     self.npc_quest(n.id).map(|d| &d.goal),
                     Some(Goal::Person {
@@ -196,6 +204,9 @@ impl World<'_> {
             return self.agree(giver, id);
         }
         ensure!(self.quest_contact(id), "no message to deliver");
+        let here = self
+            .mission_variables()
+            .map(|_| self.active_zone().to_owned());
         let c = self.community.as_mut().expect("active quest");
         for q in c.state.npcs.iter_mut().filter_map(|n| n.quest.as_mut()) {
             if q.status == QuestStatus::Active
@@ -207,8 +218,11 @@ impl World<'_> {
                     }
                 )
             {
-                if let Some(QuestEvidence::Person { npc, spoken, .. }) = &mut q.evidence {
-                    if *npc == id {
+                if let Some(QuestEvidence::Person {
+                    npc, spoken, zone, ..
+                }) = &mut q.evidence
+                {
+                    if *npc == id && here.as_ref().map_or(true, |h| h == zone) {
                         *spoken = true;
                     }
                 }

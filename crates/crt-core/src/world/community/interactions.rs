@@ -1,5 +1,5 @@
 //! Dialogue, equipment offers, mission conditions and finite barter stock.
-use super::{distance, Duty, Gift, Goal, Quest, QuestStatus, Reputation, World, MAX_STOCK};
+use super::{distance, events::Phase, Duty, Gift, Goal, QuestStatus, Reputation, World, MAX_STOCK};
 use crate::{community::Camp, random::Random, Freshness, MOVES_PER_TURN};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
@@ -177,6 +177,7 @@ impl World<'_> {
                     self.reputation(&faction).is_some_and(|r| r.likes >= 0),
                     "faction distrusts you"
                 );
+                self.recruit(id);
                 self.npc_mut(id).duty = Duty::Follow;
             }
             NpcAction::Guard => self.npc_mut(id).duty = Duty::Guard,
@@ -304,45 +305,51 @@ impl World<'_> {
                 }
                 let now = self.elapsed_moves;
                 let deadline = def.deadline(id, now);
+                if self.mission_variables().is_some() {
+                    report.message.clone_from(&def.events.accepted);
+                }
                 let supplies = def.supplies.clone();
                 self.pay_gifts(&supplies, report)?;
                 let q = self.npc_mut(id).quest.as_mut().expect("offered");
                 q.status = QuestStatus::Active;
                 q.deadline = deadline;
                 q.accepted_at = Some(now);
+                self.mission_event(id, Phase::Accept)?;
                 self.update_objectives()?;
             }
             NpcAction::Complete { skills } => {
                 let q = npc.quest.as_ref().context("no mission")?;
                 ensure!(q.status == QuestStatus::Active, "mission is not active");
                 let kills = q.kills;
-                let native = q.native_uid.is_some();
                 let def = self.npc_quest(id).context("unknown mission")?.clone();
                 self.fulfill(id, &def.goal, &skills, kills >= def.kills)?;
                 if matches!(def.goal, Goal::Assignment(_)) {
                     self.finish_field(id)?;
                 }
                 self.pay_gifts(&def.rewards, report)?;
+                self.mission_event(id, Phase::Report)?;
+                self.npc_mut(id).earn(def.value)?;
+                self.complete_mission(id, &def);
                 report.message = def.success;
                 report.completed = Some(def.id.clone());
                 report.learned = def.recipes;
                 let c = self.community.as_mut().expect("enabled");
                 c.state.recipes.extend(report.learned.iter().cloned());
-                let next = def.followup.filter(|id| c.data.missions().contains_key(id));
-                let n = self.npc_mut(id);
-                n.earn(def.value)?;
-                n.completed.insert(def.id);
-                if let Some(followup) = next.filter(|id| !native && !n.completed.contains(id)) {
-                    n.quest = Some(Quest::offered(followup));
-                } else {
-                    n.quest.as_mut().expect("active").status = QuestStatus::Completed;
-                }
                 self.earn_trust(id, 5);
             }
             NpcAction::Abandon => {
+                let mut lethal = false;
+                if self.mission_variables().is_some() {
+                    let def = self.npc_quest(id).context("unknown mission")?;
+                    report.message.clone_from(&def.events.failure);
+                    lethal = def.events.lethal_failure;
+                }
                 let q = self.npc_mut(id).quest.as_mut().context("no mission")?;
                 ensure!(q.status == QuestStatus::Active, "mission is not active");
                 q.status = QuestStatus::Failed;
+                if lethal {
+                    self.hurt_npc(id, u16::MAX);
+                }
                 self.earn_trust(id, -3);
             }
         }

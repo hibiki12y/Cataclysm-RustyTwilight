@@ -2110,6 +2110,9 @@ fn report(game: &Mission) -> serde_json::Value {
                 .filter_map(|npc| Some((&npc.faction, game.world.reputation(&npc.faction)?)))
                 .collect::<std::collections::BTreeMap<_, _>>());
             result["community_report"] = json!(game.community_report());
+            if let Some(variables) = game.world.mission_variables() {
+                result["mission_variables"] = json!(variables);
+            }
             result["community_recipes"] = json!(game.world.community_recipes().collect::<Vec<_>>());
         }
         if let Some(grid) = game.world.grid() {

@@ -44,6 +44,10 @@ fn report() -> NpcAction {
 }
 
 fn trip(id: &str) -> (World<'static>, Building<'static>, World<'static>) {
+    trip_with_rules(id, false)
+}
+
+fn trip_with_rules(id: &str, events: bool) -> (World<'static>, Building<'static>, World<'static>) {
     let d = data();
     let (rules, owner) = d
         .data
@@ -53,7 +57,10 @@ fn trip(id: &str) -> (World<'static>, Building<'static>, World<'static>) {
         .unwrap();
     let building =
         Building::assignment(&d.data, &d.maps, &d.sites, &rules.missions()[id], 42).unwrap();
-    let start = base(&rules, &owner);
+    let mut start = base(&rules, &owner);
+    if events {
+        start.enable_mission_events(None).unwrap();
+    }
     let mut world = start.clone();
     let supply = world.interact_npc(1, NpcAction::Accept).unwrap();
     assert!(world.interact_npc(1, report()).is_err());
@@ -318,4 +325,129 @@ fn a_second_blank_drive_does_not_contain_the_download() {
         Outcome::PickedUp(_)
     ));
     assert!(w.quest_ready(1));
+}
+
+/// Check each real field contact. No one can agree from a parked zone.
+/// The original giver applies the reward counters only after a report.
+#[test]
+fn mission_events_require_bound_contacts_and_keep_reported_flags() {
+    const HAPPINESS: &str = "npctalk_var_counter_refugee_center_refugee_happiness";
+    for (id, key, expected) in [
+        (
+            "MISSION_BEGGAR_2_PERMISSION",
+            "npctalk_var_mission_Dave_Permission",
+            "yes",
+        ),
+        (
+            "MISSION_REFUGEE_Boris_CLEANUP",
+            "npctalk_var_mission_cleanup_promises_Boris_mission_1",
+            "5",
+        ),
+        (
+            "MISSION_FREE_MERCHANTS_HUB_DELIVERY_1",
+            "npctalk_var_dialogue_intercom_completed_free_merchants_hub_delivery_1",
+            "yes",
+        ),
+    ] {
+        let (mut w, b, initial) = trip_with_rules(id, true);
+        let Some(FieldProgress::Dialogue { residents, .. }) = w.field_progress(1).cloned() else {
+            panic!()
+        };
+        let contact = residents[0];
+        assert!(w.quest_contact(contact));
+        w.npc_mut(contact).zone = "valley".into();
+        assert!(!w.quest_contact(contact));
+        w.npc_mut(contact).zone = "east".into();
+        solve(&mut w);
+        assert!(w.quest_ready(1));
+        let vars = w.mission_variables().unwrap();
+        assert_eq!(vars.player[key], expected);
+        assert!(!vars.player.contains_key(HAPPINESS));
+        if expected == "5" {
+            assert_eq!(vars.residents.len(), 5);
+            for npc in &residents[..5] {
+                assert_eq!(
+                    vars.residents[npc]["npctalk_var_mission_Boris_mission_1_cleanup_asked"],
+                    "yes"
+                );
+            }
+        }
+        let mut w = restore(&w, &b, &initial);
+        w.enter_zone("valley", None).unwrap();
+        w.populate_residents(None, 42).unwrap();
+        w.interact_npc(1, report()).unwrap();
+        let mut w = restore(&w, &b, &initial);
+        let vars = &w.mission_variables().unwrap().player;
+        match id {
+            "MISSION_BEGGAR_2_PERMISSION" => {
+                assert_eq!(vars[HAPPINESS], "1");
+                assert_eq!(vars["npctalk_var_dave_castle_stage"], "1");
+            }
+            "MISSION_REFUGEE_Boris_CLEANUP" => {
+                assert_eq!(vars[HAPPINESS], "3");
+                assert_eq!(
+                    w.npc_quest(1).unwrap().id,
+                    "MISSION_REFUGEE_Boris_WORKSPACE"
+                );
+            }
+            _ => assert!(!w.instances().any(|it| w.item_id(it.kind) == "fema_data")),
+        }
+        let before = w.mission_variables().unwrap().clone();
+        assert!(w.interact_npc(1, report()).is_err());
+        assert_eq!(w.mission_variables().unwrap(), &before);
+    }
+}
+
+/// The radio quest assigns a return trip automatically. The escort must
+/// wait for a real Hub section before releasing the player and granting favor.
+#[test]
+fn mission_events_radio_report_assigns_the_real_hub_and_releases_the_escort() {
+    let (mut w, b, initial) = trip_with_rules("MISSION_ROBOFAC_MERC_1_RADIO", true);
+    assert_eq!(w.npc(1).unwrap().duty, Duty::Follow);
+    assert_eq!(
+        w.mission_variables().unwrap().residents[&1]
+            ["npctalk_var_general_robofac_merc_1_temporal_follower"],
+        "yes"
+    );
+    solve(&mut w);
+    let giver = w.npc(1).unwrap().position;
+    approach(&mut w, giver);
+    let now = w.elapsed_moves();
+    w.interact_npc(1, report()).unwrap();
+    let mut w = restore(&w, &b, &initial);
+    let q = w.npc(1).unwrap().quest.as_ref().unwrap();
+    assert_eq!(q.id, "MISSION_ROBOFAC_MERC_1_RETURN_TO_HUB");
+    assert_eq!(q.status, QuestStatus::Active);
+    assert_eq!(q.accepted_at, Some(now));
+    assert!(w.interact_npc(1, NpcAction::Accept).is_err());
+    assert!(w.interact_npc(1, report()).is_err());
+    let d = data();
+    let hub = Building::quest_section(&d.data, &d.maps, "robofachq_surface_entrance", 42).unwrap();
+    w.enter_zone_at(
+        "hub",
+        Some(hub.fresh(0).unwrap()),
+        hub.gate(Direction::West).unwrap(),
+    )
+    .unwrap();
+    w.populate_residents(hub.sections(0), 42).unwrap();
+    assert!(w.quest_ready(1));
+    let at = w.npc(1).unwrap().position;
+    approach(&mut w, at);
+    w.interact_npc(1, report()).unwrap();
+    assert_eq!(w.npc(1).unwrap().duty, Duty::Guard);
+    let vars = w.mission_variables().unwrap();
+    assert_eq!(
+        vars.player["npctalk_var_favor_owed_to_u_robofac_merc_1_favor"],
+        "1"
+    );
+    assert!(!vars.residents.contains_key(&1));
+    let mut copy = initial;
+    copy.restore_snapshot(&w.snapshot().unwrap(), |zone| match zone {
+        "east" => b.fresh(0),
+        "hub" => hub.fresh(0),
+        _ => unreachable!(),
+    })
+    .unwrap();
+    assert!(copy.interact_npc(1, report()).is_err());
+    assert_eq!(copy.mission_variables(), Some(vars));
 }

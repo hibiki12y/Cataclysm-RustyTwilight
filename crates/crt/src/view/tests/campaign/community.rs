@@ -247,3 +247,30 @@ fn resident_webs_are_visible_only_on_the_selected_neighbor() {
         assert!(!screen.contains(lang.text("거미줄", "Webbed")), "{screen}");
     });
 }
+
+/// Read the real BN inquiry and failure via paid actions and the ordinary
+/// menu. Opening and scrolling the conversation must never reapply a phase.
+#[test]
+fn mission_events_select_the_current_dialogue_stage() {
+    let mut session = neighbors(&["NPC_evac_shelter_survivor"]);
+    session.mission.world.enable_mission_events(None).unwrap();
+    let script = session.mission.world.npc_quest(1).unwrap().events.clone();
+    session.replay("\"a.\"m").unwrap();
+    assert_eq!(
+        session.mission.community_report().unwrap().message,
+        script.accepted
+    );
+    screens(&session, |_, screen| {
+        assert!(screen.contains("Got those cattail stalks yet?"), "{screen}")
+    });
+    assert_eq!(session.mission.world.elapsed_moves(), 100);
+    session.replay("x.\"m").unwrap();
+    assert_eq!(
+        session.mission.community_report().unwrap().message,
+        script.failure
+    );
+    screens(&session, |_, screen| {
+        assert!(screen.contains(&script.failure), "{screen}")
+    });
+    assert_eq!(session.mission.world.elapsed_moves(), 200);
+}

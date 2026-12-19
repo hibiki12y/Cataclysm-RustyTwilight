@@ -624,6 +624,9 @@ impl Start<'_> {
                 } else {
                     game.start_community(data, self.quest_giver, self.quest_id)?;
                 }
+                if self.campaign_rules >= CampaignRules::MissionEvents {
+                    game.world.enable_mission_events(self.bn_import)?;
+                }
             }
             if self.wandering_hordes {
                 game.world.enable_hordes()?;

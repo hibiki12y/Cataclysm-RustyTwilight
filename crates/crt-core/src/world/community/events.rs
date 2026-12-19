@@ -1,0 +1,362 @@
+//! BN assignment and report hooks run inside the same staged operation as
+//! the item exchange. The source journal is read only, including its uids.
+mod definition;
+mod restore;
+use super::{
+    CommunityCatalog, Duty, Goal, MissionDefinition, Npc, Objective, Quest, QuestStatus, World,
+};
+use crate::{fingerprint::Fingerprint, BnSave};
+use anyhow::{bail, ensure, Context, Result};
+pub use definition::MissionEvents;
+use definition::{Change, Effect};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Values = BTreeMap<String, String>;
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub(in crate::world) struct Origin {
+    pub player: Values,
+    pub residents: BTreeMap<String, Values>,
+    pub followups: BTreeMap<i32, String>,
+    pub reserved: BTreeMap<String, BTreeSet<String>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MissionVariables {
+    pub player: Values,
+    pub residents: BTreeMap<u32, Values>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EventState {
+    rules: u64,
+    pub(super) variables: MissionVariables,
+    allies: BTreeSet<u32>,
+    history: Vec<Step>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Step {
+    at: u64,
+    giver: u32,
+    uid: Option<i32>,
+    mission: String,
+    phase: Phase,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Phase {
+    Accept,
+    Report,
+    Contact(u32),
+    Recruit,
+}
+
+const BORIS: &str = "npctalk_var_mission_cleanup_promises_Boris_mission_1";
+const ASKED: &str = "npctalk_var_mission_Boris_mission_1_cleanup_asked";
+const DAVE: &str = "npctalk_var_mission_Dave_Permission";
+const DELIVERY: &str = "npctalk_var_dialogue_intercom_completed_free_merchants_hub_delivery_1";
+
+fn change_value(vars: &mut Values, key: &str, change: &Change) -> Result<()> {
+    match change {
+        Change::Set(value) => {
+            vars.insert(key.into(), value.clone());
+        }
+        Change::Remove => {
+            vars.remove(key);
+        }
+        Change::Adjust(by) => {
+            let old = vars
+                .get(key)
+                .filter(|v| !v.is_empty())
+                .map_or(Ok(0), |s| s.parse::<i32>())?;
+            let next = old
+                .checked_add(*by)
+                .context("mission counter out of range")?;
+            vars.insert(key.into(), next.to_string());
+        }
+    }
+    Ok(())
+}
+
+impl MissionVariables {
+    pub(super) fn satisfied(&self, variable: &str, required: u16) -> bool {
+        match variable {
+            "Boris_mission_1" => self
+                .player
+                .get(BORIS)
+                .and_then(|s| s.parse::<i32>().ok())
+                .is_some_and(|n| n >= i32::from(required)),
+            "Dave_Permission" => self.player.get(DAVE).is_some_and(|v| v == "yes"),
+            "completed_free_merchants_hub_delivery_1" => {
+                self.player.get(DELIVERY).is_some_and(|v| v == "yes")
+            }
+            _ => false,
+        }
+    }
+    fn contact(&mut self, def: &MissionDefinition, id: u32) -> Result<()> {
+        let Goal::Assignment(task) = &def.goal else {
+            bail!("not a dialogue task")
+        };
+        let Objective::Dialogue {
+            variable, required, ..
+        } = &task.action
+        else {
+            bail!("not a dialogue task")
+        };
+        ensure!(
+            !self.satisfied(variable, *required),
+            "mission dialogue already resolved"
+        );
+        match variable.as_str() {
+            "Boris_mission_1" => {
+                let flags = self.residents.entry(id).or_default();
+                ensure!(
+                    !flags.get(ASKED).is_some_and(|s| s == "yes"),
+                    "already asked"
+                );
+                flags.insert(ASKED.into(), "yes".into());
+                change_value(&mut self.player, BORIS, &Change::Adjust(1))?;
+            }
+            "Dave_Permission" => {
+                self.player.insert(DAVE.into(), "yes".into());
+            }
+            "completed_free_merchants_hub_delivery_1" => {
+                self.player.insert(DELIVERY.into(), "yes".into());
+            }
+            _ => bail!("unknown dialogue variable"),
+        }
+        Ok(())
+    }
+}
+
+impl EventState {
+    fn apply(&mut self, id: u32, phase: Phase, def: &MissionDefinition) -> Result<Option<Duty>> {
+        let script = match phase {
+            Phase::Accept => &def.events.start,
+            Phase::Report => &def.events.end,
+            Phase::Contact(npc) => {
+                self.variables.contact(def, npc)?;
+                return Ok(None);
+            }
+            Phase::Recruit => unreachable!("manual recruitment"),
+        };
+        let mut duty = None;
+        for effect in script {
+            match effect {
+                Effect::Variable { npc, key, change } => {
+                    let vars = if *npc {
+                        self.variables.residents.entry(id).or_default()
+                    } else {
+                        &mut self.variables.player
+                    };
+                    change_value(vars, key, change)?;
+                    if *npc && vars.is_empty() {
+                        self.variables.residents.remove(&id);
+                    }
+                }
+                Effect::Follow => {
+                    self.allies.insert(id);
+                    duty = Some(Duty::Follow);
+                }
+                Effect::FollowOnly => duty = Some(Duty::Follow),
+                Effect::Guard => duty = Some(Duty::Guard),
+                Effect::StopFollowing if !self.allies.contains(&id) => duty = Some(Duty::Guard),
+                Effect::StopGuard if self.allies.contains(&id) => duty = Some(Duty::Follow),
+                _ => {}
+            }
+        }
+        Ok(duty)
+    }
+}
+
+impl World<'_> {
+    /// Enable after populating the native floors. Existing assignments have
+    /// already run their start hooks in BN and must retain the saved values.
+    pub fn enable_mission_events(&mut self, save: Option<&BnSave>) -> Result<()> {
+        let c = self.community.as_mut().context("community disabled")?;
+        ensure!(
+            self.elapsed_moves == 0 && c.state.events.is_none(),
+            "mission events require a new campaign"
+        );
+        let origin = save.and_then(BnSave::mission_origin).unwrap_or_default();
+        let mut hash = Fingerprint::new();
+        hash.record(&origin)?;
+        for (id, def) in c.data.missions() {
+            hash.record(&(id, &def.events))?;
+        }
+        let mut events = EventState {
+            rules: hash.finish(),
+            variables: MissionVariables {
+                player: origin.player.clone(),
+                residents: BTreeMap::new(),
+            },
+            allies: BTreeSet::new(),
+            history: Vec::new(),
+        };
+        for n in &c.state.npcs {
+            if let Some(flags) = origin.residents.get(&n.template) {
+                events.variables.residents.insert(n.id, flags.clone());
+            }
+            if n.native_contact.as_ref().is_some_and(|r| r.follower) {
+                events.allies.insert(n.id);
+            }
+        }
+        c.state.events = Some(events);
+        c.origin = Some(std::sync::Arc::new(origin));
+        Ok(())
+    }
+
+    pub fn mission_variables(&self) -> Option<&MissionVariables> {
+        Some(&self.community.as_ref()?.state.events.as_ref()?.variables)
+    }
+
+    /// Completed local chains can replace the current slot immediately.
+    /// Resolve a prior response from the catalog without replaying a hook.
+    pub fn mission_definition(&self, id: &str) -> Option<&MissionDefinition> {
+        self.community.as_ref()?.data.missions().get(id)
+    }
+
+    pub(super) fn recruit(&mut self, id: u32) {
+        let c = self.community.as_mut().expect("community");
+        if let Some(s) = &mut c.state.events {
+            if s.allies.insert(id) {
+                s.history.push(Step {
+                    at: self.elapsed_moves,
+                    giver: id,
+                    uid: None,
+                    mission: String::new(),
+                    phase: Phase::Recruit,
+                });
+            }
+        }
+    }
+
+    pub(super) fn mission_event(&mut self, id: u32, phase: Phase) -> Result<()> {
+        let c = self.community.as_mut().expect("community");
+        let Some(s) = &mut c.state.events else {
+            return Ok(());
+        };
+        let n = &mut c.state.npcs[id as usize - 1];
+        let q = n.quest.as_ref().context("missing mission")?;
+        let def = &c.data.missions()[&q.id];
+        let duty = s.apply(id, phase, def)?;
+        s.history.push(Step {
+            at: self.elapsed_moves,
+            giver: id,
+            uid: q.native_uid,
+            mission: q.id.clone(),
+            phase,
+        });
+        if let Some(next) = duty {
+            ensure!(
+                next == Duty::Follow || !self.is_vehicle_passenger(id),
+                "leave the vehicle before guarding"
+            );
+            self.npc_mut(id).duty = next;
+        }
+        Ok(())
+    }
+
+    pub(super) fn complete_mission(&mut self, id: u32, def: &MissionDefinition) {
+        let c = self.community.as_mut().expect("community");
+        finish(
+            &mut c.state.npcs[id as usize - 1],
+            def,
+            &c.data,
+            c.origin.as_deref(),
+            self.elapsed_moves,
+        );
+    }
+}
+
+impl MissionDefinition {
+    /// Resolve the supported BN add_mission form. An immediate return trip
+    /// has no second payment, extra supplies, timed hooks or new NPC target.
+    pub fn assigned_visit<'a>(&self, catalog: &'a CommunityCatalog) -> Option<&'a Self> {
+        let next = catalog.missions().get(self.events.add_mission.as_ref()?)?;
+        (self.followup.is_none()
+            && matches!(self.goal, Goal::Assignment(_))
+            && matches!(next.goal, Goal::Visit(_))
+            && next.supplies.is_empty()
+            && next.events.start.is_empty()
+            && next.deadline_days.is_none())
+        .then_some(next)
+    }
+}
+
+pub(in crate::world) fn local_goal(goal: &Goal) -> bool {
+    match goal {
+        Goal::Item { .. }
+        | Goal::ItemGroup { .. }
+        | Goal::Days(_)
+        | Goal::Skill { .. }
+        | Goal::KillType(_)
+        | Goal::KillSpecies(_) => true,
+        Goal::All(goals) | Goal::Any(goals) => !goals.is_empty() && goals.iter().all(local_goal),
+        _ => false,
+    }
+}
+
+fn finish(
+    n: &mut Npc,
+    def: &MissionDefinition,
+    catalog: &CommunityCatalog,
+    origin: Option<&Origin>,
+    now: u64,
+) {
+    let q = n.quest.as_mut().expect("active mission");
+    q.status = QuestStatus::Completed;
+    n.completed.insert(q.id.clone());
+    let native = q.native_uid.is_some() || n.native_contact.is_some();
+    if !native && origin.is_some() {
+        if let Some(next) = def
+            .assigned_visit(catalog)
+            .filter(|d| !n.completed.contains(&d.id))
+        {
+            // BN add_mission assigns the new job immediately, even though
+            // ordinary followup only reserves it for a later conversation.
+            let mut assigned = Quest::offered(next.id.clone());
+            assigned.accepted_at = Some(now);
+            assigned.status = QuestStatus::Active;
+            n.quest = Some(assigned);
+            return;
+        }
+    }
+    let Some(next) = def
+        .followup
+        .as_ref()
+        .and_then(|id| catalog.missions().get(id))
+    else {
+        return;
+    };
+    if n.completed.contains(&next.id) {
+        return;
+    }
+    if !native {
+        n.quest = Some(Quest::offered(next.id.clone()));
+        return;
+    }
+    let Some(origin) = origin else { return };
+    // An explicit MISSION_NULL or a changed native link supersedes the
+    // template. Never replace a source slot, or duplicate its journal entry.
+    if q.native_uid
+        .and_then(|uid| origin.followups.get(&uid))
+        .is_some_and(|id| id != &next.id)
+        || !local_goal(&next.goal)
+        || next.events.world_target
+        || origin
+            .reserved
+            .get(&n.template)
+            .is_some_and(|set| set.contains(&next.id))
+        || n.quests().any(|q| q.id == next.id)
+    {
+        return;
+    }
+    n.other_quests.push(Quest::offered(next.id.clone()));
+}

@@ -264,12 +264,27 @@ impl World<'_> {
 
     pub(super) fn field_contact(&self, npc: u32) -> Option<u32> {
         let (id, t) = self.active_field()?;
-        let Objective::Dialogue { required, .. } = t.action else {
+        let Objective::Dialogue {
+            required,
+            ref variable,
+            ..
+        } = t.action
+        else {
             return None;
         };
         let FieldProgress::Dialogue { residents, agreed } = self.field_progress(id)? else {
             return None;
         };
+        if let Some(vars) = self.mission_variables() {
+            let contact = self.npc(npc)?;
+            if contact.zone != self.active_zone()
+                || !contact.alive()
+                || contact.hostile
+                || vars.satisfied(variable, required)
+            {
+                return None;
+            }
+        }
         (agreed.len() < usize::from(required) && residents.contains(&npc) && !agreed.contains(&npc))
             .then_some(id)
     }
@@ -291,7 +306,7 @@ impl World<'_> {
             bail!("unknown mission contact")
         };
         ensure!(agreed.insert(npc), "already agreed");
-        Ok(())
+        self.mission_event(id, super::events::Phase::Contact(npc))
     }
 
     /// A terminal, a marked animal and a peaceful assassination target
@@ -404,8 +419,17 @@ impl World<'_> {
             (Objective::Eliminate { .. }, FieldProgress::Eliminate { npc, .. }) => {
                 resident(saved, *npc).is_some_and(|n| !n.alive())
             }
-            (Objective::Dialogue { required, .. }, FieldProgress::Dialogue { agreed, .. }) => {
+            (
+                Objective::Dialogue {
+                    variable, required, ..
+                },
+                FieldProgress::Dialogue { agreed, .. },
+            ) => {
                 agreed.len() >= usize::from(*required)
+                    && saved
+                        .events
+                        .as_ref()
+                        .map_or(true, |s| s.variables.satisfied(variable, *required))
             }
             (Objective::Terminal { item, .. }, FieldProgress::Terminal { download: Some(id) }) => {
                 Some(id.file.as_str()) == item.as_deref()

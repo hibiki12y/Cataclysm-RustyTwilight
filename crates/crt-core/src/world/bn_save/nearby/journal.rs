@@ -122,6 +122,10 @@ struct Record {
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct Journal {
     avatar: Avatar,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    dialogue: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    npc_dialogue: BTreeMap<i32, BTreeMap<String, String>>,
     contacts: BTreeMap<i32, Contact>,
     factions: BTreeMap<String, Reputation>,
     records: BTreeMap<i32, Record>,
@@ -129,18 +133,32 @@ pub(in crate::world) struct Journal {
     turn: u32,
 }
 
-fn local(goal: &Goal) -> bool {
-    match goal {
-        Goal::Item { .. }
-        | Goal::ItemGroup { .. }
-        | Goal::Skill { .. }
-        | Goal::Days(_)
-        | Goal::KillType(_)
-        | Goal::KillSpecies(_) => true,
-        Goal::All(goals) | Goal::Any(goals) => !goals.is_empty() && goals.iter().all(local),
-        _ => false,
+fn dialogue(actor: &Value) -> Result<BTreeMap<String, String>> {
+    let mut result = BTreeMap::new();
+    if let Some(values) = actor.get("values") {
+        for (key, value) in values.as_object().context("invalid BN actor values")? {
+            if key.starts_with("npctalk_var_") {
+                result.insert(key.clone(), String::deserialize(value)?);
+            }
+        }
     }
+    validate_dialogue(&result)?;
+    Ok(result)
 }
+
+fn validate_dialogue(values: &BTreeMap<String, String>) -> Result<()> {
+    ensure!(
+        values.len() <= MAX_RECORDS
+            && values.iter().all(|(k, v)| k.starts_with("npctalk_var_")
+                && valid_id(k)
+                && v.len() <= 4096
+                && !v.chars().any(char::is_control)),
+        "invalid BN dialogue variables"
+    );
+    Ok(())
+}
+
+use crate::community::events::local_goal;
 
 impl Record {
     fn remaining(&self, journal: &Journal) -> Option<u64> {
@@ -161,7 +179,7 @@ impl Record {
         {
             return Some("world target or scripted progress");
         }
-        let Some(def) = def.filter(|d| local(&d.goal)) else {
+        let Some(def) = def.filter(|d| local_goal(&d.goal)) else {
             return Some("unsupported objective");
         };
         if self.status == Active {
@@ -206,6 +224,7 @@ impl Journal {
         ensure!(start <= i64::from(turn), "invalid BN calendar start");
         Ok(Self {
             avatar,
+            dialogue: dialogue(&root["player"])?,
             start,
             turn,
             ..Self::default()
@@ -214,6 +233,10 @@ impl Journal {
 
     pub(super) fn contact(&mut self, id: i32, npc: &Value) -> Result<()> {
         let mut c = Contact::deserialize(&npc["chatbin"])?;
+        let values = dialogue(npc)?;
+        if !values.is_empty() {
+            self.npc_dialogue.insert(id, values);
+        }
         c.mission_selected = c.mission_selected.filter(|&uid| uid != -1);
         c.opinion = npc
             .get("op_of_u")
@@ -367,7 +390,9 @@ impl Journal {
                 }
             } else if let Some(d) = def {
                 if d.followup.is_some() {
-                    inv.warnings.insert("Only follow-up missions already offered by a local BN resident are available.".into());
+                    inv.warnings.insert(
+                        "BN follow-ups requiring new world targets are unavailable.".into(),
+                    );
                 }
                 if status == Active && d.kills != 0 {
                     let total = kills
@@ -392,7 +417,7 @@ impl Journal {
         }
         ensure!(wanted.is_empty(), "unknown BN mission id");
         if self.records.values().any(|row| row.read_only.is_none()) {
-            inv.warnings.insert("Local missions use CRT item, skill, time and kill checks. Scripted BN start, success and failure effects do not run.".into());
+            inv.warnings.insert("Local missions use CRT item, skill, time and kill checks. Some BN scripts, including map changes, traits and animal rewards, are unavailable.".into());
         }
         for (&giver, contact) in &mut self.contacts {
             if contact.mission_selected.is_some_and(|uid| {
@@ -420,6 +445,14 @@ impl Journal {
 
     pub(in crate::world::bn_save) fn validate(&self, save: &BnSave) -> Result<()> {
         self.avatar.validate()?;
+        validate_dialogue(&self.dialogue)?;
+        for (id, values) in &self.npc_dialogue {
+            ensure!(
+                self.contacts.contains_key(id) && !values.is_empty(),
+                "invalid BN dialogue owner"
+            );
+            validate_dialogue(values)?;
+        }
         ensure!(
             self.turn == save.turn
                 && self.start <= i64::from(self.turn)
@@ -574,6 +607,31 @@ impl Journal {
 }
 
 impl BnSave {
+    pub(in crate::world) fn mission_origin(&self) -> Option<crate::community::events::Origin> {
+        let journal = self.missions.as_ref()?;
+        let mut origin = crate::community::events::Origin {
+            player: journal.dialogue.clone(),
+            ..Default::default()
+        };
+        for (id, values) in &journal.npc_dialogue {
+            origin
+                .residents
+                .insert(format!("bn_resident_{id}"), values.clone());
+        }
+        for (&uid, row) in &journal.records {
+            let t = &row.terms;
+            if let Some(next) = &t.follow_up {
+                origin.followups.insert(uid, next.clone());
+            }
+            origin
+                .reserved
+                .entry(format!("bn_resident_{}", t.npc_id))
+                .or_default()
+                .insert(t.type_id.clone());
+        }
+        Some(origin)
+    }
+
     pub fn includes_missions(&self) -> bool {
         self.missions.is_some()
     }

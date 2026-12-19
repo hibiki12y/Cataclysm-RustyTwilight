@@ -736,3 +736,128 @@ fn recruitment_requires_the_marked_ally() {
     );
     assert!(restored.interact_npc(1, complete()).is_err());
 }
+
+/// Count decoded dialogue and event branches in the actual definitions.
+/// A mod changing only the hooks must invalidate new event-enabled saves.
+#[test]
+fn mission_events_are_separate_from_the_legacy_fingerprint() {
+    let defs = checkout().2.missions();
+    assert_eq!(
+        defs.values()
+            .filter(|m| m.events.has_variable_effects())
+            .count(),
+        39
+    );
+    assert_eq!(
+        defs.values()
+            .filter(|m| !m.events.accepted.is_empty()
+                && !m.events.inquire.is_empty()
+                && !m.events.failure.is_empty())
+            .count(),
+        163
+    );
+    let rule = |value: &str| {
+        custom(
+            json!({"type":"mission_definition","id":"job","value":2,"goal":"MGOAL_FIND_ITEM","item":"rock",
+        "start":{"effect":[{"npc_add_var":"promise","type":"mission","value":value}, {"u_adjust_var":"visits","adjustment":1}]},
+        "end":{"effect":[{"npc_lose_var":"promise","type":"mission"},{"u_adjust_var":"visits","adjustment":-1}]}}),
+        )
+    };
+    let make = |value: &str, enabled: bool| {
+        let mut w = blank(&checkout().0);
+        w.enable_community(&rule(value)).unwrap();
+        if enabled {
+            w.enable_mission_events(None).unwrap();
+        }
+        w.spawn_npc("guardian", p(1)).unwrap();
+        w
+    };
+    let old = make("yes", false);
+    assert_eq!(bytes(&old), bytes(&make("no", false)));
+    let mut w = make("yes", true);
+    w.interact_npc(1, NpcAction::Accept).unwrap();
+    let before = bytes(&w);
+    assert!(w.interact_npc(1, NpcAction::Accept).is_err());
+    assert!(w.interact_npc(1, complete()).is_err());
+    assert_eq!(bytes(&w), before);
+    assert_eq!(
+        w.mission_variables().unwrap().residents[&1]["npctalk_var_mission_promise"],
+        "yes"
+    );
+    assert_eq!(
+        w.mission_variables().unwrap().player["npctalk_var_visits"],
+        "1"
+    );
+    assert!(make("no", true)
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
+    assert!(make("yes", false)
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
+    w.place_single_by_id(p(1), "rock").unwrap();
+    w.interact_npc(1, complete()).unwrap();
+    let mut copy = make("yes", true);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        copy.mission_variables().unwrap().player["npctalk_var_visits"],
+        "0"
+    );
+    assert!(copy.mission_variables().unwrap().residents.is_empty());
+}
+
+/// Run the real temporary escort script through hand-in, including a
+/// permanent volunteer who must remain a follower after the trip.
+#[test]
+fn mission_events_end_only_temporary_following() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json/npcs/missiondef.json");
+    let rows: Vec<Value> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let real = rows
+        .into_iter()
+        .find(|r| r["id"] == "MISSION_REACH_FARM_HOUSE")
+        .unwrap();
+    let (data, maps, _) = checkout();
+    let defs=CommunityCatalog::from_json(&json!([
+        {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+        {"type":"npc_class","id":"helper","name":"helper"},
+        {"type":"npc","id":"guardian","class":"helper","faction":"camp","mission_offered":real["id"]},
+        {"type":"mapgen","om_terrain":real["destination"],"object":{}},real
+    ]).to_string()).unwrap();
+    let floor = maps.build(data, "farm_2", 42).unwrap();
+    let here = (0..floor.height())
+        .flat_map(|y| (0..floor.width() - 1).map(move |x| Point { x, y }))
+        .find(|p| {
+            floor.standing_cost(*p).is_some()
+                && floor.standing_cost(p.neighbor(East).unwrap()).is_some()
+        })
+        .unwrap();
+    let make = || {
+        let mut w = World::new(floor.clone(), here).unwrap();
+        w.enable_community(&defs).unwrap();
+        w.spawn_npc("guardian", here.neighbor(East).unwrap())
+            .unwrap();
+        w.enable_mission_events(None).unwrap();
+        w
+    };
+    for permanent in [true, false] {
+        let mut w = make();
+        if permanent {
+            w.interact_npc(1, NpcAction::Follow).unwrap();
+        }
+        let acceptance = w.interact_npc(1, NpcAction::Accept).unwrap();
+        assert!(acceptance.message.starts_with("Thank you"));
+        assert_eq!(w.npc(1).unwrap().duty, Duty::Follow);
+        let mut copy = make();
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert!(copy
+            .interact_npc(1, complete())
+            .unwrap()
+            .message
+            .contains("adventuring"));
+        assert_eq!(
+            copy.npc(1).unwrap().duty,
+            if permanent { Duty::Follow } else { Duty::Guard }
+        );
+    }
+}

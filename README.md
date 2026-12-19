@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.95.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.96.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1055,6 +1055,18 @@ cargo run --quiet --locked -- --load clinic-v095.json --replay '!;3![i'
 
 Resume and press **!** to take one tablet. Take a strong antibiotic from pack 3, return downstairs and press **I** to check your condition. One dose remains in each pack. The tapeworm is gone and food poisoning has 16 seconds left.
 
+## Deliver bandages to Uyen and accept the next job
+
+Generate the sample BN saves, then talk to Uyen. The first command saves just before you confirm the hand-in.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/followup/test.sav --seed 42 --replay '"c' --save uyen-v096.json
+cargo run --quiet --locked -- --load uyen-v096.json --replay '."na.'
+cargo run --quiet --locked -- --mission-info MISSION_REFUGEE_Uyen_2
+```
+
+Press **.** to deliver the bandages and talk to Uyen again. Press **N** to select the new job, then **A** and **.** to accept it. The original job keeps its ID of 7. Refugee happiness rises from 5 to 6.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -1546,7 +1558,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.95.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.96.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

@@ -149,7 +149,13 @@ impl World<'_> {
                 {
                     break;
                 }
-                expected = def.followup.as_ref();
+                expected = if saved.events.is_some() {
+                    def.assigned_visit(data)
+                        .map(|d| &d.id)
+                        .or(def.followup.as_ref())
+                } else {
+                    def.followup.as_ref()
+                };
             }
             ensure!(
                 finished.len() == n.completed.len() && expected == n.quest.as_ref().map(|q| &q.id),
@@ -203,6 +209,7 @@ impl World<'_> {
                 "invalid camp"
             );
         }
+        saved.validate_events(community, self.elapsed_moves)?;
         self.community.as_mut().expect("enabled").state = saved.clone();
         Ok(())
     }
@@ -221,7 +228,7 @@ impl World<'_> {
         use QuestStatus::*;
         let data = &self.community.as_ref().expect("enabled").data;
         ensure!(
-            current.quest.is_some() && current.other_quests.len() == source.other_quests.len(),
+            current.quest.is_some() && current.other_quests.len() >= source.other_quests.len(),
             "missing BN mission instance"
         );
         let mut completed = std::collections::BTreeSet::new();
@@ -261,6 +268,28 @@ impl World<'_> {
                 }
                 _ => ensure!(q == start, "changed BN mission history"),
             }
+            if q.status == Completed {
+                completed.insert(q.id.clone());
+                recipes.extend(def.recipes.iter().cloned());
+            }
+        }
+        // Extra local slots must be reachable by replaying the source
+        // transitions. The event validator checks their exact order and clock.
+        for q in current.quests().skip(source.quests().count()) {
+            let def = data.missions().get(&q.id).context("unknown BN follow-up")?;
+            ensure!(
+                self.mission_variables().is_some()
+                    && q.native_uid.is_none()
+                    && q.evidence.is_none()
+                    && q.kills <= self.kills
+                    && q.kills <= def.kills
+                    && (q.status != Offered || q.kills == 0)
+                    && (q.status != Active
+                        || (current.alive()
+                            && q.deadline.map_or(true, |end| end >= self.elapsed_moves)))
+                    && (q.status != Completed || q.kills == def.kills),
+                "invalid BN follow-up progress"
+            );
             if q.status == Completed {
                 completed.insert(q.id.clone());
                 recipes.extend(def.recipes.iter().cloned());

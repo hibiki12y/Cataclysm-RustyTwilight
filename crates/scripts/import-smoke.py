@@ -23,6 +23,7 @@ CASES = {
     "glock_19": ("", ".", []),
     "powers": ("", "..", ["--magical-nights"]),
     "world": ("", ".", []),
+    "followup": ('"c', '."na.', ["--seed", "42"]),
     "residents": ("..", "..", ["--seed", "2"]),
     "tailor": (";14m", ";14m", ["--seed", "388"]),
     "station": ("w", "wd", []),
@@ -193,6 +194,18 @@ def check_world(binary, data, directory, source):
         continued = replay(["--load", resumed], second, resumed)
     finally:
         hidden.rename(folder)
+    if name == "followup":
+        key = "npctalk_var_counter_refugee_center_refugee_happiness"
+        npc = continued["npcs"][0]
+        if not (
+            initial["mission_variables"]["player"][key] == "5"
+            and continued["mission_variables"]["player"][key] == "6"
+            and initial["bn_import"]["missions"] == continued["bn_import"]["missions"]
+            and npc["quest"]["native_uid"] == 7
+            and npc["other_quests"][0]["id"] == "MISSION_REFUGEE_Uyen_3"
+            and npc["other_quests"][0]["status"] == "active"
+        ):
+            raise RuntimeError("native hand-in or follow-up changed on resume")
     if name == "residents":
         check_follower(initial, continued)
     if name == "tailor":

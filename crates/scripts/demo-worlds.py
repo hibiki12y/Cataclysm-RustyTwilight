@@ -332,6 +332,40 @@ def illness(world):
         submap(world, 0, 0, z, terrain=[["t_floor", 26], stairs, ["t_floor", 117]])
 
 
+def followup(world):
+    """Give Uyen her supplies and preserve her next local mission."""
+    character(
+        world / "test.sav",
+        active_missions=[7],
+        values={"npctalk_var_counter_refugee_center_refugee_happiness": "5"},
+        inv=[item("bandages", charges=30)],
+    )
+    submap(world)
+    job = dict(
+        uid=7,
+        type_id="MISSION_REFUGEE_Uyen_2",
+        npc_id=2,
+        player_id=1,
+        status="in_progress",
+        deadline=0,
+        follow_up="MISSION_REFUGEE_Uyen_3",
+    )
+    write(world / "master.gsav", dict(active_missions=[job]))
+    giver = dict(
+        id=2,
+        name="Uyen",
+        abs_pos=[2401, 2400, 0],
+        my_fac="no_faction",
+        myclass="NC_SCAVENGER",
+        attitude=1,
+        str_max=9,
+        inv=[],
+        chatbin=dict(first_topic="TALK_NPC_EVAC_SURVIVOR", missions_assigned=[7]),
+        body=dict(torso=dict(hp_cur=83, hp_max=87)),
+    )
+    overmap(world, npcs=[giver])
+
+
 def missions(world, badge):
     """Link avatar history, NPC assignments and master records using BN mission ids."""
 
@@ -510,6 +544,7 @@ def main():
         dest.mkdir(mode=0o700)
         survivors(dest)
         residents(dest / "residents")
+        followup(dest / "followup")
         missions(dest / "world", False)
         missions(dest / "badge", True)
         buildings(dest)

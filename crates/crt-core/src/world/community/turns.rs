@@ -169,6 +169,19 @@ impl World<'_> {
                     deceased.push(n.id);
                 }
             }
+            // Check the whole book before applying failures. A lethal
+            // timeout also fails other active jobs, even earlier slots.
+            if c.state.events.is_some()
+                && n.alive()
+                && n.quests().any(|q| {
+                    q.status == QuestStatus::Active
+                        && q.deadline.is_some_and(|end| self.elapsed_moves > end)
+                        && c.data.missions()[&q.id].events.lethal_failure
+                })
+            {
+                n.hp = 0;
+                deceased.push(n.id);
+            }
             let dead = !n.alive();
             let standing = c.state.factions.get_mut(&n.faction).expect("faction");
             for q in n.quests_mut().filter(|q| q.status == QuestStatus::Active) {

@@ -1973,3 +1973,204 @@ fn imported_effects_expire_on_the_monster_action_clock() {
         assert_eq!(split.monsters(), combined.monsters(), "{effect}");
     }
 }
+
+fn event_start(save: &BnSave) -> World<'static> {
+    let mut world = start(save);
+    world.enable_mission_events(Some(save)).unwrap();
+    world
+}
+
+fn uyen_files() -> Files {
+    let files = Files::new();
+    edit_native(&files, "test.sav", |s| {
+        s["active_monsters"] = json!([]);
+        s["player"]["values"] =
+            json!({"npctalk_var_counter_refugee_center_refugee_happiness":"8","unrelated":"skip"});
+        s["player"]["inv"] =
+            json!([{"typeid":"bandages","charges":30},{"typeid":"prozac","charges":60}]);
+    });
+    edit_native(&files, "o.-1.-1", |o| {
+        o["npcs"][0]["values"] = json!({"npctalk_var_dialogue_trade_local":"yes"});
+        o["npcs"][0]["chatbin"]["missions_assigned"] = json!([7]);
+        o["npcs"][0]["chatbin"]["missions"] = json!([8]);
+    });
+    files.write("master.gsav",json!({"active_missions":[
+        {"uid":7,"type_id":"MISSION_REFUGEE_Uyen_2","npc_id":2,"player_id":1,"status":"in_progress","deadline":0,"follow_up":"MISSION_REFUGEE_Uyen_3"},
+        {"uid":8,"type_id":"MISSION_LEARN_ABOUT_CATTAIL_JELLY","npc_id":2,"player_id":-1,"status":"yet_to_start","deadline":0}
+    ]}));
+    files
+}
+
+/// Complete two actual refugee jobs after removing the original files.
+/// Old native uids, flags and the original book must survive every report.
+#[test]
+fn mission_events_keep_native_slots_and_award_a_local_followup_once() {
+    const COUNTER: &str = "npctalk_var_counter_refugee_center_refugee_happiness";
+    let files = uyen_files();
+    let save = files.load().unwrap();
+    let original = save.mission_info();
+    drop(files);
+    let mut w = event_start(&save);
+    let report = || NpcAction::Complete {
+        skills: Default::default(),
+    };
+    assert_eq!(w.mission_variables().unwrap().player.len(), 1);
+    assert_eq!(
+        w.mission_variables().unwrap().residents[&1]["npctalk_var_dialogue_trade_local"],
+        "yes"
+    );
+    assert!(w.interact_npc(1, NpcAction::Accept).is_err());
+    let done = w.interact_npc(1, report()).unwrap();
+    assert_eq!(done.completed.as_deref(), Some("MISSION_REFUGEE_Uyen_2"));
+    let variables = w.mission_variables().unwrap();
+    assert_eq!(variables.player[COUNTER], "9");
+    assert_eq!(
+        variables.player["npctalk_var_mission_flag_Uyen_Mission2"],
+        "yes"
+    );
+    let n = w.npc(1).unwrap();
+    assert_eq!(
+        n.quests().map(|q| q.native_uid).collect::<Vec<_>>(),
+        [Some(7), Some(8), None]
+    );
+    assert_eq!(n.other_quests[1].id, "MISSION_REFUGEE_Uyen_3");
+    assert_eq!(n.other_quests[1].status, QuestStatus::Offered);
+    let state = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    for (path,value) in [
+        ("/community/npcs/0/other_quests/1/id",json!("MISSION_KILL_100_Z")),
+        ("/community/npcs/0/other_quests/1/accepted_at",json!(0)),
+        ("/community/events/variables/player/npctalk_var_counter_refugee_center_refugee_happiness",json!("12")),
+        ("/community/events/history",json!([])),
+        ("/community/events/history/0/uid",json!(8)),
+        ("/community/events/rules",json!(0)),
+    ] {
+        let mut changed=state.clone();
+        *changed.pointer_mut(path).unwrap()=value;
+        let mut copy=event_start(&save);
+        assert!(copy.restore_snapshot(&serde_json::from_value(changed).unwrap(),|_|unreachable!()).is_err(),"{path}");
+        assert_eq!(copy.elapsed_moves(),0);
+    }
+    let mut copy = event_start(&save);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert!(copy.interact_npc(1, report()).is_err());
+    assert!(copy.interact_npc_quest(1, 2, report()).is_err());
+    assert_eq!(copy.elapsed_moves(), 100);
+    copy.interact_npc_quest(1, 2, NpcAction::Accept).unwrap();
+    copy.interact_npc_quest(1, 2, report()).unwrap();
+    assert!(copy.interact_npc_quest(1, 2, report()).is_err());
+    assert_eq!(copy.mission_variables().unwrap().player[COUNTER], "12");
+    assert_eq!(
+        copy.npc(1).unwrap().other_quests[0].status,
+        QuestStatus::Offered
+    );
+    let mut final_world = event_start(&save);
+    final_world
+        .restore_snapshot(&copy.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(final_world.mission_variables(), copy.mission_variables());
+    assert_eq!(original, save.mission_info());
+}
+
+/// Suppressed and already offered links stay absent. A pre-existing active
+/// job must not apply its start flag to a native save for the second time.
+#[test]
+fn mission_events_obey_native_links_and_existing_start_values() {
+    for duplicate in [true, false] {
+        let files = uyen_files();
+        edit_native(&files, "master.gsav", |master| {
+            if duplicate {
+                master["active_missions"][1]["type_id"] = json!("MISSION_REFUGEE_Uyen_3");
+            } else {
+                master["active_missions"][0]["follow_up"] = json!("MISSION_NULL");
+            }
+        });
+        let save = files.load().unwrap();
+        let mut w = event_start(&save);
+        w.interact_npc(
+            1,
+            NpcAction::Complete {
+                skills: Default::default(),
+            },
+        )
+        .unwrap();
+        assert_eq!(w.npc(1).unwrap().quests().count(), 2);
+    }
+    let files = uyen_files();
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["values"] = json!({"npctalk_var_mission_flag_Dana_Sourdough":"native"});
+    });
+    edit_native(&files, "master.gsav", |s| {
+        s["active_missions"][0]["type_id"] = json!("MISSION_REFUGEE_Dana_Sourdough");
+    });
+    let save = files.load().unwrap();
+    let w = event_start(&save);
+    assert_eq!(
+        w.mission_variables().unwrap().player["npctalk_var_mission_flag_Dana_Sourdough"],
+        "native"
+    );
+    assert_eq!(
+        w.npc(1).unwrap().quest.as_ref().unwrap().status,
+        QuestStatus::Active
+    );
+}
+
+/// At the deadline a report still cures the patient. Crossing it or
+/// abandoning the job kills that NPC once and releases real gear once.
+#[test]
+fn mission_events_lethal_failure_obeys_the_native_clock() {
+    let files = Files::new();
+    edit_native(&files, "test.sav", |s| s["active_monsters"] = json!([]));
+    edit_native(&files, "master.gsav", |s| {
+        s["active_missions"][0]["deadline"] = json!(124)
+    });
+    edit_native(&files, "o.-1.-1", |o| {
+        o["npcs"][0]["worn"] = json!([{"typeid":"jacket_leather"}])
+    });
+    let save = files.load().unwrap();
+    let mut w = event_start(&save);
+    let id = w.npc(1).unwrap().equipment_ids().next().unwrap();
+    let at = w.npc(1).unwrap().position;
+    w.advance_time(100).unwrap();
+    assert!(w.npc(1).unwrap().alive());
+    let mut saved = w.clone();
+    saved
+        .interact_npc(
+            1,
+            NpcAction::Complete {
+                skills: Default::default(),
+            },
+        )
+        .unwrap();
+    assert!(saved.npc(1).unwrap().alive());
+    for abandon in [false, true] {
+        let mut failed = w.clone();
+        if abandon {
+            assert!(!failed
+                .interact_npc(1, NpcAction::Abandon)
+                .unwrap()
+                .message
+                .is_empty());
+        } else {
+            failed.advance_time(1).unwrap();
+        }
+        assert!(!failed.npc(1).unwrap().alive());
+        assert_eq!(
+            failed.npc(1).unwrap().quest.as_ref().unwrap().status,
+            QuestStatus::Failed
+        );
+        assert_eq!(failed.instance(id).unwrap().position, Some(at));
+        let reputation = failed.reputation("no_faction");
+        let mut fresh = event_start(&save);
+        fresh
+            .restore_snapshot(&failed.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        fresh.advance_time(200).unwrap();
+        assert_eq!(fresh.reputation("no_faction"), reputation);
+        assert_eq!(fresh.instances().filter(|i| i.id == id).count(), 1);
+    }
+    let mut legacy = start(&save);
+    legacy.advance_time(101).unwrap();
+    assert!(legacy.npc(1).unwrap().alive());
+    assert!(legacy.mission_variables().is_none());
+}

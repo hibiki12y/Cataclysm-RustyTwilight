@@ -92,6 +92,24 @@ impl<'a> Mission<'a> {
                                     }
                                     campaign.field_route.insert(RegionCoord::new(x, 0), area);
                                     x += 1;
+                                    if campaign.rules >= super::CampaignRules::MissionEvents {
+                                        if let Some(Goal::Visit(map)) =
+                                            step.assigned_visit(&rules).map(|d| &d.goal)
+                                        {
+                                            ensure!(x <= 16, "too many field sites");
+                                            let hub = Building::quest_section(
+                                                data,
+                                                campaign.maps,
+                                                map,
+                                                seed,
+                                            )?;
+                                            campaign.field_route.insert(
+                                                RegionCoord::new(x, 0),
+                                                std::sync::Arc::new(hub),
+                                            );
+                                            x += 1;
+                                        }
+                                    }
                                 }
                                 next = step
                                     .followup

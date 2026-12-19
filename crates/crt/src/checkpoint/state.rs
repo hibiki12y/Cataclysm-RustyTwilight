@@ -172,8 +172,33 @@ impl MissionState {
             use crate::controls::CommunityInput;
             let npc = game.world.npc(report.id).context("invalid reported NPC")?;
             let done = report.input == CommunityInput::Complete;
+            let valid_message = if game.world.mission_variables().is_none() {
+                report.message.is_empty()
+            } else {
+                match report.input {
+                    CommunityInput::Complete => report
+                        .completed
+                        .as_deref()
+                        .and_then(|id| game.world.mission_definition(id))
+                        .is_some_and(|d| d.success == report.message),
+                    CommunityInput::Accept | CommunityInput::Abandon => npc.quests().any(|q| {
+                        use crt_core::community::QuestStatus;
+                        game.world.mission_definition(&q.id).is_some_and(|d| {
+                            if report.input == CommunityInput::Accept {
+                                q.accepted_at == now.checked_sub(report.moves)
+                                    && d.events.accepted == report.message
+                            } else {
+                                q.status == QuestStatus::Failed
+                                    && d.events.failure == report.message
+                            }
+                        })
+                    }),
+                    _ => report.message.is_empty(),
+                }
+            };
             ensure!(
-                npc.zone == game.world.active_zone()
+                valid_message
+                    && npc.zone == game.world.active_zone()
                     && !npc.hostile
                     && report.moves > 0
                     && report.moves <= now

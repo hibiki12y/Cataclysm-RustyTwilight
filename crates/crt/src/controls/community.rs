@@ -63,6 +63,8 @@ pub struct CommunityReport {
     pub received: usize,
     pub learned: Vec<String>,
     pub completed: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -157,8 +159,24 @@ impl CommunityMenu {
             }
         } else if matches!(self.input, Mission | Accept | Complete | Abandon) {
             if let Some(q) = world.npc_quest_at(npc.id, self.quest_index) {
-                for text in [&q.name, &q.offer, &q.advice] {
-                    wrap(text, &mut rows);
+                use crt_core::community::QuestStatus;
+                let status = npc
+                    .quests()
+                    .nth(self.quest_index)
+                    .filter(|_| world.mission_variables().is_some())
+                    .map(|q| q.status);
+                wrap(&q.name, &mut rows);
+                match status {
+                    Some(QuestStatus::Active) => {
+                        wrap(&q.events.inquire, &mut rows);
+                        wrap(&q.advice, &mut rows);
+                    }
+                    Some(QuestStatus::Completed) => wrap(&q.success, &mut rows),
+                    Some(QuestStatus::Failed) => wrap(&q.events.failure, &mut rows),
+                    _ => {
+                        wrap(&q.offer, &mut rows);
+                        wrap(&q.advice, &mut rows);
+                    }
                 }
             }
         }
@@ -347,6 +365,11 @@ impl Mission<'_> {
             received: report.received.len(),
             learned: report.learned,
             completed: report.completed,
+            message: if self.world.mission_variables().is_some() {
+                report.message
+            } else {
+                String::new()
+            },
         });
         self.last = None;
         if self.world.hp() == 0 {
@@ -566,11 +589,10 @@ impl Session<'_> {
             }
             let selected = world.npc_quest_at(npc.id, menu.quest_index);
             info["mission"] = json!(selected);
-            if let Some(q) = npc
-                .quests()
-                .nth(menu.quest_index)
-                .filter(|q| q.native_uid.is_some())
-            {
+            if let Some(q) = npc.quests().nth(menu.quest_index).filter(|q| {
+                q.native_uid.is_some()
+                    || npc.native_contact.is_some() && world.mission_variables().is_some()
+            }) {
                 info["quest"] = json!(q);
                 info["quest_count"] = json!(npc.quests().count());
                 if let Some(def) = selected {

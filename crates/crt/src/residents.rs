@@ -32,6 +32,7 @@ impl Query {
                     .get(&id)
                     .with_context(|| format!("unknown mission {id}"))?;
                 let mut record = json!(mission);
+                record["events"] = json!(mission.events);
                 record["objective_supported"] = (mission.goal != Goal::Unsupported).into();
                 println!("{record}");
             }

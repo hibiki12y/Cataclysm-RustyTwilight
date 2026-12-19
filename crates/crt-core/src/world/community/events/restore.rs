@@ -1,0 +1,172 @@
+//! Replay the small set of transitions which can write dialogue state or
+//! unlock another offer. Inventory, rewards, clocks and AI stay untouched.
+use super::super::{Community, FieldProgress, QuestEvidence, State};
+use super::{
+    finish, CommunityCatalog, EventState, Goal, Npc, Objective, Phase, Quest, QuestStatus,
+};
+use anyhow::{ensure, Context, Result};
+use std::collections::{BTreeMap, BTreeSet};
+
+fn initial(saved: &Npc, source: Option<&Npc>, catalog: &CommunityCatalog) -> Npc {
+    let mut n = saved.clone();
+    n.completed.clear();
+    if let Some(source) = source {
+        n.quest.clone_from(&source.quest);
+        n.other_quests.clone_from(&source.other_quests);
+    } else {
+        n.quest = catalog.templates()[&n.template]
+            .mission
+            .clone()
+            .map(Quest::offered);
+        n.other_quests.clear();
+    }
+    n
+}
+
+impl State {
+    pub(in crate::world::community) fn validate_events(
+        &self,
+        c: &Community,
+        now: u64,
+    ) -> Result<()> {
+        ensure!(
+            self.events.is_some() == c.state.events.is_some(),
+            "mission event rule mismatch"
+        );
+        let Some(saved) = &self.events else {
+            return Ok(());
+        };
+        let mut replay: EventState = c.state.events.clone().expect("checked revision");
+        ensure!(
+            replay.rules == saved.rules,
+            "mission event definitions changed"
+        );
+        let mut actors: Vec<_> = self
+            .npcs
+            .iter()
+            .enumerate()
+            .map(|(i, n)| initial(n, c.state.npcs.get(i), &c.data))
+            .collect();
+        let mut contacts: BTreeMap<(u32, &str), BTreeSet<u32>> = BTreeMap::new();
+        let mut last = None;
+        for event in &saved.history {
+            ensure!(
+                last.map_or(true, |v| v < event.at) && event.at < now,
+                "invalid mission event time"
+            );
+            last = Some(event.at);
+            let id = event.giver;
+            let n = actors
+                .get_mut(id.wrapping_sub(1) as usize)
+                .context("invalid mission giver")?;
+            if event.phase == Phase::Recruit {
+                ensure!(
+                    event.mission.is_empty() && event.uid.is_none() && replay.allies.insert(id),
+                    "invalid recruitment"
+                );
+                continue;
+            }
+            let slot = n
+                .quests()
+                .position(|q| q.id == event.mission && q.native_uid == event.uid)
+                .context("invalid mission event")?;
+            n.select_quest(slot)?;
+            let q = n.quest.as_mut().context("unknown job")?;
+            let def = c.data.missions().get(&q.id).context("unknown job")?;
+            ensure!(
+                q.deadline.map_or(true, |end| end >= event.at),
+                "expired mission event"
+            );
+            match event.phase {
+                Phase::Accept => {
+                    ensure!(
+                        q.status == QuestStatus::Offered && def.goal != Goal::Unsupported,
+                        "duplicate acceptance"
+                    );
+                    q.status = QuestStatus::Active;
+                    q.accepted_at = Some(event.at);
+                    q.deadline = def.deadline(id, event.at);
+                }
+                Phase::Contact(target) => {
+                    let contact = self
+                        .npcs
+                        .get(target.wrapping_sub(1) as usize)
+                        .context("missing contact")?;
+                    ensure!(
+                        q.status == QuestStatus::Active
+                            && id != target
+                            && matches!(&def.goal,
+                        Goal::Assignment(a) if matches!(&a.action,Objective::Dialogue{contacts,..} if contacts.contains(&contact.template)))
+                            && contacts.entry((id, &def.id)).or_default().insert(target),
+                        "invalid contact"
+                    );
+                }
+                Phase::Report => {
+                    ensure!(q.status == QuestStatus::Active, "duplicate mission report");
+                    if let Goal::Assignment(a) = &def.goal {
+                        if let Objective::Dialogue {
+                            variable, required, ..
+                        } = &a.action
+                        {
+                            ensure!(
+                                replay.variables.satisfied(variable, *required)
+                                    && contacts
+                                        .get(&(id, &def.id))
+                                        .is_some_and(|s| s.len() == usize::from(*required)),
+                                "incomplete dialogue"
+                            );
+                        }
+                    }
+                    finish(n, def, &c.data, c.origin.as_deref(), event.at);
+                }
+                Phase::Recruit => unreachable!(),
+            }
+            replay.apply(id, event.phase, def)?;
+            n.select_quest(slot)?;
+        }
+        ensure!(
+            saved.variables == replay.variables && saved.allies == replay.allies,
+            "invalid mission variables"
+        );
+        for (n, expected) in self.npcs.iter().zip(actors) {
+            ensure!(
+                n.completed == expected.completed
+                    && n.quests().count() == expected.quests().count(),
+                "invalid mission offers"
+            );
+            for (q, start) in n.quests().zip(expected.quests()) {
+                let def = &c.data.missions()[&q.id];
+                ensure!(
+                    q.id == start.id
+                        && q.native_uid == start.native_uid
+                        && q.accepted_at == start.accepted_at
+                        && q.deadline == start.deadline
+                        && (q.status == start.status
+                            || (start.status == QuestStatus::Active
+                                && q.status == QuestStatus::Failed))
+                        && (q.status != QuestStatus::Failed
+                            || !def.events.lethal_failure
+                            || !n.alive()),
+                    "mission history mismatch"
+                );
+                if let Some(QuestEvidence::Field {
+                    progress: FieldProgress::Dialogue { agreed, .. },
+                    ..
+                }) = &q.evidence
+                {
+                    ensure!(
+                        contacts.remove(&(n.id, &q.id)).unwrap_or_default() == *agreed,
+                        "changed mission contacts"
+                    );
+                }
+            }
+        }
+        ensure!(
+            contacts
+                .keys()
+                .all(|&(id, key)| self.npcs[id as usize - 1].completed.contains(key)),
+            "missing contact evidence"
+        );
+        Ok(())
+    }
+}

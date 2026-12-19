@@ -2217,3 +2217,79 @@ fn disease_and_selected_treatments_survive_native_floor_travel() {
         );
     }
 }
+
+/// Import Uyen's active supply job. Remove the source and finish it in a
+/// new process, then accept the freshly unlocked local slot exactly once.
+#[test]
+fn mission_events_resume_native_followups_without_the_source() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("events");
+    fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
+    let path = "events/source.sav";
+    let mut source: Value =
+        serde_json::from_str(write_survivor(&crt, path).split_once('\n').unwrap().1).unwrap();
+    let player = &mut source["player"];
+    player["id"] = json!(1);
+    player["active_missions"] = json!([7]);
+    player["values"] = json!({"npctalk_var_counter_refugee_center_refugee_happiness":"5"});
+    player["inv"] = json!([{"typeid":"bandages","charges":30}]);
+    let master = json!({"active_missions":[{"uid":7,"type_id":"MISSION_REFUGEE_Uyen_2",
+        "npc_id":2,"player_id":1,"status":"in_progress","deadline":0,"follow_up":"MISSION_REFUGEE_Uyen_3"}]});
+    let region = json!({"layers":vec![json!([["field",32400]]);21],
+        "npcs":[{"id":2,"abs_pos":[-21,60,1],"name":"Uyen","my_fac":"no_faction","myclass":"NC_SCAVENGER",
+            "attitude":1,"str_max":9,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR","missions_assigned":[7]},
+            "inv":[],"body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
+    for (file, data) in [
+        ("source.sav", source),
+        ("master.gsav", master),
+        ("o.-1.0", region),
+    ] {
+        fs::write(dir.join(file), format!("# version 30\n{data}")).unwrap();
+    }
+    let map = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]]}]);
+    fs::write(dir.join("maps/-1.0.1/-1.2.1.map"), map.to_string()).unwrap();
+    let original = crt.replay(&["--import-bn-world", path, "--replay", "\"c", "--save", SAVE]);
+    fs::remove_dir_all(dir).unwrap();
+    let next = crt.replay(&["--load", SAVE, "--replay", ".\"n", "--save", "offered.json"]);
+    assert_eq!(
+        next["bn_import"]["missions"],
+        original["bn_import"]["missions"]
+    );
+    assert_eq!(
+        next["mission_variables"]["player"]["npctalk_var_counter_refugee_center_refugee_happiness"],
+        "6"
+    );
+    assert_eq!(next["npcs"][0]["quest"]["native_uid"], 7);
+    assert_eq!(next["community"]["quest"]["id"], "MISSION_REFUGEE_Uyen_3");
+    assert_eq!(next["community"]["quest_count"], 2);
+    assert_eq!(next["community"]["quest"]["status"], "offered");
+    let active = crt.replay(&[
+        "--load",
+        "offered.json",
+        "--replay",
+        "a.",
+        "--save",
+        "active.json",
+    ]);
+    assert_eq!(active["npcs"][0]["other_quests"][0]["status"], "active");
+    assert!(active["community_report"]["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("Thanks"));
+    crt.reject(&[
+        "--load",
+        "active.json",
+        "--replay",
+        "\"na.",
+        "--save",
+        "active.json",
+    ]);
+    assert_eq!(
+        active,
+        crt.replay(&["--load", "active.json", "--replay", ""])
+    );
+    assert_eq!(
+        original,
+        crt.replay(&["--load", "active.json", "--replay", "r\"c"])
+    );
+}

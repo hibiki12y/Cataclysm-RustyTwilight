@@ -109,6 +109,9 @@ pub struct MissionDefinition {
     pub supplies: Vec<Gift>,
     pub rewards: Vec<Gift>,
     pub recipes: Vec<String>,
+    /// Versioned independently so old campaigns keep their original hash.
+    #[serde(skip)]
+    pub events: super::MissionEvents,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -130,7 +133,7 @@ pub(super) struct Rules {
 #[derive(Debug, Clone)]
 pub struct CommunityCatalog(pub(super) Arc<Rules>);
 
-fn text(v: &Value) -> &str {
+pub(super) fn text(v: &Value) -> &str {
     v.as_str()
         .or_else(|| v["str"].as_str())
         .or_else(|| v["str_sp"].as_str())
@@ -194,7 +197,7 @@ fn condition(v: &Value) -> Goal {
     Goal::Unsupported
 }
 
-fn effects(value: &Value) -> impl Iterator<Item = &Value> {
+pub(super) fn effects(value: &Value) -> impl Iterator<Item = &Value> {
     value
         .as_array()
         .map_or_else(|| std::slice::from_ref(value), Vec::as_slice)
@@ -254,6 +257,7 @@ fn mission(id: &str, row: &Value) -> Result<MissionDefinition> {
         offer: text(&dialogue["offer"]).to_owned(),
         advice: text(&dialogue["advice"]).to_owned(),
         success: text(&dialogue["success"]).to_owned(),
+        events: super::MissionEvents::read(row),
         supplies: gifts(&row["start"]),
         rewards: gifts(&row["end"]),
         recipes: effects(&row["end"]["effect"])

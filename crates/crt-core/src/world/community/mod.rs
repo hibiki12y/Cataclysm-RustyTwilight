@@ -2,6 +2,8 @@
 //! are shared by navigation copies and validated when restoring a campaign.
 
 mod data;
+pub(in crate::world) mod events;
+pub use events::{MissionEvents, MissionVariables};
 mod field;
 pub(crate) use field::FieldSite;
 pub use field::{Download, FieldProgress};
@@ -227,6 +229,8 @@ impl Npc {
 pub(super) struct State {
     rules: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    events: Option<events::EventState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     web_rolls: Option<Random>,
     npcs: Vec<Npc>,
     factions: BTreeMap<String, Reputation>,
@@ -240,6 +244,7 @@ pub(super) struct State {
 #[derive(Debug, Clone)]
 pub(super) struct Community {
     data: CommunityCatalog,
+    origin: Option<std::sync::Arc<events::Origin>>,
     // Native residents are placed before the campaign chooses its web rules.
     imported_webs: Vec<(u32, u8, bool)>,
     pub(super) state: State,
@@ -276,6 +281,7 @@ impl World<'_> {
         }
         self.community = Some(Community {
             data: data.clone(),
+            origin: None,
             imported_webs: Vec::new(),
             state: State {
                 rules: fingerprint.finish(),

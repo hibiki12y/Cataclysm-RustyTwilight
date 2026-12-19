@@ -132,6 +132,8 @@ impl View {
             format!("{} {}¢", lang.text("잔액", "Credit"), npc.balance())
         } else if report.received > 0 {
             format!("{} {}", lang.text("수령", "Received"), report.received)
+        } else if !report.message.is_empty() {
+            report.message.clone()
         } else {
             npc.name.clone()
         };
