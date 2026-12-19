@@ -652,3 +652,136 @@ fn anomaly_checkpoint_requires_recovery_at_the_physics_lab() {
     crt.reject(&["--load", SAVE, "--replay", "\"c.", "--save", SAVE]);
     assert_eq!(bytes, fs::read(crt.dir.join(SAVE)).unwrap());
 }
+
+/// Ask the real client to accept an intercom job and compare the audit
+/// with the playable route. A field offer must still require a visit.
+#[test]
+fn mission_audit_distinguishes_acceptance_from_a_field_visit() {
+    let crt = Sandbox::new("");
+    let id = "MISSION_ROBOFAC_INTERCOM_4";
+    let audit = crt.replay(&["--audit-mission", id]);
+    assert_eq!(audit["seed"], 42);
+    for key in [
+        "checked",
+        "started",
+        "shelter_accepted",
+        "active",
+        "resumed",
+    ] {
+        assert_eq!(audit[key], 1, "{key}: {audit}");
+    }
+    let record = &audit["missions"][id];
+    let played = crt.replay(&["--campaign", "--quest-id", id, "--replay", "\"a."]);
+    assert_eq!(record["origin"], "shelter");
+    assert_eq!(record["issuer"], played["quest_giver"]);
+    assert_eq!(record["route"][0]["map"], played["quest_route"][0]["map"]);
+    assert_eq!(
+        record["route"][0]["region"],
+        played["quest_route"][0]["region"]
+    );
+    assert_eq!(
+        record["route"][0]["floors"],
+        json!([-10, -6, -4, -3, -2, -1, 0])
+    );
+    assert!(record.get("error").is_none());
+    let field = "MISSION_OLD_GUARD_NEC_COMMO_1";
+    let data = crt.replay(&[
+        "--audit-mission",
+        field,
+        "--seed",
+        "7",
+        "--mods",
+        "speedydex",
+    ]);
+    assert_eq!(data["seed"], 7);
+    assert_eq!(data["field_issuers"], 1);
+    assert_eq!(data["active"], 0);
+    let offer = &data["missions"][field];
+    assert_eq!(offer["origin"], "field");
+    assert_eq!(offer["issuer"], "old_guard_necropolis_commo");
+    assert_eq!(offer["route"][0]["map"], "Necropolis");
+    assert_eq!(offer["active"], false);
+    assert_eq!(offer["resumed"], true);
+    assert_eq!(fs::read_dir(&crt.dir).unwrap().count(), 0);
+}
+
+/// An unplayable definition belongs in the report. Misspelled ids and
+/// conflicting commands are usage errors and must leave existing saves alone.
+#[test]
+fn mission_audit_rejects_ambiguous_commands_without_writing_slots() {
+    let crt = Sandbox::new("");
+    fs::write(crt.dir.join(SAVE), b"untouched").unwrap();
+    for args in [
+        &["--audit-mission"][..],
+        &["--audit-mission", "unknown-id"],
+        &["--audit-missions", "--audit-mission", JOB],
+        &["--audit-missions", "--campaign"],
+        &["--audit-missions", "--replay", ""],
+        &["--audit-missions", "--save", SAVE],
+        &["--audit-mission", JOB, "--autosave", SAVE],
+        &["--load", SAVE, "--audit-mission", JOB],
+        &["--audit-mission", JOB, "--lua-mods", "bn"],
+        &["--audit-mission", JOB, "--manual-pickup"],
+    ] {
+        crt.reject(args);
+    }
+    let report = crt.replay(&["--audit-mission", "MISSION_NULL"]);
+    let def = &report["missions"]["MISSION_NULL"];
+    assert_eq!(report["checked"], 1);
+    assert_eq!(report["started"], 0);
+    assert_eq!(def["resumed"], false);
+    assert!(def["error"].as_str().unwrap().contains("campaign setup"));
+    assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), b"untouched");
+    assert_eq!(fs::read_dir(&crt.dir).unwrap().count(), 1);
+}
+
+/// Start every catalog entry, preserving the distinction between automatic
+/// assignments, shelter offers and the three underground contacts. Only
+/// the end marker and the obsolete nurse entry may fail before a replay.
+#[test]
+#[ignore = "extended release check for all BN mission starts and checkpoint restores"]
+fn mission_audit_covers_each_entry_once() {
+    let crt = Sandbox::new("");
+    let report = crt.replay(&["--seed", "42", "--audit-missions"]);
+    let missions = report["missions"].as_object().unwrap();
+    let list = crt.success(&["--list-missions"]);
+    assert_eq!(missions.len(), 177);
+    assert_eq!(missions.len(), list.lines().count());
+    let mut rejected = Vec::new();
+    for id in list.lines() {
+        let record = &missions[id];
+        if record.get("error").is_some() {
+            rejected.push(id);
+            assert_eq!(record["active"], false);
+            assert_eq!(record["resumed"], false);
+            assert!(record["origin"].is_null());
+            continue;
+        }
+        assert_eq!(record["resumed"], true, "{id}");
+        assert_eq!(record["active"], record["origin"] != "field", "{id}");
+        assert_eq!(
+            record["issuer"].is_null(),
+            record["origin"] == "scenario",
+            "{id}"
+        );
+    }
+    rejected.sort_unstable();
+    assert_eq!(rejected, ["MISSION_NULL", "MISSION_RANCH_NURSE_10"]);
+    for (key, expected) in [
+        ("checked", 177),
+        ("started", 175),
+        ("shelter_accepted", 163),
+        ("scenarios", 9),
+        ("field_issuers", 3),
+        ("active", 172),
+        ("resumed", 175),
+    ] {
+        assert_eq!(report[key], expected, "{key}");
+    }
+    let id = "MISSION_HEIST_DRIVER";
+    let single = crt.replay(&["--audit-mission", id]);
+    assert_eq!(single["missions"][id], missions[id]);
+    assert_eq!(single["scenarios"], 1);
+    assert_eq!(missions[id]["route"][0]["map"], "bank");
+    assert_eq!(fs::read_dir(&crt.dir).unwrap().count(), 0);
+}

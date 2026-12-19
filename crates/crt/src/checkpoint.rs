@@ -269,7 +269,7 @@ impl Revision {
             "0.124.0" => Self::StairGuide,
             "0.125.0" => Self::LabRooms,
             "0.126.0" => Self::NativeProgress,
-            "0.127.0" => Self::RanchWinch,
+            "0.127.0" | "0.128.0" => Self::RanchWinch,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -1217,13 +1217,12 @@ pub fn decode<'a>(bytes: &[u8], data: &'a Catalog) -> Result<Session<'a>> {
     restore(parse(bytes)?, data, None)
 }
 
-#[cfg(test)]
 pub(crate) fn decode_with_maps<'a>(
     bytes: &[u8],
     data: &'a Catalog,
     maps: &'a MapLibrary,
 ) -> Result<Session<'a>> {
-    restore(parse(bytes)?, data, Some(maps))
+    restore_authorized(parse(bytes)?, data, Some(maps), &[])
 }
 
 #[cfg(test)]

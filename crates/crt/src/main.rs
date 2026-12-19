@@ -42,7 +42,7 @@ const HELP: &str =
     [--weapon-wear normal|always|off] [--load PATH] [--save PATH] [--autosave PATH]
     [--check-data | --list-items | --item-info ID | --list-monsters | --monster-info ID |
      --list-recipes | --recipe-info ID | --list-constructions | --construction-info ID |
-     --list-maps [--expanded] | --list-sites |
+     --list-maps [--expanded] | --list-sites | --audit-missions | --audit-mission ID |
      --mapgen ID [--spawns map|json] |
      --overmap | --route | --demo | --replay KEYS | --replay-file PATH]
 
@@ -187,6 +187,10 @@ const HELP: &str =
                    At a requested contact, confirm I and . to deliver the message.
   --list-npcs      List survivor and hostile NPC templates. Use --npc-info ID for details.
   --list-missions  List BN quests. Use --mission-info ID for the goal and rewards.
+  --audit-mission ID  Try one campaign start at --seed N (default 42). Accept a
+                   shelter offer and verify that its checkpoint reopens unchanged.
+  --audit-missions Run that check for every mission. The JSON report includes
+                   field issuers, maps, floors and errors. No slots are written.
   --list-factions  List factions. Use --faction-info ID for starting relations.
   --list-sites     List building IDs with a connected entrance for this seed (default 42).
   --site BUILDING  Start at a connected building east of the valley. Try hospital,
@@ -343,6 +347,7 @@ enum Command {
     ListMaps,
     ListSites,
     Residents(residents::Query),
+    AuditMissions(Option<String>),
     Garage(garage::Query),
     Mapgen(String),
     Overmap,
@@ -850,6 +855,7 @@ fn main() -> Result<()> {
             Some("--list-vehicle-groups") => Command::Garage(garage::Query::Groups(None)),
             Some("--list-npcs") => Command::Residents(residents::Query::Npcs(None)),
             Some("--list-missions") => Command::Residents(residents::Query::Missions(None)),
+            Some("--audit-missions") => Command::AuditMissions(None),
             Some("--list-factions") => Command::Residents(residents::Query::Factions(None)),
             Some("--expanded") => {
                 ensure!(!expanded, "--expanded can only be used once");
@@ -865,6 +871,7 @@ fn main() -> Result<()> {
                 | "--vehicle-group-info"
                 | "--npc-info"
                 | "--mission-info"
+                | "--audit-mission"
                 | "--faction-info"
                 | "--encounter"
                 | "--sector"),
@@ -895,6 +902,7 @@ fn main() -> Result<()> {
                     "--npc-info" => Command::Residents(residents::Query::Npcs(Some(id))),
                     "--faction-info" => Command::Residents(residents::Query::Factions(Some(id))),
                     "--mission-info" => Command::Residents(residents::Query::Missions(Some(id))),
+                    "--audit-mission" => Command::AuditMissions(Some(id)),
                     _ => Command::MonsterInfo(id),
                 }
             }
@@ -932,7 +940,7 @@ fn main() -> Result<()> {
         };
         ensure!(
             matches!(command, Command::Play),
-            "choose one of --check-data, --list-items, --item-info, --list-recipes, --recipe-info, --list-constructions, --construction-info, --list-monsters, --monster-info, --list-maps, --list-sites, --mapgen, --overmap, --route, --demo, --replay or --replay-file"
+            "choose one of --check-data, --audit-mission, --audit-missions, --list-items, --item-info, --list-recipes, --recipe-info, --list-constructions, --construction-info, --list-monsters, --monster-info, --list-maps, --list-sites, --mapgen, --overmap, --route, --demo, --replay or --replay-file"
         );
         command = selected;
     }
@@ -1124,6 +1132,7 @@ fn main() -> Result<()> {
                     | Command::ListSites
                     | Command::Garage(_)
                     | Command::Residents(_)
+                    | Command::AuditMissions(_)
                     | Command::ListItems
                     | Command::ItemInfo(_)
                     | Command::ListConstructions
@@ -1179,6 +1188,7 @@ fn main() -> Result<()> {
                     | Command::ListSites
                     | Command::Garage(_)
                     | Command::Residents(_)
+                    | Command::AuditMissions(_)
                     | Command::ListItems
                     | Command::ItemInfo(_)
                     | Command::ListConstructions
@@ -1254,6 +1264,11 @@ fn main() -> Result<()> {
         Command::Garage(query) => {
             ensure!(seed.is_none(), "vehicle queries do not take a seed");
             query.run(load()?.vehicle_catalog()?)?;
+        }
+        Command::AuditMissions(selected) => {
+            let (data, maps) = load_start_maps()?;
+            let setup = compatibility.setup(&data, plan.as_ref(), None)?;
+            residents::audit::run(&data, &maps, seed.unwrap_or(42), setup, selected.as_deref())?;
         }
         Command::Residents(query) => {
             ensure!(seed.is_none(), "NPC and mission queries do not take a seed");

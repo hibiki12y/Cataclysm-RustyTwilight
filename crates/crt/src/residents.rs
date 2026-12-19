@@ -1,4 +1,6 @@
 //! Look up the same NPC, quest and faction records that govern a campaign.
+pub(crate) mod audit;
+
 use crate::print_ids;
 use anyhow::{Context, Result};
 use crt_core::community::{CommunityCatalog, Goal};
