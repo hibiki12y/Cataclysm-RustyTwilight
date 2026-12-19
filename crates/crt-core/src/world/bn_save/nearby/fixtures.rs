@@ -55,7 +55,9 @@ impl Conditions {
                 }
                 // Native imports only use the six general field rules. A spell
                 // pack can add extra runtime effects to a new campaign.
-                let Some(kind) = kind.filter(|k| !k.requires_arcana()) else {
+                let Some(kind) =
+                    kind.filter(|k| !k.requires_arcana() && *k != crate::FieldKind::Water)
+                else {
                     inv.warnings
                         .insert("Unsupported field types were omitted.".into());
                     continue;

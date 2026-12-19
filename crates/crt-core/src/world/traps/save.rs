@@ -41,6 +41,7 @@ impl Area {
             removed: vec![],
             replaced: vec![],
             installed: vec![],
+            defenders: vec![],
             placed: map
                 .initial_traps()
                 .iter()
@@ -95,10 +96,26 @@ impl Area {
 }
 
 impl World<'_> {
+    fn defenders(&self, id: &str) -> Vec<(usize, crate::Point, u64)> {
+        let actors = if id == self.active_zone() {
+            self.monsters()
+        } else {
+            &self.zones.parked[id].monsters
+        };
+        actors
+            .iter()
+            .filter_map(|m| {
+                let (p, at) = Self::hatch_origin(m)?;
+                Some((m.spawn_index, p, at))
+            })
+            .collect()
+    }
+
     pub(in crate::world) fn save_traps(&self) -> Option<State> {
         let mut saved = self.traps.clone()?;
         for (id, area) in &mut saved.areas {
             let map = self.zone_map(id).expect("visited trap area");
+            area.defenders = self.defenders(id);
             // Construction may have replaced an integral terrain trap.
             area.known = std::mem::take(&mut area.known)
                 .into_iter()
@@ -140,6 +157,14 @@ impl World<'_> {
         );
         saved.shovels = self.traps.as_ref().and_then(|s| s.shovels.clone());
         for (id, area) in &mut saved.areas {
+            ensure!(
+                area.defenders == self.defenders(id)
+                    && area
+                        .defenders
+                        .iter()
+                        .all(|(_, p, _)| self.zone_map(id).is_some_and(|m| m.at(*p).is_some())),
+                "invalid manhack history"
+            );
             area.check(
                 self.zone_map(id).context("unknown trap floor")?,
                 saved.wheels.is_some(),
@@ -147,6 +172,10 @@ impl World<'_> {
                 ids,
             )?;
         }
+        ensure!(
+            saved.utilities.is_some() == self.trap_effects_enabled(),
+            "trap effects changed"
+        );
         self.check_wheel_state(&saved)?;
         if let Some(e) = &saved.last {
             let data = self.map.catalog();
@@ -156,6 +185,33 @@ impl World<'_> {
                 .get(self.active_zone())
                 .context("missing trap floor")?;
             let key = index(&self.map, e.position);
+            use super::TrapEffect::*;
+            let fired = matches!(e.outcome, TrapOutcome::Triggered | TrapOutcome::Misfire);
+            let valid = match e.effect {
+                Some(Teleported | NoLanding | Anchored) => {
+                    trap.action == "telepad"
+                        && self.trap_effects_enabled()
+                        && (e.effect != Some(Anchored) || e.monster.is_none())
+                }
+                Some(Released | NoRoom) => {
+                    self.trap_scripts_enabled() && e.id == "tr_manhack_hatch"
+                }
+                Some(Shock | NoPower) => self.trap_scripts_enabled() && e.id == "tr_tesla_wire",
+                Some(Spray { charges, .. }) => {
+                    self.trap_scripts_enabled()
+                        && e.id == "tr_sprinkler"
+                        && (1..=50).contains(&charges)
+                }
+                None => {
+                    !fired
+                        || !matches!(trap.action.as_str(), "telepad" | "lua")
+                        || e.outcome == TrapOutcome::Misfire && trap.action == "lua"
+                }
+            };
+            ensure!(
+                valid && (fired || e.effect.is_none()),
+                "invalid trap effect"
+            );
             let count: u32 = trap.drops.iter().map(|d| u32::from(d.quantity)).sum();
             ensure!(
                 self.map.at(e.position).is_some()
@@ -167,7 +223,7 @@ impl World<'_> {
                             == Some(&e.id))
                     && !trap.always_invisible
                     && (if e.outcome == TrapOutcome::Disarmed {
-                        super::removable(trap)
+                        self.trap_removable(trap)
                             && area.removed.binary_search(&key).is_ok()
                             && u32::from(e.recovered) == count
                     } else {
@@ -175,10 +231,10 @@ impl World<'_> {
                             && match e.outcome {
                                 TrapOutcome::Spotted => !trap.benign && trap.action != "none",
                                 TrapOutcome::Avoided | TrapOutcome::Triggered => {
-                                    super::effects::active(trap)
+                                    self.trap_active(trap)
                                 }
                                 TrapOutcome::Failed | TrapOutcome::Misfire => {
-                                    super::removable(trap) && trap.difficulty > 0
+                                    self.trap_removable(trap) && trap.difficulty > 0
                                 }
                                 TrapOutcome::Disarmed => unreachable!(),
                             }

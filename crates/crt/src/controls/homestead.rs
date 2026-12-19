@@ -177,6 +177,16 @@ impl HomesteadMenu {
     }
 
     pub fn vessels(&self, game: &Mission) -> Vec<ItemInstance> {
+        if let Some(p) = self
+            .square(game)
+            .filter(|&p| game.world.sprinkler_tank(p).is_some())
+        {
+            return game
+                .world
+                .instances()
+                .filter(|it| game.world.tank_transfer(p, it.id) > 0)
+                .collect();
+        }
         let Some(liquid) = self.square(game).and_then(|p| game.world.source_liquid(p)) else {
             return Vec::new();
         };
@@ -364,7 +374,11 @@ impl Mission<'_> {
                     .get(menu.index)
                     .context("no compatible vessel")?
                     .id;
-                next.fill_from_source(target, vessel)?;
+                if next.sprinkler_tank(target).is_some() {
+                    next.supply_sprinkler(target, vessel)?;
+                } else {
+                    next.fill_from_source(target, vessel)?;
+                }
                 true
             }
             Harvest => {
@@ -504,6 +518,15 @@ impl Session<'_> {
                 let vessels = menu.vessels(game);
                 details["matches"] = json!(vessels.len());
                 details["vessel"] = json!(vessels.get(menu.index).map(|v| v.id));
+                if let Some(p) = menu
+                    .square(game)
+                    .filter(|&p| game.world.sprinkler_tank(p).is_some())
+                {
+                    details["sprinkler_tank"] = json!(game.world.sprinkler_tank(p));
+                    details["transfer"] = json!(vessels
+                        .get(menu.index)
+                        .map(|v| game.world.tank_transfer(p, v.id)));
+                }
                 details["liquid"] = json!(menu
                     .square(game)
                     .and_then(|p| game.world.source_liquid(p))

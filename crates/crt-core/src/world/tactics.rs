@@ -253,6 +253,15 @@ impl<'a> World<'a> {
             z.timers.holding_until > self.elapsed_moves && distance(z.position, self.player) == 1
         })
     }
+    pub(super) fn release_grabs(&mut self, actor: Option<usize>) {
+        if let Some(i) = actor {
+            self.zombies[i].timers.holding_until = 0;
+        } else {
+            for m in &mut self.zombies {
+                m.timers.holding_until = 0;
+            }
+        }
+    }
     pub fn grabbed(&self) -> bool {
         self.tactics.is_some() && self.grabbers().next().is_some()
     }

@@ -354,6 +354,13 @@ impl View {
                     )));
                 }
                 let (color, message) = match row.blocked {
+                    Some(LuaRequired) => (
+                        DANGER,
+                        tr(
+                            "Lua 빌드에서 --lua-mods bn 승인 필요",
+                            "Requires Lua build and --lua-mods bn",
+                        ),
+                    ),
                     Some(Unsupported) => (
                         DANGER,
                         tr(
@@ -494,6 +501,31 @@ impl View {
                 ));
             }
             match menu.input {
+                Fill if world.sprinkler_tank(target).is_some() => {
+                    let (kind, amount) = world.sprinkler_tank(target).expect("tank");
+                    lines.push(line(&format!(
+                        "{}   {}  {amount}",
+                        tr("분사기 탱크", "Sprinkler tank"),
+                        kind
+                    )));
+                    let vessels = menu.vessels(game);
+                    if let Some(it) = vessels.get(menu.index) {
+                        let liquid = world.contents(it.id).expect("selected liquid");
+                        lines.push(line(&format!(
+                            "J/K {}/{}  #{}  {}  +{}",
+                            menu.index + 1,
+                            vessels.len(),
+                            it.id,
+                            world.item_id(liquid.kind),
+                            world.tank_transfer(target, it.id)
+                        )));
+                    } else {
+                        lines.push(line(tr(
+                            "맞는 물이나 산이 없거나 탱크가 가득 찼습니다.",
+                            "No compatible water or acid, or tank full.",
+                        )));
+                    }
+                }
                 Fill => {
                     let vessels = menu.vessels(game);
                     match (world.source_liquid(target), vessels.get(menu.index)) {

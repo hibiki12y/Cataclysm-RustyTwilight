@@ -3,7 +3,7 @@
 mod save;
 pub(super) use save::Installation;
 
-use super::{effects, index, Area, Map, Point, Trap, World};
+use super::{index, Area, Map, Point, Trap, World};
 use crate::{
     crafting::RecipeCatalog, fingerprint::Fingerprint, world::senses::square, Direction, Outcome,
     TrapSetup, TrapTool,
@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 #[serde(rename_all = "snake_case")]
 pub enum TrapBlock {
     Unsupported,
+    LuaRequired,
     Underwater,
     Underfoot,
     Surface,
@@ -150,7 +151,14 @@ impl<'a> World<'a> {
 
     fn setup_block(&self, target: Point, tool: &TrapTool, layout: Layout<'_>) -> Option<TrapBlock> {
         use TrapBlock::*;
-        if !super::removable(layout.inner) {
+        if self.trap_effects_enabled()
+            && layout.inner.action == "lua"
+            && self.scripted_trap(layout.inner)
+            && !self.trap_scripts_enabled()
+        {
+            return Some(LuaRequired);
+        }
+        if !self.trap_removable(layout.inner) {
             return Some(Unsupported);
         }
         if !tool.allow_underwater && self.oxygen().is_some() {
@@ -272,10 +280,11 @@ impl<'a> World<'a> {
         for at in touched {
             if let Some(other) = area.active(&self.map, at) {
                 ensure!(
-                    effects::active(other) && !other.always_invisible,
+                    self.trap_active(other) && !other.always_invisible,
                     "cannot place trap here"
                 );
                 next.trigger_trap(at, other, None, false, self.elapsed_moves);
+                ensure!(next.trap_event().is_some(), "cannot place trap here");
                 let delay = next.trap_delay();
                 if delay > 0 {
                     next.advance_clock(Outcome::Waited, 0, self.elapsed_cost(delay), self.load());

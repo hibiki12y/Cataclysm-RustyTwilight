@@ -275,7 +275,12 @@ impl Compatibility {
             if let Some(info) = save.mission_info() {
                 state["bn_import"]["missions"] = info;
             }
-            if let Some(info) = save.world_info() {
+            if let Some(mut info) = save.world_info() {
+                if !game.world.traps_enabled() {
+                    info.as_object_mut()
+                        .expect("BN world report")
+                        .remove("traps");
+                }
                 state["bn_import"]["world"] = info;
             }
         }
@@ -321,7 +326,11 @@ pub fn activate(
         {
             let selection = mods.context("Lua requires a mod selection")?;
             let ids = approved.iter().map(String::as_str).collect::<Vec<_>>();
-            let runtime = data.start_lua_checked(&ids, selection.lua_hash)?;
+            let runtime = if game.world.trap_effects_enabled() && ids.contains(&"bn") {
+                data.start_lua_checked_for_traps(&ids, selection.lua_hash)?
+            } else {
+                data.start_lua_checked(&ids, selection.lua_hash)?
+            };
             if runtime.requires_vehicles() && !game.world.vehicles_enabled() {
                 game.world.enable_vehicles(
                     data.vehicle_catalog()?,

@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.75.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.76.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -983,6 +983,19 @@ cargo run --quiet --locked -- --load acid-v075.json --replay '#.#'
 
 [유해 필드 검사](crt-core/tests/hazard_fields.rs)는 자세와 방호구, 방독면 필터, 지붕과 벽에 따른 차폐, 몬스터의 재질과 회피 경로를 대조합니다. 화염의 복사열은 부위별 체온에 반영합니다. 물에서 전기가 빨리 사라지는 규칙은 떠난 지도에도 적용합니다. 균류 감염의 속도 저하와 항진균제는 구현했으나 장기 증상과 몬스터의 균류종 전환은 아직 지원하지 않습니다.
 
+## 해치에서 아군 맨핵 꺼내기
+
+아래 예제는 동쪽에 맨핵 해치를 설치할 수 있는 BN 저장을 사용합니다. `hatch/test.sav`를 실제 월드의 생존자 경로로 바꾸세요. **| 6 O**로 동쪽을 지정한 채 저장합니다.
+
+```sh
+cargo run --quiet --locked --features bn-sqlite,lua -- --import-bn-world 'hatch/test.sav' --seed 8 --lua-mods bn --replay '|6o' --save hatch-v076.json
+cargo run --quiet --locked --features lua -- --load hatch-v076.json --lua-mods bn --replay '.d'
+```
+
+재개한 뒤 **.** 으로 설치를 확정하고 **D**로 동쪽에 들어갑니다. 해치가 사라지고 가까운 빈 칸에 아군 맨핵이 나옵니다. 신뢰하는 데이터에만 `--lua-mods bn`을 사용하세요. 다시 열 때도 같은 승인이 필요합니다.
+
+[함정 효과](crt-core/src/world/traps/tests/utilities.rs)에는 순간이동 패드, 침구, 깔때기와 장치가 포함됩니다. 설치 도구 34종 중 31종은 기본으로 쓸 수 있습니다. 나머지 3종은 `--features lua`와 `--lua-mods bn`을 지정해 원본 `data/json/lua/traps.lua` 실행을 승인해야 합니다. 테슬라 장치는 연결된 전력망에서 100kJ를 씁니다. 스프링클러는 같은 층의 같은 24×24 구역에 있는 배관 물탱크를 씁니다. 깔때기는 현재 지도에서만 비를 모읍니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -1561,7 +1574,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.75.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.74.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.76.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.75.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

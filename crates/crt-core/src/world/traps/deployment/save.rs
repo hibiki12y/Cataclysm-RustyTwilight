@@ -48,7 +48,7 @@ impl Installation {
                 })?
         };
         let layout = Layout::at(map, self.origin, target, tool, setup)?;
-        (layout.center == self.center && super::super::removable(layout.inner)).then_some(layout)
+        (layout.center == self.center).then_some(layout)
     }
 
     pub(in crate::world::traps) fn original<'a>(
@@ -78,6 +78,7 @@ impl Area {
         let mut cells = BTreeSet::new();
         for entry in &self.installed {
             let layout = entry.layout(map).context("invalid deployed trap")?;
+            ensure!(world.trap_removable(layout.inner), "disabled deployed trap");
             // All active and parked batches, nested objects, ammunition
             // and cargo have already reserved their ids in this index.
             ids.reserve(entry.instance, 1, world.items.last_id)?;

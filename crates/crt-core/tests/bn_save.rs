@@ -100,6 +100,11 @@ fn legacy_header_nested_liquid_and_weapon() {
 fn malformed_saves_and_live_destinations_are_rejected() {
     for s in [
         "# version 30\n{",
+        "# version 30\n[]",
+        "# version 30\nfalse",
+        "# version 29\n42",
+        "# version 29\n\"survivor\"",
+        "# version 29\nnull",
         "# version 31\n{}",
         "{}",
         "# version 30\n{\"turn\":0}",

@@ -43,6 +43,7 @@ impl World<'_> {
         map: &mut Map<'_>,
         now: u64,
     ) -> Result<()> {
+        let fluids = self.trap_scripts_enabled();
         let Some(s) = &mut self.settlement else {
             return Ok(());
         };
@@ -93,6 +94,7 @@ impl World<'_> {
                 "BN starting grid energy changed"
             );
         }
+        site.check_tanks(map, fluids && now > 0)?;
         site.devices = Site::scan(map).devices;
         site.validate_banks(map, s.networks.is_some(), self.elapsed_moves)?;
         ensure!(

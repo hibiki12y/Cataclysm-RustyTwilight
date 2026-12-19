@@ -215,6 +215,7 @@ impl World<'_> {
                     }
                 }
                 e.current = Some(next);
+                self.collect_rain();
                 if changed || field_changed {
                     self.invalidate_visibility();
                 }
@@ -277,14 +278,18 @@ impl World<'_> {
             "invalid parked atmosphere"
         );
         let abilities = self.mutation_powers_enabled() || e.hazards.is_some();
-        saved
-            .here
-            .validate(&self.map, abilities, e.hazards.is_some())?;
+        saved.here.validate(
+            &self.map,
+            abilities,
+            e.hazards.is_some(),
+            self.trap_scripts_enabled(),
+        )?;
         for (id, fields) in &saved.parked {
             fields.validate(
                 self.zone_map(id).context("missing field zone")?,
                 abilities,
                 e.hazards.is_some(),
+                self.trap_scripts_enabled(),
             )?;
         }
         self.environment = Some(Environment {

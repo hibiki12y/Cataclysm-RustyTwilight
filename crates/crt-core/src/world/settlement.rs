@@ -6,6 +6,7 @@ mod access;
 mod activities;
 mod climb;
 mod crops;
+mod fluid;
 mod grid;
 mod network;
 pub use network::WirePlan;
@@ -51,6 +52,8 @@ struct Site {
     stored_kj: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     banks: Option<BTreeMap<u32, u32>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    tanks: BTreeMap<u32, fluid::Tank>,
     #[serde(skip)]
     devices: BTreeMap<u32, Device>,
 }
@@ -112,6 +115,9 @@ impl Site {
         entry.current = Tile::from(cell);
         if entry.current == entry.original {
             self.changes.remove(&i);
+        }
+        if old.furniture.map(|f| &f.id) != cell.furniture.map(|f| &f.id) {
+            self.tanks.remove(&i);
         }
         self.devices.remove(&i);
         if let Some(d) = cell.furniture.and_then(|f| f.site.device.as_ref()) {

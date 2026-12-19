@@ -149,6 +149,45 @@ fn import_rejects_overlapping_paths_and_start_options() {
     assert!(!crt.dir.join("source").exists());
 }
 
+/// A valid BN header can precede the wrong kind of JSON. Both import
+/// commands must report an ordinary input error and leave the source,
+/// primary and last valid backup intact.
+#[test]
+fn non_object_bn_input_preserves_existing_saves() {
+    let crt = Sandbox::new("");
+    fs::create_dir(crt.dir.join("world")).unwrap();
+    let source = "world/broken.sav";
+    let backup = format!("{SAVE}.bak");
+    let original = b"# version 30\n[]";
+    let primary = include_bytes!("fixtures/meal-022.json");
+    let previous = include_bytes!("fixtures/sunset-021.json");
+    fs::write(crt.dir.join(source), original).unwrap();
+    fs::write(crt.dir.join(SAVE), primary).unwrap();
+    fs::write(crt.dir.join(&backup), previous).unwrap();
+    for flag in ["--import-bn", "--import-bn-world"] {
+        let out = crt.run(&[
+            flag,
+            source,
+            "--save",
+            SAVE,
+            "--autosave",
+            "auto.json",
+            "--replay",
+            "",
+        ]);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("BN save body must be a JSON object"),
+            "{out:?}"
+        );
+        assert_eq!(fs::read(crt.dir.join(source)).unwrap(), original);
+        assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), primary);
+        assert_eq!(fs::read(crt.dir.join(&backup)).unwrap(), previous);
+        assert!(!crt.dir.join("auto.json").exists());
+    }
+}
+
 /// Use a private core and mod to check that changing data prevents resume,
 /// moving the same files is harmless, and saves cannot pollute that mod.
 #[test]
@@ -1622,4 +1661,26 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
     fs::write(crt.dir.join(file), format!("# version 30\n{raw}")).unwrap();
     crt.reject(&["--import-bn", file, "--replay", "", "--save", SAVE]);
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// A v0.46 BN neighborhood predates map traps. Do not publish a count
+/// for a field the original import did not read, even after resaving.
+#[test]
+fn imported_neighborhood_before_traps_omits_the_count() {
+    let crt = Sandbox::new("");
+    fs::write(
+        crt.dir.join(SAVE),
+        include_bytes!("fixtures/import-046.json"),
+    )
+    .unwrap();
+    let original = crt.replay(&["--load", SAVE, "--replay", "", "--save", "upgraded.json"]);
+    let world = &original["bn_import"]["world"];
+    assert_eq!(world["submaps"], 1);
+    assert!(world.get("traps").is_none());
+    assert_eq!(
+        original,
+        crt.replay(&["--load", "upgraded.json", "--replay", ""])
+    );
+    let restart = crt.replay(&["--load", "upgraded.json", "--replay", "r"]);
+    assert_eq!(restart["bn_import"], original["bn_import"]);
 }

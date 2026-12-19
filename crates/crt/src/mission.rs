@@ -515,7 +515,9 @@ impl Start<'_> {
                     game.world.enable_radiation(dose)?;
                 }
                 if self.campaign_rules >= CampaignRules::HazardFields {
-                    game.world.enable_hazard_fields()?;
+                    game.world.enable_hazard_fields_with_water(
+                        self.campaign_rules >= CampaignRules::TrapEffects,
+                    )?;
                 }
                 campaign.hazard = self.hazard;
                 if !campaign.starts_away() {
@@ -603,6 +605,9 @@ impl Start<'_> {
                     game.world.enable_trap_deployment(
                         game.recipes().context("missing trap tool data")?,
                     )?;
+                }
+                if self.campaign_rules >= CampaignRules::TrapEffects {
+                    game.world.enable_trap_effects(seed)?;
                 }
             }
             return Ok(game);

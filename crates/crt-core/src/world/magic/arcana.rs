@@ -181,7 +181,7 @@ impl World<'_> {
         self.invalidate_visibility();
         Ok(())
     }
-    pub(super) fn free_square(&self, p: Point) -> bool {
+    pub(in crate::world) fn free_square(&self, p: Point) -> bool {
         p != self.player
             && self.map.standing_cost(p).is_some()
             && self.vehicle_at(p).is_none()

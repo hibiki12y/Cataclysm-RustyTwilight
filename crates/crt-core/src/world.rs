@@ -30,7 +30,7 @@ mod tactics;
 pub use tactics::CombatCondition;
 mod training;
 mod traps;
-pub use traps::{TrapBlock, TrapChoice, TrapEvent, TrapOutcome, WheelHit};
+pub use traps::{TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome, WheelHit};
 pub mod vehicles;
 mod wear;
 mod zones;

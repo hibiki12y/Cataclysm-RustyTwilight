@@ -204,11 +204,11 @@ impl Needs {
             *water -= drink;
             self.thirst -= drink as i32;
         }
-        self.tick(rates, 0, false);
+        self.tick(rates, 0, false, 0);
         self.sleeping = false;
     }
 
-    fn tick(&mut self, rates: NeedsRates, pain: u16, slow_thirst: bool) {
+    fn tick(&mut self, rates: NeedsRates, pain: u16, slow_thirst: bool, bedding: i32) {
         // stomach_contents::get_digest_rates uses 100 kcal or half the meal,
         // whichever is larger, capped by what remains in the stomach.
         let digest = (self.stomach_kcal / 2 + self.stomach_kcal % 2)
@@ -227,7 +227,8 @@ impl Needs {
         if self.sleeping {
             let recovery = rounded(&mut self.rolls, (2.0 - f32::from(pain) / 60.0).max(0.0));
             self.fatigue = (self.fatigue - recovery).max(0);
-            self.sleep_deprivation = (self.sleep_deprivation - recovery * 15 / 2).max(0);
+            self.sleep_deprivation =
+                (self.sleep_deprivation - recovery * 15 * (100 + bedding) / 200).max(0);
         } else if self.fatigue < 1050 {
             let added = rounded(&mut self.rolls, rates.fatigue);
             self.fatigue = self.fatigue.saturating_add(added).min(1050);
@@ -302,6 +303,11 @@ impl World<'_> {
         let ticks = self.elapsed_moves / period - start / period;
         let seconds = (self.elapsed_moves / u64::from(MOVES_PER_TURN)
             - start / u64::from(MOVES_PER_TURN)) as u32;
+        let bedding = if ticks > 0 && self.needs.as_ref().is_some_and(|n| n.sleeping) {
+            self.bedding_bonus()
+        } else {
+            0
+        };
         let slow_thirst = ticks > 0
             && self.worn_armor_ids().any(|id| {
                 self.instance(id)
@@ -318,7 +324,7 @@ impl World<'_> {
         state.sickness_seconds = state.sickness_seconds.saturating_sub(seconds);
         state.bloated_seconds = state.bloated_seconds.saturating_sub(seconds);
         for _ in 0..ticks {
-            state.tick(rates, pain, slow_thirst);
+            state.tick(rates, pain, slow_thirst, bedding);
             if state.death.is_some() {
                 self.die_from_needs();
                 break;

@@ -33,6 +33,8 @@ pub enum FieldKind {
     Fog,
     #[serde(rename = "fd_cold_air2")]
     ColdAir,
+    #[serde(rename = "fd_water")]
+    Water,
 }
 
 impl FieldKind {
@@ -82,6 +84,7 @@ impl FieldRules {
             Electricity => (0, 0, 0, 0, [false; 3]),
             Fog => (50, 300, 55, 0, [true; 3]),
             ColdAir => (5, 6000, 100, 0, [false; 3]),
+            Water => (30, 0, 0, 0, [false; 3]),
         };
         Self {
             half_life: if kind == Electricity { 2 } else { minutes * 60 },
@@ -224,7 +227,10 @@ fn legacy_fields<S: serde::Serializer>(
     fields
         .iter()
         .filter(|(key, _)| {
-            !matches!(key, FieldKind::Web | FieldKind::FungalHaze) && !key.requires_arcana()
+            !matches!(
+                key,
+                FieldKind::Web | FieldKind::FungalHaze | FieldKind::Water
+            ) && !key.requires_arcana()
         })
         .collect::<BTreeMap<_, _>>()
         .serialize(serializer)
@@ -249,6 +255,7 @@ impl Default for Climate {
                 Electricity,
                 Fog,
                 ColdAir,
+                Water,
             ]
             .into_iter()
             .map(|k| (k, FieldRules::defaults(k)))
@@ -303,9 +310,12 @@ impl Climate {
 }
 
 impl Catalog {
-    pub(crate) fn hazard_fields_hash(&self) -> Result<u64> {
+    pub(crate) fn hazard_fields_hash(&self, include_water: bool) -> Result<u64> {
         let mut hash = Fingerprint::new();
         for (kind, rules) in &self.climate.fields {
+            if *kind == FieldKind::Water && !include_water {
+                continue;
+            }
             hash.record(&(
                 kind,
                 rules,

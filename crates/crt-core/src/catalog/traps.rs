@@ -61,6 +61,10 @@ pub struct Trap {
     // regenerate their original trap fingerprints.
     #[serde(default, skip_serializing)]
     pub vehicle_data: Option<VehicleTrap>,
+    #[serde(default, skip_serializing)]
+    pub comfort: i16,
+    #[serde(default, skip_serializing)]
+    pub funnel_radius: u16,
 }
 
 /// BN vehicle_handle_trap_data. A wheel has its own damage and drop rules,

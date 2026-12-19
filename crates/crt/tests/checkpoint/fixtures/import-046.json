@@ -1,0 +1,542 @@
+{
+  "game": {
+    "format": "crt-save-v2",
+    "version": "0.46.0",
+    "seed": 8,
+    "campaign": true,
+    "campaign_rules": "neighborhood",
+    "clock": {
+      "day": 0,
+      "hour": 0,
+      "season_days": null
+    },
+    "survival": true,
+    "survivor": {
+      "strength": 8,
+      "dexterity": 8,
+      "melee": 0,
+      "stamina": 8000
+    },
+    "shelter_item": null,
+    "pickup": "automatic",
+    "weapon_wear": "normal",
+    "injury_start": {
+      "wound": null
+    },
+    "combat": true,
+    "ranged": true,
+    "actions": ".",
+    "menu": {
+      "sort": "id",
+      "filter": "",
+      "editing": false,
+      "id": null,
+      "typing_id": false,
+      "count": null,
+      "aiming": false
+    },
+    "mode": "move",
+    "guide": false,
+    "rules": 7020504943269727832,
+    "state": {
+      "world": {
+        "active": "valley",
+        "community": {
+          "rules": 10541382388390069250,
+          "npcs": [],
+          "factions": {
+            "amf": {
+              "likes": -60,
+              "respect": -60
+            },
+            "apis_hive": {
+              "likes": -25,
+              "respect": -25
+            },
+            "free_merchants": {
+              "likes": 30,
+              "respect": 30
+            },
+            "gods_community": {
+              "likes": 30,
+              "respect": 20
+            },
+            "hells_raiders": {
+              "likes": -25,
+              "respect": -25
+            },
+            "isherwood_family": {
+              "likes": 30,
+              "respect": 20
+            },
+            "lapin": {
+              "likes": 30,
+              "respect": 20
+            },
+            "lobby_beggars": {
+              "likes": 0,
+              "respect": 0
+            },
+            "marloss": {
+              "likes": 15,
+              "respect": 0
+            },
+            "no_faction": {
+              "likes": 0,
+              "respect": 0
+            },
+            "old_guard": {
+              "likes": 15,
+              "respect": 15
+            },
+            "robofac": {
+              "likes": -200,
+              "respect": 0
+            },
+            "robofac_auxiliaries": {
+              "likes": 15,
+              "respect": 15
+            },
+            "tacoma_commune": {
+              "likes": 30,
+              "respect": 30
+            },
+            "tcl_holdouts": {
+              "likes": 0,
+              "respect": 0
+            },
+            "wasteland_scavengers": {
+              "likes": 0,
+              "respect": 0
+            },
+            "your_followers": {
+              "likes": 60,
+              "respect": 60
+            }
+          },
+          "camps": {},
+          "populated": [
+            "valley"
+          ],
+          "recipes": []
+        },
+        "vehicles": {
+          "rules": 12025111058851458640,
+          "assembly": 18399745304939112909,
+          "vehicles": [],
+          "boarded": null,
+          "populated": [
+            "valley"
+          ]
+        },
+        "zones": [
+          {
+            "id": "valley",
+            "map": {
+              "width": 120,
+              "height": 120,
+              "initial": 408250062302961349,
+              "changes": []
+            },
+            "player": {
+              "x": 65,
+              "y": 65
+            },
+            "charger": null,
+            "paused_at": 100,
+            "unplaced": 0,
+            "monsters": [],
+            "ground": []
+          }
+        ],
+        "elapsed_moves": 100,
+        "inventory": {
+          "last_id": 0,
+          "carried": [],
+          "weapon": null,
+          "worn": [],
+          "shield_side": null
+        },
+        "item_rules": 9972579063405333551,
+        "survivor": {
+          "strength": 8,
+          "dexterity": 8,
+          "melee": 0,
+          "stamina": 8020
+        },
+        "training": {
+          "skills": {},
+          "practice": {},
+          "experience": 0,
+          "focus": 100,
+          "morale": 0,
+          "stats": {
+            "strength": 8,
+            "dexterity": 8,
+            "intelligence": 8,
+            "perception": 8
+          },
+          "traits": [],
+          "rolls": 7810756272850562663,
+          "next_decay": 10
+        },
+        "needs": {
+          "stored_kcal": 17500,
+          "healthy_kcal": 17500,
+          "stomach_kcal": 0,
+          "hunger": 0,
+          "thirst": 0,
+          "fatigue": 0,
+          "sleep_deprivation": 0,
+          "health": 0,
+          "stimulant": 0,
+          "sickness_seconds": 0,
+          "bloated_seconds": 0,
+          "parasites": false,
+          "death": null,
+          "rolls": 7954875798926619246
+        },
+        "senses": {
+          "rules": 7600817666725377679,
+          "light_on": false,
+          "battery_moves": 1000000,
+          "zones": {
+            "valley": {
+              "memory": {
+                "7623": ".",
+                "7624": ".",
+                "7625": ".",
+                "7626": ".",
+                "7627": ".",
+                "7743": ".",
+                "7744": ".",
+                "7745": ".",
+                "7746": ".",
+                "7747": ".",
+                "7863": ".",
+                "7864": ".",
+                "7865": ".",
+                "7866": ".",
+                "7867": ".",
+                "7983": ".",
+                "7984": ".",
+                "7985": ".",
+                "7986": ".",
+                "7987": ".",
+                "8103": ".",
+                "8104": ".",
+                "8105": ".",
+                "8106": ".",
+                "8107": "."
+              },
+              "trail": {},
+              "sounds": []
+            }
+          }
+        },
+        "settlement": {
+          "rules": 16072687168391561467,
+          "rolls": 7165917910188257901,
+          "zones": {
+            "valley": {
+              "changes": {},
+              "crops": {},
+              "stored_kj": 0
+            }
+          }
+        },
+        "environment": {
+          "rules": 18296367627556133407,
+          "rolls": 7308909397381047652,
+          "exposure": {
+            "body_temp_centi_c": 3700,
+            "wetness": 0,
+            "radiation": 0,
+            "smoke": 0,
+            "poison": 0
+          },
+          "here": {},
+          "parked": {}
+        },
+        "mobility": {
+          "posture": "standing",
+          "swimming": 0,
+          "oxygen": null,
+          "job": null
+        },
+        "tactics": {
+          "rules": 12846921304768567814,
+          "advanced": 411422590291804732,
+          "rolls": 7165917910206144866,
+          "last": null
+        },
+        "lifecycle": {
+          "rules": 12309911496629735419,
+          "zones": {
+            "valley": {
+              "arrived": 0,
+              "changed": {}
+            }
+          }
+        },
+        "arts": {
+          "rules": 272022115222878186,
+          "unarmed": 0,
+          "known": [],
+          "style": null,
+          "attack": null,
+          "guarded": null,
+          "countered": null,
+          "last_counter": null
+        },
+        "bionics": {
+          "rules": 17125730663885163241,
+          "installed": {},
+          "active": [],
+          "power": 0
+        },
+        "mutations": {
+          "rules": 2423795786083569595,
+          "base": [],
+          "acquired": [],
+          "rolls": 7887338284104642163
+        },
+        "hp": 100,
+        "injuries": {
+          "parts": [
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            },
+            {
+              "hp": 84,
+              "max_hp": 84,
+              "fractured": false,
+              "bleeding": 0,
+              "bleed_seconds": 0,
+              "bitten": false,
+              "infected": false,
+              "wound_seconds": 0,
+              "bandaged": false,
+              "bandage_seconds": 0
+            }
+          ],
+          "pain": 0
+        },
+        "running": false,
+        "square_distance": false,
+        "manual_pickup": false,
+        "dangerous_pickups": false,
+        "weapon_wear": "normal",
+        "kills": 0,
+        "streams": {
+          "combat": 0,
+          "drops": 0,
+          "hits": 7523672605755273844,
+          "wear": 8603389807016701543,
+          "shields": 8316012596270756462,
+          "injuries": 7597126674084885102
+        },
+        "combat": {
+          "rolls": 7882825905530172014,
+          "armor": 7021795094451679854,
+          "dodge_turn": 0,
+          "dodges": 0,
+          "report": null
+        },
+        "ranged": {
+          "rolls": 8241990183426486894,
+          "aim": null,
+          "recoil": 4658815484840378368,
+          "explosives": [],
+          "report": null
+        },
+        "feedback": {
+          "damage_taken": 0,
+          "blocked_damage": 0,
+          "damage_dealt": 0,
+          "last_hit": null,
+          "target": null,
+          "pickups": [],
+          "wear": null,
+          "healed": 0,
+          "treated": null,
+          "stopped_running": false
+        }
+      },
+      "phase": "exploring",
+      "battery": {
+        "x": 77,
+        "y": 77
+      },
+      "last": [
+        "waited",
+        100
+      ],
+      "committed": 1
+    },
+    "compatibility": {
+      "imported": {
+        "version": 30,
+        "turn": 123,
+        "name": "Kai",
+        "position": [
+          -7,
+          -7,
+          0
+        ],
+        "profile": {
+          "scenario": "evacuee",
+          "profession": "unemployed",
+          "title": "unemployed",
+          "female": false,
+          "age": 25,
+          "cash": 0,
+          "start_day": 0,
+          "location": "sloc_shelter",
+          "stats": {
+            "strength": 8,
+            "dexterity": 8,
+            "intelligence": 8,
+            "perception": 8
+          },
+          "traits": [],
+          "skills": {},
+          "items": [],
+          "known_books": [],
+          "points": {
+            "stats": 0,
+            "traits": 0,
+            "skills": 0
+          }
+        },
+        "health": [
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            1
+          ]
+        ],
+        "stamina": 8000,
+        "pain": 0,
+        "stored_kcal": 17500,
+        "stomach_kcal": 0,
+        "thirst": 0,
+        "fatigue": 0,
+        "sleep_deprivation": 0,
+        "stimulant": 0,
+        "nearby": {
+          "origin": [
+            -72,
+            -72,
+            0
+          ],
+          "chunks": [
+            {
+              "at": {
+                "x": 60,
+                "y": 60
+              },
+              "terrain": [
+                [
+                  "t_floor",
+                  144
+                ]
+              ],
+              "furniture": []
+            }
+          ],
+          "actors": {
+            "monsters": [],
+            "residents": [],
+            "labels": {}
+          },
+          "fleet": [],
+          "ground": []
+        },
+        "warnings": [
+          "No BN body pools were supplied. Health starts at full.",
+          "Only the current 5x5 overmap neighborhood and floor are imported. Fields, traps and world history are omitted.",
+          "Unsaved submaps are blocked with rock."
+        ]
+      },
+      "mods": null
+    }
+  },
+  "checksum": 18301597563238204625
+}

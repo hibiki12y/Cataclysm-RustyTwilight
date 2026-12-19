@@ -52,7 +52,7 @@ impl World<'_> {
                 } else {
                     self.field_damage_to_monsters(now / SCALE, first_second);
                 }
-                if self.arcana_enabled() {
+                if self.arcana_enabled() || self.trap_scripts_enabled() {
                     self.advance_summons(now);
                 }
                 self.advance_npc_turn();

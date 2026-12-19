@@ -241,10 +241,25 @@ impl World<'_> {
         let seen = actor.is_none() || self.can_see(p);
         let monster = actor.map(|i| self.zombies[i].kind.id().to_owned());
         let key = index(&self.map, p);
+        let mut hits = Vec::new();
+        let mut effect = None;
+        #[cfg(feature = "lua")]
+        if t.action == "lua" {
+            effect = self.apply_trap_script(p, t, monster.as_deref());
+            match effect {
+                Some(super::TrapEffect::Shock) => hits.push((Torso, Electric, 30)),
+                Some(_) => {}
+                None => {
+                    if misfire {
+                        self.trap_note(p, t, TrapOutcome::Misfire, None, 0, None);
+                    }
+                    return;
+                }
+            }
+        }
         if seen {
             self.trap_area_mut().remember(key, t);
         }
-        let mut hits = Vec::new();
         let mut noise = 0;
         let mut delay = 0;
         let mut armor = 100;
@@ -256,6 +271,10 @@ impl World<'_> {
             );
         let action = t.action.as_str();
         match action {
+            "telepad" => {
+                noise = 70;
+                effect = Some(self.telepad(actor));
+            }
             "bubble" => noise = 65,
             "cot" => delay = 100,
             "glass" => {
@@ -440,7 +459,7 @@ impl World<'_> {
             } else {
                 TrapOutcome::Triggered
             };
-            self.trap_note(p, t, outcome, monster, 0);
+            self.trap_note(p, t, outcome, monster, 0, effect);
         }
     }
 }

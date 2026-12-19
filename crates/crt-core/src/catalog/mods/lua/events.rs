@@ -25,7 +25,9 @@ mod skills;
 mod storage;
 pub(super) use skills::prepare_ui;
 pub use skills::SkillDisplay;
+pub(super) mod traps;
 mod weather;
+pub(crate) use traps::{TrapCall, TrapResponse};
 
 use super::{checked, dispatch, LuaRuntime, Program};
 use anyhow::{ensure, Context, Result};
@@ -111,6 +113,10 @@ impl Session {
         for p in &runtime.programs {
             if p.hooks.contains("on_weather_updated") {
                 weather.push(p.clone());
+            }
+            if p.trap_module() {
+                programs.push(p.clone());
+                continue;
             }
             if p.ai.is_empty()
                 && p.iuse.is_empty()

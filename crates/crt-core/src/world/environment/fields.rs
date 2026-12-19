@@ -110,7 +110,13 @@ impl Fields {
         cloud.age = 0;
     }
 
-    pub(super) fn validate(&self, map: &Map<'_>, abilities: bool, hazards: bool) -> Result<()> {
+    pub(super) fn validate(
+        &self,
+        map: &Map<'_>,
+        abilities: bool,
+        hazards: bool,
+        sprinklers: bool,
+    ) -> Result<()> {
         for kind in [FieldKind::Web, FieldKind::FungalHaze] {
             if !abilities && !map.conditions.as_ref().is_some_and(|s| s.allows(kind)) {
                 ensure!(
@@ -124,7 +130,11 @@ impl Fields {
             ensure!(i < len && !cell.is_empty(), "invalid field location");
             for (k, c) in cell {
                 ensure!(
-                    (hazards || !k.requires_arcana() || map.catalog().arcana_enabled())
+                    (*k != FieldKind::Water || sprinklers)
+                        && (hazards
+                            || !k.requires_arcana()
+                            || map.catalog().arcana_enabled()
+                            || *k == FieldKind::Acid && sprinklers)
                         && (1..=3).contains(&c.intensity)
                         && ((0..i64::from(map.catalog().climate.fields[k].half_life))
                             .contains(&c.age)
@@ -367,9 +377,11 @@ impl World<'_> {
             self.hp > 0
                 && self.map.at(p).is_some()
                 && (1..=3).contains(&intensity)
+                && (kind != FieldKind::Water || self.trap_scripts_enabled())
                 && (self.hazard_fields_enabled()
                     || !kind.requires_arcana()
-                    || self.arcana_enabled())
+                    || self.arcana_enabled()
+                    || kind == FieldKind::Acid && self.trap_scripts_enabled())
                 && (self.hazard_fields_enabled()
                     || self.mutation_powers_enabled()
                     || !matches!(kind, FieldKind::Web | FieldKind::FungalHaze)),

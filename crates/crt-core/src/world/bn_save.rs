@@ -458,6 +458,7 @@ impl BnSave {
             "unsupported BN save version {version}"
         );
         let mut root: Value = serde_json::from_str(body)?;
+        ensure!(root.is_object(), "BN save body must be a JSON object");
         let turn: u32 = serde_json::from_value(root["turn"].take()).context("invalid BN turn")?;
         let missions = Some(Journal::read(&root, turn)?);
         let mut player: Player =

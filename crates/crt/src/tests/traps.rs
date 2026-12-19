@@ -361,3 +361,78 @@ fn trap_deployment_is_opt_in_for_checkpoint_revisions() {
     assert!(game.key('o').is_err());
     assert_eq!(game.homestead.input, HomesteadInput::Disarm);
 }
+
+/// The placement menu must explain the missing core approval before the user
+/// spends an item. Keep the same locked row across a checkpoint and cancel.
+#[test]
+fn trap_effects_menu_explains_the_lua_gate() {
+    let mut game = with_tools("", 8, "t_dirt", &["manhack_hatch"]);
+    game.replay("|6o").unwrap();
+    check_screen(
+        &game,
+        &[
+            ("맨핵 출입구", "manhack hatch"),
+            ("--lua-mods bn", "--lua-mods bn"),
+        ],
+    );
+    let mut game = resumed(&game);
+    assert_eq!(
+        game.homestead_info()["deployment"]["blocked"],
+        "lua_required"
+    );
+    assert!(game.key('.').is_err());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    game.key('|').unwrap();
+    assert_eq!(
+        game.mission
+            .world
+            .trap_choices(game.mission.world.player())
+            .len(),
+        1
+    );
+}
+
+/// Confirm a real BN telepad from a pending direction, step on it and check
+/// that both the new position and the outcome survive a direct checkpoint.
+#[test]
+fn trap_effects_pad_lands_once_and_replays_feedback() {
+    let mut game = with_tools("", 8, "t_dirt", &["telepad"]);
+    game.replay("|6o").unwrap();
+    let mut game = resumed(&game);
+    game.replay(".d").unwrap();
+    let after = resumed(&game);
+    let world = &after.mission.world;
+    assert_eq!(world.elapsed_moves(), 450);
+    let event = world.trap_event().unwrap();
+    assert_eq!(event.effect, Some(crt_core::TrapEffect::Teleported));
+    assert_ne!(event.position, world.player());
+    check_screen(
+        &after,
+        &[("이동", "Teleported"), ("순간이동 발판", "teleport pad")],
+    );
+}
+
+/// The sleep menu shows the same debt bonus as the installed mat on dirt.
+/// Leave and restore the menu without spending any additional time.
+#[test]
+fn trap_effects_sleep_menu_checks_underfoot_bedding() {
+    let mut game = with_tools("", 8, "t_dirt", &["rollmat"]);
+    game.replay("|6o5.~z").unwrap();
+    let game = resumed(&game);
+    assert_eq!(game.mission.world.elapsed_moves(), 100);
+    for (cols, rows) in [(56, 21), (80, 24)] {
+        for language in [Language::Ko, Language::En] {
+            let frame = View {
+                language,
+                color: false,
+            }
+            .frame(&game, cols, rows);
+            assert!(
+                frame.contains(language.text("수면 부채 회복 +10%", "Sleep debt relief +10%")),
+                "{frame}"
+            );
+            assert!(frame.lines().count() <= usize::from(rows));
+            assert!(frame.lines().all(|line| line.width() <= usize::from(cols)));
+        }
+    }
+}

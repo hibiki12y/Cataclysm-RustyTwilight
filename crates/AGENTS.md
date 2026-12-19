@@ -283,6 +283,17 @@
 - When changing a damage channel, check every hit part in the CLI
   report as well as total HP. Repeat the action from an earlier save
   and confirm that restarting it still follows the older rules.
+- Exercise native sprinklers and Tesla traps on the circuit at the
+  trigger, including a separate unpowered tile. Use explicit approval
+  for the BN trap script and reject saves without that same source.
 - Distinguish an imported tool without a charge count from a newly
   spawned tool. Verify that an empty reader rejects the scan and that a
   charged one pays ten units per book just once across a restart.
+- When adding a field, reopen a save made by the preceding release.
+  Keep new field data out of older campaign fingerprints and verify
+  that campaigns using the new field still reject changed rules.
+- For invalid BN imports, include valid JSON with an array or scalar at
+  the root. Check the normal error exit code and the original bytes in
+  both slots. A panic also produces stderr and a nonzero exit code.
+- When extending the BN world report, restore a pre-feature save and
+  compare the set of keys, including counts that would default to zero.

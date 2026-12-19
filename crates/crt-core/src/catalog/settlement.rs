@@ -176,6 +176,8 @@ impl Bash {
 pub(super) struct Source {
     examine_action: Option<Value>,
     provides_liquids: Option<String>,
+    fluid_grid: Option<Value>,
+    keg_capacity: Option<Value>,
     required_str: Option<i32>,
     active: Option<Value>,
     bash: Option<Value>,
@@ -185,6 +187,9 @@ pub(super) struct Source {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct SiteRules {
     pub liquid_source: Option<String>,
+    /// Bound by the opt-in trap effects hash, separately from the site rules.
+    #[serde(skip)]
+    pub(crate) tank_ml: Option<u32>,
     pub required_strength: Option<u16>,
     pub device: Option<Device>,
     pub bash: Option<Bash>,
@@ -193,6 +198,20 @@ pub struct SiteRules {
 
 impl SiteRules {
     pub(super) fn apply(&mut self, s: &Source) {
+        if let Some(grid) = &s.fluid_grid {
+            self.tank_ml = (grid["role"] == "tank"
+                && grid["allow_input"] == true
+                && grid["allow_output"] == true
+                && grid["use_keg_capacity"] == true
+                && grid["allowed_liquids"] == "universal")
+                .then(|| {
+                    s.keg_capacity
+                        .as_ref()
+                        .and_then(super::weapon::volume_ml)
+                        .and_then(|n| u32::try_from(n).ok())
+                })
+                .flatten();
+        }
         if let Some(action) = &s.examine_action {
             self.liquid_source = match action.as_str() {
                 Some("water_source") => Some("water".to_owned()),
@@ -306,6 +325,12 @@ impl Catalog {
 }
 
 impl Catalog {
+    pub(crate) fn fluid_tanks(&self) -> impl Iterator<Item = (&str, u32)> {
+        self.furniture
+            .entries
+            .iter()
+            .filter_map(|(k, f)| Some((k.as_str(), f.site.tank_ml?)))
+    }
     pub(crate) fn site_hash(&self, clock: crate::Calendar) -> Result<u64> {
         let mut hash = crate::fingerprint::Fingerprint::new();
         hash.record(&clock)?;

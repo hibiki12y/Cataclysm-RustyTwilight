@@ -86,7 +86,26 @@ impl View {
         let p = event.position;
         let name = self.language.trap_name(trap);
         let mut text = format!("{what}  {name}  {},{}", p.x, p.y);
-        if event.recovered > 0 {
+        if let Some(effect) = event.effect {
+            use crt_core::TrapEffect::*;
+            let detail = match effect {
+                Teleported => tr("이동", "Teleported"),
+                Anchored => tr("차원 고정", "Anchored"),
+                NoLanding => tr("착지 불가", "No safe landing"),
+                Released => tr("아군 맨핵", "Friendly manhack"),
+                NoRoom => tr("공간 부족", "Hatch blocked"),
+                Shock => tr("감전", "Shock"),
+                NoPower => tr("전력 부족", "No power"),
+                Spray { acid: true, .. } => tr("산 분사", "Acid spray"),
+                Spray { acid: false, .. } => tr("물 분사", "Water spray"),
+            };
+            text = format!("{detail}  {name}  {},{}", p.x, p.y);
+            match effect {
+                Shock => text.push_str("  -100 kJ"),
+                Spray { charges, .. } => text.push_str(&format!("  -{charges}")),
+                _ => {}
+            }
+        } else if event.recovered > 0 {
             text.push_str(&format!(
                 "   {} {}",
                 tr("회수", "Recovered"),

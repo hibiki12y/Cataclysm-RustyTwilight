@@ -153,6 +153,13 @@ impl View {
                 || rule.clone(),
                 |n| {
                     let mut summary = self.needs_summary(n);
+                    let bonus = game.world.bedding_bonus();
+                    if session.sleeping && bonus > 0 {
+                        summary = format!(
+                            "{} +{bonus}%  {summary}",
+                            tr("수면 부채 회복", "Sleep debt relief")
+                        );
+                    }
                     if n.sickness_seconds > 0 || n.parasites {
                         summary.push_str(tr("   질병", "   Sick"));
                     }

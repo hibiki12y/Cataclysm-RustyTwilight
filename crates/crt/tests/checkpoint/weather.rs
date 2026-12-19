@@ -248,3 +248,28 @@ fn winter_boots_insulate_feet_across_a_checkpoint() {
     );
     assert_eq!(later, crt.replay(&[&start[..], &["w;12e~2~2#"]].concat()));
 }
+
+/// Use a real v0.75 save from a fire tile. The later sprinkler field
+/// must not invalidate its rules or change the next turn of damage.
+#[test]
+fn fire_before_sprinklers_keeps_its_original_field_rules() {
+    let crt = Sandbox::new("");
+    let original = include_bytes!("fixtures/hazard-075.json");
+    fs::write(crt.dir.join(SAVE), original).unwrap();
+    let report = crt.replay(&["--load", SAVE, "--replay", "", "--save", "new.json"]);
+    assert_eq!(report["hp"], 95);
+    assert_eq!(report["elapsed_moves"], 100);
+    assert_eq!(report["fields"], json!({"fd_fire":2}));
+    assert_eq!(report, crt.replay(&["--load", "new.json", "--replay", ""]));
+    let mut prior: Value = serde_json::from_slice(original).unwrap();
+    let current: Value =
+        serde_json::from_slice(&fs::read(crt.dir.join("new.json")).unwrap()).unwrap();
+    prior["game"]["version"] = json!(env!("CARGO_PKG_VERSION"));
+    assert_eq!(current["game"], prior["game"]);
+    let next = crt.replay(&["--load", "new.json", "--replay", "#."]);
+    assert_eq!(next["elapsed_moves"], 209);
+    assert_eq!(next["hp"], 85);
+    assert_eq!(next["injuries"]["parts"]["torso"]["hp"], 71);
+    assert_eq!(next, crt.replay(&["--load", SAVE, "--replay", "#."]));
+    assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
+}

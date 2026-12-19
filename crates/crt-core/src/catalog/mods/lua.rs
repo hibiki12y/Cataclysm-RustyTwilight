@@ -52,6 +52,25 @@ impl Catalog {
     /// Compare the freshly read sources before evaluating any entry point.
     /// Execute the same frozen bytes after a successful comparison.
     pub fn start_lua_checked(&self, ids: &[&str], expected: Option<u64>) -> Result<LuaRuntime> {
+        self.start_selected_lua(ids, expected, false)
+    }
+
+    /// The only supported BN core entry point is the standalone trap module.
+    /// It still requires an explicit "bn" in the caller's approved mod set.
+    pub fn start_lua_checked_for_traps(
+        &self,
+        ids: &[&str],
+        expected: Option<u64>,
+    ) -> Result<LuaRuntime> {
+        self.start_selected_lua(ids, expected, true)
+    }
+
+    fn start_selected_lua(
+        &self,
+        ids: &[&str],
+        expected: Option<u64>,
+        allow_traps: bool,
+    ) -> Result<LuaRuntime> {
         let catalog = self
             .mod_hash()
             .context("Lua requires a resolved mod plan")?;
@@ -66,7 +85,7 @@ impl Catalog {
             if !remaining.remove(info.id.as_str()) {
                 continue;
             }
-            let program = Program::read(info)?;
+            let program = Program::read(info, allow_traps)?;
             hash.record(&program.id)?;
             hash.record(&program.scripts)?;
             if program.callback_test() {
@@ -88,6 +107,9 @@ impl Catalog {
         let mut claimed = BTreeSet::new();
         for program in &mut programs {
             let lua = program.start()?;
+            if program.trap_module() {
+                continue;
+            }
             program.iuse = events::item_actions(&lua)?;
             program.ai = events::validate_ai(&lua, self, &mut claimed, program.drone_mod())?;
             for &name in events::HOOKS {
@@ -148,9 +170,10 @@ impl Catalog {
 }
 
 impl Program {
-    fn read(info: &ModInfo) -> Result<Self> {
+    fn read(info: &ModInfo, allow_traps: bool) -> Result<Self> {
+        let traps = allow_traps && info.core && info.id == "bn";
         ensure!(
-            !info.core && info.lua_api_version == Some(2),
+            (!info.core || traps) && info.lua_api_version == Some(2),
             "unsupported Lua API for {}",
             info.id
         );
@@ -165,6 +188,8 @@ impl Program {
             .into_iter()
             .chain(auxiliary)
             .chain((info.id == events::drones::ID).then_some("lib/utils.lua"))
+            .filter(|_| !traps)
+            .chain(traps.then_some("lua/traps.lua"))
         {
             let path = info.root.join(name);
             if name == "lib/utils.lua" {
@@ -206,6 +231,10 @@ impl Program {
     }
     fn start(&self) -> Result<Lua> {
         let lua = checked(sandbox(&self.id))?;
+        if self.trap_module() {
+            checked(events::traps::start(&lua, &self.scripts[0].1))?;
+            return Ok(lua);
+        }
         if self.rpg() {
             events::rpg::start(&lua, self)?;
             return Ok(lua);
@@ -272,7 +301,11 @@ impl LuaRuntime {
     pub fn speed_bonus(&self, dexterity: u8) -> Result<i16> {
         ensure!((1..=20).contains(&dexterity), "invalid survivor dexterity");
         let mut total = 0_i16;
-        for program in self.programs.iter().filter(|p| !p.rpg()) {
+        for program in self
+            .programs
+            .iter()
+            .filter(|p| !p.rpg() && !p.trap_module())
+        {
             let lua = program.start()?;
             let character = checked(lua.create_userdata(Character {
                 dexterity,

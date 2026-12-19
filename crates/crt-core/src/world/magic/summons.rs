@@ -12,13 +12,18 @@ const MAX: usize = 128;
 pub(in crate::world) struct Summon {
     pub(in crate::world) friendly: bool,
     spell: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    hatch: Option<Point>,
     level: u8,
     cast_at: u64,
     until: u64,
 }
 impl Monster<'_> {
     pub fn summon_until(&self) -> Option<u64> {
-        self.summon.as_ref().map(|s| s.until)
+        self.summon
+            .as_ref()
+            .filter(|s| s.hatch.is_none())
+            .map(|s| s.until)
     }
 }
 
@@ -58,6 +63,29 @@ impl<'a> World<'a> {
         slot: usize,
         zone_clock: u64,
     ) -> Result<Monster<'a>> {
+        if s.hatch.is_some() {
+            let id = "mon_manhack";
+            let def = self
+                .map
+                .catalog()
+                .monster_definition(id)
+                .context("missing hatch defender")?;
+            ensure!(
+                self.trap_scripts_enabled()
+                    && self.map.catalog().spawn_enabled(SpawnKind::Monster, id)
+                    && s.spell.is_empty()
+                    && s.friendly
+                    && s.level == 0
+                    && s.until == u64::MAX
+                    && s.cast_at <= zone_clock
+                    && (FIRST..FIRST + MAX).contains(&slot),
+                "invalid hatch defender"
+            );
+            let mut actor = Monster::revived(slot, p, def);
+            actor.hp = actor.stats.hp;
+            actor.summon = Some(s.clone());
+            return Ok(actor);
+        }
         let spell = self
             .map
             .catalog()
@@ -99,6 +127,31 @@ impl<'a> World<'a> {
         Ok(actor)
     }
 
+    #[cfg(feature = "lua")]
+    pub(in crate::world) fn hatch_defender(&self, hatch: Point, p: Point) -> Option<Monster<'a>> {
+        let slot =
+            (FIRST..FIRST + MAX).find(|&i| !self.zombies.iter().any(|m| m.spawn_index == i))?;
+        self.restore_summon(
+            &Summon {
+                friendly: true,
+                spell: String::new(),
+                hatch: Some(hatch),
+                level: 0,
+                cast_at: self.elapsed_moves,
+                until: u64::MAX,
+            },
+            p,
+            slot,
+            self.elapsed_moves,
+        )
+        .ok()
+    }
+
+    pub(in crate::world) fn hatch_origin(actor: &Monster) -> Option<(Point, u64)> {
+        let s = actor.summon.as_ref()?;
+        Some((s.hatch?, s.cast_at))
+    }
+
     pub(super) fn call_creatures(
         &mut self,
         spell: &Spell,
@@ -123,6 +176,7 @@ impl<'a> World<'a> {
             let summon = Summon {
                 friendly,
                 spell: spell.id.clone(),
+                hatch: None,
                 level: cast.level,
                 cast_at: self.elapsed_moves,
                 until: if spell.flags.contains("PERMANENT") {

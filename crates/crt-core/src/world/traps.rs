@@ -2,6 +2,9 @@
 //! The survivor remembers discoveries on each floor and owns a separate RNG.
 mod deployment;
 mod effects;
+#[cfg(feature = "lua")]
+mod scripted;
+mod utilities;
 pub use deployment::{TrapBlock, TrapChoice};
 mod save;
 mod wheels;
@@ -34,6 +37,23 @@ pub struct TrapEvent {
     pub outcome: TrapOutcome,
     pub monster: Option<String>,
     pub recovered: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effect: Option<TrapEffect>,
+}
+
+/// Triggers are localized by the view. The original script's transient log
+/// must not be the only way to distinguish an empty grid from a lethal hit.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum TrapEffect {
+    Teleported,
+    Anchored,
+    NoLanding,
+    Released,
+    NoRoom,
+    Shock,
+    NoPower,
+    Spray { acid: bool, charges: u16 },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -49,6 +69,8 @@ struct Area {
     replaced: Vec<(u32, String)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     installed: Vec<deployment::Installation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    defenders: Vec<(usize, Point, u64)>,
     #[serde(skip)]
     placed: BTreeMap<u32, String>,
 }
@@ -103,6 +125,8 @@ pub(super) struct State {
     last: Option<TrapEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wheels: Option<wheels::WheelState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    utilities: Option<utilities::Effects>,
     // Derived once from the same recipe catalog used for this campaign.
     #[serde(skip)]
     shovels: Option<std::sync::Arc<std::collections::BTreeSet<crate::Item>>>,
@@ -159,6 +183,7 @@ impl<'a> World<'a> {
                 .collect(),
             last: None,
             wheels: None,
+            utilities: None,
             shovels: None,
             preview: false,
         });
@@ -260,6 +285,7 @@ impl<'a> World<'a> {
         outcome: TrapOutcome,
         monster: Option<String>,
         recovered: u16,
+        effect: Option<TrapEffect>,
     ) {
         let state = self.traps.as_mut().expect("enabled");
         if (outcome == TrapOutcome::Spotted || monster.is_some())
@@ -276,6 +302,7 @@ impl<'a> World<'a> {
             outcome,
             monster,
             recovered,
+            effect,
         });
     }
 
@@ -316,7 +343,7 @@ impl<'a> World<'a> {
                 self.practice("traps", trap.visibility as u32, 10);
             }
             if !trap.benign && trap.action != "none" {
-                self.trap_note(p, trap, TrapOutcome::Spotted, None, 0);
+                self.trap_note(p, trap, TrapOutcome::Spotted, None, 0, None);
             }
         }
     }
@@ -329,7 +356,7 @@ impl<'a> World<'a> {
         let Some(trap) = self.trap_area().and_then(|area| area.active(&self.map, p)) else {
             return;
         };
-        if trap.benign || !effects::active(trap) {
+        if trap.benign || !self.trap_active(trap) {
             return;
         }
         let dex = self.survivor.map_or(8, |s| s.dexterity);
@@ -337,7 +364,7 @@ impl<'a> World<'a> {
         let known = self.known_trap(p).is_some();
         if self.trap_dice(3, sides) >= self.trap_dice(if known { 3 } else { 6 }, trap.avoidance) {
             if known {
-                self.trap_note(p, trap, TrapOutcome::Avoided, None, 0);
+                self.trap_note(p, trap, TrapOutcome::Avoided, None, 0, None);
             }
             return;
         }
@@ -353,7 +380,7 @@ impl<'a> World<'a> {
         let Some(trap) = self.trap_area().and_then(|area| area.active(&self.map, p)) else {
             return;
         };
-        if !effects::active(trap) {
+        if !self.trap_active(trap) {
             return;
         }
         let def = actor
@@ -380,7 +407,7 @@ impl<'a> World<'a> {
             && (self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y)) == 1
                 || self.trap_deployment_enabled() && p == self.player)
             && self.map.at(p).is_some_and(|c| c.terrain.trap.is_none())
-            && self.known_trap(p).is_some_and(removable)
+            && self.known_trap(p).is_some_and(|t| self.trap_removable(t))
             && self.npc_at(p).is_none()
             && self.vehicle_at(p).is_none()
             && !self.zombies.iter().any(|m| m.position == p)
@@ -415,10 +442,10 @@ impl<'a> World<'a> {
             for at in super::senses::square(&self.map, p, u16::from(trap.trap_radius)) {
                 next.trap_area_mut().remove(index(&self.map, at));
             }
-            next.trap_note(p, trap, TrapOutcome::Disarmed, None, recovered);
+            next.trap_note(p, trap, TrapOutcome::Disarmed, None, recovered, None);
             TrapOutcome::Disarmed
         } else if 5 * roll >= 4 * diff {
-            next.trap_note(p, trap, TrapOutcome::Failed, None, 0);
+            next.trap_note(p, trap, TrapOutcome::Failed, None, 0, None);
             TrapOutcome::Failed
         } else {
             next.trigger_trap(p, trap, None, true, next.elapsed_moves);

@@ -11,7 +11,7 @@ fn p(x: u16) -> Point {
     Point { x, y: 0 }
 }
 
-fn fixture(material: &str, cold: i16) -> Catalog {
+fn fixture(material: &str, cold: i16, water: &str) -> Catalog {
     Catalog::from_json(&json!([
         {"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
         {"type":"terrain","id":"t_floor","copy-from":"t_dirt","roof":"roof"},
@@ -30,6 +30,7 @@ fn fixture(material: &str, cold: i16) -> Catalog {
         {"type":"MONSTER","id":"flame","copy-from":"target","flags":["IMMOBILE","FIREY"]},
         {"type":"MONSTER","id":"armored","copy-from":"target","armor_acid":10,"armor_electric":10},
         {"type":"MONSTER","id":"frail","copy-from":"target","hp":1},
+        {"type":"field_type","id":"fd_water","half_life":water},
         {"type":"field_type","id":"fd_cold_air2","outdoor_age_speedup":"1 minute","percent_spread":0,
             "intensity_levels":[{"convection_temperature_mod":cold},{},{}]},
         {"type":"ARMOR","id":"boot","name":"boot","weight":"100 g","volume":"100 ml","covers":"foot_r",
@@ -43,7 +44,7 @@ fn fixture(material: &str, cold: i16) -> Catalog {
 
 fn data() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
-    DATA.get_or_init(|| fixture("flesh", -6))
+    DATA.get_or_init(|| fixture("flesh", -6, "30 minutes"))
 }
 fn bn() -> &'static Catalog {
     static DATA: OnceLock<Catalog> = OnceLock::new();
@@ -308,7 +309,7 @@ fn nuclear_dose_and_monster_hits_are_independent_of_action_slicing() {
 /// must still restore after a change to materials or field convection.
 #[test]
 fn hazard_hash_and_exposure_timers_are_checked_on_restore() {
-    let changed = fixture("stone", -9);
+    let changed = fixture("stone", -9, "30 minutes");
     let fresh = || game(data(), "...", 57, true);
     let mut w = fresh();
     apply(&mut w, Acid, 2);
@@ -475,4 +476,28 @@ fn smoke_penalty_is_charged_after_speed_credit() {
     w.advance_time(100).unwrap();
     assert_eq!(w.monsters()[0].position, p(3));
     assert_eq!(w.monsters()[0].hp, 200);
+}
+
+/// A v75 save predates water. Change just water or cold air and restore
+/// under each rule set to check that only the later campaign binds water.
+#[test]
+fn hazard_fingerprint_keeps_pre_trap_campaigns_compatible() {
+    fn start(data: &Catalog, water: bool) -> World<'_> {
+        let mut w = game(data, "...", 25, false);
+        w.enable_hazard_fields_with_water(water).unwrap();
+        w
+    }
+    let other_water = fixture("flesh", -6, "2 minutes");
+    let other_cold = fixture("flesh", -9, "30 minutes");
+    let mut original = start(data(), false);
+    apply(&mut original, Acid, 1);
+    let saved = save(&original);
+    let mut resumed = start(&other_water, false);
+    restore(&mut resumed, &saved).unwrap();
+    assert_eq!(save(&resumed), saved);
+    assert!(restore(&mut start(&other_cold, false), &saved).is_err());
+    assert!(restore(&mut start(data(), true), &saved).is_err());
+    let modern = save(&game(data(), "...", 25, true));
+    assert!(restore(&mut start(&other_water, true), &modern).is_err());
+    assert!(restore(&mut start(data(), false), &modern).is_err());
 }

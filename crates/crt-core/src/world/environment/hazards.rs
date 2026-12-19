@@ -43,6 +43,11 @@ const LOWER: [ThermalPart; 4] = [FootL, FootR, LegL, LegR];
 
 impl World<'_> {
     pub fn enable_hazard_fields(&mut self) -> Result<()> {
+        self.enable_hazard_fields_with_water(true)
+    }
+
+    /// The original hazard campaign predates the water field added by trap effects.
+    pub fn enable_hazard_fields_with_water(&mut self, include_water: bool) -> Result<()> {
         ensure!(
             self.hp > 0
                 && self.elapsed_moves == 0
@@ -53,7 +58,7 @@ impl World<'_> {
             "hazard fields require a new combat and body climate world"
         );
         self.environment.as_mut().expect("body climate").hazards = Some(Hazards {
-            rules: self.map.catalog().hazard_fields_hash()?,
+            rules: self.map.catalog().hazard_fields_hash(include_water)?,
             corrosion: [0; 11],
         });
         Ok(())
