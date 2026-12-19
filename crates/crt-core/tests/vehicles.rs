@@ -1291,3 +1291,39 @@ fn custom_frame_damage_survives_folding_until_repaired() {
     assert!(scrap.iter().all(|&object| w.instance(object).is_none()));
     resume(workshop(), &w);
 }
+
+/// A parked bicycle and the survivor experience the same weather here.
+/// Check that the cargo drink continues to age while its map is inactive.
+#[test]
+fn food_temperature_follows_cargo_through_a_parked_zone() {
+    let make = || {
+        let mut w = game();
+        w.enable_needs().unwrap();
+        w.enable_environment(Calendar::default(), 42).unwrap();
+        w.enable_food_temperature().unwrap();
+        w
+    };
+    let mut w = make();
+    let id = spawn(&mut w, "bicycle", 0);
+    let milk = checkout().0.item_kind("milk").unwrap();
+    let mut create = || {
+        let host = w
+            .place_single_by_id(w.player().neighbor(East).unwrap(), "bottle_plastic")
+            .unwrap();
+        w.place_liquid(host, milk, 1).unwrap();
+        host
+    };
+    let bottle = create();
+    let other = create();
+    w.vehicle_action(id, Store(bottle)).unwrap();
+    w.enter_zone("town", Some(plain(p(9, 9), None))).unwrap();
+    w.advance_time(20_321).unwrap();
+    let mut w = resume(make(), &w);
+    w.enter_zone("valley", None).unwrap();
+    bag(&mut w);
+    w.vehicle_action(id, Retrieve(bottle)).unwrap();
+    let age = w.food(bottle).unwrap().age_seconds;
+    assert_eq!(age, w.food(other).unwrap().age_seconds);
+    assert_ne!(age, w.elapsed_moves() / 100);
+    resume(make(), &w);
+}

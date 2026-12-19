@@ -11,6 +11,7 @@ mod food;
 mod liquids;
 mod profile;
 pub(super) mod snapshot;
+mod temperature;
 mod vehicle;
 mod zones;
 
@@ -20,6 +21,7 @@ pub use batteries::BatteryState;
 pub use durability::WeaponCondition;
 pub use food::{FoodState, Freshness};
 pub use liquids::LiquidStack;
+pub use temperature::{FoodStorage, FoodTemperature};
 pub(super) use zones::Ground;
 
 use std::collections::{BTreeMap, HashMap};
@@ -99,6 +101,9 @@ pub(super) struct Batch {
     /// Food clock in moves. Negative timestamps preserve accumulated BN rot
     /// from before the import. A factory seal pauses this clock at turn zero.
     born_at: i128,
+    /// Change from room-temperature ageing in 1/3600 movement points.
+    /// Keep BN's imported rot and the physical creation time untouched.
+    rot_delta: i128,
     /// Number of whole BN damage increments. Worn weapons are isolated.
     damage: u32,
 }
@@ -141,6 +146,7 @@ struct Quantities {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Items {
     pub(super) native_inventory: bool,
+    food_clock: Option<temperature::FoodClock>,
     /// First instance id to batch. As items move, only their location changes.
     batches: BTreeMap<u64, Batch>,
     pub(super) cargo: BTreeMap<u64, Batch>,
@@ -426,6 +432,7 @@ impl World<'_> {
         let batch = Batch {
             kind: item,
             position,
+            rot_delta: 0,
             born_at: if self.needs.is_some() && self.map.catalog().food_stats(item).is_some() {
                 i128::from(self.elapsed_moves)
             } else {
@@ -759,6 +766,7 @@ impl World<'_> {
                     contents: None,
                     stored_charges: None,
                     born_at: 0,
+                    rot_delta: 0,
                     damage: 0,
                 },
             );

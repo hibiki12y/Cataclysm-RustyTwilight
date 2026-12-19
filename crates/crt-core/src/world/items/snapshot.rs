@@ -48,6 +48,8 @@ struct Object {
     damage: u32,
     #[serde(default, skip_serializing_if = "is_zero")]
     born_at: i128,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    rot_delta: i128,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -140,6 +142,9 @@ impl World<'_> {
             add(resolve(data, &bomb.item_id)?);
         }
         let mut hash = Fingerprint::new();
+        if self.food_temperature_enabled() {
+            hash.record(&"BN temperature-dependent food rot")?;
+        }
         if self.items.native_inventory {
             hash.record(&"BN item state")?;
         }
@@ -206,6 +211,8 @@ impl World<'_> {
             charges: batch.stored_charges,
             damage: batch.damage,
             born_at: batch.born_at,
+            rot_delta: batch.rot_delta
+                + self.items.food_clock.as_ref().map_or(0, |c| c.pending(id)),
             liquid: batch
                 .contents
                 .map(|l| (l.id, self.item_id(l.kind).to_owned(), l.charges)),
@@ -281,6 +288,7 @@ impl World<'_> {
         );
         let mut batch = Batch {
             born_at: obj.born_at,
+            rot_delta: obj.rot_delta,
             kind,
             position: obj.position,
             count: obj.count,
@@ -352,6 +360,7 @@ impl World<'_> {
         {
             ensure!(batch.born_at <= 0, "invalid sealed food age");
         }
+        batch.validate_rot(self)?;
         let q = self.items.quantities.entry(kind).or_default();
         q.total = q
             .total
@@ -491,6 +500,7 @@ impl World<'_> {
         }
         self.items = Items {
             native_inventory: self.items.native_inventory,
+            food_clock: self.items.food_clock.as_ref().map(|_| Default::default()),
             craft: saved.craft.clone(),
             last_id: saved.last_id,
             ..Default::default()

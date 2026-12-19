@@ -35,15 +35,15 @@ pub use world::{community, vehicles};
 pub use world::{
     Action, ActiveBuff, ActiveExplosive, ArmorDamage, AttackReport, AttackSource, BatteryState,
     BnSave, BodyTemperature, BuildActivity, BuildReport, ButcheryReport, CombatCondition,
-    CombatReport, Combatant, Corpse, Crop, CropStage, DamageReport, Exposure, FoodState, Freshness,
-    GridPower, HitResult, HordeSighting, Injuries, InjuryKind, Item, ItemInstance, LiquidStack,
-    Load, Monster, NeedDeath, Needs, Outcome, PartHealth, Posture, PurificationPreview,
-    RadiationProtection, RadiationReading, RangedPreview, RangedReport, RangedWeaponState, Scan,
-    SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus, StartSite, SurgeryPreview,
-    SurgeryReport, Survivor, ThermalClothing, ThermalPart, TrapBlock, TrapChoice, TrapEffect,
-    TrapEvent, TrapOutcome, Visibility, WeaponAttackUse, WeaponCondition, WeaponWear,
-    WeaponWearEvent, WheelHit, WirePlan, World, WorldSnapshot, Zombie, MOVES_PER_TURN,
-    PLAYER_DAMAGE, PLAYER_MAX_HP,
+    CombatReport, Combatant, Corpse, Crop, CropStage, DamageReport, Exposure, FoodState,
+    FoodStorage, FoodTemperature, Freshness, GridPower, HitResult, HordeSighting, Injuries,
+    InjuryKind, Item, ItemInstance, LiquidStack, Load, Monster, NeedDeath, Needs, Outcome,
+    PartHealth, Posture, PurificationPreview, RadiationProtection, RadiationReading, RangedPreview,
+    RangedReport, RangedWeaponState, Scan, SpellHit, SpellPreview, SpellProgress, SpellReport,
+    SpellStatus, StartSite, SurgeryPreview, SurgeryReport, Survivor, ThermalClothing, ThermalPart,
+    TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome, Visibility, WeaponAttackUse,
+    WeaponCondition, WeaponWear, WeaponWearEvent, WheelHit, WirePlan, World, WorldSnapshot, Zombie,
+    MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

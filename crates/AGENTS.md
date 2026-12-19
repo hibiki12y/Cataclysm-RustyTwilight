@@ -302,3 +302,11 @@
   time, and verify the absorbed amount after reloading the selected trait.
 - Combine a deployed sleeping mat and Tireless Worker on the same save.
   Compare fatigue separately from sleep deprivation after five minutes.
+- For food temperature changes, compare a split wait and an uninterrupted
+  wait across both a circuit transition and a parked-map save. Keep the
+  survivor's terrain lookup in the thermal and physiology paths separate
+  from the food's location. Verify that a preserving jar retains its
+  imported rot through its first transfer into a partly filled bottle.
+- Place test food on a neighboring ground square. To compare a carried
+  serving with a frozen one, pick up just one vessel and include the
+  pickup's actual elapsed moves in the expected rot.

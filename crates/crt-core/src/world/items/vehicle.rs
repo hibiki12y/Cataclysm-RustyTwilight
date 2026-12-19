@@ -87,6 +87,7 @@ impl World<'_> {
         if stack.charges == 0 {
             b.contents = None;
             b.born_at = 0;
+            b.rot_delta = 0;
         }
         Ok(())
     }

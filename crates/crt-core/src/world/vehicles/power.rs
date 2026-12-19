@@ -4,6 +4,17 @@ use super::{tank_capacity, Vehicle, VehicleCatalog, World};
 use crate::{overmap::LevelCoord, Catalog, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 
+impl World<'_> {
+    pub(in crate::world) fn engine_heater_on(&self, vehicle: &Vehicle) -> bool {
+        vehicle.engine_on
+            && self.fleet.as_ref().is_some_and(|fleet| {
+                vehicle
+                    .working(&fleet.data)
+                    .any(|(_, d)| d.flags.contains("E_HEATER"))
+            })
+    }
+}
+
 pub(super) enum Source {
     Battery(u64),
     Liquid(String, u32),

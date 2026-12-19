@@ -173,7 +173,9 @@ impl World<'_> {
             target.site.device.is_some() || cell.furniture.is_some_and(|f| f.site.device.is_some()),
             "not a grid appliance"
         );
-        if self.has_native_networks()
+        if (self.has_native_networks()
+            || self.food_temperature_enabled()
+                && (target.flags.contains("FRIDGE") || target.flags.contains("FREEZER")))
             && matches!(target.site.device,Some(Device::Steady {kj,..}) if kj>0)
         {
             anyhow::ensure!(

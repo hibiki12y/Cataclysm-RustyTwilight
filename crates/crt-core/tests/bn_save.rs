@@ -932,3 +932,77 @@ fn native_inventory_empty_tools_never_refill_during_import() {
         );
     }
 }
+
+/// Import a real preserving jar and a bottle with different amounts of
+/// prior rot. A partial-second save before opening must keep the sealed age
+/// fixed, then mix it with the exposed milk at the actual ambient rate.
+#[test]
+fn native_temperature_applies_only_after_unsealing_and_preserves_imported_rot() {
+    use crt_core::{Action, Outcome};
+    let mut source = fixture();
+    source["player"]["worn"] = json!([{"typeid":"backpack"}]);
+    source["player"]["inv"] = json!([
+        {"typeid":"jar_glass_sealed","contents":{"items":[{"typeid":"milk","charges":2,"rot":25200}]}},
+        {"typeid":"bottle_plastic","contents":{"items":[{"typeid":"milk","charges":1,"rot":79200}]}}
+    ]);
+    let save = BnSave::parse(&encoded(source), data()).unwrap();
+    let make = || {
+        let mut w = fresh();
+        w.import_bn_save(&save).unwrap();
+        w.enable_environment(save.calendar(), 42).unwrap();
+        w.enable_food_temperature().unwrap();
+        w
+    };
+    let mut game = make();
+    let id = |name: &str| {
+        game.instances()
+            .find(|it| game.item_id(it.kind) == name)
+            .unwrap()
+            .id
+    };
+    let jar = id("jar_glass_sealed");
+    let bottle = id("bottle_plastic");
+    let child = game.contents(jar).unwrap();
+    let rate = u64::from(game.food(bottle).unwrap().temperature.unwrap().rot_per_hour);
+    assert_ne!(rate, 3600);
+    let before = game.food(jar).unwrap();
+    assert!(before.preserved);
+    assert_eq!(before.temperature.unwrap().rot_per_hour, 0);
+    assert_eq!(before.remaining_seconds(), None);
+    game.advance_time(5117).unwrap();
+    assert_eq!(game.food(jar), Some(before));
+    assert_eq!(
+        game.food(bottle).unwrap().age_seconds,
+        79200 + 5117 * rate / 360000
+    );
+    let mut resumed = make();
+    resumed
+        .restore_snapshot(&game.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    for w in [&mut game, &mut resumed] {
+        assert_eq!(
+            w.apply(Action::Pour {
+                from: jar,
+                to: bottle
+            }),
+            Outcome::Poured(child.kind)
+        );
+        let after = w.elapsed_moves() - 5117;
+        assert_eq!(w.item_id(w.instance(jar).unwrap().kind), "jar_glass");
+        assert_eq!(w.contents(jar).unwrap().id, child.id);
+        assert!(!w.food(jar).unwrap().preserved);
+        assert_eq!(
+            w.food(jar).unwrap().age_seconds,
+            25200 + after * rate / 360000
+        );
+        assert_eq!(
+            w.food(bottle).unwrap().age_seconds,
+            52200 + (5117 + 2 * after) * rate / 720000
+        );
+    }
+    assert_eq!(bytes(&game), bytes(&resumed));
+    let mut copy = make();
+    copy.restore_snapshot(&game.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&game), bytes(&copy));
+}

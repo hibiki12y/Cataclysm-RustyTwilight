@@ -22,7 +22,8 @@ fn nearby_food_shows_effects_and_why_the_next_meal_is_blocked() {
         &game,
         &[
             ("! 먹기 2.50s", "! Eat 2.50s"),
-            ("신선  160h 00m 남음", "Fresh  160h 00m left"),
+            ("신선  515h 12m 남음", "Fresh  515h 12m left"),
+            ("주변 3°C", "Ambient 3°C"),
             ("+95 kcal", "+95 kcal"),
             ("갈증 -3", "Thirst -3"),
             ("건강 +1", "Health +1"),
@@ -92,7 +93,19 @@ fn drinking_from_a_carried_canteen_refreshes_both_quantities() {
 /// replaces the meal shortcut with a warning, preserving the raw-food risks.
 #[test]
 fn raw_fish_warns_about_parasites_and_loses_its_shortcut_after_spoiling() {
-    let mut mission = campaign(None).mission;
+    let (data, maps) = populated_catalog();
+    let mut mission = Start {
+        campaign: true,
+        seed: Some(42),
+        clock: crate::mission::ClockStart {
+            day: Some(45),
+            ..Default::default()
+        },
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
     let tile = mission.world.player().neighbor(Direction::North).unwrap();
     let id = mission.world.place_single_by_id(tile, "fish").unwrap();
     let mut game = Session::new(mission);
@@ -100,13 +113,14 @@ fn raw_fish_warns_about_parasites_and_loses_its_shortcut_after_spoiling() {
     shows(
         &game,
         &[
-            ("신선  24h 00m 남음", "Fresh  24h 00m left"),
+            ("신선  52h 19m 남음", "Fresh  52h 19m left"),
+            ("주변 8°C", "Ambient 8°C"),
             ("+195 kcal", "+195 kcal"),
             ("날것", "Raw"),
             ("기생충 1/32", "Parasites 1/32"),
         ],
     );
-    game.replay(&format!(",~75,{id}")).unwrap();
+    game.replay(&format!(",~7~75,{id}")).unwrap();
     shows(&game, &[("부패", "Rotten"), ("섭취 불가", "Spoiled")]);
     screens(&game, |lang, screen| {
         assert!(!screen.contains(lang.text("! 먹기", "! Eat")), "{screen}");
@@ -240,9 +254,44 @@ fn native_inventory_marks_a_preserving_seal_in_both_languages() {
     game.replay(";/jar_glass_sealed.").unwrap();
     shows(
         &game,
-        &[("밀봉", "Sealed"), ("×2", "×2"), ("마시기", "Drink")],
+        &[
+            ("밀봉", "Sealed"),
+            ("×2", "×2"),
+            ("마시기", "Drink"),
+            ("부패 중지", "Paused"),
+        ],
     );
     game.replay(";;/apple.").unwrap();
     shows(&game, &[("부패", "Rotten"), ("섭취 불가", "Spoiled")]);
     assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
+/// A winter apple can still be eaten. Show the stopped countdown and the
+/// below-freezing temperature in the real detail panel in both languages.
+#[test]
+fn frozen_apple_keeps_its_meal_action_and_displays_paused_rot() {
+    let (data, maps) = populated_catalog();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            clock: crate::mission::ClockStart {
+                day: Some(105),
+                ..Default::default()
+            },
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    game.replay(",/apple.").unwrap();
+    shows(
+        &game,
+        &[
+            ("부패 중지", "Paused"),
+            ("주변 -20°C", "Ambient -20°C"),
+            ("! 먹기", "! Eat"),
+        ],
+    );
 }

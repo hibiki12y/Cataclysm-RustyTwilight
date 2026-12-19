@@ -333,7 +333,7 @@ impl Environment {
 }
 
 impl Fields {
-    fn unobscured(&self, map: &Map<'_>, from: Point, to: Point) -> bool {
+    pub(super) fn unobscured(&self, map: &Map<'_>, from: Point, to: Point) -> bool {
         self.cells.is_empty()
             || from.line_to(to).take_while(|&p| p != to).all(|p| {
                 self.cells.get(&index(map, p)).map_or(true, |row| {

@@ -27,6 +27,7 @@ impl World<'_> {
         if stack.charges == 0 {
             batch.contents = None;
             batch.born_at = 0;
+            batch.rot_delta = 0;
         }
     }
 
@@ -184,6 +185,7 @@ impl World<'_> {
         let host = self.items.isolate(container);
         if self.needs.is_some() {
             host.born_at = i128::from(self.elapsed_moves);
+            host.rot_delta = 0;
         }
         host.contents = Some(LiquidStack {
             id,
@@ -291,18 +293,15 @@ impl World<'_> {
         self.open_vessel(from);
         let source = self.items.isolate(from);
         let born = source.born_at;
+        let delta = source.rot_delta;
         source.contents = pour.source;
         if source.contents.is_none() {
             source.born_at = 0;
+            source.rot_delta = 0;
         }
         let target = self.items.isolate(to);
         // Combining a fresh drink with old contents must not reset its age.
-        target.born_at = if let Some(old) = target.contents {
-            (target.born_at * i128::from(old.charges) + born)
-                .div_euclid(i128::from(pour.destination.charges))
-        } else {
-            born
-        };
+        target.mix_age(born, delta, 1, pour.destination.charges);
         target.contents = Some(pour.destination);
         self.items.last_id = self.items.last_id.max(pour.destination.id);
         Ok(pour.destination.kind)

@@ -98,6 +98,7 @@ enum Revision {
     RpgTraits,
     RpgTraitSelection,
     TeleporterControls,
+    FoodTemperature,
 }
 
 impl Revision {
@@ -174,6 +175,7 @@ impl Revision {
             "0.77.0" => Self::RpgTraits,
             "0.78.0" => Self::RpgTraitSelection,
             "0.79.0" => Self::TeleporterControls,
+            "0.80.0" => Self::FoodTemperature,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -607,6 +609,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::RpgTraits => Revision::RpgTraits,
             CampaignRules::RpgTraitSelection => Revision::RpgTraitSelection,
             CampaignRules::TeleporterControls => Revision::TeleporterControls,
+            CampaignRules::FoodTemperature => Revision::FoodTemperature,
         };
         ensure!(
             introduced <= revision,

@@ -22,6 +22,8 @@ pub struct FoodState {
     pub kind: Item,
     pub portions: u16,
     pub age_seconds: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<super::FoodTemperature>,
     pub freshness: Freshness,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub preserved: bool,
@@ -30,8 +32,19 @@ pub struct FoodState {
 
 impl FoodState {
     pub fn remaining_seconds(&self) -> Option<u64> {
-        (self.stats.spoils_seconds > 0)
-            .then(|| self.stats.spoils_seconds.saturating_sub(self.age_seconds))
+        if self.stats.spoils_seconds == 0 {
+            return None;
+        }
+        let left = self.stats.spoils_seconds.saturating_sub(self.age_seconds);
+        match self.temperature {
+            None => Some(left),
+            Some(_) if left == 0 => Some(0),
+            Some(t) if t.rot_per_hour == 0 => None,
+            Some(t) => Some(
+                (u128::from(left) * 3600 / u128::from(t.rot_per_hour)).min(u128::from(u64::MAX))
+                    as u64,
+            ),
+        }
     }
 }
 
@@ -48,6 +61,7 @@ impl World<'_> {
                 kind: item.kind,
                 portions: self.items.portions.get(&id).copied().unwrap_or(portions),
                 age_seconds: 0,
+                temperature: None,
                 freshness: Freshness::Stable,
                 preserved: false,
                 stats: FoodStats {
@@ -92,14 +106,11 @@ impl World<'_> {
             },
             |l| l.charges,
         );
-        let paused = self.items.native_inventory
-            && child.is_some()
-            && self
-                .item_definition(batch.kind)
-                .is_some_and(|d| d.preserves && d.unseals_into.is_some());
+        let paused = batch.preserved(self);
         let clock = if paused { 0 } else { self.elapsed_moves };
-        let age_seconds =
-            ((i128::from(clock) - batch.born_at) / i128::from(crate::MOVES_PER_TURN)) as u64;
+        let age_seconds = batch.food_age(clock);
+        let temperature = (self.food_temperature_enabled() && stats.spoils_seconds > 0)
+            .then(|| self.food_temperature_at(self.active_zone(), batch.position, paused));
         let shelf = stats.spoils_seconds;
         let freshness = if shelf == 0 {
             Freshness::Stable
@@ -117,6 +128,7 @@ impl World<'_> {
             kind,
             portions,
             age_seconds,
+            temperature,
             freshness,
             preserved: paused,
             stats,
@@ -209,6 +221,7 @@ impl World<'_> {
             batch.contents = (stack.charges > 0).then_some(stack);
             if stack.charges == 0 {
                 batch.born_at = 0;
+                batch.rot_delta = 0;
             }
         } else if food.portions > 1 {
             self.items.portions.insert(id, food.portions - 1);

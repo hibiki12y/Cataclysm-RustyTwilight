@@ -1695,6 +1695,8 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
     assert_eq!(find("aspirin")["pack_charges"], 7);
     assert_eq!(jar["food"]["preserved"], true);
     assert_eq!(jar["food"]["age_seconds"], 25200);
+    assert_eq!(jar["food"]["temperature"]["rot_per_hour"], 0);
+    assert!(jar["food"]["remaining_seconds"].is_null());
     let id = jar["instance"].as_u64().unwrap();
     fs::remove_file(crt.dir.join(file)).unwrap();
     let opened = crt.replay(&[
@@ -1709,9 +1711,12 @@ fn bn_inventory_seals_and_rot_survive_source_deletion() {
     assert_eq!(after["id"], "jar_glass");
     assert_eq!(after["contents"]["charges"], 1);
     assert_eq!(after["contents"]["instance"], jar["contents"]["instance"]);
+    let rate = after["food"]["temperature"]["rot_per_hour"]
+        .as_u64()
+        .unwrap();
     assert_eq!(
         after["food"]["age_seconds"],
-        25200 + opened["elapsed_moves"].as_u64().unwrap() / 100
+        25200 + opened["elapsed_moves"].as_u64().unwrap() * rate / 360000
     );
     assert_eq!(
         opened,

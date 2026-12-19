@@ -145,7 +145,10 @@ fn a_building_keeps_its_connected_exits_and_original_sections() {
             assert_eq!(before[field], after[field]);
         }
         if let Some(age) = before["food"]["age_seconds"].as_u64() {
-            assert_eq!(after["food"]["age_seconds"], age + 2);
+            let rate = before["food"]["temperature"]["rot_per_hour"]
+                .as_u64()
+                .unwrap_or(3600);
+            assert_eq!(after["food"]["age_seconds"], age + 2 * rate / 3600);
         }
     }
     let sites = crt.success(&["--list-sites", "--seed", "42"]);

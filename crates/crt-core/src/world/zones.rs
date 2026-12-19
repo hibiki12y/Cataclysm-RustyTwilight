@@ -188,6 +188,7 @@ impl<'a> World<'a> {
         let gates = crossing
             .map(|(_, a, b)| (a, b))
             .or_else(|| arrival.map(|p| (self.player, p)));
+        self.resume_food_temperature(&mut next.ground);
         self.remember_stairs(id, &next.map, gates);
         self.departing_pursuit(id, &next.map, gates);
 

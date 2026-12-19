@@ -276,11 +276,36 @@ impl<'a> World<'a> {
             .zones
             .entry(id.to_owned())
             .or_insert_with(|| Site::scan(&self.map));
-        self.tick_site(start);
+        // Food-temperature campaigns already ticked parked devices.
+        self.tick_site(if self.food_temperature_enabled() {
+            self.elapsed_moves
+        } else {
+            start
+        });
     }
 
     pub(super) fn advance_settlement(&mut self, start: u64) {
         let changed = self.advance_networks(start);
+        if self.food_temperature_enabled()
+            && start / (60 * SECOND) != self.elapsed_moves / (60 * SECOND)
+        {
+            if let Some(s) = &mut self.settlement {
+                for (id, zone) in &mut self.zones.parked {
+                    let Some(site) = s.zones.get_mut(id) else {
+                        continue;
+                    };
+                    if site.banks.is_none() && !site.devices.is_empty() {
+                        site.advance_grid(
+                            &mut std::sync::Arc::make_mut(zone).map,
+                            s.calendar,
+                            start,
+                            self.elapsed_moves,
+                            self.environment.as_ref().map(|e| e.seed),
+                        );
+                    }
+                }
+            }
+        }
         if self.tick_site(start) || changed {
             self.refresh_senses();
         }

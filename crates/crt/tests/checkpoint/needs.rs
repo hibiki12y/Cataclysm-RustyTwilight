@@ -58,8 +58,12 @@ fn refused_food_and_carried_drinks_preserve_physical_ids() {
         "--campaign",
         "--shelter-item",
         "milk",
+        "--start-day",
+        "45",
+        "--seed",
+        "42",
         "--replay",
-        "~7.",
+        "~7~7.",
         "--save",
         SAVE,
     ]);
@@ -107,4 +111,32 @@ fn an_old_sunset_keeps_the_original_rules_after_upgrade() {
     assert_eq!(days["item_instances"], dusk["item_instances"]);
     assert!(days.get("needs").is_none());
     assert_eq!(days, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Follow one apple across a winter save. The selected serving remains
+/// edible, while both the consumed hours and its food temperature persist.
+#[test]
+fn frozen_food_has_a_paused_countdown_across_processes() {
+    let crt = Sandbox::new("");
+    let winter = crt.replay(&[
+        "--campaign",
+        "--seed",
+        "42",
+        "--start-day",
+        "105",
+        "--replay",
+        "~2,/apple.",
+        "--save",
+        SAVE,
+    ]);
+    let food = &instance(&winter, 16)["food"];
+    assert_eq!(food["item"], "apple");
+    assert_eq!(food["temperature"]["storage"], "ambient");
+    assert!(food["temperature"]["temperature_c"].as_i64().unwrap() < 0);
+    assert_eq!(food["temperature"]["rot_per_hour"], 0);
+    assert_eq!(food["age_seconds"], 0);
+    assert!(food["remaining_seconds"].is_null());
+    assert_eq!(winter, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let eaten = crt.replay(&["--load", SAVE, "--replay", "!"]);
+    assert_eq!(eaten["needs"]["stomach_kcal"], 95);
 }

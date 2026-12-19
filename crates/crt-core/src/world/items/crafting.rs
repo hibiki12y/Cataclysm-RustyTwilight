@@ -430,13 +430,7 @@ impl World<'_> {
         };
         let host = self.items.isolate(id);
         if self.needs.is_some() {
-            host.born_at = if let Some(old) = old {
-                (host.born_at * i128::from(old.charges)
-                    + i128::from(self.elapsed_moves) * i128::from(n))
-                .div_euclid(i128::from(liquid.charges))
-            } else {
-                i128::from(self.elapsed_moves)
-            };
+            host.mix_age(i128::from(self.elapsed_moves), 0, n, liquid.charges);
         }
         host.contents = Some(liquid);
         Ok(liquid.id)

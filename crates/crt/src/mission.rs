@@ -519,6 +519,9 @@ impl Start<'_> {
                         self.campaign_rules >= CampaignRules::TrapEffects,
                     )?;
                 }
+                if self.campaign_rules >= CampaignRules::FoodTemperature {
+                    game.world.enable_food_temperature()?;
+                }
                 campaign.hazard = self.hazard;
                 if !campaign.starts_away() {
                     if let Some((kind, level)) = self.hazard {

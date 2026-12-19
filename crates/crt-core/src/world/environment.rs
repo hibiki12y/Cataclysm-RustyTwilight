@@ -310,28 +310,29 @@ impl World<'_> {
     /// BN's default underground base is the annual mean, 6 °C. The offsets
     /// supplied by lab.ice_draw are integer Fahrenheit differences.
     fn terrain_temperature_c(&self) -> Option<f32> {
+        self.terrain_temperature_at(&self.map, self.player)
+    }
+
+    fn terrain_temperature_at(&self, map: &crate::Map<'_>, at: Point) -> Option<f32> {
         if !self.layered_floors_enabled() {
             return None;
         }
-        if let Some(native) = &self.map.native {
-            let offset = *native
-                .offsets
-                .get(&(self.player.x / 12, self.player.y / 12))
-                .unwrap_or(&0);
-            let base_f = if self.elevation() < 0 {
+        if let Some(native) = &map.native {
+            let offset = *native.offsets.get(&(at.x / 12, at.y / 12)).unwrap_or(&0);
+            let base_f = if map.elevation() < 0 {
                 42
             } else {
                 (self.weather()?.temperature_c * 1.8 + 32.) as i32
             };
             return Some(((base_f + i32::from(offset) - 32) as f32 / 1.8).round());
         }
-        let offset = self.map.lab.map_or(0, |m| m.offset_f);
-        let base_f = if self.elevation() < 0 {
+        let offset = map.lab.map_or(0, |m| m.offset_f);
+        let base_f = if map.elevation() < 0 {
             42
         } else {
-            let down = self.map.lab?.down?;
+            let down = map.lab?.down?;
             if offset == 0
-                || crate::overmap::Overmap::sector_of(self.player)
+                || crate::overmap::Overmap::sector_of(at)
                     != crate::overmap::Overmap::sector_of(down)
             {
                 return None;
@@ -339,6 +340,22 @@ impl World<'_> {
             (self.weather()?.temperature_c * 1.8 + 32.) as i32
         };
         Some(((base_f + i32::from(offset) - 32) as f32 / 1.8).round())
+    }
+
+    pub(in crate::world) fn ambient_temperature_at(&self, zone: &str, at: Point) -> f32 {
+        let map = self.zone_map(zone).expect("loaded map");
+        let ambient = self.terrain_temperature_at(map, at).unwrap_or_else(|| {
+            if map.elevation() < 0 {
+                6.
+            } else {
+                self.weather().expect("enabled weather").temperature_c
+            }
+        });
+        if self.hazard_fields_enabled() {
+            let (_, offset) = self.field_temperature_at(zone, at, false);
+            return ambient + offset as f32 / 1.8;
+        }
+        ambient
     }
 
     pub fn local_temperature_c(&self) -> Option<f32> {

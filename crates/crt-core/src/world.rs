@@ -49,8 +49,8 @@ pub use environment::{
 };
 pub use injuries::{Injuries, InjuryKind, PartHealth};
 pub use items::{
-    BatteryState, FoodState, Freshness, Item, ItemInstance, LiquidStack, RangedWeaponState,
-    WeaponCondition,
+    BatteryState, FoodState, FoodStorage, FoodTemperature, Freshness, Item, ItemInstance,
+    LiquidStack, RangedWeaponState, WeaponCondition,
 };
 pub use lifecycle::{ButcheryReport, Corpse, HordeSighting};
 pub use magic::{SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus};
@@ -863,6 +863,7 @@ impl<'a> World<'a> {
         self.action_stimulus(result);
         let previous_turn = start / u64::from(MOVES_PER_TURN);
         self.elapsed_moves = self.elapsed_moves.saturating_add(u64::from(elapsed));
+        self.advance_food_temperature(start);
         let turns = self.elapsed_moves / u64::from(MOVES_PER_TURN) - previous_turn;
         self.regenerate_mana(turns);
         self.advance_bionics(result, turns);

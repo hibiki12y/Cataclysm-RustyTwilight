@@ -41,7 +41,9 @@ impl Language {
             Freshness::GoingBad => self.text("곧 상함", "Going bad"),
             Freshness::Rotten => return self.text("부패", "Rotten").into(),
         };
-        let left = food.remaining_seconds().expect("perishable food");
+        let Some(left) = food.remaining_seconds() else {
+            return format!("{state}  {}", self.text("부패 중지", "Paused"));
+        };
         let time = if left >= 3_600 {
             format!("{}h {:02}m", left / 3_600, left / 60 % 60)
         } else {
@@ -183,6 +185,17 @@ impl View {
             line(&format!("{action}   ×{}   {fresh}", food.portions)),
         )];
         let mut effects = Vec::new();
+        if let Some(t) = food.temperature {
+            use crt_core::FoodStorage::*;
+            let mode = match t.storage {
+                Ambient => tr("주변", "Ambient"),
+                Fridge => tr("냉장", "Fridge"),
+                Freezer => tr("냉동", "Freezer"),
+                RootCellar => tr("저장고", "Cellar"),
+                Heater => tr("난방", "Heater"),
+            };
+            effects.push(format!("{mode} {}°C", t.temperature_c));
+        }
         if let Some(next) = world.after_consuming(id) {
             effects.push(format!("{:+} kcal", next.stomach_kcal - n.stomach_kcal));
             for (label, before, after) in [

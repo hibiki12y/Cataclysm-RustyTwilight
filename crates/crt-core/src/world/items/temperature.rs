@@ -1,0 +1,238 @@
+//! BN expresses rot as seconds at 18°C. Accumulate only the difference
+//! from that clock so old saves and imported food ages retain their units.
+use super::{Batch, Ground, World};
+use crate::{Point, MOVES_PER_TURN};
+use anyhow::{ensure, Result};
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+const HOUR: i128 = 3600;
+const HOT: u16 = 21240;
+/// src/rot/rot_calculation.cpp, indexed by the nearest whole °C.
+const RATES: [u16; 41] = [
+    0, 372, 744, 1118, 1219, 1273, 1388, 1514, 1651, 1800, 1880, 2050, 2235, 2438, 2658, 2776,
+    3027, 3301, 3600, 3926, 4100, 4471, 4875, 5317, 5798, 6054, 6602, 7200, 7852, 8562, 8941, 9751,
+    10633, 11595, 12645, 13205, 14400, 15703, 17125, 18674, 19501,
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FoodStorage {
+    Ambient,
+    Fridge,
+    Freezer,
+    RootCellar,
+    Heater,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct FoodTemperature {
+    pub storage: FoodStorage,
+    pub temperature_c: i16,
+    /// Seconds of room-temperature ageing per elapsed hour, zero when paused.
+    pub rot_per_hour: u16,
+}
+
+impl FoodStorage {
+    fn at(self, ambient: f32, paused: bool) -> FoodTemperature {
+        let temp = match self {
+            Self::Ambient => ambient,
+            Self::Fridge => ambient.min(2.),
+            Self::Freezer => ambient.min(-5.),
+            Self::RootCellar => 6.,
+            Self::Heater => ambient.max(21.),
+        };
+        let temperature_c = temp.round() as i16;
+        let rot_per_hour = if paused || temp < 0. {
+            0
+        } else if temp > 40. {
+            HOT
+        } else {
+            RATES[temperature_c as usize]
+        };
+        FoodTemperature {
+            storage: self,
+            temperature_c,
+            rot_per_hour,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct FoodClock {
+    /// Keep parked maps shared across previews. Materialize their changes
+    /// in a snapshot or on entry, keyed by the immutable first batch id.
+    parked: BTreeMap<u64, i128>,
+}
+
+impl FoodClock {
+    pub(super) fn pending(&self, id: u64) -> i128 {
+        self.parked.get(&id).copied().unwrap_or(0)
+    }
+}
+
+impl Batch {
+    fn ages(&self, world: &World<'_>) -> bool {
+        let item = self.contents.map_or(self.kind, |l| l.kind);
+        world
+            .map
+            .catalog()
+            .food_stats(item)
+            .is_some_and(|s| s.spoils_seconds > 0)
+            && !self.preserved(world)
+    }
+
+    pub(super) fn preserved(&self, world: &World<'_>) -> bool {
+        world.items.native_inventory
+            && self.contents.is_some()
+            && world
+                .item_definition(self.kind)
+                .is_some_and(|d| d.preserves && d.unseals_into.is_some())
+    }
+
+    pub(super) fn food_age(&self, clock: u64) -> u64 {
+        let scaled = (i128::from(clock) - self.born_at) * HOUR + self.rot_delta;
+        (scaled / (HOUR * i128::from(MOVES_PER_TURN))) as u64
+    }
+
+    pub(super) fn validate_rot(&self, world: &World<'_>) -> Result<()> {
+        if self.rot_delta == 0 {
+            return Ok(());
+        }
+        let elapsed = i128::from(world.elapsed_moves);
+        // A weighted mix can round its birth time down by a fraction
+        // of one move. Check bounds before adding untrusted save values.
+        ensure!(
+            world.food_temperature_enabled()
+                && elapsed > 0
+                && self.ages(world)
+                && (-elapsed * HOUR - HOUR + 1..=elapsed * (i128::from(HOT) - HOUR))
+                    .contains(&self.rot_delta)
+                && (elapsed - self.born_at) * HOUR + self.rot_delta >= 0,
+            "invalid temperature-adjusted food age"
+        );
+        Ok(())
+    }
+
+    /// Blend the two ages by charge count. Keep the old birth-time rounding
+    /// exactly for liquids without a temperature correction.
+    pub(super) fn mix_age(&mut self, born: i128, delta: i128, n: u16, total: u16) {
+        let (n, total) = (i128::from(n), i128::from(total));
+        let old = total - n;
+        let next = (old * self.born_at + n * born).div_euclid(total);
+        if self.rot_delta != 0 || delta != 0 {
+            let scaled = old * (self.rot_delta - self.born_at * HOUR) + n * (delta - born * HOUR);
+            self.rot_delta = scaled.div_euclid(total) + next * HOUR;
+        }
+        self.born_at = next;
+    }
+}
+
+impl World<'_> {
+    pub fn enable_food_temperature(&mut self) -> Result<()> {
+        ensure!(
+            self.hp > 0
+                && self.elapsed_moves == 0
+                && self.needs.is_some()
+                && self.environment.is_some()
+                && !self.food_temperature_enabled(),
+            "food temperature requires a fresh world with needs and weather"
+        );
+        self.items.food_clock = Some(FoodClock::default());
+        Ok(())
+    }
+
+    pub fn food_temperature_enabled(&self) -> bool {
+        self.items.food_clock.is_some()
+    }
+
+    pub(super) fn food_temperature_at(
+        &self,
+        zone: &str,
+        position: Option<Point>,
+        paused: bool,
+    ) -> FoodTemperature {
+        let map = self.zone_map(zone).expect("food location");
+        let storage = match position.and_then(|p| map.at(p)) {
+            Some(c) if c.terrain.id == "t_rootcellar" => FoodStorage::RootCellar,
+            Some(c) if c.furniture.is_some_and(|f| f.flags.contains("FREEZER")) => {
+                FoodStorage::Freezer
+            }
+            Some(c) if c.furniture.is_some_and(|f| f.flags.contains("FRIDGE")) => {
+                FoodStorage::Fridge
+            }
+            _ => FoodStorage::Ambient,
+        };
+        storage.at(
+            self.ambient_temperature_at(zone, position.unwrap_or(self.player)),
+            paused,
+        )
+    }
+
+    pub(in crate::world) fn resume_food_temperature(&mut self, ground: &mut Ground) {
+        let Some(clock) = &mut self.items.food_clock else {
+            return;
+        };
+        for (&id, b) in &mut ground.batches {
+            b.rot_delta += clock.parked.remove(&id).unwrap_or(0);
+        }
+    }
+
+    /// Use the climate and operating appliances from the beginning of this
+    /// interval, before weather and grid updates switch to the next minute.
+    pub(in crate::world) fn advance_food_temperature(&mut self, start: u64) {
+        let Some(mut clock) = self.items.food_clock.take() else {
+            return;
+        };
+        let moves = i128::from(self.elapsed_moves - start);
+        let correction = |t: FoodTemperature| moves * (i128::from(t.rot_per_hour) - HOUR);
+        let mut active = Vec::new();
+        for (&id, b) in &self.items.batches {
+            if b.ages(self) {
+                active.push((
+                    id,
+                    correction(self.food_temperature_at(self.active_zone(), b.position, false)),
+                ));
+            }
+        }
+        for (zone, parked) in &self.zones.parked {
+            for (&id, b) in &parked.ground.batches {
+                if b.ages(self) {
+                    let delta = correction(self.food_temperature_at(zone, b.position, false));
+                    if delta != 0 {
+                        *clock.parked.entry(id).or_default() += delta;
+                    }
+                }
+            }
+        }
+        let mut cargo = Vec::new();
+        for v in self.vehicles().filter(|v| !v.cargo.is_empty()) {
+            let mode = if self.engine_heater_on(v) {
+                FoodStorage::Heater
+            } else {
+                FoodStorage::Ambient
+            };
+            let delta = correction(mode.at(self.ambient_temperature_at(&v.zone, v.origin), false));
+            for &id in &v.cargo {
+                if self.items.cargo[&id].ages(self) {
+                    cargo.push((id, delta));
+                }
+            }
+        }
+        for (id, delta) in active {
+            self.items
+                .batches
+                .get_mut(&id)
+                .expect("active food")
+                .rot_delta += delta;
+        }
+        for (id, delta) in cargo {
+            self.items
+                .cargo
+                .get_mut(&id)
+                .expect("vehicle food")
+                .rot_delta += delta;
+        }
+        self.items.food_clock = Some(clock);
+    }
+}

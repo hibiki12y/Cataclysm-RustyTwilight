@@ -167,26 +167,44 @@ impl World<'_> {
     /// Fahrenheit differences. A wall or dense smoke blocks radiant heat.
     /// Only the actual field on this square contributes convection.
     pub(super) fn field_temperature(&self, protected: bool) -> (u8, i32) {
+        self.field_temperature_at(self.active_zone(), self.player, protected)
+    }
+
+    pub(super) fn field_temperature_at(
+        &self,
+        zone: &str,
+        location: crate::Point,
+        protected: bool,
+    ) -> (u8, i32) {
         let e = self.environment.as_ref().expect("hazard fields");
-        let rules = &self.map.catalog().climate.fields;
+        let active = zone == self.active_zone();
+        let map = self.zone_map(zone).expect("field map");
+        let Some(fields) = (if active {
+            Some(&e.here)
+        } else {
+            e.parked.get(zone)
+        }) else {
+            return (0, 0);
+        };
+        let rules = &map.catalog().climate.fields;
         let mut best = 0;
         let mut offset = 0;
         let heat_immune = protected && self.hazard_immune(DamageType::Heat);
         let cold_immune = protected && self.hazard_immune(DamageType::Cold);
-        for (&i, row) in &e.here.cells {
-            let at = super::point(&self.map, i);
-            let dist = self
-                .player
-                .x
-                .abs_diff(at.x)
-                .max(self.player.y.abs_diff(at.y));
+        for (&i, row) in &fields.cells {
+            let at = super::point(map, i);
+            let dist = location.x.abs_diff(at.x).max(location.y.abs_diff(at.y));
             if dist > 6 {
                 continue;
             }
             if let Some(cloud) = row.get(&Fire) {
                 if !heat_immune
-                    && self.sees(self.player, at)
-                    && e.unobscured(&self.map, self.player, at)
+                    && (if active {
+                        self.sees(location, at)
+                    } else {
+                        map.sees(location, at)
+                    })
+                    && fields.unobscured(map, location, at)
                 {
                     best = best.max(cloud.intensity);
                     let power = i32::from(cloud.intensity);
