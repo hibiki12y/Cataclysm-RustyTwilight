@@ -836,6 +836,16 @@ impl View {
                 rep.power.unwrap_or_default(),
             )));
             reserved += 1;
+            if o.trust != 0 || o.fear != 0 {
+                lines.push(line(&format!(
+                    "{} {:+}  {} {:+}",
+                    tr("신뢰", "Trust"),
+                    o.trust,
+                    tr("두려움", "Fear"),
+                    o.fear
+                )));
+                reserved += 1;
+            }
         }
         if let Some(o) = world
             .volunteer_opinions()
@@ -916,8 +926,10 @@ impl View {
                     });
                     let amount = if menu.input == Volunteer {
                         format!("{} {}¢", tr("포기할 신용", "Waive"), def.value)
+                    } else if let Some(credit) = world.mission_trade_credit(def) {
+                        format!("{credit}¢")
                     } else {
-                        format!("{}¢", def.value)
+                        tr("거래 신용 없음", "No trade credit").to_owned()
                     };
                     lines.push(self.paint(
                         AMBER,

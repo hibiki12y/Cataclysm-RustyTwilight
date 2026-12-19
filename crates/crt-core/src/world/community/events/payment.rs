@@ -1,5 +1,6 @@
 //! A survivor can decline ordinary trade credit. The no-payment response
 //! changes the giver's opinion and leaves mission-specific rewards intact.
+use super::standing::MissionOpinion;
 use super::{EventState, Fingerprint, MissionDefinition, Phase, QuestStatus, Step, World};
 use crate::random::Random;
 use anyhow::{ensure, Context, Result};
@@ -19,10 +20,15 @@ pub(in crate::world::community) struct Terms {
 }
 
 impl Terms {
-    pub(in crate::world::community) fn read(topic: &Value) -> Option<Self> {
+    pub(in crate::world::community) fn read(topic: &Value, generic: bool) -> Option<Self> {
+        let condition = if generic {
+            serde_json::json!("mission_has_generic_rewards")
+        } else {
+            serde_json::json!({"not":"mission_has_generic_rewards"})
+        };
         let response = topic["responses"].as_array()?.iter().find(|r| {
             r["topic"] == "TALK_NONE"
-                && r["condition"] == "mission_has_generic_rewards"
+                && r["condition"] == condition
                 && r["effect"] == "clear_mission"
         })?;
         let opinion = &response["opinion"];
@@ -60,6 +66,15 @@ pub(super) struct Payments {
     rng: Random,
     terms: Option<Terms>,
     opinions: BTreeMap<u32, VolunteerOpinion>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scripted: Option<Scripted>,
+}
+
+/// The absence of a recognized reply in a mod cannot enable trade credit.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scripted {
+    reply: Option<Terms>,
 }
 
 fn eligible(def: &MissionDefinition) -> bool {
@@ -69,7 +84,27 @@ fn eligible(def: &MissionDefinition) -> bool {
 impl EventState {
     pub(super) fn apply_payment(&mut self, step: &Step, def: &MissionDefinition) -> Result<()> {
         if !step.unpaid {
-            return Ok(());
+            if step.phase != Phase::Report || def.generic_rewards {
+                return Ok(());
+            }
+            let Some(payments) = self.payments.as_mut() else {
+                return Ok(());
+            };
+            let Some(reply) = payments.scripted.as_ref().and_then(|s| s.reply) else {
+                return Ok(());
+            };
+            // Both available replies clear the mission with the same opinion.
+            // No optional credit has been waived.
+            let favor = super::standing::cash_to_favor(def.value, &mut payments.rng);
+            return self.scripted_reply(
+                step.giver,
+                MissionOpinion {
+                    trust: favor / reply.trust,
+                    fear: reply.fear,
+                    value: favor / reply.value,
+                    anger: reply.anger,
+                },
+            );
         }
         ensure!(
             step.phase == Phase::Report && eligible(def),
@@ -130,8 +165,39 @@ impl World<'_> {
             rng: Random(seed ^ 0x7061_796d_656e_7473),
             terms,
             opinions: BTreeMap::new(),
+            scripted: None,
         });
         Ok(())
+    }
+
+    /// Only mission_reward grants trade credit in BN. Scripted end effects
+    /// still run when the success topic offers only clear_mission.
+    pub fn enable_scripted_rewards(&mut self) -> Result<()> {
+        let community = self.community.as_mut().context("missing community")?;
+        let events = community
+            .state
+            .events
+            .as_mut()
+            .context("missing mission events")?;
+        let payments = events.payments.as_mut().context("missing payment rules")?;
+        ensure!(
+            self.elapsed_moves == 0
+                && events.history.is_empty()
+                && events.standing.is_some()
+                && payments.scripted.is_none(),
+            "scripted rewards require a new campaign"
+        );
+        payments.scripted = Some(Scripted {
+            reply: community.data.0.scripted_terms,
+        });
+        Ok(())
+    }
+
+    /// Nominal mission value also determines standing, even when the
+    /// author disabled the trade reward. Retain old campaigns' convention.
+    pub fn mission_trade_credit(&self, def: &MissionDefinition) -> Option<u32> {
+        (def.generic_rewards || !self.payments().is_some_and(|p| p.scripted.is_some()))
+            .then_some(def.value)
     }
 
     fn payments(&self) -> Option<&Payments> {

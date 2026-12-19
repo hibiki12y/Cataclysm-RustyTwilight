@@ -390,3 +390,55 @@ fn mission_training_requires_an_active_job_and_supported_reward() {
         assert_eq!(before, crate::report(&run.mission));
     }
 }
+
+/// Hand Carlos the same anvil under both revisions. His armor and next
+/// offer survive either way, but only the older save earns extra trade credit.
+#[test]
+fn scripted_rewards_keep_the_armor_and_original_credit_rules_across_reloads() {
+    for (rules, credit) in [
+        (CampaignRules::SolarArray, 50_000),
+        (CampaignRules::ScriptedRewards, 0),
+    ] {
+        let mut run = job(rules, "MISSION_ISHERWOOD_CARLOS_1", "anvil");
+        run.replay("\"a.\"c").unwrap();
+        let mut run = resume(&run);
+        let info = run.community_info();
+        assert_eq!(info["mission"]["value"], 50_000);
+        assert!(info.get("can_decline_payment").is_none());
+        assert!(info.get("can_train").is_none());
+        if credit == 0 {
+            assert_eq!(info["mission"]["trade_credit"], 0);
+            check_panel(&run, Language::Ko, "거래 신용 없음");
+            check_panel(&run, Language::En, "No trade credit");
+        } else {
+            assert!(info["mission"].get("trade_credit").is_none());
+            check_panel(&run, Language::En, "50000¢");
+        }
+        run.key('.').unwrap();
+        let mut run = resume(&run);
+        let w = &run.mission.world;
+        assert_eq!(w.npc(1).unwrap().credit, credit);
+        assert_eq!(w.npc_quest(1).unwrap().id, "MISSION_ISHERWOOD_CARLOS_2");
+        assert_eq!(run.mission.community_report().unwrap().received, 1);
+        assert_eq!(
+            w.instances()
+                .filter(|i| w.item_id(i.kind) == "leather_armor_medium_quadruped")
+                .count(),
+            1
+        );
+        assert!(w.volunteer_opinions().is_none());
+        let opinion = w.mission_opinions().unwrap()[&1];
+        let expected = if credit == 0 {
+            (5, -1, 12, -2)
+        } else {
+            (0, 0, 5, -1)
+        };
+        assert_eq!(
+            (opinion.trust, opinion.fear, opinion.value, opinion.anger),
+            expected
+        );
+        let before = crate::report(&run.mission);
+        assert!(run.replay("\"c.").is_err());
+        assert_eq!(before, crate::report(&run.mission));
+    }
+}

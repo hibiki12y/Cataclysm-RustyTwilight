@@ -791,6 +791,9 @@ impl Session<'_> {
             }
             let selected = world.npc_quest_at(npc.id, menu.quest_index);
             info["mission"] = json!(selected);
+            if selected.is_some_and(|def| world.mission_trade_credit(def).is_none()) {
+                info["mission"]["trade_credit"] = json!(0);
+            }
             if world.can_decline_payment(npc.id, menu.quest_index) {
                 info["can_decline_payment"] = json!(true);
             }

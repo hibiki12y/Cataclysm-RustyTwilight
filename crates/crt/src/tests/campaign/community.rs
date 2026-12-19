@@ -374,7 +374,7 @@ fn deliver_the_message_to_the_assigned_survivor() {
     let mut s = resume(&s);
     assert!(s.mission.world.quest_ready(1));
     assert!(!s.mission.world.quest_contact(id));
-    turn_in(&mut s, "MISSION_ISHERWOOD_CARLOS_2", 70_000);
+    turn_in(&mut s, "MISSION_ISHERWOOD_CARLOS_2", 0);
 }
 
 /// The cabin already has bandits. Bind the mission to the extra marked
@@ -1291,5 +1291,5 @@ fn mission_chains_restrict_distant_contacts_to_the_requested_message() {
         .mission
         .world
         .in_talking_range(s.mission.world.npc(contact).unwrap()));
-    turn_in(&mut s, "MISSION_ISHERWOOD_CARLOS_2", 70_000);
+    turn_in(&mut s, "MISSION_ISHERWOOD_CARLOS_2", 0);
 }

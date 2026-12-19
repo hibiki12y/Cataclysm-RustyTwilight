@@ -187,7 +187,11 @@ fn selected_quest_giver_pays_once_and_remembers_the_next_offer() {
     let active = crt.replay(&["--load", SAVE, "--replay", ".\"c", "--save", SAVE]);
     assert_eq!(active["npcs"][0]["quest"]["status"], "active");
     let done = crt.replay(&["--load", SAVE, "--replay", ".\"m", "--save", SAVE]);
-    assert_eq!(done["npcs"][0]["credit"], 50_000);
+    assert_eq!(done["npcs"][0]["credit"], 0);
+    assert_eq!(done["community"]["mission"]["trade_credit"], 0);
+    assert_eq!(done["mission_opinions"]["1"]["fear"], -1);
+    assert_eq!(done["mission_opinions"]["1"]["anger"], -2);
+    assert!(done.get("volunteer_opinions").is_none());
     assert_eq!(done["community_report"]["received"], 1);
     assert_eq!(done["npcs"][0]["quest"]["id"], "MISSION_ISHERWOOD_CARLOS_2");
     assert_eq!(

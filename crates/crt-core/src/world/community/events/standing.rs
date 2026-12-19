@@ -14,6 +14,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct MissionOpinion {
     pub value: i32,
     pub anger: i32,
+    #[serde(default, skip_serializing_if = "super::super::is_zero")]
+    pub trust: i32,
+    #[serde(default, skip_serializing_if = "super::super::is_zero")]
+    pub fear: i32,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -52,6 +56,33 @@ impl EventState {
         *gain = gain
             .checked_add((1 + favor / 10).min(10))
             .context("faction standing overflow")?;
+        Ok(())
+    }
+
+    /// Apply the mandatory clear_mission reply to this resident only. The
+    /// faction already received its separate mission_success adjustment.
+    pub(super) fn scripted_reply(&mut self, giver: u32, change: MissionOpinion) -> Result<()> {
+        let standing = self.standing.as_mut().context("missing mission standing")?;
+        let opinion = standing
+            .opinions
+            .get_mut(&giver)
+            .context("missing mission success")?;
+        opinion.trust = opinion
+            .trust
+            .checked_add(change.trust)
+            .context("mission trust overflow")?;
+        opinion.fear = opinion
+            .fear
+            .checked_add(change.fear)
+            .context("mission fear overflow")?;
+        opinion.value = opinion
+            .value
+            .checked_add(change.value)
+            .context("mission value overflow")?;
+        opinion.anger = opinion
+            .anger
+            .checked_add(change.anger)
+            .context("mission anger overflow")?;
         Ok(())
     }
 

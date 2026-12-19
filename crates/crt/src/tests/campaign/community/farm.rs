@@ -35,7 +35,14 @@ fn opening(rules: CampaignRules, eddie: bool) -> Session<'static> {
     game.replay("\"a.\"c.").unwrap();
     assert_eq!(before - remaining(&game), if eddie { 120 } else { 1 });
     let w = &game.mission.world;
-    assert_eq!(w.npc(1).unwrap().credit, 50_000);
+    assert_eq!(
+        w.npc(1).unwrap().credit,
+        if rules >= CampaignRules::ScriptedRewards {
+            0
+        } else {
+            50_000
+        }
+    );
     assert_eq!(w.visited_zones().count(), 1);
     resume(&game)
 }

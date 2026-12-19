@@ -483,10 +483,12 @@ impl World<'_> {
                     self.finish_field(id)?;
                 }
                 self.pay_gifts(&def.rewards, report)?;
-                let paid = !unpaid && lesson.is_none();
+                let credit = self
+                    .mission_trade_credit(&def)
+                    .filter(|_| !unpaid && lesson.is_none());
                 self.record_mission_event(id, Phase::Report, unpaid, lesson)?;
-                if paid {
-                    self.npc_mut(id).earn(def.value)?;
+                if let Some(credit) = credit {
+                    self.npc_mut(id).earn(credit)?;
                 }
                 self.complete_mission(id, &def);
                 self.open_back_bay(&def)?;

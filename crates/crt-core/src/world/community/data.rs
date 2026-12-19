@@ -166,6 +166,8 @@ pub(super) struct Rules {
     #[serde(skip)]
     pub payment_terms: Option<super::events::payment::Terms>,
     #[serde(skip)]
+    pub scripted_terms: Option<super::events::payment::Terms>,
+    #[serde(skip)]
     pub training_reward: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mission_chains: bool,
@@ -527,7 +529,8 @@ impl CommunityCatalog {
             if kind == "talk_topic" {
                 rules.trade_topics.read(&row);
                 if effects(&row["id"]).any(|id| id == "TALK_MISSION_SUCCESS") {
-                    rules.payment_terms = super::events::payment::Terms::read(&row);
+                    rules.payment_terms = super::events::payment::Terms::read(&row, true);
+                    rules.scripted_terms = super::events::payment::Terms::read(&row, false);
                     // Accept the stock skill-training condition. A modified
                     // response with extra effects requires its own handler.
                     rules.training_reward = effects(&row["responses"]).any(|reply| {
