@@ -17,6 +17,8 @@ use crate::mission::{Mission, Phase};
 pub enum CommunityInput {
     #[default]
     Talk,
+    Persuade,
+    Intimidate,
     Mission,
     Follow,
     Guard,
@@ -35,6 +37,8 @@ impl CommunityInput {
         use CommunityInput::*;
         match self {
             Talk => 'i',
+            Persuade => 'p',
+            Intimidate => 'h',
             Mission => 'm',
             Follow => 'f',
             Guard => 'g',
@@ -47,6 +51,10 @@ impl CommunityInput {
             Sell => 's',
             Donate => 'd',
         }
+    }
+
+    pub fn negotiation(self) -> bool {
+        matches!(self, Self::Persuade | Self::Intimidate)
     }
 
     pub fn trade(self) -> bool {
@@ -308,6 +316,9 @@ impl CommunityMenu {
                 return false;
             }
         }
+        if self.input.negotiation() && world.negotiation(npc.id).is_none() {
+            return false;
+        }
         let len = self.len(world, npc);
         self.quest_index < npc.quests().count().max(1)
             && self.index < len.max(1)
@@ -318,6 +329,8 @@ impl CommunityMenu {
         use CommunityInput::*;
         Ok(match self.input {
             Talk if game.world.quest_contact(npc.id) => NpcAction::Talk,
+            Persuade => NpcAction::Persuade,
+            Intimidate => NpcAction::Intimidate,
             Talk | Mission => bail!("select an order, mission or trade"),
             Follow => NpcAction::Follow,
             Guard => NpcAction::Guard,
@@ -520,12 +533,16 @@ impl Session<'_> {
                     (key, menu.quest_index)
                 };
                 let input = [
-                    Talk, Mission, Follow, Guard, Settle, Forage, Accept, Complete, Abandon, Buy,
-                    Sell, Donate,
+                    Talk, Persuade, Intimidate, Mission, Follow, Guard, Settle, Forage, Accept,
+                    Complete, Abandon, Buy, Sell, Donate,
                 ]
                 .into_iter()
                 .find(|i| i.key() == key)
                 .context("choose a conversation action")?;
+                ensure!(
+                    !input.negotiation() || world.negotiation(npc.id).is_some(),
+                    "no pending supply negotiation"
+                );
                 #[cfg(feature = "lua")]
                 let mut lua = menu.lua.clone();
                 #[cfg(feature = "lua")]
@@ -573,6 +590,9 @@ impl Session<'_> {
             #[cfg(feature = "lua")]
             if menu.lua.as_ref().is_some_and(|s| s.question.is_some()) {
                 return info;
+            }
+            if let Some(terms) = world.negotiation(npc.id) {
+                info["negotiation"] = json!(terms);
             }
             if world.quest_contact(npc.id) {
                 info["contact_requested"] = json!(true);

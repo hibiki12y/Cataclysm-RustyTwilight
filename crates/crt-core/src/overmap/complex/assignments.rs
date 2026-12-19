@@ -263,7 +263,8 @@ impl<'a> Building<'a> {
                 let mut area = match kind {
                     Encounter::Office => Self::office_tower(data, maps, &sites, seed)?,
                     Encounter::Cabin => Self::cult_cabin(data, maps, &sites, seed)?,
-                    Encounter::Ranch
+                    Encounter::SupplyDrop
+                    | Encounter::Ranch
                     | Encounter::Prototype
                     | Encounter::Prison
                     | Encounter::Analyzer => {
@@ -408,6 +409,7 @@ impl<'a> Building<'a> {
             .section
             .clone()
             .context("missing mission footprint")?;
+        generated.map.supply_drop = quest.encounter() == Some(Encounter::SupplyDrop);
         if quest.encounter() == Some(Encounter::Prison) {
             generated.prison_update(&section, updates, seed)?;
         }

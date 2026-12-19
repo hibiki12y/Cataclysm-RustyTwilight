@@ -724,3 +724,37 @@ fn ranch_prospectus_input_preserves_the_foreman_and_pending_reward() {
     assert!(run.replay("\"i.").is_err());
     assert_eq!(run.mission.world.elapsed_moves(), before);
 }
+
+/// Follow campaign movement and the real conversation menu, then reload
+/// before and after confirming the same scavenger's guaranteed offer.
+#[test]
+fn supply_drop_bilingual_choices_and_confirmation_resume() {
+    let mut s = field_assignment("MISSION_SCIENCE_REP_1");
+    let id = s.mission.world.supply_drop().unwrap().scavenger;
+    walk(&mut s, Some(id));
+    s.replay("\"h").unwrap();
+    let mut s = resume(&s);
+    assert_eq!(s.community.selected(&s.mission.world).unwrap().id, id);
+    for (language, p, h) in [
+        (Language::Ko, "설득", "위협"),
+        (Language::En, "Persuade", "Intimidate"),
+    ] {
+        let frame = View {
+            language,
+            color: false,
+        }
+        .frame(&s, 72, 27);
+        assert!(
+            frame.contains("microcentrifuge") && frame.contains(p) && frame.contains(h),
+            "{frame}"
+        );
+    }
+    assert!(s.mission.world.supply_drop().unwrap().issued.is_none());
+    s.key('.').unwrap();
+    let mut s = resume(&s);
+    let w = &s.mission.world;
+    let item = w.supply_drop().unwrap().issued.unwrap();
+    assert_eq!(w.item_id(w.instance(item).unwrap().kind), "microcentrifuge");
+    assert_eq!(s.mission.community_report().unwrap().received, 1);
+    assert!(s.replay("\"p").is_err());
+}

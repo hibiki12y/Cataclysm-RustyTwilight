@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NpcAction {
     Talk,
+    Persuade,
+    Intimidate,
     Follow,
     Guard,
     Settle,
@@ -181,6 +183,8 @@ impl World<'_> {
         let zone = npc.zone.clone();
         let faction = npc.faction.clone();
         match action {
+            NpcAction::Persuade => self.negotiate(id, super::Approach::Persuade, report)?,
+            NpcAction::Intimidate => self.negotiate(id, super::Approach::Intimidate, report)?,
             NpcAction::Talk if self.prospectus_contact(id) => self.issue_prospectus(report)?,
             NpcAction::Talk => self.confirm_contact(id)?,
             NpcAction::Follow => {
@@ -266,6 +270,7 @@ impl World<'_> {
                 n.earn(price)?;
             }
             NpcAction::Buy(name) => {
+                let supply = name == "microcentrifuge" && self.negotiation(id).is_some();
                 let price = self.npc_buy_price(id, &name).context("not in stock")?;
                 let def = self
                     .map
@@ -295,6 +300,9 @@ impl World<'_> {
                     }],
                     report,
                 )?;
+                if supply {
+                    self.purchase_supply(report)?;
+                }
             }
             NpcAction::Accept => {
                 let quest = npc.quest.as_ref().context("no mission")?;

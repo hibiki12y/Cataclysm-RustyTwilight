@@ -22,6 +22,8 @@ impl Language {
         use CommunityInput::*;
         match input {
             Talk => self.text("대화", "Talk"),
+            Persuade => self.text("설득", "Persuade"),
+            Intimidate => self.text("위협", "Intimidate"),
             Mission => self.text("의뢰", "Mission"),
             Follow => self.text("동행 요청", "Follow"),
             Guard => self.text("경계 요청", "Guard"),
@@ -135,6 +137,13 @@ impl View {
             format!("{} {name}", lang.text("동물 동료", "Animal companion"))
         } else if let Some(recipe) = report.learned.first() {
             format!("{} {recipe}", lang.text("학습", "Learned"))
+        } else if report.input.negotiation() {
+            if report.received == 1 {
+                lang.text("장비를 받았습니다.", "Instrument received.")
+                    .into()
+            } else {
+                lang.text("거절했습니다.", "Request declined.").into()
+            }
         } else if report.input.trade() {
             format!("{} {}¢", lang.text("잔액", "Credit"), npc.balance())
         } else if report.received > 0 {
@@ -381,6 +390,24 @@ impl View {
             )));
         }
         let mut reserved = 15 + u16::from(npc.gear.is_some());
+        if let Some(offer) = world
+            .negotiation(npc.id)
+            .filter(|_| menu.input == Talk || menu.input.negotiation())
+        {
+            lines.push(line(&format!(
+                "microcentrifuge    B {} {}¢",
+                tr("구매", "Buy"),
+                offer.price
+            )));
+            lines.push(line(&format!(
+                "P {} {}%   H {} {}%",
+                tr("설득", "Persuade"),
+                offer.persuade,
+                tr("위협", "Intimidate"),
+                offer.intimidate
+            )));
+            reserved += 2;
+        }
         if let Some(text) = scenario {
             lines.push(text);
             reserved += 1;

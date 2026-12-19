@@ -16,6 +16,8 @@ mod ranch;
 pub use ranch::Ranch;
 mod save;
 mod sites;
+mod supply;
+pub use supply::{Approach, Negotiation, SupplyDrop};
 mod terminal;
 pub(crate) use sites::Encounter;
 pub use sites::ScenarioMission;
@@ -244,6 +246,8 @@ pub(super) struct State {
     analyzer: Option<terminal::Log>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ranch: Option<Ranch>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    supply_drop: Option<SupplyDrop>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     web_rolls: Option<Random>,
     npcs: Vec<Npc>,
@@ -523,6 +527,7 @@ impl World<'_> {
             .populated
             .insert(zone);
         next.populate_ranch(&mut ids)?;
+        next.populate_drop(&mut ids)?;
         next.update_objectives()?;
         *self = next;
         Ok(ids)

@@ -125,6 +125,8 @@ pub(super) struct Rules {
     pub greetings: BTreeMap<String, String>,
     pub placements: BTreeMap<String, Vec<(String, Point)>>,
     #[serde(skip)]
+    pub supply_topic: Option<Value>,
+    #[serde(skip)]
     pub hash: u64,
     #[serde(skip)]
     legacy_hash: u64,
@@ -454,6 +456,9 @@ impl CommunityCatalog {
                 continue;
             }
             if kind == "talk_topic" {
+                if effects(&row["id"]).any(|id| id == "TALK_DESCRIBE_SUPPLYDROP_CHECK") {
+                    rules.supply_topic = Some(row.clone());
+                }
                 let greeting = line(&row["dynamic_line"]);
                 if !greeting.is_empty() {
                     for id in effects(&row["id"]).filter_map(Value::as_str) {

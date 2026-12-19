@@ -461,3 +461,32 @@ fn ranch_prospectus_checkpoint_reserves_the_garage() {
     assert!(start.get("ranch_prospectus").is_none());
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Confirm that reserving the supply field includes both laboratory
+/// assignments without giving the survivor a scavenger's tool on startup.
+#[test]
+fn supply_drop_checkpoint_keeps_the_doctor_and_laboratories() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&[
+        "--campaign",
+        "--quest-id",
+        "MISSION_SCIENCE_REP_1",
+        "--replay",
+        "\"a.",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(
+        start["quest_route"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .take(3)
+            .map(|v| v["map"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["field", "lab", "ice_lab"]
+    );
+    assert_eq!(start["community_report"]["received"], 0);
+    assert!(start.get("supply_drop").is_none());
+    assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

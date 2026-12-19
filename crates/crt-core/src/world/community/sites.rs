@@ -20,6 +20,8 @@ pub(super) struct SitePlan {
     route: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) report: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) negotiation: Option<super::supply::Terms>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -47,6 +49,7 @@ impl SitePlan {
             placement,
             encounter: None,
             route: None,
+            negotiation: None,
             report: (row["id"] == "MISSION_FREE_MERCHANTS_EVAC_3")
                 .then(|| row["end"]["update_mapgen"].clone()),
             scenario: effects(&row["origins"])
@@ -406,6 +409,7 @@ impl super::CommunityCatalog {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub(crate) enum Encounter {
     Office,
+    SupplyDrop,
     Ranch,
     Analyzer,
     Prototype,
@@ -424,6 +428,7 @@ impl MissionDefinition {
 
     fn encounter_spec(&self) -> Option<(Encounter, &'static str, &'static str)> {
         Some(match self.id.as_str() {
+            "MISSION_SCIENCE_REP_1" => (Encounter::SupplyDrop, "field", "microcentrifuge"),
             "MISSION_FREE_MERCHANTS_EVAC_3" => {
                 (Encounter::Ranch, "ranch_camp_67", "commune_prospectus")
             }

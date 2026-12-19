@@ -420,6 +420,38 @@ impl CommunityCatalog {
             })
     }
 
+    /// The field encounter and its dialogue are enabled together. Starting
+    /// at either lab retains its existing assignment without a field visit.
+    pub fn with_supply_drop(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        if id != "MISSION_SCIENCE_REP_1" {
+            return self.with_ranch_prospectus(id, giver, data, maps, seed);
+        }
+        let mut revised = self.clone();
+        let rules = Arc::make_mut(&mut revised.0);
+        let task = rules.missions.get_mut(id).context("missing supply drop")?;
+        task.enable_encounter()?;
+        task.site.negotiation = Some(super::super::supply::Terms::read(
+            rules
+                .supply_topic
+                .as_ref()
+                .context("missing scavenger dialogue")?,
+        )?);
+        ensure!(
+            task.rewards
+                .iter()
+                .any(|g| g.item == "1st_aid_deluxe" && g.count == 1),
+            "missing doctor reward"
+        );
+        revised.with_mission_sites(id, giver, data, maps, seed)
+    }
+
     /// Keep the two preceding assignments on their original maps and
     /// reserve an actual foreman and the garage for the third step.
     pub fn with_ranch_prospectus(

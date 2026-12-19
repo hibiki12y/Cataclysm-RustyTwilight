@@ -172,6 +172,19 @@ impl MissionState {
             use crate::controls::CommunityInput;
             let npc = game.world.npc(report.id).context("invalid reported NPC")?;
             let done = report.input == CommunityInput::Complete;
+            let negotiated = report.input.negotiation()
+                && game.world.supply_drop().is_some_and(|drop| {
+                    let choice = if report.input == CommunityInput::Persuade {
+                        crt_core::community::Approach::Persuade
+                    } else {
+                        crt_core::community::Approach::Intimidate
+                    };
+                    drop.scavenger == report.id
+                        && drop.last().is_some_and(|(kind, at)| {
+                            kind == choice && Some(at) == now.checked_sub(report.moves)
+                        })
+                        && report.received == usize::from(drop.issued.is_some())
+                });
             let prospectus = report.input == CommunityInput::Talk
                 && report.received == 1
                 && game.world.ranch().is_some_and(|r| {
@@ -210,6 +223,7 @@ impl MissionState {
                     && report.moves > 0
                     && report.moves <= now
                     && report.input != CommunityInput::Mission
+                    && (!report.input.negotiation() || negotiated)
                     && (report.input != CommunityInput::Talk
                         || prospectus
                         || game.world.npcs().any(|giver| {
@@ -236,6 +250,7 @@ impl MissionState {
                         .iter()
                         .all(|r| game.world.learned_from_npcs(r))
                     && (report.received == 0
+                        || negotiated
                         || prospectus
                         || matches!(
                             report.input,

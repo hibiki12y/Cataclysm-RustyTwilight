@@ -127,6 +127,9 @@ impl State {
             replay.apply(event, def)?;
             n.select_quest(slot)?;
         }
+        if let Some(drop) = &self.supply_drop {
+            drop.write_variable(&mut replay.variables);
+        }
         ensure!(
             saved.variables == replay.variables
                 && saved.allies == replay.allies

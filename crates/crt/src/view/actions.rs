@@ -398,6 +398,15 @@ impl Language {
                 {
                     options.insert(2, ('n', tr("다음 의뢰", "Next mission")));
                 }
+                if game
+                    .community
+                    .selected(world)
+                    .and_then(|n| world.negotiation(n.id))
+                    .is_some()
+                {
+                    options.insert(1, ('p', tr("설득", "Persuade")));
+                    options.insert(2, ('h', tr("위협", "Intimidate")));
+                }
                 if world.field_target().is_some() {
                     options.insert(0, ('e', tr("현장 행동", "Field action")));
                 }
