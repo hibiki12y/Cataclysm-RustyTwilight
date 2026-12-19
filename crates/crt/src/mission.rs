@@ -675,6 +675,9 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::MissionStanding {
                     game.world.enable_mission_standing(seed)?;
                 }
+                if self.campaign_rules >= CampaignRules::TeacherSkills {
+                    game.world.enable_teacher_skills(seed)?;
+                }
             }
             if self.wandering_hordes {
                 game.world.enable_hordes()?;

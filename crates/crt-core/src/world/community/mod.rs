@@ -37,7 +37,9 @@ pub use ranch::{Ranch, WinchResult};
 mod save;
 mod sites;
 mod supply;
+mod teachers;
 pub use supply::{Approach, Negotiation, SupplyDrop};
+pub use teachers::TeacherSkill;
 mod terminal;
 pub(crate) use sites::Encounter;
 pub use sites::ScenarioMission;
@@ -300,6 +302,7 @@ pub(super) struct State {
 #[derive(Debug, Clone)]
 pub(super) struct Community {
     data: CommunityCatalog,
+    teacher_seed: Option<u64>,
     origin: Option<std::sync::Arc<events::Origin>>,
     // Native residents are placed before the campaign chooses its web rules.
     imported_webs: Vec<(u32, u8, bool)>,
@@ -330,6 +333,7 @@ impl World<'_> {
         }
         self.community = Some(Community {
             data: data.clone(),
+            teacher_seed: None,
             origin: None,
             imported_webs: Vec::new(),
             medicine: BTreeMap::new(),

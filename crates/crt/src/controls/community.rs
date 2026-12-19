@@ -30,6 +30,7 @@ pub enum CommunityInput {
     Accept,
     Complete,
     Volunteer,
+    Teach,
     Abandon,
     Buy,
     Sell,
@@ -51,6 +52,7 @@ impl CommunityInput {
             Accept => 'a',
             Complete => 'c',
             Volunteer => 'u',
+            Teach => 'y',
             Abandon => 'x',
             Buy => 'b',
             Sell => 's',
@@ -253,9 +255,19 @@ impl CommunityMenu {
             .collect()
     }
 
+    pub(crate) fn can_browse_skills(&self, world: &World, npc: &Npc) -> bool {
+        #[cfg(feature = "lua")]
+        if self.lua.is_some() {
+            return false;
+        }
+        !self.field && world.teacher_skills_enabled() && world.npc_in_reach(npc)
+    }
+
     fn len(&self, game: &Mission, npc: &Npc) -> usize {
         let world = &game.world;
-        if self.input.trade() {
+        if self.input == CommunityInput::Teach {
+            world.teachable_skills(npc.id).map_or(0, |rows| rows.len())
+        } else if self.input.trade() {
             self.goods(world, npc).len()
         } else {
             self.dialogue(game, npc).len()
@@ -345,6 +357,9 @@ impl CommunityMenu {
         {
             return false;
         }
+        if self.input == CommunityInput::Teach && !self.can_browse_skills(world, npc) {
+            return false;
+        }
         if self.input == CommunityInput::Volunteer
             && !world.can_decline_payment(npc.id, self.quest_index)
         {
@@ -370,7 +385,7 @@ impl CommunityMenu {
             Talk if game.world.quest_contact(npc.id) => NpcAction::Talk,
             Persuade => NpcAction::Persuade,
             Intimidate => NpcAction::Intimidate,
-            Talk | Mission => bail!("select an order, mission or trade"),
+            Talk | Mission | Teach => bail!("select an order, mission or trade"),
             Follow => NpcAction::Follow,
             Guard => NpcAction::Guard,
             Settle => NpcAction::Settle,
@@ -492,7 +507,9 @@ impl Session<'_> {
                 w.lua_close_dialogue(id)?;
             }
         }
-        if key == '"' || (key == '.' && self.community.reading.is_some()) {
+        if key == '"'
+            || (key == '.' && (self.community.reading.is_some() || self.community.input == Teach))
+        {
             self.cancel();
             return Ok(());
         }
@@ -614,11 +631,15 @@ impl Session<'_> {
                 };
                 let input = [
                     Talk, Persuade, Intimidate, Mission, Follow, Guard, Settle, Forage, Accept,
-                    Complete, Volunteer, Abandon, Buy, Sell, Donate,
+                    Complete, Volunteer, Teach, Abandon, Buy, Sell, Donate,
                 ]
                 .into_iter()
                 .find(|i| i.key() == key)
                 .context("choose a conversation action")?;
+                ensure!(
+                    input != Teach || menu.can_browse_skills(world, npc),
+                    "no teacher available"
+                );
                 ensure!(
                     input != Volunteer || world.can_decline_payment(npc.id, quest_index),
                     "no optional payment"
@@ -719,6 +740,11 @@ impl Session<'_> {
                     info["conversation"]["offer"] = json!(def.offer);
                     info["conversation"]["advice"] = json!(def.advice);
                 }
+            }
+            if menu.input == CommunityInput::Teach {
+                let rows = world.teachable_skills(npc.id).unwrap_or_default();
+                info["selected_skill"] = json!(rows.get(menu.index).map(|row| row.id));
+                info["teachable_skills"] = json!(rows);
             }
             if menu.input.trade() {
                 info["goods"] = json!(menu.goods(world, npc));

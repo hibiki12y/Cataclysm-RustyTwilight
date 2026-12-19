@@ -4,6 +4,7 @@ mod back_bay;
 mod giver_routes;
 mod mission_dialogue;
 mod payment;
+mod teacher_skills;
 
 use super::*;
 use crt_core::{

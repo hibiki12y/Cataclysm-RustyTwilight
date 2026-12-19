@@ -12,6 +12,7 @@ use crate::{catalog::optional, fingerprint::Fingerprint, Point};
 const KINDS: &[&str] = &[
     "npc",
     "npc_class",
+    "skill",
     "mission_definition",
     "item_group",
     "faction",
@@ -37,6 +38,8 @@ pub struct Class {
     pub description: String,
     pub shop: Option<String>,
     pub(crate) strength: [i16; 2],
+    #[serde(skip)]
+    pub(super) teacher: super::teachers::Teacher,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -142,6 +145,8 @@ pub struct MissionDefinition {
 pub(super) struct Rules {
     pub templates: BTreeMap<String, NpcTemplate>,
     pub classes: BTreeMap<String, Class>,
+    #[serde(skip)]
+    pub skills: BTreeMap<String, String>,
     pub factions: BTreeMap<String, Faction>,
     // A native journal overrides live standings, never the template from
     // which a newly independent survivor creates their own faction.
@@ -489,6 +494,17 @@ impl CommunityCatalog {
         let mut maps = std::collections::BTreeSet::new();
         for (index, row) in rows.into_iter().enumerate() {
             let kind = text(&row["type"]);
+            if kind == "skill" {
+                let id = optional::id(&row)?;
+                if effects(&row["tags"]).any(|v| v == "contextual_skill") {
+                    rules.skills.remove(id);
+                } else {
+                    rules
+                        .skills
+                        .insert(id.to_owned(), text(&row["name"]).to_owned());
+                }
+                continue;
+            }
             if kind == "snippet" {
                 continue;
             }
@@ -564,6 +580,7 @@ impl CommunityCatalog {
                                 description: text(&row["job_description"]).into(),
                                 shop: optional_text(&row["shopkeeper_item_group"]),
                                 strength,
+                                teacher: super::teachers::Teacher::class(&row),
                             },
                         )
                         .is_some()

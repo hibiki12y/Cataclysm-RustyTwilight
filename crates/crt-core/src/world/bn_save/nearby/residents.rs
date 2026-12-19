@@ -49,6 +49,28 @@ impl Inventory<'_> {
     }
 }
 
+/// BN writes the current level separately from the old peak and exercise.
+/// Older saves may provide just the numeric level. Absence is not a reroll.
+fn resident_skills(row: &Value) -> Result<BTreeMap<String, u8>> {
+    let mut skills = BTreeMap::new();
+    if let Some(raw) = row.get("skills") {
+        let values = raw.as_object().context("invalid BN resident skills")?;
+        ensure!(values.len() <= 4096, "too many BN resident skills");
+        for (id, item) in values {
+            ensure!(
+                !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control),
+                "invalid BN resident skill id"
+            );
+            let level: u8 = serde_json::from_value(item.get("level").unwrap_or(item).clone())
+                .context("invalid BN resident skill level")?;
+            if level > 0 {
+                skills.insert(id.to_owned(), level);
+            }
+        }
+    }
+    Ok(skills)
+}
+
 impl ResidentState {
     pub(super) fn read(
         n: &Value,
@@ -90,6 +112,7 @@ impl ResidentState {
             health: raw.healthy.round().clamp(-200., 200.) as i32,
             stimulant: raw.stim,
             owed: raw.op_of_u.owed,
+            skills: resident_skills(n)?,
             worn: vec![],
             weapon: vec![],
             carried: vec![],

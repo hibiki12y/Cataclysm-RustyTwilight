@@ -137,6 +137,12 @@ impl World<'_> {
                 .context("unknown BN NPC class")?
                 .clone();
             class.shop = None;
+            class.teacher = super::teachers::Teacher::saved(
+                row.state
+                    .as_ref()
+                    .map(|s| s.skills.clone())
+                    .unwrap_or_default(),
+            );
             class.strength = [i16::try_from(row.strength)? - 8; 2];
             ensure!(
                 rules.classes.insert(key.clone(), class).is_none()
@@ -243,6 +249,8 @@ pub(in crate::world) struct ResidentState {
     pub health: i32,
     pub stimulant: i32,
     pub owed: i32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skills: BTreeMap<String, u8>,
     pub weapon: Vec<StartingItem>,
     pub worn: Vec<StartingItem>,
     pub carried: Vec<StartingItem>,
@@ -258,7 +266,14 @@ impl ResidentState {
                 && (0..=8640).contains(&self.sleep_deprivation)
                 && (-200..=200).contains(&self.health)
                 && (-200..=250).contains(&self.stimulant)
-                && self.weapon.len() <= 1,
+                && self.weapon.len() <= 1
+                && self.skills.len() <= 4096
+                && self.skills.iter().all(|(id, level)| {
+                    !id.is_empty()
+                        && id.len() <= 128
+                        && !id.chars().any(char::is_control)
+                        && *level > 0
+                }),
             "invalid imported BN resident state"
         );
         Ok(())

@@ -382,6 +382,15 @@ impl Language {
                 actions
             }
             Mode::Community if game.community.field => vec![('.', tr("현장 행동", "Field action"))],
+            Mode::Community if game.community.input == crate::controls::CommunityInput::Teach => {
+                vec![
+                    ('j', tr("다음 기술", "Next skill")),
+                    ('k', tr("이전 기술", "Previous skill")),
+                    ('i', tr("대화", "Talk")),
+                    ('m', tr("의뢰", "Mission")),
+                    ('.', tr("닫기", "Close")),
+                ]
+            }
             Mode::Community if game.community.reading() => vec![
                 ('m', tr("의뢰", "Mission")),
                 ('j', tr("다음 줄", "Next line")),
@@ -440,6 +449,9 @@ impl Language {
                     options.insert(2, ('h', tr("위협", "Intimidate")));
                 }
                 if let Some(npc) = game.community.selected(world) {
+                    if game.community.can_browse_skills(world, npc) {
+                        options.push(('y', tr("배울 수 있는 기술", "Teachable skills")));
+                    }
                     if game.community.can_decline(mission, npc) {
                         options.push(('o', tr("제안 거절", "Decline offer")));
                     }

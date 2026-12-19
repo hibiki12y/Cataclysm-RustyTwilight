@@ -230,7 +230,10 @@ impl MissionState {
                     && !npc.hostile
                     && report.moves > 0
                     && report.moves <= now
-                    && report.input != CommunityInput::Mission
+                    && !matches!(
+                        report.input,
+                        CommunityInput::Mission | CommunityInput::Teach
+                    )
                     && (!report.input.negotiation() || negotiated)
                     && (report.input != CommunityInput::Talk
                         || prospectus

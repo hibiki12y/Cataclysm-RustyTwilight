@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.143.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.144.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1600,6 +1600,18 @@ cargo run --quiet --locked -- --load favor-v143.json --replay 'c.'
 
 Both reports put the doctor's value at 17 and anger at −2 in `mission_opinions`. The faction has 9 likes, 9 respect and 10 power in `reputation`. Decline payment to keep the first job's balance or take credit to reach 330,000 cents.
 
+## See what Carlos can teach
+
+Press **Y** in a conversation to see the tutor's skills. Press **K** at the first entry to select the last one and save. After loading, use **J** to return to the first entry or **.** to close the list.
+
+```sh
+cargo run --quiet --locked -- --campaign --quest-giver isherwood_carlos --seed 42 --replay '"yk' --save tutor-v144.json
+cargo run --quiet --locked -- --load tutor-v144.json --replay 'j'
+cargo run --quiet --locked -- --load tutor-v144.json --replay '.'
+```
+
+Carlos can teach 17 skills on seed 42. Each row in `community.teachable_skills` shows the student's and tutor's current levels. `selected_skill` identifies the highlighted skill. Browsing costs no time, experience or credit.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -2091,7 +2103,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.143.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.144.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

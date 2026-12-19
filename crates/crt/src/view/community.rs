@@ -25,6 +25,7 @@ impl Language {
             Persuade => self.text("설득", "Persuade"),
             Intimidate => self.text("위협", "Intimidate"),
             Mission => self.text("의뢰", "Mission"),
+            Teach => self.text("배울 수 있는 기술", "Teachable skills"),
             Follow => self.text("동행 요청", "Follow"),
             Guard => self.text("경계 요청", "Guard"),
             Settle => self.text("정착 요청", "Settle"),
@@ -504,6 +505,45 @@ impl View {
             lines.extend([controls, close]);
             return lines;
         }
+        if menu.input == Teach {
+            let skills = world.teachable_skills(npc.id).unwrap_or_default();
+            let mut lines = vec![
+                title,
+                self.paint(MINT, line(&npc.name)),
+                line(tr("    나   교사   기술", "   You  Tutor   Skill")),
+                rule,
+            ];
+            let page = usize::from(rows.saturating_sub(10)).max(1);
+            let first = menu.index / page * page;
+            if skills.is_empty() {
+                lines.push(line(tr(
+                    "배울 수 있는 기술이 없습니다.",
+                    "No skills above your level.",
+                )));
+            }
+            for (index, skill) in skills.iter().enumerate().skip(first).take(page) {
+                let (marker, color) = if index == menu.index {
+                    ('>', AMBER)
+                } else {
+                    (' ', WATER)
+                };
+                lines.push(self.paint(
+                    color,
+                    line(&format!(
+                        "{marker} {:>4}  {:>5}   {}  ({})",
+                        skill.student, skill.teacher, skill.name, skill.id
+                    )),
+                ));
+            }
+            lines.push(line(&format!(
+                "J/K {}/{}   {}",
+                if skills.is_empty() { 0 } else { menu.index + 1 },
+                skills.len(),
+                tr("I 대화   M 의뢰   . 닫기", "I talk   M mission   . close")
+            )));
+            lines.push(close);
+            return lines;
+        }
         if let Some(speech) = menu
             .speech(&session.mission, npc)
             .filter(|_| menu.reading())
@@ -964,6 +1004,9 @@ impl View {
         }
         if menu.can_read_reply(&session.mission, npc) {
             shortcuts.push(tr("L 직전 응답", "L last reply"));
+        }
+        if menu.can_browse_skills(world, npc) {
+            shortcuts.push(tr("Y 기술", "Y skills"));
         }
         let divider = if shortcuts.is_empty() {
             rule
