@@ -3,7 +3,7 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
-    vehicles::{Vehicle, VehicleAction, VehicleWork},
+    vehicles::{Cooling, Vehicle, VehicleAction, VehicleWork},
     Direction, ItemInstance, World,
 };
 use serde::{Deserialize, Serialize};
@@ -89,6 +89,9 @@ pub struct VehicleMenu {
     pub input: VehicleInput,
     pub index: usize,
     pub amount: Option<u32>,
+    /// Row in cargo_holds(). None automatically chooses the first fit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hold: Option<usize>,
     pub part: String,
     pub editing: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -198,6 +201,13 @@ impl VehicleMenu {
             return vehicles.is_empty() && *self == Self::default();
         }
         let count = self.len(world, v);
+        if let Some(row) = self.hold {
+            if self.input != VehicleInput::Store
+                || !v.is_some_and(|v| row < world.cargo_holds(v.id).len())
+            {
+                return false;
+            }
+        }
         self.index < count.max(1)
             && (!self.typing || (count > 0 && self.amount.is_none() && !self.editing))
             && (self.amount.is_none() || (count > 0 && self.input.transfer()))
@@ -251,6 +261,9 @@ impl VehicleMenu {
             command.push(self.input.key());
             if self.input != VehicleInput::Fold {
                 command.push_str(&(self.index + 1).to_string());
+            }
+            if let Some(hold) = self.hold {
+                command.push_str(&">".repeat(hold + 1));
             }
             if let Some(dir) = self.direction {
                 command.push(dir);
@@ -400,6 +413,8 @@ impl Mission<'_> {
                             }
                         }
                         'l' => ToggleLights,
+                        'y' => ToggleCooling(Cooling::Fridge),
+                        'k' => ToggleCooling(Cooling::Freezer),
                         '5' => Brake,
                         'w' | 's' | 'a' | 'd' | '.' => Drive {
                             steer: i8::from(key == 'd') - i8::from(key == 'a'),
@@ -416,7 +431,18 @@ impl Mission<'_> {
                     ensure!(menu.amount != Some(0), "enter an amount");
                     let amount = menu.amount.unwrap_or(u32::MAX);
                     match menu.input {
-                        Store => VehicleAction::Store(item),
+                        Store => match menu.hold {
+                            None => VehicleAction::Store(item),
+                            Some(row) => VehicleAction::StoreAt {
+                                item,
+                                part: self
+                                    .world
+                                    .cargo_holds(id)
+                                    .get(row)
+                                    .context("unknown compartment")?
+                                    .part,
+                            },
+                        },
                         Take => VehicleAction::Retrieve(item),
                         Refuel => VehicleAction::Refuel {
                             item,
@@ -473,6 +499,9 @@ impl Session<'_> {
             info["selected"] = json!(v.id);
             info["capacity"] = json!(world.vehicle_capacity(v.id));
             info["storage"] = json!(world.vehicle_storage(v.id));
+            if world.vehicle_refrigeration_enabled() {
+                info["holds"] = json!(world.cargo_holds(v.id));
+            }
             info["rows"] = json!(menu.len(world, Some(v)));
             if menu.input.work() {
                 info["mount"] = json!(v.parts.get(menu.index));
@@ -549,6 +578,14 @@ impl Session<'_> {
                     ..Default::default()
                 };
             }
+            '<' | '>' if menu.input == Store => {
+                let count = world.cargo_holds(v.context("no vehicle nearby")?.id).len();
+                ensure!(count > 0, "no cargo compartments");
+                let current = menu.hold.map_or(0, |i| i + 1);
+                let next = (current + if key == '>' { 1 } else { count }) % (count + 1);
+                menu.hold = next.checked_sub(1);
+                menu.typing = false;
+            }
             '<' | '>' if matches!(menu.input, Install | Extend) => {
                 // Offer reachable base items. The regular work command still
                 // checks support, tools, skills and charges on confirmation.
@@ -607,7 +644,7 @@ impl Session<'_> {
             '\u{8}' if menu.amount.is_some() => {
                 menu.amount = menu.amount.filter(|&n| n > 0).map(|n| n / 10)
             }
-            '.' | 'w' | 's' | 'a' | 'd' | '5' | 'b' | 'e' | 'l'
+            '.' | 'w' | 's' | 'a' | 'd' | '5' | 'b' | 'e' | 'l' | 'y' | 'k'
                 if key == '.' || menu.input == Drive =>
             {
                 let command = menu.command(key);

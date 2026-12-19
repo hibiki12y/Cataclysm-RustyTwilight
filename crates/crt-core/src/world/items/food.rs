@@ -92,6 +92,31 @@ impl World<'_> {
 
     pub(in crate::world) fn food_for_npc(&self, id: u64) -> Option<FoodState> {
         let (_, batch) = self.items.batch(id)?;
+        self.food_in_batch(id, batch, |paused| {
+            self.food_temperature_at(self.active_zone(), batch.position, paused)
+        })
+    }
+
+    pub(in crate::world) fn cargo_food(
+        &self,
+        id: u64,
+        mut temperature: super::FoodTemperature,
+    ) -> Option<FoodState> {
+        let batch = *self.items.cargo.get(&id)?;
+        self.food_in_batch(id, batch, |paused| {
+            if paused {
+                temperature.rot_per_hour = 0;
+            }
+            temperature
+        })
+    }
+
+    fn food_in_batch(
+        &self,
+        id: u64,
+        batch: super::Batch,
+        temperature_at: impl FnOnce(bool) -> super::FoodTemperature,
+    ) -> Option<FoodState> {
         let (kind, child) = batch
             .contents
             .map_or((batch.kind, None), |l| (l.kind, Some(l)));
@@ -110,7 +135,7 @@ impl World<'_> {
         let clock = if paused { 0 } else { self.elapsed_moves };
         let age_seconds = batch.food_age(clock);
         let temperature = (self.food_temperature_enabled() && stats.spoils_seconds > 0)
-            .then(|| self.food_temperature_at(self.active_zone(), batch.position, paused));
+            .then(|| temperature_at(paused));
         let shelf = stats.spoils_seconds;
         let freshness = if shelf == 0 {
             Freshness::Stable

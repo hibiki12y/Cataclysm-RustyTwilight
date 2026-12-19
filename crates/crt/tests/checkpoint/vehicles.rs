@@ -173,3 +173,66 @@ fn an_existing_job_finishes_without_adding_vehicles() {
     crt.reject(&["--load", SAVE, "--replay", "|$", "--save", SAVE]);
     assert_eq!(done, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Import a truck with one enabled appliance. Save while selecting the
+/// freezer, remove the BN source, and check the battery and each apple's rot.
+#[test]
+fn imported_refrigeration_resumes_with_the_selected_compartment() {
+    let crt = Sandbox::new("");
+    let root = crt.dir.join("cold");
+    fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
+    let player = json!({"turn":3931200,"player":{"id":1,"name":"Kai","abs_pos":[-7,-7,0],
+        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+        "worn":[{"typeid":"backpack"}],"inv":[{"typeid":"apple","charges":1}]}});
+    fs::write(root.join("test.sav"), format!("# version 30\n{player}")).unwrap();
+    let mount = |id: &str, item: &str, x: i16| json!({"id":id,"base":{"typeid":item},"mount_dx":x,"mount_dy":0});
+    let hold = |id: &str, item: &str, x: i16, on: bool| {
+        let mut part = mount(id, item, x);
+        part["items"] = json!([{"typeid":"apple","charges":1}]);
+        part["enabled"] = json!(on);
+        part
+    };
+    let mut cell = mount("small_storage_battery", "small_storage_battery", 0);
+    cell["base"]["charges"] = json!(100);
+    let map = json!([{"version":30,"coordinates":[-1,-1,0],"terrain":[["t_pavement",144]],
+        "vehicles":[{"type":"food_truck","posx":5,"posy":6,"faceDir":0,"parts":[
+            mount("xlframe_vertical_2","xlframe",0),cell,hold("minifridge","minifridge",0,true),
+            mount("xlframe_vertical_2","xlframe",1),hold("minifreezer","minifreezer",1,false),
+            mount("xlframe_vertical_2","xlframe",2),hold("basketsm_bike_rear","bike_basket",2,false)
+        ]}]
+    }]);
+    fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
+    let select = crt.replay(&[
+        "--import-bn-world",
+        "cold/test.sav",
+        "--seed",
+        "42",
+        "--replay",
+        "$k$o1>>",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(select["vehicle"]["hold"], 1);
+    assert_eq!(select["vehicles"][0]["battery_j"], 99925);
+    assert_eq!(select["vehicles"][0]["cooling_parts"], json!([2, 4]));
+    fs::remove_dir_all(root).unwrap();
+    assert_eq!(select, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let after = crt.replay(&["--load", SAVE, "--replay", ".~2$", "--save", SAVE]);
+    let truck = &after["vehicles"][0];
+    assert_eq!(truck["cargo"], json!([3, 4, 5, 2]));
+    assert_eq!(truck["cargo_parts"], json!([2, 4, 6, 4]));
+    assert_eq!(truck["battery_j"], 100_000 - 302 * 75);
+    let holds = &truck["holds"];
+    assert_eq!(holds[0]["temperature"]["storage"], "fridge");
+    assert_eq!(holds[1]["temperature"]["storage"], "freezer");
+    assert_eq!(holds[2]["temperature"]["storage"], "ambient");
+    assert_eq!(holds[1]["food"]["4"]["age_seconds"], 0);
+    assert!(
+        holds[2]["food"]["5"]["age_seconds"].as_u64().unwrap()
+            > holds[0]["food"]["3"]["age_seconds"].as_u64().unwrap()
+    );
+    assert_eq!(after, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let off = crt.replay(&["--load", SAVE, "--replay", "k$y"]);
+    assert!(off["vehicles"][0].get("cooling_parts").is_none());
+    assert_eq!(off["vehicles"][0]["battery_j"], 100_000 - 302 * 75 - 30);
+}

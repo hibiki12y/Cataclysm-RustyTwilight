@@ -169,14 +169,14 @@ impl Vehicle {
 impl World<'_> {
     /// Sample irradiance on aligned minute boundaries and account for all
     /// completed seconds, including a partial first or last minute.
-    pub(in crate::world) fn advance_vehicle_power(&mut self, start: u64) {
+    pub(in crate::world) fn advance_vehicle_power(
+        &mut self,
+        start: u64,
+    ) -> super::refrigeration::Blackouts {
+        let mut blackouts = super::refrigeration::Blackouts::new();
         let Some(mut fleet) = self.fleet.take() else {
-            return;
+            return blackouts;
         };
-        fleet
-            .state
-            .passengers
-            .retain(|&id, _| self.npc(id).is_some_and(|n| n.alive()));
         let second = u64::from(MOVES_PER_TURN);
         let end = self.elapsed_moves / second;
         let data = &fleet.data;
@@ -189,7 +189,7 @@ impl World<'_> {
             if time >= end {
                 break;
             }
-            let mut load = if v.lights_on { v.lamp_watts(data) } else { 0 };
+            let mut load = v.cooling_watts(data) + if v.lights_on { v.lamp_watts(data) } else { 0 };
             let Some(map) = self.zone_map(&v.zone) else {
                 continue;
             };
@@ -239,6 +239,12 @@ impl World<'_> {
                     v.battery_j = v.battery_j.saturating_sub(draw.saturating_mul(lit));
                     if v.battery_j == 0 {
                         darkened |= v.lights_on;
+                        if !v.cooling_parts.is_empty() {
+                            blackouts.insert(
+                                v.id,
+                                ((time + lit) * second, std::mem::take(&mut v.cooling_parts)),
+                            );
+                        }
                         v.lights_on = false;
                         load = 0;
                         v.battery_j = power.saturating_mul(span - lit).min(capacity);
@@ -250,6 +256,33 @@ impl World<'_> {
         self.fleet = Some(fleet);
         if darkened {
             self.refresh_vehicle_sight();
+        }
+        blackouts
+    }
+
+    /// Modern campaigns account for electricity alongside the food clock.
+    /// Retain the historical order for older replays and clear dead riders
+    /// after the other world effects have acted on this turn.
+    pub(in crate::world) fn finish_vehicle_turn(&mut self, start: u64) {
+        if !self.vehicle_refrigeration_enabled() {
+            self.advance_vehicle_power(start);
+        }
+        if let Some(mut fleet) = self.fleet.take() {
+            // Accessories can spend the last charge needed for motion
+            // after the driving action paid for its own engine work.
+            if fleet.state.refrigeration {
+                for v in &mut fleet.state.vehicles {
+                    if v.speed != 0 && v.source(&fleet.data, 2).is_none() {
+                        v.speed = 0;
+                        v.engine_on = false;
+                    }
+                }
+            }
+            fleet
+                .state
+                .passengers
+                .retain(|&id, _| self.npc(id).is_some_and(|n| n.alive()));
+            self.fleet = Some(fleet);
         }
     }
 }

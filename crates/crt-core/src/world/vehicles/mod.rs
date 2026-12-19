@@ -6,6 +6,8 @@ mod drive;
 mod hazards;
 mod place;
 mod power;
+mod refrigeration;
+pub use refrigeration::{CargoHold, Cooling};
 mod riders;
 mod save;
 mod travel;
@@ -70,6 +72,12 @@ pub struct Vehicle {
     pub lights_on: bool,
     pub parts: Vec<VehiclePart>,
     pub cargo: Vec<u64>,
+    /// One physical part per item, in cargo order. Legacy vehicles used a
+    /// single shared capacity and omit both fields.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cargo_parts: Vec<usize>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub cooling_parts: BTreeSet<usize>,
     /// Store joules so a 10 watt lamp draws a full kJ after 100 seconds.
     pub battery_j: u64,
     /// A packed chassis keeps its fleet id, but occupies no map squares.
@@ -83,6 +91,8 @@ pub(super) struct State {
     rules: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     assembly: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    refrigeration: bool,
     vehicles: Vec<Vehicle>,
     boarded: Option<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -314,6 +324,8 @@ impl World<'_> {
             battery_j: 0,
             folded_item: None,
             cargo: vec![],
+            cargo_parts: vec![],
+            cooling_parts: Default::default(),
             parts: vec![],
         };
         for mount in &template.parts {

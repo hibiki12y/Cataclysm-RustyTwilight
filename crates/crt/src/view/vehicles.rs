@@ -6,7 +6,10 @@ use super::{
 };
 use crate::controls::{Session, VehicleInput, VehicleMenu};
 use crate::mission::Mission;
-use crt_core::{vehicles::Vehicle, World};
+use crt_core::{
+    vehicles::{Cooling, Vehicle},
+    World,
+};
 
 impl Language {
     fn vehicle_tab(self, input: VehicleInput) -> &'static str {
@@ -57,8 +60,13 @@ impl Language {
         } else {
             ""
         };
+        let gap = if !wheels.is_empty() && world.vehicle_refrigeration_enabled() {
+            " "
+        } else {
+            "   "
+        };
         format!(
-            "{wheels}{} {:+}   {engine}   {lights}   {}/{} kJ",
+            "{wheels}{} {:+}{gap}{engine}{gap}{lights}{gap}{}/{} kJ",
             arrow(v.facing),
             v.speed,
             v.charge(),
@@ -245,6 +253,7 @@ impl View {
             ];
         };
         let (used, storage) = world.vehicle_storage(v.id).unwrap_or_default();
+        let holds = world.cargo_holds(v.id);
         let fuel = v
             .parts
             .iter()
@@ -311,6 +320,32 @@ impl View {
                     "M repair   X remove   I install",
                 )),
             ]);
+            for (kind, label) in [
+                (Cooling::Fridge, tr("Y 냉장", "Y fridge")),
+                (Cooling::Freezer, tr("K 냉동", "K freezer")),
+            ] {
+                let mut units = holds.iter().filter(|h| h.cooling == Some(kind));
+                let watts: u64 = units
+                    .clone()
+                    .filter(|h| h.working)
+                    .map(|h| u64::from(h.watts))
+                    .sum();
+                let draw: u64 = units
+                    .clone()
+                    .filter(|h| h.enabled)
+                    .map(|h| u64::from(h.watts))
+                    .sum();
+                let state = if draw > 0 {
+                    tr("켬", "on")
+                } else if watts > 0 {
+                    tr("끔", "off")
+                } else {
+                    tr("고장", "broken")
+                };
+                if units.next().is_some() {
+                    lines.push(line(&format!("{label}  {state}   {draw}/{watts} W")));
+                }
+            }
             if assembly {
                 lines.push(actions);
             }
@@ -324,6 +359,20 @@ impl View {
                 "Press . to fold if all parts are foldable.",
             )));
         } else {
+            if menu.input == Store && !holds.is_empty() {
+                let target = match menu.hold.and_then(|i| holds.get(i)) {
+                    None => tr("자동 선택", "Automatic").to_owned(),
+                    Some(h) => format!(
+                        "#{} {}  {}/{} ml  {}°C",
+                        h.part + 1,
+                        h.name,
+                        h.used_ml,
+                        h.capacity_ml,
+                        h.temperature.temperature_c
+                    ),
+                };
+                lines.push(line(&format!("< > {}  {target}", tr("적재칸", "Hold"))));
+            }
             let page = usize::from(rows.saturating_sub(15)).max(1);
             let start = menu.index / page * page;
             let mut row = |i: usize, text: String| {
@@ -344,7 +393,19 @@ impl View {
                 for (i, it) in items.iter().enumerate().skip(start).take(page) {
                     let id = it.id;
                     let name = world.item_id(it.kind);
-                    let detail = if let Some(cell) = world.battery(id) {
+                    let detail = if let Some(h) = holds.iter().find(|h| h.items.contains(&id)) {
+                        let age = h
+                            .food
+                            .get(&id)
+                            .map(|f| format!(" {}s", f.age_seconds))
+                            .unwrap_or_default();
+                        format!(
+                            "  #{} {} {}°C{age}",
+                            h.part + 1,
+                            h.name,
+                            h.temperature.temperature_c
+                        )
+                    } else if let Some(cell) = world.battery(id) {
                         format!(" {}/{} kJ", cell.charges, cell.capacity)
                     } else if let Some(liquid) = world.contents(id) {
                         format!(" {} ×{}", world.item_id(liquid.kind), liquid.charges)
@@ -389,7 +450,11 @@ impl View {
                 )),
             ));
         }
-        lines.push(rule);
+        // A named truck with both switches and an error still needs a
+        // visible close/save row below the three-line map header.
+        if menu.input != Drive || lines.len() + 5 <= usize::from(rows) {
+            lines.push(rule);
+        }
         if menu.editing {
             lines.push(line(tr(
                 "부품 ID 입력   Enter / . 확정",

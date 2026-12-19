@@ -109,6 +109,7 @@ impl Vehicle {
         self.engine_on = false;
         self.speed = 0;
         self.battery_j = self.battery_j.min(self.capacity(data, catalog));
+        self.disconnect_cooling();
         if self.battery_j == 0 || self.lamp_watts(data) == 0 {
             self.lights_on = false;
         }

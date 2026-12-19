@@ -590,6 +590,9 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::Assembly {
                     game.world.enable_vehicle_assembly()?;
                 }
+                if self.campaign_rules >= CampaignRules::VehicleRefrigeration {
+                    game.world.enable_vehicle_refrigeration()?;
+                }
             }
             if self.campaign_rules >= CampaignRules::Community {
                 if let Some(save) = nearby {

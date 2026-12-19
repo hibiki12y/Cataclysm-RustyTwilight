@@ -1,0 +1,246 @@
+//! BN vehicle::add_toggle_to_opts switches all available appliances of
+//! one kind together. Contents still belong to an individual cargo part.
+use super::{PartDefinition, Vehicle, VehicleCatalog, World};
+use crate::{FoodStorage, FoodTemperature};
+use anyhow::{ensure, Context, Result};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The first move without power and the compartments that were running.
+pub(in crate::world) type Blackouts = BTreeMap<u32, (u64, BTreeSet<usize>)>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cooling {
+    Fridge,
+    Freezer,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct CargoHold<'a> {
+    /// Zero-based index into the ordered vehicle parts.
+    pub part: usize,
+    pub name: &'a str,
+    pub cooling: Option<Cooling>,
+    pub working: bool,
+    pub enabled: bool,
+    pub watts: u32,
+    pub capacity_ml: u64,
+    pub used_ml: u64,
+    pub temperature: FoodTemperature,
+    pub items: Vec<u64>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub food: BTreeMap<u64, crate::FoodState>,
+}
+
+impl PartDefinition {
+    pub(in crate::world) fn cooler(&self) -> Option<Cooling> {
+        if !self.flags.contains("CARGO")
+            || !self.flags.contains("ENABLED_DRAINS_EPOWER")
+            || self.flags.contains("PERPETUAL")
+            || self.epower >= 0
+        {
+            return None;
+        }
+        if self.flags.contains("FREEZER") {
+            Some(Cooling::Freezer)
+        } else if self.flags.contains("FRIDGE") {
+            Some(Cooling::Fridge)
+        } else {
+            None
+        }
+    }
+}
+
+impl Vehicle {
+    pub(super) fn cooling_watts(&self, data: &VehicleCatalog) -> u64 {
+        self.cooling_parts
+            .iter()
+            .map(|&i| u64::from(data.parts()[&self.parts[i].part].epower.unsigned_abs()))
+            .sum()
+    }
+
+    pub(super) fn switch_cooling(&mut self, data: &VehicleCatalog, kind: Cooling) -> Result<()> {
+        let parts = self
+            .parts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                (p.hp > 0 && data.parts()[&p.part].cooler() == Some(kind)).then_some(i)
+            })
+            .collect::<Vec<_>>();
+        ensure!(!parts.is_empty(), "no working refrigeration unit");
+        let turn_on = !parts.iter().any(|i| self.cooling_parts.contains(i));
+        ensure!(!turn_on || self.battery_j > 0, "no vehicle power");
+        for i in parts {
+            if turn_on {
+                self.cooling_parts.insert(i);
+            } else {
+                self.cooling_parts.remove(&i);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn disconnect_cooling(&mut self) {
+        self.cooling_parts
+            .retain(|&i| self.battery_j > 0 && self.parts[i].hp > 0);
+    }
+
+    pub(super) fn release_mount(&mut self, index: usize) -> Result<()> {
+        ensure!(
+            !self.cargo_parts.contains(&index),
+            "empty this compartment first"
+        );
+        for part in &mut self.cargo_parts {
+            if *part > index {
+                *part -= 1;
+            }
+        }
+        self.cooling_parts = self
+            .cooling_parts
+            .iter()
+            .copied()
+            .filter(|&i| i != index)
+            .map(|i| if i > index { i - 1 } else { i })
+            .collect();
+        Ok(())
+    }
+}
+
+impl World<'_> {
+    pub fn enable_vehicle_refrigeration(&mut self) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0 && self.food_temperature_enabled(),
+            "vehicle refrigeration requires a new food temperature campaign"
+        );
+        let state = &mut self.fleet.as_mut().context("vehicles disabled")?.state;
+        ensure!(
+            !state.refrigeration && state.vehicles.is_empty(),
+            "enable before placing vehicles"
+        );
+        state.refrigeration = true;
+        Ok(())
+    }
+
+    pub fn vehicle_refrigeration_enabled(&self) -> bool {
+        self.fleet.as_ref().is_some_and(|f| f.state.refrigeration)
+    }
+
+    pub(in crate::world) fn compartment_temperature(
+        &self,
+        v: &Vehicle,
+        part: usize,
+        enabled: bool,
+    ) -> FoodTemperature {
+        let mount = &v.parts[part];
+        let def = &self.fleet.as_ref().expect("fleet").data.parts()[&mount.part];
+        let mode = match def.cooler().filter(|_| enabled) {
+            Some(Cooling::Freezer) => FoodStorage::Freezer,
+            Some(Cooling::Fridge) => FoodStorage::Fridge,
+            None if self.engine_heater_on(v) => FoodStorage::Heater,
+            None => FoodStorage::Ambient,
+        };
+        let at = v.position(mount.offset).expect("validated vehicle mount");
+        mode.at(self.ambient_temperature_at(&v.zone, at), false)
+    }
+
+    pub fn cargo_holds(&self, id: u32) -> Vec<CargoHold<'_>> {
+        let Some(v) = self
+            .vehicle(id)
+            .filter(|v| self.vehicle_refrigeration_enabled() && v.folded_item.is_none())
+        else {
+            return Vec::new();
+        };
+        let data = &self.fleet.as_ref().expect("fleet").data;
+        let mut rows = BTreeMap::new();
+        for (i, p) in v.parts.iter().enumerate() {
+            let def = &data.parts()[&p.part];
+            if !def.flags.contains("CARGO") {
+                continue;
+            }
+            let cooling = def.cooler();
+            let enabled = v.cooling_parts.contains(&i);
+            rows.insert(
+                i,
+                CargoHold {
+                    part: i,
+                    name: &p.part,
+                    cooling,
+                    working: p.hp > 0,
+                    enabled,
+                    watts: cooling.map_or(0, |_| def.epower.unsigned_abs()),
+                    capacity_ml: def.size_ml,
+                    used_ml: 0,
+                    temperature: self.compartment_temperature(v, i, enabled),
+                    items: vec![],
+                    food: BTreeMap::new(),
+                },
+            );
+        }
+        for (&id, index) in v.cargo.iter().zip(&v.cargo_parts) {
+            let row = rows.get_mut(index).expect("validated cargo compartment");
+            row.used_ml += self.cargo_size(id).expect("stored item");
+            row.items.push(id);
+            if let Some(food) = self.cargo_food(id, row.temperature) {
+                row.food.insert(id, food);
+            }
+        }
+        rows.into_values().collect()
+    }
+
+    pub(super) fn cargo_destination(
+        &self,
+        id: u32,
+        item: u64,
+        part: Option<usize>,
+    ) -> Result<usize> {
+        let size = self.cargo_size(item).context("missing cargo item")?;
+        self.cargo_holds(id)
+            .into_iter()
+            .find(|h| {
+                h.working
+                    && part.map_or(true, |i| h.part == i)
+                    && h.capacity_ml > 0
+                    && size <= h.capacity_ml.saturating_sub(h.used_ml)
+            })
+            .map(|h| h.part)
+            .context("no suitable cargo compartment")
+    }
+
+    pub(super) fn validate_compartments(&self, v: &Vehicle, data: &VehicleCatalog) -> Result<()> {
+        if !self.vehicle_refrigeration_enabled() {
+            ensure!(
+                v.cargo_parts.is_empty() && v.cooling_parts.is_empty(),
+                "unexpected compartment data"
+            );
+            return Ok(());
+        }
+        ensure!(
+            v.cooling_parts.iter().all(|&i| {
+                v.battery_j > 0
+                    && v.folded_item.is_none()
+                    && v.parts
+                        .get(i)
+                        .is_some_and(|p| p.hp > 0 && data.parts()[&p.part].cooler().is_some())
+            }),
+            "invalid active vehicle cooler"
+        );
+        ensure!(
+            v.cargo_parts.len() == v.cargo.len(),
+            "missing cargo compartment"
+        );
+        let mut used = vec![0u64; v.parts.len()];
+        for (&id, &i) in v.cargo.iter().zip(&v.cargo_parts) {
+            let mount = v.parts.get(i).context("invalid cargo mount")?;
+            let def = &data.parts()[&mount.part];
+            let size = self.cargo_size(id).context("missing stored item")?;
+            used[i] = used[i].checked_add(size).context("cargo volume overflow")?;
+            ensure!(
+                def.flags.contains("CARGO") && used[i] <= def.size_ml,
+                "invalid compartment capacity"
+            );
+        }
+        Ok(())
+    }
+}

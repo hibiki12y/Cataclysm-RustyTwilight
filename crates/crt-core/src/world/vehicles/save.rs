@@ -51,6 +51,7 @@ impl World<'_> {
         ensure!(
             saved.rules == fleet.state.rules
                 && saved.assembly == fleet.state.assembly
+                && saved.refrigeration == fleet.state.refrigeration
                 && saved.vehicles.len() <= MAX_VEHICLES
                 && (self.map.native.is_none()
                     || fleet
@@ -250,6 +251,7 @@ impl World<'_> {
                     "invalid vehicle dimensions"
                 );
             }
+            self.validate_compartments(v, data)?;
             ensure!(
                 self.cargo_volume(v).is_some_and(|n| n <= v.storage(data)),
                 "invalid vehicle cargo volume"

@@ -342,3 +342,7 @@
 - Let imported blindness expire while standing still. Even with no
   change of light or position, compare known tiles immediately, after
   saving and after a fresh process reloads the same map.
+- Compare a refrigerated compartment with ordinary cargo on the same
+  vehicle. Split a wait immediately before the battery runs out. Compare
+  every food age and joule on an inactive map and check the electric
+  drive reserve after reloading a truck crossing a map boundary.

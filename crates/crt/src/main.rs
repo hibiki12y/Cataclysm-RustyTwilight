@@ -164,7 +164,8 @@ const HELP: &str =
                    F follows, G guards, T settles, V forages. S sells, B buys, D donates.
                    Select a row with J/K or a number and confirm with . or Enter.
                    Press $ near a vehicle. B boards or exits, E toggles the engine,
-                   L toggles lights, O stores cargo, T retrieves it, F refuels,
+                   L toggles lights, Y the fridges and K the freezers.
+                   O stores cargo (< > to pick a hold), T retrieves it, F refuels,
                    C charges a cell and U charges the vehicle. M repairs, X removes
                    and I installs a part by /id. W/S throttle, A/D steer, 5 brakes.
                    $N starts a chassis with a nearby frame. H extends a selected
@@ -2003,6 +2004,19 @@ fn report(game: &Mission) -> serde_json::Value {
         }
         if game.world.vehicles_enabled() {
             result["vehicles"] = json!(game.world.vehicles().collect::<Vec<_>>());
+            if game.world.vehicle_refrigeration_enabled() {
+                for (row, v) in result["vehicles"]
+                    .as_array_mut()
+                    .expect("vehicle list")
+                    .iter_mut()
+                    .zip(game.world.vehicles())
+                {
+                    let holds = game.world.cargo_holds(v.id);
+                    if !v.cargo.is_empty() || holds.iter().any(|h| h.cooling.is_some()) {
+                        row["holds"] = json!(holds);
+                    }
+                }
+            }
             result["boarded_vehicle"] = json!(game.world.boarded_vehicle().map(|v| v.id));
             result["passengers"] = json!(game
                 .world

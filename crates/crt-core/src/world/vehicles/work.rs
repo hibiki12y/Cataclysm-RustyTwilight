@@ -152,6 +152,14 @@ impl World<'_> {
                     charges: 0,
                 };
                 ensure!(v.supports(data, &new, true), "missing support");
+                if let Some(kind) = def.cooler() {
+                    if v.cooling_parts
+                        .iter()
+                        .any(|&i| data.parts()[&v.parts[i].part].cooler() == Some(kind))
+                    {
+                        v.cooling_parts.insert(v.parts.len());
+                    }
+                }
                 v.parts.push(new);
                 ensure!(!frame || v.connected(), "detached frame");
                 requirements.components.push(vec![Component {
@@ -172,6 +180,7 @@ impl World<'_> {
                 }
             }
             Remove(i) => {
+                v.release_mount(i)?;
                 let old = v.parts.remove(i);
                 ensure!(
                     !v.parts.is_empty() && old.charges == 0,

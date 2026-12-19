@@ -906,7 +906,7 @@ impl<'a> World<'a> {
         if self.vehicle_hazards_enabled() {
             self.release_dead_riders();
         }
-        self.advance_vehicle_power(start);
+        self.finish_vehicle_turn(start);
         #[cfg(feature = "lua")]
         if self
             .lua_rpg()

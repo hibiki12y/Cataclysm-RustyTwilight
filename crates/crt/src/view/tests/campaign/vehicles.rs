@@ -326,3 +326,63 @@ fn a_broken_wheel_is_shown_on_the_map_and_in_the_vehicle_console() {
         );
     });
 }
+
+/// Use the vehicle keys to switch both appliances and choose an actual
+/// cargo mount. The compact panel must keep its footer and replay the slot.
+#[test]
+fn refrigeration_switches_and_selected_hold_replay_in_both_languages() {
+    let mut initial = empty_garage();
+    let time = initial.calendar().unwrap();
+    let world = &mut initial.world;
+    world.enable_needs().unwrap();
+    world.enable_environment(time, 42).unwrap();
+    world.enable_food_temperature().unwrap();
+    world.enable_vehicle_refrigeration().unwrap();
+    world
+        .spawn_vehicle("food_truck", Point { x: 14, y: 10 }, Direction::East, 50)
+        .unwrap();
+    let apple = world
+        .give_starting_item(populated_catalog().0.item_kind("apple").unwrap())
+        .unwrap();
+    let holds = world.cargo_holds(1);
+    let row = holds.iter().position(|h| h.name == "minifreezer").unwrap();
+    let part = holds[row].part;
+    let mut game = Session::new(initial.clone());
+    game.replay("$").unwrap();
+    screens(&game, |_, screen| {
+        assert!(
+            screen.contains("0/30 W") && screen.contains("0/45 W"),
+            "{screen}"
+        );
+    });
+    game.replay("y$k$").unwrap();
+    screens(&game, |lang, screen| {
+        for text in [
+            lang.text("Y 냉장  켬", "Y fridge  on"),
+            lang.text("K 냉동  켬", "K freezer  on"),
+            "30/30 W",
+            "45/45 W",
+        ] {
+            assert!(screen.contains(text), "{screen}");
+        }
+    });
+    game.replay(&format!("o1{}", ">".repeat(row + 1))).unwrap();
+    assert!(game.vehicle.valid(&game.mission, game.mode));
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("< > 적재칸", "< > Hold")),
+            "{screen}"
+        );
+        assert!(screen.contains("minifreezer"), "{screen}");
+    });
+    game.replay(".$t").unwrap();
+    screens(&game, |_, screen| {
+        assert!(screen.contains("minifreezer"), "{screen}")
+    });
+    let mut copied = Session::new(initial);
+    copied.replay(game.commands()).unwrap();
+    let v = copied.mission.world.vehicle(1).unwrap();
+    assert_eq!(v.cargo, [apple]);
+    assert_eq!(v.cargo_parts, [part]);
+    assert_eq!(Some(v), game.mission.world.vehicle(1));
+}

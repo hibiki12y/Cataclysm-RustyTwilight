@@ -124,6 +124,40 @@ def traps(root):
     submap(root / "hatch", -1, -1, terrain=[["t_dirt", 144]])
 
 
+def food_truck(world):
+    """Keep one apple in each cargo part and a fourth in the survivor's pack."""
+
+    def part(name, x, base=None, **state):
+        return dict(id=name, mount_dx=x, mount_dy=0, base=base or item(name), **state)
+
+    def apple():
+        return item("apple", charges=1)
+
+    character(
+        world / "test.sav",
+        (-7, -7, 0),
+        turn=3_931_200,
+        worn=[item("backpack")],
+        inv=[apple()],
+    )
+    truck = dict(
+        type="food_truck",
+        posx=5,
+        posy=6,
+        faceDir=0,
+        parts=[
+            part("xlframe_vertical_2", 0, item("xlframe")),
+            part("small_storage_battery", 0, item("small_storage_battery", charges=100)),
+            part("minifridge", 0, enabled=True, items=[apple()]),
+            part("xlframe_vertical_2", 1, item("xlframe")),
+            part("minifreezer", 1, enabled=False, items=[apple()]),
+            part("xlframe_vertical_2", 2, item("xlframe")),
+            part("basketsm_bike_rear", 2, item("bike_basket"), items=[apple()]),
+        ],
+    )
+    submap(world, -1, -1, terrain=[["t_pavement", 144]], vehicles=[truck])
+
+
 def zombie():
     return dict(
         typeid="mon_zombie",
@@ -346,6 +380,7 @@ def main():
         supplies(dest)
         traps(dest)
         effects(dest / "effects")
+        food_truck(dest / "food_truck")
     except OSError as error:
         parser.error(str(error))
     print(f"Created synthetic BN examples in {dest}")

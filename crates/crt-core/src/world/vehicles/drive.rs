@@ -18,6 +18,11 @@ pub enum VehicleAction {
     },
     Brake,
     Store(u64),
+    StoreAt {
+        item: u64,
+        part: usize,
+    },
+    ToggleCooling(super::Cooling),
     Retrieve(u64),
     Refuel {
         item: u64,
@@ -127,17 +132,37 @@ impl World<'_> {
                 ensure!(aboard == Some(id) && v.engine_on, "start the engine first");
                 turns = next.drive(&mut v, &data, Some((steer, throttle)), &mut report, route)?;
             }
-            Store(item) => {
+            ToggleCooling(kind) => {
+                ensure!(
+                    next.vehicle_refrigeration_enabled(),
+                    "refrigeration disabled"
+                );
+                v.switch_cooling(&data, kind)?;
+            }
+            Store(item) | StoreAt { item, .. } => {
                 next.store_cargo(item)?;
                 v.cargo.push(item);
-                let available = v
-                    .working(&data)
-                    .filter(|(_, d)| d.flags.contains("CARGO"))
-                    .fold(0_u64, |n, (_, d)| n.saturating_add(d.size_ml));
-                ensure!(
-                    available > 0 && next.cargo_volume(&v).is_some_and(|n| n <= available),
-                    "cargo space exhausted"
-                );
+                if next.vehicle_refrigeration_enabled() {
+                    let part = if let StoreAt { part, .. } = action {
+                        Some(part)
+                    } else {
+                        None
+                    };
+                    v.cargo_parts.push(next.cargo_destination(id, item, part)?);
+                } else {
+                    ensure!(
+                        matches!(action, Store(_)),
+                        "individual cargo compartments disabled"
+                    );
+                    let available = v
+                        .working(&data)
+                        .filter(|(_, d)| d.flags.contains("CARGO"))
+                        .fold(0_u64, |n, (_, d)| n.saturating_add(d.size_ml));
+                    ensure!(
+                        available > 0 && next.cargo_volume(&v).is_some_and(|n| n <= available),
+                        "cargo space exhausted"
+                    );
+                }
             }
             Retrieve(item) => {
                 let i = v
@@ -147,6 +172,9 @@ impl World<'_> {
                     .context("item not in vehicle")?;
                 next.retrieve_cargo(item)?;
                 v.cargo.remove(i);
+                if next.vehicle_refrigeration_enabled() {
+                    v.cargo_parts.remove(i);
+                }
             }
             Refuel { item, amount } => {
                 ensure!(!v.engine_on, "stop engine before refuelling");
@@ -169,6 +197,7 @@ impl World<'_> {
                 v.lights_on = !v.lights_on;
             }
         }
+        v.disconnect_cooling();
         if v.battery_j == 0 {
             v.lights_on = false;
         }
@@ -432,6 +461,7 @@ impl Vehicle {
         self.speed = 0;
         self.engine_on = false;
         self.battery_j = self.battery_j.min(self.capacity(data, items));
+        self.disconnect_cooling();
         if self.battery_j == 0 || self.lamp_watts(data) == 0 {
             self.lights_on = false;
         }

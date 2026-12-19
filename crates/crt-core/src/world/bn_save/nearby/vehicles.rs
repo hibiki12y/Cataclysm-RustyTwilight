@@ -31,6 +31,8 @@ struct Part {
     mount_dy: i16,
     base: Value,
     #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
     items: Vec<Value>,
 }
 
@@ -43,6 +45,10 @@ pub(in crate::world::bn_save) struct Parked {
     parts: Vec<VehiclePart>,
     battery_j: u64,
     pub(in crate::world::bn_save) cargo: Vec<StartingItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cargo_parts: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cooling_parts: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) identity: Option<VehicleIdentity>,
 }
@@ -86,6 +92,8 @@ impl RawVehicle {
             parts: vec![],
             battery_j: 0,
             cargo: vec![],
+            cargo_parts: vec![],
+            cooling_parts: vec![],
         };
         for p in self.parts {
             let def = data
@@ -159,8 +167,13 @@ impl RawVehicle {
                     .warnings
                     .insert("Non-fuel internal vehicle part contents omitted.".into());
             }
+            let index = result.parts.len();
+            if p.enabled && hp > 0 && def.cooler().is_some() {
+                result.cooling_parts.push(index);
+            }
             for item in &p.items {
                 result.cargo.push(inventory.item(item, None, 0)?);
+                result.cargo_parts.push(index);
             }
             result.parts.push(part);
         }
@@ -178,6 +191,12 @@ impl Parked {
                     .chain(v.owner.iter())
                     .chain(v.old_owner.iter())
                     .all(|s| valid_id(s)))
+                && (self.cargo_parts.is_empty() || self.cargo_parts.len() == self.cargo.len())
+                && self
+                    .cargo_parts
+                    .iter()
+                    .chain(&self.cooling_parts)
+                    .all(|&i| i < self.parts.len())
                 && saved(self.origin)
                 && (1..=4096).contains(&self.parts.len())
                 && self
@@ -189,7 +208,25 @@ impl Parked {
         Ok(())
     }
     pub(super) fn materialize(&self, world: &mut World<'_>, id: u32) -> Result<Vehicle> {
-        let cargo = world.place_bn_stack(world.player(), &self.cargo)?;
+        let mut cargo_parts = Vec::new();
+        let mut cooling_parts = Default::default();
+        let cargo = if world.vehicle_refrigeration_enabled() {
+            ensure!(
+                self.cargo_parts.len() == self.cargo.len(),
+                "missing original cargo mounts"
+            );
+            if self.battery_j > 0 {
+                cooling_parts = self.cooling_parts.iter().copied().collect();
+            }
+            let mut cargo = Vec::new();
+            for (gear, &index) in self.cargo.iter().zip(&self.cargo_parts) {
+                cargo.extend(world.place_bn_stack(world.player(), std::slice::from_ref(gear))?);
+                cargo_parts.resize(cargo.len(), index);
+            }
+            cargo
+        } else {
+            world.place_bn_stack(world.player(), &self.cargo)?
+        };
         for &item in &cargo {
             world.store_cargo(item)?;
         }
@@ -205,6 +242,8 @@ impl Parked {
             lights_on: false,
             parts: self.parts.clone(),
             cargo,
+            cargo_parts,
+            cooling_parts,
             battery_j: self.battery_j,
             folded_item: None,
         })

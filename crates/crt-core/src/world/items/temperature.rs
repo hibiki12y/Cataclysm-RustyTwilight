@@ -34,7 +34,7 @@ pub struct FoodTemperature {
 }
 
 impl FoodStorage {
-    fn at(self, ambient: f32, paused: bool) -> FoodTemperature {
+    pub(in crate::world) fn at(self, ambient: f32, paused: bool) -> FoodTemperature {
         let temp = match self {
             Self::Ambient => ambient,
             Self::Fridge => ambient.min(2.),
@@ -205,8 +205,36 @@ impl World<'_> {
                 }
             }
         }
+        // Use the same complete seconds as the lamps and solar panels.
+        // A long action can straddle a blackout, including on parked maps.
+        let refrigerated = self.vehicle_refrigeration_enabled();
+        let outages = if refrigerated {
+            self.advance_vehicle_power(start)
+        } else {
+            Default::default()
+        };
         let mut cargo = Vec::new();
         for v in self.vehicles().filter(|v| !v.cargo.is_empty()) {
+            if refrigerated {
+                for (&id, &part) in v.cargo.iter().zip(&v.cargo_parts) {
+                    if !self.items.cargo[&id].ages(self) {
+                        continue;
+                    }
+                    let current =
+                        self.compartment_temperature(v, part, v.cooling_parts.contains(&part));
+                    let mut delta = correction(current);
+                    if let Some((at, _)) = outages
+                        .get(&v.id)
+                        .filter(|(_, running)| running.contains(&part))
+                    {
+                        let cooled = self.compartment_temperature(v, part, true);
+                        delta += i128::from(*at - start)
+                            * (i128::from(cooled.rot_per_hour) - i128::from(current.rot_per_hour));
+                    }
+                    cargo.push((id, delta));
+                }
+                continue;
+            }
             let mode = if self.engine_heater_on(v) {
                 FoodStorage::Heater
             } else {

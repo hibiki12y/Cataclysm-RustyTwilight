@@ -134,6 +134,8 @@ impl World<'_> {
             battery_j: 0,
             folded_item: None,
             cargo: vec![],
+            cargo_parts: vec![],
+            cooling_parts: Default::default(),
             parts: vec![VehiclePart {
                 part: part.into(),
                 offset: [0, 0],
@@ -195,7 +197,8 @@ impl World<'_> {
                 && self.nearby(v)
                 && !v.engine_on
                 && v.speed == 0
-                && !v.lights_on,
+                && !v.lights_on
+                && v.cooling_parts.is_empty(),
             "park and leave the vehicle before folding"
         );
         let data = &self.fleet.as_ref().expect("fleet").data;
