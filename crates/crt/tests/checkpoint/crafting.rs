@@ -127,7 +127,8 @@ fn reading_teaches_a_recipe_that_outlives_the_book() {
 }
 
 /// Always wear a bat on contact. After returning to the shelf, check
-/// both the known charge decrement and the exact copy that was repaired.
+/// the charged kit and the exact copy. With no fabrication skill the
+/// loaded bat recipe gives a neutral attempt on the default stream.
 #[test]
 fn mend_a_weapon_damaged_by_real_combat() {
     let crt = Sandbox::new("");
@@ -142,14 +143,27 @@ fn mend_a_weapon_damaged_by_real_combat() {
         SAVE,
     ]);
     assert_eq!(instance(&old, 2)["weapon_condition"]["damage"], 2);
-    let new = crt.replay(&["--load", SAVE, "--replay", ";2m", "--save", SAVE]);
-    assert_eq!(instance(&new, 2)["weapon_condition"]["damage"], 1);
+    let paused = crt.replay(&["--load", SAVE, "--replay", ";2m", "--save", SAVE]);
+    assert_eq!(paused["work_report"]["remaining"], 906);
+    assert_eq!(paused["work_report"]["moves"], 94);
+    assert_eq!(instance(&paused, 66)["tool_charges"], 50);
+    assert_eq!(instance(&paused, 60)["id"], "splinter");
+    assert_eq!(paused, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let resume = ";2m;2m;2m";
+    let new = crt.replay(&["--load", SAVE, "--replay", resume, "--save", SAVE]);
+    assert_eq!(
+        new["elapsed_moves"].as_u64().unwrap() - old["elapsed_moves"].as_u64().unwrap(),
+        1000
+    );
+    assert_eq!(instance(&new, 2)["weapon_condition"]["damage"], 2);
     assert_eq!(instance(&new, 2)["equipped"], true);
     assert_eq!(instance(&new, 66)["tool_charges"], 45);
-    assert_eq!(
-        new["work_report"]["consumption"]["components"][0]["kind"],
-        "splinter"
-    );
+    assert_eq!(new["work_report"]["consumption"]["components"], json!([]));
+    let repair = &new["work_report"]["repair"];
+    assert_eq!(repair["outcome"], "unchanged");
+    assert_eq!(repair["chance"]["success"], 0);
+    assert_eq!(repair["chance"]["damage"], 540);
+    assert_eq!(repair["chance"]["material"], "splinter");
     assert_eq!(new, crt.replay(&["--load", SAVE, "--replay", ""]));
     assert_eq!(
         new,
@@ -158,7 +172,7 @@ fn mend_a_weapon_damaged_by_real_combat() {
             "--weapon-wear",
             "always",
             "--replay",
-            &format!("{route};2m")
+            &format!("{route};2m{resume}")
         ])
     );
 }
@@ -192,4 +206,31 @@ fn queries_and_previous_skill_sheet_use_the_right_revision() {
     assert_eq!(shot["equipment"]["ranged"]["rounds"], 29);
     crt.reject(&["--load", SAVE, "--replay", "+"]);
     assert_eq!(shot, crt.replay(&["--load", SAVE, "--replay", ""]));
+}
+
+/// Carry the actual inputs across a process boundary. Dismantling the
+/// garment must issue four new rag ids and replay exactly from the start.
+#[test]
+fn recovered_components_survive_the_campaign_checkpoint() {
+    let crt = Sandbox::new("");
+    let make = "+/loincloth..";
+    let made = crt.replay(&["--campaign", "--replay", make, "--save", SAVE]);
+    let id = made["craft_report"]["produced"][0].as_u64().unwrap();
+    assert_eq!(instance(&made, id)["crafted_from"], "loincloth");
+    let keys = format!(",{id}z");
+    let recovered = crt.replay(&["--load", SAVE, "--replay", &keys, "--save", SAVE]);
+    let report = &recovered["work_report"];
+    assert_eq!(report["recovery"]["from_craft"], true);
+    let parts = report["produced"].as_array().unwrap();
+    assert_eq!(parts.len(), 4);
+    for part in parts {
+        let part = part.as_u64().unwrap();
+        assert!(part > id);
+        assert_eq!(instance(&recovered, part)["id"], "rag");
+    }
+    assert_eq!(recovered, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(
+        recovered,
+        crt.replay(&["--campaign", "--replay", &format!("{make}{keys}")])
+    );
 }

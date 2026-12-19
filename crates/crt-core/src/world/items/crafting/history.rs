@@ -1,0 +1,245 @@
+//! Reversible crafts keep the actual inputs of each physical copy. A
+//! charge-counted output may merge with another stack, so BN skips it.
+use super::World;
+use crate::{
+    crafting::{Consumption, Recipe, RecipeCatalog},
+    Item, Point,
+};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world::items) struct History {
+    recipe: String,
+    parts: Vec<Vec<Part>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Part {
+    pub(super) kind: String,
+    pub(super) count: u32,
+    recoverable: bool,
+    damage: u32,
+    charges: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prior: Option<History>,
+}
+
+impl Part {
+    pub(super) fn plain(kind: String, count: u32) -> Self {
+        Self {
+            kind,
+            count,
+            recoverable: true,
+            damage: 0,
+            charges: None,
+            prior: None,
+        }
+    }
+    pub(super) fn drop_part(self, world: &mut World, pos: Point, ids: &mut Vec<u64>) -> Result<()> {
+        let start = ids.len();
+        world.make_product(&self.kind, self.count, pos, None, ids)?;
+        if self.charges.is_some() || self.damage != 0 || self.prior.is_some() {
+            ensure!(ids.len() == start + 1, "unexpected component split");
+            let id = ids[start];
+            let item = world.items.isolate(id);
+            item.damage = self.damage;
+            if let Some(n) = self.charges {
+                item.stored_charges = Some(n);
+            }
+            if let Some(entry) = self.prior {
+                world.items.provenance.insert(id, entry);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl History {
+    pub(in crate::world::items) fn validate(
+        &self,
+        w: &World,
+        recipes: &RecipeCatalog,
+        name: &str,
+        depth: u8,
+    ) -> Result<()> {
+        let recipe = recipes
+            .get(&self.recipe)
+            .context("missing original recipe")?;
+        ensure!(
+            depth < 12
+                && recipe.result == name
+                && w.keeps_components(recipes, recipe)
+                && self.parts.len() == recipe.requirements.components.len(),
+            "invalid recipe history"
+        );
+        for (group, options) in self.parts.iter().zip(&recipe.requirements.components) {
+            let first = group.first().context("missing crafted ingredient")?;
+            let qty = group
+                .iter()
+                .try_fold(0u32, |n, p| n.checked_add(p.count))
+                .context("component overflow")?;
+            ensure!(
+                options.iter().any(|o| o.id == first.kind
+                    && o.count > 0
+                    && o.count as u32 == qty
+                    && o.recoverable == first.recoverable),
+                "invalid crafted quantity or alternative"
+            );
+            let data = w.map().catalog();
+            let kind = data
+                .item_kind(&first.kind)
+                .context("missing saved component")?;
+            let def = data
+                .definition_for_item(kind)
+                .context("invalid saved component")?;
+            for part in group {
+                ensure!(
+                    part.kind == first.kind
+                        && part.recoverable == first.recoverable
+                        && part.count > 0
+                        && if def.count_by_charges {
+                            part.count <= u32::from(u16::MAX)
+                                && part.damage == 0
+                                && part.charges.is_none()
+                                && part.prior.is_none()
+                        } else {
+                            part.count == 1
+                                && part.damage <= w.repair_limit(kind)
+                                && match (part.charges, def.battery) {
+                                    (Some(n), Some(b)) => n <= b.capacity,
+                                    (Some(n), None) => {
+                                        def.tool_capacity > 0 && n <= def.tool_capacity
+                                    }
+                                    (None, None) => true,
+                                    _ => false,
+                                }
+                        },
+                    "invalid crafted component state"
+                );
+                if let Some(prior) = &part.prior {
+                    prior.validate(w, recipes, &part.kind, depth + 1)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn recoverable(&self, w: &World) -> Vec<Part> {
+        self.parts
+            .iter()
+            .flatten()
+            .filter(|p| {
+                p.recoverable
+                    && w.map()
+                        .catalog()
+                        .item_definition(&p.kind)
+                        .is_some_and(|d| !d.flags.contains("UNRECOVERABLE"))
+            })
+            .cloned()
+            .collect()
+    }
+}
+
+impl World<'_> {
+    pub fn crafted_from(&self, id: u64) -> Option<&str> {
+        self.items.provenance.get(&id).map(|h| h.recipe.as_str())
+    }
+    pub(super) fn repair_limit(&self, kind: Item) -> u32 {
+        self.weapon_durability(kind)
+            .map_or(0, |d| d.max_damage)
+            .max(self.armor_profile(kind).map_or(0, |a| a.max_damage))
+    }
+    fn keeps_components(&self, recipes: &RecipeCatalog, recipe: &Recipe) -> bool {
+        recipes.reversible.contains(&recipe.id)
+            && !recipe.flags.contains("NUTRIENT_OVERRIDE")
+            && !recipe.requirements.components.is_empty()
+            && recipe.output(self.map().catalog(), 1).is_ok_and(|n| n == 1)
+            && self
+                .map()
+                .catalog()
+                .item_definition(&recipe.result)
+                .is_some_and(|d| !d.count_by_charges)
+    }
+
+    /// Match set_components. Whole objects go to successive results in
+    /// reverse order. Charge remainders rotate through the batch.
+    pub(super) fn component_history(
+        &self,
+        recipes: &RecipeCatalog,
+        recipe: &Recipe,
+        batch: u16,
+        usage: &Consumption,
+    ) -> Result<Option<Vec<History>>> {
+        if self.items.workshop.is_none() || !self.keeps_components(recipes, recipe) {
+            return Ok(None);
+        }
+        let size = usize::from(batch);
+        let mut outputs = vec![
+            History {
+                recipe: recipe.id.clone(),
+                parts: Vec::new()
+            };
+            size
+        ];
+        let mut inputs = usage.components.iter().peekable();
+        let (mut offset, mut remainder) = (0usize, 0usize);
+        for options in &recipe.requirements.components {
+            let next = inputs.peek().context("missing craft input")?;
+            let chosen = options
+                .iter()
+                .find(|x| x.id == next.kind && x.recoverable == next.recoverable)
+                .context("unknown selected component")?;
+            let mut left = u32::try_from(chosen.count)?
+                .checked_mul(u32::from(batch))
+                .context("component count overflow")?;
+            for entry in &mut outputs {
+                entry.parts.push(Vec::new());
+            }
+            while left > 0 {
+                let used = inputs.next().context("missing physical component")?;
+                left = left
+                    .checked_sub(used.count)
+                    .context("excess physical component")?;
+                let def = self
+                    .map()
+                    .catalog()
+                    .item_definition(&used.kind)
+                    .context("missing component definition")?;
+                let mut part = Part::plain(used.kind.clone(), used.count);
+                part.recoverable = used.recoverable;
+                if def.count_by_charges {
+                    let div = used.count / u32::from(batch);
+                    let rem = (used.count % u32::from(batch)) as usize;
+                    for (i, output) in outputs.iter_mut().enumerate() {
+                        let n = div + u32::from((i + size - remainder) % size < rem);
+                        if n > 0 {
+                            output.parts.last_mut().unwrap().push(Part {
+                                count: n,
+                                ..part.clone()
+                            });
+                        }
+                    }
+                    remainder = (remainder + rem) % size;
+                } else {
+                    let (_, source) = self
+                        .items
+                        .batch(used.id)
+                        .context("missing physical input")?;
+                    part.damage = source.damage;
+                    part.charges = source.stored_charges;
+                    part.prior = self.items.provenance.get(&used.id).cloned();
+                    outputs[offset].parts.last_mut().unwrap().push(part);
+                    offset = (offset + size - 1) % size;
+                }
+            }
+        }
+        ensure!(inputs.next().is_none(), "unexpected additional input");
+        for h in &outputs {
+            h.validate(self, recipes, &recipe.result, 0)?;
+        }
+        Ok(Some(outputs))
+    }
+}

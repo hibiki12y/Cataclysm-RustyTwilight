@@ -123,13 +123,38 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         if let Some(work) = game.work_report() {
             use crt_core::crafting::ItemWork;
+            if let Some(n) = work.remaining {
+                let key = if work.action == ItemWork::Repair {
+                    "M"
+                } else {
+                    "Z"
+                };
+                return Some(fit_name(
+                    &format!(
+                        "{} #{}  {}s  {key} {}",
+                        tr("작업 중단", "Paused"),
+                        work.item,
+                        seconds(u64::from(n)),
+                        tr("계속", "resume")
+                    ),
+                    width,
+                ));
+            }
             let label = if !work.completed {
                 tr("작업 중단", "Interrupted")
             } else {
                 match work.action {
                     ItemWork::Study => tr("독서", "Read"),
                     ItemWork::Dismantle => tr("분해", "Dismantled"),
-                    ItemWork::Repair => tr("수리", "Repaired"),
+                    ItemWork::Repair => {
+                        use crt_core::crafting::RepairOutcome::*;
+                        match work.repair.as_ref().map(|r| r.outcome) {
+                            Some(Unchanged) => tr("수리 변화 없음", "No repair progress"),
+                            Some(Damaged) => tr("수리 중 손상", "Damaged during repair"),
+                            Some(Destroyed) => tr("수리 중 파손", "Destroyed during repair"),
+                            _ => tr("수리", "Repaired"),
+                        }
+                    }
                 }
             };
             let extra = match work.action {
@@ -141,7 +166,15 @@ impl View {
                 ),
                 ItemWork::Repair => format!("+{} XP", work.practice),
                 ItemWork::Dismantle => {
-                    format!("{} {}", work.produced.len(), tr("개 회수", "recovered"))
+                    let mut result =
+                        format!("{} {}", work.produced.len(), tr("개 회수", "recovered"));
+                    if let Some(r) = &work.recovery {
+                        let lost = r.lost_to_damage.saturating_add(r.lost_to_skill);
+                        if lost > 0 {
+                            result.push_str(&format!(" {lost} {}", tr("개 손실", "lost")));
+                        }
+                    }
+                    result
                 }
             };
             return Some(fit_name(

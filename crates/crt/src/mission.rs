@@ -472,6 +472,9 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::Crafting {
                 campaign.recipes = Some(data.recipe_catalog()?);
+                if self.campaign_rules >= CampaignRules::RepairOutcomes {
+                    game.world.enable_repair_outcomes(seed)?;
+                }
                 if let Some(save) = self.bn_import {
                     campaign
                         .learned

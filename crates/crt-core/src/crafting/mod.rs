@@ -3,7 +3,10 @@
 mod capabilities;
 mod recipe;
 mod service;
-pub use service::{Chapter, ItemWork, WorkReport};
+pub(crate) use service::RepairChoice;
+pub use service::{
+    Chapter, ItemWork, Recovery, RepairChance, RepairOutcome, RepairResult, WorkReport,
+};
 mod requirements;
 
 use crate::catalog::optional;
@@ -44,6 +47,8 @@ const KINDS: &[&str] = &[
 pub struct RecipeCatalog {
     pub recipes: BTreeMap<String, Recipe>,
     dismantle: BTreeMap<String, Recipe>,
+    pub(crate) reversible: BTreeSet<String>,
+    pub(crate) workshop_rules: u64,
     repair_parts: BTreeMap<String, String>,
     requirements: BTreeMap<String, Requirements>,
     raw: BTreeMap<String, Value>,
@@ -143,6 +148,7 @@ impl RecipeCatalog {
                 Recipe::read(id.clone(), row, needs).with_context(|| format!("recipe {id}"))?;
             if reversible {
                 ensure_reversible(&recipe)?;
+                catalog.reversible.insert(id.clone());
                 catalog
                     .dismantle
                     .entry(recipe.result.clone())
@@ -162,6 +168,17 @@ impl RecipeCatalog {
             ensure_reversible(&recipe)?;
             catalog.dismantle.insert(id, recipe);
         }
+        let mut rules = crate::fingerprint::Fingerprint::new();
+        rules.record(&(
+            &catalog.tools.repairs,
+            &catalog.tools.repair_difficulty,
+            &catalog.tools.repairs_like,
+            &catalog.repair_parts,
+            &catalog.reversible,
+            &catalog.recipes,
+            &catalog.dismantle,
+        ))?;
+        catalog.workshop_rules = rules.finish();
         Ok(catalog)
     }
     pub fn get(&self, id: &str) -> Option<&Recipe> {

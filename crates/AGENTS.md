@@ -329,3 +329,7 @@
   or place it on an adjacent tile when building a test kitchen.
 - Compare a funnel's first serving with a later top-up. Sampling
   contamination must not alter the rain volume or reroll existing water.
+- Interrupt an actual repair after combat. Check that the unfinished
+  work spends no supplies until the attempt completes. After reloading,
+  compare remaining moves and the outcome under the same seed. Reject
+  edits to the attempt count even with a fresh outer checksum.

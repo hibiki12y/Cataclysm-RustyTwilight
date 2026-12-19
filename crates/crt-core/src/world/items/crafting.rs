@@ -1,5 +1,9 @@
 //! Commit a checked allocation by physical id. The same planner supports
 //! construction, recipe previews and actual fabrication.
+mod history;
+mod workshop;
+pub(super) use history::History;
+pub(super) use workshop::Workshop;
 mod planner;
 mod service;
 
@@ -257,7 +261,9 @@ impl World<'_> {
             )
             .find(|&p| self.can_drop_at(p))
             .context("no place for products")?;
-        let consumption = self.consume_requirements(recipes, &recipe.requirements, batch)?;
+        let consumption = self.check_requirements(recipes, &recipe.requirements, batch)?;
+        let history = self.component_history(recipes, recipe, batch, &consumption)?;
+        self.apply_consumption(&consumption);
         let mut report = CraftReport {
             recipe: id.to_owned(),
             moves,
@@ -308,6 +314,16 @@ impl World<'_> {
                 container.as_deref(),
                 &mut report.produced,
             )?;
+        }
+        if let Some(history) = history {
+            ensure!(
+                history.len() == report.produced.len(),
+                "unexpected reversible product count"
+            );
+            for (&id, entry) in report.produced.iter().zip(history) {
+                self.items.isolate(id);
+                self.items.provenance.insert(id, entry);
+            }
         }
         for (id, &n) in &recipe.byproducts {
             let def = self

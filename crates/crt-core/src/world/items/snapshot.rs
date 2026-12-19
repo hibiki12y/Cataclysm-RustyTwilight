@@ -32,6 +32,8 @@ pub(in crate::world) struct Inventory {
     shield_side: Option<Side>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     craft: Option<crate::crafting::CraftActivity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workshop: Option<super::crafting::Workshop>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -48,6 +50,8 @@ struct Object {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     charges: Option<u32>,
     damage: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provenance: Option<super::crafting::History>,
     #[serde(default, skip_serializing_if = "is_zero")]
     born_at: i128,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -144,6 +148,15 @@ impl World<'_> {
             add(resolve(data, &bomb.item_id)?);
         }
         let mut hash = Fingerprint::new();
+        if let Some(workshop) = &self.items.workshop {
+            // The workshop stream position and original inputs affect the
+            // next outcome even if all visible objects are identical.
+            hash.record(&(
+                "BN repair and component recovery",
+                workshop,
+                &self.items.provenance,
+            ))?;
+        }
         if self.food_temperature_enabled() {
             hash.record(&"BN temperature-dependent food rot")?;
         }
@@ -212,6 +225,7 @@ impl World<'_> {
             position: batch.position,
             charges: batch.stored_charges,
             damage: batch.damage,
+            provenance: self.items.provenance.get(&id).cloned(),
             born_at: batch.born_at,
             rot_delta: batch.rot_delta
                 + self.items.food_clock.as_ref().map_or(0, |c| c.pending(id)),
@@ -260,6 +274,7 @@ impl World<'_> {
             worn: self.worn_armor_ids().collect(),
             shield_side: self.shield_side(),
             craft: self.items.craft.clone(),
+            workshop: self.items.workshop.clone(),
         }
     }
 
@@ -386,6 +401,14 @@ impl World<'_> {
             .context("saved quantity overflow")?;
         if obj.position.is_none() && !installed {
             q.carried += obj.count;
+        }
+        if let Some(history) = &obj.provenance {
+            ensure!(
+                self.items.workshop.is_some() && batch.units() == 1,
+                "unexpected crafted component history"
+            );
+            history.validate(self, data.recipe_catalog()?, &obj.kind, 0)?;
+            self.items.provenance.insert(obj.id, history.clone());
         }
         Ok(batch)
     }
@@ -516,10 +539,12 @@ impl World<'_> {
                 "invalid crafting progress"
             );
         }
+        self.validate_workshop(saved.workshop.as_ref(), saved.last_id)?;
         self.items = Items {
             native_inventory: self.items.native_inventory,
             food_clock: self.items.food_clock.as_ref().map(|_| Default::default()),
             craft: saved.craft.clone(),
+            workshop: saved.workshop.clone(),
             last_id: saved.last_id,
             ..Default::default()
         };

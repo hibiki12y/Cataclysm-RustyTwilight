@@ -119,10 +119,34 @@ impl<'a> Mission<'a> {
         Ok(())
     }
 
+    fn repair_knowledge(&self, id: u64) -> BTreeSet<String> {
+        let Some((recipes, item)) = self.recipes().zip(self.world.instance(id)) else {
+            return BTreeSet::new();
+        };
+        recipes
+            .for_result(recipes.repair_base(self.world.item_id(item.kind)))
+            .filter(|r| self.knows_recipe(&r.id))
+            .map(|r| r.id.clone())
+            .collect()
+    }
+
+    pub fn repair_preview(&self, id: u64) -> Option<crt_core::crafting::RepairChance> {
+        self.world
+            .repair_preview(self.recipes()?, id, &self.repair_knowledge(id))
+            .ok()
+    }
+
     pub fn item_work(&mut self, id: u64, action: ItemWork) -> Result<()> {
         ensure!(!self.phase.finished(), "work is unavailable");
         let recipes = self.recipes().context("crafting is unavailable")?;
-        let mut report = self.world.item_work(recipes, id, action)?;
+        let known = if action == ItemWork::Repair && self.world.repair_outcomes() {
+            self.repair_knowledge(id)
+        } else {
+            BTreeSet::new()
+        };
+        let mut report =
+            self.world
+                .item_work_for(recipes, id, action, 600 * MOVES_PER_TURN, &known)?;
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
         }
@@ -159,6 +183,48 @@ impl<'a> Mission<'a> {
             "invalid book knowledge"
         );
         if let Some(r) = &report {
+            let modern = self.world.repair_outcomes();
+            ensure!(
+                r.repair.is_some() == (modern && r.action == ItemWork::Repair && r.completed)
+                    && r.recovery.is_some()
+                        == (modern && r.action == ItemWork::Dismantle && r.completed)
+                    && (r.remaining.is_none()
+                        || (!r.completed
+                            && r.remaining == self.world.work_remaining(r.item, r.action)
+                            && r.produced.is_empty()
+                            && r.consumption == Default::default())),
+                "invalid workshop result"
+            );
+            if let Some(m) = &r.repair {
+                use crt_core::crafting::RepairOutcome::*;
+                let expected = match m.outcome {
+                    Repaired => m.before.checked_sub(1),
+                    Unchanged => Some(m.before),
+                    Damaged => m.before.checked_add(1),
+                    Destroyed => None,
+                };
+                let actual = self
+                    .world
+                    .weapon_condition(r.item)
+                    .map(|c| c.damage)
+                    .or_else(|| self.world.armor_damage(r.item));
+                ensure!(
+                    m.chance.needed > 0
+                        && u32::from(m.chance.success) + u32::from(m.chance.damage) <= 10000
+                        && m.before > 0
+                        && m.after == expected
+                        && m.after == actual
+                        && (m.outcome == Destroyed) == self.world.instance(r.item).is_none()
+                        && (m.outcome == Repaired) != r.consumption.components.is_empty()
+                        && r.consumption
+                            .components
+                            .iter()
+                            .all(|c| c.kind == m.chance.material)
+                        && self.world.map().catalog().has_item(&m.chance.tool)
+                        && self.world.map().catalog().has_item(&m.chance.material),
+                    "invalid repair result"
+                );
+            }
             ensure!(
                 r.item > 0
                     && self.world.map().catalog().has_item(&r.kind)

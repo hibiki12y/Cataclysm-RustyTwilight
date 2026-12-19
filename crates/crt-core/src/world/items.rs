@@ -161,6 +161,8 @@ pub(super) struct Items {
     attack: Option<String>,
     ammo: ammunition::Ammunition,
     craft: Option<crate::crafting::CraftActivity>,
+    workshop: Option<crafting::Workshop>,
+    provenance: BTreeMap<u64, crafting::History>,
     /// Remaining servings or loose rounds in an opened pack.
     portions: BTreeMap<u64, u16>,
     pub(super) worn: Worn,
@@ -271,6 +273,12 @@ impl Items {
         if empty {
             self.batches.remove(&first);
             self.portions.remove(&first);
+            for id in std::iter::once(first).chain(self.ammo.installed.get(&first).map(|m| m.id)) {
+                self.provenance.remove(&id);
+                if let Some(w) = self.workshop.as_mut() {
+                    w.forget(id);
+                }
+            }
             self.ammo.discard(first, &mut self.quantities);
         }
     }

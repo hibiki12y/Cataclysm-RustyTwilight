@@ -14,7 +14,22 @@ impl World<'_> {
         item: u64,
         action: ItemWork,
     ) -> Result<WorkReport> {
-        ensure!(self.hp > 0, "the survivor is dead");
+        self.item_work_for(recipes, item, action, u32::MAX, &Default::default())
+    }
+
+    /// A continuation rechecks the actual tool, material and physical copy.
+    pub fn item_work_for(
+        &mut self,
+        recipes: &RecipeCatalog,
+        item: u64,
+        action: ItemWork,
+        budget: u32,
+        known: &std::collections::BTreeSet<String>,
+    ) -> Result<WorkReport> {
+        ensure!(
+            self.hp > 0 && budget > 0,
+            "work requires a living survivor and positive time"
+        );
         let it = self.instance(item).context("missing work item")?;
         ensure!(
             it.position.map_or(true, |p| self.can_access_items(p)),
@@ -31,9 +46,15 @@ impl World<'_> {
             skill: None,
             practice: 0,
             learned: Default::default(),
+            repair: None,
+            recovery: None,
+            remaining: None,
         };
         let mut next = self.clone();
         match action {
+            ItemWork::Dismantle | ItemWork::Repair if next.items.workshop.is_some() => {
+                next.work_interval(recipes, &mut result, budget, known)?
+            }
             ItemWork::Dismantle => next.dismantle(recipes, &mut result)?,
             ItemWork::Study => next.study(recipes, &mut result)?,
             ItemWork::Repair => next.repair(recipes, &mut result)?,
@@ -117,7 +138,12 @@ impl World<'_> {
                 && def.kind != "GUN",
             "select a damaged, repairable weapon or garment"
         );
-        for (skill, moves, needs) in recipes.repairs(def) {
+        for choice in recipes.repairs(def, false) {
+            let (skill, moves, needs) = (
+                choice.actor.skill.as_str(),
+                choice.actor.moves,
+                choice.needs,
+            );
             let Ok(plan) = self.check_requirements(recipes, &needs, 1) else {
                 continue;
             };

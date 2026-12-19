@@ -1,0 +1,617 @@
+//! Resolve one paid BN repair or disassembly. The workshop has its own
+//! reproducible roll sequence, independent of combat, previews and retries.
+use super::{history::Part, World};
+use crate::{
+    crafting::{
+        Consumption, ItemWork, RecipeCatalog, Recovery, RepairChance, RepairChoice, RepairOutcome,
+        RepairResult, Usage, WorkReport,
+    },
+    random::Random,
+    Direction, Point,
+};
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world::items) struct Workshop {
+    seed: u64,
+    rules: u64,
+    attempts: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    job: Option<Job>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Job {
+    item: u64,
+    kind: String,
+    action: ItemWork,
+    tool: Option<String>,
+    zone: String,
+    origin: Point,
+    started: u64,
+    worked: u32,
+    total: u32,
+}
+
+impl Workshop {
+    pub(in crate::world::items) fn forget(&mut self, id: u64) {
+        if self.job.as_ref().is_some_and(|j| j.item == id) {
+            self.job = None;
+        }
+    }
+    fn begin_attempt(&mut self) -> Result<Random> {
+        let stream = Random(
+            self.seed ^ 0x7265_7061_6972_5f31 ^ self.attempts.wrapping_mul(0xd134_2543_de82_ef95),
+        );
+        self.attempts = self
+            .attempts
+            .checked_add(1)
+            .context("too many workshop attempts")?;
+        Ok(stream)
+    }
+}
+
+struct Plan {
+    total: u32,
+    skill: Option<String>,
+    use_items: Consumption,
+    task: Task,
+}
+enum Task {
+    Mend(Mend),
+    Recover {
+        parts: Vec<Part>,
+        difficulty: u8,
+        location: Point,
+        from_craft: bool,
+    },
+}
+struct Mend {
+    chance: RepairChance,
+    success: f32,
+    damage: f32,
+    before: u32,
+    limit: u32,
+    amount: f32,
+    practice: u8,
+    trains_to: u8,
+}
+
+impl Plan {
+    fn tool(&self) -> Option<&str> {
+        match &self.task {
+            Task::Mend(m) => Some(&m.chance.tool),
+            Task::Recover { .. } => None,
+        }
+    }
+}
+
+impl World<'_> {
+    pub fn enable_repair_outcomes(&mut self, seed: u64) -> Result<()> {
+        ensure!(
+            self.elapsed_moves == 0 && self.items.workshop.is_none(),
+            "workshop rules require a fresh world"
+        );
+        let rules = self.map().catalog().recipe_catalog()?.workshop_rules;
+        self.items.workshop = Some(Workshop {
+            seed,
+            rules,
+            attempts: 0,
+            job: None,
+        });
+        Ok(())
+    }
+
+    pub fn repair_outcomes(&self) -> bool {
+        self.items.workshop.is_some()
+    }
+
+    pub fn work_remaining(&self, id: u64, action: ItemWork) -> Option<u32> {
+        self.items
+            .workshop
+            .as_ref()?
+            .job
+            .as_ref()
+            .filter(|j| j.item == id && j.action == action)
+            .map(|j| j.total - j.worked)
+    }
+
+    pub(in crate::world::items) fn validate_workshop(
+        &self,
+        saved: Option<&Workshop>,
+        last: u64,
+    ) -> Result<()> {
+        let Some(w) = saved else {
+            ensure!(self.items.workshop.is_none(), "missing workshop");
+            return Ok(());
+        };
+        let initial = self
+            .items
+            .workshop
+            .as_ref()
+            .context("unexpected workshop")?;
+        ensure!(
+            w.rules == initial.rules && w.seed == initial.seed && w.attempts <= self.elapsed_moves,
+            "changed workshop rules or seed"
+        );
+        if let Some(j) = &w.job {
+            ensure!(
+                j.item > 0
+                    && j.item <= last
+                    && j.worked > 0
+                    && j.worked < j.total
+                    && j.started
+                        .checked_add(u64::from(j.worked))
+                        .is_some_and(|t| t <= self.elapsed_moves),
+                "invalid item work progress"
+            );
+            let catalog = self.map().catalog();
+            let def = catalog
+                .item_definition(&j.kind)
+                .context("invalid work item")?;
+            let recipes = catalog.recipe_catalog()?;
+            let valid = match j.action {
+                ItemWork::Repair => recipes
+                    .repairs(def, true)
+                    .iter()
+                    .any(|c| Some(c.tool) == j.tool.as_deref() && c.actor.moves == j.total),
+                ItemWork::Dismantle => {
+                    j.tool.is_none()
+                        && recipes
+                            .disassembly(&j.kind)
+                            .map(|r| r.time_moves)
+                            .or_else(|| recipes.paper_pages(def)?.checked_mul(10))
+                            == Some(j.total)
+                }
+                ItemWork::Study => false,
+            };
+            ensure!(valid, "invalid saved workshop task");
+        }
+        Ok(())
+    }
+
+    pub(in crate::world) fn validate_work_site(&self) -> Result<()> {
+        if let Some(j) = self.items.workshop.as_ref().and_then(|s| s.job.as_ref()) {
+            let kind = self
+                .items
+                .batch(j.item)
+                .map(|(_, b)| b.kind)
+                .or_else(|| self.items.cargo.get(&j.item).map(|b| b.kind))
+                .or_else(|| {
+                    self.items
+                        .ammo
+                        .installed
+                        .values()
+                        .find(|mag| mag.id == j.item)
+                        .map(|mag| mag.batch.kind)
+                })
+                .or_else(|| {
+                    self.zones
+                        .parked
+                        .values()
+                        .find_map(|z| z.ground.parked_kind(j.item))
+                });
+            ensure!(
+                self.zone_map(&j.zone)
+                    .and_then(|m| m.at(j.origin))
+                    .is_some()
+                    && kind.is_some_and(|k| self.item_id(k) == j.kind),
+                "invalid item work site or item"
+            );
+        }
+        Ok(())
+    }
+
+    pub fn repair_preview(
+        &self,
+        recipes: &RecipeCatalog,
+        id: u64,
+        known: &BTreeSet<String>,
+    ) -> Result<RepairChance> {
+        ensure!(self.repair_outcomes(), "legacy repair");
+        let Task::Mend(m) = self.repair_plan(recipes, id, known)?.task else {
+            unreachable!()
+        };
+        Ok(m.chance)
+    }
+
+    fn repair_difficulty(
+        &self,
+        recipes: &RecipeCatalog,
+        name: &str,
+        known: &BTreeSet<String>,
+    ) -> (u16, u8) {
+        let base = recipes.repair_base(name);
+        if let Some(d) = recipes.repair_level(base) {
+            return (u16::from(d), d);
+        }
+        let mut found = false;
+        let (mut level, mut practice) = (5, 5);
+        for recipe in recipes.for_result(base) {
+            found = true;
+            let mastered = known.contains(&recipe.id)
+                || (!recipe.never_learn
+                    && recipe
+                        .autolearn
+                        .as_ref()
+                        .is_some_and(|a| a.iter().all(|(id, &n)| self.skill(id) >= n)));
+            let qualified = recipe
+                .skill_used
+                .as_ref()
+                .map_or(true, |s| self.skill(s) >= recipe.difficulty)
+                && recipe
+                    .required_skills
+                    .iter()
+                    .all(|(id, &n)| self.skill(id) >= n);
+            level = level
+                .min(u16::from(recipe.difficulty) + u16::from(!mastered) + u16::from(!qualified));
+            practice = practice.min(recipe.difficulty);
+        }
+        if found {
+            (level, practice)
+        } else {
+            (10, 10)
+        }
+    }
+
+    // BN unloads tools and cells before dismantling. Until a suitable
+    // destination exists, leave the charged object and its contents intact.
+    fn unloaded_for_work(&self, id: u64) -> bool {
+        self.contents(id).is_none()
+            && !self.items.ammo.loads.contains_key(&id)
+            && !self.items.ammo.installed.contains_key(&id)
+            && self.tool_charges(id).unwrap_or(0) == 0
+            && !self.battery(id).is_some_and(|b| b.charges > 0)
+    }
+
+    fn repair_plan(
+        &self,
+        recipes: &RecipeCatalog,
+        id: u64,
+        known: &BTreeSet<String>,
+    ) -> Result<Plan> {
+        let (_, batch) = self.items.batch(id).context("missing repair target")?;
+        let def = self
+            .map()
+            .catalog()
+            .definition_for_item(batch.kind)
+            .context("unknown repair target")?;
+        let limit = self.repair_limit(batch.kind);
+        ensure!(
+            batch.damage > 0
+                && batch.damage <= limit
+                && !def.count_by_charges
+                && !def.flags.contains("NO_REPAIR")
+                && def.kind != "GUN"
+                && batch.position.map_or(true, |p| self.can_access_items(p))
+                && self.unloaded_for_work(id)
+                && self.conjuration(id).is_none(),
+            "select a damaged, empty weapon or garment"
+        );
+        let (base, practice) = self.repair_difficulty(recipes, &def.id, known);
+        for RepairChoice {
+            tool,
+            actor,
+            needs,
+            amount,
+        } in recipes.repairs(def, true)
+        {
+            let Ok(usage) = self.check_requirements(recipes, &needs, 1) else {
+                continue;
+            };
+            if usage.reusable.contains(&id) || usage.components.iter().any(|c| c.id == id) {
+                continue;
+            }
+            let difficulty =
+                f32::from(base) + f32::from(crate::catalog::damage_level(batch.damage, limit));
+            let skill = f32::from(self.skill(&actor.skill)) * (1. + f32::from(actor.quality) / 10.);
+            let dex = f32::from(self.spell_survivor().map_or(8, |s| s.dexterity));
+            let damage = ((difficulty - skill - dex / 5.) / 100.).clamp(0., 1.);
+            let success = ((10. + 2. * skill - 2. * difficulty) / 100.).clamp(0., 1. - damage);
+            let chance = RepairChance {
+                tool: tool.to_owned(),
+                material: usage.components[0].kind.clone(),
+                needed: usage.components.iter().map(|c| c.count).sum(),
+                success: (success * 10000.).round() as u16,
+                damage: (damage * 10000.).round() as u16,
+            };
+            return Ok(Plan {
+                total: actor.moves,
+                skill: Some(actor.skill.clone()),
+                use_items: usage,
+                task: Task::Mend(Mend {
+                    chance,
+                    success,
+                    damage,
+                    before: batch.damage,
+                    limit,
+                    amount,
+                    practice,
+                    trains_to: actor.trains_to,
+                }),
+            });
+        }
+        bail!("no compatible repair tool, charges or spare material")
+    }
+
+    fn recovery_plan(&self, recipes: &RecipeCatalog, id: u64) -> Result<Plan> {
+        let it = self.instance(id).context("missing work item")?;
+        let data = self.map().catalog();
+        let def = data
+            .definition_for_item(it.kind)
+            .context("unknown work item")?;
+        ensure!(
+            !it.equipped
+                && !def.liquid
+                && self.unloaded_for_work(id)
+                && self.conjuration(id).is_none()
+                && !["NO_DROP", "NO_UNLOAD", "NO_DISASSEMBLE"]
+                    .iter()
+                    .any(|&key| def.flags.contains(key)),
+            "stow, empty and unload the item before taking it apart"
+        );
+        let location = std::iter::once(self.player)
+            .chain(
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|d| self.player.neighbor(d)),
+            )
+            .find(|&p| self.can_drop_at(p))
+            .context("no space for parts")?;
+        let history = self.items.provenance.get(&id);
+        let mut parts = Vec::new();
+        let (total, count, skill, difficulty, needs) =
+            if let Some(recipe) = recipes.disassembly(&def.id) {
+                if let Some(entry) = history {
+                    parts = entry.recoverable(self);
+                } else {
+                    for group in &recipe.requirements.components {
+                        if let Some(c) = group.iter().find(|c| {
+                            c.recoverable
+                                && data
+                                    .item_definition(&c.id)
+                                    .is_some_and(|d| !d.flags.contains("UNRECOVERABLE"))
+                        }) {
+                            let qty = u32::try_from(c.count)?;
+                            if data
+                                .item_definition(&c.id)
+                                .is_some_and(|d| d.count_by_charges || d.liquid)
+                            {
+                                parts.push(Part::plain(c.id.clone(), qty));
+                            } else {
+                                ensure!(qty <= u32::from(u16::MAX), "too many parts");
+                                parts.extend((0..qty).map(|_| Part::plain(c.id.clone(), 1)));
+                            }
+                        }
+                    }
+                }
+                (
+                    recipe.time_moves,
+                    recipe.disassembly_batch_size(def),
+                    recipe.skill_used.clone(),
+                    recipe.difficulty,
+                    recipe.requirements.reverse_tools(),
+                )
+            } else if let Some(pages) = recipes.paper_pages(def) {
+                parts.push(Part::plain("paper".into(), pages));
+                (
+                    pages.checked_mul(10).context("book duration overflow")?,
+                    1,
+                    None,
+                    0,
+                    Default::default(),
+                )
+            } else {
+                bail!("item has no disassembly recipe");
+            };
+        ensure!(
+            !parts.is_empty()
+                && count > 0
+                && count <= u32::from(self.pack_charges(id).unwrap_or(1)),
+            "insufficient material to dismantle"
+        );
+        let mut check = self.clone();
+        check.consume_material(id, count as u16);
+        let mut use_items = check.check_requirements(recipes, &needs, 1)?;
+        use_items.components.push(Usage {
+            id,
+            kind: def.id.clone(),
+            count,
+            holder: None,
+            recoverable: false,
+        });
+        Ok(Plan {
+            total,
+            skill,
+            use_items,
+            task: Task::Recover {
+                parts,
+                difficulty,
+                location,
+                from_craft: history.is_some(),
+            },
+        })
+    }
+
+    pub(super) fn work_interval(
+        &mut self,
+        recipes: &RecipeCatalog,
+        report: &mut WorkReport,
+        budget: u32,
+        known: &BTreeSet<String>,
+    ) -> Result<()> {
+        ensure!(
+            recipes.workshop_rules == self.items.workshop.as_ref().unwrap().rules,
+            "workshop catalog changed"
+        );
+        let id = report.item;
+        let action = report.action;
+        let prepare = |w: &Self| match action {
+            ItemWork::Repair => w.repair_plan(recipes, id, known),
+            ItemWork::Dismantle => w.recovery_plan(recipes, id),
+            ItemWork::Study => unreachable!(),
+        };
+        let plan = prepare(self)?;
+        let started = self.elapsed_moves;
+        let mut job = Job {
+            item: id,
+            kind: report.kind.clone(),
+            action,
+            tool: plan.tool().map(str::to_owned),
+            zone: self.active_zone().into(),
+            origin: self.player,
+            started,
+            worked: 0,
+            total: plan.total,
+        };
+        if let Some(old) = self
+            .items
+            .workshop
+            .as_ref()
+            .unwrap()
+            .job
+            .as_ref()
+            .filter(|j| j.item == id && j.action == action)
+        {
+            ensure!(
+                old.zone == job.zone && old.origin == job.origin,
+                "return to the item work site"
+            );
+            if old.tool == job.tool && old.total == job.total {
+                job = old.clone();
+            }
+        }
+        self.advance_activity(budget.min(job.total - job.worked))?;
+        job.worked += u32::try_from(self.elapsed_moves - started)?;
+        let workshop = self.items.workshop.as_mut().unwrap();
+        workshop.job = None;
+        if self.hp == 0 || self.instance(id).is_none() {
+            return Ok(());
+        }
+        if job.worked < job.total {
+            // A later use of an identical spare must not retire this id.
+            self.items.isolate(id);
+            report.remaining = Some(job.total - job.worked);
+            self.items.workshop.as_mut().unwrap().job = Some(job);
+            return Ok(());
+        }
+        // An attack while working may have destroyed a tool or a garment.
+        let Ok(mut confirmed) = prepare(self) else {
+            return Ok(());
+        };
+        if confirmed.tool() != plan.tool() || confirmed.use_items != plan.use_items {
+            return Ok(());
+        }
+        report.skill = confirmed.skill;
+        let mut rng = self.items.workshop.as_mut().unwrap().begin_attempt()?;
+        match confirmed.task {
+            Task::Mend(m) => self.finish_repair(report, m, &mut confirmed.use_items, &mut rng)?,
+            Task::Recover {
+                parts,
+                difficulty,
+                location,
+                from_craft,
+            } => {
+                let (_, source) = self.items.batch(id).context("missing source")?;
+                let level =
+                    crate::catalog::damage_level(source.damage, self.repair_limit(source.kind));
+                let chance = 0.8f64.powi(i32::from(level)) as f32;
+                let skill = report.skill.as_ref().map_or(0, |s| self.skill(s));
+                let int = self
+                    .effective_intelligence(self.training().map_or(8, |t| t.stats.intelligence));
+                self.apply_consumption(&confirmed.use_items);
+                let mut recovery = Recovery {
+                    from_craft,
+                    ..Default::default()
+                };
+                for part in parts {
+                    let dice = |r: &mut Random, n: u32, sides: u64| -> u64 {
+                        (0..n).map(|_| 1 + r.below(sides)).sum()
+                    };
+                    let trained = dice(&mut rng, 2 + 4 * u32::from(skill), 16 + u64::from(int));
+                    let challenge = dice(&mut rng, u32::from(difficulty), 24);
+                    if difficulty > 0 && trained <= challenge {
+                        recovery.lost_to_skill += 1;
+                    } else if (rng.uniform() as f32) >= chance {
+                        recovery.lost_to_damage += 1;
+                    } else {
+                        part.drop_part(self, location, &mut report.produced)?;
+                    }
+                }
+                report.recovery = Some(recovery);
+                if let Some(skill) = &report.skill {
+                    report.practice = self.practice(skill, u32::from(difficulty) * 2, difficulty);
+                }
+            }
+        }
+        report.consumption = confirmed.use_items;
+        report.completed = true;
+        Ok(())
+    }
+
+    fn finish_repair(
+        &mut self,
+        report: &mut WorkReport,
+        m: Mend,
+        usage: &mut Consumption,
+        rng: &mut Random,
+    ) -> Result<()> {
+        let id = report.item;
+        let kind = self.instance(id).context("missing repair target")?.kind;
+        let roll = rng.uniform() as f32;
+        let (outcome, after) = if roll > 1. - m.damage {
+            if m.before == m.limit {
+                (RepairOutcome::Destroyed, None)
+            } else {
+                (RepairOutcome::Damaged, Some(m.before + 1))
+            }
+        } else if roll < m.success {
+            (RepairOutcome::Repaired, Some(m.before - 1))
+        } else {
+            (RepairOutcome::Unchanged, Some(m.before))
+        };
+        let mut needed = if outcome == RepairOutcome::Repaired {
+            (m.amount.floor() as u32 + u32::from((rng.uniform() as f32) < m.amount.fract()))
+                .max(1)
+                .min(m.chance.needed)
+        } else {
+            0
+        };
+        usage.components.retain_mut(|c| {
+            c.count = c.count.min(needed);
+            needed -= c.count;
+            c.count > 0
+        });
+        self.apply_consumption(usage);
+        if let Some(n) = after {
+            self.items.isolate(id).damage = n;
+            #[cfg(feature = "lua")]
+            if n != m.before {
+                self.lua_durability(kind, m.before, n);
+            }
+            #[cfg(not(feature = "lua"))]
+            let _ = kind;
+        } else {
+            if self.items.weapon == Some(id) {
+                self.items.equip_weapon(None);
+            }
+            self.items.worn.remove(id);
+            self.items.isolate(id);
+            self.items.consume_one(id);
+        }
+        let skill = report.skill.as_deref().expect("repair skill");
+        if self.skill(skill) < m.trains_to {
+            report.practice = self.practice(skill, u32::from(m.practice.max(1)), m.trains_to - 1);
+        }
+        report.repair = Some(RepairResult {
+            chance: m.chance,
+            outcome,
+            before: m.before,
+            after,
+        });
+        Ok(())
+    }
+}

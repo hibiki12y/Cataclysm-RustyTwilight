@@ -9,6 +9,8 @@ pub(super) struct Tools {
     pub book_ids: BTreeSet<String>,
     pub books: BTreeMap<String, super::Chapter>,
     pub repairs: BTreeMap<String, Vec<super::service::Repair>>,
+    pub repair_difficulty: BTreeMap<String, u8>,
+    pub repairs_like: BTreeMap<String, String>,
     pub migrations: BTreeMap<String, String>,
     pub qualities: BTreeMap<String, BTreeMap<String, i16>>,
     pub substitutes: BTreeMap<String, BTreeMap<String, i32>>,
@@ -49,6 +51,8 @@ pub(super) fn project(mut row: Value) -> Value {
                 | "charge_factor"
                 | "magazines"
                 | "book_data"
+                | "repair_difficulty"
+                | "repairs_like"
                 | "charges_per_use"
                 | "use_action"
         )
@@ -87,6 +91,8 @@ fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
     for key in [
         "sub",
         "charge_factor",
+        "repair_difficulty",
+        "repairs_like",
         "magazines",
         "charges_per_use",
         "use_action",
@@ -104,6 +110,17 @@ impl Tools {
         for (id, row) in optional::inherit(items, inherit)? {
             if row.get("abstract").is_some() {
                 continue;
+            }
+            if let Some(v) = row
+                .get("repair_difficulty")
+                .filter(|v| v.as_i64() != Some(-1))
+            {
+                result
+                    .repair_difficulty
+                    .insert(id.clone(), serde_json::from_value(v.clone())?);
+            }
+            if let Some(v) = row["repairs_like"].as_str() {
+                result.repairs_like.insert(id.clone(), v.to_owned());
             }
             if let Some(v) = row.get("qualities") {
                 let list: Vec<(String, i16)> = serde_json::from_value(v.clone())

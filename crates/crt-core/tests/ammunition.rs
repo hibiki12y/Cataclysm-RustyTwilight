@@ -104,6 +104,45 @@ fn magazine_mass_well_and_time_follow_the_actual_load() {
     }
 }
 
+/// Pause a real disassembly, install the magazine, save in that state and
+/// only resume after unloading both the pistol and the magazine.
+#[test]
+fn partial_disassembly_survives_installing_and_unloading_the_same_magazine() {
+    use crt_core::crafting::ItemWork;
+    let recipes = data().recipe_catalog().unwrap();
+    let mut start = equip(&["m9", "m9mag", "9mm"]);
+    start.enable_repair_outcomes(42).unwrap();
+    let cell = start
+        .place_single_by_id(p(1), "medium_battery_cell")
+        .unwrap();
+    start.set_initial_charge(cell, 250).unwrap();
+    start.place_single_by_id(p(1), "small_repairkit").unwrap();
+    let mut w = start.clone();
+    let partial = w
+        .item_work_for(recipes, 2, ItemWork::Dismantle, 100, &Default::default())
+        .unwrap();
+    assert_eq!(partial.remaining, Some(359_900));
+    assert_eq!(w.apply(Reload), Outcome::Reloaded);
+    let installed = w.snapshot().unwrap();
+    let mut restored = start;
+    restored
+        .restore_snapshot(&installed, |_| unreachable!())
+        .unwrap();
+    assert_eq!(restored.wielded_ranged().unwrap().magazine_id, Some(2));
+    assert_eq!(restored.apply(Unload), Outcome::Unloaded);
+    let before = restored.elapsed_moves();
+    assert!(restored.item_work(recipes, 2, ItemWork::Dismantle).is_err());
+    assert_eq!(restored.elapsed_moves(), before);
+    assert_eq!(restored.battery(cell).unwrap().charges, 250);
+    assert_eq!(restored.magazine_load(2), Some((kind("9mm"), 15)));
+    assert_eq!(restored.apply(Unload), Outcome::Unloaded);
+    let end = restored.item_work(recipes, 2, ItemWork::Dismantle).unwrap();
+    assert_eq!(end.moves, 359_900);
+    assert_eq!(restored.battery(cell).unwrap().charges, 200);
+    assert_eq!(restored.loose_rounds(3), Some(50));
+    assert!(restored.instance(2).is_none());
+}
+
 /// Reject mismatched parts without spending time. A legal shot spends one
 /// round and topping off the installed magazine only replaces that round.
 #[test]

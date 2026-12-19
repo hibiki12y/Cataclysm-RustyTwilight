@@ -191,3 +191,46 @@ fn reading_and_dismantling_hints_describe_the_current_copy() {
         )
     });
 }
+
+/// Select a worn bat and a newly sewn garment through both ordinary
+/// item menus. Check the chance before payment and the resulting feedback.
+#[test]
+fn repair_preview_and_original_components_fit_the_item_menu() {
+    let mut game = shelter();
+    game.replay("aed").unwrap();
+    for _ in 0..2 {
+        assert_eq!(game.mission.world.damage_weapon(2), Some(false));
+    }
+    game.replay(";2").unwrap();
+    screens(&game, |lang, screen| {
+        for hint in [lang.text("M 수리", "M repair"), "0.0%", "5.4%", "splinter"] {
+            assert!(screen.contains(hint), "{screen}");
+        }
+    });
+    game.key('m').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("수리 변화 없음", "No repair progress")),
+            "{screen}"
+        );
+    });
+    assert_eq!(game.mission.world.tool_charges(66), Some(45));
+
+    let mut game = shelter();
+    game.replay("+/loincloth..").unwrap();
+    let id = game.mission.craft_report().unwrap().produced[0];
+    game.replay(&format!(",{id}")).unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("제작할 때 쓴 재료", "original inputs")),
+            "{screen}"
+        );
+    });
+    game.key('z').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("4 개 회수", "4 recovered")),
+            "{screen}"
+        );
+    });
+}

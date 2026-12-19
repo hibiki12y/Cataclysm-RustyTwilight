@@ -507,11 +507,30 @@ impl View {
         let show_gear_hint =
             !nearby && !menu.aiming && !menu.editing && !session.mission.phase.finished();
         let source;
+        let work = selected.filter(|_| {
+            !menu.editing
+                && !menu.aiming
+                && !session.mission.phase.finished()
+                && world.repair_outcomes()
+        });
+        let pending = work.and_then(|it| {
+            use crt_core::crafting::ItemWork;
+            [("M", ItemWork::Repair), ("Z", ItemWork::Dismantle)]
+                .into_iter()
+                .find_map(|(key, task)| world.work_remaining(it.id, task).map(|n| (key, n)))
+        });
         let hint = if let Some(from) = menu.pour_from {
             let contents = self
                 .liquid_label(&session.mission, from)
                 .unwrap_or_default();
             source = format!("{} #{from}   {contents}", tr("출발 용기", "From"));
+            &source
+        } else if let Some((key, moves)) = pending {
+            source = format!(
+                "{key} {} {:.2}s",
+                tr("작업 계속 · 남은 시간", "resume · remaining"),
+                f64::from(moves) / 100.
+            );
             &source
         } else if !menu.editing
             && !menu.aiming
@@ -533,10 +552,23 @@ impl View {
                     || world.armor_damage(it.id).is_some_and(|n| n > 0)
             })
         {
-            tr(
-                "M 수리   맞는 도구와 재료 필요",
-                "M mend with matching tools and materials",
-            )
+            if let Some(c) = work.and_then(|it| session.mission.repair_preview(it.id)) {
+                source = format!(
+                    "M {} {:.1}%  {} {:.1}%  {} ×{}",
+                    tr("수리", "repair"),
+                    f32::from(c.success) / 100.,
+                    tr("손상", "damage"),
+                    f32::from(c.damage) / 100.,
+                    c.material,
+                    c.needed
+                );
+                &source
+            } else {
+                tr(
+                    "M 수리   맞는 도구와 재료 필요",
+                    "M mend with matching tools and materials",
+                )
+            }
         } else if !menu.editing
             && !menu.aiming
             && !session.mission.phase.finished()
@@ -546,10 +578,17 @@ impl View {
                 })
             })
         {
-            tr(
-                "Z 분해   회수한 재료는 발밑에 둡니다.",
-                "Z dismantle   Recovered parts land here.",
-            )
+            if work.is_some_and(|it| world.crafted_from(it.id).is_some()) {
+                tr(
+                    "Z 분해   제작할 때 쓴 재료를 회수합니다.",
+                    "Z dismantle   Recover the original inputs.",
+                )
+            } else {
+                tr(
+                    "Z 분해   회수한 재료는 발밑에 둡니다.",
+                    "Z dismantle   Recovered parts land here.",
+                )
+            }
         } else if show_gear_hint && gear == Some(Outcome::HandsBusy) {
             if selected.is_some_and(|it| world.weapon_stats(it.kind).is_some()) {
                 tr(

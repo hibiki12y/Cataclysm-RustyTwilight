@@ -534,3 +534,6 @@ fn study_a_chapter_and_recover_book_paper() {
         .sum::<u32>();
     assert_eq!(pages, 80);
 }
+
+#[path = "crafting/workshop.rs"]
+mod workshop;

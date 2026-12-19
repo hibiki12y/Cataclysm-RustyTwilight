@@ -2587,6 +2587,9 @@ fn report(game: &Mission) -> serde_json::Value {
                     instance["weight_mg"] = weight.into();
                     instance["volume_ml"] = volume.into();
                 }
+                if let Some(recipe) = game.world.crafted_from(it.id) {
+                    instance["crafted_from"] = json!(recipe);
+                }
                 if let Some(condition) = game.world.weapon_condition(it.id) {
                     instance["weapon_condition"] = json!(condition);
                     if game.world.combat_enabled() {

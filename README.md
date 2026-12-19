@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.82.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.83.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -899,6 +899,19 @@ cargo run --quiet --locked -- --load pump-v082.json --replay 'y' --save clean-v0
 
 The first command saves with the bottle selected. It holds two servings of water with poison level 4. After loading, **Y** in the item panel spends one tablet from pack 12 and 207 moves. Liquid 59 is now 500 ml of clean water. You can also boil raw water with the `water_clean` recipe.
 
+## Resume a repair and recover cloth
+
+Select a nearby item with **,** or a carried item with **;**, then press **M** to repair it. The first example saves when a threat interrupts work on bat 2. Resume at the same site with the same bat and kit.
+
+```sh
+cargo run --quiet --locked -- --campaign --weapon-wear always --replay 'aeddva ssssssswwwwww;2m' --save bench-v083.json
+cargo run --quiet --locked -- --load bench-v083.json --replay ';2m;2m;2m'
+cargo run --quiet --locked -- --campaign --replay '+/loincloth..' --save cloth-v083.json
+cargo run --quiet --locked -- --load cloth-v083.json --replay ',100z'
+```
+
+The first interval spends 94 of the 1,000 moves. Three more intervals finish one attempt. The kit drops from 50 to 45 charges, the bat stays at damage 2 and the splinter stays in the workshop. The next example crafts item 100, listed under `craft_report.produced`. Dismantle it with **Z** to recover four rags with fresh IDs.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -1210,7 +1223,7 @@ Choose a wear setting when starting a new survival mission.
 
 Each damage level costs 10% of the weapon's original bashing damage. The bat's damage falls from **26 to 23, 20, 18 and 15**.
 You can still swing it at **4/4**. The next hit that causes wear uses the bat's current damage and then breaks it.
-Your hands are empty until you equip another weapon. CRT does not yet support repairs or recovering parts from broken weapons.
+Your hands are empty until you equip another weapon. In a campaign, you can try to repair a weapon before it breaks. Once it breaks, you cannot recover its parts.
 
 ### Walk or run
 
@@ -1390,7 +1403,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.82.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.83.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

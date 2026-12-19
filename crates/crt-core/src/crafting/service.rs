@@ -27,6 +27,12 @@ pub struct WorkReport {
     pub skill: Option<String>,
     pub practice: u32,
     pub learned: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repair: Option<RepairResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<Recovery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining: Option<u32>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -69,13 +75,52 @@ impl Chapter {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct Repair {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepairOutcome {
+    Repaired,
+    Unchanged,
+    Damaged,
+    Destroyed,
+}
+
+/// Chances in hundredths of one percent, before spending any resources.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepairChance {
+    pub tool: String,
+    pub material: String,
+    pub needed: u32,
+    pub success: u16,
+    pub damage: u16,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepairResult {
+    pub chance: RepairChance,
+    pub outcome: RepairOutcome,
+    pub before: u32,
+    pub after: Option<u32>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recovery {
+    pub from_craft: bool,
+    pub lost_to_skill: u32,
+    pub lost_to_damage: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Repair {
     materials: BTreeSet<String>,
     pub skill: String,
     pub moves: u32,
     charges: i32,
     scaling: f64,
+    pub quality: i16,
+    pub trains_to: u8,
 }
 
 impl Repair {
@@ -86,7 +131,9 @@ impl Repair {
                 .as_str()
                 .context("missing repair skill")?
                 .to_owned(),
-            moves: serde_json::from_value(actor["move_cost"].clone())?,
+            moves: u32::try_from(actor["move_cost"].as_u64().unwrap_or(500))?,
+            quality: i16::try_from(actor["tool_quality"].as_i64().unwrap_or(0))?,
+            trains_to: u8::try_from(actor["trains_skill_to"].as_u64().unwrap_or(5))?,
             charges: i32::try_from(tool["charges_per_use"].as_i64().unwrap_or(0))?,
             scaling: actor["cost_scaling"].as_f64().unwrap_or(1.0),
         };
@@ -98,7 +145,27 @@ impl Repair {
     }
 }
 
+pub(crate) struct RepairChoice<'a> {
+    pub actor: &'a Repair,
+    pub tool: &'a str,
+    pub needs: Requirements,
+    pub amount: f32,
+}
+
 impl RecipeCatalog {
+    /// The original item override wins over the easiest recipe. Only when
+    /// neither exists does BN consult the repairs_like item.
+    pub fn repair_base<'a>(&'a self, id: &'a str) -> &'a str {
+        if self.tools.repair_difficulty.contains_key(id) || self.for_result(id).next().is_some() {
+            id
+        } else {
+            self.tools.repairs_like.get(id).map_or(id, String::as_str)
+        }
+    }
+    pub(crate) fn repair_level(&self, id: &str) -> Option<u8> {
+        self.tools.repair_difficulty.get(id).copied()
+    }
+
     pub fn chapter(&self, id: &str) -> Option<&Chapter> {
         self.tools.books.get(id)
     }
@@ -129,16 +196,31 @@ impl RecipeCatalog {
         self.tools.books.len()
     }
 
-    pub(crate) fn repairs(&self, def: &ItemDefinition) -> Vec<(&str, u32, Requirements)> {
+    pub(crate) fn repairs(&self, def: &ItemDefinition, strict: bool) -> Vec<RepairChoice<'_>> {
         let mut choices = Vec::new();
         for (tool, actors) in &self.tools.repairs {
             if def.id == *tool {
                 continue;
             }
             for actor in actors {
-                let cost = ((def.volume_ml as f64 / 250.0) * actor.scaling)
-                    .ceil()
-                    .max(1.0) as i32;
+                if strict
+                    && actor
+                        .materials
+                        .iter()
+                        .any(|m| self.repair_parts.get(m) == Some(&def.id))
+                {
+                    continue;
+                }
+                // BN divides the two integer volume quantities before
+                // applying its floating-point cost scaling.
+                let amount = (def.volume_ml / 250) as f32 * actor.scaling as f32;
+                let cost = if strict {
+                    amount.ceil().max(1.0) as i32
+                } else {
+                    ((def.volume_ml as f64 / 250.0) * actor.scaling)
+                        .ceil()
+                        .max(1.0) as i32
+                };
                 let parts: Vec<_> = def
                     .materials
                     .intersection(&actor.materials)
@@ -167,10 +249,15 @@ impl RecipeCatalog {
                     }]],
                     qualities: vec![],
                 };
-                choices.push((actor.skill.as_str(), actor.moves, requirements));
+                choices.push(RepairChoice {
+                    actor,
+                    tool,
+                    needs: requirements,
+                    amount,
+                });
             }
         }
-        choices.sort_by_key(|(_, moves, _)| *moves);
+        choices.sort_by_key(|c| c.actor.moves);
         choices
     }
 }

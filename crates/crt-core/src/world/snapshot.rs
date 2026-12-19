@@ -383,6 +383,7 @@ impl<'a> World<'a> {
         next.restore_traps(s.traps.as_ref(), &mut ids)?;
         next.restore_senses(s.senses.as_ref())?;
         next.validate_pursuits()?;
+        next.validate_work_site()?;
         ensure!(
             next.item_rules()? == s.item_rules,
             "saved item rules changed"
