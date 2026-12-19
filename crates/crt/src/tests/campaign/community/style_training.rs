@@ -30,9 +30,17 @@ pub(super) fn imported_student(
     campaign_rules: crate::mission::CampaignRules,
     edit: impl FnOnce(&mut serde_json::Value, &mut serde_json::Value),
 ) -> Session<'static> {
+    imported_with_catalog(campaign_rules, checkout(), Default::default(), edit)
+}
+
+pub(super) fn imported_with_catalog(
+    campaign_rules: crate::mission::CampaignRules,
+    (data, maps): &'static (Catalog, MapLibrary),
+    powers: crate::mission::PowerOptions,
+    edit: impl FnOnce(&mut serde_json::Value, &mut serde_json::Value),
+) -> Session<'static> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let (data, maps) = checkout();
     let folder = std::env::temp_dir().join(format!(
         "crt-style-teacher-{}-{}",
         std::process::id(),
@@ -74,6 +82,7 @@ pub(super) fn imported_student(
         campaign: true,
         seed: Some(42),
         bn_import: Some(&save),
+        powers,
         campaign_rules,
         ..Default::default()
     }

@@ -46,6 +46,10 @@ struct Lesson {
 #[serde(deny_unknown_fields)]
 pub(super) struct Progress {
     mutations: BTreeSet<String>,
+    // The standalone spell pack omits ordinary mutation definitions.
+    // Keep only class identity in this case, without rerunning grants.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    spell_classes: BTreeSet<String>,
     implants: BTreeMap<String, u16>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     fuel: BTreeMap<String, u32>,
@@ -56,12 +60,61 @@ pub(super) struct Progress {
     active: BTreeSet<String>,
     power_j: u64,
     mana: Option<u32>,
-    spells: BTreeMap<String, u32>,
+    pub(super) spells: BTreeMap<String, u32>,
     recipes: BTreeSet<String>,
 }
 
 fn valid_id(id: &str) -> bool {
     !id.trim().is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
+}
+
+/// A native level-zero spell is learned even when its XP is still zero.
+/// Both teacher and student use the same bounds and optional-pack policy.
+fn read_spells(
+    lessons: Vec<Lesson>,
+    data: &Catalog,
+    warnings: &mut BTreeSet<String>,
+) -> Result<BTreeMap<String, u32>> {
+    let mut seen = BTreeSet::new();
+    let mut spells = BTreeMap::new();
+    for lesson in lessons {
+        ensure!(
+            valid_id(&lesson.id) && seen.insert(lesson.id.clone()) && lesson.xp <= i32::MAX as u32,
+            "invalid or duplicate BN spell"
+        );
+        if !data.spell_progression() {
+            warnings.insert("Use --magical-nights to import supported spells and mana.".into());
+            continue;
+        }
+        let Some(spell) = data.spell(&lesson.id).filter(|s| s.supported()) else {
+            warnings.insert("Unavailable or unsupported spells were omitted.".into());
+            continue;
+        };
+        let limit = experience_limit(spell);
+        if lesson.xp > limit {
+            warnings.insert("Spell experience limited to the maximum level.".into());
+        }
+        spells.insert(lesson.id, lesson.xp.min(limit));
+    }
+    Ok(spells)
+}
+
+pub(super) fn resident_spells(
+    row: &Value,
+    data: &Catalog,
+    warnings: &mut BTreeSet<String>,
+) -> Result<BTreeMap<String, u32>> {
+    if !data.spell_teachers_enabled() {
+        return Ok(BTreeMap::new());
+    }
+    let Some(book) = row["magic"].get("spellbook") else {
+        return Ok(BTreeMap::new());
+    };
+    ensure!(
+        book.as_array().is_some_and(|v| v.len() <= 4096),
+        "invalid BN resident spell book"
+    );
+    read_spells(Vec::<Lesson>::deserialize(book)?, data, warnings)
 }
 
 impl Progress {
@@ -73,7 +126,13 @@ impl Progress {
         let input = std::mem::take(&mut player.progress);
         ensure!(input.my_bionics.len() <= 4096, "too many BN implants");
         let mut result = Self::default();
+        let standalone_class =
+            |id: &str| data.mutation(id).is_none() && data.spell_class_grants(id).is_some();
         player.traits.retain(|id| {
+            if standalone_class(id) {
+                result.spell_classes.insert(id.clone());
+                return false;
+            }
             if data.mutation(id).is_some_and(|m| !m.debug) {
                 return true;
             }
@@ -82,6 +141,10 @@ impl Progress {
         });
         for (id, state) in &player.mutations {
             ensure!(valid_id(id) && state.is_object(), "invalid BN mutation");
+            if standalone_class(id) {
+                result.spell_classes.insert(id.clone());
+                continue;
+            }
             let Some(def) = data.mutation(id).filter(|m| !m.debug) else {
                 warnings.insert("Unknown or debug mutations were omitted.".into());
                 continue;
@@ -180,7 +243,6 @@ impl Progress {
             }
         }
         if let Some(book) = input.magic {
-            let mut seen = BTreeSet::new();
             let limit = crate::world::magic::maximum_mana(player.int_max);
             if data.spell_progression() {
                 if book.mana > limit {
@@ -188,28 +250,7 @@ impl Progress {
                 }
                 result.mana = Some(book.mana.min(limit));
             }
-            for lesson in book.spellbook {
-                ensure!(
-                    valid_id(&lesson.id)
-                        && seen.insert(lesson.id.clone())
-                        && lesson.xp <= i32::MAX as u32,
-                    "invalid or duplicate BN spell"
-                );
-                if !data.spell_progression() {
-                    warnings
-                        .insert("Use --magical-nights to import supported spells and mana.".into());
-                    continue;
-                }
-                let Some(spell) = data.spell(&lesson.id).filter(|s| s.supported()) else {
-                    warnings.insert("Unavailable or unsupported spells were omitted.".into());
-                    continue;
-                };
-                let limit = experience_limit(spell);
-                if lesson.xp > limit {
-                    warnings.insert("Spell experience limited to the maximum level.".into());
-                }
-                result.spells.insert(lesson.id, lesson.xp.min(limit));
-            }
+            result.spells = read_spells(book.spellbook, data, warnings)?;
         }
         if !input.learned_recipes.is_empty() {
             let catalog = data.recipe_catalog()?;
@@ -232,9 +273,12 @@ impl Progress {
     pub(super) fn validate(&self, save: &BnSave) -> Result<()> {
         ensure!(
             self.mutations.is_disjoint(&save.profile.traits)
+                && self.spell_classes.is_disjoint(&save.profile.traits)
+                && self.spell_classes.is_disjoint(&self.mutations)
                 && self
                     .mutations
                     .iter()
+                    .chain(&self.spell_classes)
                     .chain(self.implants.keys())
                     .chain(self.spells.keys())
                     .chain(&self.recipes)
@@ -284,7 +328,7 @@ impl Progress {
         );
         let traits: Vec<_> = save.profile.traits.iter().map(String::as_str).collect();
         world.enable_mutations(&traits)?;
-        world.import_mutations(&self.mutations)?;
+        world.import_mutations(&self.mutations, &self.spell_classes)?;
         // Check the original power before the optional starter kit adds storage.
         Bionics::check_import(data, &self.implants, &self.active, self.power_j)?;
         let mut installed: Vec<_> = self

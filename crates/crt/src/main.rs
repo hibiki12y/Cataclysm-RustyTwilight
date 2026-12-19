@@ -1309,6 +1309,11 @@ fn main() -> Result<()> {
                     &data_dir,
                     plan.as_ref().and_then(|p| p.root("MagicalNights")),
                 )?;
+                powers.load_teachers(
+                    &mut catalog,
+                    &data_dir,
+                    plan.as_ref().and_then(|p| p.root("MagicalNights")),
+                )?;
                 let save = compatibility.read_import(&catalog)?;
                 let mut report = serde_json::to_value(&save)?;
                 if let Some(info) = save.as_ref().and_then(crt_core::BnSave::world_info) {
@@ -1733,6 +1738,16 @@ fn main() -> Result<()> {
                 &data_dir,
                 plan.as_ref().and_then(|p| p.root("MagicalNights")),
             )?;
+            if saved.as_ref().map_or(true, |game| {
+                game.campaign_rules
+                    .is_some_and(|r| r >= mission::CampaignRules::SpellTraining)
+            }) {
+                saved.as_ref().map_or(powers, |s| s.powers).load_teachers(
+                    &mut data,
+                    &data_dir,
+                    plan.as_ref().and_then(|p| p.root("MagicalNights")),
+                )?;
+            }
             let mut session = match saved {
                 Some(saved) => {
                     checkpoint::restore_authorized(saved, &data, maps.as_ref(), approved)
@@ -2515,6 +2530,12 @@ fn report(game: &Mission) -> serde_json::Value {
                         .known_spells()
                         .map(|(s, _)| (&s.id, w.spell_progress(&s.id)))
                         .collect::<std::collections::BTreeMap<_, _>>());
+                    if let Some(classes) = w.spell_classes() {
+                        magic["classes"] = json!(classes);
+                    }
+                    if let Some(spells) = w.inactive_class_spells() {
+                        magic["inactive_class_spells"] = json!(spells);
+                    }
                     magic["effects"] = json!(w.spell_effects());
                     if w.arcana_enabled() {
                         magic["arcana"] = json!({

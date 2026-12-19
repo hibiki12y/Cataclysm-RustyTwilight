@@ -19,6 +19,8 @@
   opacity hides the next square. Test both the destination and an intermediate door.
 - Match each new assignment to its original BN goal in `compare_bn`.
   A named monster hunt and an NPC assassination use different predicates.
+- Put indexed BN activity fields such as `ACT_TRAIN.values[0]` in code
+  spans. Check the generated Rust documentation with warnings denied.
 - When updating BN, investigate changed counts and replay results before adjusting tests.
   Keep the baseline and any deliberate differences in `crates/README.md` up to date.
 - Read the cost of a strike before applying it. Stamina may change during the strike, so
@@ -528,3 +530,8 @@
 - In the import smoke test keep the initial and remaining key strings
   separate from lesson state. Compare the combined replay and both
   checkpoint files, including the example's final turn.
+- Compare an imported spell course before and after the student learns
+  from another source. Preserve the original activity's multiplier and
+  work when re-enrolling, charge for the current spellbook and count the
+  last XP award even at the level cap. An existing class must not restore
+  forgotten bonus spells.

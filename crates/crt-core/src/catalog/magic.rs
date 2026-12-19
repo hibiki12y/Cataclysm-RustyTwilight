@@ -2,6 +2,7 @@
 //! a world, independently of terrain, monster and profession data.
 
 mod chains;
+mod classes;
 mod progression;
 use super::{Catalog, DamageType};
 use anyhow::{ensure, Result};
@@ -131,6 +132,21 @@ impl Spell {
             )),
             _ => None,
         }
+    }
+
+    pub(crate) fn lesson_name(&self) -> &str {
+        let name = &self.original["name"];
+        name.as_str()
+            .or_else(|| name["str"].as_str())
+            .or_else(|| name["str_sp"].as_str())
+            .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
+            .unwrap_or(&self.id)
+    }
+
+    pub(crate) fn lesson_class(&self) -> Option<&str> {
+        self.original["spell_class"]
+            .as_str()
+            .filter(|c| !matches!(*c, "" | "NONE"))
     }
 
     pub fn supported(&self) -> bool {
@@ -275,6 +291,8 @@ pub(super) struct MagicRules {
     pub(super) spells: BTreeMap<String, Spell>,
     #[serde(skip_serializing_if = "Option::is_none")]
     progression: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    teachers: Option<BTreeMap<String, classes::SpellClass>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     transformations: BTreeMap<String, Value>,
     flat: bool,
@@ -287,6 +305,7 @@ impl Default for MagicRules {
         Self {
             spells: BTreeMap::new(),
             progression: None,
+            teachers: None,
             transformations: BTreeMap::new(),
             flat: false,
             hours: 8,
@@ -345,6 +364,11 @@ impl Catalog {
     pub(crate) fn magic_hash(&self) -> Result<u64> {
         let mut h = crate::fingerprint::Fingerprint::new();
         h.record(&self.magic)?;
+        if self.spell_teachers_enabled() {
+            for spell in self.spells().filter(|s| s.supported()) {
+                h.record(&(&spell.id, spell.lesson_class()))?;
+            }
+        }
         if self.arcana_enabled() {
             for (kind, rules) in &self.climate.fields {
                 if kind.requires_arcana() {

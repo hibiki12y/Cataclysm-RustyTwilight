@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.162.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.163.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -1821,6 +1821,19 @@ cargo run --quiet --locked -- --load dave-v162.json --replay '3.' --save promise
 
 두 번째 명령은 **4.**로 결정을 미룹니다. 나중에 다시 **"**로 말을 걸고 **1.**로 계획을 물을 수 있습니다. 세 번째 명령은 처음 저장한 대화에서 **3.**으로 상인에게 허가를 구하겠다고 약속합니다. 이때 옥상 의뢰가 시작되고, 실제 허가는 상인을 만나야 받습니다.
 
+## 주문 교습을 이어서 마치기
+
+`--magical-nights`를 켜고 원본 교사의 마법 화살 수업을 불러옵니다. **"**로 대화를 열어 **Y**로 과목을 확인합니다. 주문이 무술과 기술보다 먼저 나옵니다. **Z**로 남은 수업을 무료로 이어가고, **W**로 새 수업을 신청하거나 중단한 수업을 다시 결제합니다. **.**을 누르면 한 번에 최대 300초 동안 공부합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/spell_lesson/test.sav --magical-nights --seed 42 --replay '"z' --save spell-v163.json
+cargo run --quiet --locked -- --load spell-v163.json --replay '.' --save learned-v163.json
+cargo run --quiet --locked -- --import-bn-world demo/spell_practice/test.sav --magical-nights --seed 42 --replay '"w' --save practice-v163.json
+cargo run --quiet --locked -- --load practice-v163.json --replay '."z.' --save trained-v163.json
+```
+
+첫 두 명령은 작업량이 21 남은 수업에서 마지막 1초를 보냅니다. 처음 배우는 마법 화살과 함께 MAGUS 클래스, `create_rune_magus`와 `crystallize_mana`를 얻습니다. 세 번째와 네 번째 명령은 레벨 2 학생이 레벨 5 교사에게 500센트를 내고 재신청합니다. 남은 수업을 마치면 이 시드에서 경험치는 6,632에서 6,635로 오릅니다. 기존 클래스의 잊어버린 주문은 다시 생기지 않습니다.
+
 ## 대피소에서 다른 구역으로 가기
 
 생존 임무에 `--sector cave`를 붙이고 대피소에서 **>**를 누르면 동굴로 들어갑니다.
@@ -2297,7 +2310,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.162.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.163.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

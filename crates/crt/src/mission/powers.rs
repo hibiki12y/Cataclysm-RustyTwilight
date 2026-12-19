@@ -87,6 +87,30 @@ pub struct PowerOptions {
 }
 
 impl PowerOptions {
+    /// Teacher spellbooks affect the immutable import as well as play. Load
+    /// the class definitions from the same pack before parsing any actors.
+    pub(crate) fn load_teachers(
+        self,
+        catalog: &mut Catalog,
+        data_dir: &Path,
+        selected: Option<&Path>,
+    ) -> Result<()> {
+        if self.spell_effects {
+            let fallback;
+            let root = if let Some(root) = selected {
+                root
+            } else {
+                fallback = data_dir
+                    .parent()
+                    .context("missing BN data directory")?
+                    .join("mods/MagicalNights");
+                &fallback
+            };
+            catalog.enable_spell_teachers(root)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         *self == Self::default()
     }

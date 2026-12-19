@@ -7,7 +7,10 @@ use anyhow::{ensure, Context, Result};
 
 impl CommunityCatalog {
     pub(in crate::world) fn supports_lesson(&self, data: &Catalog, id: &str) -> bool {
-        self.0.skills.contains_key(id) || data.martial_style(id).is_some()
+        self.0.skills.contains_key(id)
+            || data.martial_style(id).is_some()
+            || (data.spell_teachers_enabled()
+                && data.spell(id).is_some_and(crate::Spell::supported))
     }
 }
 
@@ -32,6 +35,7 @@ impl SkillLesson {
                 },
             ) => skill == current && teacher == tutor && student <= now && now < tutor && *now < 10,
             (Enrollment::Style { style }, Enrollment::Style { style: current }) => style == current,
+            (Enrollment::Spell(saved), Enrollment::Spell(now)) => saved.same_lesson(now),
             _ => false,
         };
         ensure!(
@@ -109,6 +113,10 @@ impl World<'_> {
                 student: self.skill(key),
                 teacher,
             }
+        } else if let Some(expert) = native.expert {
+            let course = self.imported_spell_subject(id, native)?;
+            ensure!(course.expert() == Some(expert), "changed BN spell teacher");
+            Enrollment::Spell(course)
         } else {
             ensure!(
                 self.map.catalog().martial_style(key).is_some()
@@ -144,6 +152,7 @@ impl World<'_> {
                 finished_at: None,
                 last_rate: None,
                 paused: false,
+                new_spell: false,
             },
         );
         Ok(())

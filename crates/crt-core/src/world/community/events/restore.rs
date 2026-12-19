@@ -35,6 +35,7 @@ impl State {
         starting_factions: &[&str],
         training: Option<&crate::character::Training>,
         initial_training: Option<&crate::character::Training>,
+        data: &crate::Catalog,
     ) -> Result<()> {
         ensure!(
             self.events.is_some() == c.state.events.is_some(),
@@ -122,7 +123,7 @@ impl State {
                         }),
                     "lesson does not follow enrollment"
                 );
-                let end = replay.study_step(event, work, initial_training)?;
+                let end = replay.study_step(event, work, initial_training, data)?;
                 ensure!(end <= now, "unfinished study interval");
                 let lesson = &replay.lessons.as_ref().expect("validated lesson")[&id];
                 work.check_student(lesson, training, &mut awards)?;
@@ -132,9 +133,17 @@ impl State {
             if let Some(lesson) = &event.lesson {
                 ensure!(
                     matches!(event.phase, Phase::Report | Phase::Private(_))
-                        && lesson.matches_teacher(c, n)
+                        && lesson.matches_teacher(c, n, data)
                         && lesson.matches_student(training),
                     "invalid lesson teacher"
+                );
+                ensure!(
+                    lesson.matches_spell_class(
+                        data,
+                        replay.spell_training.as_ref(),
+                        initial_training
+                    ),
+                    "unavailable spell class"
                 );
             }
             if let Phase::Trade(change) = event.phase {
@@ -278,6 +287,7 @@ impl State {
                 && saved.standing == replay.standing
                 && saved.lessons == replay.lessons
                 && saved.taught_styles == replay.taught_styles
+                && saved.spell_training == replay.spell_training
                 && saved.private == replay.private
                 && saved.rewards == replay.rewards,
             "invalid mission variables"

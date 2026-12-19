@@ -7,6 +7,8 @@ mod displacement;
 mod effects;
 mod impact;
 mod progression;
+mod teaching;
+pub(super) use teaching::experience_for_level;
 mod summons;
 mod targeting;
 mod terrain;
@@ -18,6 +20,7 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 pub use effects::SpellStatus;
+pub(super) use progression::level_for_experience;
 pub use progression::SpellProgress;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -88,6 +91,19 @@ pub(super) fn maximum_mana(intelligence: u8) -> u32 {
 pub(super) fn experience_limit(spell: &Spell) -> u32 {
     progression::threshold(spell.level_cap)
 }
+/// BN stores exact XP, including progress between two levels.
+pub(super) fn spell_level(spell: &Spell, xp: u32) -> u8 {
+    level_for_experience(xp).min(spell.level_cap)
+}
+
+/// The book and the instructor start from the same raw learning cost.
+/// Apply the action's speed or tuition adjustments only after truncation.
+pub(super) fn learning_moves(difficulty: u8, intelligence: u8, skill: u8) -> u32 {
+    let modifier =
+        1. + f64::from(difficulty) * 8. / f64::from(intelligence.max(1)) + f64::from(skill) / 10.;
+    (180_000. * modifier) as u32
+}
+
 impl Magic {
     fn maximum(&self) -> u32 {
         maximum_mana(self.intelligence)
@@ -146,10 +162,7 @@ impl<'a> World<'a> {
         for (id, &xp) in spells {
             let spell = data.spell(id).context("missing imported spell")?;
             ensure!(xp <= experience_limit(spell), "invalid imported spell XP");
-            let level = (0..=spell.level_cap)
-                .rev()
-                .find(|&n| progression::threshold(n) <= xp)
-                .expect("level zero");
+            let level = spell_level(spell, xp);
             known.push((id.as_str(), level));
         }
         self.enable_magic(intelligence, &known)?;
@@ -250,6 +263,10 @@ impl<'a> World<'a> {
         }
         magic.maximum()
     }
+    pub(in crate::world) fn learned_spell_level(&self, id: &str) -> Option<u8> {
+        self.magic.as_ref()?.known.get(id).copied()
+    }
+
     pub fn known_spells(&self) -> impl Iterator<Item = (&'a Spell, u8)> + '_ {
         let data = self.map.catalog();
         self.magic
@@ -781,7 +798,11 @@ impl<'a> World<'a> {
             SpellEnergy::Bionic => self.change_implant_power(delta.saturating_mul(1000)),
         }
     }
-    pub(super) fn restore_magic(&mut self, saved: Option<&Magic>) -> Result<()> {
+    pub(super) fn restore_magic(
+        &mut self,
+        saved: Option<&Magic>,
+        community: Option<&super::community::State>,
+    ) -> Result<()> {
         let Some(s) = saved else {
             ensure!(self.magic.is_none(), "missing spell rules");
             return Ok(());
@@ -807,7 +828,15 @@ impl<'a> World<'a> {
             s.intelligence == initial.intelligence && s.rules == initial.rules,
             "changed spell book"
         );
-        self.validate_progress(s, &known)?;
+        if let Some(state) = community {
+            state.restore_taught_spells(
+                data,
+                &mut known,
+                s.progression.as_ref().map(|p| &p.xp),
+                self.elapsed_moves,
+            )?;
+        }
+        self.validate_progress(s, &known, community.and_then(|c| c.taught_experience()))?;
         ensure!(
             self.elapsed_moves != 0 || (s.mana == self.mana() && s.remainder == initial.remainder),
             "invalid mana reserve"

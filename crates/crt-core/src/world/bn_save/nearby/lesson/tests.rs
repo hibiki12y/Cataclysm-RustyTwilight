@@ -60,6 +60,7 @@ fn native_lesson_joins_by_original_id_after_import() {
             total: 8500,
             remaining: 6681,
             paused: false,
+            expert: None,
         })
     );
     let mut world = save.build_nearby(data).unwrap();
@@ -170,3 +171,16 @@ fn native_lesson_validates_checkpoint_and_legacy_absence() {
 }
 mod recovery;
 mod speed;
+
+/// Inverting BN's XP curve must agree on both sides of every attainable
+/// level boundary, including the largest XP value a native book can hold.
+#[test]
+fn native_spell_lesson_levels_match_the_forward_curve() {
+    assert_eq!(level_for_experience(0), 0);
+    assert_eq!(level_for_experience(i32::MAX as u32), 84);
+    for level in 1..=84 {
+        let xp = crate::world::magic::experience_for_level(level);
+        assert_eq!(level_for_experience(xp - 1), level - 1);
+        assert_eq!(level_for_experience(xp), level);
+    }
+}

@@ -215,14 +215,7 @@ impl EventState {
             }
             Booking::Start { price, resume, .. } => {
                 let choice = step.lesson.as_ref().context("missing subject")?;
-                let student = match choice {
-                    Enrollment::Skill { student, .. } => Some(*student),
-                    Enrollment::Style { .. } => None,
-                };
-                ensure!(
-                    price == TrainingRoute::price(free, student),
-                    "incorrect tuition"
-                );
+                ensure!(price == choice.price(free), "incorrect tuition");
                 n.credit = n
                     .credit
                     .checked_sub(price)
@@ -323,7 +316,9 @@ impl World<'_> {
             if !lesson.paused {
                 return None;
             }
-            if lesson.is_style() {
+            if lesson.is_spell() {
+                self.spell_subject(id, lesson.subject_id()).ok()?;
+            } else if lesson.is_style() {
                 self.style_subject(id, lesson.subject_id()).ok()?;
             } else {
                 self.skill_subject(id, lesson.subject_id()).ok()?;
@@ -379,10 +374,7 @@ impl World<'_> {
             offer.blocked.is_none() && offer.chance.is_none(),
             "ask the instructor first"
         );
-        let price = offer.price(match &subject {
-            Enrollment::Skill { student, .. } => Some(*student),
-            Enrollment::Style { .. } => None,
-        });
+        let price = subject.price(offer.free);
         self.record_booking(
             id,
             Booking::Start {

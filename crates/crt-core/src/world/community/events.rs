@@ -75,6 +75,8 @@ pub(super) struct EventState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     taught_styles: Option<BTreeSet<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    spell_training: Option<lesson::SpellTraining>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     private: Option<private::PrivateTraining>,
 }
 
@@ -342,6 +344,7 @@ impl World<'_> {
             standing: None,
             lessons: None,
             taught_styles: None,
+            spell_training: None,
             private: None,
         };
         for n in &c.state.npcs {

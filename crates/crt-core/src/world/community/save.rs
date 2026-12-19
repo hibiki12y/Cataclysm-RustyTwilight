@@ -246,6 +246,7 @@ impl World<'_> {
             &starting_factions,
             self.training(),
             initial,
+            self.map.catalog(),
         )?;
         self.community.as_mut().expect("enabled").state = saved.clone();
         Ok(())

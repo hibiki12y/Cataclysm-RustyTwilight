@@ -2,11 +2,13 @@
 //! stream keyed by the campaign seed and stable NPC ID, so inspecting or
 //! restoring the list cannot change combat, stock, or other residents.
 
+mod spells;
 use super::World;
 use crate::{fingerprint::Fingerprint, random::Random};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+pub use spells::TeacherSpell;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

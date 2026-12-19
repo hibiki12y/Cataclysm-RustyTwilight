@@ -230,7 +230,13 @@ impl View {
         ) {
             let lesson = game.world.mission_lessons()?.get(&npc.id)?;
             if lesson.finished_at.is_some() {
-                if lesson.is_style() {
+                if lesson.learned_new_spell() {
+                    format!(
+                        "{} {}",
+                        lang.text("주문 습득", "Learned spell"),
+                        lesson.subject_id()
+                    )
+                } else if lesson.is_style() {
                     format!(
                         "{} {}",
                         lang.text("무술 습득", "Learned"),
@@ -674,9 +680,16 @@ impl View {
             lines.push(close);
             return lines;
         }
+        let spell_work = |left: u32, expert: u8| {
+            line(&format!(
+                "{} {left}   {} ×{expert}",
+                tr("남은 작업", "Work left"),
+                tr("배수", "Multiplier"),
+            ))
+        };
         if menu.input == Train {
             if let Some(lesson) = world.pending_lesson(npc.id) {
-                return vec![
+                let mut lines = vec![
                     title,
                     self.paint(MINT, line(&npc.name)),
                     rule,
@@ -705,13 +718,34 @@ impl View {
                         tr("남은 시간", "Time left"),
                         seconds(u64::from(world.lesson_duration(lesson)))
                     )),
-                    line(if lesson.is_style() {
-                        tr(". 최대 60초 수련   I 대화", ". Train up to 60s   I talk")
-                    } else {
-                        tr(". 최대 30초 학습   I 대화", ". Study up to 30s   I talk")
-                    }),
-                    close,
                 ];
+                if let Some(expert) = lesson.spell_expert() {
+                    lines.push(spell_work(lesson.remaining(), expert));
+                    lines.push(line(&format!(
+                        "{}   {} {}¢",
+                        tr("수업료 무료", "Tuition free"),
+                        tr("거래 신용", "Credit"),
+                        npc.balance()
+                    )));
+                    if let Some(class) = CommunityMenu::pending_class(world, npc) {
+                        lines.push(line(&format!(
+                            "{} {class}",
+                            tr("클래스 획득", "Gain class")
+                        )));
+                    }
+                }
+                lines.push(line(if lesson.is_spell() {
+                    tr(
+                        ". 최대 300초 주문 학습   I 대화",
+                        ". Study spell up to 300s   I talk",
+                    )
+                } else if lesson.is_style() {
+                    tr(". 최대 60초 수련   I 대화", ". Train up to 60s   I talk")
+                } else {
+                    tr(". 최대 30초 학습   I 대화", ". Study up to 30s   I talk")
+                }));
+                lines.push(close);
+                return lines;
             }
         }
         if menu.input.lists_lessons() {
@@ -719,7 +753,12 @@ impl View {
             let mut lines = vec![
                 title,
                 self.paint(MINT, line(&npc.name)),
-                line(if list.styles.is_empty() {
+                line(if !list.spells.is_empty() {
+                    tr(
+                        "    나   교사   주문·무술·기술",
+                        "   You  Tutor   Spells, styles and skills",
+                    )
+                } else if list.styles.is_empty() {
                     tr("    나   교사   기술", "   You  Tutor   Skill")
                 } else {
                     tr(
@@ -736,7 +775,10 @@ impl View {
             } else {
                 0
             };
-            let page = usize::from(rows.saturating_sub(10 + extra)).max(1);
+            let spell = list.spells.get(menu.index);
+            let page =
+                usize::from(rows.saturating_sub(10 + extra + u16::from(!list.spells.is_empty())))
+                    .max(1);
             let first = menu.index / page * page;
             if list.len() == 0 {
                 lines.push(line(tr(
@@ -750,7 +792,19 @@ impl View {
                 } else {
                     (' ', WATER)
                 };
-                let row = if let Some(style) = list.styles.get(index) {
+                let row = if let Some(s) = list.spells.get(index) {
+                    let level = s
+                        .student
+                        .map_or_else(|| tr("신규", "New").to_owned(), |n| n.to_string());
+                    format!(
+                        "{marker} {} {level} / {}  ×{}  {}  ({})",
+                        tr("주문", "Spell"),
+                        s.teacher,
+                        s.expert,
+                        s.name,
+                        s.id
+                    )
+                } else if let Some(style) = list.style(index) {
                     format!(
                         "{marker} {}   {}  ({})",
                         tr("무술 30분", "Style 30m"),
@@ -765,6 +819,34 @@ impl View {
                     )
                 };
                 lines.push(self.paint(color, line(&row)));
+            }
+            if let Some(s) = spell {
+                let minutes = s.required.div_ceil(60 * crt_core::MOVES_PER_TURN);
+                let subject = if let Some(class) = CommunityMenu::new_spell_class(world, s) {
+                    format!("{} {class}", tr("클래스 획득", "Gain class"))
+                } else {
+                    format!(
+                        "{} {}   {}",
+                        tr("난이도", "Difficulty"),
+                        s.difficulty,
+                        s.skill
+                    )
+                };
+                let paused = world
+                    .pending_lesson(npc.id)
+                    .filter(|l| menu.input == PrivateLesson && l.paused && l.subject_id() == s.id);
+                lines.push(line(&format!(
+                    "{} {minutes}{}   {subject}",
+                    if paused.is_some() {
+                        tr("전체", "Total")
+                    } else {
+                        tr("학습", "Study")
+                    },
+                    tr("분", "m")
+                )));
+                if let Some(lesson) = paused {
+                    lines.push(spell_work(lesson.remaining(), s.expert));
+                }
             }
             let hint = if menu.input == PrivateLesson {
                 let paused = world.pending_lesson(npc.id).filter(|l| l.paused);
@@ -809,7 +891,12 @@ impl View {
                         tr("이미 최고 레벨입니다.", "Already at the skill limit.")
                     } else if menu.blocked || fee.is_none() {
                         tr("지금은 수강할 수 없습니다.", "Cannot enroll right now.")
-                    } else if menu.index < list.styles.len() {
+                    } else if spell.is_some() {
+                        tr(
+                            "최대 300초 주문 학습 후 Z로 계속하세요.",
+                            "Study spell up to 300s. Resume with Z.",
+                        )
+                    } else if list.style(menu.index).is_some() {
                         tr(
                             "최대 60초 수련합니다. Z로 계속하세요.",
                             "Train up to 60s. Resume with Z.",
@@ -837,7 +924,12 @@ impl View {
                 }
                 let text = if menu.blocked {
                     tr("의뢰 조건을 확인하세요.", "Check the mission requirements.")
-                } else if menu.index < list.styles.len() {
+                } else if spell.is_some() {
+                    tr(
+                        "보고 후 최대 300초 주문을 학습합니다.",
+                        "Report, then study the spell for up to 300s.",
+                    )
+                } else if list.style(menu.index).is_some() {
                     tr(
                         "보고 후 최대 60초 수련합니다.",
                         "Report, then train for up to 60s.",

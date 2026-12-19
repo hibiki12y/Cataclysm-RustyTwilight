@@ -696,6 +696,11 @@ impl Start<'_> {
                 if self.campaign_rules >= CampaignRules::StyleTraining {
                     game.world.enable_style_training()?;
                 }
+                if self.campaign_rules >= CampaignRules::SpellTraining
+                    && data.spell_teachers_enabled()
+                {
+                    game.world.enable_spell_training()?;
+                }
                 if self.campaign_rules >= CampaignRules::NativeTraining {
                     if let Some(save) = nearby {
                         game.world.enable_native_training(save)?;

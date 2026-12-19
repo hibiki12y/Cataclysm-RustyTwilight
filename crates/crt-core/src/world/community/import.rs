@@ -137,12 +137,22 @@ impl World<'_> {
                 .context("unknown BN NPC class")?
                 .clone();
             class.shop = None;
-            class.instructor = super::events::tuition::Instructor::Saved(
-                row.state
-                    .as_ref()
-                    .and_then(|s| s.instructor.clone())
-                    .unwrap_or_default(),
+            let instructor = row
+                .state
+                .as_ref()
+                .and_then(|s| s.instructor.clone())
+                .unwrap_or_default();
+            ensure!(
+                instructor
+                    .spells
+                    .iter()
+                    .all(|(id, &xp)| catalog.spell_teachers_enabled()
+                        && catalog.spell(id).is_some_and(|s| s.supported()
+                            && s.rules.is_some()
+                            && xp <= crate::world::magic::experience_limit(s))),
+                "invalid resident spell book"
             );
+            class.instructor = super::events::tuition::Instructor::Saved(instructor);
             let state = row.state.as_ref();
             let styles = state.map_or(&[][..], |s| s.styles.as_slice());
             ensure!(
@@ -280,6 +290,8 @@ pub(in crate::world) struct InstructorRecord {
     pub perception: Option<u8>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub exercise: BTreeMap<String, u32>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub spells: BTreeMap<String, u32>,
     #[serde(skip_serializing_if = "super::is_zero")]
     pub asked_until: u64,
 }
@@ -292,6 +304,13 @@ impl ResidentState {
                     && (record.asked_until == u64::MAX
                         || (record.asked_until % u64::from(MOVES_PER_TURN) == 0
                             && record.asked_until / u64::from(MOVES_PER_TURN) <= i32::MAX as u64))
+                    && record.spells.len() <= 4096
+                    && record.spells.iter().all(|(id, &xp)| {
+                        !id.trim().is_empty()
+                            && id.len() <= 256
+                            && !id.chars().any(char::is_control)
+                            && xp <= i32::MAX as u32
+                    })
                     && record.exercise.len() <= 4096
                     && record.exercise.iter().all(|(id, points)| {
                         let level = self.skills.get(id).copied().unwrap_or(0);

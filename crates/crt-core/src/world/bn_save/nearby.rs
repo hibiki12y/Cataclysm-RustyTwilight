@@ -494,6 +494,7 @@ impl BnSave {
         }
         save.validate()?;
         let mut preview = save.build_nearby(data)?;
+        save.check_spell_lesson(&mut preview)?;
         preview.enable_vehicles(data.vehicle_catalog()?, save.calendar())?;
         save.populate_nearby(&mut preview)?;
         Ok(save)

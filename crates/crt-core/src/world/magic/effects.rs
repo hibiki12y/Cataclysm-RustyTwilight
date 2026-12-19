@@ -157,7 +157,7 @@ impl World<'_> {
         }
         Some(s)
     }
-    pub(super) fn spell_intelligence(&self) -> u8 {
+    pub(in crate::world) fn spell_intelligence(&self) -> u8 {
         self.effective_intelligence(self.magic.as_ref().expect("magic enabled").intelligence)
     }
 

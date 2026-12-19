@@ -33,6 +33,10 @@ CASES = {
     "speed_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "active_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
     "reapply_lesson": ('"w', '."z."z.', ["--seed", "42"]),
+    "spell_lesson": ('"z', ".", ["--magical-nights", "--seed", "42"]),
+    "spell_practice": ('"w', '."z.', ["--magical-nights", "--seed", "42"]),
+    # Speed falls as the student studies. The last session is shorter.
+    "spell_tuition": ('"w.', '"z.' * 28, ["--magical-nights", "--seed", "42"]),
     "paused_lesson": ('"z', ".", ["--seed", "42"]),
     "style_lesson": ('a"yjz.' + '"z.' * 14, '"z.' * 21 + '"y', ["--seed", "42"]),
     "farm_lesson": ('a"yjz.', '"z."nc.', ["--seed", "42"]),
@@ -409,6 +413,76 @@ def check_saved_lesson(initial, continued, *, paused):
         raise RuntimeError("imported class, original exercise or active job changed")
 
 
+def check_spell_lesson(name, initial, continued):
+    """Compare free completion, paid practice and a full two-hour syllabus."""
+    start = initial["mission_lessons"]["1"]
+    end = continued["mission_lessons"]["1"]
+    magic = continued["powers"]["magic"]
+    account = continued.get("training_accounts", {}).get("1")
+    practice = name == "spell_practice"
+    purchased = name == "spell_tuition"
+    cost = 500 if practice else 1000 if purchased else 0
+    if not (
+        start["spell"] == end["spell"] == "magic_missile"
+        and start["teacher"] == end["teacher"] == 5
+        and start["xp"] == 0
+        and start["finished_at"] is None
+        and end["worked"] == end["required"] == start["required"]
+        and end["finished_at"] == continued["elapsed_moves"]
+        and initial["npcs"][0]["quest"] == continued["npcs"][0]["quest"]
+        and continued["npcs"][0]["quest"]["native_uid"] == 2
+        and continued["npcs"][0]["credit"] == 5000 - cost
+        and magic["classes"] == ["MAGUS"]
+        and (
+            account is None
+            if not cost
+            else account["spent"] == cost and account["lessons"] == 1
+        )
+    ):
+        raise RuntimeError(f"{name} changed teacher, class, payment or active job")
+    if practice:
+        offer = initial["community"]["private_training"]
+        if not (
+            start["student"] == 2
+            and start["paused"]
+            and start["worked"] == 329_979
+            and offer["resume"]
+            and offer["tuition"] == 500
+            and initial["community"]["remaining_moves"] == 30_100
+            and initial["bn_import"]["lesson"]["expert"] == 3
+            and initial["powers"]["magic"]["progress"]["magic_missile"]["xp"] == 6632
+            and end["xp"] == 3
+            and end["finished_at"] == 30_200
+            and magic["known"] == {"magic_missile": 2}
+            and magic["progress"]["magic_missile"]["xp"] == 6635
+        ):
+            raise RuntimeError(
+                "re-enrollment changed the multiplier or restored forgotten spells"
+            )
+        return
+    spells = {"magic_missile": 0, "create_rune_magus": 0, "crystallize_mana": 0}
+    if not (
+        start["student"] is None
+        and start["required"] == 720_000
+        and start["worked"] == (30_000 if purchased else 719_979)
+        and initial["elapsed_moves"] == (30_100 if purchased else 0)
+        and not initial["powers"]["magic"]["known"]
+        and end["new_spell"]
+        and end["xp"] == 0
+        and end["finished_at"] == (845_900 if purchased else 100)
+        and magic["known"] == spells
+        and {key: progress["xp"] for key, progress in magic["progress"].items()}
+        == spells
+    ):
+        raise RuntimeError(f"{name} awarded the class at the wrong time or level")
+    if not purchased and not (
+        initial["community"]["learn_class"] == "MAGUS"
+        and initial["bn_import"]["lesson"]["remaining"] == 21
+        and initial["community"]["remaining_moves"] == 100
+    ):
+        raise RuntimeError("incorrect work or duration for the final turn")
+
+
 def check_world(binary, data, directory, source):
     """Resume one example and compare both the report and saved game to direct play."""
     folder = directory / "demo"
@@ -509,6 +583,8 @@ def check_world(binary, data, directory, source):
             )
         ):
             raise RuntimeError("overflowing medical supplies missed the floor")
+    if name in ("spell_lesson", "spell_practice", "spell_tuition"):
+        check_spell_lesson(name, initial, continued)
     if name == "dave":
         before = initial["npcs"][0]
         after = continued["npcs"][0]

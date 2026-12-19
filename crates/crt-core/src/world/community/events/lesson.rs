@@ -1,11 +1,14 @@
-//! A reward lesson uses a skill or style the giver knows, completes the selected
+//! A reward lesson uses a subject the giver knows, completes the selected
 //! assignment once and consumes activity time. A later study period only
 //! advances that lesson. It never reports the replacement quest.
 mod native;
+mod spells;
 use super::{EventState, MissionDefinition, Phase, Step, World};
 use crate::{character::Training, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+pub(super) use spells::SpellTraining;
+use spells::{SpellCourse, SpellFinish};
 use std::collections::{BTreeMap, BTreeSet};
 
 const SESSION: u32 = 30 * MOVES_PER_TURN;
@@ -21,6 +24,7 @@ pub(in crate::world::community) enum Enrollment {
     Style {
         style: String,
     },
+    Spell(SpellCourse),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -35,6 +39,12 @@ pub(in crate::world::community) struct Study {
     pub(super) after_report: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) after_private: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    spell: Option<SpellFinish>,
 }
 
 /// Work is measured in activity moves. Wall time is charged separately
@@ -60,6 +70,8 @@ pub struct SkillLesson {
     /// Only an untouched BN backlog entry may be requested again in dialogue.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub paused: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    new_spell: bool,
 }
 
 impl Enrollment {
@@ -79,11 +91,14 @@ impl Enrollment {
                 map.serialize_entry("student", student)?;
                 map.end()
             }
-            Self::Style { .. } => self.serialize(serializer),
+            Self::Style { .. } | Self::Spell(_) => self.serialize(serializer),
         }
     }
 
     fn required(&self) -> Option<u32> {
+        if let Self::Spell(course) = self {
+            return course.duration();
+        }
         let Self::Skill {
             student, teacher, ..
         } = *self
@@ -102,15 +117,22 @@ impl Enrollment {
     pub(super) fn matches_student(&self, training: Option<&Training>) -> bool {
         training.is_some_and(|t| match self {
             Self::Skill { student, skill, .. } => *student <= t.level(skill),
+            Self::Spell(course) => course.proficiency <= t.level(&course.practice_skill),
             Self::Style { .. } => true,
         })
     }
 
-    pub(super) fn matches_teacher(&self, c: &super::super::Community, npc: &super::Npc) -> bool {
+    pub(super) fn matches_teacher(
+        &self,
+        c: &super::super::Community,
+        npc: &super::Npc,
+        data: &crate::Catalog,
+    ) -> bool {
         match self {
             Self::Skill { teacher, skill, .. } => c.teacher_levels(npc).is_some_and(|mut rows| {
                 rows.any(|(id, _, level)| id == skill && level == *teacher)
             }),
+            Self::Spell(course) => course.matches_teacher(data, c, npc),
             Self::Style { style } => c
                 .teacher_styles(npc)
                 .is_some_and(|list| list.contains(style)),
@@ -129,6 +151,14 @@ impl Study {
         awards: &mut BTreeMap<(String, u8), u64>,
     ) -> Result<()> {
         let student = training.context("lesson without training")?;
+        if let Enrollment::Spell(course) = &lesson.subject {
+            ensure!(
+                self.melee <= student.level("melee")
+                    && self.level <= student.level(&course.practice_skill),
+                "invalid spell lesson skills"
+            );
+            return Ok(());
+        }
         let Enrollment::Skill { skill, .. } = &lesson.subject else {
             ensure!(
                 self.level == 0 && self.melee <= student.level("melee") && lesson.xp == 0,
@@ -172,6 +202,7 @@ impl SkillLesson {
         match &self.subject {
             Enrollment::Skill { skill, .. } => skill,
             Enrollment::Style { style } => style,
+            Enrollment::Spell(course) => &course.spell,
         }
     }
 
@@ -180,6 +211,9 @@ impl SkillLesson {
     }
 
     fn session_limit(&self) -> u32 {
+        if self.is_spell() {
+            return 300 * MOVES_PER_TURN;
+        }
         if self.is_style() {
             60 * MOVES_PER_TURN
         } else {
@@ -216,6 +250,7 @@ impl SkillLesson {
         let valid_level = match self.subject {
             Enrollment::Skill { student, .. } => (student..=10).contains(&work.level),
             Enrollment::Style { .. } => work.level == 0,
+            Enrollment::Spell(ref course) => (course.proficiency..=10).contains(&work.level),
         };
         ensure!(
             self.finished_at.is_none()
@@ -246,7 +281,7 @@ impl SkillLesson {
                 at.checked_add(u64::from(work.elapsed))
                     .context("invalid training time")?,
             );
-            if !self.is_style() && work.level < 10 {
+            if matches!(self.subject, Enrollment::Skill { .. }) && work.level < 10 {
                 self.xp = Training::lesson_award(work.level, peak);
             }
         }
@@ -279,6 +314,19 @@ impl EventState {
                 .map_or(true, |l| l.finished_at.is_some()),
             "unfinished lesson"
         );
+        if let Enrollment::Spell(course) = choice {
+            let book = self
+                .spell_training
+                .as_ref()
+                .context("spell training disabled")?;
+            ensure!(
+                book.admits(course)
+                    && !lessons.values().any(|l| l.is_spell()
+                        && l.finished_at.is_none()
+                        && l.subject_id() == course.spell),
+                "unavailable or duplicate spell lesson"
+            );
+        }
         if let Enrollment::Style { style } = choice {
             let learned = self
                 .taught_styles
@@ -303,6 +351,7 @@ impl EventState {
             finished_at: None,
             last_rate: None,
             paused: false,
+            new_spell: false,
         };
         lessons.insert(step.giver, lesson);
         self.training_cooldown(step.giver, step.at)
@@ -313,6 +362,7 @@ impl EventState {
         event: &Step,
         work: Study,
         training: Option<&Training>,
+        data: &crate::Catalog,
     ) -> Result<u64> {
         let lesson = self
             .lessons
@@ -329,7 +379,7 @@ impl EventState {
         );
         // Replay uses the original training state, even after promotion
         // has removed this bonus from the student's live skill list.
-        let peak = if lesson.is_style() {
+        let peak = if lesson.is_style() || lesson.is_spell() {
             0
         } else {
             let student = training.context("skill lesson without training")?;
@@ -341,6 +391,16 @@ impl EventState {
             student.recovery_target(skill)
         };
         lesson.apply(event.at, work, peak)?;
+        ensure!(
+            work.spell.is_some() == (lesson.is_spell() && lesson.finished_at.is_some()),
+            "unexpected spell result"
+        );
+        if let Some(result) = work.spell {
+            self.spell_training
+                .as_mut()
+                .context("spell training disabled")?
+                .complete(data, lesson, result, work.level, event.giver)?;
+        }
         if lesson.is_style() && lesson.finished_at.is_some() {
             ensure!(
                 self.taught_styles
@@ -471,8 +531,11 @@ impl World<'_> {
     }
 
     pub(super) fn has_teachable_subject(&self, id: u32) -> bool {
-        self.teachable_styles(id)
+        self.teachable_spells(id)
             .is_some_and(|rows| !rows.is_empty())
+            || self
+                .teachable_styles(id)
+                .is_some_and(|rows| !rows.is_empty())
             || self.teachable_skills(id).is_some_and(|rows| {
                 rows.iter().any(|r| {
                     r.student < 10 && 60 + 30 * u32::from(r.student) > u32::from(r.teacher)
@@ -528,9 +591,8 @@ impl World<'_> {
         // Each confirmation starts a fresh activity, so a change in the
         // student's melee skill between lessons affects this session too.
         let melee = self.skill("melee");
-        let moves = lesson
-            .duration(SkillLesson::rate(speed, intelligence, melee))
-            .min(lesson.session_limit());
+        let remaining = lesson.duration(SkillLesson::rate(speed, intelligence, melee));
+        let moves = remaining.min(lesson.session_limit());
         let at = self.elapsed_moves;
         self.reset_aim();
         self.running = false;
@@ -542,11 +604,18 @@ impl World<'_> {
             level: match &subject {
                 Enrollment::Skill { skill, .. } => self.skill(skill),
                 Enrollment::Style { .. } => 0,
+                Enrollment::Spell(course) => self.skill(&course.practice_skill),
             },
             melee,
             interrupted: !finished,
             after_report: enrolling && !mission.is_empty(),
             after_private: enrolling && mission.is_empty(),
+            spell: match &subject {
+                Enrollment::Spell(course) if finished && remaining == moves => {
+                    Some(self.spell_finish(course))
+                }
+                _ => None,
+            },
         };
         let step = Step {
             at,
@@ -566,11 +635,12 @@ impl World<'_> {
             .events
             .as_mut()
             .expect("lesson");
-        events.study_step(&step, work, self.training.as_ref())?;
+        events.study_step(&step, work, self.training.as_ref(), self.map.catalog())?;
         events.history.push(step);
         if self.pending_lesson(id).is_none() {
             match subject {
                 Enrollment::Style { style } => self.finish_style_lesson(&style)?,
+                Enrollment::Spell(_) => self.finish_spell_lesson()?,
                 Enrollment::Skill { skill, .. } if work.level < 10 => {
                     self.finish_skill_lesson(&skill, work.level)?;
                 }
@@ -693,6 +763,7 @@ mod tests {
             finished_at: None,
             last_rate: None,
             paused: false,
+            new_spell: false,
         }
     }
 
@@ -744,6 +815,7 @@ mod tests {
             interrupted: false,
             after_report: false,
             after_private: false,
+            spell: None,
         };
         for period in 0..29 {
             l.apply(100 + period * 6000, work, 0).unwrap();
@@ -786,6 +858,7 @@ mod tests {
                     interrupted: false,
                     after_report: true,
                     after_private: false,
+                    spell: None,
                     elapsed: SESSION,
                 };
                 while l.remaining() > 0 {
@@ -820,6 +893,7 @@ mod tests {
             interrupted: false,
             after_report: true,
             after_private: false,
+            spell: None,
         };
         l.apply(100, work, 0).unwrap();
         assert_eq!(l.remaining(), 2500);

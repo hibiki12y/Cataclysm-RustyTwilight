@@ -30,12 +30,19 @@ pub enum NpcAction {
         skills: BTreeMap<String, u8>,
         style: String,
     },
+    TrainSpell {
+        skills: BTreeMap<String, u8>,
+        spell: String,
+    },
     AskTraining,
     PrivateLesson {
         skill: String,
     },
     PrivateStyle {
         style: String,
+    },
+    PrivateSpell {
+        spell: String,
     },
     ResumeLesson,
     Abandon,
@@ -256,11 +263,13 @@ impl World<'_> {
         let resumes = action == NpcAction::ResumeLesson;
         let trains = matches!(
             action,
-            NpcAction::Train { .. } | NpcAction::TrainStyle { .. }
+            NpcAction::Train { .. } | NpcAction::TrainStyle { .. } | NpcAction::TrainSpell { .. }
         );
         let private = matches!(
             action,
-            NpcAction::PrivateLesson { .. } | NpcAction::PrivateStyle { .. }
+            NpcAction::PrivateLesson { .. }
+                | NpcAction::PrivateStyle { .. }
+                | NpcAction::PrivateSpell { .. }
         );
         ensure!(
             index == 0 || !(resumes || private || action == NpcAction::AskTraining),
@@ -306,6 +315,10 @@ impl World<'_> {
         let lesson = match &action {
             NpcAction::Train { skill, .. } => Some(self.enroll_for(id, skill)?),
             NpcAction::TrainStyle { style, .. } => Some(self.enroll_style(id, style)?),
+            NpcAction::TrainSpell { spell, .. } => {
+                ensure!(self.offers_lesson(id, 0), "no reward lesson");
+                Some(self.spell_subject(id, spell)?)
+            }
             _ => None,
         };
         match action {
@@ -318,6 +331,10 @@ impl World<'_> {
             NpcAction::AskTraining => self.request_training(id)?,
             NpcAction::PrivateLesson { skill } => {
                 let choice = self.skill_subject(id, &skill)?;
+                self.buy_lesson(id, choice)?;
+            }
+            NpcAction::PrivateSpell { spell } => {
+                let choice = self.spell_subject(id, &spell)?;
                 self.buy_lesson(id, choice)?;
             }
             NpcAction::PrivateStyle { style } => {
@@ -514,6 +531,7 @@ impl World<'_> {
             NpcAction::Complete { skills }
             | NpcAction::Volunteer { skills }
             | NpcAction::Train { skills, .. }
+            | NpcAction::TrainSpell { skills, .. }
             | NpcAction::TrainStyle { skills, .. } => {
                 ensure!(
                     !unpaid || self.can_decline_payment(id, 0),

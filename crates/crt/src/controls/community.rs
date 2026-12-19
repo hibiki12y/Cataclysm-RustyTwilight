@@ -5,7 +5,9 @@ mod dialogue;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
-    community::{DaveReply, Npc, NpcAction, TeacherSkill, TeacherStyle, TrainingOffer},
+    community::{
+        DaveReply, Npc, NpcAction, TeacherSkill, TeacherSpell, TeacherStyle, TrainingOffer,
+    },
     Freshness, World,
 };
 use dialogue::Reading;
@@ -161,27 +163,35 @@ fn wrap(text: &str, out: &mut Vec<String>) {
 }
 
 /// The displayed rows, command replay and JSON all share one index.
-/// Native styles precede skills and keep the instructor's original order.
+/// Native spells precede styles and skills. Only the spells are sorted.
 pub(crate) struct LessonList<'a> {
+    pub spells: Vec<TeacherSpell<'a>>,
     pub styles: Vec<TeacherStyle<'a>>,
     pub skills: Vec<TeacherSkill<'a>>,
 }
 
 impl LessonList<'_> {
     pub fn len(&self) -> usize {
-        self.styles.len() + self.skills.len()
+        self.spells.len() + self.styles.len() + self.skills.len()
     }
 
     pub fn price(&self, index: usize, offer: TrainingOffer) -> Option<u32> {
-        if index < self.styles.len() {
+        if let Some(spell) = self.spells.get(index) {
+            Some(spell.price(offer.free))
+        } else if self.style(index).is_some() {
             Some(offer.price(None))
         } else {
             Some(offer.price(Some(self.skill(index)?.student)))
         }
     }
 
+    pub fn style(&self, index: usize) -> Option<&TeacherStyle<'_>> {
+        self.styles.get(index.checked_sub(self.spells.len())?)
+    }
+
     pub fn skill(&self, index: usize) -> Option<&TeacherSkill<'_>> {
-        self.skills.get(index.checked_sub(self.styles.len())?)
+        self.skills
+            .get(index.checked_sub(self.spells.len() + self.styles.len())?)
     }
 }
 
@@ -332,6 +342,7 @@ impl CommunityMenu {
 
     pub(crate) fn lessons<'a>(&self, world: &'a World, npc: &Npc) -> LessonList<'a> {
         let mut list = LessonList {
+            spells: world.teachable_spells(npc.id).unwrap_or_default(),
             styles: world.teachable_styles(npc.id).unwrap_or_default(),
             skills: world.teachable_skills(npc.id).unwrap_or_default(),
         };
@@ -341,8 +352,11 @@ impl CommunityMenu {
         {
             // A suspended style is excluded from offers for new lessons.
             // Only this teacher's original subject can be requested again.
-            list.skills
-                .retain(|s| !lesson.is_style() && s.id == lesson.subject_id());
+            list.spells
+                .retain(|s| lesson.is_spell() && s.id == lesson.subject_id());
+            list.skills.retain(|s| {
+                !lesson.is_style() && !lesson.is_spell() && s.id == lesson.subject_id()
+            });
             list.styles.clear();
             if lesson.is_style() {
                 if let Some(style) = world.map().catalog().martial_style(lesson.subject_id()) {
@@ -354,6 +368,24 @@ impl CommunityMenu {
             }
         }
         list
+    }
+
+    /// Reopening a pending lesson always targets its original subject.
+    pub(crate) fn pending_class<'a>(world: &'a World, npc: &Npc) -> Option<&'a str> {
+        let lesson = world.pending_lesson(npc.id).filter(|l| l.is_spell())?;
+        let spell = world
+            .teachable_spells(npc.id)?
+            .into_iter()
+            .find(|s| s.id == lesson.subject_id())?;
+        Self::new_spell_class(world, &spell)
+    }
+
+    pub(crate) fn new_spell_class<'a>(world: &World, spell: &TeacherSpell<'a>) -> Option<&'a str> {
+        spell.class.filter(|id| {
+            spell.student.is_none()
+                && !world.has_mutation(id)
+                && !world.training().is_some_and(|t| t.has_trait(id))
+        })
     }
 
     fn len(&self, game: &Mission, npc: &Npc) -> usize {
@@ -527,7 +559,11 @@ impl CommunityMenu {
                     fee <= npc.credit,
                     "sell items to this teacher for credit first"
                 );
-                if let Some(row) = list.styles.get(self.index) {
+                if let Some(row) = list.spells.get(self.index) {
+                    NpcAction::PrivateSpell {
+                        spell: row.id.to_owned(),
+                    }
+                } else if let Some(row) = list.style(self.index) {
                     NpcAction::PrivateStyle {
                         style: row.id.to_owned(),
                     }
@@ -545,7 +581,12 @@ impl CommunityMenu {
                     .unwrap_or_default();
                 if self.input == Train {
                     let list = self.lessons(&game.world, npc);
-                    if let Some(row) = list.styles.get(self.index) {
+                    if let Some(row) = list.spells.get(self.index) {
+                        NpcAction::TrainSpell {
+                            skills,
+                            spell: row.id.to_owned(),
+                        }
+                    } else if let Some(row) = list.style(self.index) {
                         NpcAction::TrainStyle {
                             skills,
                             style: row.id.to_owned(),
@@ -1024,12 +1065,22 @@ impl Session<'_> {
             }
             if menu.input == CommunityInput::Train && world.pending_lesson(npc.id).is_some() {
                 let lesson = world.pending_lesson(npc.id).expect("pending");
-                let key = if lesson.is_style() {
+                let key = if lesson.is_spell() {
+                    "selected_spell"
+                } else if lesson.is_style() {
                     "selected_style"
                 } else {
                     "selected_skill"
                 };
                 info[key] = json!(lesson.subject_id());
+                if let Some(expert) = lesson.spell_expert() {
+                    info["spell_expert"] = json!(expert);
+                    info["remaining_work"] = json!(lesson.remaining());
+                    info["resume_training"] = json!({"tuition":0,"credit":npc.balance()});
+                    if let Some(class) = CommunityMenu::pending_class(world, npc) {
+                        info["learn_class"] = json!(class);
+                    }
+                }
                 info["remaining_moves"] = json!(world.lesson_duration(lesson));
             } else if menu.input.lists_lessons() {
                 let list = menu.lessons(world, npc);
@@ -1037,6 +1088,9 @@ impl Session<'_> {
                     if let Some(lesson) = world.pending_lesson(npc.id).filter(|l| l.paused) {
                         info["private_training"]["resume"] = json!(true);
                         info["remaining_moves"] = json!(world.lesson_duration(lesson));
+                        if lesson.is_spell() {
+                            info["remaining_work"] = json!(lesson.remaining());
+                        }
                     }
                     if let Some(fee) = private.and_then(|o| list.price(menu.index, o)) {
                         info["private_training"]["tuition"] = json!(fee);
@@ -1044,10 +1098,19 @@ impl Session<'_> {
                         info["private_training"]["can_afford"] = json!(fee <= npc.credit);
                     }
                 }
-                if let Some(row) = list.styles.get(menu.index) {
+                if let Some(row) = list.spells.get(menu.index) {
+                    info["selected_spell"] = json!(row.id);
+                    info["spell_expert"] = json!(row.expert);
+                    if let Some(class) = CommunityMenu::new_spell_class(world, row) {
+                        info["learn_class"] = json!(class);
+                    }
+                } else if let Some(row) = list.style(menu.index) {
                     info["selected_style"] = json!(row.id);
                 } else {
                     info["selected_skill"] = json!(list.skill(menu.index).map(|r| r.id));
+                }
+                if !list.spells.is_empty() {
+                    info["teachable_spells"] = json!(list.spells);
                 }
                 if !list.styles.is_empty() {
                     info["teachable_styles"] = json!(list.styles);

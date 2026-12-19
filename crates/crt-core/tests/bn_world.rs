@@ -28,6 +28,8 @@ mod native_records;
 mod native_training;
 #[path = "bn_world/private_training.rs"]
 mod private_training;
+#[path = "bn_world/spell_teachers.rs"]
+mod spell_teachers;
 #[path = "bn_world/style_training.rs"]
 mod style_training;
 #[path = "bn_world/teacher_skills.rs"]

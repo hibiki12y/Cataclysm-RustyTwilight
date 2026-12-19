@@ -632,6 +632,32 @@ def saved_lesson(world, *, paused=False, recovery=False, slow=False, reapply=Fal
         # and let the game recompute temporary modifiers during play.
         student.update(speed=80, speed_bonus=19, int_max=6)
         student["skills"]["melee"] = dict(level=3)
+    classroom(world, student, lesson, paused=paused, private=reapply)
+
+
+def spell_lesson(world, *, practice=False, enroll=False):
+    """Start at the last turn, pause a known spell, or request a full lesson."""
+    book = [dict(id="magic_missile", xp=6632)] if practice else []
+    student = dict(magic=dict(mana=613, spellbook=book))
+    if practice:
+        student["mutations"] = {"MAGUS": {}}
+    lesson = None
+    if not enroll:
+        lesson = dict(
+            type="ACT_TRAIN",
+            actor=None,
+            position=0,
+            index=6,
+            name="magic_missile",
+            moves_total=360_000 if practice else 720_000,
+            moves_left=30_021 if practice else 21,
+            values=[3 if practice else 1],
+        )
+    classroom(world, student, lesson, paused=practice, private=True)
+
+
+def classroom(world, student, lesson, *, paused, private):
+    """The instructor also owns a medical job that should survive the class."""
     character(
         world / "test.sav",
         turn=43200,
@@ -641,7 +667,7 @@ def saved_lesson(world, *, paused=False, recovery=False, slow=False, reapply=Fal
         **student,
         worn=[item("jacket_leather")],
         inv=[item("vacutainer"), item("usb_drive")],
-        activity={"type": "ACT_NULL"} if paused else lesson,
+        activity={"type": "ACT_NULL"} if paused or lesson is None else lesson,
         backlog=[lesson] if paused else [],
     )
     job = dict(
@@ -664,13 +690,15 @@ def saved_lesson(world, *, paused=False, recovery=False, slow=False, reapply=Fal
         skills=dict(speech=dict(level=5)),
         op_of_u=dict(owed=5000),
         chatbin=dict(
-            first_topic="TALK_REFUGEE_Uyen_1" if reapply else "TALK_NPC_EVAC_SURVIVOR",
+            first_topic="TALK_REFUGEE_Uyen_1" if private else "TALK_NPC_EVAC_SURVIVOR",
             missions_assigned=[2],
             mission_selected=2,
         ),
         inv=[],
         body=dict(torso=dict(hp_cur=83, hp_max=87)),
     )
+    if "magic" in student:
+        teacher["magic"] = dict(mana=0, spellbook=[dict(id="magic_missile", xp=13723)])
     overmap(world, npcs=[teacher])
     submap(world)
 
@@ -1050,6 +1078,9 @@ def main():
         saved_lesson(dest / "active_lesson")
         saved_lesson(dest / "paused_lesson", paused=True)
         saved_lesson(dest / "reapply_lesson", reapply=True)
+        spell_lesson(dest / "spell_lesson")
+        spell_lesson(dest / "spell_practice", practice=True)
+        spell_lesson(dest / "spell_tuition", enroll=True)
         farm_lesson(dest / "farm_lesson")
         farm_lesson(dest / "style_lesson", martial=True)
         workstation(dest / "workstation")

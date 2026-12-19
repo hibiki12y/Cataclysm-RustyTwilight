@@ -23,6 +23,9 @@ pub(super) struct Mutations {
     // their prerequisites were replaced. Keep them apart from CRT rolls.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     imported: BTreeSet<String>,
+    // A standalone spell class has no branch to roll, replace or purify.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    spell_classes: BTreeSet<String>,
     acquired: Vec<String>,
     #[cfg(feature = "lua")]
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -261,6 +264,7 @@ impl<'a> World<'a> {
             rules: data.mutation_hash()?,
             base,
             imported: BTreeSet::new(),
+            spell_classes: BTreeSet::new(),
             acquired: Vec::new(),
             progression: None,
             powered: None,
@@ -278,10 +282,22 @@ impl<'a> World<'a> {
         self.observe();
         Ok(())
     }
-    pub(super) fn import_mutations(&mut self, imported: &BTreeSet<String>) -> Result<()> {
+    pub(super) fn import_mutations(
+        &mut self,
+        imported: &BTreeSet<String>,
+        spell_classes: &BTreeSet<String>,
+    ) -> Result<()> {
+        let data = self.map.catalog();
+        ensure!(
+            spell_classes
+                .iter()
+                .all(|id| data.mutation(id).is_none() && data.spell_class_grants(id).is_some()),
+            "invalid imported spell class"
+        );
         let state = self.mutations.as_mut().context("mutations disabled")?;
         state.imported.clone_from(imported);
-        state.rebuild(self.map.catalog())?;
+        state.spell_classes.clone_from(spell_classes);
+        state.rebuild(data)?;
         self.invalidate_visibility();
         self.observe();
         Ok(())
@@ -310,13 +326,16 @@ impl<'a> World<'a> {
             .filter_map(|id| data.mutation(id))
     }
     pub fn has_mutation(&self, id: &str) -> bool {
+        if self.has_taught_class(id) {
+            return true;
+        }
         self.mission_rewards()
             .and_then(|r| r.player_traits.get(id))
             .copied()
             .unwrap_or_else(|| {
                 self.mutations
                     .as_ref()
-                    .is_some_and(|s| s.active.contains(id))
+                    .is_some_and(|s| s.active.contains(id) || s.spell_classes.contains(id))
             })
     }
     pub fn mutation_effects(&self) -> MutationEffects {
@@ -398,6 +417,7 @@ impl<'a> World<'a> {
             .context("unexpected mutation state")?;
         ensure!(
             saved.base == initial.base
+                && saved.spell_classes == initial.spell_classes
                 && saved.rules == initial.rules
                 && saved.acquired.len() <= self.map.catalog().mutations().len()
                 && saved.imported.is_subset(&initial.imported)

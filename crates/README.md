@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.162.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.163.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2275,6 +2275,23 @@ cargo run --quiet --locked -- --load dave-v162.json --replay '3.' --save promise
 
 [데이브의 대화](crt-core/src/world/community/dave.rs)는 원본의 세 대화 주제와 응답 조건을 읽습니다. 동행을 제안하지 않고도 상자에 대해 물은 뒤 **3.**으로 도움을 약속할 수 있습니다. 주민들이 이미 합류한 경우에는 동행 제안이 나타나지 않습니다. 예제는 접착테이프를 200회분 준비합니다. 원본 의뢰 데이터에 수량이 따로 지정되지 않아 납품 검사는 기본 수량 1을 사용합니다.
 
+## 주문 교습을 이어서 마치기
+
+`--magical-nights`를 켜고 원본 교사의 마법 화살 수업을 불러옵니다. **"**로 대화를 열어 **Y**로 과목을 확인합니다. 주문이 무술과 기술보다 먼저 나옵니다. **Z**로 남은 수업을 무료로 이어가고, **W**로 새 수업을 신청하거나 중단한 수업을 다시 결제합니다. **.**을 누르면 한 번에 최대 300초 동안 공부합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/spell_lesson/test.sav --magical-nights --seed 42 --replay '"z' --save spell-v163.json
+cargo run --quiet --locked -- --load spell-v163.json --replay '.' --save learned-v163.json
+cargo run --quiet --locked -- --import-bn-world demo/spell_practice/test.sav --magical-nights --seed 42 --replay '"w' --save practice-v163.json
+cargo run --quiet --locked -- --load practice-v163.json --replay '."z.' --save trained-v163.json
+```
+
+첫 두 명령은 작업량이 21 남은 수업에서 마지막 1초를 보냅니다. 처음 배우는 마법 화살과 함께 MAGUS 클래스, `create_rune_magus`와 `crystallize_mana`를 얻습니다. 세 번째와 네 번째 명령은 레벨 2 학생이 레벨 5 교사에게 500센트를 내고 재신청합니다. 남은 수업을 마치면 이 시드에서 경험치는 6,632에서 6,635로 오릅니다. 기존 클래스의 잊어버린 주문은 다시 생기지 않습니다.
+
+[주문 교습](crt-core/src/world/community/events/lesson/spells.rs)은 교사의 원본 주문서와 학생의 경험치를 사용합니다. 신규 수업은 기본 속도에서 2~6시간, 이미 아는 주문은 1시간 분량입니다. 수업 중 속도가 달라지면 실제 소요 시간도 달라집니다. `demo/spell_tuition`의 교사에게 **W**로 마법 화살을 처음 신청하면 1,000센트가 듭니다. **Z**로 28번 더 공부하면 첫 대화까지 8,459초가 걸립니다. 의뢰 수업은 보상을 받는 대신 선택할 수 있습니다.
+
+중단 후 다른 방법으로 주문을 배웠다면 수업료는 현재 지식으로 계산합니다. 남은 작업과 경험치 배수는 [원본 활동](crt-core/src/world/bn_save/nearby/lesson.rs)을 따릅니다. 원본의 주문 수련은 마지막에 경험치의 소수 부분을 한 번 추첨합니다. CRT는 같은 저장에서 같은 결과를 내는 자체 난수열을 쓰므로 BN과 1 차이가 날 수 있습니다. 클래스 포기 확인이 필요한 사용자 정의 수업은 제안하지 않습니다. 교사가 없거나 수업량을 확인할 수 없으면 원본을 가져올 때 경고하고 해당 활동을 생략합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2853,7 +2870,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.162.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.161.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.163.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.162.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

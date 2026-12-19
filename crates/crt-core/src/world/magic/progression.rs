@@ -23,11 +23,23 @@ pub struct SpellProgress {
     pub failure_bps: u16,
 }
 
+const XP_BASE: f64 = 6200.;
+const XP_SCALE: f64 = 0.146661;
+const LEVEL_SHIFT: f64 = 62.5;
+
+/// Inverse of BN's XP threshold. A normalized spell book already caps XP,
+/// so activity validation can recover a level without loading a catalog.
+pub(in crate::world) fn level_for_experience(xp: u32) -> u8 {
+    ((f64::from(xp) + XP_BASE).ln() / XP_SCALE - LEVEL_SHIFT)
+        .floor()
+        .max(0.) as u8
+}
+
 pub(super) fn threshold(level: u8) -> u32 {
     if level == 0 {
         0
     } else {
-        (((f64::from(level) + 62.5) * 0.146661).exp().ceil() - 6200.) as u32
+        (((f64::from(level) + LEVEL_SHIFT) * XP_SCALE).exp().ceil() - XP_BASE) as u32
     }
 }
 
@@ -85,10 +97,12 @@ impl World<'_> {
         }
         if let Some(rules) = &spell.rules {
             if !state.known.contains_key(id) {
-                let modifier = 1.
-                    + f64::from(rules.difficulty) * 8. / f64::from(self.spell_intelligence())
-                    + f64::from(self.skill(&rules.skill)) / 10.;
-                return Some(self.elapsed_cost((180_000. * modifier) as u32));
+                let moves = super::learning_moves(
+                    rules.difficulty,
+                    self.spell_intelligence(),
+                    self.skill(&rules.skill),
+                );
+                return Some(self.elapsed_cost(moves));
             }
         }
         Some(60_000)
@@ -174,7 +188,12 @@ impl World<'_> {
         self.practice(&rules.skill, earned, rules.difficulty);
     }
 
-    pub(super) fn validate_progress(&self, s: &Magic, known: &BTreeMap<String, u8>) -> Result<()> {
+    pub(super) fn validate_progress(
+        &self,
+        s: &Magic,
+        known: &BTreeMap<String, u8>,
+        taught: Option<&BTreeMap<String, u32>>,
+    ) -> Result<()> {
         let initial = self.magic.as_ref().expect("magic");
         ensure!(
             s.progression.is_some() == initial.progression.is_some(),
@@ -203,7 +222,7 @@ impl World<'_> {
                     && level <= spell.level_cap
                     && xp >= threshold(level)
                     && if level == spell.level_cap {
-                        xp == threshold(level)
+                        xp == threshold(level) || taught.and_then(|map| map.get(id)) == Some(&xp)
                     } else {
                         xp < threshold(level + 1)
                     },

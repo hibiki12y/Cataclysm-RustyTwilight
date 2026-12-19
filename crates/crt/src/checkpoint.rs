@@ -180,6 +180,7 @@ enum Revision {
     MissionIdentities,
     ResumedTuition,
     DavePermissionOffer,
+    SpellTraining,
 }
 
 impl Revision {
@@ -338,6 +339,7 @@ impl Revision {
             "0.160.0" => Self::MissionIdentities,
             "0.161.0" => Self::ResumedTuition,
             "0.162.0" => Self::DavePermissionOffer,
+            "0.163.0" => Self::SpellTraining,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -357,7 +359,7 @@ pub(crate) struct Checkpoint {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) campaign: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    campaign_rules: Option<crate::mission::CampaignRules>,
+    pub(crate) campaign_rules: Option<crate::mission::CampaignRules>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     wandering_hordes: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -855,6 +857,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::MissionIdentities => Revision::MissionIdentities,
             CampaignRules::ResumedTuition => Revision::ResumedTuition,
             CampaignRules::DavePermissionOffer => Revision::DavePermissionOffer,
+            CampaignRules::SpellTraining => Revision::SpellTraining,
         };
         ensure!(
             introduced <= revision,

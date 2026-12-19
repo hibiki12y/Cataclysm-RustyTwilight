@@ -175,8 +175,9 @@ pub enum CampaignRules {
     NativeSpeed,
     MissionIdentities,
     ResumedTuition,
-    #[default]
     DavePermissionOffer,
+    #[default]
+    SpellTraining,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

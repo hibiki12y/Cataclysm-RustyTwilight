@@ -138,6 +138,7 @@ impl ResidentState {
         let mut instructor = InstructorRecord {
             intelligence: stat("int_cur", "int_max"),
             perception: stat("per_cur", "per_max"),
+            spells: super::super::progress::resident_spells(n, inventory.data, inventory.warnings)?,
             ..Default::default()
         };
         let mut shared = Shared::default();
