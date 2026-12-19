@@ -6,6 +6,7 @@ use std::cmp::Reverse;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use super::disease::WoundCare;
 use super::{Item, Outcome, World, MOVES_PER_TURN, PLAYER_MAX_HP};
 use crate::{random::Random, BandageTreatment, BodyPart, DamageType, InjuryRules};
 
@@ -163,21 +164,29 @@ impl PartHealth {
         self.wound_seconds = 0;
     }
 
-    /// The untreated progression from player_hardcoded_effects.cpp at neutral
-    /// health. Return true on systemic infection after a full day.
-    fn progress_wound(&mut self, rolls: &mut Random) -> bool {
+    /// A bite advances before drugs can act. An established infection
+    /// checks for active antibiotics before it can become fatal.
+    fn progress_wound(&mut self, rolls: &mut Random, care: &mut WoundCare<'_>, turn: u64) -> bool {
         let age = self.wound_seconds;
         let limit = if self.infected { 5_184_000 } else { 648_000 };
-        if age % 10 == 0 && rolls.below(limit) < 100 {
+        if age % 10 == 0 && rolls.below(limit) < care.recovery_factor() {
+            if self.infected {
+                care.recover(age);
+            }
             self.clear_wound();
-        } else if self.bitten && age > 6 * HOUR {
+        } else if self.bitten && age > 6 * HOUR && !care.resistant {
             self.bitten = false;
             self.infected = true;
             self.wound_seconds = 1;
+        } else if let Some(next) = care.treated_age(age, turn) {
+            self.wound_seconds = next;
+            if next == 0 {
+                self.clear_wound();
+            }
         } else if self.infected && age > DAY {
             return true;
         } else {
-            self.wound_seconds += 1;
+            self.wound_seconds = age.saturating_add(1);
         }
         false
     }
@@ -347,6 +356,7 @@ impl Injuries {
         rolls: &mut Random,
         first_aid: bool,
         mending: f32,
+        care: &mut WoundCare<'_>,
     ) -> u16 {
         let regen = turn % u64::from(REGEN_INTERVAL) == 0;
         if regen && self.pain > 0 {
@@ -366,7 +376,7 @@ impl Injuries {
                 }
                 rules.decay_bleed(&mut state.bleeding, &mut state.bleed_seconds, turn);
             }
-            if state.wound_seconds > 0 && state.progress_wound(rolls) {
+            if state.wound_seconds > 0 && state.progress_wound(rolls, care, turn) {
                 for (target, p) in BodyPart::MAIN.into_iter().zip(&mut self.parts) {
                     lost = lost.saturating_add(p.hp);
                     p.hp = 0;
@@ -799,8 +809,11 @@ impl World<'_> {
     pub(super) fn advance_injuries(&mut self, moves: u32, now: u64) {
         let healing = self.mutation_healing();
         let mending = self.mending_rate();
+        let resistant = self.disease_progression_enabled() && self.has_mutation("INFRESIST");
+        let phase = self.imported_effects.map_or(0, |e| e.phase());
         #[cfg(feature = "lua")]
         let soul_end = self.lua_rpg().and_then(|r| r.damaged_soul_until);
+        let mut care = WoundCare::new(self.needs.as_mut(), resistant, phase);
         let Some(injuries) = &mut self.injuries else {
             return;
         };
@@ -819,6 +832,7 @@ impl World<'_> {
                 injuries.pain = (injuries.pain + self.injury_rolls.below(3) as u16).min(100);
             }
             if !damaged && !injuries.has_effects() && healing == 0. {
+                care.elapse((now / turn - second + 1) as u32);
                 break;
             }
             let mut lost = injuries.tick(
@@ -827,7 +841,9 @@ impl World<'_> {
                 &mut self.injury_rolls,
                 self.last_treated.is_some(),
                 mending,
+                &mut care,
             );
+            care.elapse(1);
             if healing != 0.
                 && second % u64::from(REGEN_INTERVAL) == 0
                 && injuries.vital_health() > 0

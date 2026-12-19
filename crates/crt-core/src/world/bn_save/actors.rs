@@ -54,7 +54,17 @@ pub(super) fn effects(
                 row.duration >= 0
                     || !matches!(
                         id.as_str(),
-                        "webbed" | "blind" | "invisibility" | "fungus" | "corroding"
+                        "webbed"
+                            | "blind"
+                            | "invisibility"
+                            | "fungus"
+                            | "corroding"
+                            | "foodpoison"
+                            | "tapeworm"
+                            | "recover"
+                            | "weak_antibiotic"
+                            | "antibiotic"
+                            | "strong_antibiotic"
                     ),
                 "invalid BN effect duration"
             );
@@ -99,6 +109,7 @@ pub(super) struct Actors {
 impl Actors {
     pub(super) fn read(
         player: &Player,
+        turn: u32,
         data: &Catalog,
         warnings: &mut BTreeSet<String>,
     ) -> Result<Self> {
@@ -123,7 +134,7 @@ impl Actors {
                 }
             }
         }
-        let mut imported = SurvivorEffects::default();
+        let mut imported = SurvivorEffects::new(player.healthy, turn, warnings)?;
         effects(
             &player.effects,
             |id, bp, mut seconds, intensity, permanent| {
@@ -203,7 +214,7 @@ impl Actors {
     pub(super) fn validate(&self, save: &BnSave) -> Result<()> {
         let profile = save.profile();
         ensure!(
-            self.effects.map_or(true, SurvivorEffects::valid)
+            self.effects.map_or(true, |e| e.valid(save.turn))
                 && (1..=400).contains(&self.focus)
                 && self.exercise.len() <= 4096
                 && self.exercise.iter().all(|(id, n)| {
@@ -241,6 +252,14 @@ impl Actors {
 
     pub(super) fn apply(&self, world: &mut World<'_>, save: &BnSave) -> Result<()> {
         world.imported_effects = self.effects;
+        if let Some(initial) = self.effects.and_then(|e| e.illness) {
+            world.enable_disease_progression()?;
+            let needs = world.needs.as_mut().expect("enabled");
+            needs.health = initial.health;
+            needs.sickness_seconds = initial.foodpoison;
+            needs.parasites = initial.tapeworm;
+            needs.disease = Some(initial.timers);
+        }
         world.enable_training(save.profile())?;
         let training = world.training.as_mut().expect("enabled");
         training.focus = self.focus;
@@ -274,6 +293,13 @@ impl Actors {
 }
 
 impl BnSave {
+    pub fn includes_disease_progression(&self) -> bool {
+        self.actors
+            .as_ref()
+            .and_then(|a| a.effects)
+            .is_some_and(|e| e.illness.is_some())
+    }
+
     pub fn includes_imported_effects(&self) -> bool {
         self.actors.as_ref().is_some_and(|a| a.effects.is_some())
     }

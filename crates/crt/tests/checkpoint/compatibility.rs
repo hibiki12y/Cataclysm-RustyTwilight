@@ -2108,3 +2108,112 @@ fn gun_mod_selection_and_loaded_magazine_resume_without_source() {
     assert_eq!(removed["elapsed_moves"], start["elapsed_moves"]);
     assert_eq!(removed, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// Stop on the upper floor with a selected dose. Removing the BN source
+/// must not change the next cure, reverse the wrong wound or refill a pack.
+#[test]
+fn disease_and_selected_treatments_survive_native_floor_travel() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("clinic");
+    let path = "clinic/test.sav";
+    let raw = json!({"turn":43202, "player":{
+        "name":"Patient","abs_pos":[2,2,-1],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+        "stamina":8000,"healthy":14,"worn":[{"typeid":"backpack"}],
+        "inv":[{"typeid":"antiparasitic","charges":2},{"typeid":"strong_antibiotic","charges":2}],
+        "effects":{
+            "bite":{"4":{"eff_type":"bite","bp":"arm_l","duration":57,"intensity":1}},
+            "foodpoison":{"12":{"eff_type":"foodpoison","bp":"num_bp","duration":25,"intensity":1}},
+            "tapeworm":{"12":{"eff_type":"tapeworm","bp":"num_bp","duration":1,"intensity":1}},
+            "weak_antibiotic":{"12":{"eff_type":"weak_antibiotic","bp":12,"duration":100,"intensity":1}},
+            "antibiotic":{"12":{"eff_type":"antibiotic","bp":12,"duration":7,"intensity":1}},
+            "strong_antibiotic":{"12":{"eff_type":"strong_antibiotic","bp":12,"duration":2,"intensity":1}},
+            "recover":{"12":{"eff_type":"recover","bp":"num_bp","duration":1000,"intensity":1}}
+        }
+    }});
+    for (z, stair) in [(-1, "t_stairs_up"), (0, "t_stairs_down")] {
+        let maps = dir.join(format!("maps/0.0.{z}"));
+        fs::create_dir_all(&maps).unwrap();
+        let map = json!([{"version":30,"coordinates":[0,0,z],"terrain":[["t_floor",26],stair,["t_floor",117]]}]);
+        fs::write(maps.join(format!("0.0.{z}.map")), map.to_string()).unwrap();
+    }
+    fs::write(crt.dir.join(path), format!("# version 30\n{raw}")).unwrap();
+    let mut sessions = Vec::new();
+    for (mode, slot, up, down) in [
+        ("--import-bn", "patient.json", "", "."),
+        ("--import-bn-world", "clinic.json", "]", "["),
+    ] {
+        let run = |keys: &str, dst: &str| {
+            crt.replay(&[mode, path, "--seed", "42", "--replay", keys, "--save", dst])
+        };
+        let original = run("", "init.json");
+        let dose = |name: &str| {
+            original["item_instances"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|it| it["id"] == name && it["position"].is_null())
+                .unwrap()["instance"]
+                .as_u64()
+                .unwrap()
+        };
+        let pills = dose("antiparasitic");
+        let strong = dose("strong_antibiotic");
+        let first = format!("{up};{pills}");
+        let second = format!("!;{strong}!{down}");
+        let start = run(&first, slot);
+        let direct = run(&format!("{first}{second}"), "expected.json");
+        let expected = fs::read(crt.dir.join("expected.json")).unwrap();
+        assert_eq!(start["needs"]["health"], 14);
+        assert_eq!(start["needs"]["parasites"], true);
+        assert_eq!(start["needs"]["speed_penalty"], 20);
+        let pill = &instance(&start, pills)["food"];
+        assert_eq!(pill["medicine"], "antiparasitic");
+        assert_eq!(pill["portions"], 2);
+        assert_eq!(pill["after_dose"]["parasites"], false);
+        assert_eq!(pill["after_dose"]["health"], 9);
+        if mode == "--import-bn-world" {
+            assert_eq!(start["region"]["z"], 0);
+            assert_eq!(start["needs"]["disease"]["strong_antibiotic_seconds"], 1);
+            assert_eq!(start["injuries"]["parts"]["arm_l"]["wound_seconds"], 56);
+            assert_eq!(direct["region"]["z"], -1);
+        }
+        sessions.push((
+            slot,
+            second,
+            original,
+            start,
+            direct,
+            expected,
+            [pills, strong],
+        ));
+    }
+    fs::remove_dir_all(dir).unwrap();
+    for (slot, second, original, start, direct, expected, doses) in sessions {
+        assert_eq!(start, crt.replay(&["--load", slot, "--replay", ""]));
+        let after = crt.replay(&["--load", slot, "--replay", &second, "--save", "after.json"]);
+        assert_eq!(after, direct);
+        assert_eq!(fs::read(crt.dir.join("after.json")).unwrap(), expected);
+        let elapsed = after["elapsed_moves"].as_u64().unwrap() / 100;
+        assert_eq!(after["needs"]["health"], 4);
+        assert_eq!(after["needs"]["parasites"], false);
+        assert_eq!(after["needs"]["sickness_seconds"], 25 - elapsed);
+        let d = &after["needs"]["disease"];
+        assert_eq!(d["weak_antibiotic_seconds"], 100 - elapsed);
+        assert_eq!(d["antibiotic_seconds"], 7u64.saturating_sub(elapsed));
+        assert_eq!(d["recover_seconds"], 1000 - elapsed);
+        assert!(d["strong_antibiotic_seconds"].as_u64().unwrap() > 43190);
+        assert!(
+            after["injuries"]["parts"]["arm_l"]["wound_seconds"]
+                .as_u64()
+                .unwrap()
+                < 55
+        );
+        for id in doses {
+            assert_eq!(instance(&after, id)["food"]["portions"], 1);
+        }
+        assert_eq!(
+            original,
+            crt.replay(&["--load", "after.json", "--replay", "r"])
+        );
+    }
+}

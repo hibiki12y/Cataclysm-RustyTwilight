@@ -151,6 +151,9 @@ pub struct ItemDefinition {
     pub injection: Option<super::Injection>,
     #[serde(skip)]
     pub(crate) smart_shot: Option<SmartShot>,
+    /// Resolved by the separate disease rules, outside legacy item fingerprints.
+    #[serde(skip)]
+    pub(crate) medicine: Option<(super::Medicine, super::FoodStats)>,
     #[serde(skip)]
     pub(crate) soft: bool,
     /// BN allows reinforcement only for an eligible material and negative minimum damage.
@@ -755,6 +758,7 @@ impl Sources {
                 def.default_charges = 0;
                 def.stack_size = 1;
             }
+            def.medicine = loaded.food.medicine(def, &loaded.slot["use_action"]);
             if let Some(stats) = loaded.food.resolve(def) {
                 catalog.food.insert(item, stats);
             }

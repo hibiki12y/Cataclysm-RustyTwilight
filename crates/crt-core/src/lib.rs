@@ -21,7 +21,7 @@ pub use catalog::{
     BandageTreatment, Bash, BatteryStats, Bionic, BodyPart, Catalog, Construction, ContainerStats,
     DamageType, DamageUnit, Debris, Definition, Device, DurabilityStats, ExplosionStats, FieldKind,
     FoodStats, GunModError, GunModStats, GunStats, HarvestEntry, Injection, InjuryRules,
-    ItemDefinition, LifeCycle, MagazineStats, MartialStyle, MeleeAttack, MonsterCombat,
+    ItemDefinition, LifeCycle, MagazineStats, MartialStyle, Medicine, MeleeAttack, MonsterCombat,
     MonsterDefinition, Mutagen, Mutation, MutationAction, MutationCategory, MutationCost,
     MutationEffects, MutationModifiers, MutationPower, NeedsRates, Seed, ShotStats, Side,
     SiteRules, SpecialAttack, Spell, SpellEffect, SpellEnergy, SpellRules, SpellShape,
@@ -36,15 +36,15 @@ pub use world::{community, vehicles};
 pub use world::{
     Action, ActiveBuff, ActiveExplosive, ArmorDamage, AttackReport, AttackSource, BatteryState,
     BnSave, BodyTemperature, BuildActivity, BuildReport, ButcheryReport, CombatCondition,
-    CombatReport, Combatant, Corpse, Crop, CropStage, DamageReport, EquipmentBlock, Exposure,
-    FoodState, FoodStorage, FoodTemperature, Freshness, GridPower, HitResult, HordeSighting,
-    Injuries, InjuryKind, Item, ItemInstance, LiquidStack, Load, Monster, NeedDeath, Needs,
-    Outcome, PartHealth, Posture, PurificationPreview, RadiationProtection, RadiationReading,
-    RangedPreview, RangedReport, RangedWeaponState, Scan, SpellHit, SpellPreview, SpellProgress,
-    SpellReport, SpellStatus, StartSite, SurgeryPreview, SurgeryReport, Survivor, ThermalClothing,
-    ThermalPart, TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome, Visibility,
-    WaterPurification, WeaponAttackUse, WeaponCondition, WeaponWear, WeaponWearEvent, WheelHit,
-    WirePlan, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
+    CombatReport, Combatant, Corpse, Crop, CropStage, DamageReport, Disease, EquipmentBlock,
+    Exposure, FoodState, FoodStorage, FoodTemperature, Freshness, GridPower, HitResult,
+    HordeSighting, Injuries, InjuryKind, Item, ItemInstance, LiquidStack, Load, Monster, NeedDeath,
+    Needs, Outcome, PartHealth, Posture, PurificationPreview, RadiationProtection,
+    RadiationReading, RangedPreview, RangedReport, RangedWeaponState, Scan, SpellHit, SpellPreview,
+    SpellProgress, SpellReport, SpellStatus, StartSite, SurgeryPreview, SurgeryReport, Survivor,
+    ThermalClothing, ThermalPart, TrapBlock, TrapChoice, TrapEffect, TrapEvent, TrapOutcome,
+    Visibility, WaterPurification, WeaponAttackUse, WeaponCondition, WeaponWear, WeaponWearEvent,
+    WheelHit, WirePlan, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

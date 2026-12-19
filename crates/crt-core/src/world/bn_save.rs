@@ -87,6 +87,8 @@ struct Player {
     #[serde(default)]
     stim: i32,
     #[serde(default)]
+    healthy: f32,
+    #[serde(default)]
     sleep_deprivation: i32,
     stored_calories: Option<i32>,
     #[serde(default)]
@@ -271,6 +273,13 @@ impl Inventory<'_> {
                 });
             }
         }
+        ensure!(
+            def.medicine.is_none()
+                || !tags
+                    .iter()
+                    .any(|s| matches!(s.as_str(), "NO_INGEST" | "INEDIBLE")),
+            "unsafe BN medicine cannot be imported: {name}"
+        );
         let inner = children(row)?;
         let hazard = tags.iter().any(|s| {
             matches!(
@@ -556,7 +565,7 @@ impl BnSave {
                 .to_owned(),
         ]);
         let progress = Some(progress::Progress::read(&mut player, data, &mut warnings)?);
-        let actors = Some(actors::Actors::read(&player, data, &mut warnings)?);
+        let actors = Some(actors::Actors::read(&player, turn, data, &mut warnings)?);
         // BN still reads legacy top-level styles ahead of martial_arts_data.
         let (mut styles, selected) = match player.ma_styles {
             Some(styles) => (styles, player.style_selected),
@@ -962,7 +971,7 @@ impl World<'_> {
         needs.fatigue = save.fatigue;
         needs.sleep_deprivation = save.sleep_deprivation;
         needs.stimulant = save.stimulant;
-        needs.validate(next.hp)?;
+        needs.validate_patient(next.hp, save.includes_disease_progression())?;
         if let Some(abilities) = &save.progress {
             abilities.apply(save, &mut next, extras)?;
         }

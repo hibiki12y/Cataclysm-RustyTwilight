@@ -55,7 +55,23 @@ impl Shared {
 
 #[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct Illness {
+    pub(super) health: i32,
+    phase: u8,
+    pub(super) foodpoison: u32,
+    pub(super) tapeworm: bool,
+    pub(super) timers: crate::Disease,
+}
+
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(in crate::world) struct SurvivorEffects {
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) illness: Option<Illness>,
     pub(in crate::world) shared: Shared,
     invisible: u32,
     pub(in crate::world) fungus: u8,
@@ -63,6 +79,22 @@ pub(in crate::world) struct SurvivorEffects {
 }
 
 impl SurvivorEffects {
+    pub(super) fn new(healthy: f32, turn: u32, warnings: &mut BTreeSet<String>) -> Result<Self> {
+        ensure!(healthy.is_finite(), "invalid BN health");
+        let health = healthy.clamp(-200., 200.) as i32;
+        if health as f32 != healthy {
+            warnings.insert("Health was limited to the CRT integer range.".into());
+        }
+        Ok(Self {
+            illness: Some(Illness {
+                health,
+                phase: (turn % 4) as u8,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    }
+
     pub(super) fn read(
         &mut self,
         id: &str,
@@ -73,6 +105,28 @@ impl SurvivorEffects {
         warnings: &mut BTreeSet<String>,
     ) -> Result<bool> {
         match id {
+            "foodpoison" | "tapeworm" | "weak_antibiotic" | "antibiotic" | "strong_antibiotic"
+            | "recover" => {
+                ensure!(
+                    bp == "num_bp"
+                        && (!permanent || id == "tapeworm")
+                        && intensity <= if id == "recover" { 3 } else { 1 },
+                    "invalid BN {id} effect"
+                );
+                let illness = self.illness.as_mut().expect("native survivor");
+                match id {
+                    "foodpoison" => illness.foodpoison = seconds,
+                    "tapeworm" => illness.tapeworm = true,
+                    "recover" => illness.timers.recover_seconds = seconds,
+                    "weak_antibiotic" => illness.timers.weak_antibiotic_seconds = seconds,
+                    "antibiotic" => illness.timers.antibiotic_seconds = seconds,
+                    "strong_antibiotic" => illness.timers.strong_antibiotic_seconds = seconds,
+                    _ => unreachable!(),
+                }
+                if matches!(id, "foodpoison" | "tapeworm" | "recover") {
+                    warnings.insert("Disease affects speed, nutrition and wound recovery. Other symptoms are omitted.".into());
+                }
+            }
             "invisibility" if !permanent => {
                 ensure!(
                     bp == "num_bp" && self.invisible == 0 && intensity == 1,
@@ -106,8 +160,18 @@ impl SurvivorEffects {
         Ok(true)
     }
 
-    pub(super) fn valid(self) -> bool {
+    pub(in crate::world) fn phase(self) -> u64 {
+        self.illness.map_or(0, |d| u64::from(d.phase))
+    }
+
+    pub(super) fn valid(self, turn: u32) -> bool {
         self.shared.valid()
+            && self.illness.map_or(true, |n| {
+                u32::from(n.phase) == turn % 4
+                    && (-200..=200).contains(&n.health)
+                    && n.foodpoison <= 86400
+                    && n.timers.valid()
+            })
             && self.invisible <= i32::MAX as u32
             && self.fungus <= 3
             && self.corrosion[ThermalPart::Mouth as usize] == 0

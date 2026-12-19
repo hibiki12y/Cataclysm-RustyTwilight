@@ -1064,6 +1064,8 @@ impl View {
                     .is_some_and(|s| s.drink);
                 let verb = if drink {
                     tr("마심", "Drank")
+                } else if game.world.medicine(item).is_some() {
+                    tr("복용함", "Took")
                 } else {
                     tr("먹음", "Ate")
                 };

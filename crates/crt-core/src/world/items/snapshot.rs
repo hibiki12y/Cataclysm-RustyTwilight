@@ -189,6 +189,16 @@ impl World<'_> {
         if self.needs.is_some() {
             hash.record(&data.needs_rates())?;
         }
+        if self.disease_progression_enabled() {
+            // An empty pack may already have disappeared. Its action, dose,
+            // flags and serving stats still matter when resuming an illness.
+            hash.record(&"BN oral disease treatments")?;
+            for def in data.item_ids().filter_map(|id| data.item_definition(id)) {
+                if let Some(dose) = def.medicine {
+                    hash.record(&(def, dose))?;
+                }
+            }
+        }
         for (id, kind) in kinds {
             let definition = self.item_definition(kind);
             if self.tailoring_enabled() {

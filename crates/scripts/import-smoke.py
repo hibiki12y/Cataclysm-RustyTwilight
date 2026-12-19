@@ -36,6 +36,7 @@ CASES = {
     "pantry": ("", ".;11!", []),
     "hatch": ("|6o", ".d", ["--seed", "8"]),
     "effects": (".", ".", ["--seed", "9"]),
+    "illness": ("];2", "!;3![", ["--seed", "42"]),
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
     "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
@@ -198,6 +199,23 @@ def check_world(binary, data, directory, source):
         check_tailor(initial, continued)
     if name == "coolers":
         check_coolers(initial, continued)
+    if name == "illness":
+        before = initial["needs"]
+        after = continued["needs"]
+        seconds = continued["elapsed_moves"] // 100
+        if not (
+            initial["region"]["z"] == 0
+            and before["parasites"]
+            and before["disease"]["strong_antibiotic_seconds"] == 1
+            and continued["region"]["z"] == -1
+            and not after["parasites"]
+            and after["health"] == 4
+            and after["sickness_seconds"] == 25 - seconds
+            and after["disease"]["recover_seconds"] == 1000 - seconds
+            and after["disease"]["strong_antibiotic_seconds"] > 43190
+            and continued["injuries"]["parts"]["arm_l"]["wound_seconds"] < 55
+        ):
+            raise RuntimeError("treatment or imported disease timers changed")
     if name == "shield":
         check_shield(initial, 1)
         check_shield(continued, 2)

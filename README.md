@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.94.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.95.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1044,6 +1044,17 @@ cargo run --quiet --locked -- --ranged --item-info red_dot_sight
 
 Fitting sight 12 to pistol 14 reduces sight dispersion from 30 to 26. After loading, remove the sight to return to 30. Magazine 15 still holds all 15 rounds.
 
+## Take an antiparasitic and an antibiotic
+
+The survivor has a bite on the left arm, a tapeworm and food poisoning. Climb one floor with **]** and select antiparasitic tablets numbered 2. Save before taking a dose.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/illness/test.sav --seed 42 --replay '];2' --save clinic-v095.json
+cargo run --quiet --locked -- --load clinic-v095.json --replay '!;3![i'
+```
+
+Resume and press **!** to take one tablet. Take a strong antibiotic from pack 3, return downstairs and press **I** to check your condition. One dose remains in each pack. The tapeworm is gone and food poisoning has 16 seconds left.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -1535,7 +1546,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.94.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.95.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

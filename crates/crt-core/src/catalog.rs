@@ -39,7 +39,7 @@ pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
 pub use environment::{FieldKind, Weather};
 pub(crate) use food::duration;
-pub use food::{FoodStats, NeedsRates};
+pub use food::{FoodStats, Medicine, NeedsRates};
 pub use injury::{BandageTreatment, InjuryRules};
 pub use items::{BatteryStats, ContainerStats, ItemDefinition};
 pub use lifecycle::{HarvestEntry, LifeCycle, Upgrade};

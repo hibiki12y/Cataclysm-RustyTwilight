@@ -108,8 +108,9 @@ pub enum CampaignRules {
     GarmentSizing,
     IngredientAge,
     CorpseDecay,
-    #[default]
     GunMods,
+    #[default]
+    DiseaseProgression,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

@@ -331,3 +331,66 @@ fn water_source_and_treatment_use_the_selected_bottle() {
         );
     });
 }
+
+/// Select the exact physical dose and then consume it. The inventory must
+/// show its clock after charging the action in both terminal sizes.
+#[test]
+fn disease_preview_and_remaining_dose_fit_the_inventory() {
+    let mut game = campaign(None);
+    let tile = game
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::North)
+        .unwrap();
+    let id = game
+        .mission
+        .world
+        .place_single_by_id(tile, "strong_antibiotic")
+        .unwrap();
+    game.replay(&format!(",{id}")).unwrap();
+    shows(
+        &game,
+        &[
+            ("! 복용 2.50s", "! Take dose 2.50s"),
+            ("항생제 +12시간 · 역행", "Antibiotic +12h · reverse"),
+            ("건강 -5", "Health -5"),
+            ("×5", "×5"),
+        ],
+    );
+    game.replay("!i").unwrap();
+    shows(
+        &game,
+        &[
+            ("강한 항생제 43198s", "Strong antibiotic 43198s"),
+            ("건강 -5", "Health -5"),
+        ],
+    );
+}
+
+/// A parasite warning should become a cure preview with the actual pain
+/// range. Treatment restores the normal illness row after one serving.
+#[test]
+fn disease_cure_preview_follows_the_selected_parasite_treatment() {
+    let mut game = campaign(None);
+    game.mission.world.seed_combat(15);
+    let tile = game
+        .mission
+        .world
+        .player()
+        .neighbor(Direction::North)
+        .unwrap();
+    let fish = game.mission.world.place_single_by_id(tile, "fish").unwrap();
+    let drug = game
+        .mission
+        .world
+        .place_single_by_id(tile, "antiparasitic")
+        .unwrap();
+    game.replay(&format!(",{fish}!,{drug}")).unwrap();
+    shows(
+        &game,
+        &[("기생충 제거 · 통증 +8~24", "Cure parasites · pain +8–24")],
+    );
+    game.replay("!i").unwrap();
+    shows(&game, &[("질병 없음", "No illness")]);
+}

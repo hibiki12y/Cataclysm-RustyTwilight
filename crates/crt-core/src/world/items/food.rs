@@ -2,7 +2,7 @@
 //! container has a separate identity, and the empty vessel remains.
 
 use super::{Item, Outcome, World};
-use crate::FoodStats;
+use crate::{FoodStats, Medicine};
 use serde::Serialize;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -80,7 +80,13 @@ impl World<'_> {
                 },
             });
         }
-        self.food_for_npc(id)
+        let (_, batch) = self.items.batch(id)?;
+        self.food_in_batch(
+            id,
+            batch,
+            |paused| self.food_temperature_at(self.active_zone(), batch.position, paused),
+            true,
+        )
     }
 
     fn antifungal(&self, item: Item) -> bool {
@@ -92,9 +98,12 @@ impl World<'_> {
 
     pub(in crate::world) fn food_for_npc(&self, id: u64) -> Option<FoodState> {
         let (_, batch) = self.items.batch(id)?;
-        self.food_in_batch(id, batch, |paused| {
-            self.food_temperature_at(self.active_zone(), batch.position, paused)
-        })
+        self.food_in_batch(
+            id,
+            batch,
+            |paused| self.food_temperature_at(self.active_zone(), batch.position, paused),
+            false,
+        )
     }
 
     pub(in crate::world) fn cargo_food(
@@ -103,12 +112,17 @@ impl World<'_> {
         mut temperature: super::FoodTemperature,
     ) -> Option<FoodState> {
         let batch = *self.items.cargo.get(&id)?;
-        self.food_in_batch(id, batch, |paused| {
-            if paused {
-                temperature.rot_per_hour = 0;
-            }
-            temperature
-        })
+        self.food_in_batch(
+            id,
+            batch,
+            |paused| {
+                if paused {
+                    temperature.rot_per_hour = 0;
+                }
+                temperature
+            },
+            false,
+        )
     }
 
     fn food_in_batch(
@@ -116,11 +130,17 @@ impl World<'_> {
         id: u64,
         batch: super::Batch,
         temperature_at: impl FnOnce(bool) -> super::FoodTemperature,
+        for_survivor: bool,
     ) -> Option<FoodState> {
         let (kind, child) = batch
             .contents
             .map_or((batch.kind, None), |l| (l.kind, Some(l)));
-        let stats = *self.map.catalog().food_stats(kind)?;
+        let stats = self.map.catalog().food_stats(kind).copied().or_else(|| {
+            if !for_survivor || !self.disease_progression_enabled() {
+                return None;
+            }
+            self.item_definition(kind)?.medicine.map(|(_, stats)| stats)
+        })?;
         let portions = child.map_or_else(
             || {
                 self.items
@@ -173,7 +193,12 @@ impl World<'_> {
         let Some(food) = self.food(id) else {
             return Outcome::NotFood;
         };
-        if self.antifungal(food.kind) && self.oxygen().is_some() {
+        let medicine = self.medicine(food.kind);
+        if self.oxygen().is_some()
+            && (self.antifungal(food.kind)
+                || medicine == Some(Medicine::Antiparasitic)
+                || (medicine.is_some() && !self.has_mutation("WATERSLEEP")))
+        {
             return Outcome::Blocked;
         }
         if !self.accepts_mutagen()
@@ -205,6 +230,9 @@ impl World<'_> {
         };
         let mut needs = self.needs()?.clone();
         let no_bloat = self.item_definition(kind)?.flags.contains("NO_BLOAT");
+        if let Some(medicine) = self.medicine(kind) {
+            needs.take_medicine(medicine);
+        }
         needs.absorb(self.food(id)?.stats, no_bloat);
         Some(needs)
     }
@@ -229,6 +257,17 @@ impl World<'_> {
         if self.antifungal(kind) {
             self.cure_fungus();
             return Ok(kind);
+        }
+        if let Some(medicine) = self.medicine(kind) {
+            let treated = self
+                .needs
+                .as_mut()
+                .expect("needs enabled")
+                .take_medicine(medicine);
+            if treated && !self.has_mutation("NOPAIN") {
+                let pain = 8 + self.injury_rolls.below(17);
+                self.spell_pain(-(pain as i64));
+            }
         }
         self.needs.as_mut().expect("needs enabled").ingest(
             food.stats,

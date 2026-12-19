@@ -272,6 +272,8 @@ impl Start<'_> {
                         == (self.campaign_rules >= CampaignRules::NativeActors)
                     && save.includes_imported_effects()
                         == (self.campaign_rules >= CampaignRules::ImportedEffects)
+                    && save.includes_disease_progression()
+                        == (self.campaign_rules >= CampaignRules::DiseaseProgression)
                     && save.includes_missions()
                         == (self.campaign_rules >= CampaignRules::NativeMissions)
                     && save.includes_native_inventory()
@@ -467,6 +469,9 @@ impl Start<'_> {
             if self.campaign_rules >= CampaignRules::Provisions {
                 if self.bn_import.is_none() {
                     game.world.enable_needs()?;
+                    if self.campaign_rules >= CampaignRules::DiseaseProgression {
+                        game.world.enable_disease_progression()?;
+                    }
                 }
                 if nearby.is_none() && campaign.start_site.is_none() {
                     campaign::stock_provisions(&mut game.world)?;

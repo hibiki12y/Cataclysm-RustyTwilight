@@ -1297,3 +1297,6 @@ fn wooden_shields_import_their_side_and_hand_restrictions() {
         assert!(BnSave::parse(&encoded(raw), data()).is_err(), "{name}");
     }
 }
+
+#[path = "bn_save/disease.rs"]
+mod disease;

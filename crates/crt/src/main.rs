@@ -88,7 +88,8 @@ const HELP: &str =
                    Press ^ for the lamp and & to shout. Moving, fighting and
                    gunfire also make noise. Try --campaign --start-hour 0 --replay '^&'
                    Food and drinking water are north of the shelter start.
-                   Select an item with , or ; and press ! to eat or drink.
+                   Select an item with , or ; and press ! to eat, drink or take a dose.
+                   Press i to check remaining antibiotic and recovery times.
                    In the ~ menu press z to switch between waiting and sleeping.
                    Use ~ for the calendar and longer waits. Choose 1 for a minute,
                    2 for five minutes, 3 for an hour, 4 sunrise, 5 sunset, 6 midnight,
@@ -2654,6 +2655,17 @@ fn report(game: &Mission) -> serde_json::Value {
                     value["effective_kcal"] = food.stats.effective_kcal().into();
                     value["remaining_seconds"] = json!(food.remaining_seconds());
                     value["consume_moves"] = json!(game.world.consume_cost(it.id));
+                    if let Some(medicine) = game.world.medicine(food.kind) {
+                        value["medicine"] = json!(medicine);
+                        if let Some(next) = game.world.after_consuming(it.id) {
+                            value["after_dose"] = json!({
+                                "disease":next.disease,
+                                "parasites":next.parasites,
+                                "health":next.health,
+                                "thirst":next.thirst,
+                            });
+                        }
+                    }
                     if let Some(plan) = game.world.water_purification(it.id) {
                         value["purification"] = json!(plan);
                     }

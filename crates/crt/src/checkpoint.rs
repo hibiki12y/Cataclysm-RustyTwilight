@@ -113,6 +113,7 @@ enum Revision {
     IngredientAge,
     CorpseDecay,
     GunMods,
+    DiseaseProgression,
 }
 
 impl Revision {
@@ -204,6 +205,7 @@ impl Revision {
             "0.92.0" => Self::IngredientAge,
             "0.93.0" => Self::CorpseDecay,
             "0.94.0" => Self::GunMods,
+            "0.95.0" => Self::DiseaseProgression,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -652,6 +654,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::IngredientAge => Revision::IngredientAge,
             CampaignRules::CorpseDecay => Revision::CorpseDecay,
             CampaignRules::GunMods => Revision::GunMods,
+            CampaignRules::DiseaseProgression => Revision::DiseaseProgression,
         };
         ensure!(
             introduced <= revision,

@@ -48,6 +48,16 @@ impl FoodStats {
     }
 }
 
+/// Oral treatments resolved from inherited COMESTIBLE use actions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Medicine {
+    WeakAntibiotic,
+    Antibiotic,
+    StrongAntibiotic,
+    Antiparasitic,
+}
+
 /// Per-five-minute rates from game_balance.jsonc. A multiplier of 1.0
 /// consumes 2500 kcal per day and adds 12 thirst and fatigue per hour.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -171,6 +181,7 @@ impl Options {
 #[derive(Clone, Default)]
 pub(super) struct Slot {
     category: String,
+    requires_tool: bool,
     kcal: i32,
     quench: i32,
     healthy: i32,
@@ -183,6 +194,9 @@ pub(super) struct Slot {
 
 impl Slot {
     pub(super) fn apply(&mut self, record: &Value) -> Result<()> {
+        if let Some(tool) = record.get("tool") {
+            self.requires_tool = !matches!(tool.as_str(), Some("null" | ""));
+        }
         if let Some(kind) = record.get("comestible_type") {
             self.category = kind.as_str().context("invalid comestible_type")?.to_owned();
         }
@@ -237,12 +251,44 @@ impl Slot {
         })
     }
 
+    pub(super) fn medicine(
+        &self,
+        def: &ItemDefinition,
+        action: &Value,
+    ) -> Option<(Medicine, FoodStats)> {
+        if self.requires_tool
+            || def.kind != "COMESTIBLE"
+            || !matches!(self.category.as_str(), "MED" | "DRINK" | "FOOD")
+        {
+            return None;
+        }
+        // An arbitrary multi-action medicine could require another item or
+        // expose a choice. Only an unambiguous oral action is supported.
+        let action = match action.as_array().map(Vec::as_slice) {
+            Some([only]) => only,
+            Some(_) => return None,
+            None => action,
+        };
+        let drug = match action.as_str().or_else(|| action["type"].as_str())? {
+            "WEAK_ANTIBIOTIC" => Medicine::WeakAntibiotic,
+            "ANTIBIOTIC" => Medicine::Antibiotic,
+            "STRONG_ANTIBIOTIC" => Medicine::StrongAntibiotic,
+            "ANTIPARASITIC" => Medicine::Antiparasitic,
+            _ => return None,
+        };
+        Some((drug, self.serving(def)?))
+    }
+
     pub(super) fn resolve(&self, def: &ItemDefinition) -> Option<FoodStats> {
         // Slots survive copy-from even when the child declares a different
         // type. In BN fungal_seeds is ammunition and still has a food slot.
         if !matches!(self.category.as_str(), "FOOD" | "DRINK") {
             return None;
         }
+        self.serving(def)
+    }
+
+    fn serving(&self, def: &ItemDefinition) -> Option<FoodStats> {
         let flags = &def.flags;
         if flags.contains("INEDIBLE") || flags.contains("NO_INGEST") {
             return None;

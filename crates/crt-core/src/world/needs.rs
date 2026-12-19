@@ -38,6 +38,12 @@ pub struct Needs {
     pub sickness_seconds: u32,
     pub bloated_seconds: u32,
     pub parasites: bool,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub disease: Option<super::Disease>,
     pub death: Option<NeedDeath>,
     rolls: Random,
     #[serde(skip)]
@@ -66,6 +72,7 @@ impl Needs {
             sickness_seconds: 0,
             bloated_seconds: 0,
             parasites: false,
+            disease: None,
             death: None,
             rolls: Random(seed ^ NEEDS_SEED),
             sleeping: false,
@@ -77,6 +84,14 @@ impl Needs {
     }
 
     pub(super) fn validate(&self, hp: u16) -> Result<()> {
+        self.validate_patient(hp, false)
+    }
+
+    pub(super) fn validate_patient(&self, hp: u16, disease: bool) -> Result<()> {
+        ensure!(
+            self.disease.is_some() == disease && self.disease.map_or(true, super::Disease::valid),
+            "invalid disease state"
+        );
         ensure!(
             self.healthy_kcal == CAPACITY
                 && (0..=CAPACITY).contains(&self.stored_kcal)

@@ -6,6 +6,7 @@ mod carry;
 mod chase;
 mod combat;
 pub mod community;
+mod disease;
 mod drops;
 mod encounter;
 mod environment;
@@ -43,6 +44,7 @@ pub use combat::{
     ArmorDamage, AttackReport, AttackSource, CombatReport, Combatant, DamageReport, EquipmentBlock,
     HitResult, WeaponAttackUse,
 };
+pub use disease::Disease;
 pub use environment::{
     BodyTemperature, Exposure, RadiationProtection, RadiationReading, Scan, ThermalClothing,
     ThermalPart,

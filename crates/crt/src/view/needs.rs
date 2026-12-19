@@ -1,7 +1,7 @@
 //! Food and metabolism appear only in worlds with survival needs enabled.
 //! Keep effects and quantities tied to the selected physical item.
 
-use crt_core::{FoodState, Freshness, NeedDeath, Needs, Outcome, World};
+use crt_core::{FoodState, Freshness, Medicine, NeedDeath, Needs, Outcome, World};
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, SIDEBAR_COLS, WATER};
@@ -29,6 +29,9 @@ impl Language {
             (true, true) => self.text("식중독·기생충", "Sick + parasites"),
             (true, false) => self.text("식중독", "Food poisoning"),
             (false, true) => self.text("기생충", "Parasites"),
+            (false, false) if needs.disease.is_some_and(|d| d.recover_seconds > 0) => {
+                self.text("회복 중", "Recovering")
+            }
             (false, false) => self.text("질병 없음", "No illness"),
         }
     }
@@ -114,7 +117,7 @@ impl View {
         } else {
             MINT
         };
-        vec![
+        let mut rows = vec![
             self.paint(WATER, line(&self.needs_summary(n))),
             line(&format!(
                 "{} {} kcal   {} {}m",
@@ -133,7 +136,40 @@ impl View {
                 n.speed_penalty()
             )),
             self.paint(color, line(&condition)),
-        ]
+        ];
+        if let Some(d) = n.disease {
+            let mut text = String::new();
+            for (label, left) in [
+                (
+                    tr("강한 항생제", "Strong antibiotic"),
+                    d.strong_antibiotic_seconds,
+                ),
+                (tr("항생제", "Antibiotic"), d.antibiotic_seconds),
+                (
+                    tr("약한 항생제", "Weak antibiotic"),
+                    d.weak_antibiotic_seconds,
+                ),
+                (tr("감염 회복", "Recovery"), d.recover_seconds),
+            ] {
+                if left == 0 {
+                    continue;
+                }
+                let entry = format!("{label} {left}s");
+                if !text.is_empty() {
+                    if text.width() + 2 + entry.width() > width {
+                        rows.push(self.paint(AMBER, line(&text)));
+                        text.clear();
+                    } else {
+                        text.push_str("  ");
+                    }
+                }
+                text.push_str(&entry);
+            }
+            if !text.is_empty() {
+                rows.push(self.paint(AMBER, line(&text)));
+            }
+        }
+        rows
     }
 
     /// The deterministic preview already accounts for raw food, parasites,
@@ -150,9 +186,12 @@ impl View {
         let n = world.needs().expect("food requires survival needs");
         let stats = food.stats;
         let cost = world.consume_cost(id);
+        let medicine = world.medicine(food.kind);
         let action = if let Some(moves) = cost {
             let verb = if stats.drink {
                 tr("마시기", "Drink")
+            } else if medicine.is_some() {
+                tr("복용", "Take dose")
             } else {
                 tr("먹기", "Eat")
             };
@@ -197,7 +236,32 @@ impl View {
             effects.push(format!("{mode} {}°C", t.temperature_c));
         }
         if let Some(next) = world.after_consuming(id) {
-            effects.push(format!("{:+} kcal", next.stomach_kcal - n.stomach_kcal));
+            if let Some(medicine) = medicine {
+                effects.push(
+                    match medicine {
+                        Medicine::StrongAntibiotic => {
+                            tr("항생제 +12시간 · 역행", "Antibiotic +12h · reverse")
+                        }
+                        Medicine::Antibiotic => {
+                            tr("항생제 +12시간 · 정지", "Antibiotic +12h · pause")
+                        }
+                        Medicine::WeakAntibiotic => {
+                            tr("항생제 +12시간 · ¼속도", "Antibiotic +12h · ¼ speed")
+                        }
+                        Medicine::Antiparasitic if n.parasites && !world.has_mutation("NOPAIN") => {
+                            tr("기생충 제거 · 통증 +8~24", "Cure parasites · pain +8–24")
+                        }
+                        Medicine::Antiparasitic if n.parasites => {
+                            tr("기생충 제거", "Cure parasites")
+                        }
+                        Medicine::Antiparasitic => tr("기생충 없음", "No parasites"),
+                    }
+                    .to_owned(),
+                );
+            }
+            if medicine.is_none() || next.stomach_kcal != n.stomach_kcal {
+                effects.push(format!("{:+} kcal", next.stomach_kcal - n.stomach_kcal));
+            }
             for (label, before, after) in [
                 (tr("갈증", "Thirst"), n.thirst, next.thirst),
                 (tr("피로", "Fatigue"), n.fatigue, next.fatigue),

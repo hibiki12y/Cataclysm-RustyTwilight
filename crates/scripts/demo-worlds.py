@@ -305,6 +305,33 @@ def effects(world):
     submap(world, 0, 0)
 
 
+def illness(world):
+    """Follow overlapping doses and a tapeworm through a two-floor clinic."""
+
+    def effect(name, seconds, bp=12):
+        return {str(bp): dict(eff_type=name, bp=bp, duration=seconds, intensity=1)}
+
+    character(
+        world / "test.sav",
+        (2, 2, -1),
+        turn=43202,
+        healthy=14,
+        worn=[item("backpack")],
+        inv=[item("antiparasitic", charges=2), item("strong_antibiotic", charges=2)],
+        effects=dict(
+            bite=effect("bite", 57, 4),
+            foodpoison=effect("foodpoison", 25),
+            tapeworm=effect("tapeworm", 1),
+            weak_antibiotic=effect("weak_antibiotic", 100),
+            antibiotic=effect("antibiotic", 7),
+            strong_antibiotic=effect("strong_antibiotic", 2),
+            recover=effect("recover", 1000),
+        ),
+    )
+    for z, stairs in [(-1, "t_stairs_up"), (0, "t_stairs_down")]:
+        submap(world, 0, 0, z, terrain=[["t_floor", 26], stairs, ["t_floor", 117]])
+
+
 def missions(world, badge):
     """Link avatar history, NPC assignments and master records using BN mission ids."""
 
@@ -489,6 +516,7 @@ def main():
         supplies(dest)
         traps(dest)
         effects(dest / "effects")
+        illness(dest / "illness")
         shield(dest / "shield")
         food_truck(dest / "food_truck")
         food_truck(dest / "coolers", second_pair=True)

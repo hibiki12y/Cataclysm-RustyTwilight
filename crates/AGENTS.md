@@ -387,6 +387,9 @@
   Compare the elapsed rot on the body at the end of butchery with each cut.
   For parked maps, validate the time of death against the last visit and the
   accumulated rot against global time. Resume a warm map and a frozen one.
+- Resolve carried item ids separately for `--import-bn` and `--import-bn-world`.
+  The valley and a native map can assign different ids to the same imported
+  pack. Check the selected id again after saving and removing the BN files.
 - Verify fit and size independently on both copies of a garment. The
   loincloth keeps OVERSIZE even after fitting. Its zero encumbrance
   prevents a size multiplier from being applied or displayed.
