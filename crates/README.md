@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.149.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.150.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1572,7 +1572,7 @@ cargo run --quiet --locked -- --load ranch-v114.json --replay ''
 
 목장 감독관 옆에서 **"** 로 대화를 열고 **I**와 **.** 으로 안내서를 요청합니다. 안내서를 직접 주워 상인에게 전달합니다.
 
-감독관은 수락한 의뢰에만 안내서 한 부를 내줍니다. 목수는 지급할 수 없습니다. 보고하면 안내서가 사라지고 자유 상인 지폐 50장과 거래 신용 50,000을 받습니다. 이미 다녀온 차고에도 문을 여는 윈치 두 개가 설치됩니다. [차고 문을 열고 닫을 수 있습니다](#목장-차고에서-문-열고-닫기). 태양광 패널 설치는 지원하지 않습니다.
+감독관은 수락한 의뢰에만 안내서 한 부를 내줍니다. 목수는 지급할 수 없습니다. 보고하면 안내서가 사라지고 자유 상인 지폐 50장과 거래 신용 50,000을 받습니다. 이미 다녀온 차고에도 문을 여는 윈치 두 개가 설치됩니다. [차고 문을 열고 닫을 수 있습니다](#목장-차고에서-문-열고-닫기). 옥상에 태양광 패널을 설치하려면 별도 의뢰를 수락하세요.
 
 ## 원심분리기 구하기
 
@@ -1741,13 +1741,13 @@ cargo run --quiet --locked -- --mission-info MISSION_KILL_JABBERWOCK
 자유 상인의 세 번째 의뢰를 받고 목장 안내서를 전달합니다. 목장 동쪽의 감독관이 내준 166번 안내서를 주워 상인에게 돌려주세요. 피난민 센터 차고의 안쪽 윈치로 문을 연 뒤 저장합니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/ranch-gate-expanded.keys --save gate-v127.json
+cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/refugee-gate.keys --save gate-v127.json
 cargo run --quiet --locked -- --load gate-v127.json --replay '88|6g.'
 ```
 
 재개하면 **8**을 두 번 눌러 밖으로 나가고 **|**, **6**, **G**, **.** 순서로 바깥 윈치를 돌립니다. 안팎의 윈치는 같은 열 칸짜리 문을 움직입니다. 문 아래에 동료나 짐이 없는지 확인하세요.
 
-윈치 좌표는 (17,3)과 (17,1)이며 문은 (7,2)에서 (16,2)까지입니다. 기본 비용은 1,800 이동점이며 작업을 시작할 때의 속도를 반영합니다. 작업 도중 공격을 받으면 중단할 수 있습니다. 문을 닫을 때 사람이나 물건을 옮길 공간이 있는지 확인하고 차량 부품에 가해지는 충격을 처리합니다. 밀려나는 위치와 차량 손상은 CRT의 충돌 규칙을 따릅니다.
+피난민 센터 전체 지도에서 윈치 좌표는 (41,3)과 (41,1)이며 문은 (31,2)에서 (40,2)까지입니다. 기본 비용은 1,800 이동점이며 작업을 시작할 때의 속도를 반영합니다. 작업 도중 공격을 받으면 중단할 수 있습니다. 문을 닫을 때 사람이나 물건을 옮길 공간이 있는지 확인하고 차량 부품에 가해지는 충격을 처리합니다. 밀려나는 위치와 차량 손상은 CRT의 충돌 규칙을 따릅니다.
 
 ## 의뢰가 시작되는 장소와 층 확인하기
 
@@ -2071,6 +2071,22 @@ cargo run --quiet --locked -- --load clinic-v149.json --replay 'ad'
 [타코마 목장](crt-core/src/world/community/ranch_works.rs)에서는 감독관 17건, 간호사 10건, 바텐더 5건 중 28건이 지도 갱신 75개를 실행합니다. 남쪽 지상 28구역과 위층 14구역, 사일로 상부 두 층을 구성합니다. 북쪽 목장 구역은 생략했습니다. 원본에는 주민 14명과 차량 15대의 배치 지시가 있습니다. 차량이 들어갈 수 없는 자리에는 새 차량을 만들지 않습니다.
 
 [연속 보고 검사](crt-core/src/world/community/field/tests/ranch_works.rs)는 물품을 준비한 뒤 한 월드에서 세 의뢰 계열을 끝까지 진행합니다. 완공한 층을 재방문해 주민 번호와 물품 위치, 차량 수를 대조합니다. 이미 가져간 물건과 사망한 주민은 다시 생기지 않습니다. 공사장의 물건을 치울 때는 접힌 차량과 만료 기록이 필요한 소환물을 보존합니다.
+
+## 큰 망치를 들고 피난소 옥상에 오르기
+
+상인의 태양광 패널 의뢰를 수락하고 대피소에서 큰 망치를 주워 장착합니다. 첫 명령은 동쪽 현장에 도착할 때까지, 두 번째 명령은 지상과 옥상에서 잠긴 금속문을 부수고 설치 예정지에 도착할 때까지 진행합니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --shelter-item hammer_sledge_heavy --quest-id MISSION_FREE_MERCHANTS_EVAC_4 --replay '"a.aeddvag,12.=>>>>>>>>d' --save solar-v150.json
+cargo run --quiet --locked -- --load solar-v150.json --replay-file crates/docs/solar-roof.keys --save roof-v150.json
+cargo run --quiet --locked -- --load roof-v150.json --replay ''
+```
+
+재개하면 72×72 옥상의 (21, 36)에 있습니다. 아직 패널을 납품하지 않은 상태입니다. 상인에게 태양광 패널 열 개를 전달하면 옥상 네 구역에 나뉘어 설치됩니다.
+
+[발전 설비](crt-core/src/world/community/solar_array.rs)는 지상 여섯 구역과 옥상 아홉 구역을 연결합니다. 지상 출입구를 통해 (24, 37)이나 (46, 37)의 계단에 접근합니다. 의뢰 현장에 필요한 범위만 구성해 지하와 옥탑 일부는 생략합니다. 구판의 단일 차고 경로와 상인의 첫 번째 창고는 유지합니다.
+
+[조작 검사](crt/src/tests/campaign/community/solar_array.rs)에서는 납품 재료를 준비해 두고 보고, 문 파괴, 계단 이동과 저장을 확인합니다. 패널마다 일사량과 날씨를 반영해 발전량을 계산합니다. 같은 시각에 패널 하나를 철거하고 전력망을 다시 조사해 발전량이 줄었는지 검사합니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -2650,7 +2666,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.149.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.148.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.150.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.149.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

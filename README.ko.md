@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.149.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.150.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -1405,7 +1405,7 @@ cargo run --quiet --locked -- --mission-info MISSION_KILL_JABBERWOCK
 자유 상인의 세 번째 의뢰를 받고 목장 안내서를 전달합니다. 목장 동쪽의 감독관이 내준 166번 안내서를 주워 상인에게 돌려주세요. 피난민 센터 차고의 안쪽 윈치로 문을 연 뒤 저장합니다.
 
 ```sh
-cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/ranch-gate-expanded.keys --save gate-v127.json
+cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --quest-id MISSION_FREE_MERCHANTS_EVAC_3 --replay-file crates/docs/refugee-gate.keys --save gate-v127.json
 cargo run --quiet --locked -- --load gate-v127.json --replay '88|6g.'
 ```
 
@@ -1661,6 +1661,18 @@ cargo run --quiet --locked -- --load clinic-v149.json --replay 'ad'
 ```
 
 간호사는 다음 의뢰를 제안합니다. 목장 서쪽 입구는 (0, 48)이고 진료소의 실험 도구는 (113, 21)에 있습니다. `item_instances`에서 두 방문의 `chemistry_set`을 비교하면 같은 물건 한 개가 남아 있습니다.
+
+## 큰 망치를 들고 피난소 옥상에 오르기
+
+상인의 태양광 패널 의뢰를 수락하고 대피소에서 큰 망치를 주워 장착합니다. 첫 명령은 동쪽 현장에 도착할 때까지, 두 번째 명령은 지상과 옥상에서 잠긴 금속문을 부수고 설치 예정지에 도착할 때까지 진행합니다.
+
+```sh
+cargo run --quiet --locked -- --campaign --seed 42 --strength 20 --dexterity 20 --melee 10 --shelter-item hammer_sledge_heavy --quest-id MISSION_FREE_MERCHANTS_EVAC_4 --replay '"a.aeddvag,12.=>>>>>>>>d' --save solar-v150.json
+cargo run --quiet --locked -- --load solar-v150.json --replay-file crates/docs/solar-roof.keys --save roof-v150.json
+cargo run --quiet --locked -- --load roof-v150.json --replay ''
+```
+
+재개하면 72×72 옥상의 (21, 36)에 있습니다. 아직 패널을 납품하지 않은 상태입니다. 상인에게 태양광 패널 열 개를 전달하면 옥상 네 구역에 나뉘어 설치됩니다.
 
 ## 대피소에서 다른 구역으로 가기
 
@@ -2138,7 +2150,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.149.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.150.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

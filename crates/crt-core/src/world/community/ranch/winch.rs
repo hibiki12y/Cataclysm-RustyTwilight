@@ -1,6 +1,6 @@
 //! The report restores two handles on opposite sides of one brick pier.
 //! Both operate the same run of shutters in the garage.
-use super::{completed, garage, Encounter, World, JOB};
+use super::{completed, garage, garage_section, Encounter, World, JOB};
 use crate::{BodyPart, DamageType, DamageUnit, Direction, InjuryKind, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -35,14 +35,14 @@ impl World<'_> {
                 .is_some_and(|points| {
                     points
                         .into_iter()
-                        .any(|p| self.map.section.as_ref().and_then(|s| s.translate(p)) == Some(at))
+                        .any(|p| garage_section(&self.map).and_then(|s| s.translate(p)) == Some(at))
                 })
     }
 
     /// In evac_center_8 the garage lies between two brick walls, x=6 and
     /// x=17. Validate the entire original span before changing any panel.
     fn shutters(&self) -> Option<(Vec<Point>, bool)> {
-        let section = self.map.section.as_ref()?;
+        let section = garage_section(&self.map)?;
         let gate = self.map.catalog().gates.get(CONTROL)?;
         let local = |x| section.translate(Point { x, y: 2 });
         for x in [6, 17] {

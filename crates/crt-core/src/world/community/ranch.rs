@@ -55,8 +55,11 @@ impl MissionDefinition {
     }
 }
 
+fn garage_section(map: &Map<'_>) -> Option<crate::overmap::SiteSection> {
+    super::site_tiles::section(map, GARAGE)
+}
 fn garage(map: &Map<'_>) -> bool {
-    map.section.as_ref().is_some_and(|s| s.map == GARAGE)
+    garage_section(map).is_some()
 }
 fn repair(map: &mut Map<'_>, points: &[Point]) -> Result<()> {
     if !garage(map) {
@@ -67,9 +70,7 @@ fn repair(map: &mut Map<'_>, points: &[Point]) -> Result<()> {
         .terrain("t_gates_mech_control_lab")
         .context("missing gate control")?;
     for &local in points {
-        let p = map
-            .section
-            .as_ref()
+        let p = garage_section(map)
             .and_then(|s| s.translate(local))
             .context("invalid garage coordinates")?;
         ensure!(map.at(p).is_some(), "invalid garage placement");

@@ -167,6 +167,7 @@ enum Revision {
     FarmWorksites,
     LumbermillWorksites,
     RanchWorks,
+    SolarArray,
 }
 
 impl Revision {
@@ -312,6 +313,7 @@ impl Revision {
             "0.147.0" => Self::FarmWorksites,
             "0.148.0" => Self::LumbermillWorksites,
             "0.149.0" => Self::RanchWorks,
+            "0.150.0" => Self::SolarArray,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -816,6 +818,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::FarmWorksites => Revision::FarmWorksites,
             CampaignRules::LumbermillWorksites => Revision::LumbermillWorksites,
             CampaignRules::RanchWorks => Revision::RanchWorks,
+            CampaignRules::SolarArray => Revision::SolarArray,
         };
         ensure!(
             introduced <= revision,

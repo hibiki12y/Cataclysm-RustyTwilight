@@ -315,14 +315,36 @@ impl<'a> Building<'a> {
                     route.push(hub);
                 }
                 if kind == Encounter::Ranch {
-                    route.push(Self::route_section(
-                        data,
-                        maps,
-                        &sites,
-                        step,
-                        "evac_center_8",
-                        seed,
-                    )?);
+                    if let Some(region) = rules.solar_region() {
+                        route.push(Self::solar_center(
+                            &sites,
+                            data,
+                            maps,
+                            seed,
+                            region,
+                            route.len(),
+                        )?);
+                    } else {
+                        route.push(Self::route_section(
+                            data,
+                            maps,
+                            &sites,
+                            step,
+                            "evac_center_8",
+                            seed,
+                        )?);
+                    }
+                }
+            } else if let Some(region) = step.solar_destination() {
+                // The prospectus route already reserved this garage.
+                if route.is_empty() {
+                    route.push(Self::solar_center(&sites, data, maps, seed, region, 0)?);
+                } else {
+                    ensure!(
+                        route.last().is_some_and(|a| a.id == "evac_center_8")
+                            && route.len() == usize::try_from(region.x)?,
+                        "wrong center on merchant route"
+                    );
                 }
             } else if let Some(tower) = step.rescue_tower() {
                 // Keep the entire tower and its paired ramps. Barry is
@@ -377,6 +399,52 @@ impl<'a> Building<'a> {
             "disconnected mission route"
         );
         Ok(route)
+    }
+
+    fn solar_center(
+        sites: &SiteCatalog,
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        seed: u64,
+        region: crate::overmap::RegionCoord,
+        prior: usize,
+    ) -> Result<Self> {
+        ensure!(
+            usize::try_from(region.x)? == prior + 1,
+            "wrong merchant route"
+        );
+        let mut building = Self::from_site(
+            &sites.solar_center()?,
+            data,
+            maps,
+            "evac_center_8",
+            seed,
+            true,
+        )?;
+        ensure!(
+            building.sections(1).is_some(),
+            "missing refugee center roof"
+        );
+        {
+            let lower = &building.floors[&0];
+            let entry = building
+                .gate(Direction::West)
+                .context("missing center approach")?;
+            let connected = lower.initial.map().connected_to(entry);
+            let hall = lower
+                .sections
+                .iter()
+                .find(|s| s.map == "evac_center_13")
+                .context("missing stairwells")?;
+            ensure!(
+                [1, 21]
+                    .into_iter()
+                    .all(|x| hall.translate(Point { x, y: 15 }).is_some_and(&connected)),
+                "unreachable center stairwells"
+            );
+        }
+        building.encounter = Some((region, None));
+        Ok(building)
     }
 
     fn office_tower(

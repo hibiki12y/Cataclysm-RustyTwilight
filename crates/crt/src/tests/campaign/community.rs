@@ -8,6 +8,7 @@ mod lumbermill;
 mod mission_dialogue;
 mod payment;
 mod ranch_works;
+mod solar_array;
 mod teacher_skills;
 
 use super::*;
@@ -1063,7 +1064,15 @@ fn ranch_winch_keys_and_bilingual_gate_feedback_survive_reload() {
             "winch the garage door shut",
         ),
     ] {
-        reach(&mut run, Point { x: 16, y });
+        let garage = run.mission.campaign.as_ref().unwrap().field_route
+            [&run.mission.region_coord()]
+            .sections(0)
+            .unwrap()
+            .iter()
+            .find(|section| section.map == "evac_center_8")
+            .unwrap();
+        let control_side = garage.translate(Point { x: 16, y }).unwrap();
+        reach(&mut run, control_side);
         let start = run.mission.world.elapsed_moves();
         run.replay("|6g").unwrap();
         run = resume(&run);

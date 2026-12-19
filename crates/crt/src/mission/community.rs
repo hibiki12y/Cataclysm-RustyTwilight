@@ -69,6 +69,11 @@ impl<'a> Mission<'a> {
         } else {
             rules
         };
+        let rules = if campaign.rules >= super::CampaignRules::SolarArray {
+            rules.with_solar_array(selected, data)?
+        } else {
+            rules
+        };
         let (rules, owner) = if campaign.rules < super::CampaignRules::Missions {
             (rules.legacy(), None)
         } else if let Some(id) = selected {

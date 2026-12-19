@@ -165,6 +165,43 @@ impl SiteCatalog {
         Ok(sites)
     }
 
+    /// The stairwells are inside the fence. Keep the full approach
+    /// from the sidewalk to the southern entrance (sections 17 and 18),
+    /// leaving the separately assigned back bay in its own region.
+    pub(crate) fn solar_center(&self) -> Result<Self> {
+        let source = self
+            .plans
+            .get("evac_center")
+            .context("missing refugee center")?;
+        let mut floors = BTreeMap::new();
+        for (z, width, suffix) in [(0, 2, ""), (1, 3, "_z1")] {
+            let raw = source
+                .get(&z)
+                .filter(|layer| !layer.duplicate)
+                .context("invalid center floor")?;
+            let mut layer = Plan::default();
+            for y in 0..3 {
+                for x in 0..width {
+                    let at = (6 + x, 6 + y);
+                    let number = 7 + x + 5 * y;
+                    let part = raw
+                        .cells
+                        .get(&at)
+                        .filter(|part| {
+                            part.map == format!("evac_center_{number}{suffix}") && part.facing == 0
+                        })
+                        .context("invalid center section")?;
+                    layer.cells.insert(at, part.clone());
+                }
+            }
+            floors.insert(z, layer);
+        }
+        Ok(Self {
+            plans: BTreeMap::from([("evac_center_8".into(), floors)]),
+            ..Self::default()
+        })
+    }
+
     /// The logging clearings form an incomplete outer ring. Keep the four
     /// occupied sections, the matching roof and both local road connections.
     pub(crate) fn occupied_lumbermill(&self) -> Result<Self> {

@@ -41,6 +41,7 @@ pub use ranch::{Ranch, WinchResult};
 mod save;
 mod site_tiles;
 mod sites;
+mod solar_array;
 mod supply;
 mod teachers;
 pub use supply::{Approach, Negotiation, SupplyDrop};
@@ -598,6 +599,15 @@ impl World<'_> {
         next.stock_cabin()?;
         for section in sections {
             for (template, local) in c.data.0.placements.get(&section.map).into_iter().flatten() {
+                // The merchant's own delivery route includes the original
+                // southern entrance. Keep its existing issuer at the shelter.
+                if template == "evac_merchant"
+                    && section.map == "evac_center_18"
+                    && c.data.solar_region().is_some()
+                    && self.npcs().any(|n| n.template == *template)
+                {
+                    continue;
+                }
                 // The original merchant issues the job at the shelter.
                 if template == "NPC_lumbermill_merchant"
                     && section.map == "lumbermill_1_1_ocu"
