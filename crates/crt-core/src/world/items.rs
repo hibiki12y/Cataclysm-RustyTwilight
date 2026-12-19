@@ -34,6 +34,7 @@ pub use gas_mask::GasMask;
 pub use liquids::LiquidStack;
 pub use modifications::{GunModFailure, GunModKit, GunModOdds};
 pub use temperature::{FoodStorage, FoodTemperature};
+pub(super) use water::max_water_poison;
 pub use water::WaterPurification;
 pub(super) use zones::Ground;
 

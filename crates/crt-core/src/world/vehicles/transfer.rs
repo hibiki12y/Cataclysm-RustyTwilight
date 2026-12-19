@@ -1,0 +1,305 @@
+//! Pour a vessel into one tank, or siphon a specific tank into a vessel.
+//! Tank and vessel ids are rechecked at execution. A rejected request
+//! must never open a seal, create a child item or advance either clock.
+use super::{tank_capacity, PartDefinition, TankLiquid, VehiclePart, VehicleReport, World};
+use crate::{Catalog, Item, Outcome, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+use serde::Serialize;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct TankOption {
+    pub part: usize,
+    pub item: u64,
+    pub liquid: String,
+    /// True for a siphon, false for a pour into the vehicle.
+    pub drain: bool,
+    pub available: u16,
+}
+
+impl PartDefinition {
+    pub(super) fn accepts_liquid(&self, name: &str) -> bool {
+        self.flags.contains("FLUIDTANK")
+            && (self.fuels.is_empty()
+                || self.fuels.iter().any(|fuel| fuel == name || fuel == "null"))
+    }
+}
+
+impl VehiclePart {
+    fn room(&self, data: &Catalog, def: &PartDefinition, liquid: &str) -> u32 {
+        if self.hp == 0
+            || !def.accepts_liquid(liquid)
+            || self.charges > 0 && self.fuel.as_deref() != Some(liquid)
+        {
+            return 0;
+        }
+        tank_capacity(data, def, liquid).saturating_sub(self.charges)
+    }
+
+    /// Keep the tank's old clock when topping it up. The source bottle
+    /// keeps its own age and any contamination on its untransferred portion.
+    pub(super) fn receive(
+        &mut self,
+        name: &str,
+        amount: u32,
+        source: u32,
+        incoming: Option<TankLiquid>,
+    ) {
+        let total = self.charges + amount;
+        self.liquid = match (self.liquid, incoming) {
+            (Some(mut old), Some(new)) => {
+                // As in item::fill_with, the receiving stack keeps its
+                // own poison and last check, even if the source differs.
+                // BN merges the source lot before clipping to the available
+                // space, so even a one-charge top-up uses its full weight.
+                let rot = u128::from(old.rot_seconds) * u128::from(self.charges)
+                    + u128::from(new.rot_seconds) * u128::from(source);
+                old.rot_seconds = (rot / (u128::from(self.charges) + u128::from(source))) as u64;
+                Some(old)
+            }
+            (None, next) if self.charges == 0 => next,
+            (prior, _) => prior,
+        };
+        self.fuel = Some(name.into());
+        self.charges = total;
+    }
+
+    pub(super) fn remove_charges(&mut self, amount: u32) {
+        self.charges -= amount;
+        if self.charges == 0 {
+            self.liquid = None;
+        }
+    }
+}
+
+impl World<'_> {
+    fn siphon_hose(&self) -> bool {
+        let Ok(recipes) = self.map.catalog().recipe_catalog() else {
+            return false;
+        };
+        self.instances().any(|it| {
+            it.position.is_none()
+                && recipes
+                    .quality(self.item_id(it.kind), "HOSE")
+                    .is_some_and(|quality| quality >= 1)
+        })
+    }
+
+    /// Keeping a vessel in the hand can affect both carrying space and
+    /// two-handed use. Show only quantities that can actually be lifted.
+    pub fn vehicle_tank_options(&self, id: u32) -> Vec<TankOption> {
+        let mut result = Vec::new();
+        let Some(v) = self.vehicle(id).filter(|v| {
+            self.tank_liquids_enabled()
+                && self.hp > 0
+                && !self.grabbed()
+                && self.nearby(v)
+                && v.speed == 0
+                && self.boarded_vehicle().map_or(true, |other| other.id == id)
+        }) else {
+            return result;
+        };
+        let data = &self.fleet.as_ref().expect("enabled").data;
+        let items = self.map.catalog();
+        let hose = !v.engine_on && self.siphon_hose();
+        // BN retains the receiving stack's poison when topping it up.
+        // Neither end may take part without the rules for that hazard.
+        let water = self.water_sources_enabled();
+        let vessels = self
+            .instances()
+            .filter(|it| {
+                it.position.map_or(true, |p| self.can_access_items(p))
+                    && self
+                        .item_definition(it.kind)
+                        .is_some_and(|d| d.container.is_some())
+                    && self.conjuration(it.id).is_none()
+                    && (water || self.contents(it.id).map_or(true, |s| s.poison == 0))
+            })
+            .collect::<Vec<_>>();
+        let load = self.load();
+        for (part, tank) in v.parts.iter().enumerate() {
+            let def = &data.parts()[&tank.part];
+            if tank.hp == 0
+                || !def.flags.contains("FLUIDTANK")
+                || !water && tank.liquid.is_some_and(|l| l.poison > 0)
+            {
+                continue;
+            }
+            let source = tank
+                .fuel
+                .as_deref()
+                .filter(|_| hose && tank.charges != 0)
+                .and_then(|name| Some((name, items.item_kind(name)?)));
+            for vessel in &vessels {
+                let item = vessel.id;
+                if let Some((name, kind)) = source {
+                    let room = self.tank_vessel_room(*vessel, kind, load);
+                    let available = u32::from(room).min(tank.charges) as u16;
+                    if available > 0 {
+                        result.push(TankOption {
+                            part,
+                            item,
+                            liquid: name.into(),
+                            drain: true,
+                            available,
+                        });
+                    }
+                }
+                if let Some(stack) = self.contents(item).filter(|_| !v.engine_on) {
+                    let liquid = self.item_id(stack.kind);
+                    let available =
+                        tank.room(items, def, liquid).min(u32::from(stack.charges)) as u16;
+                    if available > 0 {
+                        result.push(TankOption {
+                            part,
+                            item,
+                            liquid: liquid.into(),
+                            drain: false,
+                            available,
+                        });
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    pub(super) fn vessel_tank_liquid(&self, item: u64) -> Option<TankLiquid> {
+        let stack = self.contents(item)?;
+        let now = self.tank_turn();
+        let mut liquid = TankLiquid::fresh(self.map.catalog(), self.item_id(stack.kind), now)
+            .or_else(|| {
+                (stack.poison > 0).then_some(TankLiquid {
+                    poison: 0,
+                    rot_seconds: 0,
+                    last_rot_check: now,
+                })
+            })?;
+        liquid.poison = stack.poison;
+        if let Some(food) = self.food(item).filter(|f| f.stats.spoils_seconds > 0) {
+            liquid.rot_seconds = food.age_seconds.min(i32::MAX as u64);
+        }
+        Some(liquid)
+    }
+
+    /// An ACT_FILL_LIQUID turn moves up to four litres in six seconds.
+    /// A single charge can exceed that volume and still makes progress.
+    fn siphon_rate(&self, kind: Item) -> Result<u16> {
+        let liquid = self.item_definition(kind).context("unknown tank liquid")?;
+        ensure!(liquid.volume_ml > 0, "invalid liquid volume");
+        let amount = 666 * u128::from(liquid.stack_size) / liquid.volume_ml as u128;
+        Ok(amount.clamp(1, u128::from(u16::MAX)) as u16)
+    }
+
+    fn siphon_turn(&mut self, id: u32, option: &TankOption, amount: u16, kind: Item) -> Result<()> {
+        let tank = &self.vehicle(id).context("tank vehicle disappeared")?.parts[option.part];
+        let load = self.load();
+        // Only a new stack copies the source poison. Topping up retains
+        // the existing destination's value, including zero.
+        let poison = tank
+            .liquid
+            .filter(|_| self.contents(option.item).is_none())
+            .map_or(0, |liquid| liquid.poison);
+        let age = tank
+            .liquid
+            .filter(|_| {
+                self.map
+                    .catalog()
+                    .food_stats(kind)
+                    .is_some_and(|stats| stats.spoils_seconds > 0)
+            })
+            .map_or(0, |l| l.rot_seconds);
+        self.add_aged_liquid(
+            option.item,
+            kind,
+            amount,
+            i128::from(age) * i128::from(MOVES_PER_TURN),
+        )?;
+        self.mix_water_poison(option.item, poison);
+        self.validate_liquid_load(load)?;
+        let tank = &mut self.vehicle_mut(id).parts[option.part];
+        tank.remove_charges(u32::from(amount));
+        if tank.charges == 0 {
+            tank.fuel = None;
+        }
+        Ok(())
+    }
+
+    pub fn vehicle_tank_action(
+        &mut self,
+        id: u32,
+        option: TankOption,
+        amount: u16,
+    ) -> Result<VehicleReport> {
+        ensure!(
+            amount > 0 && self.vehicle_tank_options(id).contains(&option),
+            "invalid or stale vehicle tank selection"
+        );
+        let kind = self
+            .map
+            .catalog()
+            .item_kind(&option.liquid)
+            .context("unknown liquid")?;
+        let mut next = self.clone();
+        next.clear_action_feedback();
+        next.reset_aim();
+        let amount = amount.min(option.available);
+        let mut done = 0;
+        if option.drain {
+            let rate = next.siphon_rate(kind)?;
+            let mut room = option.available;
+            loop {
+                let drawn = rate.min(amount - done).min(room);
+                next.siphon_turn(id, &option, drawn, kind)?;
+                done += drawn;
+                let start = next.elapsed_moves;
+                let elapsed = MOVES_PER_TURN.saturating_add(next.trap_delay());
+                next.advance_clock(Outcome::Waited, elapsed, elapsed, next.load());
+                if done == amount
+                    || next.hp == 0
+                    || next.damage_taken() > 0
+                    || next.blocked_damage() > 0
+                    || next.trap_alert()
+                    || next.passed_out()
+                    || next.symptom_cost_since(start) > 0
+                    || next.grabbed()
+                {
+                    break;
+                }
+                // Do not undo a paid turn if the hose, vessel, liquid or
+                // reachable mount was lost while the world advanced.
+                let Some(current) = next.vehicle_tank_options(id).into_iter().find(|o| {
+                    o.drain
+                        && o.part == option.part
+                        && o.item == option.item
+                        && o.liquid == option.liquid
+                }) else {
+                    break;
+                };
+                room = current.available;
+            }
+        } else {
+            let source = next
+                .contents(option.item)
+                .context("empty source vessel")?
+                .charges;
+            let incoming = next.vessel_tank_liquid(option.item);
+            next.drain_vessel(option.item, amount)?;
+            next.vehicle_mut(id).parts[option.part].receive(
+                &option.liquid,
+                u32::from(amount),
+                u32::from(source),
+                incoming,
+            );
+            done = amount;
+            let elapsed = next.elapsed_cost(1000).saturating_add(next.trap_delay());
+            next.advance_clock(Outcome::Waited, 1000, elapsed, next.load());
+        }
+        let report = VehicleReport {
+            transferred: u32::from(done),
+            elapsed: next.elapsed_moves - self.elapsed_moves,
+            ..Default::default()
+        };
+        *self = next;
+        Ok(report)
+    }
+}

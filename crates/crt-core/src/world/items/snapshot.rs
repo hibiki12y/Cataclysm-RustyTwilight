@@ -476,14 +476,9 @@ impl World<'_> {
         if let Some(n) = obj.water_poison {
             ensure!(
                 self.water_sources_enabled()
-                    && obj
-                        .liquid
-                        .as_ref()
-                        .is_some_and(|(_, name, _)| match name.as_str() {
-                            "water" => (1..=4).contains(&n),
-                            "water_sewage" => (1..=7).contains(&n),
-                            _ => false,
-                        }),
+                    && obj.liquid.as_ref().is_some_and(|(_, name, _)| (1
+                        ..=super::max_water_poison(name))
+                        .contains(&n)),
                 "invalid water contamination"
             );
         }

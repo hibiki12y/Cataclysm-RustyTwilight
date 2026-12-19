@@ -625,6 +625,9 @@ impl Language {
                 {
                     tabs.insert(4, ('j', tr("냉장·냉동", "Coolers")));
                 }
+                if world.tank_liquids_enabled() {
+                    tabs.push(('-', tr("액체 탱크", "Liquid tanks")));
+                }
                 if world.vehicle_cables_enabled() {
                     tabs.push(('=', tr("전력 케이블", "Power cables")));
                 }

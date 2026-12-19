@@ -179,11 +179,11 @@ impl Nearby {
         }
         if world.vehicle_refrigeration_enabled() {
             for (i, car) in self.fleet.iter().enumerate() {
-                if !car.cooling_parts.is_empty()
+                if car.enabled_coolers().next().is_some()
                     && car.battery_j == 0
                     && world.imported_cable_power(fleet, fleet[i].id)
                 {
-                    fleet[i].cooling_parts.extend(&car.cooling_parts);
+                    fleet[i].cooling_parts.extend(car.enabled_coolers());
                 }
             }
         }

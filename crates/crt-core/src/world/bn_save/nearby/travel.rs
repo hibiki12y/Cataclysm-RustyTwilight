@@ -76,6 +76,7 @@ impl Candidate {
     fn read(source: &mut Source, [x, y, z]: Abs, inv: &Inventory) -> Result<Option<Self>> {
         let mut warnings = BTreeSet::new();
         let mut probe = Inventory {
+            turn: inv.turn,
             native_world: inv.native_world,
             data: inv.data,
             warnings: &mut warnings,

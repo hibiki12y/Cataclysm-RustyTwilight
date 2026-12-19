@@ -182,8 +182,9 @@ pub enum CampaignRules {
     NativeSpellPractice,
     BookPractice,
     FungalInfection,
-    #[default]
     VehicleCables,
+    #[default]
+    TankLiquids,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

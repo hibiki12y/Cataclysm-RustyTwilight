@@ -42,8 +42,13 @@ impl CargoHold<'_> {
 }
 
 impl PartDefinition {
+    pub(super) fn cooler_for(&self, tanks: bool) -> Option<Cooling> {
+        self.cooler()
+            .filter(|_| tanks || !self.flags.contains("FLUIDTANK"))
+    }
+
     pub(in crate::world) fn cooler(&self) -> Option<Cooling> {
-        if !self.flags.contains("CARGO")
+        if !(self.flags.contains("CARGO") || self.flags.contains("FLUIDTANK"))
             || !self.flags.contains("ENABLED_DRAINS_EPOWER")
             || self.flags.contains("PERPETUAL")
             || self.epower >= 0
@@ -73,13 +78,14 @@ impl Vehicle {
         data: &VehicleCatalog,
         kind: Cooling,
         powered: bool,
+        tanks: bool,
     ) -> Result<()> {
         let parts = self
             .parts
             .iter()
             .enumerate()
             .filter_map(|(i, p)| {
-                (p.hp > 0 && data.parts()[&p.part].cooler() == Some(kind)).then_some(i)
+                (p.hp > 0 && data.parts()[&p.part].cooler_for(tanks) == Some(kind)).then_some(i)
             })
             .collect::<Vec<_>>();
         ensure!(!parts.is_empty(), "no working refrigeration unit");
@@ -102,11 +108,12 @@ impl Vehicle {
         data: &VehicleCatalog,
         part: usize,
         powered: bool,
+        tanks: bool,
     ) -> Result<()> {
         ensure!(
             self.parts
                 .get(part)
-                .is_some_and(|p| p.hp > 0 && data.parts()[&p.part].cooler().is_some()),
+                .is_some_and(|p| p.hp > 0 && data.parts()[&p.part].cooler_for(tanks).is_some()),
             "no working cooler at this mount"
         );
         if !self.cooling_parts.remove(&part) {
@@ -287,9 +294,12 @@ impl World<'_> {
             v.cooling_parts.iter().all(|&i| {
                 powered
                     && v.folded_item.is_none()
-                    && v.parts
-                        .get(i)
-                        .is_some_and(|p| p.hp > 0 && data.parts()[&p.part].cooler().is_some())
+                    && v.parts.get(i).is_some_and(|p| {
+                        p.hp > 0
+                            && data.parts()[&p.part]
+                                .cooler_for(self.tank_liquids_enabled())
+                                .is_some()
+                    })
             }),
             "invalid active vehicle cooler"
         );
@@ -309,5 +319,50 @@ impl World<'_> {
             );
         }
         Ok(())
+    }
+}
+
+/// An individual switch can control a cargo compartment or a liquid tank.
+/// Keep the physical part index even when an appliance breaks.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct CoolingUnit<'a> {
+    pub part: usize,
+    pub name: &'a str,
+    pub cooling: Cooling,
+    pub working: bool,
+    pub enabled: bool,
+    pub watts: u32,
+    pub temperature: FoodTemperature,
+}
+
+impl World<'_> {
+    /// Return switches in mount order without treating a tank as cargo space.
+    pub fn vehicle_coolers(&self, id: u32) -> Vec<CoolingUnit<'_>> {
+        let Some(v) = self
+            .vehicle(id)
+            .filter(|v| self.vehicle_refrigeration_enabled() && v.folded_item.is_none())
+        else {
+            return Vec::new();
+        };
+        let data = &self.fleet.as_ref().expect("fleet").data;
+        let tanks = self.tank_liquids_enabled();
+        v.parts
+            .iter()
+            .enumerate()
+            .filter_map(|(part, mount)| {
+                let def = &data.parts()[&mount.part];
+                let cooling = def.cooler_for(tanks)?;
+                let enabled = v.cooling_parts.contains(&part);
+                Some(CoolingUnit {
+                    part,
+                    name: &mount.part,
+                    cooling,
+                    working: mount.hp > 0,
+                    enabled,
+                    watts: def.epower.unsigned_abs(),
+                    temperature: self.compartment_temperature(v, part, enabled),
+                })
+            })
+            .collect()
     }
 }

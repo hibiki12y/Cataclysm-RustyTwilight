@@ -120,6 +120,55 @@ impl World<'_> {
         self.capacity_for(container, liquid).unwrap_or(0)
     }
 
+    /// A tank is an external source. Check the whole increase in mass and
+    /// pocket volume, including charge-stack rounding and flexible vessels.
+    pub(in crate::world) fn tank_vessel_room(
+        &self,
+        host: ItemInstance,
+        kind: Item,
+        load: crate::Load,
+    ) -> u16 {
+        let limit = self.remaining_charges(host.id, kind);
+        if limit == 0 || host.position.is_some() {
+            return limit;
+        }
+        let restricted = self.weapon_instance() == Some(host.id) && self.hands_restricted();
+        if !restricted && !self.limited_inventory() {
+            return limit;
+        }
+        let current = self.contents(host.id).map_or(0, |s| s.charges);
+        let (weight, volume) = self.dimensions(host);
+        let fits = |n| {
+            let prospective = LiquidStack {
+                id: 0,
+                kind,
+                charges: current + n,
+                poison: 0,
+            };
+            let (w, v) =
+                self.physical_dimensions(host.id, host.kind, host.count, Some(prospective));
+            (!restricted || !self.needs_two_hands(host, w))
+                && (!self.limited_inventory()
+                    || ((w <= weight || load.can_lift(w - weight, self.dangerous_pickups))
+                        && (host.equipped
+                            || v.saturating_sub(volume)
+                                <= load.storage_ml.saturating_sub(load.volume_ml))))
+        };
+        if fits(limit) {
+            return limit;
+        }
+        let (mut low, mut high) = (0, limit);
+        while high - low > 1 {
+            let mid = low + (high - low) / 2;
+            if fits(mid) {
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        low
+    }
+
     /// Initialize an empty vessel on the map. Gameplay transfers use Action::Pour.
     pub fn place_liquid(&mut self, container: u64, liquid: Item, charges: u16) -> Result<u64> {
         let host = self

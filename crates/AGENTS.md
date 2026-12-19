@@ -590,9 +590,15 @@
 - Test vehicle arrows by sending real terminal keys. On the drive screen
   the up arrow must leave the freezer, power and clock unchanged. In a
   component list both vertical arrows still select rows.
+- With water quality disabled, try both transfer directions with poison
+  at each end. Keep a clean bottle available and verify refused transfers
+  preserve the liquid quantities and clock.
 - For a BN import round trip through a screen, prepare the mission,
   activate the imported compatibility data and then activate the start
   before creating the session. The checkpoint needs the original input.
 - Test an imported power network by changing a cable endpoint and a
   single joule of the initial battery state. Reload must reject each edit
   even if the current network can still supply the same consumers.
+- For tank spoilage, split a wait at a minute when the temperature
+  changes. Compare with a single wait, reject a rolled-back rot clock
+  and preserve the native zero rot timestamp on stable fuel.

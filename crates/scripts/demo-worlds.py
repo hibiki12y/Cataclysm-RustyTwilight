@@ -258,6 +258,71 @@ def cable_bikes(world):
     submap(world, terrain=[["t_pavement", 144]], vehicles=bikes)
 
 
+def tank_part(name, base, **extra):
+    return dict(id=name, base=base, mount_dx=0, mount_dy=0, **extra)
+
+
+def tank_milk(world):
+    """Two refrigerated tanks start alike. Only the southern one can stay on."""
+    last_check = 7_905_600
+    character(
+        world / "test.sav",
+        (2405, 2405, -1),
+        turn=last_check + 600,
+        worn=[item("backpack")],
+        inv=[item("hose"), item("bottle_plastic")],
+    )
+
+    vehicles = []
+    for name, y, charge in [("North", 4, 1), ("South", 6, 100)]:
+        milk = item("milk", charges=12, active=True, rot=90, last_rot_check=last_check)
+        battery = item("storage_battery", item("battery", charges=charge))
+        vehicles.append(
+            dict(
+                type="none",
+                name=name,
+                posx=5,
+                posy=y,
+                faceDir=0,
+                parts=[
+                    tank_part("frame_vertical", item("frame")),
+                    tank_part("fridgetank", item("fridgetank", milk), enabled=True),
+                    tank_part("storage_battery", battery),
+                ],
+            )
+        )
+    # The underground garage stays at 42 + 22 °F (18 °C) irrespective of weather.
+    submap(world, z=-1, temperature=22, vehicles=vehicles)
+
+
+def tank_water(world):
+    """Pour and siphon between three batches of water with different poison values."""
+    character(
+        world / "test.sav",
+        (2405, 2405, 0),
+        turn=7_905_600,
+        worn=[item("backpack")],
+        inv=[
+            item("hose"),
+            item("jug_plastic", item("water", charges=8, poison=4)),
+            item("jug_plastic", item("water", charges=2, poison=2)),
+        ],
+    )
+    tank = item("jerrycan", item("water", charges=12, poison=1))
+    vehicle = dict(
+        type="none",
+        name="Cistern",
+        posx=5,
+        posy=4,
+        faceDir=0,
+        parts=[
+            tank_part("frame_vertical", item("frame")),
+            tank_part("tank_small", tank),
+        ],
+    )
+    submap(world, vehicles=[vehicle])
+
+
 def transport_border(world, *, bike):
     """A saddle on the surface or a powered bicycle and follower underground."""
     z = -1 if bike else 0
@@ -1277,6 +1342,8 @@ def main():
         transport_border(dest / "horse_border", bike=False)
         transport_border(dest / "bike_border", bike=True)
         cable_bikes(dest / "cables")
+        tank_milk(dest / "tank_milk")
+        tank_water(dest / "tank_water")
         occupied_bike(dest / "driver", driving=True)
         occupied_bike(dest / "passenger", driving=False)
     except OSError as error:

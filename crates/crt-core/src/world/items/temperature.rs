@@ -182,6 +182,9 @@ impl World<'_> {
     /// interval, before weather and grid updates switch to the next minute.
     pub(in crate::world) fn advance_food_temperature(&mut self, start: u64) {
         let Some(mut clock) = self.items.food_clock.take() else {
+            // A tank has its own absolute rot clock. Vehicles without
+            // cargo refrigeration still age the contents of their tanks.
+            self.advance_tank_liquids(start, &Default::default());
             return;
         };
         let moves = i128::from(self.elapsed_moves - start);
@@ -213,6 +216,7 @@ impl World<'_> {
         } else {
             Default::default()
         };
+        self.advance_tank_liquids(start, &outages);
         let mut cargo = Vec::new();
         for v in self.vehicles().filter(|v| !v.cargo.is_empty()) {
             if refrigerated {

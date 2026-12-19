@@ -440,6 +440,7 @@ fn native_wheel_data_and_legacy_explosion_values() {
         offset: [0, 0],
         fuel: None,
         charges: 0,
+        liquid: None,
     };
     damage(&mut part, armor, 33, armor.bullet_resist);
     assert_eq!(part.hp, armor.durability);
@@ -469,6 +470,7 @@ fn trap_proof_is_local_and_requires_a_working_part() {
             hp: if active { def.durability } else { 0 },
             fuel: None,
             charges: 0,
+            liquid: None,
         });
         start(&mut w);
         drive(&mut w, 1);

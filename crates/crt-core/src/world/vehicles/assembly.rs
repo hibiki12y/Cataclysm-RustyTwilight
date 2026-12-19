@@ -142,6 +142,7 @@ impl World<'_> {
                 hp: d.durability,
                 fuel: None,
                 charges: 0,
+                liquid: None,
             }],
         };
         next.fleet

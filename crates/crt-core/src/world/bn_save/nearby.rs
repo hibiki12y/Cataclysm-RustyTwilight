@@ -459,6 +459,7 @@ impl BnSave {
             .position
             .context("BN world import requires player.abs_pos")?;
         let mut inventory = Inventory {
+            turn: save.turn,
             native_world: true,
             data,
             warnings: &mut save.warnings,
@@ -526,6 +527,9 @@ impl BnSave {
         }
         if save.has_vehicle_cables() {
             preview.enable_vehicle_cables()?;
+        }
+        if save.has_tank_liquids() {
+            preview.enable_tank_liquids()?;
         }
         save.populate_nearby(&mut preview)?;
         Ok(save)

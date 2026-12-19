@@ -124,7 +124,16 @@ impl World<'_> {
         } else {
             MINUTE
         };
-        moves.min((tick - self.elapsed_moves % tick) as u32)
+        let moves = moves.min((tick - self.elapsed_moves % tick) as u32);
+        // An imported clock can start midway through a forecast minute.
+        // Sample the new temperature before a tank check in the next
+        // minute without advancing fields or body exposure prematurely.
+        if self.tank_liquids_enabled() {
+            if let Some(next) = e.calendar.next_tick(self.elapsed_moves, 60) {
+                return (next - self.elapsed_moves).min(u64::from(moves)) as u32;
+            }
+        }
+        moves
     }
 
     pub(super) fn advance_environment(&mut self, start: u64) {

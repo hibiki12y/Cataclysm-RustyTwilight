@@ -42,6 +42,10 @@ mod travel;
 mod tuition;
 #[path = "bn_world/vehicle_cables.rs"]
 mod vehicle_cables;
+#[path = "bn_world/vehicle_tank_state.rs"]
+mod vehicle_tank_state;
+#[path = "bn_world/vehicle_tank_transfer.rs"]
+mod vehicle_tank_transfer;
 
 const MAP: &str = "maps/-1.-1.0/-1.-1.0.map";
 struct Files(PathBuf);

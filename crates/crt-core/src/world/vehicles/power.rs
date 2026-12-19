@@ -106,7 +106,7 @@ impl Vehicle {
                 {
                     let n = charges.min(part.charges);
                     charges -= n;
-                    part.charges -= n;
+                    part.remove_charges(n);
                     if charges == 0 {
                         break;
                     }
@@ -149,6 +149,7 @@ impl Vehicle {
         );
         let wanted = u32::from(amount.min(liquid.charges));
         let mut left = wanted;
+        let incoming = world.vessel_tank_liquid(item);
         for part in &mut self.parts {
             if left == 0 {
                 break;
@@ -156,11 +157,24 @@ impl Vehicle {
             if part.hp == 0 || (part.charges != 0 && part.fuel.as_deref() != Some(fuel)) {
                 continue;
             }
-            let capacity = tank_capacity(world.map.catalog(), &data.parts()[&part.part], fuel);
+            let def = &data.parts()[&part.part];
+            if world.tank_liquids_enabled() && !def.accepts_liquid(fuel) {
+                continue;
+            }
+            let capacity = tank_capacity(world.map.catalog(), def, fuel);
             let transfer = left.min(capacity.saturating_sub(part.charges));
             if transfer > 0 {
-                part.fuel = Some(fuel.into());
-                part.charges += transfer;
+                if world.tank_liquids_enabled() {
+                    part.receive(
+                        fuel,
+                        transfer,
+                        u32::from(liquid.charges) - (wanted - left),
+                        incoming,
+                    );
+                } else {
+                    part.fuel = Some(fuel.into());
+                    part.charges += transfer;
+                }
                 left -= transfer;
             }
         }

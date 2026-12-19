@@ -3,7 +3,7 @@
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
-    vehicles::{CargoHold, Cooling, Vehicle, VehicleAction, VehicleWork},
+    vehicles::{Cooling, CoolingUnit, Vehicle, VehicleAction, VehicleWork},
     Direction, ItemInstance, World,
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,7 @@ pub enum VehicleInput {
     Store,
     Take,
     Refuel,
+    Tanks,
     Charge,
     Discharge,
     Cables,
@@ -41,6 +42,7 @@ impl VehicleInput {
             Store => 'o',
             Take => 't',
             Refuel => 'f',
+            Tanks => '-',
             Charge => 'c',
             Discharge => 'u',
             Cables => '=',
@@ -70,7 +72,10 @@ impl VehicleInput {
         matches!(self, Self::Build | Self::Unfold)
     }
     pub fn transfer(self) -> bool {
-        matches!(self, Self::Refuel | Self::Charge | Self::Discharge)
+        self.liquid_transfer() || matches!(self, Self::Charge | Self::Discharge)
+    }
+    fn liquid_transfer(self) -> bool {
+        matches!(self, Self::Refuel | Self::Tanks)
     }
 }
 
@@ -79,6 +84,15 @@ impl VehicleInput {
 pub struct CableFeedback {
     pub other: u32,
     pub item: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TankFeedback {
+    /// Zero-based index in the original vehicle part order.
+    pub part: usize,
+    pub item: u64,
+    pub drain: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -97,9 +111,54 @@ pub struct VehicleFeedback {
     /// The far vehicle and the physical cable used by the last action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cable: Option<CableFeedback>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tank: Option<TankFeedback>,
 }
 
 impl VehicleFeedback {
+    pub(crate) fn valid_tank(self, world: &World, v: &Vehicle) -> bool {
+        let Some(tank) = self.tank else {
+            return self.input != VehicleInput::Tanks;
+        };
+        if self.input != VehicleInput::Tanks
+            || !world.tank_liquids_enabled()
+            || !(1..=u32::from(u16::MAX)).contains(&self.transferred)
+            || !VehicleMenu::tanks(world, v).contains(&tank.part)
+        {
+            return false;
+        }
+        let part = &v.parts[tank.part];
+        let stack = world.contents(tank.item);
+        if tank.drain {
+            return stack.is_some_and(|s| {
+                u32::from(s.charges) >= self.transferred
+                    && (part.charges == 0 || part.fuel.as_deref() == Some(world.item_id(s.kind)))
+            });
+        }
+        // A factory seal may have opened during the pour. The same
+        // physical vessel must still fit the reported original contents.
+        let Some(slot) = world
+            .instance(tank.item)
+            .and_then(|i| world.item_definition(i.kind))
+            .and_then(|d| d.container)
+            .filter(|slot| slot.watertight)
+        else {
+            return false;
+        };
+        let Some(liquid) = part
+            .fuel
+            .as_deref()
+            .and_then(|name| world.map().catalog().item_definition(name))
+        else {
+            return false;
+        };
+        part.charges >= self.transferred
+            && !stack.is_some_and(|s| world.item_id(s.kind) != liquid.id)
+            && (self.transferred as u16)
+                .checked_add(stack.map_or(0, |s| s.charges))
+                .is_some_and(|n| liquid.volume_for(n) <= slot.capacity_ml)
+    }
+
     pub(crate) fn valid_cable(self, world: &World) -> bool {
         let Some(cable) = self.cable else {
             return self.input != VehicleInput::Cables;
@@ -168,12 +227,26 @@ impl VehicleMenu {
             .collect()
     }
 
-    /// Include broken units so a failure never renumbers the next working one.
-    pub fn coolers<'a>(world: &'a World, id: u32) -> impl Iterator<Item = CargoHold<'a>> {
-        world
-            .cargo_holds(id)
-            .into_iter()
-            .filter(|hold| hold.cooling.is_some())
+    pub fn coolers<'a>(world: &'a World, id: u32) -> impl Iterator<Item = CoolingUnit<'a>> {
+        world.vehicle_coolers(id).into_iter()
+    }
+
+    /// Include empty and broken tanks even when no vessel is available.
+    pub(crate) fn tanks(world: &World, v: &Vehicle) -> Vec<usize> {
+        let Ok(data) = world.map().catalog().vehicle_catalog() else {
+            return Vec::new();
+        };
+        v.parts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                data.parts()
+                    .get(&p.part)?
+                    .flags
+                    .contains("FLUIDTANK")
+                    .then_some(i)
+            })
+            .collect()
     }
 
     pub fn items(&self, world: &World, v: &Vehicle) -> Vec<ItemInstance> {
@@ -228,6 +301,8 @@ impl VehicleMenu {
         };
         if self.input.work() {
             v.parts.len()
+        } else if self.input == VehicleInput::Tanks {
+            world.vehicle_tank_options(v.id).len()
         } else if self.input == VehicleInput::Cables {
             world.vehicle_cable_options(v.id).len()
         } else if self.input == VehicleInput::Coolers {
@@ -261,6 +336,9 @@ impl VehicleMenu {
         } else if v.is_none() {
             return vehicles.is_empty() && *self == Self::default();
         }
+        if self.input == VehicleInput::Tanks && !world.tank_liquids_enabled() {
+            return false;
+        }
         if self.input == VehicleInput::Cables && !world.vehicle_cables_enabled() {
             return false;
         }
@@ -280,7 +358,7 @@ impl VehicleMenu {
         self.index < count.max(1)
             && (!self.typing || (count > 0 && self.amount.is_none() && !self.editing))
             && (self.amount.is_none() || (count > 0 && self.input.transfer()))
-            && (self.input != VehicleInput::Refuel
+            && (!self.input.liquid_transfer()
                 || self.amount.unwrap_or_default() <= u32::from(u16::MAX))
             && (matches!(self.input, VehicleInput::Install | VehicleInput::Extend)
                 || (self.part.is_empty() && !self.editing))
@@ -307,7 +385,7 @@ impl VehicleMenu {
                 .and_then(|a| a.checked_add(d))
                 .context("transfer amount too large")?;
             ensure!(
-                n > 0 && (self.input != VehicleInput::Refuel || n <= u32::from(u16::MAX)),
+                n > 0 && (!self.input.liquid_transfer() || n <= u32::from(u16::MAX)),
                 "invalid transfer amount"
             );
             self.amount = Some(n);
@@ -383,6 +461,7 @@ impl Mission<'_> {
         use VehicleInput::*;
         let mut cooler = None;
         let mut cable = None;
+        let mut tank = None;
         let (id, report) = if menu.input.independent() {
             let at = self
                 .world
@@ -417,6 +496,25 @@ impl Mission<'_> {
             let id = v.id;
             let report = if menu.input == Fold {
                 self.world.fold_vehicle(id)?
+            } else if menu.input == Tanks {
+                let option = self
+                    .world
+                    .vehicle_tank_options(id)
+                    .into_iter()
+                    .nth(menu.index)
+                    .context("no compatible tank and vessel")?;
+                let amount = menu
+                    .amount
+                    .map(u16::try_from)
+                    .transpose()?
+                    .unwrap_or(option.available);
+                ensure!(amount > 0, "enter an amount");
+                tank = Some(TankFeedback {
+                    part: option.part,
+                    item: option.item,
+                    drain: option.drain,
+                });
+                self.world.vehicle_tank_action(id, option, amount)?
             } else if menu.input == Cables {
                 let option = self
                     .world
@@ -562,6 +660,7 @@ impl Mission<'_> {
             produced: report.produced.len(),
             cooler,
             cable,
+            tank,
         });
         self.last = None;
         if self.world.hp() == 0 {
@@ -611,6 +710,18 @@ impl Session<'_> {
             if world.vehicle_refrigeration_enabled() {
                 info["holds"] = json!(world.cargo_holds(v.id));
             }
+            if menu.input == VehicleInput::Tanks {
+                let options = world.vehicle_tank_options(v.id);
+                info["rows"] = json!(options.len());
+                info["tank_options"] = json!(options);
+                info["tanks"] =
+                    json!(VehicleMenu::tanks(world, v).into_iter().map(|i|{
+                    let part=&v.parts[i];
+                    json!({"part":i, "name":part.part, "fuel":part.fuel, "charges":part.charges,
+                        "liquid":part.liquid, "temperature":world.tank_temperature(v.id,i)})
+                }).collect::<Vec<_>>());
+                return info;
+            }
             if menu.input == VehicleInput::Cables {
                 let options = world.vehicle_cable_options(v.id);
                 info["rows"] = json!(options.len());
@@ -621,9 +732,11 @@ impl Session<'_> {
             if menu.input.work() {
                 info["mount"] = json!(v.parts.get(menu.index));
             } else if menu.input == VehicleInput::Coolers {
-                info["cooler"] = json!(VehicleMenu::coolers(world, v.id)
-                    .nth(menu.index)
-                    .map(|h| h.part));
+                let units = world.vehicle_coolers(v.id);
+                info["cooler"] = json!(units.get(menu.index).map(|h| h.part));
+                if world.tank_liquids_enabled() {
+                    info["coolers"] = json!(units);
+                }
             } else if menu.input != VehicleInput::Drive {
                 info["items"] = json!(menu
                     .items(world, v)
@@ -749,6 +862,7 @@ impl Session<'_> {
                 menu.editing = true;
                 menu.typing = false;
             }
+            '-' if world.tank_liquids_enabled() && v.is_some() => menu.select(Tanks),
             '=' if world.vehicle_cables_enabled() && v.is_some() => menu.select(Cables),
             'j' if menu.input == Drive => {
                 let id = v.context("no vehicle nearby")?.id;

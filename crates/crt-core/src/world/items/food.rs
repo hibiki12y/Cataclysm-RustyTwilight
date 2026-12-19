@@ -210,7 +210,10 @@ impl World<'_> {
         let Some(item) = self.instance(id) else {
             return Outcome::Blocked;
         };
-        if self.hp == 0 || item.position.is_some_and(|p| !self.can_access_items(p)) {
+        if self.hp == 0
+            || item.position.is_some_and(|p| !self.can_access_items(p))
+            || !self.water_sources_enabled() && self.contents(id).is_some_and(|s| s.poison > 0)
+        {
             return Outcome::Blocked;
         }
         let Some(food) = self.food(id) else {

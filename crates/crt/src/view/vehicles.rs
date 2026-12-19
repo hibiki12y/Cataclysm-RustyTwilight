@@ -23,6 +23,7 @@ impl Language {
             Discharge => self.text("차량 충전", "Discharge cell"),
             Cables => self.text("전력 케이블", "Power cables"),
             Refuel => self.text("주유", "Refuel"),
+            Tanks => self.text("액체 탱크", "Liquid tanks"),
             Repair => self.text("수리", "Repair"),
             Remove => self.text("분리", "Remove"),
             Install => self.text("설치", "Install"),
@@ -39,6 +40,35 @@ impl Language {
         } else {
             &v.prototype
         }
+    }
+
+    fn tank_status(self, world: &World, v: &Vehicle, index: usize) -> String {
+        let part = &v.parts[index];
+        let kind = if part.hp == 0 {
+            self.text("고장", "broken")
+        } else if part.charges == 0 {
+            self.text("비어 있음", "empty")
+        } else {
+            part.fuel.as_deref().unwrap_or("?")
+        };
+        let mut status = format!(
+            "{} #{}  {kind} ×{}   {}°C",
+            self.text("탱크", "Tank"),
+            index + 1,
+            part.charges,
+            world
+                .tank_temperature(v.id, index)
+                .expect("listed tank")
+                .temperature_c
+        );
+        if let Some(liquid) = part.liquid {
+            status.push_str(&format!(
+                "   {} {}",
+                self.text("독성", "Poison"),
+                liquid.poison
+            ));
+        }
+        status
     }
 
     fn vehicle_state(self, world: &World, v: &Vehicle) -> String {
@@ -122,6 +152,21 @@ impl View {
                         report.produced,
                         arrow(v.facing),
                         v.speed
+                    ),
+                    width,
+                ));
+            }
+            if let Some(tank) = report.tank {
+                let action = if tank.drain {
+                    tr("탱크에서 꺼냄", "Drained tank")
+                } else {
+                    tr("탱크에 채움", "Filled tank")
+                };
+                return Some(fit_name(
+                    &format!(
+                        "$ {action} #{}   ×{}   {time}s",
+                        tank.part + 1,
+                        report.transferred
                     ),
                     width,
                 ));
@@ -290,6 +335,7 @@ impl View {
         };
         let (used, storage) = world.vehicle_storage(v.id).unwrap_or_default();
         let holds = world.cargo_holds(v.id);
+        let coolers = world.vehicle_coolers(v.id);
         let fuel = v
             .parts
             .iter()
@@ -334,9 +380,7 @@ impl View {
                     self.paint(
                         AMBER,
                         line(
-                            if world.compartment_cooling_enabled()
-                                && holds.iter().any(|h| h.cooling.is_some())
-                            {
+                            if world.compartment_cooling_enabled() && !coolers.is_empty() {
                                 tr(
                                     "B 승하차  E 시동  L 조명  J 냉장·냉동",
                                     "B board/exit  E engine  L lights  J coolers",
@@ -361,10 +405,17 @@ impl View {
             }
             lines.extend([
                 rule.clone(),
-                line(tr(
-                    "O 싣기   T 꺼내기   F 주유",
-                    "O store   T retrieve   F refuel",
-                )),
+                line(if world.tank_liquids_enabled() {
+                    tr(
+                        "O 싣기   T 꺼내기   F 주유   - 탱크",
+                        "O store   T retrieve   F refuel   - tanks",
+                    )
+                } else {
+                    tr(
+                        "O 싣기   T 꺼내기   F 주유",
+                        "O store   T retrieve   F refuel",
+                    )
+                }),
                 line(if world.vehicle_cables_enabled() {
                     tr(
                         "C 차량 → 전지   U 전지 → 차량   = 케이블",
@@ -387,7 +438,7 @@ impl View {
                 (Cooling::Fridge, tr("Y 냉장", "Y fridge")),
                 (Cooling::Freezer, tr("K 냉동", "K freezer")),
             ] {
-                let mut units = holds.iter().filter(|h| h.cooling == Some(kind));
+                let mut units = coolers.iter().filter(|h| h.cooling == kind);
                 let watts: u64 = units
                     .clone()
                     .filter(|h| h.working)
@@ -446,7 +497,8 @@ impl View {
                     tr("거리/한계 (칸)", "distance/range (tiles)")
                 )));
             }
-            let page = usize::from(rows.saturating_sub(15)).max(1);
+            let reserve = if menu.input == Tanks { 18 } else { 15 };
+            let page = usize::from(rows.saturating_sub(reserve)).max(1);
             let start = menu.index / page * page;
             let mut row = |i: usize, text: String| {
                 let (marker, color) = if i == menu.index {
@@ -456,7 +508,82 @@ impl View {
                 };
                 lines.push(self.paint(color, line(&format!("{marker} {}   {text}", i + 1))));
             };
-            if menu.input == Cables {
+            if menu.input == Tanks {
+                let options = world.vehicle_tank_options(v.id);
+                empty_transfer = options.is_empty();
+                for (i, choice) in options.iter().enumerate().skip(start).take(page) {
+                    let action = if choice.drain {
+                        tr("꺼내기", "Drain")
+                    } else {
+                        tr("채우기", "Fill")
+                    };
+                    let arrow = if choice.drain { '→' } else { '←' };
+                    row(
+                        i,
+                        format!(
+                            "{action} #{} {arrow} #{}  {} ×{}",
+                            choice.part + 1,
+                            choice.item,
+                            choice.liquid,
+                            choice.available
+                        ),
+                    );
+                }
+                if let Some(choice) = options.get(menu.index) {
+                    let part = &v.parts[choice.part];
+                    lines.push(line(&lang.tank_status(world, v, choice.part)));
+                    if let Some(liquid) = part.liquid {
+                        lines.push(line(&format!(
+                            "{} {}s   {} {}s",
+                            tr("부패", "Rot"),
+                            liquid.rot_seconds,
+                            tr("점검", "Checked"),
+                            liquid.last_rot_check
+                        )));
+                    }
+                    if let Some(item) = world.instance(choice.item) {
+                        let place = if item.position.is_some() {
+                            tr("바닥", "ground")
+                        } else {
+                            tr("소지", "carried")
+                        };
+                        let contents = world.contents(item.id);
+                        let count = contents.map_or(0, |stack| stack.charges);
+                        let poison = contents
+                            .filter(|stack| stack.poison > 0)
+                            .map(|stack| format!("  {} {}", tr("독성", "Poison"), stack.poison))
+                            .unwrap_or_default();
+                        lines.push(line(&format!(
+                            "{} #{}   {place}{poison}  {} ×{count}",
+                            tr("용기", "Vessel"),
+                            item.id,
+                            world.item_id(item.kind)
+                        )));
+                    }
+                } else {
+                    let tanks = VehicleMenu::tanks(world, v);
+                    lines.push(line(if tanks.is_empty() {
+                        tr(
+                            "차량에 액체 탱크가 없습니다.",
+                            "No liquid tanks on this vehicle.",
+                        )
+                    } else {
+                        tr(
+                            "옮길 수 있는 용기와 탱크가 없습니다.",
+                            "No compatible tank and vessel in reach.",
+                        )
+                    }));
+                    if !tanks.is_empty() {
+                        lines.push(line(tr(
+                            "꺼내려면 호스가 필요합니다.",
+                            "Draining a tank requires a hose.",
+                        )));
+                    }
+                    for index in tanks.into_iter().take(page) {
+                        lines.push(line(&lang.tank_status(world, v, index)));
+                    }
+                }
+            } else if menu.input == Cables {
                 let options = world.vehicle_cable_options(v.id);
                 empty_transfer = options.is_empty();
                 for (i, choice) in options.iter().enumerate().skip(start).take(page) {
@@ -494,13 +621,7 @@ impl View {
                     )));
                 }
             } else if menu.input == Coolers {
-                for (i, h) in holds
-                    .iter()
-                    .filter(|h| h.cooling.is_some())
-                    .enumerate()
-                    .skip(start)
-                    .take(page)
-                {
+                for (i, h) in coolers.iter().enumerate().skip(start).take(page) {
                     let status = if !h.working {
                         tr("고장", "broken")
                     } else if h.enabled {

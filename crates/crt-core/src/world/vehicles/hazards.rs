@@ -119,6 +119,7 @@ fn damage(part: &mut VehiclePart, def: &PartDefinition, amount: u16, resist: u16
     part.hp = part.hp.saturating_sub(amount.saturating_sub(resist));
     if part.hp == 0 {
         part.charges = 0;
+        part.liquid = None;
     }
 }
 
@@ -235,6 +236,7 @@ impl World<'_> {
                 part.hp = part.hp.saturating_sub(action.damage);
                 if part.hp == 0 {
                     part.charges = 0;
+                    part.liquid = None;
                 }
             }
             let after = v.parts[index].hp;

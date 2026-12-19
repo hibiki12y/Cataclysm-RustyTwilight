@@ -1,6 +1,7 @@
 //! Rebuild physical mounts, not a new roll of the named prototype. Restore
 //! through the fleet validator so saved cargo and every footprint are checked.
 mod cables;
+mod tanks;
 use super::super::{children, count};
 use super::{offset, valid_id, Inventory, Point, StartingItem, World};
 use crate::{
@@ -65,6 +66,8 @@ pub(in crate::world::bn_save) struct Parked {
     cargo_parts: Vec<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cooling_parts: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tank_cooling: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) identity: Option<VehicleIdentity>,
 }
@@ -119,6 +122,7 @@ impl RawVehicle {
             cargo: vec![],
             cargo_parts: vec![],
             cooling_parts: vec![],
+            tank_cooling: vec![],
         };
         for p in self.parts {
             let def = data
@@ -165,6 +169,7 @@ impl RawVehicle {
                 hp,
                 fuel: None,
                 charges: 0,
+                liquid: None,
             };
             let contents = children(&p.base)?;
             if def.flags.contains("POWER_TRANSFER") {
@@ -226,6 +231,7 @@ impl RawVehicle {
                             .to_owned(),
                     );
                     part.charges = count(fuel)?.context("missing BN fuel amount")?;
+                    part.liquid = tanks::read(fuel, inventory)?;
                 } else {
                     ensure!(contents.is_empty(), "multiple BN vehicle fuels");
                 }
@@ -243,7 +249,11 @@ impl RawVehicle {
                     .push((index, p.passenger_id, p.z_offset));
             }
             if p.enabled && hp > 0 && def.cooler().is_some() {
-                result.cooling_parts.push(index);
+                if def.flags.contains("FLUIDTANK") {
+                    result.tank_cooling.push(index);
+                } else {
+                    result.cooling_parts.push(index);
+                }
             }
             for item in &p.items {
                 result.cargo.push(inventory.item(item, None, 0)?);
@@ -285,6 +295,7 @@ impl Parked {
         Ok(())
     }
     pub(super) fn materialize(&self, world: &mut World<'_>, id: u32) -> Result<Vehicle> {
+        self.validate_tank_switches(world)?;
         let mut cargo_parts = Vec::new();
         let mut cooling_parts = Default::default();
         let cargo = if world.vehicle_refrigeration_enabled() {
@@ -293,7 +304,7 @@ impl Parked {
                 "missing original cargo mounts"
             );
             if self.battery_j > 0 {
-                cooling_parts = self.cooling_parts.iter().copied().collect();
+                cooling_parts = self.enabled_coolers().collect();
             }
             let mut cargo = Vec::new();
             for (gear, &index) in self.cargo.iter().zip(&self.cargo_parts) {

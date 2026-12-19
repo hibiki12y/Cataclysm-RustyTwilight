@@ -149,6 +149,7 @@ impl MissionState {
                         || (!report.collision && report.moved == 0))
                     && (report.input.transfer() || report.transferred == 0)
                     && report.valid_cable(&game.world)
+                    && report.valid_tank(&game.world, v)
                     && (report.produced == 0
                         || match report.input {
                             // Clips come off before the first sweep. An impact

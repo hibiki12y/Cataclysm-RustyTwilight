@@ -11,9 +11,13 @@ mod network;
 mod place;
 mod power;
 mod refrigeration;
-pub use refrigeration::{CargoHold, Cooling};
+pub use refrigeration::{CargoHold, Cooling, CoolingUnit};
 mod riders;
 mod save;
+mod tanks;
+pub use tanks::TankLiquid;
+mod transfer;
+pub use transfer::TankOption;
 mod travel;
 mod vision;
 pub(super) use vision::VehicleSight;
@@ -49,6 +53,12 @@ pub struct VehiclePart {
     pub hp: u16,
     pub fuel: Option<String>,
     pub charges: u32,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub liquid: Option<TankLiquid>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -101,6 +111,8 @@ pub(super) struct State {
     compartment_cooling: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cables: Option<cables::Cables>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tank_liquids: bool,
     vehicles: Vec<Vehicle>,
     boarded: Option<u32>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -383,6 +395,9 @@ impl World<'_> {
                 hp: def.durability,
                 fuel: fuel.map(str::to_owned),
                 charges: charges as u32,
+                liquid: fuel
+                    .filter(|_| charges != 0 && fleet.state.tank_liquids)
+                    .and_then(|id| TankLiquid::fresh(self.map.catalog(), id, self.tank_turn())),
             });
         }
         vehicle.battery_j =

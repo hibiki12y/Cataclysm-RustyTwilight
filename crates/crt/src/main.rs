@@ -172,6 +172,9 @@ const HELP: &str =
                    J lists individual coolers. Choose a row and press . to switch it.
                    $= shows power cables for parked vehicles. Choose a row with J/K
                    or a number, then press . to connect or recover a jumper cable.
+                   $- lists transfers between vehicle tanks and nearby vessels.
+                   Choose a row, optionally enter * and an amount, then press .
+                   Draining a tank requires a hose.
                    O stores cargo (< > to pick a hold), T retrieves it, F refuels,
                    C charges a cell and U charges the vehicle. M repairs, X removes
                    and I installs a part by /id. W/S throttle, A/D steer, 5 brakes.

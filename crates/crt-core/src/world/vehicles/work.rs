@@ -151,9 +151,10 @@ impl World<'_> {
                     hp: def.durability,
                     fuel: None,
                     charges: 0,
+                    liquid: None,
                 };
                 ensure!(v.supports(data, &new, true), "missing support");
-                if let Some(kind) = def.cooler() {
+                if let Some(kind) = def.cooler_for(self.tank_liquids_enabled()) {
                     if v.cooling_parts
                         .iter()
                         .any(|&i| data.parts()[&v.parts[i].part].cooler() == Some(kind))

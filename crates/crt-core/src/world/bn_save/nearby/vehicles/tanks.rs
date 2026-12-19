@@ -1,0 +1,128 @@
+//! A BN fluid tank owns one charge-counted liquid. Only the actual tank
+//! switch can refrigerate it, even if a cargo freezer shares its mount.
+use super::super::BnSave;
+use super::{children, Inventory, Parked, World};
+use crate::vehicles::TankLiquid;
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::Value;
+
+pub(super) fn read(row: &Value, inv: &Inventory<'_>) -> Result<Option<TankLiquid>> {
+    let id = row["typeid"].as_str().context("missing BN tank liquid")?;
+    let item = inv
+        .data
+        .item_definition(id)
+        .context("unknown BN tank liquid")?;
+    ensure!(
+        item.liquid && item.count_by_charges && children(row)?.is_empty(),
+        "invalid BN tank liquid"
+    );
+    let tags = row
+        .get("item_tags")
+        .map(Vec::<String>::deserialize)
+        .transpose()?
+        .unwrap_or_default();
+    ensure!(
+        !tags.iter().any(|s| matches!(
+            s.as_str(),
+            "DIRTY"
+                | "FILTHY"
+                | "HIDDEN_POISON"
+                | "HIDDEN_HALLU"
+                | "RADIOACTIVE"
+                | "NO_INGEST"
+                | "INEDIBLE"
+        )),
+        "unsupported BN tank contamination"
+    );
+    let poison = row
+        .get("poison")
+        .map(u8::deserialize)
+        .transpose()?
+        .unwrap_or(0);
+    let age = row.get("rot").map(u32::deserialize).transpose()?;
+    let check = row
+        .get("last_rot_check")
+        .map(u32::deserialize)
+        .transpose()?;
+    let food = inv.data.item_kind(id).and_then(|k| inv.data.food_stats(k));
+    // Non-food fuel keeps BN's turn-zero default. The writer emits it
+    // when the cataclysm started later, even though the fuel never ages.
+    let inert = food.is_none() && age.unwrap_or(0) == 0 && check.unwrap_or(0) == 0;
+    if poison == 0
+        && (inert
+            || age.is_none() && check.is_none() && !food.is_some_and(|f| f.spoils_seconds > 0))
+    {
+        return Ok(None);
+    }
+    let now = u64::from(inv.turn);
+    let liquid = TankLiquid {
+        poison,
+        rot_seconds: u64::from(age.unwrap_or(0)),
+        last_rot_check: u64::from(check.unwrap_or(inv.turn)),
+    };
+    ensure!(
+        liquid.valid_source(inv.data, id, now),
+        "invalid BN tank poison or food clock"
+    );
+    Ok(Some(liquid))
+}
+
+impl Parked {
+    pub(in crate::world::bn_save::nearby) fn validate_tanks(&self, turn: u32) -> Result<()> {
+        ensure!(
+            self.tank_cooling.windows(2).all(|pair| pair[0] < pair[1])
+                && self
+                    .tank_cooling
+                    .iter()
+                    .all(|i| self.parts.get(*i).is_some_and(|p| p.hp > 0)
+                        && !self.cooling_parts.contains(i))
+                && self
+                    .parts
+                    .iter()
+                    .all(|p| p.liquid.map_or(true, |liquid| p.charges > 0
+                        && p.hp > 0
+                        && p.fuel
+                            .as_deref()
+                            .is_some_and(|name| liquid.valid(name, u64::from(turn))))),
+            "invalid original vehicle tank"
+        );
+        Ok(())
+    }
+
+    pub(super) fn validate_tank_switches(&self, world: &World<'_>) -> Result<()> {
+        if self.tank_cooling.is_empty() && self.cooling_parts.is_empty() {
+            return Ok(());
+        }
+        let data = world.map.catalog().vehicle_catalog()?;
+        ensure!(
+            (self.tank_cooling.is_empty() || world.tank_liquids_enabled())
+                && self.tank_cooling.iter().all(|&index| self
+                    .parts
+                    .get(index)
+                    .and_then(|p| data.parts().get(&p.part))
+                    .is_some_and(|d| d.flags.contains("FLUIDTANK") && d.cooler().is_some()))
+                && self.cooling_parts.iter().all(|&index| self
+                    .parts
+                    .get(index)
+                    .and_then(|p| data.parts().get(&p.part))
+                    .is_some_and(|d| !d.flags.contains("FLUIDTANK"))),
+            "invalid BN tank cooling switch"
+        );
+        Ok(())
+    }
+
+    pub(super) fn enabled_coolers(&self) -> impl Iterator<Item = usize> + '_ {
+        self.cooling_parts.iter().chain(&self.tank_cooling).copied()
+    }
+}
+
+impl BnSave {
+    pub fn has_tank_liquids(&self) -> bool {
+        self.native_areas().any(|a| {
+            a.fleet
+                .iter()
+                .any(|v| !v.tank_cooling.is_empty() || v.parts.iter().any(|p| p.liquid.is_some()))
+        })
+    }
+}

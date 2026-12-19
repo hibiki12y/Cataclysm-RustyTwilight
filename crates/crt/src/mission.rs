@@ -307,6 +307,8 @@ impl Start<'_> {
                         == (self.campaign_rules >= CampaignRules::Radiation)
                     && (self.campaign_rules >= CampaignRules::VehicleCables
                         || !save.has_vehicle_cables())
+                    && (self.campaign_rules >= CampaignRules::TankLiquids
+                        || !save.has_tank_liquids() && !save.has_bottled_poison())
                     && (save.base_speed().is_none()
                         || self.campaign_rules >= CampaignRules::NativeSpeed)
                     && (self.campaign_rules >= CampaignRules::FungalInfection
@@ -702,6 +704,9 @@ impl Start<'_> {
                 }
                 if self.campaign_rules >= CampaignRules::VehicleCables {
                     game.world.enable_vehicle_cables()?;
+                }
+                if self.campaign_rules >= CampaignRules::TankLiquids {
+                    game.world.enable_tank_liquids()?;
                 }
             }
             if self.campaign_rules >= CampaignRules::Community {

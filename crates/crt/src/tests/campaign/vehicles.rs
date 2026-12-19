@@ -1,9 +1,80 @@
 //! Exercise vehicles through ordinary campaign keys and the real checkpoint codec.
 mod cables;
+mod tanks;
 
 use super::*;
 use crate::controls::VehicleInput;
 use crt_core::community::Duty;
+
+use crate::{compat, mission::CampaignRules};
+use crt_core::BnSave;
+use serde_json::{json, Value};
+use std::{
+    fs,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+fn parked_vehicles(
+    rules: CampaignRules,
+    turn: u32,
+    items: Value,
+    vehicles: Value,
+) -> Session<'static> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let (data, maps) = checkout();
+    let root = std::env::temp_dir().join(format!(
+        "crt-parked-vehicles-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
+    let character = json!({"turn":turn,"player":{
+        "id":1,"name":"Kai","abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,
+        "per_max":8,"stamina":8000,"worn":[{"typeid":"backpack"}],"inv":items
+    }});
+    let map = json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_pavement",144]],"vehicles":vehicles}]);
+    let path = root.join("test.sav");
+    fs::write(&path, format!("# version 30\n{character}")).unwrap();
+    fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
+    let save = BnSave::load_world(&path, data).unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let mut game = Start {
+        campaign: true,
+        seed: Some(42),
+        campaign_rules: rules,
+        bn_import: Some(&save),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let setup = compat::Options::default()
+        .setup(data, None, Some(save))
+        .unwrap();
+    compat::activate(&mut game, data, setup, &[]).unwrap();
+    Session::new(game)
+}
+
+fn panel(run: &Session, labels: &[(&str, &str)]) {
+    for (cols, rows) in [(56, 21), (80, 24)] {
+        for language in [Language::Ko, Language::En] {
+            let frame = View {
+                language,
+                color: false,
+            }
+            .frame(run, cols, rows);
+            assert!(frame.lines().count() <= usize::from(rows), "{frame}");
+            assert!(
+                frame.lines().all(|line| line.width() <= usize::from(cols)),
+                "{frame}"
+            );
+            for (ko, en) in labels {
+                assert!(frame.contains(language.text(ko, en)), "{frame}");
+            }
+        }
+    }
+}
 
 /// A blocked transfer still lets the player inspect the vehicle and
 /// go back. Neither the panel nor F1 should offer unavailable commands.

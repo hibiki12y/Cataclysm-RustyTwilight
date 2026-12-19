@@ -186,6 +186,7 @@ fn count(item: &Value) -> Result<Option<u32>> {
         .transpose()
 }
 struct Inventory<'a> {
+    turn: u32,
     native_world: bool,
     data: &'a Catalog,
     warnings: &'a mut BTreeSet<String>,
@@ -196,6 +197,26 @@ fn mission_tag(value: Option<&Value>) -> Result<Option<i32>> {
         -1 => Ok(None),
         n if n > 0 => Ok(Some(n)),
         _ => anyhow::bail!("invalid BN mission tag"),
+    }
+}
+
+impl StartingItem {
+    pub(in crate::world) fn valid_water_poison(&self, strength: u8) -> bool {
+        (1..=super::items::max_water_poison(&self.id)).contains(&strength)
+            && self.count == 1
+            && self.container.is_some()
+            && self
+                .charges
+                .is_some_and(|n| n > 0 && n <= u32::from(u16::MAX))
+            && self.rot_seconds.is_none()
+            && self.contents.is_empty()
+            && self.ammo.is_none()
+            && self.magazine.is_none()
+            && self.gun_mods.is_empty()
+    }
+
+    fn contains_poisoned_water(&self) -> bool {
+        self.water_poison.is_some() || self.contents.iter().any(Self::contains_poisoned_water)
     }
 }
 
@@ -395,10 +416,25 @@ impl Inventory<'_> {
                 "DIRTY" | "FILTHY" | "HIDDEN_POISON" | "HIDDEN_HALLU" | "RADIOACTIVE"
             )
         });
-        ensure!(
-            (!edible && inner.is_empty()) || (poison == 0 && !hazard),
-            "unsafe BN food or medicine cannot be imported: {name}"
-        );
+        let water_limit = super::items::max_water_poison(name);
+        if water_limit > 0 {
+            ensure!(
+                !hazard
+                    && !tags
+                        .iter()
+                        .any(|s| matches!(s.as_str(), "NO_INGEST" | "INEDIBLE"))
+                    && (0..=i32::from(water_limit)).contains(&poison)
+                    && (poison == 0
+                        || depth > 0 && def.liquid && def.count_by_charges && inner.is_empty()),
+                "invalid BN water contamination: {name}"
+            );
+            gear.water_poison = (poison > 0).then_some(poison as u8);
+        } else {
+            ensure!(
+                (!edible && inner.is_empty()) || (poison == 0 && !hazard),
+                "unsafe BN food or medicine cannot be imported: {name}"
+            );
+        }
         if hazard
             || tags
                 .iter()
@@ -784,6 +820,7 @@ impl BnSave {
             }
         }
         let mut inventory = Inventory {
+            turn,
             native_world,
             data,
             warnings: &mut warnings,
@@ -953,6 +990,9 @@ impl BnSave {
                             && item.charges.is_some()
                             && mask.valid())
                         && item
+                            .water_poison
+                            .map_or(true, |n| native && inventory && item.valid_water_poison(n))
+                        && item
                             .rot_seconds
                             .map_or(true, |n| inventory && (1..=i32::MAX as u32).contains(&n))
                         && item
@@ -1119,6 +1159,17 @@ impl BnSave {
             self.native_inventory,
         )
     }
+    pub fn has_bottled_poison(&self) -> bool {
+        let tainted =
+            |items: &[StartingItem]| items.iter().any(StartingItem::contains_poisoned_water);
+        tainted(&self.profile.items)
+            || self.native_areas().any(|area| {
+                area.carried_stacks().any(tainted)
+                    || area.fleet.iter().any(|v| tainted(&v.cargo))
+                    || area.ground.iter().any(|(_, items)| tainted(items))
+            })
+    }
+
     /// Older campaigns had no way to activate or resume a partially spent mask.
     pub fn has_gas_mask_state(&self) -> bool {
         fn contains_mask(items: &[StartingItem]) -> bool {

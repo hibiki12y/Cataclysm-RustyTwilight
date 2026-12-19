@@ -177,6 +177,7 @@ impl World<'_> {
                     &data,
                     kind,
                     next.vehicle_network_charge_j(id).is_some_and(|j| j > 0),
+                    next.tank_liquids_enabled(),
                 )?;
             }
             ToggleCoolingAt(part) => {
@@ -188,6 +189,7 @@ impl World<'_> {
                     &data,
                     part,
                     next.vehicle_network_charge_j(id).is_some_and(|j| j > 0),
+                    next.tank_liquids_enabled(),
                 )?;
             }
             Store(item) | StoreAt { item, .. } => {
@@ -508,6 +510,7 @@ impl Vehicle {
             part.hp = part.hp.saturating_sub(damage);
             if part.hp == 0 {
                 part.charges = 0;
+                part.liquid = None;
             }
         }
         self.speed = 0;

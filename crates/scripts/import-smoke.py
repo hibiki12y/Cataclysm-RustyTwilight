@@ -62,6 +62,8 @@ CASES = {
     "stairs": ("[", "]", []),
     "fitted": ("[", "]", ["--seed", "42"]),
     "cables": ("$=2.$]c1*40", ".$]=1.", ["--seed", "42"]),
+    "tank_milk": ("~2~2~1$-1.$]-1*2", ".$-", ["--seed", "42"]),
+    "tank_water": ("$-2*8", ".$-2*3.", ["--seed", "42"]),
     "driver": ("", "5", ["--seed", "42"]),
     "passenger": ("", "$b", ["--seed", "42"]),
     "trap": ("|6y", ".", ["--seed", "8"]),
@@ -366,6 +368,103 @@ def check_cables(initial, continued):
         and after[cable]["position"] is None
     ):
         raise RuntimeError("vehicle network charge or recovered cable changed")
+
+
+def check_tank_milk(initial, continued):
+    """Move milk after a blackout and resume just before blending both batches."""
+    menu = initial["vehicle"]
+    (option,) = menu["tank_options"]
+    before = {item["id"]: item for item in initial["item_instances"]}
+    after = {item["id"]: item for item in continued["item_instances"]}
+    bottle = before["bottle_plastic"]
+    north, south = initial["vehicles"]
+    source, target = (v["parts"][1] for v in (north, south))
+    final_source, mix = (v["parts"][1] for v in continued["vehicles"])
+    # Both 30 W tanks pass the first 601-second check while refrigerated.
+    # Before the second check the northern 1 kJ battery runs out.
+    cold = 601 * 744 // 3600
+    age = bottle["food"]["age_seconds"]
+    draw, pour = initial["vehicle_report"], continued["vehicle_report"]
+    if not (
+        menu["selected"] == 2
+        and menu["amount"] == option["available"] == 2
+        and draw["tank"] == {"part": 1, "item": bottle["instance"], "drain": True}
+        and pour["tank"] == {"part": 1, "item": bottle["instance"], "drain": False}
+        and draw["transferred"] == pour["transferred"] == 2
+        and draw["moves"] == 100
+        and pour["moves"] == 1000
+        and not option["drain"]
+        and option["item"] == bottle["instance"] == after["bottle_plastic"]["instance"]
+        and bottle["contents"]["id"] == option["liquid"] == "milk"
+        and bottle["contents"]["charges"] == 2
+        and after["bottle_plastic"]["contents"] is None
+        and before["hose"]["instance"] == after["hose"]["instance"]
+        and north["battery_j"] == 0
+        and not north.get("cooling_parts")
+        and south["cooling_parts"] == [1]
+        and south["battery_j"] == 100_000 - 661 * 30
+        and menu["tanks"][0]["temperature"]["temperature_c"] == 2
+        and continued["vehicle"]["tanks"][0]["temperature"]["temperature_c"] == 18
+        and source == final_source
+        and source["charges"] == 10
+        and target["charges"] == 12
+        and mix["charges"] == 14
+        and source["liquid"]["last_rot_check"]
+        == target["liquid"]["last_rot_check"]
+        == 7_905_600 + 2 * 601
+        and source["liquid"]["rot_seconds"] == 90 + cold + 601
+        and target["liquid"]["rot_seconds"] == 90 + 2 * cold
+        and age == source["liquid"]["rot_seconds"] + 1
+        and mix["liquid"]["rot_seconds"]
+        == (12 * target["liquid"]["rot_seconds"] + 2 * age) // 14
+        and continued["vehicles"][1]["battery_j"] == south["battery_j"] - 10 * 30
+    ):
+        raise RuntimeError("vehicle tank cooling, bottle transfer or milk age changed")
+
+
+def check_tank_water(initial, continued):
+    """Each receiving stack keeps its poison when topped up after a reload."""
+    menu = initial["vehicle"]
+    option = menu["tank_options"][menu["index"]]
+    before = {i["instance"]: i for i in initial["item_instances"]}
+    after = {i["instance"]: i for i in continued["item_instances"]}
+    source = option["item"]
+    (target,) = (
+        k for k, i in before.items() if i["id"] == "jug_plastic" and k != source
+    )
+    (hose,) = (k for k, i in before.items() if i["id"] == "hose")
+    pour, draw = before[source]["contents"], before[target]["contents"]
+    filled = after[target]["contents"]
+    tank, mix = (state["vehicles"][0]["parts"][1] for state in (initial, continued))
+    report = continued["vehicle_report"]
+    if not (
+        initial["elapsed_moves"] == 0
+        and menu["amount"] == option["available"] == pour["charges"] == 8
+        and option["part"] == 1
+        and not option["drain"]
+        and before[source]["id"]
+        == after[source]["id"]
+        == after[target]["id"]
+        == "jug_plastic"
+        and after[hose]["id"] == "hose"
+        and after[hose]["position"] is None
+        and option["liquid"] == pour["id"] == draw["id"] == filled["id"] == "water"
+        and pour["poison"] == 4
+        and after[source]["contents"] is None
+        and draw["charges"] == 2
+        and filled["charges"] == 5
+        and draw["instance"] == filled["instance"]
+        and draw["poison"] == filled["poison"] == 2
+        and tank["fuel"] == mix["fuel"] == "water"
+        and tank["charges"] == 12
+        and mix["charges"] == 17
+        and tank["liquid"]["poison"] == mix["liquid"]["poison"] == 1
+        and report["tank"] == {"part": 1, "item": target, "drain": True}
+        and report["transferred"] == 3
+        and report["moves"] == 200
+        and continued["elapsed_moves"] == 1200
+    ):
+        raise RuntimeError("tank or jug lost water, poison or identity during transfer")
 
 
 def check_seats(initial, continued, driving):
@@ -1105,6 +1204,10 @@ def check_world(binary, data, directory, source):
         check_horse_border(initial, continued)
     if name == "cables":
         check_cables(initial, continued)
+    if name == "tank_milk":
+        check_tank_milk(initial, continued)
+    if name == "tank_water":
+        check_tank_water(initial, continued)
     if name in ("driver", "passenger"):
         check_seats(initial, continued, name == "driver")
     if name == "bike_border":

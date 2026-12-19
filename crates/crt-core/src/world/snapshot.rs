@@ -166,12 +166,18 @@ impl<'a> World<'a> {
     pub fn snapshot(&self) -> Result<WorldSnapshot> {
         self.validate_mount()?;
         ensure!(
-            self.radiation_gear == self.radiation_enabled(),
-            "unfinished radiation setup"
+            self.water_sources_enabled()
+                || !self.items.native_inventory
+                || self.contaminated_vessels().is_empty(),
+            "bottled contamination requires water quality rules"
         );
         ensure!(
             self.filter_gear == self.fungal_infections_enabled(),
             "unfinished filter setup"
+        );
+        ensure!(
+            self.radiation_gear == self.radiation_enabled(),
+            "unfinished radiation setup"
         );
         ensure!(
             self.shield_gear == self.equipment_blocks_enabled(),
@@ -426,6 +432,12 @@ impl<'a> World<'a> {
         next.check_surgery_assistants()?;
         next.validate_conjurations()?;
         next.restore_vehicles(s.vehicles.as_ref())?;
+        if s.elapsed_moves == 0 && self.items.native_inventory && self.tank_liquids_enabled() {
+            ensure!(
+                self.contaminated_vessels() == next.contaminated_vessels(),
+                "changed original bottled water contamination"
+            );
+        }
         next.restore_feedback(s)?;
         next.restore_mobility(s.mobility.as_ref())?;
         next.validate_mount()?;

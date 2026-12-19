@@ -239,6 +239,12 @@ impl Outfit {
                 .with_context(|| format!("unknown starting item {id}"))
         };
         let kind = resolve(&gear.id)?;
+        if let Some(poison) = gear.water_poison {
+            ensure!(
+                gear.valid_water_poison(poison),
+                "invalid starting water contamination"
+            );
+        }
         if gear.shield_side.is_some() {
             ensure!(
                 world.shield_gear
@@ -377,6 +383,7 @@ impl Outfit {
                     u16::try_from(uses)?,
                     opened,
                 )?);
+                world.mix_water_poison(host, gear.water_poison.unwrap_or_default());
                 world.items.isolate(host).born_at =
                     -i128::from(gear.rot_seconds.unwrap_or_default())
                         * i128::from(crate::MOVES_PER_TURN);
@@ -392,6 +399,7 @@ impl Outfit {
                         loop {
                             let n = remaining.min(capacity);
                             self.issued.liquids.push(world.place_liquid(host, kind, n)?);
+                            world.mix_water_poison(host, gear.water_poison.unwrap_or_default());
                             if let Some(seconds) = gear.rot_seconds {
                                 world.items.isolate(host).born_at =
                                     -i128::from(seconds) * i128::from(crate::MOVES_PER_TURN);
@@ -410,6 +418,10 @@ impl Outfit {
                     }
                 }
             }
+            ensure!(
+                gear.water_poison.is_none(),
+                "contaminated water requires a vessel"
+            );
             let count = if kind == Item::Bandage {
                 u16::try_from(uses)?
             } else {
@@ -471,7 +483,8 @@ impl Outfit {
                         && part.flags.is_empty()
                         && part.shield_side.is_none()
                         && part.gas_mask.is_none()
-                        && part.rot_seconds.is_none(),
+                        && part.rot_seconds.is_none()
+                        && part.water_poison.is_none(),
                     "invalid nested gun modification"
                 );
                 let holder = world.insert_items(kind, 1, None)?;

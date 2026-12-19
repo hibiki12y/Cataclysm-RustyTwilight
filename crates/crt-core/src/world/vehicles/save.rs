@@ -196,7 +196,10 @@ impl World<'_> {
                 if let Some(fuel) = &p.fuel {
                     let cap = tank_capacity(map.catalog(), d, fuel);
                     ensure!(
-                        cap > 0 && p.charges <= cap && (p.hp > 0 || p.charges == 0),
+                        cap > 0
+                            && p.charges <= cap
+                            && (p.hp > 0 || p.charges == 0)
+                            && (!saved.tank_liquids || p.charges == 0 || d.accepts_liquid(fuel)),
                         "invalid tank contents"
                     );
                 } else {
@@ -234,6 +237,7 @@ impl World<'_> {
             );
         }
         self.validate_vehicle_cables(saved, &mut cargo)?;
+        self.validate_tank_liquids(saved)?;
         ensure!(
             saved
                 .vehicles

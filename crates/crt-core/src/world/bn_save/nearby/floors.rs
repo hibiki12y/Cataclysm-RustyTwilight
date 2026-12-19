@@ -175,6 +175,7 @@ impl BnSave {
                 record.validate(area, self.position.context("missing driver position")?)?;
             }
             for car in &area.fleet {
+                car.validate_tanks(self.turn)?;
                 ensure!(
                     self.includes_actors() || car.identity.is_none(),
                     "unexpected BN ownership"

@@ -5,6 +5,16 @@ use crate::{random::Random, CombatCondition, Point, MOVES_PER_TURN};
 use anyhow::{Context, Result};
 use serde::Serialize;
 
+/// Validate original bottles, tank contents and checkpoint records against
+/// the same bounds as the corresponding water sources.
+pub(in crate::world) fn max_water_poison(name: &str) -> u8 {
+    match name {
+        "water" => 4,
+        "water_sewage" => 7,
+        _ => 0,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct WaterPurification {
     pub tool: u64,
@@ -15,6 +25,25 @@ pub struct WaterPurification {
 }
 
 impl World<'_> {
+    /// Compare the physical liquid stacks even if the survivor performed
+    /// a zero-cost drop between importing the world and saving it.
+    pub(in crate::world) fn contaminated_vessels(
+        &self,
+    ) -> std::collections::BTreeMap<u64, super::LiquidStack> {
+        self.items
+            .batches
+            .iter()
+            .chain(&self.items.cargo)
+            .chain(
+                self.zones
+                    .parked
+                    .values()
+                    .flat_map(|zone| &zone.ground.batches),
+            )
+            .filter_map(|(&id, b)| Some((id, b.contents.filter(|s| s.poison > 0)?)))
+            .collect()
+    }
+
     pub fn water_sources_enabled(&self) -> bool {
         self.settlement
             .as_ref()

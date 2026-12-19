@@ -468,7 +468,13 @@ impl World<'_> {
         self.add_aged_liquid(id, kind, n, 0)
     }
 
-    fn add_aged_liquid(&mut self, id: u64, kind: Item, n: u16, age: i128) -> Result<u64> {
+    pub(in crate::world) fn add_aged_liquid(
+        &mut self,
+        id: u64,
+        kind: Item,
+        n: u16,
+        age: i128,
+    ) -> Result<u64> {
         ensure!(
             n > 0 && n <= self.remaining_charges(id, kind),
             "invalid liquid quantity"

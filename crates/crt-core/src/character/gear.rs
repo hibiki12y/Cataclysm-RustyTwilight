@@ -30,6 +30,13 @@ pub struct StartingItem {
     /// Native BN accumulated rot of the food or contained drink in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rot_seconds: Option<u32>,
+    /// Only BN bottled raw water and sewage carry a poison strength.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub water_poison: Option<u8>,
     /// Filter preparation and gas absorbed by this physical BN mask.
     #[serde(
         default,
