@@ -469,3 +469,12 @@
 - For native mission supplies, compare the offered, accepted and reported
   inventory against the source. Check both with and without pockets and
   keep the original USB separate from the new empty drive.
+- Compare paid and unpaid replies from the same saved mission. A declined
+  payment must preserve the existing balance and the actual reward.
+  Check both the report and the resident's opinion on a second reload.
+- Use an explicit #[path] when an integration test root in tests/foo.rs
+  loads helpers from tests/foo/. Run the named integration test itself.
+- Check the active slot in both forms of the mission report. Native
+  assignments expose the selected UID in `community.quest`. For an
+  ordinary shelter job use `npcs` to verify its status, even with an
+  open community menu. Confirm both choices from the same save.

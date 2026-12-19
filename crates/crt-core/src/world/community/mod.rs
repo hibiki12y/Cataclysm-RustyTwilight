@@ -6,7 +6,9 @@ mod convoy;
 pub use convoy::ConvoyStatus;
 mod data;
 pub(in crate::world) mod events;
-pub use events::{MissionEvents, MissionRewards, MissionVariables, ResidentRewards};
+pub use events::{
+    MissionEvents, MissionRewards, MissionVariables, ResidentRewards, VolunteerOpinion,
+};
 mod factory;
 pub use factory::MerchantCamp;
 mod field;

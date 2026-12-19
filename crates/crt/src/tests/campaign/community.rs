@@ -1,6 +1,7 @@
 //! Exercise real campaign input, including checkpoints midway through a task.
 
 mod giver_routes;
+mod payment;
 
 use super::*;
 use crt_core::{
@@ -1233,7 +1234,7 @@ fn mission_chains_restrict_distant_contacts_to_the_requested_message() {
         }
     }
     let before = s.mission.world.elapsed_moves();
-    for key in "mnafcxgvtbsdph".chars() {
+    for key in "mnafucxgvtbsdph".chars() {
         assert!(s.key(key).is_err(), "{key}");
     }
     let mut altered = s.community.clone();

@@ -413,6 +413,13 @@ impl Language {
                 if game
                     .community
                     .selected(world)
+                    .is_some_and(|n| world.can_decline_payment(n.id, game.community.quest_index))
+                {
+                    options.insert(8, ('u', tr("무보수 완료", "Decline payment")));
+                }
+                if game
+                    .community
+                    .selected(world)
                     .is_some_and(|n| n.quests().count() > 1)
                 {
                     options.insert(2, ('n', tr("다음 의뢰", "Next mission")));

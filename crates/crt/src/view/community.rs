@@ -31,6 +31,7 @@ impl Language {
             Forage => self.text("채집 요청", "Forage"),
             Accept => self.text("의뢰 수락", "Accept mission"),
             Complete => self.text("의뢰 완료", "Complete mission"),
+            Volunteer => self.text("무보수로 완료", "Decline payment"),
             Abandon => self.text("의뢰 포기", "Abandon mission"),
             Buy => self.text("구매", "Buy"),
             Sell => self.text("판매", "Sell"),
@@ -630,6 +631,25 @@ impl View {
             )));
             reserved += 2;
         }
+        if let Some(o) = world
+            .volunteer_opinions()
+            .and_then(|opinions| opinions.get(&npc.id))
+            .filter(|_| menu.input == Talk)
+        {
+            lines.push(line(&format!(
+                "{} {} {:+}  {} {:+}  {} {:+}  {} {:+}",
+                tr("무보수", "Unpaid"),
+                tr("신뢰", "Trust"),
+                o.trust,
+                tr("두려움", "Fear"),
+                o.fear,
+                tr("평가", "Value"),
+                o.value,
+                tr("분노", "Anger"),
+                o.anger,
+            )));
+            reserved += 1;
+        }
         let space = usize::from(rows.saturating_sub(reserved)).max(1);
         if menu.input.trade() {
             let goods = menu.goods(world, npc);
@@ -656,7 +676,10 @@ impl View {
                 ));
             }
         } else {
-            if matches!(menu.input, Mission | Accept | Complete | Abandon) {
+            if matches!(
+                menu.input,
+                Mission | Accept | Complete | Volunteer | Abandon
+            ) {
                 if let Some((q, def)) = npc
                     .quests()
                     .nth(menu.quest_index)
@@ -685,12 +708,16 @@ impl View {
                             seconds(time.saturating_sub(world.elapsed_moves()))
                         )
                     });
+                    let amount = if menu.input == Volunteer {
+                        format!("{} {}¢", tr("포기할 신용", "Waive"), def.value)
+                    } else {
+                        format!("{}¢", def.value)
+                    };
                     lines.push(self.paint(
                         AMBER,
                         line(&format!(
-                            "{selector}{}   {}¢{deadline}",
-                            lang.quest_status(q.status),
-                            def.value
+                            "{selector}{}   {amount}{deadline}",
+                            lang.quest_status(q.status)
                         )),
                     ));
                     let native = q.native_uid.and_then(|uid| world.native_objective(uid));
@@ -876,10 +903,17 @@ impl View {
                 "F 동행   G 경계   T 정착   V 채집",
                 "F follow   G guard   T settle   V forage",
             )),
-            line(tr(
-                "B 구매   S 판매   D 식량 기부",
-                "B buy   S sell   D donate one serving",
-            )),
+            line(if world.can_decline_payment(npc.id, menu.quest_index) {
+                tr(
+                    "B 구매   S 판매   D 식량 기부   U 무보수 완료",
+                    "B buy   S sell   D donate food   U decline payment",
+                )
+            } else {
+                tr(
+                    "B 구매   S 판매   D 식량 기부",
+                    "B buy   S sell   D donate one serving",
+                )
+            }),
             controls,
             close,
         ]);

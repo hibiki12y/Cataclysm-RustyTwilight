@@ -82,6 +82,7 @@ impl State {
                     event.mission.is_empty()
                         && event.uid.is_none()
                         && event.pet_zone.is_none()
+                        && !event.unpaid
                         && replay.allies.insert(id),
                     "invalid recruitment"
                 );
@@ -160,6 +161,7 @@ impl State {
             saved.next_mission_id == replay.next_mission_id
                 && saved.variables == replay.variables
                 && saved.allies == replay.allies
+                && saved.payments == replay.payments
                 && saved.rewards == replay.rewards,
             "invalid mission variables"
         );

@@ -26,6 +26,7 @@ pub enum CommunityInput {
     Forage,
     Accept,
     Complete,
+    Volunteer,
     Abandon,
     Buy,
     Sell,
@@ -46,6 +47,7 @@ impl CommunityInput {
             Forage => 'v',
             Accept => 'a',
             Complete => 'c',
+            Volunteer => 'u',
             Abandon => 'x',
             Buy => 'b',
             Sell => 's',
@@ -160,7 +162,10 @@ impl CommunityMenu {
             if let Ok(chat) = world.talk_npc(npc.id) {
                 wrap(&chat.greeting, &mut rows);
             }
-        } else if matches!(self.input, Mission | Accept | Complete | Abandon) {
+        } else if matches!(
+            self.input,
+            Mission | Accept | Complete | Volunteer | Abandon
+        ) {
             if let Some(q) = world.npc_quest_at(npc.id, self.quest_index) {
                 use crt_core::community::QuestStatus;
                 let status = npc
@@ -325,6 +330,11 @@ impl CommunityMenu {
         {
             return false;
         }
+        if self.input == CommunityInput::Volunteer
+            && !world.can_decline_payment(npc.id, self.quest_index)
+        {
+            return false;
+        }
         if self.input.negotiation() && world.negotiation(npc.id).is_none() {
             return false;
         }
@@ -346,12 +356,17 @@ impl CommunityMenu {
             Settle => NpcAction::Settle,
             Forage => NpcAction::Forage,
             Accept => NpcAction::Accept,
-            Complete => NpcAction::Complete {
-                skills: game
+            Complete | Volunteer => {
+                let skills = game
                     .training()
                     .map(|t| t.skills.clone())
-                    .unwrap_or_default(),
-            },
+                    .unwrap_or_default();
+                if self.input == Volunteer {
+                    NpcAction::Volunteer { skills }
+                } else {
+                    NpcAction::Complete { skills }
+                }
+            }
             Abandon => NpcAction::Abandon,
             Buy | Sell | Donate => {
                 let rows = self.goods(&game.world, npc);
@@ -554,11 +569,15 @@ impl Session<'_> {
                 };
                 let input = [
                     Talk, Persuade, Intimidate, Mission, Follow, Guard, Settle, Forage, Accept,
-                    Complete, Abandon, Buy, Sell, Donate,
+                    Complete, Volunteer, Abandon, Buy, Sell, Donate,
                 ]
                 .into_iter()
                 .find(|i| i.key() == key)
                 .context("choose a conversation action")?;
+                ensure!(
+                    input != Volunteer || world.can_decline_payment(npc.id, quest_index),
+                    "no optional payment"
+                );
                 ensure!(
                     !input.negotiation() || world.negotiation(npc.id).is_some(),
                     "no pending supply negotiation"
@@ -635,6 +654,9 @@ impl Session<'_> {
             }
             let selected = world.npc_quest_at(npc.id, menu.quest_index);
             info["mission"] = json!(selected);
+            if world.can_decline_payment(npc.id, menu.quest_index) {
+                info["can_decline_payment"] = json!(true);
+            }
             if let Some(q) = npc.quests().nth(menu.quest_index).filter(|q| {
                 q.native_uid.is_some()
                     || npc.native_contact.is_some() && world.mission_variables().is_some()

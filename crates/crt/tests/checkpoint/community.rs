@@ -820,3 +820,45 @@ fn mission_audit_covers_each_entry_once() {
     assert_eq!(missions[id]["route"][0]["map"], "bank");
     assert_eq!(fs::read_dir(&crt.dir).unwrap().count(), 0);
 }
+
+/// Decline the inhaler credit from a suspended reply in a fresh process.
+/// Verify the resident, saved choice, and refusal to complete twice.
+#[test]
+fn mission_payment_survives_a_restart_without_double_credit() {
+    let crt = Sandbox::new("");
+    let mut start = vec![
+        "--campaign",
+        "--quest-id",
+        "MISSION_GET_INHALER",
+        "--shelter-item",
+        "inhaler",
+        "--seed",
+        "42",
+        "--replay",
+    ];
+    let mut opening = start.clone();
+    opening.extend(["\"a.\"u", "--save", SAVE]);
+    let before = crt.replay(&opening);
+    assert!(before.get("volunteer_opinions").is_none());
+    let report = crt.replay(&["--load", SAVE, "--replay", ".", "--save", SAVE]);
+    assert_eq!(report["community_report"]["input"], "volunteer");
+    assert_eq!(report["npcs"][0]["credit"], 0);
+    assert_eq!(
+        report["mission_rewards"]["residents"]["1"]["investigate_noises"],
+        true
+    );
+    let change = &report["volunteer_opinions"]["1"];
+    assert_eq!(change["trust"], 9);
+    assert_eq!(change["waived_credit"], 150000);
+    assert_eq!(change["fear"], -1);
+    assert_eq!(change["anger"], -1);
+    assert!(matches!(change["value"].as_u64(), Some(12 | 13)));
+    start.push("\"a.\"u.");
+    assert_eq!(report, crt.replay(&start));
+    let slot = fs::read(crt.dir.join(SAVE)).unwrap();
+    for retry in ["\"c.", "\"u."] {
+        crt.reject(&["--load", SAVE, "--replay", retry, "--save", SAVE]);
+        assert_eq!(slot, fs::read(crt.dir.join(SAVE)).unwrap());
+    }
+    assert_eq!(report, crt.replay(&["--load", SAVE, "--replay", ""]));
+}

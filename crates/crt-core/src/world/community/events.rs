@@ -1,7 +1,9 @@
 //! BN assignment and report hooks run inside the same staged operation as
 //! the item exchange. The source journal is read only, including its uids.
 mod definition;
+pub(super) mod payment;
 mod pets;
+pub use payment::VolunteerOpinion;
 mod restore;
 pub(in crate::world) use pets::{Pet, PET_SLOT};
 pub(super) mod rewards;
@@ -52,6 +54,8 @@ pub(super) struct EventState {
     next_mission_id: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rewards: Option<MissionRewards>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    payments: Option<payment::Payments>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -64,6 +68,8 @@ struct Step {
     phase: Phase,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pet_zone: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unpaid: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -164,6 +170,7 @@ impl EventState {
     fn apply(&mut self, step: &Step, def: &MissionDefinition) -> Result<Option<Duty>> {
         let id = step.giver;
         let phase = step.phase;
+        self.apply_payment(step, def)?;
         ensure!(
             step.pet_zone.is_some()
                 == (self.rewards.is_some() && def.events.rewards.pet(phase).is_some()),
@@ -255,6 +262,7 @@ impl World<'_> {
             history: Vec::new(),
             next_mission_id: origin.next_mission_id,
             rewards: None,
+            payments: None,
         };
         for n in &c.state.npcs {
             if let Some(flags) = origin.residents.get(&n.template) {
@@ -290,12 +298,22 @@ impl World<'_> {
                     mission: String::new(),
                     phase: Phase::Recruit,
                     pet_zone: None,
+                    unpaid: false,
                 });
             }
         }
     }
 
     pub(super) fn mission_event(&mut self, id: u32, phase: Phase) -> Result<()> {
+        self.record_mission_event(id, phase, false)
+    }
+
+    pub(super) fn record_mission_event(
+        &mut self,
+        id: u32,
+        phase: Phase,
+        unpaid: bool,
+    ) -> Result<()> {
         let c = self.community.as_mut().expect("community");
         let Some(s) = &mut c.state.events else {
             return Ok(());
@@ -309,6 +327,7 @@ impl World<'_> {
             uid: q.native_uid,
             mission: q.id.clone(),
             phase,
+            unpaid,
             pet_zone: (s.rewards.is_some() && def.events.rewards.pet(phase).is_some())
                 .then(|| n.zone.clone()),
         };

@@ -104,6 +104,8 @@ pub struct MissionDefinition {
     pub(in crate::world) native_goal: String,
     pub kills: u32,
     pub value: u32,
+    #[serde(skip)]
+    pub(super) generic_rewards: bool,
     pub followup: Option<String>,
     /// BN missiondef.cpp reads legacy numeric deadlines in days.
     pub deadline_days: Option<[u32; 2]>,
@@ -134,6 +136,8 @@ pub(super) struct Rules {
     pub supply_topic: Option<Value>,
     #[serde(skip)]
     pub trade_topics: super::chains::TradeTopics,
+    #[serde(skip)]
+    pub payment_terms: Option<super::events::payment::Terms>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mission_chains: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -269,6 +273,7 @@ fn mission(id: &str, row: &Value) -> Result<MissionDefinition> {
         native_goal: text(&row["goal"]).into(),
         kills,
         value: u32::try_from(row["value"].as_u64().context("invalid mission value")?)?,
+        generic_rewards: row.get("has_generic_rewards").map_or(true, |v| v == true),
         followup: optional_text(&row["followup"]),
         deadline_days,
         offer: text(&dialogue["offer"]).to_owned(),
@@ -470,6 +475,9 @@ impl CommunityCatalog {
             }
             if kind == "talk_topic" {
                 rules.trade_topics.read(&row);
+                if effects(&row["id"]).any(|id| id == "TALK_MISSION_SUCCESS") {
+                    rules.payment_terms = super::events::payment::Terms::read(&row);
+                }
                 if effects(&row["id"]).any(|id| id == "TALK_DESCRIBE_SUPPLYDROP_CHECK") {
                     rules.supply_topic = Some(row.clone());
                 }

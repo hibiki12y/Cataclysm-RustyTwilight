@@ -16,6 +16,7 @@ pub enum NpcAction {
     Forage,
     Accept,
     Complete { skills: BTreeMap<String, u8> },
+    Volunteer { skills: BTreeMap<String, u8> },
     Abandon,
     Buy(String),
     Sell(u64),
@@ -241,6 +242,7 @@ impl World<'_> {
         let npc = self.npc(id).expect("registered");
         let zone = npc.zone.clone();
         let faction = npc.faction.clone();
+        let unpaid = matches!(action, NpcAction::Volunteer { .. });
         match action {
             NpcAction::Persuade => self.negotiate(id, super::Approach::Persuade, report)?,
             NpcAction::Intimidate => self.negotiate(id, super::Approach::Intimidate, report)?,
@@ -419,7 +421,11 @@ impl World<'_> {
                 self.mission_event(id, Phase::Accept)?;
                 self.update_objectives()?;
             }
-            NpcAction::Complete { skills } => {
+            NpcAction::Complete { skills } | NpcAction::Volunteer { skills } => {
+                ensure!(
+                    !unpaid || self.can_decline_payment(id, 0),
+                    "no optional payment"
+                );
                 let q = npc.quest.as_ref().context("no mission")?;
                 ensure!(q.status == QuestStatus::Active, "mission is not active");
                 let kills = q.kills;
@@ -435,8 +441,10 @@ impl World<'_> {
                     self.finish_field(id)?;
                 }
                 self.pay_gifts(&def.rewards, report)?;
-                self.mission_event(id, Phase::Report)?;
-                self.npc_mut(id).earn(def.value)?;
+                self.record_mission_event(id, Phase::Report, unpaid)?;
+                if !unpaid {
+                    self.npc_mut(id).earn(def.value)?;
+                }
                 self.complete_mission(id, &def);
                 self.install_factory(&def)?;
                 if def.encounter() == Some(super::Encounter::Ranch) {

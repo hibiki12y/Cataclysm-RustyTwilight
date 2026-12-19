@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.138.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.139.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1858,7 +1858,7 @@ cargo run --quiet --locked -- --load fitted-v135.json --replay ']'
 
 [원본 장비 검사](crt-core/tests/bn_world/native_records.rs)는 주민의 옷과 차량에 실은 옷, 다른 층의 물건을 별개로 복원합니다. 총기의 기존 부착물, 장전 상태, 발사 방식과 오염도도 해당 물건에 남습니다. 장비를 지닌 주민이 있어도 생존자보다 먼저 불러오는 지도에서 같은 규칙으로 검사합니다.
 
-실제 BN에서 만든 의사 의뢰 저장 네 건은 각각 25개 구역, 별도 항생제 의뢰 월드는 50개 구역에서 확인했습니다. 예제로 생성하는 `demo/doctor`의 임무 번호는 실물 원본과 다릅니다. BN의 의뢰 평가액과 이미 정산된 거래 잔액은 별도입니다. CRT는 보고할 때 의뢰 평가액을 신용으로 더합니다.
+실제 BN에서 만든 의사 의뢰 저장 네 건은 각각 25개 구역, 별도 항생제 의뢰 월드는 50개 구역에서 확인했습니다. 예제로 생성하는 `demo/doctor`의 임무 번호는 실물 원본과 다릅니다. BN의 의뢰 평가액과 이미 정산된 거래 잔액은 별도입니다. CRT에서 **C**로 보고하면 의뢰 평가액을 신용으로 더합니다.
 
 ## 주행 중인 자전거에서 이어 하기
 
@@ -1904,6 +1904,22 @@ cargo run --quiet --locked -- --load tube-v138.json --replay '.'
 [지급품 검사](crt-core/tests/bn_world/native_followups.rs)는 수납 여유가 0ml인 경우와 채혈관 한 개 분량인 250ml인 경우를 구분합니다. 새 임무를 수락할 때만 원본 순서대로 지급합니다. 넘친 물건은 탑승한 칸의 짐칸, 발밑, 인접한 빈칸 순으로 놓습니다. 어디에도 놓을 수 없으면 첫 물건 지급까지 취소합니다. 이 규칙은 원본에서 가져온 번호가 있는 의뢰의 일반 지급품에 적용합니다.
 
 BN에서 직접 저장한 의사 의뢰를 비교했습니다. USB 세 개를 소지한 원본에서 후속 의뢰를 수락하자 네 개가 됐고 채혈관은 한 개였습니다. 수납 공간이 없는 별도 생존자는 짐을 정리한 뒤 두 물건이 모두 발밑에 있었습니다. 이전 CRT 저장은 기존 물건 위치와 지급 방식을 유지합니다.
+
+## 같은 보고에서 보상을 받거나 거절하기
+
+흡입기를 건넬 준비가 되면 **U**로 무보수 보고를 선택합니다. 아래 예제는 확정 직전에 저장합니다. 같은 파일에서 **.**으로 확정하거나 **C**로 바꾼 뒤 **.**을 누르세요.
+
+```sh
+cargo run --quiet --locked -- --campaign --quest-id MISSION_GET_INHALER --shelter-item inhaler --seed 42 --replay '"a."u' --save help-v139.json
+cargo run --quiet --locked -- --load help-v139.json --replay '.'
+cargo run --quiet --locked -- --load help-v139.json --replay 'c.'
+```
+
+두 경우 모두 흡입기를 건네고 의뢰인이 회복합니다. 무보수로 도우면 신용은 0이고 `volunteer_opinions`에 신뢰가 9 오른 것으로 나옵니다. **C**를 선택하면 150,000센트를 받습니다. 일반 보상이 있는 의뢰에서만 **U**가 나타납니다. 이미 받은 신용과 별도로 지급하는 물품은 유지합니다.
+
+무보수 응답은 [BN의 성공 대화](../data/json/npcs/TALK_COMMON_MISSION.json)에서 읽습니다. [지급 처리](crt-core/src/world/community/events/payment.rs)는 평가액을 달러로 바꿔 제곱근을 구한 뒤 소수부에 비례한 확률로 올림합니다. 이 값의 4분의 1과 3분의 1을 정수로 나눠 각각 신뢰와 평가에 더합니다. 두려움과 분노는 1씩 줄어듭니다. `volunteer_opinions`는 무보수 선택으로 생긴 변화만 기록합니다. 원본을 가져올 때 읽은 의견은 `native_contact`에 남습니다.
+
+[보고 검사](crt/src/tests/campaign/community/payment.rs)는 확인 직전의 선택을 다시 열어 두 경로를 비교합니다. 의사의 두 번째 의뢰에서 보수를 거절하면 이전의 신용 80,000과 채혈관, USB 두 개가 남습니다. 기존 규칙으로 시작한 캠페인은 원래의 정산을 유지합니다.
 
 ## 계곡에서 BN 구역 방문하기
 
@@ -2483,7 +2499,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.138.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.137.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.139.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.138.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

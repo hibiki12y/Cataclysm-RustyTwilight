@@ -181,6 +181,7 @@ const HELP: &str =
                    Accept at the shelter with \"a. and travel east to the site.
                    Use \"e. beside the marked animal, computer or peaceful target.
                    Talk with \"i. for contacts. Return to the giver with \"c.
+                   For jobs with optional credit, use \"u. to decline payment.
   --quest-giver NPC_ID   Choose the friendly shelter resident and their original BN offer.
                    Try --campaign --quest-giver isherwood_carlos --shelter-item anvil
                    with --replay '\"a.\"c.\"m' to finish the first job and see the next.
@@ -2256,6 +2257,9 @@ fn report(game: &Mission) -> serde_json::Value {
             }
             if let Some(mission) = game.world.scenario_mission() {
                 result["scenario_mission"] = json!(mission);
+            }
+            if let Some(changes) = game.world.volunteer_opinions() {
+                result["volunteer_opinions"] = json!(changes);
             }
             if let Some(rewards) = game.world.mission_rewards() {
                 result["mission_rewards"] = json!(rewards);

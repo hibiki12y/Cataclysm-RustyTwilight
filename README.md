@@ -3,7 +3,7 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.138.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+In **v0.139.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
 Both clients can [open the same save](#save-and-resume-a-mission).
 
 ```sh
@@ -1543,6 +1543,18 @@ cargo run --quiet --locked -- --load tube-v138.json --replay '.'
 
 `load.storage_ml` is zero. In `item_instances` the blood tube and USB drive now share the player's position. In `demo/doctor` a leather jacket holds both items. If the new supplies do not fit, CRT keeps your previous items and sets down the excess supplies. BN can also drop a randomly chosen item you already carried.
 
+## Choose whether to take payment
+
+When you are ready to deliver the inhaler, press **U** to decline payment. The first command saves just before confirmation. Load that file twice. Confirm with **.** on the first run and switch to **C** before confirming on the second.
+
+```sh
+cargo run --quiet --locked -- --campaign --quest-id MISSION_GET_INHALER --shelter-item inhaler --seed 42 --replay '"a."u' --save help-v139.json
+cargo run --quiet --locked -- --load help-v139.json --replay '.'
+cargo run --quiet --locked -- --load help-v139.json --replay 'c.'
+```
+
+The resident receives the inhaler and recovers either way. Declining payment leaves you with no credit and shows a trust gain of 9 in `volunteer_opinions`. Choosing **C** gives you 150,000 cents. **U** appears for jobs that offer standard payment. You keep any earlier balance and any items awarded separately.
+
 ## Take a side trip
 
 Start a survival run with `--sector cave`. At the shelter press **>** to enter the cave.
@@ -2034,7 +2046,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.138.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.139.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
 It can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.
 **It cannot load or overwrite saves from v0.12 or earlier.** If `crt-save.json` holds one of those missions,

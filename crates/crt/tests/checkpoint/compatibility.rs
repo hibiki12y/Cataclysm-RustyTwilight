@@ -2857,17 +2857,12 @@ fn native_targets_the_original_console_issues_a_single_software_file() {
     crt.reject(&["--load", "paid.json", "--replay", "\"c."]);
 }
 
-/// A doctor can reserve a follow-up not present in the static software
-/// definition. Resume the conversation after deleting BN, accept the new
-/// UID in another process and hand over only the actual analysis result.
-#[test]
-fn native_followups_resume_the_doctors_saved_offer_and_rewards() {
-    let crt = Sandbox::new("");
+fn doctor_source(crt: &Sandbox) -> &'static str {
     let dir = crt.dir.join("doctor");
     fs::create_dir_all(dir.join("maps/-1.0.1")).unwrap();
     let path = "doctor/source.sav";
     let mut source: Value =
-        serde_json::from_str(write_survivor(&crt, path).split_once('\n').unwrap().1).unwrap();
+        serde_json::from_str(write_survivor(crt, path).split_once('\n').unwrap().1).unwrap();
     source["player"]["id"] = json!(1);
     source["player"]["active_missions"] = json!([7]);
     source["player"]["inv"] = json!([{"typeid":"usb_drive","contents":{"items":[
@@ -2890,6 +2885,17 @@ fn native_followups_resume_the_doctors_saved_offer_and_rewards() {
     }
     let map = json!([{"coordinates":[-2,5,1],"version":30,"terrain":[["t_floor",144]]}]);
     fs::write(dir.join("maps/-1.0.1/-1.2.1.map"), map.to_string()).unwrap();
+    path
+}
+
+/// A doctor can reserve a follow-up not present in the static software
+/// definition. Resume the conversation after deleting BN, accept the new
+/// UID in another process and hand over only the actual analysis result.
+#[test]
+fn native_followups_resume_the_doctors_saved_offer_and_rewards() {
+    let crt = Sandbox::new("");
+    let path = doctor_source(&crt);
+    let dir = crt.dir.join("doctor");
     let original = crt.replay(&[
         "--import-bn-world",
         path,
@@ -2984,4 +2990,53 @@ fn native_followups_resume_the_doctors_saved_offer_and_rewards() {
     ]);
     assert_eq!(bytes, fs::read(crt.dir.join("done.json")).unwrap());
     assert_eq!(done, crt.replay(&["--load", "done.json", "--replay", ""]));
+}
+
+/// Decline the second job's credit without losing the first job's balance.
+/// The same mission number, files and medical supplies must survive a reload.
+#[test]
+fn mission_payment_can_waive_a_selected_native_followup() {
+    let crt = Sandbox::new("");
+    let path = doctor_source(&crt);
+    let pending = crt.replay(&[
+        "--import-bn-world",
+        path,
+        "--seed",
+        "317",
+        "--replay",
+        "\"c.\"na.\"nu",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(pending["community"]["quest"]["native_uid"], 51);
+    assert_eq!(pending["community"]["input"], "volunteer");
+    assert_eq!(pending["community"]["can_decline_payment"], true);
+    assert_eq!(pending["npcs"][0]["credit"], 80_000);
+    fs::remove_dir_all(crt.dir.join("doctor")).unwrap();
+    let unpaid = crt.replay(&["--load", SAVE, "--replay", ".", "--save", "helped.json"]);
+    let paid = crt.replay(&["--load", SAVE, "--replay", "c."]);
+    assert_eq!(unpaid["npcs"][0]["credit"], 80_000);
+    assert_eq!(paid["npcs"][0]["credit"], 330_000);
+    let opinion = &unpaid["volunteer_opinions"]["1"];
+    assert_eq!(opinion["waived_credit"], 250_000);
+    assert_eq!(opinion["trust"], 12);
+    assert_eq!(opinion["value"], 16);
+    assert!(paid.get("volunteer_opinions").is_none());
+    for key in [
+        "elapsed_moves",
+        "item_instances",
+        "inventory",
+        "mission_rewards",
+        "reputation",
+        "bn_import",
+    ] {
+        assert_eq!(unpaid[key], paid[key], "{key}");
+    }
+    assert_eq!(unpaid["npcs"][0]["other_quests"][0]["status"], "completed");
+    assert_eq!(unpaid["inventory"]["vacutainer"], 1);
+    assert_eq!(unpaid["inventory"]["usb_drive"], 2);
+    assert_eq!(
+        unpaid,
+        crt.replay(&["--load", "helped.json", "--replay", ""])
+    );
 }
