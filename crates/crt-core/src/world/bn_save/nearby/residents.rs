@@ -15,6 +15,7 @@ struct RawResident {
     stored_calories: Option<i32>,
     stomach: Stomach,
     op_of_u: Opinion,
+    personality: Personality,
     thirst: i32,
     fatigue: i32,
     sleep_deprivation: i32,
@@ -27,6 +28,12 @@ struct RawResident {
 #[serde(default)]
 struct Opinion {
     owed: i32,
+}
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Personality {
+    // BN stores this field as a signed char. Older imports omit personality.
+    aggression: i8,
 }
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -117,7 +124,8 @@ impl ResidentState {
         inventory: &mut Inventory<'_>,
         stock: &mut BTreeMap<String, u16>,
     ) -> Result<Self> {
-        let raw = RawResident::deserialize(n).context("invalid BN resident needs or gear")?;
+        let raw = RawResident::deserialize(n)
+            .context("invalid BN resident needs, personality or gear")?;
         let kcal = raw.stored_calories.unwrap_or(17400);
         ensure!(raw.healthy.is_finite(), "invalid BN resident health");
         if kcal > 17500
@@ -138,6 +146,7 @@ impl ResidentState {
         let mut instructor = InstructorRecord {
             intelligence: stat("int_cur", "int_max"),
             perception: stat("per_cur", "per_max"),
+            aggression: i16::from(raw.personality.aggression),
             spells: super::super::progress::resident_spells(n, inventory.data, inventory.warnings)?,
             ..Default::default()
         };

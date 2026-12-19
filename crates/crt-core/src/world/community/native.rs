@@ -431,7 +431,11 @@ impl World<'_> {
         let mut consumed = BTreeSet::new();
         let mut occupied = BTreeSet::new();
         let mut kills = 0usize;
-        for q in saved.npcs.iter().flat_map(Npc::quests) {
+        for (giver, q) in saved
+            .npcs
+            .iter()
+            .flat_map(|n| n.quests().map(move |q| (n.id, q)))
+        {
             let Some(uid) = q.native_uid else { continue };
             let log = actions(saved, uid);
             if self.native_analysis(q) {
@@ -469,12 +473,14 @@ impl World<'_> {
                     && log.windows(2).all(|a| a[0].when <= a[1].when),
                 "invalid BN action clock"
             );
-            let done = q.status == QuestStatus::Completed;
+            let claimed = saved.claimed(giver, q, true);
+            let done = q.status == QuestStatus::Completed && !claimed;
             let valid = match t {
                 Hunt(origins) => {
                     let mut seen = BTreeSet::new();
                     kills += log.len();
                     (!done || log.len() == origins.len())
+                        && (!claimed || log.len() < origins.len())
                         && log.iter().all(|a| {
                             let Event::Killed(at) = a.event else {
                                 return false;

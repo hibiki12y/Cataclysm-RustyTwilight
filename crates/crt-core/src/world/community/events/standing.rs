@@ -25,7 +25,7 @@ pub struct MissionOpinion {
 pub(super) struct Standing {
     rules: u64,
     rng: Random,
-    opinions: BTreeMap<u32, MissionOpinion>,
+    pub(super) opinions: BTreeMap<u32, MissionOpinion>,
     // BN increments all three faction scores by the same amount.
     gains: BTreeMap<String, i32>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]

@@ -65,7 +65,7 @@ pub(super) struct Payments {
     rules: u64,
     rng: Random,
     terms: Option<Terms>,
-    opinions: BTreeMap<u32, VolunteerOpinion>,
+    pub(super) opinions: BTreeMap<u32, VolunteerOpinion>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scripted: Option<Scripted>,
 }

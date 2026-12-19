@@ -49,6 +49,7 @@ impl Language {
             Forage => self.text("채집 요청", "Forage"),
             Accept => self.text("의뢰 수락", "Accept mission"),
             Complete => self.text("의뢰 완료", "Complete mission"),
+            ClaimVictory => self.text("허위 보고", "False report"),
             Volunteer => self.text("무보수로 완료", "Decline payment"),
             Abandon => self.text("의뢰 포기", "Abandon mission"),
             Buy => self.text("구매", "Buy"),
@@ -197,6 +198,32 @@ impl View {
         let report = game.community_report()?;
         let npc = game.world.npc(report.id)?;
         let lang = self.language;
+        if let Some(claim) = &report.claim {
+            let outcome = if claim.success {
+                lang.text("허위 보고 성공", "Lie believed")
+            } else {
+                lang.text("허위 보고 발각", "Lie exposed")
+            };
+            let mut line = format!(
+                "{outcome}  {}%  {} +{}",
+                claim.chance,
+                lang.text("화술 연습", "Speech practice"),
+                claim.practice,
+            );
+            if npc.hostile {
+                line.push_str(lang.text("  적대적", "  Hostile"));
+            } else if !game.phase.finished() && CommunityMenu::default().can_read_reply(game, npc) {
+                let first = CommunityMenu::neighbors(&game.world)
+                    .next()
+                    .is_some_and(|n| n.id == npc.id);
+                line.push_str(if first {
+                    lang.text("  \" L 응답", "  \" L reply")
+                } else {
+                    lang.text("  \" [ ] L 응답", "  \" [ ] L reply")
+                });
+            }
+            return Some(fit_name(&line, width));
+        }
         let pet = report
             .completed
             .as_deref()
@@ -666,6 +693,71 @@ impl View {
             lines.extend([controls, close]);
             return lines;
         }
+        let exposed = world.mission_claim_exposed(npc.id, menu.quest_index);
+        let claim = menu.claim_chance(&session.mission, npc);
+        if menu.input == ClaimVictory {
+            let Some((chance, penalty)) = claim.zip(world.mission_claim_penalty()) else {
+                return vec![
+                    title,
+                    rule,
+                    line(tr("보고할 수 없습니다.", "Cannot report this kill.")),
+                    close,
+                ];
+            };
+            let dialogue = menu.dialogue(&session.mission, npc);
+            let mut risk = format!(
+                "{}  {} {:+}  {} {:+}  {} {:+}",
+                tr("발각 시", "If caught"),
+                tr("신뢰", "Trust"),
+                penalty.trust,
+                tr("평가", "Value"),
+                penalty.value,
+                tr("분노", "Anger"),
+                penalty.anger,
+            );
+            if penalty.fear != 0 {
+                risk.push_str(&format!("  {} {:+}", tr("두려움", "Fear"), penalty.fear));
+            }
+            let mut lines = vec![
+                title,
+                self.paint(MINT, line(&npc.name)),
+                rule,
+                self.paint(
+                    AMBER,
+                    line(tr(
+                        "목표를 처치했다고 거짓으로 보고할까요?",
+                        "Lie about killing the target?",
+                    )),
+                ),
+                line(&format!(
+                    "{} {chance}%",
+                    tr("성공 확률", "Chance of success")
+                )),
+                self.paint(DANGER, line(&risk)),
+                line(tr(
+                    "발각되면 의뢰가 종료됩니다.",
+                    "If caught, you lose this assignment.",
+                )),
+            ];
+            lines.extend(
+                dialogue
+                    .iter()
+                    .skip(menu.index)
+                    .take(usize::from(rows.saturating_sub(13)))
+                    .map(|text| line(text)),
+            );
+            lines.push(line(&format!(
+                "J/K {}/{}   {}",
+                menu.index + 1,
+                dialogue.len().max(1),
+                tr(
+                    "Enter / . 허위 보고   M 취소",
+                    "Enter / . tell the lie   M cancel"
+                )
+            )));
+            lines.push(close);
+            return lines;
+        }
         if menu.input == AskTraining {
             let Some(offer) = menu.private_offer(world, npc) else {
                 return vec![
@@ -976,6 +1068,7 @@ impl View {
                 MissionTopic::Accepted => tr("의뢰 수락", "Mission accepted"),
                 MissionTopic::Success => tr("보고 완료", "Mission reported"),
                 MissionTopic::Failure => tr("의뢰 실패", "Mission failed"),
+                MissionTopic::SuccessLie => tr("허위 보고 발각", "Lie exposed"),
                 _ => unreachable!("only replies can be read here"),
             };
             let mut lines = vec![
@@ -1005,7 +1098,14 @@ impl View {
                 "J/K {}/{}   {}",
                 menu.index + 1,
                 dialogue.len().max(1),
-                tr("M 의뢰   . 닫기", "M mission   . close")
+                if menu.can_cycle_claim_reply(&session.mission, npc) {
+                    tr(
+                        "M 의뢰   N 다음 의뢰   . 닫기",
+                        "M job   N next mission   . close",
+                    )
+                } else {
+                    tr("M 의뢰   . 닫기", "M mission   . close")
+                }
             )));
             lines.push(close);
             return lines;
@@ -1254,13 +1354,26 @@ impl View {
                     } else {
                         tr("거래 신용 없음", "No trade credit").to_owned()
                     };
-                    lines.push(self.paint(
-                        AMBER,
-                        line(&format!(
-                            "{selector}{}   {amount}{deadline}",
-                            lang.quest_status(q.status)
-                        )),
-                    ));
+                    lines.push(if exposed {
+                        self.paint(
+                            DANGER,
+                            line(&format!(
+                                "{selector}{}",
+                                tr(
+                                    "허위 보고 발각 · 의뢰 종료",
+                                    "Lie exposed · Assignment closed"
+                                )
+                            )),
+                        )
+                    } else {
+                        self.paint(
+                            AMBER,
+                            line(&format!(
+                                "{selector}{}   {amount}{deadline}",
+                                lang.quest_status(q.status)
+                            )),
+                        )
+                    });
                     let native = q.native_uid.and_then(|uid| world.native_objective(uid));
                     let mut goal = native.as_ref().map_or_else(
                         || lang.mission_goal(&def.goal, q.kills, def.kills),
@@ -1458,10 +1571,31 @@ impl View {
         };
         lines.extend([
             divider,
-            line(tr(
-                "I 대화   M 의뢰   A 수락   C 완료   X 포기",
-                "I talk   M job   A accept   C finish   X abandon",
-            )),
+            line(if menu.missing_target(world, npc) {
+                tr(
+                    "이 저장에 목표 지점이 없어 수락할 수 없습니다.",
+                    "Target missing from this save. Cannot accept.",
+                )
+            } else if exposed {
+                if npc.quests().count() > 1 {
+                    tr(
+                        "I 대화   M 의뢰 기록   N 다음 의뢰",
+                        "I talk   M mission record   N next mission",
+                    )
+                } else {
+                    tr("I 대화   M 의뢰 기록", "I talk   M mission record")
+                }
+            } else if claim.is_some() {
+                tr(
+                    "I 대화  M 의뢰  A 수락  C 완료  ! 허위 보고  X 포기",
+                    "I talk  M job  A take  C finish  ! lie  X abandon",
+                )
+            } else {
+                tr(
+                    "I 대화   M 의뢰   A 수락   C 완료   X 포기",
+                    "I talk   M job   A accept   C finish   X abandon",
+                )
+            }),
             line(if menu.private_offer(world, npc).is_some() {
                 tr(
                     "F 동행   G 경계   T 정착   V 채집   W 개인 수업",
@@ -1473,17 +1607,19 @@ impl View {
                     "F follow   G guard   T settle   V forage",
                 )
             }),
-            line(if world.can_decline_payment(npc.id, menu.quest_index) {
-                tr(
-                    "B 구매   S 판매   D 식량 기부   U 무보수 완료",
-                    "B buy   S sell   D donate food   U decline payment",
-                )
-            } else {
-                tr(
-                    "B 구매   S 판매   D 식량 기부",
-                    "B buy   S sell   D donate one serving",
-                )
-            }),
+            line(
+                if !exposed && world.can_decline_payment(npc.id, menu.quest_index) {
+                    tr(
+                        "B 구매   S 판매   D 식량 기부   U 무보수 완료",
+                        "B buy   S sell   D donate food   U decline payment",
+                    )
+                } else {
+                    tr(
+                        "B 구매   S 판매   D 식량 기부",
+                        "B buy   S sell   D donate one serving",
+                    )
+                },
+            ),
             controls,
             close,
         ]);

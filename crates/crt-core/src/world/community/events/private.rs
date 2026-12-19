@@ -96,6 +96,7 @@ impl Step {
             at,
             giver,
             phase,
+            claim: None,
             lesson,
             mission: String::new(),
             uid: None,

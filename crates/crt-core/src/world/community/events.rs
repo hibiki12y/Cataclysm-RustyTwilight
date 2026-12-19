@@ -1,5 +1,7 @@
 //! BN assignment and report hooks run inside the same staged operation as
 //! the item exchange. The source journal is read only, including its uids.
+pub(super) mod claims;
+pub use claims::ClaimResult;
 mod companion;
 mod dave;
 mod definition;
@@ -78,6 +80,8 @@ pub(super) struct EventState {
     spell_training: Option<lesson::SpellTraining>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     private: Option<private::PrivateTraining>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claims: Option<claims::Claims>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -88,6 +92,8 @@ struct Step {
     uid: Option<i32>,
     mission: String,
     phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claim: Option<claims::Input>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pet_zone: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -101,6 +107,7 @@ struct Step {
 pub(super) enum Phase {
     Accept,
     Report,
+    Caught,
     Contact(u32),
     Vault(super::VaultTopic),
     Dave(super::DaveReply),
@@ -244,6 +251,7 @@ impl EventState {
                 self.variables.contact(def, npc)?;
                 return Ok(None);
             }
+            Phase::Caught => return Ok(None),
             Phase::Recruit
             | Phase::StopEscort
             | Phase::Study(_)
@@ -346,6 +354,7 @@ impl World<'_> {
             taught_styles: None,
             spell_training: None,
             private: None,
+            claims: None,
         };
         for n in &c.state.npcs {
             if let Some(flags) = origin.residents.get(&n.template) {
@@ -380,6 +389,7 @@ impl World<'_> {
                     uid: None,
                     mission: String::new(),
                     phase,
+                    claim: None,
                     pet_zone: None,
                     unpaid: false,
                     lesson: None,
@@ -389,7 +399,7 @@ impl World<'_> {
     }
 
     pub(super) fn mission_event(&mut self, id: u32, phase: Phase) -> Result<()> {
-        self.record_mission_event(id, phase, false, None)
+        self.record_mission_event(id, phase, false, None, None)
     }
 
     pub(super) fn record_mission_event(
@@ -398,6 +408,7 @@ impl World<'_> {
         phase: Phase,
         unpaid: bool,
         lesson: Option<Enrollment>,
+        claim: Option<claims::Input>,
     ) -> Result<()> {
         let c = self.community.as_mut().expect("community");
         let Some(s) = &mut c.state.events else {
@@ -412,6 +423,7 @@ impl World<'_> {
             uid: q.native_uid,
             mission: q.id.clone(),
             phase,
+            claim,
             unpaid,
             lesson,
             pet_zone: (s.rewards.is_some() && def.events.rewards.pet(phase).is_some())
@@ -433,7 +445,7 @@ impl World<'_> {
         Ok(())
     }
 
-    pub(super) fn complete_mission(&mut self, id: u32, def: &MissionDefinition) {
+    pub(super) fn close_mission(&mut self, id: u32, def: &MissionDefinition, completed: bool) {
         let c = self.community.as_mut().expect("community");
         finish(
             &mut c.state.npcs[id as usize - 1],
@@ -442,11 +454,25 @@ impl World<'_> {
             c.origin.as_deref(),
             c.state.events.as_mut(),
             self.elapsed_moves,
+            completed,
         );
     }
 }
 
 impl MissionDefinition {
+    /// A BN follow-up can be reserved without its target map. Accept it
+    /// only after the import can provide a live person to recruit.
+    pub(super) fn target_available(&self, q: &Quest) -> bool {
+        q.followup_of.is_none()
+            || !matches!(
+                self.goal,
+                Goal::Person {
+                    action: super::PersonGoal::Recruit,
+                    ..
+                }
+            )
+    }
+
     /// Resolve the supported BN add_mission form. An immediate return trip
     /// has no second payment, extra supplies, timed hooks or new NPC target.
     pub fn assigned_visit<'a>(&self, catalog: &'a CommunityCatalog) -> Option<&'a Self> {
@@ -493,12 +519,15 @@ fn finish(
     origin: Option<&Origin>,
     events: Option<&mut EventState>,
     now: u64,
+    completed: bool,
 ) {
     let q = n.quest.as_mut().expect("active mission");
-    q.status = QuestStatus::Completed;
-    n.completed.insert(q.id.clone());
+    if completed {
+        q.status = QuestStatus::Completed;
+        n.completed.insert(q.id.clone());
+    }
     let native = q.native_uid.is_some() || n.native_contact.is_some();
-    if !native && origin.is_some() {
+    if completed && !native && origin.is_some() {
         if let Some(next) = def
             .assigned_visit(catalog)
             .filter(|d| !n.completed.contains(&d.id))
@@ -514,6 +543,10 @@ fn finish(
     }
     let parent = q.native_uid;
     let saved_link = parent.and_then(|uid| origin?.followups.get(&uid));
+    // A native clear_mission reserves the tracker offer even when the cabin
+    // has not yet been explored. No map or matching resident is fabricated.
+    let recruit = events.as_ref().is_some_and(|e| e.claims.is_some())
+        && catalog.0.claims.includes(&def.native_goal);
     let counter = events.and_then(|s| s.next_mission_id.as_mut());
     // clear_mission uses the instance's follow_up, including MISSION_NULL.
     // Without the v132 counter preserve the older template-only behavior.
@@ -544,9 +577,18 @@ fn finish(
     let Some(origin) = origin else { return };
     // An explicit MISSION_NULL or a changed native link supersedes the
     // template. Never replace a source slot, or duplicate its journal entry.
+    let recruit = recruit
+        && matches!(
+            next.goal,
+            Goal::Person {
+                action: super::PersonGoal::Recruit,
+                ..
+            }
+        );
     if (counter.is_none() && saved_link.is_some_and(|id| id != &next.id))
-        || !local_goal(&next.goal)
-        || (next.events.world_target && !origin.can_retrieve(parent, next))
+        || (!recruit
+            && (!local_goal(&next.goal)
+                || (next.events.world_target && !origin.can_retrieve(parent, next))))
         || (!repeat
             && origin
                 .reserved

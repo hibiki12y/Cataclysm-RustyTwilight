@@ -14,8 +14,8 @@ pub use dialogue::MissionTopic;
 pub(in crate::world) mod events;
 pub use events::tuition::{TrainingBlock, TrainingOffer, TrainingRoute};
 pub use events::{
-    MissionEvents, MissionOpinion, MissionRewards, MissionVariables, ResidentRewards, SkillLesson,
-    TrainingAccount, TrainingRequest, VolunteerOpinion,
+    ClaimResult, MissionEvents, MissionOpinion, MissionRewards, MissionVariables, ResidentRewards,
+    SkillLesson, TrainingAccount, TrainingRequest, VolunteerOpinion,
 };
 mod factory;
 mod farm;
@@ -601,6 +601,7 @@ impl World<'_> {
         }
         let mut next = self.clone();
         let mut ids = Vec::new();
+        next.populate_claimed_bay()?;
         next.populate_camp_upgrades()?;
         next.populate_worksites()?;
         next.stock_cabin()?;

@@ -2,6 +2,7 @@
 //! survivor across a map boundary.
 
 mod assembly;
+mod claim_reports;
 mod community;
 mod vehicles;
 

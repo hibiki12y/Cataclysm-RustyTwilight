@@ -357,6 +357,7 @@ impl World<'_> {
             );
             ensure!(
                 q.status != QuestStatus::Completed
+                    || saved.claimed(giver.id, q, true)
                     || !matches!(
                         goal,
                         Goal::Visit(_) | Goal::Person { .. } | Goal::Assignment(_)
@@ -460,6 +461,7 @@ impl World<'_> {
                         && sections(source)
                             .any(|s| s.map == *map && s.translate(*at) == Some(*anchor))
                         && (q.status != QuestStatus::Completed
+                            || saved.claimed(giver.id, q, true)
                             || match action {
                                 PersonGoal::Talk => *spoken,
                                 PersonGoal::Eliminate => !target.alive(),

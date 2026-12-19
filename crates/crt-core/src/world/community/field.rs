@@ -539,7 +539,7 @@ impl World<'_> {
             site.id == quest.id && saved.populated.contains(zone),
             "wrong mission location"
         );
-        let done = quest.status == QuestStatus::Completed;
+        let done = quest.status == QuestStatus::Completed && !saved.claimed(giver.id, quest, true);
         let valid = match (&task.action, p) {
             (Objective::Hunt { .. }, FieldProgress::Hunt { slain }) => {
                 let actors = if zone == self.active_zone() {

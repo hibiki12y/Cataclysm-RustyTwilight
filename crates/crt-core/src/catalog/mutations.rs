@@ -60,6 +60,9 @@ pub struct Mutation {
     // Only the revised dialogue rules fingerprint these two modifiers.
     #[serde(skip)]
     pub(crate) social: [i16; 2],
+    // Mission claims fingerprint lies separately from the older supply dialogue.
+    #[serde(skip)]
+    pub(crate) lie: i16,
     pub id: String,
     // Older mutation fingerprints predate clothing sizing. The workshop
     // hashes the resolved body sizes only when this rule is enabled.
@@ -173,6 +176,18 @@ impl Catalog {
     pub fn mutations(&self) -> impl ExactSizeIterator<Item = &Mutation> {
         self.mutations.values()
     }
+    /// Keep the two id spaces distinct even if a mod reuses the same name.
+    pub(crate) fn mission_lie_modifiers(&self) -> BTreeMap<String, i16> {
+        self.mutations()
+            .filter(|m| m.lie != 0)
+            .map(|m| (format!("mutation:{}", m.id), m.lie))
+            .chain(
+                self.bionics()
+                    .filter(|b| b.lie != 0 && !b.flags.contains("BIONIC_TOGGLED"))
+                    .map(|b| (format!("bionic:{}", b.id), b.lie)),
+            )
+            .collect()
+    }
     pub(crate) fn mutation_hash(&self) -> Result<u64> {
         let mut h = crate::fingerprint::Fingerprint::new();
         h.record(&self.mutations)?;
@@ -246,6 +261,9 @@ pub(super) fn resolve(
                 branch.social[i] = serde_json::from_value(v.clone())?;
             }
         }
+        if let Some(value) = row["social_modifiers"].get("lie") {
+            branch.lie = serde_json::from_value(value.clone())?;
+        }
         let food_enchantments = &row["mut_enchantments"];
         branch.food_poison_immune =
             super::food::food_immunity(food_enchantments, "FOOD_POISON_IMMUNE");
@@ -317,5 +335,81 @@ impl Catalog {
             }
         }
         Ok(hash.finish())
+    }
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn floor() -> Value {
+        json!({"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2})
+    }
+
+    /// Reuse an id in both tables to check that their independent bonuses
+    /// survive inheritance without changing a pre-claim save's fingerprints.
+    #[test]
+    fn mission_lie_rules_are_isolated_from_older_catalogs() {
+        let load = |trait_bonus: i16, implant_bonus: i16| {
+            Catalog::from_json(&json!([
+                floor(),
+                {"type":"mutation","abstract":"parent","social_modifiers":{"lie":trait_bonus, "persuade":7}},
+                {"type":"mutation","id":"shared","copy-from":"parent"},
+                {"type":"bionic","id":"shared","bio_enchantments":[
+                    {"values":[{"value":"LIE","add":implant_bonus},{"value":"INTIMIDATE","add":3}]},
+                    {"values":[{"value":"LIE","add":5}]},
+                    {"conditions":["ACTIVE"],"values":[{"value":"LIE","add":90}]}
+                ]},
+                {"type":"bionic","id":"switched","flags":["BIONIC_TOGGLED"],
+                 "bio_enchantments":[{"values":[{"value":"LIE","add":99}]}]}
+            ]).to_string()).unwrap()
+        };
+        let data = load(-20, 15);
+        assert_eq!(
+            data.mission_lie_modifiers(),
+            BTreeMap::from([
+                ("mutation:shared".to_string(), -20),
+                ("bionic:shared".to_string(), 20)
+            ])
+        );
+        assert_eq!(data.mutation("shared").unwrap().social, [7, 0]);
+        assert_eq!(data.bionic("shared").unwrap().social, [0, 3]);
+        let neutral = load(0, -5);
+        assert!(neutral.mission_lie_modifiers().is_empty());
+        assert_eq!(
+            data.mutation_hash().unwrap(),
+            neutral.mutation_hash().unwrap()
+        );
+        assert_eq!(data.bionic_hash().unwrap(), neutral.bionic_hash().unwrap());
+    }
+
+    /// Reject strings, fractional bonuses and values that would wrap an
+    /// individual modifier or the sum of two enchantments before a trial.
+    #[test]
+    fn invalid_mission_lie_modifiers_are_rejected() {
+        let load = |entry| Catalog::from_json(&json!([floor(), entry]).to_string());
+        assert!(
+            load(json!({"type":"mutation","id":"valid","social_modifiers":{"lie":40}})).is_ok()
+        );
+        assert!(
+            load(json!({"type":"bionic","id":"valid","bio_enchantments":[
+                {"values":[{"value":"LIE","add":32767},{"value":"LIE","add":0}]}
+            ]}))
+            .is_ok()
+        );
+        for bonus in [json!("40"), json!(1.5), json!(32768), json!(-32769)] {
+            let branch = json!({"type":"mutation","id":"bad","social_modifiers":{"lie":bonus}});
+            let implant = json!({"type":"bionic","id":"bad","bio_enchantments":[
+                {"values":[{"value":"LIE","add":bonus}]}
+            ]});
+            for row in [branch, implant] {
+                assert!(load(row.clone()).is_err(), "{row}");
+            }
+        }
+        let overflow = json!({"type":"bionic","id":"bad","bio_enchantments":[
+            {"values":[{"value":"LIE","add":32767},{"value":"LIE","add":1}]}
+        ]});
+        assert!(load(overflow).is_err());
     }
 }

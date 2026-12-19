@@ -6,6 +6,7 @@ mod camp_upgrades;
 mod farm;
 mod giver_routes;
 mod lumbermill;
+mod mission_claims;
 mod mission_dialogue;
 mod native_spell_practice;
 mod native_spell_study;

@@ -284,6 +284,8 @@ pub(in crate::world) struct ResidentState {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(in crate::world) struct InstructorRecord {
+    #[serde(skip_serializing_if = "super::is_zero")]
+    pub aggression: i16,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intelligence: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -300,7 +302,8 @@ impl ResidentState {
     pub(in crate::world) fn validate(&self) -> Result<()> {
         ensure!(
             self.instructor.as_ref().map_or(true, |record| {
-                *record != InstructorRecord::default()
+                i8::try_from(record.aggression).is_ok()
+                    && *record != InstructorRecord::default()
                     && (record.asked_until == u64::MAX
                         || (record.asked_until % u64::from(MOVES_PER_TURN) == 0
                             && record.asked_until / u64::from(MOVES_PER_TURN) <= i32::MAX as u64))

@@ -183,6 +183,8 @@ pub(super) struct Rules {
     pub training_reward: bool,
     #[serde(skip)]
     pub tuition: super::events::tuition::Topics,
+    #[serde(skip)]
+    pub claims: super::events::claims::Topics,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mission_chains: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -550,6 +552,7 @@ impl CommunityCatalog {
                     rules.dave_topics.insert(topic.into(), row.clone());
                 }
                 rules.tuition.read(&row);
+                rules.claims.read(&row);
                 if effects(&row["id"]).any(|id| id == "TALK_MISSION_SUCCESS") {
                     rules.payment_terms = super::events::payment::Terms::read(&row, true);
                     rules.scripted_terms = super::events::payment::Terms::read(&row, false);

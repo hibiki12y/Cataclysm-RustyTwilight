@@ -88,6 +88,13 @@ impl State {
             );
             last = Some(event.at);
             let id = event.giver;
+            ensure!(
+                event.claim.is_none()
+                    || (matches!(event.phase, Phase::Report | Phase::Caught)
+                        && !event.unpaid
+                        && event.lesson.is_none()),
+                "invalid claim event"
+            );
             if let Phase::Vault(topic) = event.phase {
                 let resident = actors
                     .get(id.wrapping_sub(1) as usize)
@@ -189,6 +196,31 @@ impl State {
                 .position(|q| q.id == event.mission && q.native_uid == event.uid)
                 .context("invalid mission event")?;
             n.select_quest(slot)?;
+            let q = n.quest.as_ref().context("missing mission")?;
+            ensure!(
+                replay.past_claim(id, q).is_none(),
+                "mission already resolved by claim"
+            );
+            let mut hostile = false;
+            if let Some(input) = event.claim {
+                ensure!(
+                    input.speech <= training.map_or(0, |t| t.level("speech")),
+                    "invalid speech level at claim"
+                );
+                ensure!(
+                    input.valid_target(self, &q.id, &c.data.missions()[&q.id].goal),
+                    "invalid claim target"
+                );
+                let record = replay
+                    .claim_record(c, n, q, event.at, input)
+                    .context("invalid mission claim")?;
+                ensure!(
+                    record.result.success == (event.phase == Phase::Report),
+                    "claim outcome mismatch"
+                );
+                hostile = record.hostile;
+                replay.store_claim(&c.data.0.claims, record)?;
+            }
             let q = n.quest.as_mut().context("unknown job")?;
             let def = c.data.missions().get(&q.id).context("unknown job")?;
             ensure!(
@@ -198,7 +230,9 @@ impl State {
             match event.phase {
                 Phase::Accept => {
                     ensure!(
-                        q.status == QuestStatus::Offered && def.goal != Goal::Unsupported,
+                        q.status == QuestStatus::Offered
+                            && def.goal != Goal::Unsupported
+                            && def.target_available(q),
                         "duplicate acceptance"
                     );
                     q.status = QuestStatus::Active;
@@ -206,6 +240,23 @@ impl State {
                     q.deadline = def.deadline(id, event.at);
                 }
                 Phase::Vault(_) => {}
+                Phase::Caught => {
+                    ensure!(
+                        event.claim.is_some() && event.pet_zone.is_none(),
+                        "missing failed claim"
+                    );
+                    if !hostile {
+                        finish(
+                            n,
+                            def,
+                            &c.data,
+                            c.origin.as_deref(),
+                            Some(&mut replay),
+                            event.at,
+                            false,
+                        );
+                    }
+                }
                 Phase::Contact(target) => {
                     let contact = self
                         .npcs
@@ -243,6 +294,7 @@ impl State {
                         c.origin.as_deref(),
                         Some(&mut replay),
                         event.at,
+                        true,
                     );
                 }
                 Phase::Recruit
@@ -295,6 +347,7 @@ impl State {
                 && saved.taught_styles == replay.taught_styles
                 && saved.spell_training == replay.spell_training
                 && saved.private == replay.private
+                && saved.claims == replay.claims
                 && saved.rewards == replay.rewards,
             "invalid mission variables"
         );
@@ -309,6 +362,9 @@ impl State {
                 let def = &c.data.missions()[&q.id];
                 ensure!(
                     q.id == start.id
+                        && replay
+                            .past_claim(n.id, q)
+                            .map_or(true, |r| r.matches_progress(q))
                         && q.native_uid == start.native_uid
                         && q.followup_of == start.followup_of
                         && q.accepted_at == start.accepted_at
@@ -317,6 +373,7 @@ impl State {
                             || (start.status == QuestStatus::Active
                                 && q.status == QuestStatus::Failed))
                         && (q.status != QuestStatus::Failed
+                            || self.claimed(n.id, q, false)
                             || !def.events.lethal_failure
                             || !n.alive()),
                     "mission history mismatch"

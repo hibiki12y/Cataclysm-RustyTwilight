@@ -162,6 +162,8 @@ const HELP: &str =
                    Auto-travel avoids known hazards and stops on new discoveries.
                    Press \" near a friendly survivor. [ and ] switch neighbors.
                    I talks, M shows the mission, A accepts, C completes, X abandons.
+                   On an unfinished hunt, ! previews a false report and its chance.
+                   Confirm with . or Enter. M returns to the mission without reporting.
                    O declines an offer without taking it. L rereads the last reply.
                    J/K scroll. Press . to close a reply or M to review the job.
                    Y compares your skills with this survivor. J/K select, . closes.

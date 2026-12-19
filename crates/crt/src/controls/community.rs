@@ -6,7 +6,8 @@ mod dialogue;
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     community::{
-        DaveReply, Npc, NpcAction, TeacherSkill, TeacherSpell, TeacherStyle, TrainingOffer,
+        ClaimResult, DaveReply, Npc, NpcAction, TeacherSkill, TeacherSpell, TeacherStyle,
+        TrainingOffer,
     },
     Freshness, World,
 };
@@ -32,6 +33,7 @@ pub enum CommunityInput {
     Forage,
     Accept,
     Complete,
+    ClaimVictory,
     Volunteer,
     Teach,
     Train,
@@ -61,6 +63,7 @@ impl CommunityInput {
             Forage => 'v',
             Accept => 'a',
             Complete => 'c',
+            ClaimVictory => '!',
             Volunteer => 'u',
             Teach => 'y',
             Train => 'z',
@@ -78,6 +81,13 @@ impl CommunityInput {
         } else {
             Self::AskTraining
         }
+    }
+
+    /// Caught claims remain readable in the journal but no longer belong
+    /// to the player. Pending lessons are independent of that assignment.
+    fn changes_mission(self) -> bool {
+        use CommunityInput::*;
+        matches!(self, Accept | Complete | ClaimVictory | Volunteer | Abandon)
     }
 
     pub(crate) fn lists_lessons(self) -> bool {
@@ -102,6 +112,8 @@ pub struct CommunityReport {
     pub received: usize,
     pub learned: Vec<String>,
     pub completed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<ClaimResult>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub message: String,
 }
@@ -319,6 +331,19 @@ impl CommunityMenu {
             .collect()
     }
 
+    /// A follow-up may be listed even when the imported world does not
+    /// contain its target. Keep the offer readable in that slot.
+    pub(crate) fn missing_target(&self, world: &World, npc: &Npc) -> bool {
+        npc.quests().nth(self.quest_index).is_some_and(|q| {
+            q.status == crt_core::community::QuestStatus::Offered
+                && !world.mission_target_available(npc.id, self.quest_index)
+        })
+    }
+
+    pub(crate) fn read_only_mission(&self, world: &World, npc: &Npc) -> bool {
+        world.mission_claim_exposed(npc.id, self.quest_index) || self.missing_target(world, npc)
+    }
+
     pub(crate) fn can_browse_skills(&self, world: &World, npc: &Npc) -> bool {
         #[cfg(feature = "lua")]
         if self.lua.is_some() {
@@ -330,7 +355,8 @@ impl CommunityMenu {
     pub(crate) fn can_train(&self, world: &World, npc: &Npc) -> bool {
         self.can_browse_skills(world, npc)
             && (world.pending_lesson(npc.id).is_some()
-                || world.offers_lesson(npc.id, self.quest_index))
+                || (!world.mission_claim_exposed(npc.id, self.quest_index)
+                    && world.offers_lesson(npc.id, self.quest_index)))
     }
 
     pub(crate) fn private_offer(&self, world: &World, npc: &Npc) -> Option<TrainingOffer> {
@@ -513,6 +539,12 @@ impl CommunityMenu {
         {
             return false;
         }
+        if self.input.changes_mission() && self.read_only_mission(world, npc) {
+            return false;
+        }
+        if self.input == CommunityInput::ClaimVictory && self.claim_chance(game, npc).is_none() {
+            return false;
+        }
         if self.input == CommunityInput::Volunteer
             && !world.can_decline_payment(npc.id, self.quest_index)
         {
@@ -545,6 +577,11 @@ impl CommunityMenu {
             Settle => NpcAction::Settle,
             Forage => NpcAction::Forage,
             Accept => NpcAction::Accept,
+            ClaimVictory => {
+                self.claim_chance(game, npc)
+                    .context("cannot claim this kill")?;
+                NpcAction::ClaimVictory
+            }
             Train if game.world.pending_lesson(npc.id).is_some() => NpcAction::ResumeLesson,
             AskTraining => NpcAction::AskTraining,
             PrivateLesson => {
@@ -639,6 +676,7 @@ impl Mission<'_> {
             received: report.received.len(),
             learned: report.learned,
             completed: report.completed,
+            claim: report.claim,
             message: if self.world.mission_variables().is_some() {
                 report.message
             } else {
@@ -717,6 +755,12 @@ impl Session<'_> {
         }
         let world = &self.mission.world;
         let menu = &mut self.community;
+        if menu.input == ClaimVictory {
+            ensure!(
+                matches!(key, 'm' | '.' | 'j' | 'k'),
+                "confirm the false report or return to the mission"
+            );
+        }
         if key == 'e' && world.field_target().is_some() {
             *menu = CommunityMenu {
                 field: true,
@@ -889,6 +933,7 @@ impl Session<'_> {
                     Forage,
                     Accept,
                     Complete,
+                    ClaimVictory,
                     Volunteer,
                     Teach,
                     Train,
@@ -901,6 +946,14 @@ impl Session<'_> {
                 .into_iter()
                 .find(|i| i.key() == key)
                 .context("choose a conversation action")?;
+                ensure!(
+                    !input.changes_mission() || !menu.read_only_mission(world, npc),
+                    "this assignment is read-only"
+                );
+                if input == ClaimVictory {
+                    menu.claim_chance(&self.mission, npc)
+                        .context("cannot claim this kill")?;
+                }
                 if let Dave(choice) = input {
                     ensure!(
                         !menu.field
@@ -1034,6 +1087,14 @@ impl Session<'_> {
                     .is_none()
             {
                 info["mission"]["trade_credit"] = json!(0);
+            }
+            if world.mission_claim_exposed(npc.id, menu.quest_index) {
+                info["claim_exposed"] = json!(true);
+            } else if menu.missing_target(world, npc) {
+                info["target_available"] = json!(false);
+            }
+            if let Some(chance) = menu.claim_chance(&self.mission, npc) {
+                info["claim_chance"] = chance.into();
             }
             if world.can_decline_payment(npc.id, menu.quest_index) {
                 info["can_decline_payment"] = json!(true);

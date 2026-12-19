@@ -83,6 +83,9 @@ pub struct Bionic {
     pub(crate) food_poison_immune: bool,
     #[serde(skip)]
     pub(crate) social: [i16; 2],
+    // Mission claims fingerprint lies separately from the older supply dialogue.
+    #[serde(skip)]
+    pub(crate) lie: i16,
     #[serde(skip)]
     pub(crate) food_parasite_immune: bool,
 }
@@ -236,11 +239,15 @@ impl Implants {
                 .is_some_and(|c| c.iter().any(|r| r == "ACTIVE"));
             for v in e["values"].as_array().into_iter().flatten() {
                 match (active, v["value"].as_str()) {
-                    (false, Some(key @ ("PERSUADE" | "INTIMIDATE")))
+                    (false, Some(key @ ("LIE" | "PERSUADE" | "INTIMIDATE")))
                         if e.get("conditions").is_none() && v.get("add").is_some() =>
                     {
-                        let i = usize::from(key == "INTIMIDATE");
-                        b.social[i] = b.social[i]
+                        let modifier = match key {
+                            "LIE" => &mut b.lie,
+                            "PERSUADE" => &mut b.social[0],
+                            _ => &mut b.social[1],
+                        };
+                        *modifier = modifier
                             .checked_add(serde_json::from_value(v["add"].clone())?)
                             .context("invalid social enchantment")?;
                     }

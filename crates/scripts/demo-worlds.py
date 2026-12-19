@@ -27,7 +27,9 @@ def write(path, data):
         output.write("\n")
 
 
-def character(path, position=(2400, 2400, 0), monsters=(), turn=0, **traits):
+def character(
+    path, position=(2400, 2400, 0), monsters=(), turn=0, *, kills=None, **traits
+):
     player = dict(
         id=1,
         name="CRT Explorer",
@@ -39,7 +41,10 @@ def character(path, position=(2400, 2400, 0), monsters=(), turn=0, **traits):
         stamina=8000,
     )
     player.update(traits)
-    write(path, dict(turn=turn, player=player, active_monsters=monsters))
+    save = dict(turn=turn, player=player, active_monsters=monsters)
+    if kills is not None:
+        save["kill_tracker"] = dict(kills=kills)
+    write(path, save)
 
 
 def map_tile(world, tile_x, tile_y, z, chunks):
@@ -726,6 +731,56 @@ def hunted(world):
     submap(world)
 
 
+def unfinished_hunt(world):
+    """The giver wants 100 new kills. Sixteen preceded the assignment."""
+    character(
+        world / "test.sav",
+        (2404, 2400, 0),
+        turn=43200,
+        kills={"mon_zombie": 115},
+        active_mission=7,
+        active_missions=[7],
+        skills={"speech": 2},
+    )
+    submap(world)
+    record = dict(
+        uid=7,
+        type_id="MISSION_KILL_100_Z",
+        npc_id=2,
+        player_id=1,
+        status="in_progress",
+        value=250000,
+        deadline=0,
+        monster_species="ZOMBIE",
+        monster_kill_goal=100,
+        kill_count_to_reach=116,
+        target=[109, 103, 0],
+        follow_up="MISSION_RECRUIT_TRACKER",
+    )
+    write(world / "master.gsav", dict(next_mission_id=8, active_missions=[record]))
+    giver = dict(
+        id=2,
+        name="Neighbor",
+        abs_pos=[2403, 2400, 0],
+        my_fac="no_faction",
+        myclass="NC_SCAVENGER",
+        attitude=1,
+        str_max=9,
+        int_max=8,
+        per_max=8,
+        skills={"speech": 2},
+        op_of_u=dict(trust=5, value=0, fear=0, anger=0, owed=97),
+        inv=[],
+        chatbin=dict(
+            first_topic="TALK_NPC_EVAC_SURVIVOR",
+            missions_assigned=[7],
+            mission_selected=7,
+        ),
+        body=dict(torso=dict(hp_cur=83, hp_max=87)),
+    )
+    overmap(world, npcs=[giver])
+
+
 def doctor(world):
     """Only the first of the doctor's two files belongs to mission 7."""
     native_job(
@@ -1296,6 +1351,7 @@ def main():
         residents(dest / "residents")
         followup(dest / "followup")
         hunted(dest / "hunt")
+        unfinished_hunt(dest / "unfinished_hunt")
         doctor(dest / "doctor")
         empty_pockets(dest / "empty_pockets")
         saved_lesson(dest / "recover_lesson", recovery=True)

@@ -557,6 +557,7 @@ mod convoy;
 mod hub;
 
 mod chains;
+mod claims;
 
 mod cage;
 mod visits;

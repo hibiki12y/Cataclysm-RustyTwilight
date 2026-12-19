@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.170.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.171.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1935,7 +1935,25 @@ cargo run --quiet --locked -- --campaign --quest-id MISSION_GET_INHALER --shelte
 
 [대화 검사](crt/src/tests/campaign/community/mission_dialogue.rs)는 제안·수락·진행·포기와 보고 뒤의 실제 응답을 확인합니다. `community.dialogue`의 `topic`과 `text`로 현재 단계를 읽습니다. 후속 제안으로 교체된 직후에도 성공 대사는 직전 의뢰에서 가져옵니다. 무보수로 보고한 뒤에도 **L**로 성공 응답을 볼 수 있습니다.
 
-BN 임무 정의 177개 중 163개에 대사 9종이 들어 있습니다. 1,467개 원문을 대조했고, 발급 가능한 의뢰 166개 중 대사가 있는 것은 162개입니다. 대사가 없는 경우 첫 소개에서 원본 설명을 사용할 수 있습니다. `--mission-info ID`는 거짓 성공 보고에 쓰이는 `success_lie`도 보여 줍니다. 실제로 거짓말을 선택하는 기능은 아직 없습니다. 기존 캠페인의 줄 순서와 커서는 유지합니다.
+BN 임무 정의 177개 중 163개에 대사 9종이 들어 있습니다. 1,467개 원문을 대조했고, 발급 가능한 의뢰 166개 중 대사가 있는 것은 162개입니다. 대사가 없는 경우 첫 소개에서 원본 설명을 사용할 수 있습니다. `--mission-info ID`는 거짓 성공 보고에 쓰이는 `success_lie`도 보여 줍니다. 새 캠페인에서는 [미완료 사냥 의뢰](#사냥을-마쳤다고-거짓말하기)에 이 답변을 사용합니다. 기존 캠페인의 줄 순서와 커서는 유지합니다.
+
+## 사냥을 마쳤다고 거짓말하기
+
+사냥 의뢰를 수락한 뒤 목표를 채우기 전에 의뢰인에게 말을 거세요. **!**를 누르면 성공률과 발각 시 잃는 신뢰가 표시됩니다. **M**은 보고하지 않고 의뢰로 돌아갑니다. **.** 또는 **Enter**로 확정합니다. 대화를 다시 열고 **L**을 누르면 방금 들은 대답을 읽을 수 있습니다.
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 의뢰를 받기 전에 잡은 좀비가 16마리라서 전체 115마리 중 이번 의뢰에 해당하는 수는 99마리입니다. 성공률은 50%입니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/unfinished_hunt/test.sav --seed 1 --replay '"!' --save claim-v171.json
+cargo run --quiet --locked -- --load claim-v171.json --replay '."l' --save believed-v171.json
+cargo run --quiet --locked -- --import-bn-world demo/unfinished_hunt/test.sav --seed 42 --replay '"!."l' --save caught-v171.json
+```
+
+첫 줄은 판정 직전에 저장합니다. 둘째 줄에서 의뢰인이 보고를 믿어 거래 신용이 97에서 250,097로 늘고 화술 연습량이 5 오릅니다. 셋째 줄에서는 거짓말이 들켜 신용은 97로 유지되고 화술 연습량이 7 오릅니다. 두 경우 모두 실제 처치 수는 그대로입니다. 발각된 의뢰는 다시 보고할 수 없습니다.
+
+[판정 규칙](crt-core/src/world/community/events/claims.rs)은 원본 대화에서 난이도와 신뢰 보정을 읽습니다. 양쪽의 지능과 지각, 화술 레벨의 세 배를 각각 합산한 뒤 그 차이를 반영합니다. 기본 데이터에서는 난이도 10, 신뢰 1당 8점이며 변이와 지속형 이식 장치의 보정도 더합니다. 최종 확률은 0%에서 100% 사이입니다. CRT의 난수열은 BN과 다릅니다. `community.claim_chance`에서 판정 전 확률을, `community_report.claim`에서 의뢰 ID, 시각, 확률, 결과와 집중도 보정 전 연습량을 확인합니다.
+
+[저장 검사](crt/tests/checkpoint/mission_claims.rs)는 판정 직전 원본을 치우고 두 결과를 각각 재개합니다. 발각되면 신뢰가 5, 가치 평가가 1 내려가고 분노가 5 올라갑니다. 분노가 `20 + 공포 − 공격성`에 도달하면 대화가 즉시 끝납니다. 이전 버전의 저장에서 새 판정을 시작할 수 없습니다.
 
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
@@ -3015,7 +3033,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.170.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.169.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.171.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.170.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

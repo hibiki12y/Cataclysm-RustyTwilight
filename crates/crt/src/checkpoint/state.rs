@@ -5,7 +5,8 @@ use crt_core::{Catalog, Item, Outcome, Point, WorldSnapshot};
 use serde::{Deserialize, Serialize};
 
 use super::{Checkpoint, Session};
-use crate::mission::Phase;
+use crate::controls::{CommunityInput, CommunityReport};
+use crate::mission::{CampaignRules, Mission, Phase};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +34,46 @@ pub(super) struct MissionState {
     sector_battery: Option<Point>,
     last: Option<(Outcome<String>, u64)>,
     committed: usize,
+}
+
+/// The resident can offer a successor immediately after either response.
+/// Check the original assignment and the action time in the world's history.
+fn valid_mission_claim(game: &Mission, report: &CommunityReport) -> bool {
+    let world = &game.world;
+    let Some(at) = world.elapsed_moves().checked_sub(report.moves) else {
+        return false;
+    };
+    let recorded = world.last_mission_claim(report.id).filter(|c| c.at == at);
+    let Some(claim) = &report.claim else {
+        return report.input != CommunityInput::ClaimVictory && recorded.is_none();
+    };
+    if report.input != CommunityInput::ClaimVictory
+        || !game
+            .campaign
+            .as_ref()
+            .is_some_and(|c| c.rules >= CampaignRules::MissionClaims)
+        || recorded != Some(claim)
+    {
+        return false;
+    }
+    let Some(def) = world.mission_definition(&claim.mission) else {
+        return false;
+    };
+    if claim.success {
+        report.completed.as_deref() == Some(claim.mission.as_str())
+            && report.learned == def.recipes
+            && (report.received == 0) == def.rewards.is_empty()
+            && world.mission_report_line(&claim.mission) == Some(report.message.as_str())
+    } else {
+        report.completed.is_none()
+            && report.learned.is_empty()
+            && report.received == 0
+            && if world.npc(report.id).is_some_and(|n| n.hostile) {
+                report.message.is_empty()
+            } else {
+                report.message == def.success_lie
+            }
+    }
 }
 
 impl MissionState {
@@ -184,7 +225,6 @@ impl MissionState {
                 .vehicle_report = Some(report);
         }
         if let Some(report) = &self.community_report {
-            use crate::controls::CommunityInput;
             let npc = game.world.npc(report.id).context("invalid reported NPC")?;
             let unpaid = report.input == CommunityInput::Volunteer;
             let training = report.input == CommunityInput::Train;
@@ -192,6 +232,7 @@ impl MissionState {
             let private = report.input == CommunityInput::PrivateLesson;
             let done = unpaid
                 || report.input == CommunityInput::Complete
+                || report.claim.as_ref().is_some_and(|claim| claim.success)
                 || (training && report.completed.is_some());
             let negotiated = report.input.negotiation()
                 && game.world.supply_drop().is_some_and(|drop| {
@@ -220,7 +261,11 @@ impl MissionState {
                             if *merchant == report.id && Some(*issued_at) == now.checked_sub(report.moves)
                                 && zone == game.world.active_zone())
                 });
-            let valid_message = if game.world.mission_variables().is_none() {
+            let valid_message = if !valid_mission_claim(game, report) {
+                false
+            } else if report.claim.is_some() {
+                true
+            } else if game.world.mission_variables().is_none() {
                 report.message.is_empty()
             } else {
                 match report.input {
@@ -265,7 +310,7 @@ impl MissionState {
             ensure!(
                 valid_message
                     && npc.zone == game.world.active_zone()
-                    && !npc.hostile
+                    && (!npc.hostile || report.claim.as_ref().is_some_and(|claim| !claim.success))
                     && report.moves > 0
                     && report.moves <= now
                     && !matches!(

@@ -54,6 +54,7 @@ CASES = {
     "doctor": ('"c."n', 'a."nc.', ["--seed", "42"]),
     "empty_pockets": ('"a', ".", ["--seed", "42"]),
     "hunt": ('"m', "c.", ["--seed", "42"]),
+    "unfinished_hunt": ('"!', '."l', ["--seed", "42"]),
     "workstation": ('"e.', '"c.', ["--seed", "42"]),
     "border": ('g>d"e.', "a" * 61 + '"c.', ["--seed", "42"]),
     "residents": ("..", "..", ["--seed", "2"]),
@@ -1081,6 +1082,29 @@ def check_world(binary, data, directory, source):
             and initial["bn_import"]["missions"] == continued["bn_import"]["missions"]
         ):
             raise RuntimeError("the doctor's second assignment or payment changed")
+    if name == "unfinished_hunt":
+        npc = continued["npcs"][0]
+        trial = continued["community_report"]["claim"]
+        opinion = continued["mission_opinions"]["1"]
+        if not (
+            initial["community"]["claim_chance"] == 50
+            and initial["community"]["quest"]["kills"] == npc["quest"]["kills"] == 99
+            and initial["bn_import"]["missions"] == continued["bn_import"]["missions"]
+            and trial
+            == dict(
+                mission="MISSION_KILL_100_Z", at=0, chance=50, success=False, practice=7
+            )
+            and npc["quest"]["status"] == "active"
+            and npc["credit"] == 97
+            and npc["completed"] == []
+            and [opinion[k] for k in ("trust", "value", "anger")] == [-5, -1, 5]
+            and continued["training"]["practice"]["speech"] == 7
+            and continued["community"]["dialogue"]["topic"] == "success_lie"
+            and continued["elapsed_moves"] == 100
+        ):
+            raise RuntimeError(
+                "false mission report changed the source kills, reward or response"
+            )
     if name == "hunt":
         npc = continued["npcs"][0]
         if not (

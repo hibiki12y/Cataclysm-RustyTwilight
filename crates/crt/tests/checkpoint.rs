@@ -20,6 +20,8 @@ mod direct;
 mod homestead;
 #[path = "checkpoint/levels.rs"]
 mod levels;
+#[path = "checkpoint/mission_claims.rs"]
+mod mission_claims;
 #[path = "checkpoint/mobility.rs"]
 mod mobility;
 #[path = "checkpoint/native_transport.rs"]

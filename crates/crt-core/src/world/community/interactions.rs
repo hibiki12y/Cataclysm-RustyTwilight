@@ -16,6 +16,7 @@ pub enum NpcAction {
     Settle,
     Forage,
     Accept,
+    ClaimVictory,
     Complete {
         skills: BTreeMap<String, u8>,
     },
@@ -68,6 +69,8 @@ pub struct NpcReport {
     pub received: Vec<u64>,
     pub learned: Vec<String>,
     pub completed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claim: Option<super::ClaimResult>,
     pub message: String,
     pub elapsed: u64,
 }
@@ -236,6 +239,15 @@ impl World<'_> {
         r.respect = r.respect.saturating_add(points.signum());
     }
 
+    pub fn mission_target_available(&self, id: u32, index: usize) -> bool {
+        self.npc(id)
+            .and_then(|n| n.quests().nth(index))
+            .is_some_and(|q| {
+                self.mission_definition(&q.id)
+                    .is_some_and(|def| def.target_available(q))
+            })
+    }
+
     /// Execute on a staging copy so a missing second ingredient, a full
     /// output stack or a rejected trade cannot consume an item or a turn.
     pub fn interact_npc(&mut self, id: u32, action: NpcAction) -> Result<NpcReport> {
@@ -251,6 +263,21 @@ impl World<'_> {
         action: NpcAction,
     ) -> Result<NpcReport> {
         self.check_npc_range(id, action == NpcAction::Talk && index == 0)?;
+        ensure!(
+            !self.mission_claim_exposed(id, index)
+                || !matches!(
+                    action,
+                    NpcAction::Accept
+                        | NpcAction::Abandon
+                        | NpcAction::ClaimVictory
+                        | NpcAction::Complete { .. }
+                        | NpcAction::Volunteer { .. }
+                        | NpcAction::Train { .. }
+                        | NpcAction::TrainStyle { .. }
+                        | NpcAction::TrainSpell { .. }
+                ),
+            "mission already cleared"
+        );
         let mut next = self.clone();
         let mut report = NpcReport {
             id,
@@ -308,6 +335,14 @@ impl World<'_> {
                 ),
             "leave the vehicle before changing duties"
         );
+        let claim = if action == NpcAction::ClaimVictory {
+            let Some(input) = self.resolve_mission_claim(id, report)? else {
+                return Ok(());
+            };
+            Some(input)
+        } else {
+            None
+        };
         let npc = self.npc(id).expect("registered");
         let zone = npc.zone.clone();
         let faction = npc.faction.clone();
@@ -484,7 +519,7 @@ impl World<'_> {
                 ensure!(self.expedition_offer(id), "missing expedition clearance");
                 let def = self.npc_quest(id).context("unknown mission")?;
                 ensure!(
-                    def.goal != Goal::Unsupported,
+                    def.goal != Goal::Unsupported && def.target_available(quest),
                     "unsupported mission objective"
                 );
                 if matches!(def.goal, Goal::Assignment(_)) {
@@ -528,11 +563,12 @@ impl World<'_> {
                 self.update_objectives()?;
             }
             NpcAction::ResumeLesson => unreachable!("handled before the mission transaction"),
-            NpcAction::Complete { skills }
-            | NpcAction::Volunteer { skills }
-            | NpcAction::Train { skills, .. }
-            | NpcAction::TrainSpell { skills, .. }
-            | NpcAction::TrainStyle { skills, .. } => {
+            NpcAction::ClaimVictory
+            | NpcAction::Complete { .. }
+            | NpcAction::Volunteer { .. }
+            | NpcAction::Train { .. }
+            | NpcAction::TrainSpell { .. }
+            | NpcAction::TrainStyle { .. } => {
                 ensure!(
                     !unpaid || self.can_decline_payment(id, 0),
                     "no optional payment"
@@ -541,25 +577,32 @@ impl World<'_> {
                 ensure!(q.status == QuestStatus::Active, "mission is not active");
                 let kills = q.kills;
                 let def = self.npc_quest(id).context("unknown mission")?.clone();
-                if self.native_analysis(q) {
-                    self.report_analysis(q.native_uid.expect("native analysis"))?;
-                } else if def.encounter() == Some(super::Encounter::Convoy) {
-                    self.turn_in_convoy(id)?;
-                } else {
-                    self.fulfill(id, &def.goal, &skills, kills >= def.kills)?;
+                if let NpcAction::Complete { skills }
+                | NpcAction::Volunteer { skills }
+                | NpcAction::Train { skills, .. }
+                | NpcAction::TrainSpell { skills, .. }
+                | NpcAction::TrainStyle { skills, .. } = action
+                {
+                    if self.native_analysis(q) {
+                        self.report_analysis(q.native_uid.expect("native analysis"))?;
+                    } else if def.encounter() == Some(super::Encounter::Convoy) {
+                        self.turn_in_convoy(id)?;
+                    } else {
+                        self.fulfill(id, &def.goal, &skills, kills >= def.kills)?;
+                    }
                 }
-                if matches!(def.goal, Goal::Assignment(_)) {
+                if claim.is_none() && matches!(def.goal, Goal::Assignment(_)) {
                     self.finish_field(id)?;
                 }
                 self.pay_gifts(&def.rewards, report)?;
                 let credit = self
                     .mission_trade_credit_at(id, 0)
                     .filter(|_| !unpaid && lesson.is_none());
-                self.record_mission_event(id, Phase::Report, unpaid, lesson)?;
+                self.record_mission_event(id, Phase::Report, unpaid, lesson, claim)?;
                 if let Some(credit) = credit {
                     self.npc_mut(id).earn(credit)?;
                 }
-                self.complete_mission(id, &def);
+                self.close_mission(id, &def, true);
                 self.open_back_bay(&def)?;
                 self.install_camp_upgrade(&def)?;
                 self.install_worksites(&def)?;

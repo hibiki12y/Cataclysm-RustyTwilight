@@ -302,6 +302,17 @@ impl<'a> World<'a> {
         self.observe();
         Ok(())
     }
+    /// BN adds the survivor's active mutations and passive implant enchantments
+    /// to the speech and trust scores before clamping a lie trial to 0..=100.
+    pub(crate) fn mission_lie_modifier(&self) -> i32 {
+        let traits = self.mutations().map(|m| m.lie);
+        let implants = self
+            .installed_bionics()
+            .filter(|(b, _)| !b.flags.contains("BIONIC_TOGGLED"))
+            .map(|(b, _)| b.lie);
+        traits.chain(implants).map(i32::from).sum()
+    }
+
     pub fn mutations_enabled(&self) -> bool {
         self.mutations.is_some()
     }

@@ -775,6 +775,9 @@ impl Start<'_> {
                         game.world.enable_resumed_tuition(save)?;
                     }
                 }
+                if self.campaign_rules >= CampaignRules::MissionClaims {
+                    game.world.enable_mission_claims()?;
+                }
             }
             if self.wandering_hordes {
                 game.world.enable_hordes()?;

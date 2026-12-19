@@ -139,6 +139,9 @@ impl World<'_> {
     pub fn mission_trade_credit_at(&self, id: u32, index: usize) -> Option<u32> {
         let n = self.npc(id)?;
         let q = n.quests().nth(index)?;
+        if self.mission_claim_exposed(id, index) {
+            return None;
+        }
         let c = self.community.as_ref()?;
         let def = c.data.missions().get(&q.id)?;
         if c.state

@@ -216,6 +216,7 @@ mod tests {
     #[test]
     fn shifted_controls_and_keypad() {
         for (k, ch) in [
+            (Keycode::NUM_1, '!'),
             (Keycode::NUM_5, '%'),
             (Keycode::EQUALS, '+'),
             (Keycode::BACKQUOTE, '~'),

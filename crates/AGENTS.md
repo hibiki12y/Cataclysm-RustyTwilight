@@ -602,3 +602,13 @@
 - For tank spoilage, split a wait at a minute when the temperature
   changes. Compare with a single wait, reject a rolled-back rot clock
   and preserve the native zero rot timestamp on stable fuel.
+- Include a concrete terrain, item, monster or furnishing in small
+  `Catalog::from_json` fixtures. Load a valid control first so a rejection
+  test cannot pass just because the catalog is empty.
+- For a disputed kill, test the last missing kill and the completed
+  counter separately. After a successful bluff and after getting
+  caught, restore the exact reply, opinion, reward and living targets.
+  Check both before and after the target map is first visited.
+- Confirm an imported assignment can be accepted in the selected
+  slot before offering an action. Keep the narrative readable if the
+  original save does not contain the target.

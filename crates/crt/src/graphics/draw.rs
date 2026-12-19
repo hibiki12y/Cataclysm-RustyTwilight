@@ -457,8 +457,12 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         }
         let mut commands = Vec::new();
         let empty_transfer = game.empty_vehicle_transfer();
+        let confirming_claim = game.mode == Mode::Community
+            && game.community.input == crate::controls::CommunityInput::ClaimVictory;
         if !game.editing() && !game.conversation_prompt() {
-            if matches!(
+            if confirming_claim {
+                commands.push(('m', tr("취소", "Cancel")));
+            } else if matches!(
                 game.mode,
                 Mode::Combat
                     | Mode::Character
@@ -506,6 +510,7 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                         tr("줍기", "Pick up")
                     }
                     Mode::Crafting if !game.editing() => tr("제작", "Craft"),
+                    Mode::Community if confirming_claim => tr("허위 보고", "Tell lie"),
                     Mode::Vehicle if game.vehicle.input == crate::controls::VehicleInput::Drive => {
                         tr("관성 주행", "Coast")
                     }

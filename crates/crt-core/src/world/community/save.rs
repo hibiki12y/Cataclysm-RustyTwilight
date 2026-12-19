@@ -92,6 +92,11 @@ impl World<'_> {
                                 .faction_rule(data, &n.faction)
                                 .context("unknown saved NPC faction")?
                                 .hostile
+                            || saved.claim_hostility(n.id)
+                            || n.field_role
+                                .as_deref()
+                                .and_then(|m| saved.claimed_target(n.id, m))
+                                == Some(true)
                             || saved.challenged(n.id))
                     && (low..=high).contains(&n.strength)
                     && n.hp <= n.max_hp()
@@ -106,7 +111,7 @@ impl World<'_> {
                 "invalid NPC statistics"
             );
             if let Some(mission) = &n.field_role {
-                ensure!(saved.npcs.iter().filter_map(|giver|giver.quest.as_ref()).any(|q|{
+                ensure!(saved.claimed_target(n.id,mission).is_some() || saved.npcs.iter().filter_map(|giver|giver.quest.as_ref()).any(|q|{
                     q.id==*mission && matches!(&q.evidence,
                         Some(super::QuestEvidence::Field{progress:super::FieldProgress::Eliminate{npc,..},..}) if *npc==n.id)
                 }),"invalid assignment target");
@@ -155,7 +160,7 @@ impl World<'_> {
                 .get(i)
                 .filter(|old| old.quest.as_ref().is_some_and(|q| q.native_uid.is_some()))
             {
-                self.validate_native_jobs(source, n, &mut recipes)?;
+                self.validate_native_jobs(source, n, &mut recipes, saved)?;
                 continue;
             }
             ensure!(
@@ -167,13 +172,21 @@ impl World<'_> {
             );
             let mut expected = template.mission.as_ref();
             let mut finished = HashSet::new();
-            while let Some(id) = expected.filter(|id| n.completed.contains(*id)) {
-                ensure!(finished.insert(id), "cyclic completed mission");
+            let mut visited = HashSet::new();
+            while let Some(id) =
+                expected.filter(|id| n.completed.contains(*id) || saved.exposed_job(n.id, id))
+            {
+                ensure!(visited.insert(id), "cyclic completed mission");
                 let def = data
                     .missions()
                     .get(id)
                     .context("unknown completed mission")?;
-                recipes.extend(def.recipes.iter().cloned());
+                if n.completed.contains(id) {
+                    finished.insert(id);
+                    recipes.extend(def.recipes.iter().cloned());
+                } else if n.quest.as_ref().is_some_and(|q| q.id == *id) {
+                    break;
+                }
                 if n.quest
                     .as_ref()
                     .is_some_and(|q| q.id == *id && q.status == QuestStatus::Completed)
@@ -262,6 +275,7 @@ impl World<'_> {
         source: &super::Npc,
         current: &super::Npc,
         recipes: &mut std::collections::BTreeSet<String>,
+        saved: &State,
     ) -> Result<()> {
         use QuestStatus::*;
         let data = &self.community.as_ref().expect("enabled").data;
@@ -287,7 +301,9 @@ impl World<'_> {
                     && (q.status != Active
                         || (current.alive()
                             && q.deadline.map_or(true, |end| end >= self.elapsed_moves)))
-                    && (q.status != Completed || q.kills == def.kills),
+                    && (q.status != Completed
+                        || q.kills == def.kills
+                        || saved.claimed(current.id, q, true)),
                 "invalid BN mission progress"
             );
             match start.status {
@@ -336,7 +352,9 @@ impl World<'_> {
                     && (q.status != Active
                         || (current.alive()
                             && q.deadline.map_or(true, |end| end >= self.elapsed_moves)))
-                    && (q.status != Completed || q.kills == def.kills),
+                    && (q.status != Completed
+                        || q.kills == def.kills
+                        || saved.claimed(current.id, q, true)),
                 "invalid BN follow-up progress"
             );
             if q.status == Completed {

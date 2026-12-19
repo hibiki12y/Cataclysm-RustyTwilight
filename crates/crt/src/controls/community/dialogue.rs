@@ -42,6 +42,20 @@ impl CommunityMenu {
             && game.world.npc_in_reach(npc)
     }
 
+    /// The preview, F1 menu, replay and restore must all agree on this
+    /// specific assignment, even when a giver has several imported jobs.
+    pub(crate) fn claim_chance(&self, game: &Mission, npc: &Npc) -> Option<u8> {
+        use CommunityInput::*;
+        if self.reading()
+            || !matches!(self.input, Talk | Mission | Complete | ClaimVictory)
+            || !self.supports_dialogue(game, npc)
+            || game.campaign.as_ref()?.rules < CampaignRules::MissionClaims
+        {
+            return None;
+        }
+        game.world.mission_claim_chance(npc.id, self.quest_index)
+    }
+
     pub(crate) fn can_decline(&self, game: &Mission, npc: &Npc) -> bool {
         self.supports_dialogue(game, npc)
             && npc
@@ -57,6 +71,14 @@ impl CommunityMenu {
         npc: &Npc,
     ) -> Option<(&'a MissionDefinition, MissionTopic)> {
         let report = game.community_report().filter(|r| r.id == npc.id)?;
+        if let Some(claim) = &report.claim {
+            let topic = if claim.success {
+                MissionTopic::Success
+            } else {
+                MissionTopic::SuccessLie
+            };
+            return Some((game.world.mission_definition(&claim.mission)?, topic));
+        }
         // A successful hand-in can replace the selected job immediately.
         // Resolve the completed ID, never the successor's unused success line.
         if let Some(id) = &report.completed {
@@ -95,6 +117,16 @@ impl CommunityMenu {
         self.supports_dialogue(game, npc) && self.recent(game, npc).is_some()
     }
 
+    /// Imported follow-ups keep the old journal entry. M opens that
+    /// entry, while N is the way to reach the next assignment.
+    pub(crate) fn can_cycle_claim_reply(&self, game: &Mission, npc: &Npc) -> bool {
+        self.reading == Some(Reading::Reply)
+            && game
+                .community_report()
+                .is_some_and(|r| r.id == npc.id && r.claim.is_some())
+            && npc.quests().count() > 1
+    }
+
     pub(crate) fn reading(&self) -> bool {
         self.reading.is_some()
     }
@@ -107,6 +139,7 @@ impl CommunityMenu {
                 CommunityInput::Mission
                     | CommunityInput::Accept
                     | CommunityInput::Complete
+                    | CommunityInput::ClaimVictory
                     | CommunityInput::Volunteer
                     | CommunityInput::Abandon
             )
@@ -119,6 +152,7 @@ impl CommunityMenu {
             Some(Reading::Reply) => self.recent(game, npc)?,
             Some(Reading::Declined) if self.can_decline(game, npc) => (def, Rejected),
             Some(Reading::Declined) => return None,
+            None if game.world.mission_claim_exposed(npc.id, self.quest_index) => (def, SuccessLie),
             None => (
                 def,
                 match quest.status {
@@ -145,7 +179,7 @@ impl CommunityMenu {
         if topic == Describe && text.is_none() && !def.description.trim().is_empty() {
             text = Some(&def.description);
         }
-        let next = if topic == Success {
+        let next = if matches!(topic, Success | SuccessLie) {
             // M opens this slot. Other imported jobs use N, and must not
             // be advertised as the active selection after a hand-in.
             def.followup

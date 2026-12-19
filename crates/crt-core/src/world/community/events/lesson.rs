@@ -518,6 +518,9 @@ impl World<'_> {
     }
 
     pub fn offers_lesson(&self, id: u32, index: usize) -> bool {
+        if self.mission_claim_exposed(id, index) {
+            return false;
+        }
         self.lessons().is_some()
             && self.pending_lesson(id).is_none()
             && self
@@ -626,6 +629,7 @@ impl World<'_> {
             pet_zone: None,
             lesson: None,
             phase: Phase::Study(work),
+            claim: None,
         };
         let events = self
             .community

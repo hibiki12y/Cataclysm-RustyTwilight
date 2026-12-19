@@ -110,16 +110,36 @@ impl World<'_> {
             let zone = self.zones.active.as_deref().unwrap_or("valley");
             return edit.apply(&mut self.map, self.settlement.as_mut().map(|s| (zone, s)));
         }
-        let (zone, floor) = self
-            .zones
-            .parked
-            .iter_mut()
-            .find(|(_, z)| bay(&z.map))
-            .context("missing cleared back bay")?;
+        let deferred = self
+            .community
+            .as_ref()
+            .is_some_and(|c| c.state.claimed_success(JOB));
+        let Some((zone, floor)) = self.zones.parked.iter_mut().find(|(_, z)| bay(&z.map)) else {
+            ensure!(deferred, "missing cleared back bay");
+            return Ok(());
+        };
         edit.apply(
             &mut Arc::make_mut(floor).map,
             self.settlement.as_mut().map(|s| (zone.as_str(), s)),
         )
+    }
+
+    /// The survivor can persuade the merchant before the bay is generated.
+    /// Apply the same end update once, when populating that floor.
+    pub(super) fn populate_claimed_bay(&mut self) -> Result<()> {
+        if bay(&self.map)
+            && self
+                .community
+                .as_ref()
+                .is_some_and(|c| c.state.claimed_success(JOB))
+        {
+            let job = self
+                .mission_definition(JOB)
+                .context("missing bay mission")?
+                .clone();
+            self.open_back_bay(&job)?;
+        }
+        Ok(())
     }
 
     pub(in crate::world) fn restore_back_bay(
@@ -134,10 +154,13 @@ impl World<'_> {
             return Ok(());
         };
         if state.is_some_and(|s| s.npcs.iter().any(|n| n.completed.contains(JOB))) {
-            let floor = zones
-                .values_mut()
-                .find(|w| bay(&w.map))
-                .context("missing cleared back bay")?;
+            let Some(floor) = zones.values_mut().find(|w| bay(&w.map)) else {
+                ensure!(
+                    state.is_some_and(|s| s.claimed_success(JOB)),
+                    "missing cleared back bay"
+                );
+                return Ok(());
+            };
             square(job)?.apply(&mut floor.map, None)?;
         }
         Ok(())

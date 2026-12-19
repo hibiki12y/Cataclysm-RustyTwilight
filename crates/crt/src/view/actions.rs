@@ -398,6 +398,16 @@ impl Language {
             }
             Mode::Community if game.community.field => vec![('.', tr("현장 행동", "Field action"))],
             Mode::Community
+                if game.community.input == crate::controls::CommunityInput::ClaimVictory =>
+            {
+                vec![
+                    ('m', tr("취소하고 의뢰로", "Cancel and return")),
+                    ('.', tr("허위 보고 확정", "Confirm the lie")),
+                    ('j', tr("다음 줄", "Next line")),
+                    ('k', tr("이전 줄", "Previous line")),
+                ]
+            }
+            Mode::Community
                 if game.community.input == crate::controls::CommunityInput::AskTraining =>
             {
                 let blocked = game
@@ -456,12 +466,22 @@ impl Language {
                 }
                 actions
             }
-            Mode::Community if game.community.reading() => vec![
-                ('m', tr("의뢰", "Mission")),
-                ('j', tr("다음 줄", "Next line")),
-                ('k', tr("이전 줄", "Previous line")),
-                ('.', tr("닫기", "Close")),
-            ],
+            Mode::Community if game.community.reading() => {
+                let mut options = vec![
+                    ('m', tr("의뢰", "Mission")),
+                    ('j', tr("다음 줄", "Next line")),
+                    ('k', tr("이전 줄", "Previous line")),
+                    ('.', tr("닫기", "Close")),
+                ];
+                if game
+                    .community
+                    .selected(world)
+                    .is_some_and(|npc| game.community.can_cycle_claim_reply(mission, npc))
+                {
+                    options.insert(1, ('n', tr("다음 의뢰", "Next mission")));
+                }
+                options
+            }
             Mode::Community
                 if game
                     .community
@@ -514,6 +534,12 @@ impl Language {
                     options.insert(2, ('h', tr("위협", "Intimidate")));
                 }
                 if let Some(npc) = game.community.selected(world) {
+                    if game.community.read_only_mission(world, npc) {
+                        options.retain(|(key, _)| !matches!(key, 'a' | 'c' | 'u' | 'x'));
+                    }
+                    if game.community.claim_chance(mission, npc).is_some() {
+                        options.insert(2, ('!', tr("허위 보고 검토", "Review false report")));
+                    }
                     if game.community.can_browse_skills(world, npc) {
                         options.push(('y', tr("배울 수 있는 기술", "Teachable skills")));
                     }
