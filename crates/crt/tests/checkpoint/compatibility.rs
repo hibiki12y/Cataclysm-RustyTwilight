@@ -3040,3 +3040,79 @@ fn mission_payment_can_waive_a_selected_native_followup() {
         crt.replay(&["--load", "helped.json", "--replay", ""])
     );
 }
+
+/// Cross a saved farm boundary in both directions after deleting the BN
+/// directory. A previously visited tile must not authorize a later report.
+#[test]
+fn native_mission_world_tracks_the_current_farm_after_source_deletion() {
+    let crt = Sandbox::new("");
+    let dir = crt.dir.join("farm");
+    fs::create_dir_all(dir.join("maps/-1.-1.0")).unwrap();
+    let path = "farm/source.sav";
+    let mut source: Value =
+        serde_json::from_str(write_survivor(&crt, path).split_once('\n').unwrap().1).unwrap();
+    source["player"]["id"] = json!(1);
+    source["player"]["abs_pos"] = json!([-24, -7, 0]);
+    source["player"]["active_missions"] = json!([7]);
+    let mut region = json!({"layers":vec![json!([["field",32400]]);21],
+        "npcs":[{"id":2,"abs_pos":[-24,-6,0],"name":"Kim","my_fac":"no_faction","myclass":"NC_SCAVENGER",
+            "attitude":1,"str_max":9,"chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR","missions_assigned":[7]},
+            "inv":[],"body":{"torso":{"hp_cur":83,"hp_max":87}}}]});
+    region["layers"][10] = json!([["field", 32398], ["farm_2_east", 1], ["field", 1]]);
+    let master = json!({"active_missions":[{"uid":7,"npc_id":2,"player_id":1,
+        "status":"in_progress","deadline":0,"type_id":"MISSION_REACH_FARM_HOUSE"}]});
+    for (file, value) in [
+        ("source.sav", source),
+        ("o.-1.-1", region),
+        ("master.gsav", master),
+    ] {
+        fs::write(dir.join(file), format!("# version 30\n{value}")).unwrap();
+    }
+    for x in [-2i32, -3] {
+        let row = json!([{"coordinates":[x,-1,0],"version":30,"terrain":[["t_floor",144]]}]);
+        let file = format!("maps/-1.-1.0/{}.-1.0.map", x.div_euclid(2));
+        fs::write(dir.join(file), row.to_string()).unwrap();
+    }
+    let start = crt.replay(&["--import-bn-world", path, "--replay", "\"", "--save", SAVE]);
+    assert_eq!(
+        start["community"]["native_objective"],
+        json!({"travel":{"terrain":"farm_2"}})
+    );
+    fs::remove_dir_all(dir).unwrap();
+    let west = crt.replay(&["--load", SAVE, "--replay", "\"a\"", "--save", "inside.json"]);
+    assert_eq!(west["bn_import"]["current_position"], json!([-25, -7, 0]));
+    assert_eq!(west["community"]["native_objective"], "ready");
+    let east = crt.replay(&[
+        "--load",
+        "inside.json",
+        "--replay",
+        "\"d\"",
+        "--save",
+        "outside.json",
+    ]);
+    assert_eq!(
+        east["community"]["native_objective"],
+        start["community"]["native_objective"]
+    );
+    let original = fs::read(crt.dir.join("outside.json")).unwrap();
+    crt.reject(&[
+        "--load",
+        "outside.json",
+        "--replay",
+        "c.",
+        "--save",
+        "outside.json",
+    ]);
+    assert_eq!(fs::read(crt.dir.join("outside.json")).unwrap(), original);
+    let done = crt.replay(&[
+        "--load",
+        "outside.json",
+        "--replay",
+        "\"a\"c.",
+        "--save",
+        "done.json",
+    ]);
+    assert_eq!(done["npcs"][0]["quest"]["status"], "completed");
+    assert_eq!(done["npcs"][0]["credit"], 60000);
+    assert_eq!(done, crt.replay(&["--load", "done.json", "--replay", ""]));
+}

@@ -8,7 +8,55 @@ fn tagged(row: &StartingItem, uid: i32, file: &str) -> bool {
         || row.contents.iter().any(|child| tagged(child, uid, file))
 }
 
+/// Match a BN terrain type, including its four rotations. A common
+/// name prefix is insufficient (farm_2 and farm_20 are different types).
+pub(super) fn matches_terrain(terrain: &str, wanted: &str) -> bool {
+    terrain == wanted
+        || ["_north", "_south", "_east", "_west"]
+            .iter()
+            .any(|suffix| terrain.strip_suffix(suffix) == Some(wanted))
+}
+
 impl Record {
+    /// Only imported submaps can establish a destination. BN checks the
+    /// current overmap tile at report time, never a permanent visited bit.
+    pub(super) fn visit(
+        def: &MissionDefinition,
+        save: &BnSave,
+        target: Option<[i32; 3]>,
+    ) -> Option<NativeReport> {
+        let (near, terrain) = match def.native_goal.as_str() {
+            "MGOAL_GO_TO" => (Some(NativeReport::Near(target?)), None),
+            "MGOAL_GO_TO_TYPE" => (None, Some(def.native_destination.as_deref()?)),
+            _ => return None,
+        };
+        let mut tiles = std::collections::BTreeSet::new();
+        for area in save.native_areas() {
+            for chunk in &area.chunks {
+                let p = chunk.at;
+                let [ox, oy, z] = area.origin;
+                let x = ox.checked_add(i32::from(p.x))?;
+                let y = oy.checked_add(i32::from(p.y))?;
+                let matches = if let Some(proof) = &near {
+                    proof.at([x, y, z])
+                } else {
+                    let key = (p.y / 24 * 5 + p.x / 24) as u8;
+                    area.actors
+                        .labels
+                        .get(&key)
+                        .is_some_and(|id| matches_terrain(id, terrain.expect("terrain visit")))
+                };
+                if matches {
+                    tiles.insert([x.div_euclid(24), y.div_euclid(24), z]);
+                }
+            }
+        }
+        (!tiles.is_empty()).then(|| NativeReport::Visit {
+            terrain: terrain.map(str::to_owned),
+            tiles,
+        })
+    }
+
     pub(super) fn target(
         &self,
         uid: i32,

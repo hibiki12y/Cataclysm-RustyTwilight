@@ -15,6 +15,7 @@ type Abs = [i32; 3];
 pub enum NativeObjective<'a> {
     Ready,
     File(&'a str),
+    Travel { terrain: Option<&'a str> },
     Hunt { slain: usize, total: usize },
     Animal,
     Person { action: PersonGoal, name: &'a str },
@@ -91,11 +92,24 @@ impl World<'_> {
         let Some((_, _, target)) = self.jobs().find(|(id, _, _)| *id == uid) else {
             // An additional offer is never the primary quest slot. Check
             // its own item or counter instead of the completed parent's.
-            let q = self.npcs().flat_map(Npc::quests).find(|q| {
-                q.native_uid == Some(uid)
-                    && (q.followup_of.is_some() || self.native_analysis(q))
-                    && q.status == QuestStatus::Active
-            })?;
+            let q = self
+                .npcs()
+                .flat_map(Npc::quests)
+                .find(|q| q.native_uid == Some(uid) && q.status == QuestStatus::Active)?;
+            if let Some(proof @ NativeReport::Visit { terrain, .. }) =
+                self.community.as_ref()?.data.0.native_reports.get(&uid)
+            {
+                return Some(if proof.at(self.map().absolute_position(self.player())?) {
+                    O::Ready
+                } else {
+                    O::Travel {
+                        terrain: terrain.as_deref(),
+                    }
+                });
+            }
+            if q.followup_of.is_none() && !self.native_analysis(q) {
+                return None;
+            }
             let def = self.mission_definition(&q.id)?;
             let ready = match &def.goal {
                 _ if self.native_analysis(q) => self.analysis_drive().is_some(),

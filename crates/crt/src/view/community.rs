@@ -52,6 +52,10 @@ impl Language {
         use NativeObjective::*;
         match objective {
             Ready => self.text("보고 가능", "Report ready").into(),
+            Travel { terrain: Some(id) } => format!("{} {id}", self.text("방문", "Visit")),
+            Travel { terrain: None } => self
+                .text("의뢰 목적지로 이동", "Reach the mission area")
+                .into(),
             File(file) => format!("{} {file}", self.text("USB 파일 회수", "Recover USB file")),
             Hunt { slain, total } => format!(
                 "{} {slain}/{total}",

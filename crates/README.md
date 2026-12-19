@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.140.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.141.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -1937,6 +1937,21 @@ cargo run --quiet --locked -- --campaign --quest-id MISSION_GET_INHALER --shelte
 
 BN 임무 정의 177개 중 163개에 대사 9종이 들어 있습니다. 1,467개 원문을 대조했고, 발급 가능한 의뢰 166개 중 대사가 있는 것은 162개입니다. 대사가 없는 경우 첫 소개에서 원본 설명을 사용할 수 있습니다. `--mission-info ID`는 거짓 성공 보고에 쓰이는 `success_lie`도 보여 줍니다. 실제로 거짓말을 선택하는 기능은 아직 없습니다. 기존 캠페인의 줄 순서와 커서는 유지합니다.
 
+## 원래 월드에서 농가 방문 의뢰 이어가기
+
+두 의뢰의 목적지를 확인해 보세요. 농가 방문은 현재 지형이 `farm_2`여야 합니다. 배리의 귀환은 저장된 낙농장 좌표까지의 거리가 오버맵 한 칸 이내여야 합니다.
+
+```sh
+cargo run --quiet --locked -- --mission-info MISSION_REACH_FARM_HOUSE
+cargo run --quiet --locked -- --mission-info MISSION_ISHERWOOD_BARRY_1
+```
+
+의뢰가 진행 중인 BN 월드를 가져오면 대화 메뉴에서 **N**으로 의뢰를 바꿀 수 있습니다. `community.native_objective`는 이동이 더 필요할 때 `travel`, 현재 위치에서 조건을 충족하면 `ready`입니다. 해당 범위를 벗어나면 다시 이동해야 합니다. 의뢰인이 가까이 있을 때 **C**와 **.**으로 보고합니다.
+
+[원본 이동 판정](crt-core/tests/bn_world/native_progress.rs)은 저장된 서브맵만 목적지 후보로 삼습니다. 목표가 있는 구역을 새로 생성하거나 거기까지의 통행을 보장하지 않습니다. [프로세스 간 검사](crt/tests/checkpoint/compatibility.rs)에서는 첫 저장 뒤 원본 폴더를 지웁니다. 농가에 들어갔다가 벗어나면 보고가 거절되며 같은 파일에 덮어쓰려던 저장도 바뀌지 않습니다.
+
+실제 BN의 출발·도착·이탈·완료 네 저장에서 주인공의 절대 위치와 두 의뢰의 번호, 진행 상태를 비교했습니다. 원본에서 독립한 주민은 `solo_` 뒤의 이름이 그 주민과 일치하고 원본 세력 기록에 알려진 평판이 있을 때만 복원합니다. 이전 버전으로 시작한 두 저장에서는 종전의 방문 판정을 유지했습니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2515,7 +2530,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.140.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.139.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.141.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.140.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

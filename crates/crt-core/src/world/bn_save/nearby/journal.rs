@@ -140,6 +140,9 @@ pub(in crate::world) struct Journal {
     source_kills: Option<BTreeMap<String, u32>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_targets: bool,
+    // Older worlds only recognized the avatar's original location.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native_mission_world: bool,
     // Preserve the next unused id, including jobs outside the imported area.
     // The first value beyond i32::MAX means all positive IDs were reserved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,7 +187,7 @@ impl Record {
         uid: i32,
         def: &MissionDefinition,
         save: &BnSave,
-        enabled: bool,
+        journal: &Journal,
     ) -> Option<NativeReport> {
         let t = &self.terms;
         let target = t.target.filter(|&p| p != [i32::MIN; 3]);
@@ -221,6 +224,9 @@ impl Record {
                 }
                 Some(NativeReport::Step)
             }
+            "MGOAL_GO_TO" | "MGOAL_GO_TO_TYPE" if journal.native_mission_world && t.step == 0 => {
+                Self::visit(def, save, target)
+            }
             "MGOAL_GO_TO" if t.step == 0 => {
                 let proof = NativeReport::Near(target?);
                 proof.at(player).then_some(proof)
@@ -230,14 +236,13 @@ impl Record {
                     return None;
                 };
                 let terrain = save.world_terrain(save.nearby.as_ref()?.local(player)?)?;
-                let matched = terrain == wanted
-                    || ["_north", "_south", "_east", "_west"]
-                        .iter()
-                        .any(|suffix| terrain.strip_suffix(suffix) == Some(wanted.as_str()));
+                let matched = targets::matches_terrain(terrain, wanted);
                 let [x, y, z] = player;
                 matched.then_some(NativeReport::Tile([x.div_euclid(24), y.div_euclid(24), z]))
             }
-            _ if enabled && t.step == 0 => self.target(uid, def, save).map(NativeReport::Target),
+            _ if journal.native_targets && t.step == 0 => {
+                self.target(uid, def, save).map(NativeReport::Target)
+            }
             _ => None,
         }
     }
@@ -317,10 +322,7 @@ impl Record {
             if journal.source_kills.is_none()
                 || !assigned
                 || self.status != Active
-                || (!local
-                    && self
-                        .report(uid, def, save, journal.native_targets)
-                        .is_none())
+                || (!local && self.report(uid, def, save, journal).is_none())
             {
                 return Some(if targeted {
                     "world target or scripted progress"
@@ -484,6 +486,7 @@ impl Journal {
             .unwrap_or_default();
         self.source_kills = Some(kills);
         self.native_targets = true;
+        self.native_mission_world = true;
         let reserved = self
             .contacts
             .values()
@@ -634,6 +637,10 @@ impl Journal {
             );
         }
         ensure!(
+            !self.native_mission_world || self.native_targets,
+            "missing BN mission world baseline"
+        );
+        ensure!(
             !self.native_targets || self.source_kills.is_some(),
             "missing native target baseline"
         );
@@ -731,7 +738,7 @@ impl Journal {
                     row.prior_kills == row.kills(self, d, catalog)?,
                     "changed BN kill progress"
                 );
-                if let Some(report) = row.report(uid, d, save, self.native_targets) {
+                if let Some(report) = row.report(uid, d, save, self) {
                     reports.push((uid, row.terms.type_id.as_str(), report));
                 }
             }
@@ -873,6 +880,12 @@ impl BnSave {
                 .insert(t.type_id.clone());
         }
         Some(origin)
+    }
+
+    pub fn includes_native_mission_world(&self) -> bool {
+        self.missions
+            .as_ref()
+            .is_some_and(|j| j.native_mission_world)
     }
 
     pub fn includes_native_followups(&self) -> bool {

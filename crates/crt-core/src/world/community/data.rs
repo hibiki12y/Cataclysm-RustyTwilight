@@ -103,6 +103,9 @@ pub struct MissionDefinition {
     pub goal: Goal,
     #[serde(skip)]
     pub(in crate::world) native_goal: String,
+    /// Saved overmap labels do not require a procedural map generator.
+    #[serde(skip)]
+    pub(in crate::world) native_destination: Option<String>,
     pub kills: u32,
     pub value: u32,
     #[serde(skip)]
@@ -283,6 +286,7 @@ fn mission(id: &str, row: &Value) -> Result<MissionDefinition> {
         name: text(&row["name"]).to_owned(),
         goal,
         native_goal: text(&row["goal"]).into(),
+        native_destination: optional_text(&row["destination"]),
         kills,
         value: u32::try_from(row["value"].as_u64().context("invalid mission value")?)?,
         generic_rewards: row.get("has_generic_rewards").map_or(true, |v| v == true),

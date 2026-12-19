@@ -136,6 +136,10 @@ fn current_coordinates_and_terrain_can_certify_a_visit() {
     );
     let mut old = serde_json::to_value(&save).unwrap();
     let journal = &mut old["missions"];
+    journal
+        .as_object_mut()
+        .unwrap()
+        .remove("native_mission_world");
     journal.as_object_mut().unwrap().remove("source_kills");
     journal.as_object_mut().unwrap().remove("native_targets");
     journal.as_object_mut().unwrap().remove("next_mission_id");
@@ -236,6 +240,10 @@ fn native_targets_only_the_tagged_software_can_be_delivered() {
     );
     assert!(w.interact_npc(1, complete()).is_err());
     let mut legacy = serde_json::to_value(&save).unwrap();
+    legacy["missions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("native_mission_world");
     legacy["missions"]
         .as_object_mut()
         .unwrap()
@@ -480,5 +488,200 @@ fn native_targets_reject_forged_console_evidence() {
             .is_err(),
             "{path}"
         );
+    }
+}
+
+fn destination_files() -> Files {
+    let f = jobs(vec![
+        json!({"uid":7,"type_id":"MISSION_REACH_FARM_HOUSE","npc_id":2,"player_id":1,
+        "status":"in_progress","deadline":0,"target":[43,71,0]}),
+        json!({"uid":8,"type_id":"MISSION_ISHERWOOD_BARRY_1","npc_id":2,"player_id":1,
+        "status":"in_progress","deadline":0,"target":[-3,-2,0]}),
+        json!({"uid":9,"type_id":"MISSION_ISHERWOOD_BARRY_1","npc_id":2,"player_id":1,
+        "status":"in_progress","deadline":0,"target":[-3,-2,1]}),
+        json!({"uid":10,"type_id":"MISSION_REACH_FEMA_CAMP","npc_id":2,"player_id":1,
+        "status":"in_progress","deadline":0,"target":[-2,-1,0]}),
+    ]);
+    edit_native(&f, "test.sav", |body| {
+        body["player"]["abs_pos"] = json!([-24, -7, 0]);
+    });
+    edit_native(&f, "o.-1.-1", |o| {
+        o["npcs"][0]["abs_pos"] = json!([-24, -6, 0]);
+        o["layers"][10] = json!([
+            ["field", 32397],
+            ["FEMA_entrance_north", 1],
+            ["farm_2_west", 1],
+            ["field", 1]
+        ]);
+    });
+    for sm in [-2i32, -3] {
+        let row = json!([{"version":30,"coordinates":[sm,-1,0],"terrain":[["t_floor",144]]}]);
+        fs::write(
+            f.0.join(format!("maps/-1.-1.0/{}.-1.0.map", sm.div_euclid(2))),
+            row.to_string(),
+        )
+        .unwrap();
+    }
+    f
+}
+
+/// A step west crosses from a field to the farm. BN checks the live
+/// terrain type and rounded two-axis distance independently at report time.
+#[test]
+fn native_mission_world_arrival_fades_on_departure_and_survives_reload() {
+    use crt_core::{community::NativeObjective, Action, Direction, Outcome};
+    let f = destination_files();
+    let s = f.load().unwrap();
+    assert!(s.includes_native_mission_world());
+    drop(f);
+    let mut w = event_start(&s);
+    let npc = w.npc(1).unwrap();
+    assert_eq!(npc.quests().count(), 2);
+    assert_eq!(npc.native_contact.as_ref().unwrap().unavailable, 2);
+    assert!(matches!(
+        w.native_objective(7),
+        Some(NativeObjective::Travel {
+            terrain: Some("farm_2")
+        })
+    ));
+    assert!(matches!(
+        w.native_objective(8),
+        Some(NativeObjective::Travel { terrain: None })
+    ));
+    assert!(w.native_objective(9).is_none() && w.native_objective(10).is_none());
+    assert!(!w.quest_ready(1));
+    for direction in [Direction::West, Direction::East, Direction::West] {
+        assert_eq!(w.apply(Action::Step(direction)), Outcome::Moved);
+        w = restored(&s, &w);
+        let at_site = direction == Direction::West;
+        assert_eq!(w.quest_ready(1), at_site);
+        for (slot, uid) in [7, 8].into_iter().enumerate() {
+            assert_eq!(
+                matches!(w.native_objective(uid), Some(NativeObjective::Ready)),
+                at_site
+            );
+            if !at_site {
+                let before = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+                assert!(w.interact_npc_quest(1, slot, complete()).is_err());
+                assert_eq!(before, serde_json::to_vec(&w.snapshot().unwrap()).unwrap());
+            }
+        }
+    }
+    assert_eq!(
+        w.interact_npc_quest(1, 1, complete()).unwrap().credit,
+        20000
+    );
+    assert_eq!(w.interact_npc(1, complete()).unwrap().credit, 80000);
+    let mut w = restored(&s, &w);
+    for (slot, uid) in [7, 8].into_iter().enumerate() {
+        assert!(w.native_objective(uid).is_none());
+        assert!(w.interact_npc_quest(1, slot, complete()).is_err());
+    }
+}
+
+/// A type goal allows a second matching farm, independent of the map
+/// marker, but a similarly named terrain or missing submap proves nothing.
+#[test]
+fn native_mission_world_matches_only_loaded_terrain_types() {
+    use crt_core::{Action, Direction, Outcome};
+    for (terrain, starts_ready) in [
+        ("farm_2_north", true),
+        ("farm_20_west", false),
+        ("farm_2_other", false),
+    ] {
+        let f = destination_files();
+        edit_native(&f, "o.-1.-1", |o| {
+            o["layers"][10] = json!([["field", 32398], ["farm_2_south", 1], [terrain, 1]]);
+        });
+        let s = f.load().unwrap();
+        let mut w = event_start(&s);
+        assert_eq!(w.quest_ready(1), starts_ready);
+        assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Moved);
+        assert!(restored(&s, &w).quest_ready(1));
+    }
+    let f = destination_files();
+    fs::remove_file(f.0.join("maps/-1.-1.0/-2.-1.0.map")).unwrap();
+    let s = f.load().unwrap();
+    let w = event_start(&s);
+    assert_eq!(w.npc(1).unwrap().quests().count(), 0);
+}
+
+/// Removing the new rule cannot make the same assignments playable. The
+/// old journal still marks both unreached missions as records after reload.
+#[test]
+fn native_mission_world_keeps_legacy_eligibility_and_rejects_changed_destinations() {
+    let f = destination_files();
+    let s = f.load().unwrap();
+    let mut raw = serde_json::to_value(&s).unwrap();
+    raw["missions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("native_mission_world")
+        .unwrap();
+    let reject = |raw: &Value| {
+        let changed: BnSave = serde_json::from_value(raw.clone()).unwrap();
+        let mut w = changed.build_nearby(data()).unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), changed.calendar())
+            .unwrap();
+        assert!(changed.populate_nearby(&mut w).is_err());
+    };
+    reject(&raw);
+    for uid in ["7", "8"] {
+        raw["missions"]["records"][uid]["read_only"] = json!("world target or scripted progress");
+    }
+    let old: BnSave = serde_json::from_value(raw).unwrap();
+    assert!(!old.includes_native_mission_world());
+    let legacy = event_start(&old);
+    assert!(restored(&old, &legacy).npc(1).unwrap().quest.is_none());
+    assert!(event_start(&s)
+        .restore_snapshot(&legacy.snapshot().unwrap(), |_| unreachable!())
+        .is_err());
+
+    let mut raw = serde_json::to_value(&s).unwrap();
+    raw["missions"]["records"]["8"]["terms"]["target"] = json!([78, 76, 0]);
+    reject(&raw);
+}
+
+/// BN gives a departing escort their own faction. Restore the completed
+/// mission and personal reputation, but reject a missing or unrelated faction.
+#[test]
+fn native_mission_world_restores_a_departed_escorts_own_faction() {
+    let files = jobs(vec![]);
+    edit_native(&files, "test.sav", |body| {
+        body["player"]["completed_missions"] = json!([7]);
+    });
+    edit_native(&files, "o.-1.-1", |o| {
+        o["npcs"][0]["my_fac"] = json!("solo_Neighbor");
+    });
+    files.write("master.gsav", json!({
+        "active_missions":[{"uid":7,"type_id":"MISSION_REACH_FARM_HOUSE",
+            "npc_id":2,"player_id":1,"status":"success","deadline":0}],
+        "factions":[
+            {"id":"solo_Neighbor","name":"Neighbor","known_by_u":true,"likes_u":17,"respects_u":-3},
+            {"id":"no_faction","known_by_u":true,"likes_u":2,"respects_u":1}
+        ]
+    }));
+    let save = files.load().unwrap();
+    let w = event_start(&save);
+    let npc = w.npc(1).unwrap();
+    assert_eq!(npc.faction, "solo_Neighbor");
+    assert_eq!(npc.native_contact.as_ref().unwrap().completed, 1);
+    assert!(npc.quest.is_none());
+    let rep = w.reputation(&npc.faction).unwrap();
+    assert_eq!((rep.likes, rep.respect), (17, -3));
+    assert_eq!(w.reputation("no_faction").unwrap().likes, 2);
+    let mut restored = event_start(&save);
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(restored.npc(1), Some(npc));
+    assert_eq!(restored.reputation(&npc.faction), Some(rep));
+    for (name, known) in [("Stranger", true), ("Neighbor", false)] {
+        edit_native(&files, "o.-1.-1", |o| o["npcs"][0]["name"] = json!(name));
+        edit_native(&files, "master.gsav", |m| {
+            m["factions"][0]["known_by_u"] = json!(known)
+        });
+        let err = files.load().unwrap_err();
+        assert!(err.to_string().contains("invalid BN NPC class or faction"));
     }
 }

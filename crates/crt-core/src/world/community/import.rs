@@ -34,6 +34,10 @@ pub(in crate::world) enum NativeReport {
     Step,
     Near([i32; 3]),
     Tile([i32; 3]),
+    Visit {
+        terrain: Option<String>,
+        tiles: std::collections::BTreeSet<[i32; 3]>,
+    },
     Target(super::NativeTarget),
 }
 
@@ -53,6 +57,7 @@ impl NativeReport {
                     <= 2
             }
             Self::Tile(p) => *p == here,
+            Self::Visit { tiles, .. } => tiles.contains(&here),
             Self::Target(_) => false,
         }
     }
@@ -94,6 +99,25 @@ impl World<'_> {
                     .context("unknown imported mission")?
                     .goal = Goal::NativeReport;
                 rules.native_reports.insert(uid, proof);
+            }
+            // BN talk_function::leave gives a former companion a faction
+            // cloned from no_faction. Require both the named resident and
+            // their own standing in master.gsav before creating a local rule.
+            if save.includes_native_mission_world() {
+                for row in rows {
+                    if row.faction.strip_prefix("solo_") == Some(row.name.as_str())
+                        && j.factions().contains_key(&row.faction)
+                        && !rules.factions.contains_key(&row.faction)
+                    {
+                        let mut solo = rules
+                            .factions
+                            .get("no_faction")
+                            .context("missing BN independent faction")?
+                            .clone();
+                        solo.name.clone_from(&row.name);
+                        rules.factions.insert(row.faction.clone(), solo);
+                    }
+                }
             }
             for (id, standing) in j.factions() {
                 if let Some(f) = rules.factions.get_mut(id) {

@@ -144,3 +144,65 @@ fn saved_borders_require_a_matching_free_landing() {
 
 #[path = "transport.rs"]
 mod transport;
+
+/// The farm exists only across the overmap seam. The basement below
+/// shares its x and y but cannot be used to report the surface visit.
+#[test]
+fn native_mission_world_checks_the_active_region_and_floor() {
+    use crt_core::community::NativeObjective;
+    let files = border();
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["active_missions"] = json!([7])
+    });
+    edit_native(&files, "o.0.-1", |o| {
+        o["layers"][10] = json!([["farm_2_east", 32400]]);
+        let giver = &mut o["npcs"][0];
+        giver["attitude"] = json!(1);
+        giver["abs_pos"] = json!([1, -6, 0]);
+        giver["chatbin"]["missions_assigned"] = json!([7]);
+    });
+    files.write(
+        "master.gsav",
+        json!({"active_missions":[
+            {"uid":7,"type_id":"MISSION_REACH_FARM_HOUSE","npc_id":3,
+            "player_id":1,"status":"in_progress","deadline":0}
+        ]}),
+    );
+    let save = files.load().unwrap();
+    drop(files);
+    let mut w = layered(&save);
+    assert!(matches!(
+        w.native_objective(7),
+        Some(NativeObjective::Travel { .. })
+    ));
+    approach(&mut w);
+    assert!(!w.quest_ready(1));
+    w.travel_native_horizontal(Direction::East).unwrap();
+    assert!(w.quest_ready(1));
+    w.travel_native(Vertical::Down).unwrap();
+    assert!(!w.quest_ready(1));
+    let mut copy = layered(&save);
+    copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert!(matches!(
+        copy.native_objective(7),
+        Some(NativeObjective::Travel { .. })
+    ));
+    copy.travel_native(Vertical::Up).unwrap();
+    assert!(matches!(
+        copy.native_objective(7),
+        Some(NativeObjective::Ready)
+    ));
+    let report = copy
+        .interact_npc(
+            1,
+            NpcAction::Complete {
+                skills: Default::default(),
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        report.completed.as_deref(),
+        Some("MISSION_REACH_FARM_HOUSE")
+    );
+}
