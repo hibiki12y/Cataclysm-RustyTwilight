@@ -50,6 +50,7 @@ pub enum AttackSource {
     Melee,
     Projectile,
     Blast,
+    Trap,
 }
 
 impl AttackSource {

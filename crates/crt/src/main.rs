@@ -144,6 +144,10 @@ const HELP: &str =
                    F fills a nearby vessel from a pump or river. Boil raw water with +.
                    M moves furniture to a second direction and X bashes the square.
                    L lights firewood with matches. E spends water to douse a fire.
+                   Press 5 to wait and search for traps. Walking also searches.
+                   Inspect a known adjacent trap with | and a direction, then Y.
+                   Confirm with . to try disarming it. Example for east: |6y.
+                   Auto-travel avoids known hazards and stops on new discoveries.
                    Press \" near a friendly survivor. [ and ] switch neighbors.
                    I talks, M shows the mission, A accepts, C completes, X abandons.
                    F follows, G guards, T settles, V forages. S sells, B buys, D donates.
@@ -443,7 +447,7 @@ fn main() -> Result<()> {
             Some("-h" | "--help") => {
                 println!("{NAME}\n\n{HELP}");
                 #[cfg(feature = "graphics")]
-                println!("  --graphics       Open the SDL title screen. Add --campaign or --load PATH to play directly.\n                   F1 settings, F2 language, F3 save slots, F4 more actions.\n                   Click a distant tile twice to walk. Right-click or Esc stops.\n                   Click adjacent people or vehicles. Right-click items to inspect.");
+                println!("  --graphics       Open the SDL title screen. Add --campaign or --load PATH to play directly.\n                   F1 settings, F2 language, F3 save slots, F4 more actions.\n                   Click a distant tile twice to walk. Right-click or Esc stops.\n                   Click adjacent people or vehicles. Right-click items or a known trap to inspect.");
                 return Ok(());
             }
             Some("-V" | "--version") => {
@@ -1870,6 +1874,17 @@ fn report(game: &Mission) -> serde_json::Value {
     }
     if game.campaign.is_some() {
         result["campaign"] = true.into();
+        if game.world.traps_enabled() {
+            let world = &game.world;
+            result["traps"] = json!({
+                "known":world.known_traps().count(),
+                "visible":world.known_traps().filter(|(p,_)|world.can_see(*p)).map(|(p,t)|json!({
+                    "position":[p.x,p.y],"id":t.id,"dangerous":world.dangerous_trap(p),
+                    "difficulty":t.difficulty,"can_disarm":world.can_disarm_trap(p)
+                })).collect::<Vec<_>>(),
+                "last":world.trap_event(),"alert":world.trap_alert()
+            });
+        }
         if let Some(weather) = game.world.weather() {
             result["weather"] = json!(weather);
             if game.world.layered_floors_enabled() {

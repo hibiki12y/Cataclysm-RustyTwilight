@@ -414,7 +414,7 @@ impl Frontier {
             .context("missing return stairs")?;
         let cost = world.elapsed_cost(MOVES_PER_TURN);
         world.enter_zone_at(&id, fresh, arrival)?;
-        world.advance_time(cost)?;
+        world.advance_travel(cost)?;
         Ok(to)
     }
 }

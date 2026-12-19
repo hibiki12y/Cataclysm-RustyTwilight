@@ -241,6 +241,7 @@ impl<'a> World<'a> {
         }
         let mut state = self.lifecycle.take().expect("checked lifecycle");
         let mut pending = std::mem::take(&mut state.pursuits);
+        let mut arrivals = Vec::new();
         pending.retain(|from, chase| {
             if !self
                 .zones
@@ -268,7 +269,9 @@ impl<'a> World<'a> {
             {
                 chase.ticked += SECOND;
                 let mut slots = std::mem::take(&mut chase.slots);
-                slots.retain(|&slot| self.pursue(&mut state, from, source, chase, slot));
+                slots.retain(|&slot| {
+                    self.pursue(&mut state, from, source, chase, slot, &mut arrivals)
+                });
                 chase.slots = slots;
             }
             self.zones.parked.insert(from.clone(), parked);
@@ -276,6 +279,16 @@ impl<'a> World<'a> {
         });
         state.pursuits = pending;
         self.lifecycle = Some(state);
+        // Death, drops and staircase sound all need the lifecycle restored.
+        // A blast can remove more than one of the arrivals.
+        for slot in arrivals {
+            if let Ok(i) = self.zombies.binary_search_by_key(&slot, |m| m.spawn_index) {
+                self.on_monster_trap(i, now);
+                if self.hp == 0 {
+                    return;
+                }
+            }
+        }
     }
 
     fn pursue(
@@ -285,6 +298,7 @@ impl<'a> World<'a> {
         src: &mut Zone<'a>,
         chase: &Pursuit,
         slot: usize,
+        arrivals: &mut Vec<usize>,
     ) -> bool {
         let Ok(i) = src.monsters.binary_search_by_key(&slot, |m| m.spawn_index) else {
             return false;
@@ -319,6 +333,9 @@ impl<'a> World<'a> {
             state.migrate(from, &chase.to, &mut actor);
             actor.position = chase.entry;
             let dest = if self.active_zone() == chase.to {
+                if self.traps_enabled() {
+                    arrivals.push(actor.spawn_index);
+                }
                 &mut self.zombies
             } else {
                 &mut Arc::make_mut(

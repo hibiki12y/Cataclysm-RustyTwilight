@@ -196,6 +196,8 @@
 - In a surgery campaign, walk onto the Autodoc shelf in automatic pickup mode
   and save there. Check that the 120 kg machine and 100 kg couch stay on the
   map, the kit and flask move into inventory, and the station still works.
+- Initialize trap layouts for every preloaded BN floor. Survey only the
+  starting location and check the first save before taking the stairs.
 - Test the full u64 seed as a field in the title. At 80 columns a
   complete action hint can follow it. Check both widths in the live UI
   and parse the seed separately from the F1 hint in `--overmap` output.

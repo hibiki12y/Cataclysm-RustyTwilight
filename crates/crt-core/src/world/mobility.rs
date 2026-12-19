@@ -247,6 +247,8 @@ impl World<'_> {
             });
         }
         self.enter_water();
+        self.on_player_trap();
+        self.search_traps();
     }
 
     /// Crossing a thin obstacle ends on the next free square so a survivor
@@ -317,8 +319,10 @@ impl World<'_> {
         self.reset_aim();
         self.running = false;
         let load = self.load();
-        let elapsed = elapsed_at_speed(cost, self.speed_with_load(load));
+        let speed = self.speed_with_load(load);
         self.arrive(target);
+        let cost = cost.saturating_add(self.trap_delay());
+        let elapsed = elapsed_at_speed(cost, speed);
         self.advance_clock(Outcome::Moved, cost, elapsed, load);
     }
 

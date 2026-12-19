@@ -3,11 +3,20 @@
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 
-use super::palette::Layer;
 use super::spawn::{defaulted, Range};
 use crate::{random::Random, Catalog, Cell, Definition, Point};
 
 pub(super) type Size = (u16, u16);
+
+/// The setmap phase supports an additional layer which cannot be used
+/// as a terrain or furniture palette parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Layer {
+    Terrain,
+    Furniture,
+    Trap,
+}
 
 pub(super) fn index(at: Point, width: u16) -> usize {
     usize::from(at.y) * usize::from(width) + usize::from(at.x)
@@ -80,6 +89,7 @@ pub(super) struct Paint {
 pub(super) struct Tile<'a> {
     pub(super) terrain: Option<&'a Definition>,
     pub(super) furniture: Option<&'a Definition>,
+    pub(super) trap: Option<&'a str>,
 }
 
 impl<'a> Tile<'a> {
@@ -125,6 +135,10 @@ impl Stroke {
         );
         ensure!(self.chance != Some(0), "invalid set chance");
         match layer {
+            Layer::Trap => ensure!(
+                id == "tr_null" || catalog.trap(id).is_some(),
+                "unknown trap {id}"
+            ),
             Layer::Terrain => ensure!(
                 catalog.terrain(id).is_some() || (phase.is_some() && id == "t_null"),
                 "unknown terrain {id}"
@@ -173,6 +187,13 @@ impl Stroke {
                 .context("mapgen painting limit exceeded")?;
             let tile = &mut canvas.tiles[index(at, canvas.size.0)];
             match layer {
+                Layer::Trap => {
+                    tile.trap = canvas
+                        .catalog
+                        .trap(id)
+                        .filter(|t| t.id != "tr_null")
+                        .map(|t| t.id.as_str());
+                }
                 Layer::Terrain => {
                     if let Some(terrain) = canvas.catalog.terrain(id) {
                         tile.terrain = Some(terrain);
@@ -207,7 +228,11 @@ impl Stroke {
                     std::mem::swap(&mut first.y, &mut last.y);
                 }
                 if matches!(self.shape, Shape::Line { .. }) {
-                    draw(first)?;
+                    // JMAPGEN_SETMAP_LINE_TRAP uses line_to directly. Only
+                    // a zero-length line includes the sorted start point.
+                    if layer != Layer::Trap {
+                        draw(first)?;
+                    }
                     for at in first.line_to(last) {
                         draw(at)?;
                     }
@@ -250,14 +275,26 @@ impl Paint {
         Ok(())
     }
 
+    pub(super) fn has_traps(&self) -> bool {
+        self.set
+            .iter()
+            .any(|r| matches!(r.target(None), Ok((Layer::Trap, _))))
+    }
+
     pub(super) fn background(
         &self,
         canvas: &mut Canvas,
         rng: &mut Random,
+        trap_rng: &mut Random,
         budget: &mut usize,
     ) -> Result<()> {
         for rule in &self.set {
-            rule.apply(None, canvas, rng, budget)?;
+            let stream = if rule.target(None)?.0 == Layer::Trap {
+                &mut *trap_rng
+            } else {
+                &mut *rng
+            };
+            rule.apply(None, canvas, stream, budget)?;
         }
         Ok(())
     }

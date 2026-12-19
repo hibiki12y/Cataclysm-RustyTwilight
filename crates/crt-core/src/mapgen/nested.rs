@@ -126,6 +126,9 @@ impl Template {
             }
         }
         let ops: Operations = serde_json::from_value(Value::Object(ops)).ok()?;
+        if !projected && ops.paint.has_traps() {
+            return None;
+        }
         if ops.rotation.is_some_and(|r| r.bounds().1 > 4) {
             return None;
         }
@@ -317,6 +320,8 @@ impl Library {
             rng: Random(seed),
             fixtures: Random(seed ^ 0x6669_7874_7572_6501),
             fields: start::FieldRolls {
+                traps: Random(seed ^ 0x7472_6170_7300_0001),
+                trap_attempts: 0,
                 rng: Random(seed ^ 0x6669_656c_6473_0001),
                 placements: Vec::new(),
             },
@@ -335,12 +340,23 @@ impl Library {
                         .fill_ter
                         .as_deref()
                         .and_then(|id| catalog.terrain(id)),
+                    trap: None,
                     furniture: None
                 };
                 area
             ],
         };
         run.apply(root, &mut canvas)?;
+        let traps = points(canvas.size)
+            .zip(&canvas.tiles)
+            .filter(|(_, tile)| !tile.terrain.is_some_and(|t| t.trap.is_some()))
+            .filter_map(|(position, tile)| {
+                Some(crate::TrapPlacement {
+                    position,
+                    id: tile.trap?,
+                })
+            })
+            .collect();
         let cells = canvas
             .tiles
             .into_iter()
@@ -348,6 +364,7 @@ impl Library {
             .collect::<Result<_>>()?;
         let mut map = Map::from_cells(catalog, width, height, cells);
         map.initial_fields = run.fields.placements;
+        map.initial_traps = traps;
         run.rolls
             .spawns
             .retain(|s| catalog.spawn_enabled(s.kind, &s.id));
@@ -394,10 +411,12 @@ impl Run<'_> {
         let palette = spec
             .palette
             .prepare_layers(catalog, &mut self.rng, Some(self.palettes))?;
-        template
-            .ops
-            .paint
-            .background(canvas, &mut self.rng, &mut self.budget)?;
+        template.ops.paint.background(
+            canvas,
+            &mut self.rng,
+            &mut self.fields.traps,
+            &mut self.budget,
+        )?;
         // BN sorts all objects by phase. Even explicit terrain must precede
         // the furniture from a row when a wall replaces the old furniture.
         for (at, key) in
@@ -509,6 +528,7 @@ impl Run<'_> {
                             } else {
                                 Tile {
                                     terrain: parent_fill,
+                                    trap: None,
                                     furniture: None,
                                 }
                             }
@@ -561,12 +581,17 @@ pub(super) fn rotate_section(result: &mut GeneratedMap, turns: u16) -> Result<()
                 .context("invalid rotation")
         })
         .collect::<Result<_>>()?;
+    let mut traps = std::mem::take(&mut result.map.initial_traps);
+    for trap in &mut traps {
+        trap.position = rotate(trap.position, size, turns);
+    }
     let mut fields = std::mem::take(&mut result.map.initial_fields);
     for field in &mut fields {
         field.position = rotate(field.position, size, turns);
     }
     result.map = Map::from_cells(result.map.catalog(), size.0, size.1, cells);
     result.map.initial_fields = fields;
+    result.map.initial_traps = traps;
     for spawn in &mut result.spawns {
         spawn.position = rotate(spawn.position, size, turns);
     }

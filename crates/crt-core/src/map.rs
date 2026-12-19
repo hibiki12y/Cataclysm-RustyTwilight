@@ -26,6 +26,21 @@ impl FieldPlacement {
     }
 }
 
+/// A removable mapgen or BN submap trap. Terrain traps come from the live cell.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct TrapPlacement<'a> {
+    pub position: Point,
+    pub id: &'a str,
+}
+
+impl TrapPlacement<'_> {
+    pub(crate) fn offset(mut self, origin: Point) -> Self {
+        self.position.x += origin.x;
+        self.position.y += origin.y;
+        self
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Cell<'a> {
     pub terrain: &'a Definition,
@@ -96,6 +111,7 @@ pub struct Map<'a> {
     width: u16,
     height: u16,
     pub(crate) initial_fields: Vec<FieldPlacement>,
+    pub(crate) initial_traps: Vec<TrapPlacement<'a>>,
     pub(crate) conditions: Option<std::sync::Arc<conditions::Conditions>>,
     // A standalone map or a scenario projected onto the valley. Connected
     // buildings keep all sections on the corresponding Building floor.
@@ -124,6 +140,7 @@ impl<'a> Map<'a> {
         Self {
             catalog,
             initial_fields: Vec::new(),
+            initial_traps: Vec::new(),
             conditions: None,
             section: None,
             section_seed: None,
@@ -181,6 +198,10 @@ impl<'a> Map<'a> {
         &self.initial_fields
     }
 
+    pub fn initial_traps(&self) -> &[TrapPlacement<'a>] {
+        &self.initial_traps
+    }
+
     pub(crate) fn resolve_region(&mut self, rng: &mut crate::random::Random) {
         self.catalog
             .region
@@ -195,13 +216,16 @@ impl<'a> Map<'a> {
             section.origin = origin;
             section
         });
-        self.initial_fields.retain(|f| {
-            let p = f.position;
+        let outside = |p: Point| {
             p.x < origin.x
                 || p.y < origin.y
                 || p.x - origin.x >= site.width
                 || p.y - origin.y >= site.height
-        });
+        };
+        self.initial_fields.retain(|f| outside(f.position));
+        self.initial_traps.retain(|f| outside(f.position));
+        self.initial_traps
+            .extend(site.initial_traps.iter().map(|t| t.offset(origin)));
         self.initial_fields
             .extend(site.initial_fields.iter().map(|f| f.offset(origin)));
         for y in 0..site.height {

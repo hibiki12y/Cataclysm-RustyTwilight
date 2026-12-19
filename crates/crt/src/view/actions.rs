@@ -227,19 +227,25 @@ impl Language {
                 ('i', tr("소지품", "Inventory")),
                 ('#', tr("날씨", "Weather")),
             ],
-            Mode::Homestead => vec![
-                ('i', tr("살펴보기", "Inspect")),
-                ('b', tr("건설", "Build")),
-                ('t', tr("경작", "Till")),
-                ('s', tr("파종", "Sow")),
-                ('h', tr("수확", "Harvest")),
-                ('v', tr("전원 전환", "Switch")),
-                ('m', tr("이동", "Move")),
-                ('x', tr("강타", "Bash")),
-                ('l', tr("점화", "Ignite")),
-                ('e', tr("소화", "Douse")),
-                ('f', tr("물 긷기", "Fill")),
-            ],
+            Mode::Homestead => {
+                let mut actions = vec![
+                    ('i', tr("살펴보기", "Inspect")),
+                    ('b', tr("건설", "Build")),
+                    ('t', tr("경작", "Till")),
+                    ('s', tr("파종", "Sow")),
+                    ('h', tr("수확", "Harvest")),
+                    ('v', tr("전원 전환", "Switch")),
+                    ('m', tr("이동", "Move")),
+                    ('x', tr("강타", "Bash")),
+                    ('l', tr("점화", "Ignite")),
+                    ('e', tr("소화", "Douse")),
+                    ('f', tr("물 긷기", "Fill")),
+                ];
+                if world.traps_enabled() {
+                    actions.push(('y', tr("함정 해체", "Disarm trap")));
+                }
+                actions
+            }
             Mode::Rest if world.needs().is_some() => vec![('z', tr("수면 전환", "Sleep"))],
 
             #[cfg(feature = "lua")]

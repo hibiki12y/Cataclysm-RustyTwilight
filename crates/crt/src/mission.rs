@@ -230,6 +230,7 @@ impl Start<'_> {
                             == (self.campaign_rules >= CampaignRules::NativeConditions)
                         && save.includes_floors()
                             == (self.campaign_rules >= CampaignRules::NativeFloors)
+                        && (!save.includes_traps() || self.campaign_rules >= CampaignRules::Traps)
                         && self.quest_giver.is_none()
                         && self.quest_id.is_none()
                         && self.site.is_none()
@@ -522,6 +523,13 @@ impl Start<'_> {
                     game.world.finish_start_observation()?;
                 } else {
                     game.start_community(data, self.quest_giver, self.quest_id)?;
+                }
+            }
+            if self.campaign_rules >= CampaignRules::Traps {
+                if game.campaign.as_ref().is_some_and(Campaign::starts_away) {
+                    game.world.prepare_traps(seed)?;
+                } else {
+                    game.world.enable_traps(seed)?;
                 }
             }
             return Ok(game);

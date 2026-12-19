@@ -105,6 +105,7 @@ fn layout<'a>(
     let mut stairs = Vec::new();
     let mut spawns = Vec::new();
     let mut fields = Vec::new();
+    let mut traps = Vec::new();
     let boundary = |p: Point| p.x == 0 || matches!(p.y, 0 | 23) || p.x % SECTOR_SIZE == 23;
     for (i, mut room) in rooms.into_iter().enumerate() {
         let origin = Point {
@@ -118,6 +119,13 @@ fn layout<'a>(
             room.spawns
                 .into_iter()
                 .filter(|s| !boundary(s.position) || s.kind == crate::SpawnKind::Monster),
+        );
+        traps.extend(
+            room.map
+                .initial_traps
+                .iter()
+                .map(|t| t.offset(origin))
+                .filter(|t| !boundary(t.position)),
         );
         fields.extend(room.map.initial_fields.iter().map(|f| f.offset(origin)));
         cells.push(room.map);
@@ -154,8 +162,10 @@ fn layout<'a>(
     let at = stairs[rng.below(stairs.len() as u64) as usize];
     tiles[paint::index(at, width)].terrain =
         data.terrain("t_stairs_up").context("missing lab stairs")?;
+    traps.retain(|t| t.position != at);
     let mut map = Map::from_cells(data, width, SECTOR_SIZE, tiles);
     map.initial_fields = fields;
+    map.initial_traps = traps;
     Ok(GeneratedMap { map, spawns })
 }
 

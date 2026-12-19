@@ -25,10 +25,10 @@ pub use catalog::{
     MutationAction, MutationCategory, MutationCost, MutationEffects, MutationModifiers,
     MutationPower, NeedsRates, Seed, ShotStats, Side, SiteRules, SpecialAttack, Spell, SpellEffect,
     SpellEnergy, SpellRules, SpellShape, StaminaRules, StatModifier, Tactics, Technique,
-    TechniqueEffects, Upgrade, WeaponStats, Weather, ZombieKind, ZombieStats,
+    TechniqueEffects, Trap, TrapDrop, Upgrade, WeaponStats, Weather, ZombieKind, ZombieStats,
 };
 pub use geometry::{Direction, Point};
-pub use map::{Cell, Distance, FieldPlacement, Map, Route};
+pub use map::{Cell, Distance, FieldPlacement, Map, Route, TrapPlacement};
 pub use mapgen::{GeneratedMap, ItemSource, MapLibrary, MapSpec, Spawn, SpawnKind};
 pub use world::{community, vehicles};
 pub use world::{
@@ -38,9 +38,9 @@ pub use world::{
     Injuries, InjuryKind, Item, ItemInstance, LiquidStack, Load, Monster, NeedDeath, Needs,
     Outcome, PartHealth, Posture, PurificationPreview, RangedPreview, RangedReport,
     RangedWeaponState, SpellHit, SpellPreview, SpellProgress, SpellReport, SpellStatus, StartSite,
-    SurgeryPreview, SurgeryReport, Survivor, Visibility, WeaponAttackUse, WeaponCondition,
-    WeaponWear, WeaponWearEvent, World, WorldSnapshot, Zombie, MOVES_PER_TURN, PLAYER_DAMAGE,
-    PLAYER_MAX_HP,
+    SurgeryPreview, SurgeryReport, Survivor, TrapEvent, TrapOutcome, Visibility, WeaponAttackUse,
+    WeaponCondition, WeaponWear, WeaponWearEvent, World, WorldSnapshot, Zombie, MOVES_PER_TURN,
+    PLAYER_DAMAGE, PLAYER_MAX_HP,
 };
 
 /// With serde(default), distinguish an omitted field from an explicit, invalid null.

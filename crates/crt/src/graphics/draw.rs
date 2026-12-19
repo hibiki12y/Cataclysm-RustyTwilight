@@ -807,8 +807,10 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         let notice = lines.get(2).copied().unwrap_or_default().trim();
         let footer = if map_mode(game) {
             panel
-                .vehicle
+                .trap
                 .as_deref()
+                .filter(|_| game.mode == Mode::Move)
+                .or(panel.vehicle.as_deref())
                 .or_else(|| lines.get(4).copied())
                 .unwrap_or_default()
                 .trim()
@@ -852,7 +854,11 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         } else if game.aim.is_some() {
             tr("클릭으로 조준   조준점 클릭 또는 Enter로 발사·투척   + 집중   Esc 취소","Click to aim    Click reticle or press Enter to fire or throw    + steady    Esc cancel")
         } else if game.mode == Mode::Move && !game.mission.phase.finished() {
-            tr("먼 칸 클릭 경로 보기   이웃·차량 클릭 조작   물품 우클릭   휠 확대   F4 더 보기", "Click far tile for route    Click neighbor or vehicle    Right-click items    Wheel zoom    F4 more")
+            if game.mission.world.traps_enabled() {
+                tr("먼 칸 클릭 경로 보기   이웃·차량 클릭 조작   물품·함정 우클릭   휠 확대   F4 더 보기", "Click far tile for route    Click neighbor or vehicle    Right-click items or traps    Wheel zoom    F4 more")
+            } else {
+                tr("먼 칸 클릭 경로 보기   이웃·차량 클릭 조작   물품 우클릭   휠 확대   F4 더 보기", "Click far tile for route    Click neighbor or vehicle    Right-click items    Wheel zoom    F4 more")
+            }
         } else if let Some(detail) = lines.get(3).filter(|line| !line.trim().is_empty()) {
             detail
         } else if !notice.is_empty() && game.notice.is_none() {

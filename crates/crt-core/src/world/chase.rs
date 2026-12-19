@@ -99,6 +99,9 @@ impl World<'_> {
                     .is_some_and(|m| m.spawn_index == slot)
                 {
                     index += 1;
+                } else {
+                    // A mine can also kill actors before the one that moved.
+                    index = self.zombies.partition_point(|m| m.spawn_index <= slot);
                 }
                 if self.hp == 0 {
                     return;
@@ -108,6 +111,9 @@ impl World<'_> {
                 self.tick_monster_spells();
             }
             self.advance_pursuits(now);
+            if self.hp == 0 {
+                return;
+            }
         }
     }
 
@@ -118,6 +124,9 @@ impl World<'_> {
             .get(index)
             .is_some_and(|m| m.spawn_index == slot)
         {
+            if self.hp == 0 {
+                return;
+            }
             if self.zombies[index].disabled_until() > now {
                 self.zombies[index].credit = 0;
                 return;
@@ -212,6 +221,7 @@ impl World<'_> {
                     return;
                 }
                 actor.position = next;
+                self.on_monster_trap(index, now);
             } else if distance == 1 {
                 if attitude == MonsterAttitude::Follow
                     || zombie.stats.melee_dice == 0
@@ -250,6 +260,7 @@ impl World<'_> {
                 }
                 zombie.position = next;
                 zombie.finish_rally(now);
+                self.on_monster_trap(index, now);
             }
         }
     }

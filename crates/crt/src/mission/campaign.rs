@@ -72,8 +72,9 @@ pub enum CampaignRules {
     NativeConditions,
     NativeFloors,
     Arcana,
-    #[default]
     Isometric,
+    #[default]
+    Traps,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -632,7 +633,7 @@ impl Mission<'_> {
         }
         self.populate_residents()?;
         self.clear_work_reports();
-        self.world.advance_time(cost)?;
+        self.world.advance_travel(cost)?;
         self.last = Some((Outcome::Moved, self.world.elapsed_moves() - before));
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;

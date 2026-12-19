@@ -234,7 +234,7 @@ impl SiteStairs {
             .context("missing laboratory stairs")?;
         let cost = world.elapsed_cost(MOVES_PER_TURN);
         world.enter_zone_at(id, fresh, landing)?;
-        world.advance_time(cost)
+        world.advance_travel(cost)
     }
 
     pub(crate) fn validate_lab(&self, world: &World<'_>) -> Result<()> {

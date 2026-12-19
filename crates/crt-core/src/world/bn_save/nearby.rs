@@ -38,6 +38,8 @@ struct Chunk {
     temperature: i16,
     terrain: Vec<(String, u16)>,
     furniture: Vec<(u16, u16, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    traps: Vec<(u16, u16, String)>,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +62,8 @@ struct Raw {
     terrain: Vec<Run>,
     #[serde(default)]
     furniture: Vec<(u16, u16, String)>,
+    #[serde(default)]
+    traps: Vec<(u16, u16, String)>,
     #[serde(default)]
     items: Vec<Value>,
     #[serde(default)]
@@ -122,6 +126,14 @@ impl Nearby {
             }
             ensure!(remaining == 0, "incomplete BN terrain");
             let mut occupied = HashSet::new();
+            ensure!(c.traps.len() <= usize::from(SUB * SUB), "too many BN traps");
+            for (x, y, id) in &c.traps {
+                ensure!(
+                    valid_id(id) && id != "tr_null" && occupied.insert(offset(c.at, *x, *y)?),
+                    "invalid or duplicate BN trap"
+                );
+            }
+            occupied.clear();
             for (x, y, id) in &c.furniture {
                 ensure!(
                     valid_id(id) && occupied.insert(offset(c.at, *x, *y)?),
@@ -220,6 +232,7 @@ impl Nearby {
                         terrain,
                         temperature: sm.temperature,
                         furniture: sm.furniture,
+                        traps: sm.traps,
                     });
                     for vehicle in sm.vehicles {
                         area.fleet.push(vehicle.parse(at, inventory)?);
@@ -265,6 +278,7 @@ impl Nearby {
             };
             usize::from(SIDE).pow(2)
         ];
+        let mut traps = Vec::new();
         for chunk in &self.chunks {
             let mut i = 0;
             for (id, count) in &chunk.terrain {
@@ -275,6 +289,16 @@ impl Nearby {
                     cells[index(offset(chunk.at, i % SUB, i / SUB)?)].terrain = terrain;
                     i += 1;
                 }
+            }
+            for (x, y, id) in &chunk.traps {
+                let position = offset(chunk.at, *x, *y)?;
+                let trap = data
+                    .trap(id)
+                    .with_context(|| format!("unknown BN trap {id}"))?;
+                traps.push(crate::TrapPlacement {
+                    position,
+                    id: &trap.id,
+                });
             }
             for (x, y, id) in &chunk.furniture {
                 cells[index(offset(chunk.at, *x, *y)?)].furniture = Some(
@@ -296,6 +320,7 @@ impl Nearby {
                     .collect(),
             }));
         }
+        map.initial_traps = traps;
         if let Some(state) = &self.conditions {
             map.set_conditions(state)?;
         }
@@ -320,7 +345,7 @@ impl BnSave {
         );
         save.warnings
             .retain(|w| !w.starts_with("Only the survivor is transferred."));
-        save.warnings.insert("Only saved floors linked by matching stairs or ladders in the 5x5 neighborhood are imported. Traps and world history are omitted. Batteries share a grid on each floor.".into());
+        save.warnings.insert("Only saved floors linked by matching stairs or ladders in the 5x5 neighborhood are imported. World history and prior trap knowledge are omitted. Batteries share a grid on each floor.".into());
         let player = save
             .position
             .context("BN world import requires player.abs_pos")?;
@@ -374,6 +399,11 @@ impl BnSave {
             .get(&((p.y / 24 * 5 + p.x / 24) as u8))
             .map(String::as_str)
     }
+    pub fn includes_traps(&self) -> bool {
+        self.nearby
+            .as_ref()
+            .is_some_and(|area| area.chunks.iter().any(|c| !c.traps.is_empty()))
+    }
     pub fn includes_conditions(&self) -> bool {
         self.nearby
             .as_ref()
@@ -384,6 +414,7 @@ impl BnSave {
         let area = self.nearby.as_ref()?;
         let mut info = json!({
             "origin":area.origin, "size":[SIDE,SIDE], "submaps":area.chunks.len(),
+            "traps":area.chunks.iter().map(|c| c.traps.len()).sum::<usize>(),
             "stacks":area.ground.len(), "monsters":area.actors.monsters.len(),
             "residents":area.actors.residents.len(), "vehicles":area.fleet.len(),
             "assignments":area.actors.residents.iter().filter(|r|r.job.is_some()).count(),

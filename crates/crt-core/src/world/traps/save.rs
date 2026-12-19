@@ -1,0 +1,162 @@
+//! Rebuild the immutable placement index on each floor. Only the trap campaign
+//! binds this data and these definitions, leaving earlier map hashes untouched.
+use super::{index, point, Area, Map, State, TrapOutcome, World};
+use crate::{fingerprint::Fingerprint, Catalog};
+use anyhow::{ensure, Context, Result};
+
+pub(super) fn rules(data: &Catalog, seed: u64) -> Result<u64> {
+    let mut rules = Fingerprint::new();
+    rules.record(&seed)?;
+    for def in data.traps() {
+        rules.record(def)?;
+        if let Some(id) = def.spell_data.as_ref().and_then(|v| v["id"].as_str()) {
+            rules.record(
+                &data
+                    .spell(id)
+                    .map(|spell| (spell, spell.trap_damage(), spell.trap_fire())),
+            )?;
+            if id == "spell_trap_can_alarm_trigger" {
+                rules.record(&data.spell("spell_trap_can_alarm_effect"))?;
+            }
+        }
+        for drop in def.drops.iter().chain(&def.trigger_items) {
+            rules.record(&data.item_definition(&drop.item))?;
+        }
+    }
+    for terrain in data.terrains().filter(|t| t.trap.is_some()) {
+        rules.record(&(&terrain.id, &terrain.trap))?;
+    }
+    Ok(rules.finish())
+}
+
+impl Area {
+    pub(super) fn new(map: &Map) -> Self {
+        let mut digest = Fingerprint::new();
+        digest
+            .record(&map.initial_traps())
+            .expect("plain placement data");
+        Self {
+            layout: digest.finish(),
+            known: vec![],
+            removed: vec![],
+            placed: map
+                .initial_traps()
+                .iter()
+                .map(|t| (index(map, t.position), t.id.into()))
+                .collect(),
+        }
+    }
+
+    fn check(&mut self, map: &Map) -> Result<()> {
+        let expected = Self::new(map);
+        ensure!(self.layout == expected.layout, "trap layout changed");
+        self.placed = expected.placed;
+        ensure!(
+            self.removed.len() <= self.placed.len()
+                && self.removed.windows(2).all(|pair| pair[0] < pair[1])
+                && self.removed.iter().all(|key| self.placed.contains_key(key)),
+            "invalid or repeated removed trap"
+        );
+        let size = u32::from(map.width()) * u32::from(map.height());
+        ensure!(
+            self.known.len() <= size as usize
+                && self.known.windows(2).all(|pair| pair[0].0 < pair[1].0)
+                && self.known.iter().all(|(key, id)| *key < size
+                    && self
+                        .active(map, point(map, *key))
+                        .is_some_and(|def| def.id == *id && !def.always_invisible)),
+            "invalid or repeated known trap"
+        );
+        Ok(())
+    }
+}
+
+impl World<'_> {
+    pub(in crate::world) fn save_traps(&self) -> Option<State> {
+        let mut saved = self.traps.clone()?;
+        for (id, area) in &mut saved.areas {
+            let map = self.zone_map(id).expect("visited trap area");
+            // Construction may have replaced an integral terrain trap.
+            area.known = std::mem::take(&mut area.known)
+                .into_iter()
+                .filter(|(key, name)| {
+                    area.active(map, point(map, *key))
+                        .is_some_and(|trap| trap.id == *name)
+                })
+                .collect();
+        }
+        Some(saved)
+    }
+
+    pub(in crate::world) fn restore_traps(&mut self, saved: Option<&State>) -> Result<()> {
+        ensure!(
+            self.trap_rules_hash() == saved.map(|t| t.rules),
+            "trap rules changed"
+        );
+        let Some(mut saved) = saved.cloned() else {
+            ensure!(
+                !self.combat_report().is_some_and(|log| log
+                    .attacks
+                    .iter()
+                    .any(|a| a.source == crate::AttackSource::Trap)),
+                "unexpected trap damage"
+            );
+            return Ok(());
+        };
+        ensure!(
+            saved
+                .areas
+                .keys()
+                .map(String::as_str)
+                .eq(self.visited_zones()),
+            "invalid trap floors"
+        );
+        for (id, area) in &mut saved.areas {
+            area.check(self.zone_map(id).context("unknown trap floor")?)?;
+        }
+        if let Some(e) = &saved.last {
+            let data = self.map.catalog();
+            let trap = data.trap(&e.id).context("unknown trap in feedback")?;
+            let area = saved
+                .areas
+                .get(self.active_zone())
+                .context("missing trap floor")?;
+            let key = index(&self.map, e.position);
+            let count: u32 = trap.drops.iter().map(|d| u32::from(d.quantity)).sum();
+            ensure!(
+                self.map.at(e.position).is_some()
+                    && (area.placed.get(&key) == Some(&e.id)
+                        || self
+                            .map
+                            .at(e.position)
+                            .and_then(|cell| cell.terrain.trap.as_deref())
+                            == Some(&e.id))
+                    && !trap.always_invisible
+                    && (if e.outcome == TrapOutcome::Disarmed {
+                        super::removable(trap)
+                            && area.removed.binary_search(&key).is_ok()
+                            && u32::from(e.recovered) == count
+                    } else {
+                        e.recovered == 0
+                            && match e.outcome {
+                                TrapOutcome::Spotted => !trap.benign && trap.action != "none",
+                                TrapOutcome::Avoided | TrapOutcome::Triggered => {
+                                    super::effects::active(trap)
+                                }
+                                TrapOutcome::Failed | TrapOutcome::Misfire => {
+                                    super::removable(trap) && trap.difficulty > 0
+                                }
+                                TrapOutcome::Disarmed => unreachable!(),
+                            }
+                    })
+                    && e.monster
+                        .as_ref()
+                        .map_or(true, |id| e.outcome == TrapOutcome::Triggered
+                            && data.monster_definition(id).is_some()),
+                "invalid trap feedback"
+            );
+        }
+        self.traps = Some(saved);
+        Ok(())
+    }
+}

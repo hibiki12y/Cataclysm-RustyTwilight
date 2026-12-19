@@ -110,6 +110,25 @@ fn damage(name: &str) -> Option<DamageType> {
     }
 }
 impl Spell {
+    /// A spell trap can still deal its immediate hit when its secondary
+    /// effect or field cannot be cast by the player.
+    pub(crate) fn trap_damage(&self) -> Option<DamageType> {
+        if self.original["effect"] != "target_attack" {
+            return None;
+        }
+        damage(self.original["damage_type"].as_str()?)
+    }
+
+    pub(crate) fn trap_fire(&self) -> Option<(u8, u16)> {
+        match self.original["field_id"].as_str()? {
+            "fd_fire" | "fd_incendiary" => Some((
+                self.original["min_field_intensity"].as_u64()?.clamp(1, 3) as u8,
+                self.radius(0).min(3),
+            )),
+            _ => None,
+        }
+    }
+
     pub fn supported(&self) -> bool {
         self.effect.is_some()
     }

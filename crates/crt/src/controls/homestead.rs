@@ -27,6 +27,7 @@ pub enum HomesteadInput {
     Gate,
     Fence,
     Descend,
+    Disarm,
 }
 
 impl HomesteadInput {
@@ -34,6 +35,7 @@ impl HomesteadInput {
         match self {
             Self::Card | Self::Gate | Self::Fence | Self::Descend => game.levels_enabled(),
             Self::Light | Self::Douse => game.world.weather().is_some(),
+            Self::Disarm => game.world.traps_enabled(),
             _ => true,
         }
     }
@@ -55,6 +57,7 @@ impl HomesteadInput {
             Self::Gate => 'g',
             Self::Fence => 'u',
             Self::Descend => 'n',
+            Self::Disarm => 'y',
         }
     }
 }
@@ -359,6 +362,7 @@ impl Mission<'_> {
                 true
             }
             Fence => next.climb_fence(target)?,
+            Disarm => next.disarm_trap(target)? == crt_core::TrapOutcome::Disarmed,
             Descend => {
                 let building = self
                     .campaign
@@ -424,6 +428,10 @@ impl Session<'_> {
             details["terrain"] = json!(cell.terrain.id);
             details["furniture"] = json!(cell.furniture.map(|f| &f.id));
             details["crop"] = json!(game.world.crop_at(pos));
+            if game.world.traps_enabled() && game.world.can_see(pos) {
+                details["trap"] = json!(game.world.known_trap(pos).map(|trap| &trap.id));
+                details["can_disarm"] = json!(game.world.can_disarm_trap(pos));
+            }
             if game.world.weather().is_some() && game.world.can_see(pos) {
                 details["fields"] = json!(game
                     .world
@@ -591,7 +599,7 @@ impl Session<'_> {
             _ => {
                 let input = [
                     Inspect, Build, Till, Sow, Harvest, Fill, Switch, Move, Bash, Light, Douse,
-                    Card, Gate, Fence, Descend,
+                    Card, Gate, Fence, Descend, Disarm,
                 ]
                 .into_iter()
                 .find(|input| input.key() == key && input.available(&self.mission))

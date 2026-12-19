@@ -23,6 +23,7 @@ mod senses;
 mod tactics;
 #[cfg(test)]
 mod tests;
+mod traps;
 mod treatment;
 mod valley;
 mod vehicles;
@@ -247,6 +248,21 @@ impl View {
         let player = game.world.player();
         if pos == player {
             return self.paint(AMBER, '@');
+        }
+        if let Some(trap) = game.world.known_trap(pos).filter(|_| visible) {
+            let glyph = if trap.symbol.width() == Some(1) {
+                trap.symbol
+            } else {
+                '^'
+            };
+            return self.paint(
+                if game.world.dangerous_trap(pos) {
+                    DANGER
+                } else {
+                    AMBER
+                },
+                glyph,
+            );
         }
         let populated = mapgen_area(game);
         if !populated && pos == game.relay {
@@ -521,6 +537,9 @@ impl View {
     /// Wear and pickup are mutually exclusive. Use this row for either
     /// event so the hit, retaliation and elapsed time keep their own line.
     fn pickup_line(&self, game: &Mission, cols: u16) -> String {
+        if let Some(feedback) = self.trap_feedback(game, usize::from(cols).saturating_sub(2)) {
+            return format!("  {feedback}");
+        }
         if let Some(feedback) = self.vehicle_feedback(game, usize::from(cols).saturating_sub(2)) {
             return self.paint(WATER, format!("  {feedback}"));
         }

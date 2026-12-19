@@ -29,6 +29,7 @@ impl Language {
             Gate => self.text("레버 조작", "Gate lever"),
             Fence => self.text("울타리 넘기", "Climb fence"),
             Descend => self.text("난간 내려가기", "Descend ledge"),
+            Disarm => self.text("함정 해체", "Disarm trap"),
         }
     }
 
@@ -266,10 +267,14 @@ impl View {
                 )));
             }
             if world.weather().is_some() {
-                lines.push(line(tr(
-                    "L 점화   E 물로 끄기",
-                    "L light fire   E douse with water",
-                )));
+                lines.push(line(if world.traps_enabled() {
+                    tr(
+                        "L 점화   E 물로 끄기   Y 함정 해체",
+                        "L light fire   E douse with water   Y disarm trap",
+                    )
+                } else {
+                    tr("L 점화   E 물로 끄기", "L light fire   E douse with water")
+                }));
                 if game.levels_enabled()
                     && world.can_see(target)
                     && world
@@ -367,6 +372,52 @@ impl View {
                         )));
                     }
                 }
+                Disarm => {
+                    if let Some(trap) = world.known_trap(target).filter(|_| world.can_see(target)) {
+                        lines.push(self.paint(
+                            AMBER,
+                            line(&format!(
+                                "{}    {} {}    {} {}",
+                                lang.trap_name(trap),
+                                tr("난이도", "Difficulty"),
+                                trap.difficulty,
+                                tr("함정 기술", "Skill"),
+                                world.skill("traps")
+                            )),
+                        ));
+                        let (color, note) = if !world.can_disarm_trap(target) {
+                            (
+                                DANGER,
+                                tr(
+                                    "지형에 붙었거나 지금 해체할 수 없는 함정입니다.",
+                                    "This trap cannot be removed here.",
+                                ),
+                            )
+                        } else if trap.difficulty > 0 {
+                            (
+                                DANGER,
+                                tr(
+                                    "실패하면 함정이 발동할 수 있습니다.",
+                                    "Failure may trigger the trap.",
+                                ),
+                            )
+                        } else {
+                            (
+                                MINT,
+                                tr(
+                                    "해체하면 부품이 이 칸에 놓입니다.",
+                                    "Recovered parts stay on this square.",
+                                ),
+                            )
+                        };
+                        lines.push(self.paint(color, line(note)));
+                    } else {
+                        lines.push(line(tr(
+                            "발견한 함정이 없습니다. 이동 중 5로 수색하세요.",
+                            "No known trap. Press 5 in move mode to search.",
+                        )));
+                    }
+                }
                 Descend => {
                     let warning = if let Some(height) = game.ledge_height(target) {
                         format!(
@@ -386,10 +437,16 @@ impl View {
                     lines.push(self.paint(DANGER, line(&warning)));
                 }
                 _ => lines.push(line(match menu.input {
-                    Inspect => tr(
-                        "주변 한 칸을 선택하고 작업 키를 누르세요.",
-                        "Select an adjacent site, then choose a task.",
-                    ),
+                    Inspect => world
+                        .known_trap(target)
+                        .filter(|_| world.can_see(target))
+                        .map(|trap| lang.trap_name(trap))
+                        .unwrap_or_else(|| {
+                            tr(
+                                "주변 한 칸을 선택하고 작업 키를 누르세요.",
+                                "Select an adjacent site, then choose a task.",
+                            )
+                        }),
                     Till => tr(
                         "300s   경작할 수 있는 빈 흙이 필요합니다.",
                         "300s   Requires empty, plowable soil.",

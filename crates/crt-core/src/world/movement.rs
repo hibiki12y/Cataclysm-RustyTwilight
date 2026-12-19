@@ -237,7 +237,11 @@ impl World<'_> {
             to,
             self.distance,
             elapsed_at_speed(MOVES_PER_TURN, speed),
-            avoid.into_iter().chain(self.occupied_mounts()),
+            avoid.into_iter().chain(self.occupied_mounts()).chain(
+                self.known_traps()
+                    .filter(|(_, t)| !t.benign && t.action != "none")
+                    .map(|(p, _)| p),
+            ),
             |base, diagonal| elapsed_at_speed(self.movement_cost(base, diagonal, false), speed),
         )?;
         if self.hp > 0

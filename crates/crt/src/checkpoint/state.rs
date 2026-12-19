@@ -218,7 +218,14 @@ impl MissionState {
             };
             ensure!(
                 game.world.settlement_enabled()
-                    && (if report.input == HomesteadInput::Descend {
+                    && (if report.input == HomesteadInput::Disarm {
+                        use crt_core::TrapOutcome::{Disarmed, Failed, Misfire};
+                        game.world.trap_event().is_some_and(|e| {
+                            e.position == report.target
+                                && matches!(e.outcome, Disarmed | Failed | Misfire)
+                                && report.completed == (e.outcome == Disarmed)
+                        })
+                    } else if report.input == HomesteadInput::Descend {
                         report.target == game.world.player()
                             && game.campaign.as_ref().is_some_and(|c| c.building.is_some())
                     } else {

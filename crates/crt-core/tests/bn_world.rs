@@ -567,6 +567,42 @@ fn layered(save: &BnSave) -> World<'static> {
     w
 }
 
+/// A BN import can prepare both maps before enabling traps. Saving on
+/// either floor must bind its own trap layout and keep the other unknown.
+#[test]
+fn trap_survey_can_follow_native_floor_import() {
+    use crt_core::overmap::Vertical;
+    let files = native_column();
+    let lower = files.0.join("maps/-1.-1.-1/-1.-1.-1.map");
+    let mut row: Value = serde_json::from_slice(&fs::read(&lower).unwrap()).unwrap();
+    row[0]["traps"] = json!([[0, 0, "tr_beartrap"]]);
+    fs::write(lower, row.to_string()).unwrap();
+    let save = files.load().unwrap();
+    drop(files);
+    let start = || {
+        let mut w = layered(&save);
+        w.enable_traps(81).unwrap();
+        w
+    };
+    let mut w = start();
+    assert_eq!(w.known_traps().count(), 0);
+    let above = w.snapshot().unwrap();
+    w.travel_native(Vertical::Down).unwrap();
+    assert_eq!(w.map().initial_traps()[0].id, "tr_beartrap");
+    let below = w.snapshot().unwrap();
+    let mut other = start();
+    other.restore_snapshot(&below, |_| unreachable!()).unwrap();
+    assert_eq!(other.active_zone(), "bn/-1");
+    assert_eq!(
+        other.map().initial_traps()[0].position,
+        Point { x: 60, y: 60 }
+    );
+    let mut other = start();
+    other.restore_snapshot(&above, |_| unreachable!()).unwrap();
+    assert_eq!(other.active_zone(), "valley");
+    assert!(other.map().initial_traps().is_empty());
+}
+
 /// Load both saved maps before deleting the original. Landing one tile
 /// east must retain signed coordinates, climate, owner, cargo and floor data.
 #[test]
@@ -773,4 +809,44 @@ fn older_neighborhoods_keep_their_original_single_floor_simulation() {
     assert_eq!(w.visited_zones().count(), 1);
     w.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
+}
+
+/// Submap trap rows use local x and y before the string id. Check both
+/// negative-world translation and restore after the native files are gone.
+#[test]
+fn imported_traps_keep_their_location_and_reject_bad_rows() {
+    let files = Files::new();
+    let mut row = map();
+    for traps in [
+        json!([[0, 0, "tr_null"]]),
+        json!([[1, 1, "tr_no_such_trap"]]),
+        json!([[1, 1, "tr_beartrap"], [1, 1, "tr_pit"]]),
+        json!([[12, 3, "tr_can_alarm"]]),
+        json!([[2, 12, "tr_glass"]]),
+        json!([1, 2, "tr_glass"]),
+    ] {
+        row[0]["traps"] = traps;
+        files.map(&row);
+        assert!(files.load().is_err(), "{}", row[0]["traps"]);
+    }
+    row[0]["traps"] = json!([[11, 3, "tr_can_alarm"], [1, 0, "tr_landmine_buried"]]);
+    files.map(&row);
+    let save = files.load().unwrap();
+    assert_eq!(save.world_info().unwrap()["traps"], 2);
+    let bytes = serde_json::to_vec(&save).unwrap();
+    drop(files);
+    let reloaded: BnSave = serde_json::from_slice(&bytes).unwrap();
+    let world = start(&reloaded);
+    let traps = world.map().initial_traps();
+    assert_eq!(traps.len(), 2);
+    assert_eq!(traps[0].id, "tr_can_alarm");
+    assert_eq!(
+        reloaded.world_position(traps[0].position),
+        Some([-1, -9, 0])
+    );
+    assert_eq!(traps[1].id, "tr_landmine_buried");
+    assert_eq!(
+        reloaded.world_position(traps[1].position),
+        Some([-11, -12, 0])
+    );
 }

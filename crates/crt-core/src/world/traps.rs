@@ -1,0 +1,431 @@
+//! A trap belongs to a map square. Terrain supplies built-in traps dynamically.
+//! The survivor remembers discoveries on each floor and owns a separate RNG.
+mod effects;
+mod save;
+#[cfg(test)]
+mod tests;
+
+use super::settlement::{index, point};
+use crate::{random::Random, Map, Point, Trap, World, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrapOutcome {
+    Spotted,
+    Avoided,
+    Triggered,
+    Disarmed,
+    Failed,
+    Misfire,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrapEvent {
+    pub position: Point,
+    pub id: String,
+    pub outcome: TrapOutcome,
+    pub monster: Option<String>,
+    pub recovered: u16,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Area {
+    layout: u64,
+    // Use sorted sequences so the decoder can reject duplicate positions.
+    known: Vec<(u32, String)>,
+    removed: Vec<u32>,
+    #[serde(skip)]
+    placed: BTreeMap<u32, String>,
+}
+
+impl Area {
+    fn active<'a>(&self, map: &Map<'a>, p: Point) -> Option<&'a Trap> {
+        let cell = map.at(p)?;
+        let key = index(map, p);
+        let id = cell.terrain.trap.as_deref().or_else(|| {
+            if self.removed.binary_search(&key).is_ok() {
+                return None;
+            }
+            self.placed.get(&key).map(String::as_str)
+        })?;
+        map.catalog().trap(id)
+    }
+
+    fn knows(&self, key: u32, trap: &Trap) -> bool {
+        self.known
+            .binary_search_by_key(&key, |t| t.0)
+            .is_ok_and(|i| self.known[i].1 == trap.id)
+    }
+
+    fn remember(&mut self, key: u32, trap: &Trap) {
+        if trap.always_invisible {
+            return;
+        }
+        match self.known.binary_search_by_key(&key, |t| t.0) {
+            Ok(i) => self.known[i].1.clone_from(&trap.id),
+            Err(i) => self.known.insert(i, (key, trap.id.clone())),
+        }
+    }
+
+    fn remove(&mut self, key: u32) {
+        if self.placed.contains_key(&key) {
+            if let Err(i) = self.removed.binary_search(&key) {
+                self.removed.insert(i, key);
+            }
+            if let Ok(i) = self.known.binary_search_by_key(&key, |t| t.0) {
+                self.known.remove(i);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct State {
+    rules: u64,
+    rolls: Random,
+    areas: BTreeMap<String, Area>,
+    last: Option<TrapEvent>,
+    #[serde(skip)]
+    preview: bool,
+}
+
+impl State {
+    pub(super) fn preview(&mut self) {
+        self.preview = true;
+    }
+    pub(super) fn clear(&mut self) {
+        self.last = None;
+    }
+}
+
+fn removable(t: &Trap) -> bool {
+    t.difficulty < 99
+        && (effects::active(t) || t.avoidance == 0 && t.difficulty == 0 || t.action == "none")
+}
+
+impl<'a> World<'a> {
+    /// Use the same survivor armor, wound and explosion machinery as combat.
+    pub fn enable_traps(&mut self, seed: u64) -> Result<()> {
+        self.prepare_traps(seed)?;
+        self.search_traps();
+        Ok(())
+    }
+
+    /// A start with intermediate floors waits for finish_start_observation
+    /// before spending detection rolls or awarding practice.
+    pub fn prepare_traps(&mut self, seed: u64) -> Result<()> {
+        ensure!(
+            self.traps.is_none() && self.ranged_enabled() && self.elapsed_moves == 0 && self.hp > 0,
+            "traps require a new ranged combat world"
+        );
+        let rules = save::rules(self.map.catalog(), seed)?;
+        self.traps = Some(State {
+            rules,
+            rolls: Random(seed ^ 0x7472_6170_735f_7274),
+            // Import can preload adjacent floors before the initial survey.
+            // Remember all layouts without spotting hazards on other floors.
+            areas: self
+                .visited_zones()
+                .map(|id| {
+                    (
+                        id.to_owned(),
+                        Area::new(self.zone_map(id).expect("visited floor")),
+                    )
+                })
+                .collect(),
+            last: None,
+            preview: false,
+        });
+        Ok(())
+    }
+
+    pub fn traps_enabled(&self) -> bool {
+        self.traps.is_some()
+    }
+    /// Bind trap-aware checkpoints to the catalog without changing older map hashes.
+    pub fn trap_rules_hash(&self) -> Option<u64> {
+        self.traps.as_ref().map(|state| state.rules)
+    }
+
+    pub fn trap_event(&self) -> Option<&TrapEvent> {
+        self.traps.as_ref()?.last.as_ref()
+    }
+
+    fn trap_area(&self) -> Option<&Area> {
+        self.traps.as_ref()?.areas.get(self.active_zone())
+    }
+    fn trap_area_mut(&mut self) -> &mut Area {
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        self.traps
+            .as_mut()
+            .expect("enabled")
+            .areas
+            .get_mut(id)
+            .expect("loaded floor")
+    }
+
+    pub(super) fn enter_traps(&mut self) {
+        let Some(state) = &mut self.traps else { return };
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        state
+            .areas
+            .entry(id.into())
+            .or_insert_with(|| Area::new(&self.map));
+    }
+
+    /// Only present what the player has discovered on this floor.
+    pub fn known_trap(&self, p: Point) -> Option<&'a Trap> {
+        let area = self.trap_area()?;
+        let trap = area.active(&self.map, p)?;
+        (!trap.always_invisible
+            && (area.knows(index(&self.map, p), trap) || trap.visibility < 0 && self.can_see(p)))
+        .then_some(trap)
+    }
+
+    pub fn known_traps(&self) -> impl Iterator<Item = (Point, &'a Trap)> + '_ {
+        self.trap_area().into_iter().flat_map(|area| {
+            area.known.iter().filter_map(|(key, id)| {
+                let p = point(&self.map, *key);
+                let trap = area.active(&self.map, p)?;
+                (trap.id == *id).then_some((p, trap))
+            })
+        })
+    }
+
+    pub fn dangerous_trap(&self, p: Point) -> bool {
+        self.known_trap(p)
+            .is_some_and(|t| !t.benign && t.action != "none")
+    }
+
+    pub fn trap_alert(&self) -> bool {
+        self.trap_event().is_some_and(|event| {
+            event.outcome != TrapOutcome::Disarmed
+                && self
+                    .map
+                    .catalog()
+                    .trap(&event.id)
+                    .is_some_and(|t| !t.benign && t.action != "none")
+        })
+    }
+
+    fn roll_trap(&mut self, lo: u32, hi: u32) -> u32 {
+        if lo >= hi {
+            return lo;
+        }
+        lo + self
+            .traps
+            .as_mut()
+            .expect("enabled")
+            .rolls
+            .below(u64::from(hi - lo) + 1) as u32
+    }
+
+    fn trap_dice(&mut self, n: u32, sides: u32) -> u32 {
+        if sides == 0 {
+            return 0;
+        }
+        (0..n).map(|_| self.roll_trap(1, sides)).sum()
+    }
+
+    fn trap_note(
+        &mut self,
+        position: Point,
+        trap: &Trap,
+        outcome: TrapOutcome,
+        monster: Option<String>,
+        recovered: u16,
+    ) {
+        let state = self.traps.as_mut().expect("enabled");
+        if (outcome == TrapOutcome::Spotted || monster.is_some())
+            && state
+                .last
+                .as_ref()
+                .is_some_and(|e| e.outcome != TrapOutcome::Spotted)
+        {
+            return;
+        }
+        state.last = Some(TrapEvent {
+            position,
+            id: trap.id.clone(),
+            outcome,
+            monster,
+            recovered,
+        });
+    }
+
+    /// character_funcs::search_surroundings and trap::detect_trap scan
+    /// nearby visible squares after moving or waiting, excluding the feet.
+    pub(super) fn search_traps(&mut self) {
+        if !self.traps.as_ref().is_some_and(|s| !s.preview)
+            || self.hp == 0
+            || self.boarded_vehicle().is_some()
+        {
+            return;
+        }
+        let candidates = super::senses::square(&self.map, self.player, 5)
+            .filter_map(|p| {
+                if p == self.player {
+                    return None;
+                }
+                let area = self.trap_area()?;
+                let trap = area.active(&self.map, p)?;
+                (!trap.always_invisible
+                    && !area.knows(index(&self.map, p), trap)
+                    && self.can_see(p))
+                .then_some((p, trap))
+            })
+            .collect::<Vec<_>>();
+        for (p, trap) in candidates {
+            let mut score = i32::from(self.perception()) + 2 * i32::from(self.skill("traps"))
+                - i32::from(self.distance_to(self.player, p));
+            if trap.visibility >= 0 {
+                score += self.roll_trap(0, 8) as i32 - 4;
+                if score <= trap.visibility {
+                    continue;
+                }
+            }
+            let key = index(&self.map, p);
+            self.trap_area_mut().remember(key, trap);
+            if trap.visibility > 0 {
+                self.practice("traps", trap.visibility as u32, 10);
+            }
+            if !trap.benign && trap.action != "none" {
+                self.trap_note(p, trap, TrapOutcome::Spotted, None, 0);
+            }
+        }
+    }
+
+    pub(super) fn on_player_trap(&mut self) {
+        if !self.traps.as_ref().is_some_and(|s| !s.preview) || self.boarded_vehicle().is_some() {
+            return;
+        }
+        let p = self.player;
+        let Some(trap) = self.trap_area().and_then(|area| area.active(&self.map, p)) else {
+            return;
+        };
+        if trap.benign || !effects::active(trap) {
+            return;
+        }
+        let dex = self.survivor.map_or(8, |s| s.dexterity);
+        let sides = u32::from(dex) + 3 * u32::from(self.skill("dodge")) / 2;
+        let known = self.known_trap(p).is_some();
+        if self.trap_dice(3, sides) >= self.trap_dice(if known { 3 } else { 6 }, trap.avoidance) {
+            if known {
+                self.trap_note(p, trap, TrapOutcome::Avoided, None, 0);
+            }
+            return;
+        }
+        self.trigger_trap(p, trap, None, false, self.elapsed_moves);
+    }
+
+    pub(super) fn on_monster_trap(&mut self, i: usize, now: u64) {
+        if !self.traps.as_ref().is_some_and(|s| !s.preview) {
+            return;
+        }
+        let actor = &self.zombies[i];
+        let p = actor.position;
+        let Some(trap) = self.trap_area().and_then(|area| area.active(&self.map, p)) else {
+            return;
+        };
+        if !effects::active(trap) {
+            return;
+        }
+        let def = actor
+            .definition
+            .or_else(|| self.monster_definition(actor.kind));
+        if def.is_some_and(|m| {
+            m.flags.contains("FLIES")
+                || m.flags.contains("DIGS")
+                || m.combat.size_penalty == 30
+                    && !matches!(trap.action.as_str(), "blade" | "boobytrap" | "lava")
+        }) {
+            return;
+        }
+        let dodge = def.map_or(1, |m| u32::from(m.combat.dodge) + 1);
+        if self.trap_dice(3, dodge) < self.trap_dice(3, trap.avoidance) {
+            self.trigger_trap(p, trap, Some(i), false, now);
+        }
+    }
+
+    pub fn can_disarm_trap(&self, p: Point) -> bool {
+        self.hp > 0
+            && self.boarded_vehicle().is_none()
+            && self.can_see(p)
+            && self.player.x.abs_diff(p.x).max(self.player.y.abs_diff(p.y)) == 1
+            && self.map.at(p).is_some_and(|c| c.terrain.trap.is_none())
+            && self.known_trap(p).is_some_and(removable)
+            && self.npc_at(p).is_none()
+            && self.vehicle_at(p).is_none()
+            && !self.zombies.iter().any(|m| m.position == p)
+    }
+
+    /// map::disarm_trap distinguishes a near miss from setting off the trap.
+    /// Roll on a trial state so failed validation cannot mint partial rewards.
+    pub fn disarm_trap(&mut self, p: Point) -> Result<TrapOutcome> {
+        ensure!(self.can_disarm_trap(p), "no removable visible trap");
+        let trap = self.known_trap(p).context("unknown trap")?;
+        let mut next = self.clone();
+        next.clear_action_feedback();
+        next.reset_aim();
+        next.running = false;
+        let skill = u32::from(next.skill("traps"));
+        let diff = u32::from(trap.difficulty);
+        let easy = diff == 0 && trap.avoidance == 0;
+        let mut roll = if easy {
+            0
+        } else {
+            next.roll_trap(skill, 4 * skill)
+        };
+        let dex = u32::from(next.survivor.map_or(8, |s| s.dexterity));
+        while !easy
+            && roll < 50
+            && (next.roll_trap(5, 20) < u32::from(next.perception()) || next.roll_trap(1, 20) < dex)
+        {
+            roll += 1;
+        }
+        let result = if roll >= diff {
+            let recovered = next.trap_drops(p, &trap.drops)?;
+            for at in super::senses::square(&self.map, p, u16::from(trap.trap_radius)) {
+                next.trap_area_mut().remove(index(&self.map, at));
+            }
+            next.trap_note(p, trap, TrapOutcome::Disarmed, None, recovered);
+            TrapOutcome::Disarmed
+        } else if 5 * roll >= 4 * diff {
+            next.trap_note(p, trap, TrapOutcome::Failed, None, 0);
+            TrapOutcome::Failed
+        } else {
+            next.trigger_trap(p, trap, None, true, next.elapsed_moves);
+            TrapOutcome::Misfire
+        };
+        if !easy {
+            let morale = match result {
+                TrapOutcome::Disarmed => {
+                    (trap.avoidance * 2 / 5 + diff + next.roll_trap(0, 4)).min(40) as i16
+                }
+                TrapOutcome::Failed => -(next.roll_trap(6, 18) as i16),
+                _ => -(next.roll_trap(12, 24) as i16),
+            };
+            next.adjust_morale(morale);
+            let reward = diff + trap.avoidance;
+            let practice = match result {
+                TrapOutcome::Misfire => reward / 4,
+                _ if 4 * diff <= 5 * skill => 0,
+                TrapOutcome::Failed => reward / 2,
+                _ => reward,
+            };
+            if practice > 0 {
+                next.practice("traps", practice, 10);
+            }
+            let cost = self.elapsed_cost(MOVES_PER_TURN);
+            next.advance_clock(super::Outcome::Waited, 0, cost, self.load());
+        }
+        *self = next;
+        Ok(result)
+    }
+}

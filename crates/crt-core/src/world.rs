@@ -29,6 +29,8 @@ mod survivor;
 mod tactics;
 pub use tactics::CombatCondition;
 mod training;
+mod traps;
+pub use traps::{TrapEvent, TrapOutcome};
 pub mod vehicles;
 mod wear;
 mod zones;
@@ -302,6 +304,7 @@ pub struct World<'a> {
     senses: Option<senses::Senses>,
     settlement: Option<settlement::Settlement>,
     environment: Option<environment::Environment>,
+    traps: Option<traps::State>,
     mobility: Option<mobility::Mobility>,
     tactics: Option<tactics::TacticsState>,
     lifecycle: Option<lifecycle::Lifecycle>,
@@ -363,6 +366,7 @@ impl<'a> World<'a> {
             senses: None,
             settlement: None,
             environment: None,
+            traps: None,
             mobility: None,
             tactics: None,
             lifecycle: None,
@@ -560,6 +564,9 @@ impl<'a> World<'a> {
         copy.community = None;
         // Terrain-only previews never draw or track a pursuer.
         copy.senses = None;
+        if let Some(state) = &mut copy.traps {
+            state.preview();
+        }
         copy
     }
 
@@ -584,6 +591,9 @@ impl<'a> World<'a> {
     /// A failed action replaces the previous feedback even when restoring
     /// an old checkpoint whose pickup rules have since changed.
     pub fn clear_action_feedback(&mut self) {
+        if let Some(state) = &mut self.traps {
+            state.clear();
+        }
         if let Some(a) = &mut self.arts {
             a.last_counter = None;
         }
@@ -783,6 +793,7 @@ impl<'a> World<'a> {
                             cost = self.step_moves(target, moves, diagonal);
                             self.yield_square(target);
                             self.arrive(target);
+                            cost = cost.saturating_add(self.trap_delay());
                             Outcome::Moved
                         }
                         (Action::Close(_), _) if self.map.change_door(target, false) => {
@@ -819,6 +830,7 @@ impl<'a> World<'a> {
         }
         let elapsed = movement::elapsed_at_speed(cost, speed);
         if explicit_wait && action == Action::Wait {
+            self.search_traps();
             let now = self.elapsed_moves;
             self.trigger_buffs(
                 crate::catalog::BuffEvent::Pause,

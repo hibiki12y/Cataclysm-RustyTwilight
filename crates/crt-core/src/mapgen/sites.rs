@@ -189,6 +189,7 @@ impl SiteCatalog {
         let mut sections = Vec::new();
         let mut spawns = Vec::new();
         let mut fields = Vec::new();
+        let mut traps = Vec::new();
         for (&(x, y), part) in &plan.cells {
             let origin = Point {
                 x: (x - left) as u16 * SECTOR_SIZE,
@@ -212,6 +213,13 @@ impl SiteCatalog {
             ensure!(
                 fields.len() + local.map.initial_fields.len() <= 1 << 20,
                 "too many floor fields"
+            );
+            traps.extend(
+                local
+                    .map
+                    .initial_traps
+                    .into_iter()
+                    .map(|t| t.offset(origin)),
             );
             fields.extend(
                 local
@@ -237,6 +245,7 @@ impl SiteCatalog {
             .context("missing floor cell")?;
         let mut map = Map::from_cells(data, width, height, tiles);
         map.initial_fields = fields;
+        map.initial_traps = traps;
         map.floor_sections = sections.clone().into();
         map.set_elevation(z);
         Ok(SiteFloor {

@@ -790,6 +790,7 @@ mod injury_routes;
 mod pickup;
 mod pouring;
 mod ranged_routes;
+pub(crate) mod traps;
 mod weapon_wear;
 
 /// Replace the route's starting bat with the second of two numbered spares.

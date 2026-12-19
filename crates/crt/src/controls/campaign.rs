@@ -41,6 +41,7 @@ impl Session<'_> {
             self.act(step_key(step), Action::Step(step));
             let game = &self.mission;
             if game.phase.finished()
+                || game.world.trap_alert()
                 || game.world.damage_taken() > 0
                 || game.world.last_hit_part().is_some()
                 || !matches!(game.last, Some((Outcome::Moved | Outcome::Opened, _)))

@@ -101,6 +101,8 @@ impl World<'_> {
                     "stop engine before leaving"
                 );
                 next.leave_with_passengers(&v)?;
+                next.on_player_trap();
+                next.search_traps();
             }
             Start => {
                 ensure!(
@@ -178,7 +180,7 @@ impl World<'_> {
             next.rider_scent(self.player);
         }
         let load = next.load();
-        let elapsed = turns * MOVES_PER_TURN;
+        let elapsed = (turns * MOVES_PER_TURN).saturating_add(next.trap_delay());
         next.advance_clock(Outcome::Waited, elapsed, elapsed, load);
         report.elapsed = next.elapsed_moves - self.elapsed_moves;
         *self = next;

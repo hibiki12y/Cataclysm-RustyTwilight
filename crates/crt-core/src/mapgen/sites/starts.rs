@@ -96,7 +96,7 @@ impl SiteStairs {
         let mut next = world.clone();
         let cost = next.elapsed_cost(MOVES_PER_TURN);
         next.enter_zone_at(id, None, arrival)?;
-        next.advance_time(cost)?;
+        next.advance_travel(cost)?;
         *world = next;
         Ok(())
     }

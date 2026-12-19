@@ -3,6 +3,7 @@
 
 use super::paint::{index, Canvas, Size};
 use super::spawn::{defaulted, Range, SpawnRolls};
+use super::weights::Selection;
 use super::{ItemPlacement, Spawn, SpawnKind, SpawnRule};
 use crate::{random::Random, Catalog, FieldKind, FieldPlacement, Point};
 use anyhow::{ensure, Context, Result};
@@ -29,6 +30,8 @@ pub(super) struct Fixture {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "fixture")]
 enum Object {
+    #[serde(rename = "traps")]
+    Trap { trap: Selection },
     #[serde(rename = "fields")]
     Field {
         field: FieldKind,
@@ -96,6 +99,34 @@ fn read(name: &str, mut value: Value) -> Option<Fixture> {
     serde_json::from_value(value).ok()
 }
 
+/// BN's trap array is one weighted choice for each marker. Object entries
+/// can wrap the id in "trap", including the value in a counted pair.
+fn trap_symbol(value: Value) -> Option<Fixture> {
+    fn id(value: Value) -> Value {
+        match value {
+            Value::Object(mut o) if o.contains_key("trap") => o.remove("trap").unwrap(),
+            v => v,
+        }
+    }
+    let trap = match value {
+        Value::Array(entries) => {
+            let choices: Vec<_> = entries
+                .into_iter()
+                .map(|entry| match entry {
+                    Value::Array(mut pair) if pair.len() == 2 => {
+                        pair[0] = id(pair[0].take());
+                        Value::Array(pair)
+                    }
+                    value => id(value),
+                })
+                .collect();
+            json!({"distribution":choices})
+        }
+        value => id(value),
+    };
+    read("traps", json!({"trap":trap}))
+}
+
 /// Consume only known optional layers. Unknown map operations remain visible to
 /// the strict map parser, including predecessor maps and conditional nesting.
 pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
@@ -105,8 +136,6 @@ pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
         "place_npcs",
         "npcs",
         "place_graffiti",
-        "place_traps",
-        "traps",
         "place_vehicles",
         "vehicles",
         "place_zones",
@@ -117,7 +146,7 @@ pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
         set.retain(|op| {
             !["point", "line", "square"]
                 .iter()
-                .any(|key| matches!(op[*key].as_str(), Some("radiation" | "trap")))
+                .any(|key| matches!(op[*key].as_str(), Some("radiation")))
         });
     }
     // A scenario is embedded in the standalone valley, with no neighboring BN
@@ -137,6 +166,38 @@ pub(super) fn project(value: &mut Value) -> Option<Fixtures> {
         });
     }
     let mut fixtures = Fixtures::default();
+    // As in load_place_mapings, mapping precedes the explicit dictionary.
+    if let Some(mapping) = object.get_mut("mapping").and_then(Value::as_object_mut) {
+        for (key, row) in mapping {
+            if let Some(trap) = row.as_object_mut()?.remove("traps") {
+                fixtures
+                    .symbols
+                    .entry(key.clone())
+                    .or_default()
+                    .push(trap_symbol(trap)?);
+            }
+        }
+    }
+    if let Some(traps) = object.remove("traps") {
+        let Value::Object(entries) = traps else {
+            return None;
+        };
+        for (key, value) in entries {
+            fixtures
+                .symbols
+                .entry(key)
+                .or_default()
+                .push(trap_symbol(value)?);
+        }
+    }
+    if let Some(traps) = object.remove("place_traps") {
+        let Value::Array(entries) = traps else {
+            return None;
+        };
+        for entry in entries {
+            fixtures.coordinates.push(read("traps", entry)?);
+        }
+    }
     for name in [
         "computers",
         "signs",
@@ -199,6 +260,14 @@ impl Fixture {
                 .map(|_| ())
         };
         match &self.object {
+            Object::Trap { trap } => {
+                for id in trap.values() {
+                    ensure!(
+                        id == "tr_null" || catalog.trap(id).is_some(),
+                        "unknown trap {id}"
+                    );
+                }
+            }
             Object::Field { intensity, .. } => {
                 ensure!((1..=3).contains(intensity), "invalid field intensity")
             }
@@ -264,12 +333,20 @@ impl Fixture {
         out: &mut SpawnRolls,
         fields: &mut FieldRolls,
     ) -> Result<()> {
-        // Never advance the terrain, fixture, loot or monster streams for a field.
-        let is_field = matches!(self.object, Object::Field { .. });
-        let rng = if is_field { &mut fields.rng } else { rng };
+        // Adding a trap or field cannot perturb existing terrain, loot or actors.
+        let rng = match &self.object {
+            Object::Trap { .. } => &mut fields.traps,
+            Object::Field { .. } => &mut fields.rng,
+            _ => rng,
+        };
         let catalog = canvas.catalog;
         let attempts = self.repeat.unwrap_or(Range::Fixed(1)).pick(rng).max(1);
-        if is_field {
+        if matches!(self.object, Object::Trap { .. }) {
+            fields.trap_attempts = fields
+                .trap_attempts
+                .checked_add(attempts)
+                .context("too many mapgen traps")?;
+        } else if matches!(self.object, Object::Field { .. }) {
             ensure!(
                 fields.placements.len() + usize::from(attempts) <= usize::from(u16::MAX),
                 "too many mapgen fields"
@@ -297,6 +374,12 @@ impl Fixture {
                 }
             };
             match &self.object {
+                Object::Trap { trap } => {
+                    let id = trap.pick(rng);
+                    if id != "tr_null" && !tile.terrain.is_some_and(|t| t.trap.is_some()) {
+                        tile.trap = Some(&catalog.trap(id).context("unknown projected trap")?.id);
+                    }
+                }
                 Object::Field {
                     field,
                     intensity,
@@ -386,6 +469,8 @@ impl Fixture {
 }
 
 pub(super) struct FieldRolls {
+    pub traps: Random,
+    pub trap_attempts: u16,
     pub rng: Random,
     pub placements: Vec<FieldPlacement>,
 }

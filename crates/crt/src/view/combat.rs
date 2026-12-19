@@ -233,6 +233,8 @@ impl View {
                 let suffix = format!("   {result}  {target}");
                 let attacker = if attack.source == AttackSource::Blast {
                     tr("폭발", "Blast")
+                } else if attack.source == AttackSource::Trap {
+                    tr("함정", "Trap")
                 } else {
                     self.actor(game, &attack.attacker)
                 };
@@ -259,6 +261,7 @@ impl View {
                         f64::from(attack.dodge_roll) / 1000.0,
                     ),
                     AttackSource::Blast => tr("폭발 피해", "Blast damage").into(),
+                    AttackSource::Trap => tr("함정 피해", "Trap damage").into(),
                     AttackSource::Melee if attack.retaliation => {
                         tr("접촉 반격", "Contact retaliation").into()
                     }

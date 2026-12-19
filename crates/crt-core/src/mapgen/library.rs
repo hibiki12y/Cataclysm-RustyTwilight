@@ -288,6 +288,10 @@ impl MapLibrary {
         result
             .spawns
             .retain_mut(|spawn| inside(&mut spawn.position));
+        cropped.initial_traps = std::mem::take(&mut result.map.initial_traps);
+        cropped
+            .initial_traps
+            .retain_mut(|t| inside(&mut t.position));
         cropped.initial_fields = std::mem::take(&mut result.map.initial_fields);
         cropped
             .initial_fields

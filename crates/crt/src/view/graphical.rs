@@ -24,6 +24,7 @@ pub(crate) struct Panel {
     pub text: String,
     pub route: HashSet<Point>,
     pub vehicle: Option<String>,
+    pub trap: Option<String>,
 }
 
 impl Panel {
@@ -41,6 +42,7 @@ impl Panel {
             text,
             route,
             vehicle,
+            trap: view.trap_feedback(&session.mission, 95),
         }
     }
 }
@@ -104,6 +106,14 @@ impl View {
             }
             if let Some(v) = world.vehicle_at(pos) {
                 return format!("{}  {}  #{}", tr("차량", "Vehicle"), v.prototype, v.id);
+            }
+            if let Some(trap) = world.known_trap(pos) {
+                let hint = if world.can_disarm_trap(pos) {
+                    tr("  우클릭 해체 준비", "  Right-click to inspect")
+                } else {
+                    ""
+                };
+                return format!("{} / {terrain}{hint}", self.language.trap_name(trap));
             }
             if let Some(&(item, n)) = world.items_at(pos).first() {
                 return format!("{terrain} / {} ×{n}", self.item(mission, item).1);

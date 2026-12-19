@@ -116,7 +116,7 @@ impl World<'_> {
         self.blast_at(center, stats, self.elapsed_moves);
     }
 
-    fn blast_at(&mut self, center: Point, stats: ExplosionStats, now: u64) {
+    pub(in crate::world) fn blast_at(&mut self, center: Point, stats: ExplosionStats, now: u64) {
         self.noise(center, 150, now);
         if self.environment.is_some() && stats.damage > 0 && self.hp > 0 {
             let _ = self.add_field(

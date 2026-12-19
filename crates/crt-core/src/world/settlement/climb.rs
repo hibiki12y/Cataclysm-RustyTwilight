@@ -155,7 +155,9 @@ impl World<'_> {
         let controlled = 0.8 + rolls.below(2001) as f64 / 10000. > modifier;
         let force = f64::from(height - u8::from(controlled)) * 30.;
         let moves = ((1. + modifier) * f64::from(MOVES_PER_TURN)).round() as u32;
-        self.work(self.elapsed_cost(moves))?;
+        self.reset_aim();
+        self.running = false;
+        self.advance_travel(self.elapsed_cost(moves))?;
         if self.hp == 0 || force == 0. {
             return Ok(());
         }

@@ -231,6 +231,25 @@ impl Display<'_, '_> {
     }
 
     fn field(&mut self, world: &World, pos: Point, square: Rect) -> Result<()> {
+        if let Some(t) = world
+            .known_trap(pos)
+            .filter(|_| world.can_see(pos) && world.vehicle_at(pos).is_none())
+        {
+            let color = if world.dangerous_trap(pos) {
+                RED
+            } else {
+                AMBER
+            };
+            if !self
+                .atlas
+                .draw(&mut self.canvas, &t.id, square, variant(pos), 0)?
+            {
+                self.center(square, 1, &t.symbol.to_string(), color)?;
+            }
+            if world.dangerous_trap(pos) {
+                self.brackets(square, RED)?;
+            }
+        }
         let Some((kind, level)) = hazard(world, pos) else {
             return Ok(());
         };

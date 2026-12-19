@@ -20,6 +20,7 @@ mod ranged;
 mod settlement;
 mod stamina;
 mod tactics;
+mod traps;
 mod weapon;
 
 use std::borrow::Cow;
@@ -56,6 +57,7 @@ pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
 pub(crate) use tactics::{Affliction, AttackProfile};
 pub use tactics::{AttackTiming, SpecialAttack, Tactics};
+pub use traps::{Trap, TrapDrop};
 pub(crate) use weapon::volume_ml;
 pub use weapon::{DurabilityStats, MeleeAttack, WeaponStats};
 
@@ -177,6 +179,9 @@ pub struct Definition {
     pub light_emitted: u16,
     #[serde(skip)]
     pub site: SiteRules,
+    /// Bound by the opt-in trap rules, outside the legacy terrain checksum.
+    #[serde(skip)]
+    pub trap: Option<String>,
     pub flags: BTreeSet<String>,
     pub open: Option<String>,
     pub close: Option<String>,
@@ -198,6 +203,7 @@ pub struct Catalog {
     community: std::sync::OnceLock<crate::community::CommunityCatalog>,
     vehicles: std::sync::OnceLock<crate::vehicles::VehicleCatalog>,
     terrain: Definitions,
+    traps: BTreeMap<String, Trap>,
     furniture: Definitions,
     items: items::ItemCatalog,
     monsters: monsters::MonsterCatalog,
@@ -563,6 +569,7 @@ struct Source {
     name: Option<String>,
     symbol: Option<String>,
     roof: Option<String>,
+    trap: Option<String>,
     light_emitted: Option<u16>,
     #[serde(flatten)]
     site: settlement::Source,
@@ -595,6 +602,8 @@ struct Sources {
     migrations: Vec<(String, String)>,
     mission_only: bool,
     terrain: Table,
+    traps: BTreeMap<String, serde_json::Value>,
+    trap_layers: BTreeMap<String, usize>,
     furniture: Table,
     items: items::Sources,
     monsters: monsters::Sources,
@@ -790,6 +799,15 @@ impl Sources {
                 self.palettes.insert(id, palette);
                 return Ok(());
             }
+            "trap" => {
+                let row = serde_json::from_str(text)?;
+                let id = optional::id(&row)?.to_owned();
+                ensure!(
+                    self.trap_layers.insert(id.clone(), self.layer) != Some(self.layer),
+                    "duplicate trap {id}"
+                );
+                return optional::insert_revision(&mut self.traps, id, row);
+            }
             "terrain" => &mut self.terrain,
             "furniture" => &mut self.furniture,
             _ => return Ok(()),
@@ -865,6 +883,7 @@ impl Sources {
             community: Default::default(),
             vehicles: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
+            traps: traps::resolve(self.traps)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             groups: self.groups,
             item_groups: self.item_groups,
@@ -910,6 +929,7 @@ struct Fields {
     name: Option<String>,
     symbol: Option<String>,
     roof: Option<String>,
+    trap: Option<String>,
     light_emitted: u16,
     site: SiteRules,
     cost: Option<i16>,
@@ -932,6 +952,9 @@ impl Fields {
         };
         self.cost = cost.or(self.cost);
         self.site.apply(&source.site);
+        if let Some(id) = &source.trap {
+            self.trap = (id != "tr_null").then(|| id.clone());
+        }
         if let Some(id) = &source.roof {
             self.roof = (id != "t_null").then(|| id.clone());
         }
@@ -985,6 +1008,7 @@ impl Fields {
             cost,
             flags: self.flags,
             roof: self.roof,
+            trap: self.trap,
             light_emitted: self.light_emitted,
             site: self.site,
             open: self.open,

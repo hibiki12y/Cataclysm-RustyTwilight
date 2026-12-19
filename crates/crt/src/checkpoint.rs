@@ -77,6 +77,7 @@ enum Revision {
     NativeFloors,
     Arcana,
     Isometric,
+    Traps,
 }
 
 impl Revision {
@@ -132,6 +133,7 @@ impl Revision {
             "0.56.0" => Self::NativeFloors,
             "0.57.0" => Self::Arcana,
             "0.58.0" => Self::Isometric,
+            "0.59.0" => Self::Traps,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -413,6 +415,9 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
             )?;
         }
     }
+    if let Some(hash) = initial.world.trap_rules_hash() {
+        serde_json::to_writer(&mut bytes, &("traps", hash, map.initial_traps()))?;
+    }
     if let Some(setup) = &initial.compatibility {
         serde_json::to_writer(&mut bytes, &("compatibility", setup.as_ref()))?;
     }
@@ -532,6 +537,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::NativeFloors => Revision::NativeFloors,
             CampaignRules::Arcana => Revision::Arcana,
             CampaignRules::Isometric => Revision::Isometric,
+            CampaignRules::Traps => Revision::Traps,
         };
         ensure!(
             introduced <= revision,

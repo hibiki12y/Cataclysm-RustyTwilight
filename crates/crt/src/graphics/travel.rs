@@ -60,6 +60,7 @@ impl Walk {
             || world.grabbed()
             || world.player().neighbor(direction) != Some(pos)
             || world.senses_enabled() && !world.can_see(pos)
+            || world.dangerous_trap(pos)
             || world.fields_at(pos).next().is_some()
             || world.map().at(pos)?.terrain.flags.contains("DEEP_WATER")
             || world.npc_at(pos).is_some()
@@ -85,6 +86,7 @@ impl Walk {
         !self.steps.is_empty()
             && world.player() != self.target
             && !game.mission.phase.finished()
+            && !world.trap_alert()
             && world.damage_taken() == 0
             && world.last_hit_part().is_none()
             && !world.grabbed()
@@ -102,6 +104,12 @@ pub(super) fn interaction(world: &World, pos: Point, items: bool) -> Option<Comm
         return None;
     }
     if items {
+        if world.can_disarm_trap(pos) {
+            let dir = Direction::ALL
+                .into_iter()
+                .find(|d| world.player().neighbor(*d) == Some(pos))?;
+            return Some(Command::Inspect('|', u64::from(step_key(dir))));
+        }
         if let Some(it) = world.instances().find(|it| it.position == Some(pos)) {
             return Some(Command::Inspect(',', it.id));
         }
@@ -142,7 +150,11 @@ pub(super) fn aim(game: &mut Session, target: Point) -> anyhow::Result<()> {
 
 pub(super) fn inspect(game: &mut Session, key: char, index: u64) -> anyhow::Result<()> {
     game.key(key)?;
-    if key == ',' {
+    if key == '|' {
+        let dir = u8::try_from(index)?;
+        game.key(char::from(dir))?;
+        game.key('y')?;
+    } else if key == ',' {
         for ch in index.to_string().chars() {
             game.key(ch)?;
         }
@@ -234,6 +246,62 @@ mod tests {
         assert!(walk.next(&live).is_none());
         assert_eq!(live.mission.world.elapsed_moves(), 0);
         assert!(live.commands().is_empty());
+    }
+
+    /// Right-clicking a known trap fills in the same menu as the keyboard
+    /// without spending a turn. Hidden traps never open this menu.
+    #[test]
+    fn trap_click_only_prepares_a_visible_disarm() {
+        let mut game = crate::tests::traps::imported("tr_nailboard", 8);
+        let target = game
+            .mission
+            .world
+            .player()
+            .neighbor(Direction::East)
+            .unwrap();
+        assert!(Walk::plan(&game, target).is_none());
+        assert!(interaction(&game.mission.world, target, false).is_none());
+        let Command::Inspect(key, index) = interaction(&game.mission.world, target, true).unwrap()
+        else {
+            panic!("expected trap inspector")
+        };
+        inspect(&mut game, key, index).unwrap();
+        assert_eq!(game.mode, Mode::Homestead);
+        assert_eq!(
+            game.homestead.input,
+            crate::controls::HomesteadInput::Disarm
+        );
+        assert_eq!(game.homestead.target, Direction::East);
+        assert_eq!(game.mission.world.elapsed_moves(), 0);
+        game.key('.').unwrap();
+        assert_eq!(game.commands(), "|6y.");
+        assert_eq!(game.mission.world.trap_event().unwrap().recovered, 1);
+        let mut hidden = crate::tests::traps::imported("tr_landmine_buried", 40);
+        assert!(interaction(&hidden.mission.world, target, true).is_none());
+        let walk = Walk::plan(&hidden, target).unwrap();
+        assert!(walk.next(&hidden).is_some());
+        hidden.key('5').unwrap();
+        assert!(walk.next(&hidden).is_none());
+        let panel = crate::view::graphical::Panel::new(&game, crate::view::Language::Ko);
+        assert!(panel.trap.unwrap().contains("회수 1"));
+        hidden.key('r').unwrap();
+        let origin = hidden.mission.world.player();
+        let mut walk = Walk::plan(
+            &hidden,
+            Point {
+                x: origin.x,
+                y: origin.y - 2,
+            },
+        )
+        .unwrap();
+        hidden.key(walk.next(&hidden).unwrap()).unwrap();
+        assert_eq!(
+            hidden.mission.world.trap_event().unwrap().outcome,
+            crt_core::TrapOutcome::Spotted
+        );
+        assert_eq!(walk.steps.len(), 2);
+        assert_eq!(hidden.mission.last.unwrap().0, Outcome::Moved);
+        assert!(!walk.advance(&hidden));
     }
 }
 

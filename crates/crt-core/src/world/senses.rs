@@ -320,6 +320,7 @@ impl World<'_> {
             }
             self.initialize_sky();
         }
+        self.search_traps();
         Ok(())
     }
 

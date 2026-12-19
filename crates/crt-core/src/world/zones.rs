@@ -219,6 +219,7 @@ impl<'a> World<'a> {
             .replace(id.to_owned())
             .unwrap_or_else(|| "valley".to_owned());
         self.enter_environment(&old, id, next.paused_at);
+        self.enter_traps();
         self.enter_settlement(next.paused_at);
         self.advance_lifecycle(next.paused_at, true);
         self.enter_water();
@@ -229,6 +230,11 @@ impl<'a> World<'a> {
         self.follow_across(&old, departure);
         self.clear_action_feedback();
         self.reset_aim();
+        // Start placement can visit intermediate floors at zero cost.
+        // Only a paid crossing steps on the landing square.
+        if arrival.is_none() {
+            self.search_traps();
+        }
         Ok(())
     }
 }

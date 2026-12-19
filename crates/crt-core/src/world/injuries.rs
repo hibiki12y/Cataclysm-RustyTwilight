@@ -631,20 +631,37 @@ impl World<'_> {
     /// Advance an explicit amount of world time, in hundredths of a second.
     /// Unlike an action cost, this duration is already adjusted for speed.
     pub fn advance_time(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, false)
+        self.advance_interval(moves, false, false)
     }
 
     pub(super) fn advance_activity(&mut self, moves: u32) -> Result<()> {
-        self.advance_interval(moves, true)
+        self.advance_interval(moves, true, false)
     }
 
-    fn advance_interval(&mut self, mut moves: u32, working: bool) -> Result<()> {
+    /// After entering a new zone, pay the crossing and resolve the actual
+    /// landing. Keep the damage report, even if a mine kills the survivor.
+    pub fn advance_travel(&mut self, moves: u32) -> Result<()> {
+        self.advance_interval(moves, false, true)
+    }
+
+    fn advance_interval(&mut self, mut moves: u32, working: bool, landing: bool) -> Result<()> {
         ensure!(self.hp > 0, "the survivor is dead");
         if moves == 0 {
             return Ok(());
         }
         self.clear_action_feedback();
         let load = self.load();
+        if landing && self.traps_enabled() {
+            let speed = self.speed_with_load(load);
+            self.on_player_trap();
+            self.search_traps();
+            moves =
+                moves.saturating_add(super::movement::elapsed_at_speed(self.trap_delay(), speed));
+            if self.hp == 0 {
+                self.advance_clock(Outcome::Waited, 0, moves, load);
+                return Ok(());
+            }
+        }
         while moves > 0 && self.hp > 0 {
             // Advancing time can be interrupted by a fatal wound or enemy attack.
             let slice = if self.oxygen().is_none()
@@ -672,6 +689,7 @@ impl World<'_> {
             };
             let interrupted = working
                 && (self.damage_taken > 0
+                    || self.trap_alert()
                     || self.blocked_damage > 0
                     || self.npcs().any(|n| {
                         n.alive() && n.hostile && n.zone == self.active_zone() && nearby(n.position)

@@ -81,6 +81,8 @@ pub struct WorldSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     environment: Option<super::environment::Environment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    traps: Option<super::traps::State>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     mobility: Option<super::mobility::Mobility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tactics: Option<super::tactics::TacticsState>,
@@ -177,6 +179,7 @@ impl<'a> World<'a> {
             senses: self.save_senses()?,
             settlement: self.settlement.clone(),
             environment: self.environment.clone(),
+            traps: self.save_traps(),
             mobility: self.mobility.clone(),
             tactics: self.tactics.clone(),
             lifecycle: self.lifecycle.clone(),
@@ -372,6 +375,7 @@ impl<'a> World<'a> {
             "invalid shell position"
         );
         next.restore_environment(s.environment.as_ref())?;
+        next.restore_traps(s.traps.as_ref())?;
         next.restore_senses(s.senses.as_ref())?;
         next.validate_pursuits()?;
         ensure!(
