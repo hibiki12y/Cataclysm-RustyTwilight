@@ -338,8 +338,7 @@ impl World<'_> {
             next.activate_native_console()?;
             next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
         } else if next.native_cat_action().is_some() {
-            next.handle_native_cat()?;
-            next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
+            next.handle_native_cat(None)?;
         } else if next.can_collect_sample() || next.hospital_console().is_some() {
             next.hospital_action()?;
             next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;

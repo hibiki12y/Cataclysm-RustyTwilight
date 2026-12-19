@@ -15,7 +15,9 @@ from tempfile import TemporaryDirectory
 
 GENERATOR = Path(__file__).resolve().with_name("demo-worlds.py")
 
-CAT_RETURN = "w" * 10 + "a" * 273 + '"e."c.'
+# The giver stands immediately west. Try that occupied square once,
+# release to the east, then report the rescue.
+CAT_RETURN = "w" * 10 + "a" * 273 + '"eh."el."c.'
 
 # Loaded characters and unfinished menus from the player guide. Replay the
 # second part in a fresh process with no access to the original BN world.
@@ -63,12 +65,12 @@ CASES = {
     "city_center": ('"m', '""a."m', ["--seed", "42"]),
     "wolves_road": ('"m', '""a."m', ["--seed", "42"]),
     "cats_road": (
-        '"a.' + "d" * 273 + "s" * 10 + '"e.',
+        '"a.' + "d" * 273 + "s" * 10 + '"e."en.',
         CAT_RETURN,
         ["--seed", "42"],
     ),
     "cats_assigned": (
-        "d" * 273 + "s" * 10 + '"e.',
+        "d" * 273 + "s" * 10 + '"en.',
         CAT_RETURN,
         ["--seed", "42"],
     ),
@@ -1165,9 +1167,9 @@ def check_world(binary, data, directory, source):
         ):
             raise RuntimeError("the forest hunt should only begin on acceptance")
     if name in {"cats_road", "cats_assigned", "cats_caged"}:
-        # All three paths leave the cabin with one cat. A BN checkpoint
-        # that already includes a full cage spends no turn on capture.
-        elapsed = {"cats_road": 28500, "cats_assigned": 28400, "cats_caged": 0}[name]
+        # The new offer takes a turn to accept and another on the first
+        # failed attempt. Capture, a blocked square and release are free.
+        elapsed = {"cats_road": 28500, "cats_assigned": 28300, "cats_caged": 0}[name]
         (cat,) = continued["monsters"]
 
         def cage(state):
@@ -1180,6 +1182,22 @@ def check_world(binary, data, directory, source):
         if not (
             initial["bn_import"]["current_position"] == [2683, 2421, 0]
             and initial["elapsed_moves"] == elapsed
+            and initial.get("cat_report")
+            == (
+                None
+                if name == "cats_caged"
+                else {
+                    "uid": 7,
+                    "cage": 2,
+                    "at": {
+                        "x": initial["player"][0] + 1,
+                        "y": initial["player"][1] + 1,
+                    },
+                    "one_in": 10,
+                    "moves": 0,
+                    "outcome": "captured",
+                }
+            )
             and len(initial["monsters"]) == (5 if name == "cats_road" else 0)
             and all(m["id"] == "mon_cat" for m in initial["monsters"])
             and full["instance"] == empty["instance"] == 2
@@ -1188,7 +1206,9 @@ def check_world(binary, data, directory, source):
             and "caged_cat" not in empty
             and empty["weight_mg"] == 250000
             and continued["bn_import"]["current_position"] == [2410, 2411, 0]
-            and continued["elapsed_moves"] == elapsed + 28500
+            and continued["elapsed_moves"] == elapsed + 28400
+            and "cat_report" not in continued
+            and cat["position"] == [continued["player"][0] + 1, continued["player"][1]]
             and cat["id"] == "mon_cat"
             and cat["hp"] == 12
             and continued["npcs"][0]["quest"]["native_uid"] == 7

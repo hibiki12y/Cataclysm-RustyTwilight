@@ -3,6 +3,7 @@
 use super::*;
 use crate::SpecialAttack;
 
+mod capture;
 mod contained;
 
 fn game(far: bool) -> World<'static> {

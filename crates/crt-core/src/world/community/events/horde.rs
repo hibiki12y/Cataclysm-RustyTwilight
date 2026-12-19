@@ -6,6 +6,7 @@ use super::{EventState, Fingerprint, Goal, Phase, Quest, QuestStatus, Step, Worl
 use crate::{random::Random, world::bn_save::choose_spawn, Catalog, Monster, Point, SpawnKind};
 use anyhow::{ensure, Context, Result};
 pub(in crate::world::community) use packs::{is_pack, CatTrip, OriginalCats, CATS};
+pub use packs::{CatOutcome, CatReport};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},

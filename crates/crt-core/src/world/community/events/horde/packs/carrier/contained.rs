@@ -180,6 +180,7 @@ impl<'a> World<'a> {
             m.spawn_index = START + index;
             m.clear_pursuit();
             let trip = CatTrip {
+                past: Vec::new(),
                 slot: m.spawn_index,
                 origin,
                 cage,
@@ -231,10 +232,7 @@ impl<'a> World<'a> {
             ensure!(
                 trip.slot == initial.slot
                     && trip.origin == initial.origin
-                    && trip.cage == initial.cage
-                    && trip.hp == initial.hp
-                    && trip.caught_at == 0
-                    && trip.timers == initial.timers,
+                    && trip.matches_initial(initial),
                 "changed contents of an original BN cage"
             );
             let source = zones

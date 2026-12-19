@@ -94,10 +94,15 @@ impl<'a> Mission<'a> {
             c.work_report = None;
             c.homestead_report = None;
             c.community_report = None;
+            c.cat_report = None;
             c.vehicle_report = None;
             c.tactics_report = None;
             c.powers_report = None;
         }
+    }
+
+    pub(crate) fn cat_report(&self) -> Option<crt_core::community::CatReport> {
+        self.campaign.as_ref()?.cat_report
     }
 
     pub fn work_report(&self) -> Option<&WorkReport> {

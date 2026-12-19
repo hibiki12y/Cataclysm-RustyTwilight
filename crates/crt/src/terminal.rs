@@ -114,6 +114,9 @@ fn arrow_key(session: &Session, code: KeyCode) -> Option<char> {
         return None;
     }
     let (up, left, down, right) = match session.mode {
+        Mode::Community if session.community.field && session.mission.choosing_cat_direction() => {
+            ('8', '4', '2', '6')
+        }
         Mode::Homestead | Mode::Mobility => ('8', '4', '2', '6'),
         Mode::Tactics | Mode::Community | Mode::Vehicle | Mode::Powers => ('k', '[', 'j', ']'),
         _ => ('w', 'a', 's', 'd'),

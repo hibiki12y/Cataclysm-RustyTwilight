@@ -404,7 +404,20 @@ impl Language {
                 }
                 actions
             }
-            Mode::Community if game.community.field => vec![('.', self.field_action(mission))],
+            Mode::Community if game.community.field => {
+                let mut actions = vec![('.', self.field_action(mission))];
+                if mission.choosing_cat_direction() {
+                    actions.extend(
+                        directions()
+                            .into_iter()
+                            .filter(|(key, _)| mission.cat_direction_for_key(*key).is_some()),
+                    );
+                    if game.community.cat_direction.is_some() {
+                        actions.push(('e', tr("기본 칸", "Default square")));
+                    }
+                }
+                actions
+            }
             Mode::Community
                 if game.community.selected(world).is_none() && mission.cat_action().is_some() =>
             {

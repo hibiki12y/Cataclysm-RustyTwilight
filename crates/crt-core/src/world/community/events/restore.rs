@@ -355,6 +355,7 @@ impl State {
                 && saved.city_rules == replay.city_rules
                 && saved.cat_rules == replay.cat_rules
                 && saved.contained_rules == replay.contained_rules
+                && saved.cat_seed == replay.cat_seed
                 && saved.rewards == replay.rewards,
             "invalid mission variables"
         );

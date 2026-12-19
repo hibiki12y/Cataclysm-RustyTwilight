@@ -11,13 +11,13 @@ use crt_core::{
         ClaimResult, DaveReply, Npc, NpcAction, QuestStatus, TeacherSkill, TeacherSpell,
         TeacherStyle, TrainingOffer,
     },
-    Freshness, World,
+    Direction, Freshness, World,
 };
 use dialogue::Reading;
 use serde::{Deserialize, Serialize};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use super::{Mode, Session};
+use super::{direction_for_key, step_key, Mode, Session};
 use crate::mission::{Mission, Phase};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -130,6 +130,8 @@ pub struct CommunityMenu {
     reading: Option<Reading>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub field: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cat_direction: Option<Direction>,
     pub input: CommunityInput,
     pub index: usize,
     typing: bool,
@@ -437,6 +439,7 @@ impl CommunityMenu {
             ..Self::default()
         };
         if self.index > 0
+            && !game.choosing_cat_direction()
             && !game.world.convoy_status().is_some_and(|s| s.on_site)
             && self == hidden_cursor
             && self
@@ -457,7 +460,19 @@ impl CommunityMenu {
         if game.phase.finished() || !world.community_enabled() || game.campaign.is_none() {
             return false;
         }
+        if self.cat_direction.is_some() && !self.field {
+            return false;
+        }
         if self.field {
+            if game.choosing_cat_direction() {
+                return game.cat_action_in(self.cat_direction).is_some()
+                    && *self
+                        == Self {
+                            field: true,
+                            cat_direction: self.cat_direction,
+                            ..Self::default()
+                        };
+            }
             let count = world
                 .convoy_status()
                 .filter(|s| s.on_site)
@@ -657,6 +672,12 @@ impl CommunityMenu {
 }
 
 impl Mission<'_> {
+    pub(crate) fn cat_direction_for_key(&self, key: char) -> Option<Direction> {
+        let direction = direction_for_key(key)?;
+        self.cat_action_in(Some(direction))?;
+        Some(direction)
+    }
+
     pub fn community_report(&self) -> Option<&CommunityReport> {
         self.campaign.as_ref()?.community_report.as_ref()
     }
@@ -769,6 +790,15 @@ impl Session<'_> {
             };
             return Ok(());
         }
+        let cat = menu.field && self.mission.choosing_cat_direction();
+        if cat && key != '.' {
+            let direction = self
+                .mission
+                .cat_direction_for_key(key)
+                .context("choose a marked cat or a release square")?;
+            menu.cat_direction = Some(direction);
+            return Ok(());
+        }
         if menu.field && matches!(key, 'j' | 'k') {
             if let Some(state) = world.convoy_status().filter(|s| s.on_site) {
                 let count = state.cards.len().max(1);
@@ -778,8 +808,17 @@ impl Session<'_> {
         }
         if menu.field && key == '.' {
             let selected = menu.index;
-            self.mission.world.interact_field_at(selected)?;
+            let direction = menu.cat_direction;
+            let report = if cat {
+                Some(self.mission.world.interact_native_cat(direction)?)
+            } else {
+                self.mission.world.interact_field_at(selected)?;
+                None
+            };
             self.mission.clear_work_reports();
+            if let Some(report) = report {
+                self.mission.campaign.as_mut().expect("campaign").cat_report = Some(report);
+            }
             self.mission.last = None;
             if self.mission.world.hp() == 0 {
                 self.mission.phase = Phase::Dead;
@@ -788,7 +827,11 @@ impl Session<'_> {
             self.legacy_pickup = None;
             self.commands.truncate(self.committed);
             self.commands.push_str("\"e");
-            self.commands.push_str(&"j".repeat(selected));
+            if let Some(direction) = direction {
+                self.commands.push(step_key(direction));
+            } else {
+                self.commands.push_str(&"j".repeat(selected));
+            }
             self.commands.push('.');
             self.commit_commands();
             return Ok(());

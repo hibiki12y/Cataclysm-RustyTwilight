@@ -12,6 +12,7 @@ pub use dave::{DaveDialogue, DaveReply};
 mod dialogue;
 pub use dialogue::MissionTopic;
 pub(in crate::world) mod events;
+pub use events::horde::{CatOutcome, CatReport};
 pub use events::tuition::{TrainingBlock, TrainingOffer, TrainingRoute};
 pub use events::{
     ClaimResult, MissionEvents, MissionOpinion, MissionRewards, MissionVariables, ResidentRewards,

@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.180.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.181.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2005,19 +2005,19 @@ cargo run --quiet --locked -- --import-bn-world demo/dog/test.sav --seed 317 --r
 
 ## 고양이를 닭장에 담아 데려오기
 
-`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 의뢰를 수락하면 클레어가 닭장을 줍니다. 첫 명령은 산장까지 가서 고양이 한 마리를 닭장에 담은 직후 저장합니다. 두 번째 명령은 원래 의뢰인에게 돌아가 방생하고 보고합니다.
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 의뢰를 수락하면 클레어가 닭장을 줍니다. 첫 명령은 산장까지 갑니다. 첫 시도에서 고양이가 달아나면 다시 시도해 남동쪽 고양이를 잡고 저장합니다. 두 번째 명령은 원래 의뢰인에게 돌아가 방생하고 보고합니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/cats_road/test.sav --seed 42 --replay-file crates/docs/rescue-cat.keys --save cage-v175.json
+cargo run --quiet --locked -- --import-bn-world demo/cats_road/test.sav --seed 42 --replay-file crates/docs/retry-cat.keys --save cage-v175.json
 cargo run --quiet --locked -- --load cage-v175.json --replay-file crates/docs/bring-cat.keys --save claire-v175.json
 cargo run --quiet --locked -- --import-bn-world demo/wolves_road/test.sav --seed 42 --replay '"a."m' --save pack-v175.json
 ```
 
-산장에 다섯 마리가 남고 클레어 옆에 한 마리가 나타납니다. 직접 진행할 때는 고양이 곁에서 **"**로 대화를 열고 **E**로 포획을 선택한 뒤 **Enter**로 확정하세요. 돌아온 뒤 같은 키로 고양이를 꺼내야 보고할 수 있습니다. 마지막 명령은 별도의 예제에서 제시의 첫 사냥을 수락해 숲의 좌표를 표시합니다.
+산장에 다섯 마리가 남고 클레어 옆에 한 마리가 나타납니다. 직접 진행할 때는 고양이 곁에서 **"**로 대화를 열고 **E**로 포획을 선택한 뒤 **Enter**로 확정하세요. 고양이가 달아나면 다시 시도하세요. 돌아온 뒤 같은 키로 고양이를 꺼내야 보고할 수 있습니다. 마지막 명령은 별도의 예제에서 제시의 첫 사냥을 수락해 숲의 좌표를 표시합니다.
 
 [현장 선택 시험](crt-core/tests/bn_world/native_packs.rs)은 첫 사냥과 산장의 거리 8~20, 두 번째 사냥의 거리 15~20, 정확한 지형과 네 구획을 검사합니다. 두 사냥이 같은 숲을 쓰더라도 [무리별 배치](crt-core/src/world/community/events/horde/packs.rs)와 의뢰 번호는 독립적입니다. 늑대 한 마리를 처치해 보고하면 안장과 다음 의뢰를 받습니다. 폴립 한 마리를 처치해 보고하면 제시가 말 Steve를 줍니다. 주변 세 칸 안에 말이 들어설 자리가 없으면 임무만 완료됩니다.
 
-[고양이 운반](crt-core/src/world/community/events/horde/packs/carrier.rs)은 이 버전에서 새로 수락한 의뢰로 생성된 고양이 한 마리와 실제 닭장의 번호를 함께 추적합니다. 의뢰를 받기 전에 저장된 월드는 수락 후 산장에 한 번만 무리가 생깁니다. BN에서 이미 수락한 무리는 원래 개체를 현장에서 확인해 보고할 수 있습니다. [포획 입력](docs/rescue-cat.keys)과 [귀환 입력](docs/bring-cat.keys)을 나눠 재개해도 57,000 행동점에 같은 결과가 나옵니다.
+[고양이 운반](crt-core/src/world/community/events/horde/packs/carrier.rs)은 이 버전에서 새로 수락한 의뢰로 생성된 고양이 한 마리와 실제 닭장의 번호를 함께 추적합니다. 의뢰를 받기 전에 저장된 월드는 수락 후 산장에 한 번만 무리가 생깁니다. BN에서 이미 수락한 무리는 원래 개체를 현장에서 확인해 보고할 수 있습니다. [재시도 입력](docs/retry-cat.keys)과 [귀환 입력](docs/bring-cat.keys)을 나눠 재개해도 56,900 행동점에 같은 결과가 나옵니다.
 
 ## 도시에서 의뢰 대상 찾기
 
@@ -2063,9 +2063,9 @@ cargo run --quiet --locked -- --load cat-v178.json --replay-file crates/docs/bri
 
 두 번째 명령은 북쪽과 서쪽으로 돌아와 방생하고 보고합니다. 클레어가 약초책을 주고 닭장은 소지품에 남습니다. 이동 중 닭장을 내려놓았다면 같은 물건을 다시 주워야 합니다.
 
-[원본 고양이](crt-core/src/world/community/events/horde/packs/carrier.rs)는 현재 지도에 있거나 `monster_map`에 저장된 개체, 서브맵의 `spawns`에서 배치한 개체 모두에 같은 의뢰 번호를 적용합니다. [포획 입력](docs/cage-cat.keys)을 재생한 뒤에는 현장에 고양이가 남지 않습니다. [귀환 입력](docs/bring-cat.keys)으로 돌아오면 닭장 2번이 비고 같은 고양이 한 마리가 클레어 옆에 나타납니다. 두 입력을 합쳐 56,900 행동점이 듭니다.
+[원본 고양이](crt-core/src/world/community/events/horde/packs/carrier.rs)는 현재 지도에 있거나 `monster_map`에 저장된 개체, 서브맵의 `spawns`에서 배치한 개체 모두에 같은 의뢰 번호를 적용합니다. [포획 입력](docs/cage-cat.keys)을 재생한 뒤에는 현장에 고양이가 남지 않습니다. [귀환 입력](docs/bring-cat.keys)으로 돌아오면 닭장 2번이 비고 같은 고양이 한 마리가 클레어 옆에 나타납니다. 두 입력을 합쳐 56,700 행동점이 듭니다.
 
-BN에서 여섯 마리와 함께 저장한 예제에서는 한 마리만 데려오며 나머지 다섯 마리는 원래 구역에 남습니다. 저장 시점의 체력, 소지품, 공격 대기 시간과 원래 위치를 보존합니다. 이 버전에서는 포획과 방생에 각각 100 행동점이 들며 방생 위치는 자동으로 정해집니다.
+BN에서 여섯 마리와 함께 저장한 예제에서는 한 마리만 데려오며 나머지 다섯 마리는 원래 구역에 남습니다. 저장 시점의 체력, 소지품, 공격 대기 시간과 원래 위치를 보존합니다. 방향을 고르지 않으면 포획 대상과 방생 위치는 자동으로 정해집니다.
 
 ## 강아지 두 마리와 자정 맞이하기
 
@@ -2095,9 +2095,24 @@ cargo run --quiet --locked -- --load held-v180.json --replay-file crates/docs/br
 
 [원본 닭장 읽기](crt-core/src/world/bn_save/cages.rs)는 생존자의 최상위 소지품에 있는 `chicken_cage`와 그 안의 `item_vars.contained_json`을 연결합니다. 현재 지원하는 대상은 진행 중인 클레어의 고양이 구조 의뢰와 연결된 살아 있는 `mon_cat`입니다. 불러올 때 원래 위치, 임무 번호나 체력이 잘못됐거나 같은 개체가 지도에 남아 있으면 거부합니다.
 
-[운반과 방생](crt-core/src/world/community/events/horde/packs/carrier/contained.rs)은 물건 번호를 따라갑니다. 표시용 무게 대신 몸무게와 실제 장비 무게를 사용합니다. 원본과 같이 밧줄과 전지는 장비 무게에서 제외합니다. 방패를 든 채 한 손으로 잡은 닭장이 너무 무거워질 때는 다른 빈 닭장을 찾습니다. 예제에서 돌아와 보고하기까지 28,500 행동점이 듭니다.
+[운반과 방생](crt-core/src/world/community/events/horde/packs/carrier/contained.rs)은 물건 번호를 따라갑니다. 표시용 무게 대신 몸무게와 실제 장비 무게를 사용합니다. 원본과 같이 밧줄과 전지는 장비 무게에서 제외합니다. 방패를 든 채 한 손으로 잡은 닭장이 너무 무거워질 때는 다른 빈 닭장을 찾습니다. 예제에서 돌아와 보고하기까지 28,400 행동점이 듭니다.
 
 [파손과 소모 검사](crt-core/src/world/community/field/tests/claims/animals/carriers/payload.rs)는 제작과 납품에서 빈 닭장을 먼저 고릅니다. CRT에서는 가득 찬 닭장이 무기로 쓰이다가 부서지면 추가 시간을 쓰지 않고 같은 고양이가 인접한 빈칸으로 나옵니다. 주위가 전부 막혀 있으면 나올 곳이 생길 때까지 닭장을 최대 손상 상태로 유지합니다.
+
+## 고양이를 놓을 칸 고르기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 첫 명령은 고양이를 데리고 산장에서 돌아온 뒤 서쪽에 놓으려 합니다. 그 칸에 클레어가 있어 고양이가 닭장에 남습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/cats_caged/test.sav --seed 42 --replay-file crates/docs/blocked-cat.keys --save blocked-v181.json
+cargo run --quiet --locked -- --load blocked-v181.json --replay '"el."c.' --save home-v181.json
+```
+
+두 번째 명령의 `"el.`은 동쪽 빈칸에 고양이를 놓고 `"c.`은 클레어에게 보고합니다. 직접 진행할 때는 **"**와 **E**를 누르고 **H**(서쪽), **L**(동쪽), **N**(남동쪽) 등으로 방향을 고른 뒤 **Enter**로 확정하세요. 잡으려던 고양이가 달아나면 한 턴이 지납니다. 방생할 칸이 막혔을 때는 시간이 지나지 않습니다.
+
+[포획 판정](crt-core/src/world/community/events/horde/packs/carrier/capture.rs)은 우호 여부와 현재 체력 비율을 사용합니다. 체력이 가득 찬 야생 고양이는 성공 확률이 10분의 1입니다. 성공, 방생, 막힌 칸 확인은 시간을 쓰지 않고 도망쳤을 때만 100 행동점이 듭니다. 동물의 원래 슬롯과 시각 및 포획 이력으로 난수를 따로 계산하므로 같은 시드의 BN과 시도 횟수가 다를 수 있습니다.
+
+[서쪽 칸이 막힌 예제](docs/blocked-cat.keys)는 28,300 행동점에서 저장합니다. 동쪽에 놓고 보고하면 총 28,400 행동점입니다. `cat_report`의 `outcome`은 `blocked`, `escaped`, `captured`, `released` 중 하나입니다. v0.180.0 및 이전 저장은 기존 자동 배치와 행동 비용을 유지합니다.
 
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
@@ -3177,7 +3192,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.180.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.179.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.181.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.180.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

@@ -96,6 +96,12 @@ pub(super) struct EventState {
     cat_rules: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     contained_rules: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    cat_seed: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -389,6 +395,7 @@ impl World<'_> {
             city_rules: None,
             cat_rules: None,
             contained_rules: None,
+            cat_seed: None,
         };
         for n in &c.state.npcs {
             if let Some(flags) = origin.residents.get(&n.template) {

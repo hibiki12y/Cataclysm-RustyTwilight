@@ -193,8 +193,9 @@ pub enum CampaignRules {
     NativeDogs,
     NativeCarriers,
     NativeEvolution,
-    #[default]
     NativeCages,
+    #[default]
+    NativeCatCapture,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -231,6 +232,7 @@ pub struct Campaign<'a> {
     pub(crate) field_route: BTreeMap<RegionCoord, std::sync::Arc<Building<'a>>>,
     pub(crate) quest_site: Option<std::sync::Arc<Building<'a>>>,
     pub(crate) community_report: Option<crate::controls::CommunityReport>,
+    pub(crate) cat_report: Option<crt_core::community::CatReport>,
     pub(crate) homestead_report: Option<crate::controls::HomesteadReport>,
     pub(crate) recipes: Option<&'a crt_core::crafting::RecipeCatalog>,
     pub(crate) learned: BTreeSet<String>,
@@ -278,6 +280,7 @@ impl<'a> Campaign<'a> {
             field_route: BTreeMap::new(),
             quest_site: None,
             community_report: None,
+            cat_report: None,
             vehicle_report: None,
             homestead_report: None,
             powers: Default::default(),

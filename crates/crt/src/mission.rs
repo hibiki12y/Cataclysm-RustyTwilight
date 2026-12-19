@@ -827,6 +827,9 @@ impl Start<'_> {
                     if self.campaign_rules >= CampaignRules::NativeCages {
                         game.world.enable_native_caged_animals(save)?;
                     }
+                    if self.campaign_rules >= CampaignRules::NativeCatCapture {
+                        game.world.enable_native_cat_capture(seed)?;
+                    }
                 }
             }
             if self.wandering_hordes {

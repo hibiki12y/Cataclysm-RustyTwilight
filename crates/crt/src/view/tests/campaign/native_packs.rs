@@ -1,4 +1,6 @@
 use super::*;
+use crate::mission::CampaignRules;
+use crt_core::{community::CatOutcome, Direction};
 use serde_json::json;
 use std::fs;
 
@@ -13,9 +15,18 @@ enum Loadout {
 /// The giver offers one job. The only saved forest is 16 tiles away
 /// and the only Isherwood cabin is 11 tiles away. Each has four submaps.
 fn pack_session(job: &str, complete: bool, loadout: Loadout) -> Session<'static> {
+    pack_for_rules(job, complete, loadout, CampaignRules::default())
+}
+
+fn pack_for_rules(
+    job: &str,
+    complete: bool,
+    loadout: Loadout,
+    campaign_rules: CampaignRules,
+) -> Session<'static> {
     let (data, _) = populated_catalog();
     let dir = std::env::temp_dir().join(format!(
-        "crt-offer-{job}-{complete}-{loadout:?}-{}",
+        "crt-offer-{job}-{complete}-{loadout:?}-{campaign_rules:?}-{}",
         std::process::id()
     ));
     let maps = dir.join("maps/3.3.0");
@@ -91,7 +102,13 @@ fn pack_session(job: &str, complete: bool, loadout: Loadout) -> Session<'static>
     }
     let save = crt_core::BnSave::load_world(&dir.join("guide.sav"), data);
     fs::remove_dir_all(dir).unwrap();
-    imported_campaign(save.unwrap(), Start::default())
+    imported_campaign(
+        save.unwrap(),
+        Start {
+            campaign_rules,
+            ..Start::default()
+        },
+    )
 }
 
 /// The offer describes the job without revealing a location. After a
@@ -171,7 +188,7 @@ fn an_incomplete_cabin_does_not_promise_a_cat_or_a_cage() {
 fn the_cage_and_field_keys_follow_the_cat_back_to_the_giver() {
     let mut s = pack_session("MISSION_ISHERWOOD_CLAIRE_3", true, Loadout::Backpack);
     s.replay("\"a.").unwrap();
-    carry_cat_home(s);
+    carry_cat_home(s, true);
 }
 
 /// The real BN mission already owns the cage and a pending submap spawn.
@@ -179,10 +196,49 @@ fn the_cage_and_field_keys_follow_the_cat_back_to_the_giver() {
 #[test]
 fn an_original_pending_cat_can_be_caught_and_returned() {
     let s = pack_session("MISSION_ISHERWOOD_CLAIRE_3", true, Loadout::AssignedCat);
-    carry_cat_home(s);
+    carry_cat_home(s, false);
 }
 
-fn carry_cat_home(mut s: Session<'static>) {
+/// Old saves keep automatic placement and the fixed one-turn cost. A
+/// directed cursor introduced by a later build must fail validation.
+#[test]
+fn a_legacy_cage_keeps_its_original_controls_and_cost() {
+    let mut s = pack_for_rules(
+        "MISSION_ISHERWOOD_CLAIRE_3",
+        true,
+        Loadout::AssignedCat,
+        CampaignRules::NativeCages,
+    );
+    s.replay(&"d".repeat(273)).unwrap();
+    s.replay(&"s".repeat(10)).unwrap();
+    s.replay("\"e").unwrap();
+    assert!(!s.mission.choosing_cat_direction());
+    let mut edited = s.community.clone();
+    edited.cat_direction = Some(Direction::SouthEast);
+    assert!(!edited.valid(&s.mission, s.mode));
+    screens(&s, |lang, screen| {
+        assert_eq!(
+            lang.actions(&s).1,
+            [('.', lang.text("고양이 포획", "Cage cat"))]
+        );
+        assert!(!screen.contains("1/10"), "{screen}");
+    });
+    s.replay(".").unwrap();
+    assert_eq!(s.mission.world.elapsed_moves(), 28400);
+    assert_eq!(s.mission.world.native_cat_cage(7), Some(2));
+    assert!(s.mission.cat_report().is_none());
+    assert!(s.mission.cat_action().is_none());
+}
+
+fn reload(s: &Session) -> Session<'static> {
+    let (data, maps) = populated_catalog();
+    let bytes = crate::checkpoint::encode(data, s).unwrap();
+    let resumed = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(bytes, crate::checkpoint::encode(data, &resumed).unwrap());
+    resumed
+}
+
+fn carry_cat_home(mut s: Session<'static>, escapes: bool) {
     s.replay(&"d".repeat(273)).unwrap();
     s.replay("m").unwrap();
     shows(
@@ -212,17 +268,60 @@ fn carry_cat_home(mut s: Session<'static>) {
         &[("E . 고양이 포획", "E . Cage cat"), (&address, &address)],
     );
     s.replay("e").unwrap();
-    shows(&s, &[(". 고양이 포획", ". Cage cat")]);
+    shows(
+        &s,
+        &[
+            (". 고양이 포획", ". Cage cat"),
+            ("포획 확률 1/10", "Chance 1/10"),
+            ("실패 100 이동력", "Escape 100 moves"),
+        ],
+    );
     screens(&s, |lang, _| {
-        assert!(lang
-            .actions(&s)
-            .1
-            .contains(&('.', lang.text("고양이 포획", "Cage cat"))));
+        let actions = lang.actions(&s).1;
+        assert!(actions.contains(&('.', lang.text("고양이 포획", "Cage cat"))));
+        assert!(actions.contains(&('3', lang.text("남동쪽", "Southeast"))));
+        assert!(!actions.iter().any(|(key, _)| *key == '6'));
     });
     s.replay("\"").unwrap();
     assert_eq!(s.mission.world.elapsed_moves(), before);
     assert_eq!(s.mission.world.native_cat_cage(7), None);
-    s.replay("\"e.m").unwrap();
+    if escapes {
+        s.replay("\"e.").unwrap();
+        shows(
+            &s,
+            &[
+                ("고양이가 달아났습니다", "Cat escaped"),
+                ("100 이동력", "100 moves"),
+            ],
+        );
+        assert_eq!(s.mission.cat_report().unwrap().outcome, CatOutcome::Escaped);
+        assert_eq!(s.mission.world.native_cat_cage(7), None);
+        assert_eq!(s.mission.world.elapsed_moves(), before + 100);
+        s = reload(&s);
+    }
+    let paid = s.mission.world.elapsed_moves();
+    let commands = s.commands().to_owned();
+    s.replay("\"en").unwrap();
+    assert_eq!(s.community_info()["cat_direction"], "south_east");
+    let pending = s.community.clone();
+    assert!(s.key('l').is_err());
+    assert_eq!(s.community, pending);
+    assert_eq!(s.commands(), commands);
+    s = reload(&s);
+    s.replay(".").unwrap();
+    assert!(s.commands().ends_with("\"e3."));
+    assert_eq!(s.mission.world.elapsed_moves(), paid);
+    shows(
+        &s,
+        &[("고양이 포획 성공", "Cat captured"), ("닭장 #2", "Cage #2")],
+    );
+    let report = s.mission.cat_report().unwrap();
+    assert_eq!(report.outcome, CatOutcome::Captured);
+    assert_eq!(report.at, at);
+    assert_eq!(report.one_in, Some(10));
+    assert_eq!(crate::report(&s.mission)["cat_report"], json!(report));
+    s = reload(&s);
+    s.replay("m").unwrap();
     let cage = s.mission.world.native_cat_cage(7).unwrap();
     let label = format!("#{cage}");
     shows(
@@ -237,8 +336,40 @@ fn carry_cat_home(mut s: Session<'static>) {
     shows(&s, &[("\" E . 방생", "\" E . Release cat")]);
     s.replay("m\"e").unwrap();
     shows(&s, &[(". 고양이 방생", ". Release cat")]);
-    s.replay(".\"m").unwrap();
+    let mut invalid = s.community.clone();
+    invalid.index = 1;
+    assert!(invalid.restore(&s.mission, s.mode).is_err());
+    let before_release = s.mission.world.elapsed_moves();
+    let east = s.mission.world.player().neighbor(Direction::East).unwrap();
+    let east_label = format!("({},{})", east.x, east.y);
+    s.replay("l").unwrap();
+    shows(
+        &s,
+        &[
+            (&east_label, &east_label),
+            ("E 기본 칸", "E default square"),
+        ],
+    );
+    s.replay("e").unwrap();
+    assert_eq!(s.community.cat_direction, None);
+    s.replay("h.").unwrap();
+    assert!(s.commands().ends_with("\"e4."));
+    assert_eq!(s.mission.cat_report().unwrap().outcome, CatOutcome::Blocked);
+    assert_eq!(s.mission.world.elapsed_moves(), before_release);
+    assert_eq!(s.mission.world.native_cat_cage(7), Some(cage));
+    shows(&s, &[("방생할 칸이 막혔습니다", "Release square blocked")]);
+    s = reload(&s);
+    s.replay("\"el.").unwrap();
+    assert!(s.commands().ends_with("\"e6."));
+    assert_eq!(s.mission.world.elapsed_moves(), before_release);
     assert_eq!(s.mission.world.native_cat_cage(7), None);
+    shows(&s, &[("고양이 방생 완료", "Cat released")]);
+    let report = s.mission.cat_report().unwrap();
+    assert_eq!(report.outcome, CatOutcome::Released);
+    assert_eq!(report.at, east);
+    assert_eq!(s.mission.world.monsters()[0].position, east);
+    s = reload(&s);
+    s.replay("\"m").unwrap();
     shows(
         &s,
         &[(
@@ -247,6 +378,7 @@ fn carry_cat_home(mut s: Session<'static>) {
         )],
     );
     s.replay("c.").unwrap();
+    assert!(s.mission.cat_report().is_none());
     assert_eq!(s.mission.community_report().unwrap().received, 1);
 }
 

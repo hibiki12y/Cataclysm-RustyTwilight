@@ -89,7 +89,21 @@ impl crate::mission::Mission<'_> {
     /// A pending console has first use of the field key, even if the
     /// survivor is also carrying a cat beside the quest giver.
     pub(crate) fn cat_action(&self) -> Option<(i32, crt_core::Point, bool)> {
-        let action = self.world.native_cat_action()?;
+        self.cat_action_in(None)
+    }
+
+    pub(crate) fn choosing_cat_direction(&self) -> bool {
+        self.world.native_cat_capture_enabled() && self.cat_action().is_some()
+    }
+
+    pub(crate) fn cat_action_in(
+        &self,
+        direction: Option<crt_core::Direction>,
+    ) -> Option<(i32, crt_core::Point, bool)> {
+        let action = match direction {
+            Some(dir) => self.world.native_cat_action_in(dir)?,
+            None => self.world.native_cat_action()?,
+        };
         self.world.native_console().is_none().then_some(action)
     }
 }
@@ -160,7 +174,14 @@ impl Session<'_> {
         if let Some(job) = self.native_animal_job(q) {
             if matches!(job, AnimalJob::Cats) {
                 if let Some((_, _, release)) = self.mission.cat_action().filter(|t| t.0 == uid) {
-                    return Some(NativeMissionHint::CatAction { release });
+                    // Taking the cat out is now possible on the road, and
+                    // recapture is possible at home. Keep the map focused
+                    // on the next step that advances the rescue.
+                    if !world.native_cat_capture_enabled()
+                        || release == (giver.zone == world.active_zone())
+                    {
+                        return Some(NativeMissionHint::CatAction { release });
+                    }
                 }
                 if let Some(cage) = world.native_cat_cage(uid) {
                     return Some(NativeMissionHint::CatCarrier {

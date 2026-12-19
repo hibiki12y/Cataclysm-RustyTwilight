@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.180.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.181.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -15,6 +15,7 @@ cargo run --release --locked -- --campaign --lang ko --save twilight.json
 - [균류 감염 확인과 치료](#균류-감염-확인과-치료) · [차량 전력 연결](#차량-두-대의-전지-연결하기) · [탱크 이송과 냉장](#차량-탱크에-액체-넣고-꺼내기)
 - [방패와 무술 방어](#진압-방패로-공격-막기) · [옷 맞추기](#옷-한-벌만-몸에-맞추기) · [푸드트럭 냉장고](#푸드트럭에-사과-싣기)
 - [산장 추적자 영입](#산장에서-추적자-영입하기) · [호드 우두머리 찾기](#호드-우두머리-찾기)
+- [고양이를 놓을 칸 고르기](#고양이를-놓을-칸-고르기)
 - [이미 잡은 고양이 데려오기](#이미-잡은-고양이-데려오기)
 - [강아지 두 마리와 자정 맞이하기](#강아지-두-마리와-자정-맞이하기)
 - [이미 받은 고양이 의뢰 이어가기](#이미-받은-고양이-의뢰-이어가기)
@@ -1620,15 +1621,15 @@ cargo run --quiet --locked -- --import-bn-world demo/dog/test.sav --seed 317 --r
 
 ## 고양이를 닭장에 담아 데려오기
 
-`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 의뢰를 수락하면 클레어가 닭장을 줍니다. 첫 명령은 산장까지 가서 고양이 한 마리를 닭장에 담은 직후 저장합니다. 두 번째 명령은 원래 의뢰인에게 돌아가 방생하고 보고합니다.
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 의뢰를 수락하면 클레어가 닭장을 줍니다. 첫 명령은 산장까지 갑니다. 첫 시도에서 고양이가 달아나면 다시 시도해 남동쪽 고양이를 잡고 저장합니다. 두 번째 명령은 원래 의뢰인에게 돌아가 방생하고 보고합니다.
 
 ```sh
-cargo run --quiet --locked -- --import-bn-world demo/cats_road/test.sav --seed 42 --replay-file crates/docs/rescue-cat.keys --save cage-v175.json
+cargo run --quiet --locked -- --import-bn-world demo/cats_road/test.sav --seed 42 --replay-file crates/docs/retry-cat.keys --save cage-v175.json
 cargo run --quiet --locked -- --load cage-v175.json --replay-file crates/docs/bring-cat.keys --save claire-v175.json
 cargo run --quiet --locked -- --import-bn-world demo/wolves_road/test.sav --seed 42 --replay '"a."m' --save pack-v175.json
 ```
 
-산장에 다섯 마리가 남고 클레어 옆에 한 마리가 나타납니다. 직접 진행할 때는 고양이 곁에서 **"**로 대화를 열고 **E**로 포획을 선택한 뒤 **Enter**로 확정하세요. 돌아온 뒤 같은 키로 고양이를 꺼내야 보고할 수 있습니다. 마지막 명령은 별도의 예제에서 제시의 첫 사냥을 수락해 숲의 좌표를 표시합니다.
+산장에 다섯 마리가 남고 클레어 옆에 한 마리가 나타납니다. 직접 진행할 때는 고양이 곁에서 **"**로 대화를 열고 **E**로 포획을 선택한 뒤 **Enter**로 확정하세요. 고양이가 달아나면 다시 시도하세요. 돌아온 뒤 같은 키로 고양이를 꺼내야 보고할 수 있습니다. 마지막 명령은 별도의 예제에서 제시의 첫 사냥을 수락해 숲의 좌표를 표시합니다.
 
 ## 도시에서 의뢰 대상 찾기
 
@@ -1685,6 +1686,17 @@ cargo run --quiet --locked -- --load held-v180.json --replay-file crates/docs/br
 ```
 
 첫 번째 결과의 `item_instances`에서 2번 닭장의 `caged_cat`을 보세요. 고양이의 체력은 12이며 닭장을 합쳐 4.25kg입니다. 두 번째 결과에서는 고양이가 클레어 옆에 있고 빈 닭장은 250g입니다. 고양이와 닭장의 부피를 따로 더하지 않습니다.
+
+## 고양이를 놓을 칸 고르기
+
+`python3 crates/scripts/demo-worlds.py demo`로 예제를 만드세요. 첫 명령은 고양이를 데리고 산장에서 돌아온 뒤 서쪽에 놓으려 합니다. 그 칸에 클레어가 있어 고양이가 닭장에 남습니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/cats_caged/test.sav --seed 42 --replay-file crates/docs/blocked-cat.keys --save blocked-v181.json
+cargo run --quiet --locked -- --load blocked-v181.json --replay '"el."c.' --save home-v181.json
+```
+
+두 번째 명령의 `"el.`은 동쪽 빈칸에 고양이를 놓고 `"c.`은 클레어에게 보고합니다. 직접 진행할 때는 **"**와 **E**를 누르고 **H**(서쪽), **L**(동쪽), **N**(남동쪽) 등으로 방향을 고른 뒤 **Enter**로 확정하세요. 잡으려던 고양이가 달아나면 한 턴이 지납니다. 방생할 칸이 막혔을 때는 시간이 지나지 않습니다.
 
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
@@ -2542,7 +2554,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.180.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.181.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

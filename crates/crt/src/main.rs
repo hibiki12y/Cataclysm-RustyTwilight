@@ -1858,6 +1858,11 @@ fn main() -> Result<()> {
                     }
                     if session.mode == Mode::Community {
                         state["community"] = session.community_info();
+                        if let Some(direction) = session.community.cat_direction {
+                            if let Some(target) = cat_target(&session.mission, Some(direction)) {
+                                state["field_target"] = target;
+                            }
+                        }
                     }
                     if session.mode == Mode::Powers {
                         state["powers_menu"] = session.powers.info(&session.mission.world);
@@ -2050,6 +2055,18 @@ fn gun_report(
     value
 }
 
+fn cat_target(game: &Mission, direction: Option<crt_core::Direction>) -> Option<serde_json::Value> {
+    use serde_json::json;
+    let (uid, at, release) = game.cat_action_in(direction)?;
+    let action = if release { "release" } else { "capture" };
+    let mut target = json!({"mission":"MISSION_ISHERWOOD_CLAIRE_3",
+        "native_uid":uid,"at":at,"count":1,"action":action});
+    if let Some(odds) = game.world.native_cat_chance(direction) {
+        target["one_in"] = json!(odds);
+    }
+    Some(target)
+}
+
 fn report(game: &Mission) -> serde_json::Value {
     use serde_json::json;
     let point = game.world.player();
@@ -2231,10 +2248,11 @@ fn report(game: &Mission) -> serde_json::Value {
             if let Some((uid, name, at)) = game.world.native_console() {
                 result["field_target"] = json!({"mission":name,"native_uid":uid,"at":at,"count":1});
             }
-            if let Some((uid, at, release)) = game.cat_action() {
-                let action = if release { "release" } else { "capture" };
-                result["field_target"] = json!({"mission":"MISSION_ISHERWOOD_CLAIRE_3",
-                    "native_uid":uid,"at":at,"count":1,"action":action});
+            if let Some(target) = cat_target(game, None) {
+                result["field_target"] = target;
+            }
+            if let Some(report) = game.cat_report() {
+                result["cat_report"] = json!(report);
             }
             let files = game.world.native_mission_files();
             if !files.is_empty() {

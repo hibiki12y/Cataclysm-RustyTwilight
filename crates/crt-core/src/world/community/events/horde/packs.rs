@@ -11,6 +11,7 @@ use crate::world::community::{
     Assignment, Gift, Objective,
 };
 use anyhow::{ensure, Context};
+pub use carrier::{CatOutcome, CatReport};
 pub(in crate::world::community) use carrier::{CatTrip, OriginalCats};
 use std::{collections::BTreeMap, sync::Arc};
 

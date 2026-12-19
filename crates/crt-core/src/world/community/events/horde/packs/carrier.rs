@@ -1,11 +1,13 @@
 //! A carrier keeps one living member of Claire's litter outside both
 //! populations. Its original quest tag survives release in another area.
+mod capture;
 mod contained;
+pub use capture::{CatOutcome, CatReport};
 mod originals;
 use super::{State, World, CATS, PACK_SIZE};
 use crate::{
     world::community::{distance, QuestStatus},
-    Point,
+    Direction, Point, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
 pub(in crate::world::community) use originals::OriginalCats;
@@ -17,6 +19,8 @@ const CAGE: &str = "chicken_cage";
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world::community) struct CatTrip {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    past: Vec<capture::Passage>,
     slot: usize,
     origin: [i32; 3],
     cage: u64,
@@ -70,7 +74,9 @@ enum Move {
         cage: u64,
         origin: [i32; 3],
     },
-    Release,
+    Release {
+        cage: u64,
+    },
 }
 
 impl State {
@@ -95,18 +101,35 @@ impl State {
 }
 
 impl<'a> World<'a> {
-    fn cat_move(&self) -> Option<(i32, Point, Move)> {
+    fn cat_move(&self, direction: Option<Direction>) -> Option<(i32, Point, Move)> {
         let c = self.community.as_ref()?;
+        let modern = self.native_cat_capture_enabled();
+        if modern && self.is_riding() {
+            return None;
+        }
+        let selected = if let Some(dir) = direction {
+            if !modern {
+                return None;
+            }
+            let at = self.player.neighbor(dir)?;
+            self.map.at(at)?;
+            Some(at)
+        } else {
+            None
+        };
         for (&uid, trip) in &c.state.cat_trips {
             if trip.released.is_none()
                 && self
                     .instance(trip.cage)
                     .is_some_and(|i| i.position.is_none() && self.item_id(i.kind) == CAGE)
-                && self.npcs().any(|n| {
-                    n.zone == self.active_zone() && n.quests().any(|q| q.native_uid == Some(uid))
-                })
+                && (modern
+                    || self.npcs().any(|n| {
+                        n.zone == self.active_zone()
+                            && n.quests().any(|q| q.native_uid == Some(uid))
+                    }))
             {
-                return Some((uid, self.near_free(self.player, 1)?, Move::Release));
+                let at = selected.or_else(|| self.near_free(self.player, 1))?;
+                return Some((uid, at, Move::Release { cage: trip.cage }));
             }
         }
         if c.original_cats.is_none()
@@ -119,6 +142,7 @@ impl<'a> World<'a> {
         }
         self.monsters().iter().enumerate().find_map(|(index, m)| {
             if m.kind.id() != "mon_cat"
+                || selected.is_some_and(|at| at != m.position)
                 || distance(m.position, self.player) != 1
                 || m.bleeding != 0
                 || !m.spell_effects.is_empty()
@@ -127,31 +151,42 @@ impl<'a> World<'a> {
                     |_| originals::portable(&m.timers),
                 )
                 || self.quest_revival(self.active_zone(), m.spawn_index)
-                || self.monster_origin(m).1 != m.spawn_index
+                || (!modern && self.monster_origin(m).1 != m.spawn_index)
             {
                 return None;
             }
             let (uid, origin) = self.animal_tag(&c.state, self.active_zone(), m)?;
             let cage = self.empty_cat_carrier(uid, origin)?;
+            let (home, slot) = self.monster_origin(m);
             if m.native.is_some() {
                 let cat = c.original_cats.as_ref()?.get(&(uid, origin))?;
-                if cat.zone != self.active_zone() || cat.slot != m.spawn_index {
+                if cat.zone != home || cat.slot != slot {
                     return None;
                 }
             }
-            (!c.state.cat_trips.contains_key(&uid)
-                && self.npcs().flat_map(|n| n.quests()).any(|q| {
+            if let Some(prior) = c.state.cat_trips.get(&uid) {
+                if !modern
+                    || prior.released.is_none()
+                    || prior.slot != slot
+                    || prior.origin != origin
+                {
+                    return None;
+                }
+            }
+            self.npcs()
+                .flat_map(|n| n.quests())
+                .any(|q| {
                     q.native_uid == Some(uid) && q.id == CATS && q.status == QuestStatus::Active
-                }))
-            .then_some((
-                uid,
-                m.position,
-                Move::Catch {
-                    index,
-                    cage,
-                    origin,
-                },
-            ))
+                })
+                .then_some((
+                    uid,
+                    m.position,
+                    Move::Catch {
+                        index,
+                        cage,
+                        origin,
+                    },
+                ))
         })
     }
 
@@ -173,14 +208,29 @@ impl<'a> World<'a> {
     /// The final flag distinguishes release from catching an adjacent cat.
     /// Previewing either action never moves a creature or consumes a turn.
     pub fn native_cat_action(&self) -> Option<(i32, Point, bool)> {
-        let (uid, at, action) = self.cat_move()?;
-        Some((uid, at, matches!(action, Move::Release)))
+        self.preview_cat(None)
     }
 
-    pub(in crate::world::community) fn handle_native_cat(&mut self) -> Result<()> {
-        let (uid, at, action) = self.cat_move().context("no available mission cat")?;
+    pub(in crate::world::community) fn handle_native_cat(
+        &mut self,
+        direction: Option<Direction>,
+    ) -> Result<CatReport> {
+        let (uid, at, action) = self
+            .cat_move(direction)
+            .context("no available mission cat")?;
         let zone = self.active_zone().to_owned();
-        let c = self.community.as_mut().expect("native cat");
+        let mut report = self.cat_report(uid, at, &action);
+        if matches!(report.outcome, CatOutcome::Captured | CatOutcome::Released) {
+            self.move_cat(uid, at, action, &zone)?;
+        }
+        if !self.native_cat_capture_enabled() || report.outcome == CatOutcome::Escaped {
+            report.moves = MOVES_PER_TURN;
+            self.advance_time(self.elapsed_cost(report.moves))?;
+        }
+        Ok(report)
+    }
+
+    fn move_cat(&mut self, uid: i32, at: Point, action: Move, zone: &str) -> Result<()> {
         match action {
             Move::Catch {
                 index,
@@ -188,10 +238,28 @@ impl<'a> World<'a> {
                 origin,
             } => {
                 let mut m = self.zombies.remove(index);
+                let (home, _) = self.monster_origin(&m);
+                if home != zone {
+                    // A second trip can start on a map visited after release.
+                    // Free the visitor slot before putting the actor away.
+                    let home = home.to_owned();
+                    self.lifecycle
+                        .as_mut()
+                        .context("missing cat migration")?
+                        .migrate(zone, &home, &mut m);
+                }
                 m.clear_pursuit();
+                let c = self.community.as_mut().expect("native cat");
+                let past = c
+                    .state
+                    .cat_trips
+                    .remove(&uid)
+                    .map(CatTrip::finish)
+                    .unwrap_or_default();
                 c.state.cat_trips.insert(
                     uid,
                     CatTrip {
+                        past,
                         slot: m.spawn_index,
                         origin,
                         cage,
@@ -202,8 +270,8 @@ impl<'a> World<'a> {
                     },
                 );
             }
-            Move::Release => {
-                self.release_carried_cat(uid, at, &zone, false)?;
+            Move::Release { .. } => {
+                self.release_carried_cat(uid, at, zone, false)?;
             }
         }
         Ok(())
@@ -290,10 +358,14 @@ impl<'a> World<'a> {
                 (site.zone.as_str(), offer.at)
             };
             ensure!(
-                (imported
-                    || (trip.caught_at < self.elapsed_moves
-                        && events.no_earlier_report(uid, trip.caught_at + 1)))
-                    && trip.cage > 0
+                (if self.native_cat_capture_enabled() {
+                    trip.caught_at <= self.elapsed_moves
+                        && events.no_earlier_report(uid, trip.caught_at)
+                } else {
+                    imported
+                        || (trip.caught_at < self.elapsed_moves
+                            && events.no_earlier_report(uid, trip.caught_at + 1))
+                }) && trip.cage > 0
                     && trip.cage <= self.items.last_id
                     && saved
                         .npcs
@@ -320,12 +392,16 @@ impl<'a> World<'a> {
                 "incorrect captured cat"
             );
             self.check_cat_timers(trip, source, actor)?;
+            self.check_cat_captures(uid, trip, actor, imported, accepted)?;
             if let Some(release) = &trip.released {
                 ensure!(
-                    (imported || trip.caught_at < release.when)
-                        && (release.when < self.elapsed_moves
-                            || (release.broken && release.when == self.elapsed_moves))
-                        && release.zone.is_none() == original.is_some(),
+                    (if self.native_cat_capture_enabled() {
+                        trip.caught_at <= release.when && release.when <= self.elapsed_moves
+                    } else {
+                        (imported || trip.caught_at < release.when)
+                            && (release.when < self.elapsed_moves
+                                || (release.broken && release.when == self.elapsed_moves))
+                    }) && release.zone.is_none() == original.is_some(),
                     "invalid cat release"
                 );
                 if let Some(dest) = release.zone.as_deref() {

@@ -31,7 +31,7 @@ fn pending() -> (World<'static>, Monster<'static>) {
     (w, cat)
 }
 
-fn imported_cage() -> World<'static> {
+pub(super) fn imported_cage() -> World<'static> {
     let (mut w, cat) = pending();
     let [_, id] = physical_cages(&w);
     w.enable_imported_cat_carriers(vec![(id, cat)]).unwrap();

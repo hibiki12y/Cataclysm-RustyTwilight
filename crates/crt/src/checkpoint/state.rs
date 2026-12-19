@@ -20,6 +20,8 @@ pub(super) struct MissionState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     community_report: Option<crate::controls::CommunityReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    cat_report: Option<crt_core::community::CatReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     vehicle_report: Option<crate::controls::VehicleFeedback>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tactics_report: Option<crate::controls::TacticsReport>,
@@ -94,6 +96,7 @@ impl MissionState {
             craft_report: game.craft_report().cloned(),
             homestead_report: game.homestead_report().cloned(),
             community_report: game.community_report().cloned(),
+            cat_report: game.cat_report(),
             vehicle_report: game.vehicle_report().copied(),
             tactics_report: game.campaign.as_ref().and_then(|c| c.tactics_report),
             powers_report: game.campaign.as_ref().and_then(|c| c.powers_report),
@@ -154,6 +157,7 @@ impl MissionState {
                 self.craft_report.is_some(),
                 self.homestead_report.is_some(),
                 self.community_report.is_some(),
+                self.cat_report.is_some(),
                 self.vehicle_report.is_some(),
                 self.tactics_report.is_some(),
                 self.powers_report.is_some(),
@@ -223,6 +227,13 @@ impl MissionState {
                 .as_mut()
                 .context("no vehicle campaign")?
                 .vehicle_report = Some(report);
+        }
+        if let Some(report) = self.cat_report {
+            ensure!(game.world.valid_cat_report(report), "invalid cat report");
+            game.campaign
+                .as_mut()
+                .context("no cat campaign")?
+                .cat_report = Some(report);
         }
         if let Some(report) = &self.community_report {
             let npc = game.world.npc(report.id).context("invalid reported NPC")?;

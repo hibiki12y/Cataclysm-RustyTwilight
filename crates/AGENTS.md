@@ -651,6 +651,10 @@
 - Include a cage's occupant when equipping the initial survivor and when
   restoring a shield. A carrier can cross the two-hand limit during play.
   Try a spare and release the animal before equipping the shield again.
+- Check release coordinates against the giver's local position. Starting
+  at Claire's cabin shifts the map origin by one overmap tile. Test a
+  blocked release to the west and a free square to the east in both
+  starting locations. Only an escaped capture should spend moves.
 - With an occupied carrier and an empty copy, test consumption by
   type, crafting and NPC hand-in. Break the occupied copy as a weapon,
   then reload immediately. Check the animal's original gear, health and

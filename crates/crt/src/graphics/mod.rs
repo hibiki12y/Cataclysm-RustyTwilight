@@ -254,6 +254,17 @@ impl Client {
             (Mode::Mobility, Keycode::DOWN) => '2',
             (Mode::Mobility, Keycode::LEFT) => '4',
             (Mode::Mobility, Keycode::RIGHT) => '6',
+            (Mode::Community, _)
+                if session.community.field && session.mission.choosing_cat_direction() =>
+            {
+                match key {
+                    Keycode::UP => '8',
+                    Keycode::DOWN => '2',
+                    Keycode::LEFT => '4',
+                    Keycode::RIGHT => '6',
+                    _ => ch,
+                }
+            }
             (Mode::Tactics | Mode::Powers | Mode::Community, Keycode::UP) => 'k',
             (Mode::Tactics | Mode::Powers | Mode::Community, Keycode::DOWN) => 'j',
             (Mode::Tactics | Mode::Powers | Mode::Community, Keycode::LEFT) => '[',

@@ -384,9 +384,30 @@ impl View {
     }
 
     pub(super) fn community_feedback(&self, game: &Mission, width: usize) -> Option<String> {
+        let lang = self.language;
+        if let Some(report) = game.cat_report() {
+            use crt_core::community::CatOutcome;
+            let outcome = match report.outcome {
+                CatOutcome::Captured => lang.text("고양이 포획 성공", "Cat captured"),
+                CatOutcome::Escaped => lang.text("고양이가 달아났습니다", "Cat escaped"),
+                CatOutcome::Released => lang.text("고양이 방생 완료", "Cat released"),
+                CatOutcome::Blocked => {
+                    lang.text("방생할 칸이 막혔습니다", "Release square blocked")
+                }
+            };
+            return Some(fit_name(
+                &format!(
+                    "{outcome} · {} #{} · {} {}",
+                    lang.text("닭장", "Cage"),
+                    report.cage,
+                    report.moves,
+                    lang.text("이동력", "moves"),
+                ),
+                width,
+            ));
+        }
         let report = game.community_report()?;
         let npc = game.world.npc(report.id)?;
-        let lang = self.language;
         if let Some(claim) = &report.claim {
             let outcome = if claim.success {
                 lang.text("허위 보고 성공", "Lie believed")
@@ -630,13 +651,20 @@ impl View {
         }
         if let Some((id, at, total)) = world.field_target() {
             if menu.field || menu.selected(world).is_none() {
-                if let Some((uid, _, release)) = session.mission.cat_action() {
+                if let Some((uid, target, release)) =
+                    session.mission.cat_action_in(menu.cat_direction)
+                {
                     let label = if release {
                         tr("고양이를 놓을 칸", "Release square")
                     } else {
                         tr("지정 고양이", "Marked cat")
                     };
-                    let hint = if release {
+                    let hint = if release && world.native_cat_capture_enabled() {
+                        tr(
+                            "의뢰인 구역에 놓아야 보고할 수 있습니다.",
+                            "Release in the giver's area to report the rescue.",
+                        )
+                    } else if release {
                         tr(
                             "고양이를 놓은 뒤 의뢰인에게 보고하세요.",
                             "Release the cat, then report to the giver.",
@@ -647,19 +675,45 @@ impl View {
                             "Carry the cage back to the giver's area.",
                         )
                     };
-                    return vec![
+                    let mut lines = vec![
                         title,
                         rule,
                         line(&format!("{} #{uid}", tr("고양이 구조 의뢰", "Cat rescue"))),
-                        line(&format!("{label} ({},{})", at.x, at.y)),
+                        line(&format!("{label} ({},{})", target.x, target.y)),
                         line(hint),
-                        line(&format!(
-                            "{} {}",
-                            if menu.field { "." } else { "E ." },
-                            lang.field_action(&session.mission)
-                        )),
-                        close,
                     ];
+                    if world.native_cat_capture_enabled() {
+                        if let Some(odds) = world.native_cat_chance(menu.cat_direction) {
+                            lines.push(line(&format!(
+                                "{} 1/{odds} · {}",
+                                tr("포획 확률", "Chance"),
+                                tr("성공 0 · 실패 100 이동력", "Success 0 · Escape 100 moves")
+                            )));
+                        } else {
+                            lines.push(line(tr(
+                                "방생 0 이동력 · 막힌 칸이면 닭장에 남음",
+                                "Release 0 moves · Blocked? Cat stays in cage.",
+                            )));
+                        }
+                        lines.push(line(if menu.field {
+                            tr(
+                                "방향키 / 숫자패드 선택   E 기본 칸",
+                                "Arrows / numpad to choose   E default square",
+                            )
+                        } else {
+                            tr(
+                                "E 누른 뒤 방향키 / 숫자패드로 칸 선택",
+                                "Press E, then choose with arrows or numpad",
+                            )
+                        }));
+                    }
+                    lines.push(line(&format!(
+                        "{} {}",
+                        if menu.field { "." } else { "E ." },
+                        lang.field_action(&session.mission)
+                    )));
+                    lines.push(close);
+                    return lines;
                 }
                 if id == "MISSION_GET_ZOMBIE_BLOOD_ANAL" {
                     let mut lines = vec![title, rule, line(tr("병원 의뢰", "Hospital assignment"))];

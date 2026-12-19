@@ -10,6 +10,10 @@ const CABIN: [i32; 3] = [111, 100, 0];
 const FOREST: [i32; 3] = [116, 100, 0];
 
 fn game(job: &str, crowded: bool) -> World<'static> {
+    carrier_game(job, crowded, false)
+}
+
+fn carrier_game(job: &str, crowded: bool, directed: bool) -> World<'static> {
     let next = if job == WOLVES {
         POLYPS
     } else {
@@ -65,6 +69,10 @@ fn game(job: &str, crowded: bool) -> World<'static> {
     let mut w = save.build_nearby(d).unwrap();
     w.enable_lifecycle(42).unwrap();
     w.import_bn_save(&save).unwrap();
+    if directed {
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+    }
     w.enable_vehicles(d.vehicle_catalog().unwrap(), save.calendar())
         .unwrap();
     save.populate_nearby(&mut w).unwrap();
@@ -73,6 +81,14 @@ fn game(job: &str, crowded: bool) -> World<'static> {
     w.enable_native_tracker(None).unwrap();
     w.enable_native_horde(None, 42).unwrap();
     w.enable_native_packs(sites, 42).unwrap();
+    if directed {
+        w.enable_native_city_jobs(Default::default(), None, 42)
+            .unwrap();
+        w.enable_native_rescue_dogs().unwrap();
+        w.enable_native_cat_carriers().unwrap();
+        w.enable_native_caged_animals(&save).unwrap();
+        w.enable_native_cat_capture(42).unwrap();
+    }
     w
 }
 
@@ -302,5 +318,69 @@ fn native_packs_carrier_releases_the_same_registered_cat() {
     w.interact_npc(1, report()).unwrap();
     let w = resume(&start, &w);
     assert_eq!(w.monsters()[0].kind.id(), "mon_cat");
+    assert!(w.native_cat_action().is_none());
+}
+
+/// A newly offered litter has no imported map actor. Release the same
+/// injured member on each side of a trip, reloading after every action.
+#[test]
+fn directed_cat_recaptures_a_generated_litter_member_after_travel() {
+    use crate::community::CatOutcome;
+    let start = carrier_game(CATS, false, true);
+    let mut w = start.clone();
+    let cage = w.interact_npc(1, NpcAction::Accept).unwrap().received[0];
+    if w.instance(cage).unwrap().position.is_some() {
+        assert!(matches!(
+            w.apply(Action::Pickup(cage)),
+            Outcome::PickedUp(_)
+        ));
+    }
+    visit(&mut w, "mon_cat");
+    let home = w.active_zone().to_owned();
+    let at = w.monsters()[0].position;
+    approach(&mut w, at);
+    let (_, at, _) = w.native_cat_action().unwrap();
+    let index = w.monsters().iter().position(|m| m.position == at).unwrap();
+    let slot = w.monsters()[index].spawn_index;
+    w.zombies[index].hp = 2;
+    let stamp = w.elapsed_moves();
+    let caught = w.interact_native_cat(None).unwrap();
+    assert_eq!(caught.outcome, CatOutcome::Captured);
+    assert_eq!(caught.cage, cage);
+    assert!(w.valid_cat_report(caught));
+    for zone in ["valley", home.as_str(), "valley"] {
+        w.enter_zone(zone, None).unwrap();
+        w = resume(&start, &w);
+        assert_eq!(w.caged_cat(cage), Some((3, 2)));
+        let released = w.interact_native_cat(None).unwrap();
+        assert_eq!(released.outcome, CatOutcome::Released);
+        w = resume(&start, &w);
+        assert!(w.valid_cat_report(released));
+        let cat = w
+            .monsters()
+            .iter()
+            .find(|m| m.position == released.at)
+            .unwrap();
+        assert_eq!((cat.spawn_index, cat.hp), (slot, 2));
+        let dir = Direction::ALL
+            .into_iter()
+            .find(|&d| w.player().neighbor(d) == Some(released.at))
+            .unwrap();
+        let recaptured = w.interact_native_cat(Some(dir)).unwrap();
+        assert_eq!(recaptured.outcome, CatOutcome::Captured);
+        w = resume(&start, &w);
+        assert!(w.valid_cat_report(recaptured));
+        assert_eq!(w.elapsed_moves(), stamp);
+        assert_eq!(w.kills(), 0);
+    }
+    w.interact_native_cat(None).unwrap();
+    let mut w = resume(&start, &w);
+    assert!(w.quest_ready(1));
+    assert_eq!(
+        w.interact_npc(1, report()).unwrap().completed.as_deref(),
+        Some(CATS)
+    );
+    let w = resume(&start, &w);
+    assert_eq!(w.monsters().len(), 1);
     assert!(w.native_cat_action().is_none());
 }
