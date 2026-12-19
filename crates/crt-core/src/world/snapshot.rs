@@ -409,7 +409,7 @@ impl<'a> World<'a> {
         if native {
             next.validate_native_floors()?;
         }
-        next.restore_community(s.community.as_ref())?;
+        next.restore_community(s.community.as_ref(), self.training())?;
         next.check_surgery_assistants()?;
         next.validate_conjurations()?;
         next.restore_vehicles(s.vehicles.as_ref())?;

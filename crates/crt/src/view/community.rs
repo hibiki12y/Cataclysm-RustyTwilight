@@ -533,7 +533,11 @@ impl View {
                     rule,
                     line(&format!(
                         "{}  {}",
-                        tr("수업 계속", "Resume lesson"),
+                        if lesson.mission.is_none() {
+                            tr("BN 수업 계속", "Resume BN lesson")
+                        } else {
+                            tr("수업 계속", "Resume lesson")
+                        },
                         lesson.subject_id()
                     )),
                     line(&format!(

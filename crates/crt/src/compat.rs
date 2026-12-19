@@ -275,6 +275,9 @@ impl Compatibility {
             if let Some(info) = save.mission_info() {
                 state["bn_import"]["missions"] = info;
             }
+            if let Some(lesson) = save.native_lesson() {
+                state["bn_import"]["lesson"] = json!(lesson);
+            }
             if let Some(mut info) = save.world_info() {
                 if !game.world.traps_enabled() {
                     info.as_object_mut()

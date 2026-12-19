@@ -506,3 +506,9 @@
 - Compare the process-level quest route with both the full map and
   the sector used by the BN update. The prospectus route starts at
   `ranch_camp`. Only the original update refers to `ranch_camp_67`.
+- Supply the required inventory array even for an unarmed BN resident.
+  Resume a lesson with a different active job and some prior practice.
+  Both the original exercise and the new award must survive reloading.
+- Supply a valid absolute deadline for an active timed mission. In a
+  synthetic BN world, check its playable UID and status after a reload.
+  A zero deadline leaves timed assignments in the source journal only.

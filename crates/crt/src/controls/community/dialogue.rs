@@ -67,7 +67,7 @@ impl CommunityMenu {
             // still belongs to the assignment that paid for this lesson.
             let lesson = game.world.mission_lessons()?.get(&npc.id)?;
             return Some((
-                game.world.mission_definition(&lesson.mission)?,
+                game.world.mission_definition(lesson.mission.as_deref()?)?,
                 MissionTopic::Success,
             ));
         }

@@ -5,8 +5,10 @@ mod boarding;
 mod consoles;
 mod fixtures;
 mod journal;
+mod lesson;
 pub(in crate::world) use boarding::Boarding;
 pub(in crate::world) use journal::Journal;
+pub use lesson::NativeLesson;
 mod floors;
 mod travel;
 pub(in crate::world) use travel::MAX_AREAS;
@@ -479,6 +481,17 @@ impl BnSave {
         journal.resolve(&mut source, &body, data, &save, &mut warnings)?;
         save.missions = Some(journal);
         save.warnings = warnings;
+        save.read_lesson(&body["player"]);
+        if let Some(lesson) = save.native_lesson() {
+            if !data
+                .community_catalog()?
+                .supports_lesson(data, &lesson.subject)
+            {
+                save.native_lesson = None;
+                save.warnings
+                    .insert("Unknown BN lesson subject was omitted.".into());
+            }
+        }
         save.validate()?;
         let mut preview = save.build_nearby(data)?;
         preview.enable_vehicles(data.vehicle_catalog()?, save.calendar())?;

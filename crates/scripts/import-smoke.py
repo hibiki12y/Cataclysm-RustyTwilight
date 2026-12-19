@@ -24,6 +24,8 @@ CASES = {
     "powers": ("", "..", ["--magical-nights"]),
     "world": ("", ".", []),
     "followup": ('"c', '."na.', ["--seed", "42"]),
+    "active_lesson": ('"z.', '"z."z.', ["--seed", "42"]),
+    "paused_lesson": ('"z', ".", ["--seed", "42"]),
     "style_lesson": ('a"yjz.' + '"z.' * 14, '"z.' * 21 + '"y', ["--seed", "42"]),
     "farm_lesson": ('a"yjz.', '"z."nc.', ["--seed", "42"]),
     "doctor": ('"c."n', 'a."nc.', ["--seed", "42"]),
@@ -366,6 +368,39 @@ def check_style_lesson(initial, continued):
         )
 
 
+def check_saved_lesson(initial, continued, *, paused):
+    """Preserve original exercise while finishing only the remaining work."""
+    source = initial["bn_import"]["lesson"]
+    pending = initial["mission_lessons"]["1"]
+    done = continued["mission_lessons"]["1"]
+    if not (
+        source == continued["bn_import"]["lesson"]
+        and source["teacher"] == 6
+        and source["paused"] is paused
+        and source["remaining"] == (21 if paused else 6681)
+        and initial["elapsed_moves"] == (0 if paused else 3000)
+        and "mission" not in pending
+        and pending["skill"] == done["skill"] == "speech"
+        and pending["worked"] == (8479 if paused else 4819)
+        and pending["xp"] == 0
+        and done["worked"] == source["total"] == 8500
+        and done["finished_at"]
+        == continued["elapsed_moves"]
+        == (100 if paused else 6700)
+        and done["xp"] == 200
+        and initial["training"]["practice"]["speech"] == 73
+        and continued["training"]["practice"]["speech"] == 273
+        and initial["npcs"][0]["credit"] == continued["npcs"][0]["credit"] == 5000
+        and continued["npcs"][0]["quest"]["native_uid"] == 2
+        and continued["npcs"][0]["quest"]["status"] == "active"
+        and not continued["community_report"].get("completed")
+        and continued["inventory"]["vacutainer"]
+        == continued["inventory"]["usb_drive"]
+        == 1
+    ):
+        raise RuntimeError("imported class, original exercise or active job changed")
+
+
 def check_world(binary, data, directory, source):
     """Resume one example and compare both the report and saved game to direct play."""
     folder = directory / "demo"
@@ -466,6 +501,8 @@ def check_world(binary, data, directory, source):
             )
         ):
             raise RuntimeError("overflowing medical supplies missed the floor")
+    if name in ("active_lesson", "paused_lesson"):
+        check_saved_lesson(initial, continued, paused=name == "paused_lesson")
     if name == "style_lesson":
         check_style_lesson(initial, continued)
     if name == "farm_lesson":

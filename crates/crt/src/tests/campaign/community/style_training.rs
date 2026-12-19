@@ -6,15 +6,28 @@ use serde_json::json;
 use std::fs;
 
 fn imported() -> Session<'static> {
+    imported_with(None)
+}
+
+fn imported_with(activity: Option<serde_json::Value>) -> Session<'static> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let (data, maps) = checkout();
-    let folder = std::env::temp_dir().join(format!("crt-style-teacher-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!(
+        "crt-style-teacher-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     fs::create_dir(&folder).unwrap();
     fs::create_dir_all(folder.join("maps/-1.-1.0")).unwrap();
-    let player = json!({"turn":43200,"player":{
+    let mut player = json!({"turn":43200,"player":{
         "id":1,"name":"Kai","abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
         "stamina":8000,"active_missions":[7],
         "martial_arts_data":{"ma_styles":["style_judo"],"style_selected":"style_judo"}
     }});
+    if let Some(activity) = activity {
+        player["player"]["activity"] = activity;
+    }
     let master = json!({"active_missions":[{
         "uid":7,"type_id":"MISSION_GET_ANTIBIOTICS","npc_id":2,"player_id":1,
         "status":"in_progress","deadline":44000
@@ -164,4 +177,50 @@ fn style_training_menu_keeps_the_same_subject_through_replay_and_reload() {
         "style_aikido"
     );
     assert!(run.key('z').is_err());
+}
+
+/// Save the untouched last tick, reopen the confirmation in both languages
+/// and finish it once. There must be no success dialogue for the active job.
+#[test]
+fn native_training_resumes_a_bn_activity_before_the_first_crt_turn() {
+    let mut session = imported_with(Some(json!({
+        "type":"ACT_TRAIN","index":2,"name":"style_karate","actor":null,
+        "moves_total":180000,"moves_left":21,"values":[1]
+    })));
+    let initial = crate::report(&session.mission);
+    assert_eq!(initial["bn_import"]["lesson"]["remaining"], 21);
+    assert_eq!(initial["mission_lessons"]["1"]["worked"], 179979);
+    assert!(initial["mission_lessons"]["1"].get("mission").is_none());
+    session.replay("\"z").unwrap();
+    let mut run = resume(&session);
+    panel(
+        &run,
+        &[
+            ("BN 수업 계속", "Resume BN lesson"),
+            ("179979/180000", "179979/180000"),
+        ],
+    );
+    assert_eq!(run.community_info()["remaining_moves"], 100);
+    assert_eq!(run.mission.world.elapsed_moves(), 0);
+    run.key('.').unwrap();
+    let mut run = resume(&run);
+    let report = crate::report(&run.mission);
+    assert_eq!(report["elapsed_moves"], 100);
+    assert_eq!(report["npcs"][0]["quest"], initial["npcs"][0]["quest"]);
+    assert_eq!(report["npcs"][0]["credit"], initial["npcs"][0]["credit"]);
+    assert_eq!(report["community_report"]["input"], "train");
+    assert!(report["community_report"]["completed"].is_null());
+    assert_eq!(report["mission_lessons"]["1"]["finished_at"], 100);
+    assert!(run
+        .mission
+        .world
+        .known_styles()
+        .any(|s| s.id == "style_karate"));
+    run.key('"').unwrap();
+    let npc = run.mission.world.npc(1).unwrap();
+    assert!(!run.community.can_read_reply(&run.mission, npc));
+    assert!(run.key('l').is_err());
+    assert_eq!(run.mission.world.elapsed_moves(), 100);
+    run.key('r').unwrap();
+    assert_eq!(crate::report(&run.mission), initial);
 }

@@ -34,6 +34,7 @@ impl State {
         now: u64,
         starting_factions: &[&str],
         training: Option<&crate::character::Training>,
+        initial_training: Option<&crate::character::Training>,
     ) -> Result<()> {
         ensure!(
             self.events.is_some() == c.state.events.is_some(),
@@ -55,7 +56,16 @@ impl State {
             .collect();
         let mut contacts: BTreeMap<(u32, &str), BTreeSet<u32>> = BTreeMap::new();
         let mut last = None;
+        // Existing exercise cannot stand in for the XP earned after import.
+        // Index it by level so a promotion can still clear the old practice.
         let mut awards = BTreeMap::new();
+        if replay.lessons.is_some() {
+            if let Some(student) = initial_training {
+                for (id, xp) in &student.practice {
+                    awards.insert((id.clone(), student.level(id)), u64::from(*xp));
+                }
+            }
+        }
         for (index, event) in saved.history.iter().enumerate() {
             ensure!(
                 last.map_or(true, |v| v < event.at) && event.at < now,

@@ -3,7 +3,7 @@
 [English](README.md) · [Rust 이식 현황](crates/README.md) · [이식 계획](todo.md) · [Bright Nights 원본](https://github.com/cataclysmbn/Cataclysm-BN)
 
 카타클리즘 러스티 트와일라이트(CRT)는 Cataclysm: Bright Nights를 Rust로 단계적으로 옮기는 프로젝트입니다.
-**v0.154.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
+**v0.155.0**에서는 [타일 창](#타일-창에서-플레이하기)에서 생존자를 만들거나 터미널에서 바로 캠페인을 시작할 수 있습니다.
 두 화면에서 [같은 저장 파일을 이어서 사용합니다](#저장하고-이어서-플레이하기).
 
 ```sh
@@ -1720,6 +1720,19 @@ cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_GET_INHALE
 
 두 경우 모두 동료가 회복하고 거래 신용은 0입니다. 첫 예제에서 개인 신뢰가 9 올라갑니다. 두 번째 저장에는 궁술 5,900 중 3,000이 진행된 상태가 남습니다.
 
+## 저장할 때 듣던 화술 수업 마치기
+
+예제 월드 `demo/active_lesson`에는 화술 수업을 듣던 생존자와 교사가 있습니다. 교사 옆에서 **"**로 대화하고 **Z**와 **.**으로 수업을 잇습니다. 한 번에 30초까지 진행합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/active_lesson/test.sav --seed 42 --replay '"z.' --save active-v155.json
+cargo run --quiet --locked -- --load active-v155.json --replay '"z."z.'
+cargo run --quiet --locked -- --import-bn-world demo/paused_lesson/test.sav --seed 42 --replay '"z' --save paused-v155.json
+cargo run --quiet --locked -- --load paused-v155.json --replay '.'
+```
+
+첫 파일은 30초가 지났을 때 저장합니다. 이어서 37초를 더 공부하면 화술 연습치가 73에서 273으로 오릅니다. `demo/paused_lesson` 예제는 수업을 중단한 채 저장한 경우입니다. 작업량이 21만 남아 다음 한 턴에 끝납니다. 두 예제 모두 교사와의 신용 5,000센트, 진행 중인 항생제 의뢰, 채혈관과 USB 메모리를 유지합니다.
+
 ## 대피소에서 다른 구역으로 가기
 
 생존 임무에 `--sector cave`를 붙이고 대피소에서 **>**를 누르면 동굴로 들어갑니다.
@@ -2196,7 +2209,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-CRT v0.154.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
+CRT v0.155.0은 최대 32 MiB까지 월드와 캐릭터 상태를 직접 저장합니다.
 v0.13.0~v0.18.0 저장 파일은 최대 1 MiB까지 저장 당시의 BN 데이터로 행동을 재생하고, 다시 저장할 때 새 형식으로 바꿉니다.
 v0.13.0부터 v0.13.2까지의 임무는 무기 마모가 계속 `off`로 유지되고, 이후 임무는 저장한 마모 설정을 그대로 씁니다. 이전 저장본은 공통 체력 규칙을 유지합니다.
 **v0.12와 그 이전 버전의 저장 파일은 불러오거나 덮어쓰지 않습니다.** 해당 버전의 `crt-save.json`이 있다면 새 경로를 지정해 시작하세요.

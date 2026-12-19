@@ -2,7 +2,7 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.154.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+CRT 0.155.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
@@ -2150,6 +2150,23 @@ cargo run --quiet --locked -- --campaign --seed 42 --quest-id MISSION_GET_INHALE
 
 원본을 가져올 때는 주민의 세력과 태도, 구버전 동료 변환 규칙을 함께 확인합니다. 플레이어에게만 남은 추종자 번호가 주민의 현재 관계를 덮어쓰지 않습니다. 동료에게 물품을 주거나 수업을 받는 동작과 신용 지급은 별도로 계산합니다.
 
+## 저장할 때 듣던 화술 수업 마치기
+
+예제 월드 `demo/active_lesson`에는 화술 수업을 듣던 생존자와 교사가 있습니다. 교사 옆에서 **"**로 대화하고 **Z**와 **.**으로 수업을 잇습니다. 한 번에 30초까지 진행합니다.
+
+```sh
+cargo run --quiet --locked -- --import-bn-world demo/active_lesson/test.sav --seed 42 --replay '"z.' --save active-v155.json
+cargo run --quiet --locked -- --load active-v155.json --replay '"z."z.'
+cargo run --quiet --locked -- --import-bn-world demo/paused_lesson/test.sav --seed 42 --replay '"z' --save paused-v155.json
+cargo run --quiet --locked -- --load paused-v155.json --replay '.'
+```
+
+첫 파일은 30초가 지났을 때 저장합니다. 이어서 37초를 더 공부하면 화술 연습치가 73에서 273으로 오릅니다. `demo/paused_lesson` 예제는 수업을 중단한 채 저장한 경우입니다. 작업량이 21만 남아 다음 한 턴에 끝납니다. 두 예제 모두 교사와의 신용 5,000센트, 진행 중인 항생제 의뢰, 채혈관과 USB 메모리를 유지합니다.
+
+[수업 가져오기](crt-core/src/world/bn_save/nearby/lesson.rs)는 현재 `ACT_TRAIN`을 먼저 확인합니다. 현재 행동이 비어 있을 때는 대기열의 첫 행동을 확인합니다. 교사는 원본의 주민 번호로 찾습니다. 교사를 찾을 수 없거나 과목과 남은 작업을 확인하지 못하면 경고와 함께 그 수업을 생략합니다. 다른 주민과 의뢰는 계속 가져옵니다.
+
+[저장 검사](crt-core/tests/bn_world/native_training.rs)는 기존 연습치와 새 경험치를 별도 검증합니다. `bn_import.lesson`은 변환 시점의 값이고 `mission_lessons`는 현재 진행 상태입니다. **Z**는 기존 활동을 이어가므로 수강료를 다시 청구하지 않습니다. 원본에서 중단한 수업을 새 대화로 다시 신청하는 절차와 비용은 별도로 구분해야 합니다.
+
 ## 계곡에서 BN 구역 방문하기
 
 ```sh
@@ -2728,7 +2745,7 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.154.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.153.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.155.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.154.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.

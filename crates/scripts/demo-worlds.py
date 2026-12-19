@@ -594,6 +594,61 @@ def doctor(world):
     submap(world)
 
 
+def saved_lesson(world, *, paused=False):
+    """Speech class and an unrelated active job, both with the same teacher."""
+    lesson = dict(
+        type="ACT_TRAIN",
+        actor=None,
+        position=0,
+        index=6,
+        name="speech",
+        moves_total=8500,
+        moves_left=21 if paused else 6681,
+        values=[1],
+    )
+    character(
+        world / "test.sav",
+        turn=43200,
+        active_mission=2,
+        active_missions=[2],
+        focus_pool=31,
+        skills=dict(speech=dict(level=1, exercise=73)),
+        worn=[item("jacket_leather")],
+        inv=[item("vacutainer"), item("usb_drive")],
+        activity={"type": "ACT_NULL"} if paused else lesson,
+        backlog=[lesson] if paused else [],
+    )
+    job = dict(
+        uid=2,
+        type_id="MISSION_GET_ANTIBIOTICS",
+        npc_id=6,
+        player_id=1,
+        status="in_progress",
+        deadline=43_200 + 86_400,
+    )
+    write(world / "master.gsav", dict(next_mission_id=5, active_missions=[job]))
+    teacher = dict(
+        id=6,
+        name="Teacher",
+        abs_pos=[2400, 2401, 0],
+        my_fac="no_faction",
+        myclass="NC_DOCTOR",
+        attitude=1,
+        str_max=9,
+        skills=dict(speech=dict(level=5)),
+        op_of_u=dict(owed=5000),
+        chatbin=dict(
+            first_topic="TALK_NPC_EVAC_SURVIVOR",
+            missions_assigned=[2],
+            mission_selected=2,
+        ),
+        inv=[],
+        body=dict(torso=dict(hp_cur=83, hp_max=87)),
+    )
+    overmap(world, npcs=[teacher])
+    submap(world)
+
+
 def farm_lesson(world, *, martial=False):
     """One step onto a farm satisfies two different BN travel predicates."""
     student = {}
@@ -964,6 +1019,8 @@ def main():
         hunted(dest / "hunt")
         doctor(dest / "doctor")
         empty_pockets(dest / "empty_pockets")
+        saved_lesson(dest / "active_lesson")
+        saved_lesson(dest / "paused_lesson", paused=True)
         farm_lesson(dest / "farm_lesson")
         farm_lesson(dest / "style_lesson", martial=True)
         workstation(dest / "workstation")

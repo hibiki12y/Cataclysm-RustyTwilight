@@ -2,7 +2,7 @@
 //! independently of the current instructor's latest assignment.
 use super::*;
 
-fn source() -> Files {
+pub(super) fn source() -> Files {
     let files = Files::new();
     edit_native(&files, "test.sav", |row| {
         row["active_monsters"] = json!([]);
@@ -42,7 +42,7 @@ fn source() -> Files {
     files
 }
 
-fn opening(save: &BnSave, styles: bool) -> World<'static> {
+pub(super) fn opening(save: &BnSave, styles: bool) -> World<'static> {
     let mut w = event_start(save);
     w.enable_martial_arts(
         w.skill("unarmed"),
@@ -61,7 +61,7 @@ fn opening(save: &BnSave, styles: bool) -> World<'static> {
     w
 }
 
-fn styles(w: &World<'_>) -> Vec<String> {
+pub(super) fn styles(w: &World<'_>) -> Vec<String> {
     w.teachable_styles(1)
         .unwrap()
         .into_iter()
@@ -76,7 +76,7 @@ fn train(id: &str) -> NpcAction {
     }
 }
 
-fn bytes(w: &World<'_>) -> Vec<u8> {
+pub(super) fn bytes(w: &World<'_>) -> Vec<u8> {
     serde_json::to_vec(&w.snapshot().unwrap()).unwrap()
 }
 

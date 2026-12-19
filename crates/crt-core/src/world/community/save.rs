@@ -5,7 +5,11 @@ use anyhow::{ensure, Context, Result};
 use std::collections::HashSet;
 
 impl World<'_> {
-    pub(in crate::world) fn restore_community(&mut self, saved: Option<&State>) -> Result<()> {
+    pub(in crate::world) fn restore_community(
+        &mut self,
+        saved: Option<&State>,
+        initial: Option<&crate::character::Training>,
+    ) -> Result<()> {
         ensure!(
             saved.is_some() == self.community.is_some(),
             "community rule mismatch"
@@ -241,6 +245,7 @@ impl World<'_> {
             self.elapsed_moves,
             &starting_factions,
             self.training(),
+            initial,
         )?;
         self.community.as_mut().expect("enabled").state = saved.clone();
         Ok(())

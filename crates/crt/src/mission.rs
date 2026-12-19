@@ -241,6 +241,8 @@ impl Start<'_> {
             ensure!(
                 nearby.is_none()
                     || (self.campaign_rules >= CampaignRules::Neighborhood
+                        && (save.native_lesson().is_none()
+                            || self.campaign_rules >= CampaignRules::NativeTraining)
                         && save.includes_native_mission_world()
                             == (self.campaign_rules >= CampaignRules::NativeMissionWorld)
                         && save.includes_native_provision()
@@ -689,6 +691,11 @@ impl Start<'_> {
                 }
                 if self.campaign_rules >= CampaignRules::StyleTraining {
                     game.world.enable_style_training()?;
+                }
+                if self.campaign_rules >= CampaignRules::NativeTraining {
+                    if let Some(save) = nearby {
+                        game.world.enable_native_training(save)?;
+                    }
                 }
             }
             if self.wandering_hordes {

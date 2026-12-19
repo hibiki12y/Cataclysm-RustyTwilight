@@ -167,8 +167,9 @@ pub enum CampaignRules {
     StyleTraining,
     ScriptedRewards,
     RoofPermission,
-    #[default]
     CompanionRewards,
+    #[default]
+    NativeTraining,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {

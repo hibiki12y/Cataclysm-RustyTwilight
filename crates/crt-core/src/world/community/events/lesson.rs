@@ -1,6 +1,7 @@
 //! A reward lesson uses a skill or style the giver knows, completes the selected
 //! assignment once and consumes activity time. A later study period only
 //! advances that lesson. It never reports the replacement quest.
+mod native;
 use super::{EventState, MissionDefinition, Phase, Step, World};
 use crate::{character::Training, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
@@ -38,7 +39,13 @@ pub(in crate::world::community) struct Study {
 /// according to the survivor's speed, intelligence and melee skill.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct SkillLesson {
-    pub mission: String,
+    /// Only a class taken as a mission reward can repeat its success reply.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mission: Option<String>,
     #[serde(flatten, serialize_with = "Enrollment::write_progress")]
     subject: Enrollment,
     pub required: u32,
@@ -151,6 +158,11 @@ impl Study {
 }
 
 impl SkillLesson {
+    // As in recruitment events, an empty key means there is no assignment.
+    fn event_mission(&self) -> &str {
+        self.mission.as_deref().unwrap_or_default()
+    }
+
     pub fn subject_id(&self) -> &str {
         match &self.subject {
             Enrollment::Skill { skill, .. } => skill,
@@ -202,7 +214,9 @@ impl SkillLesson {
         };
         ensure!(
             self.finished_at.is_none()
-                && at > self.started_at
+                && (at > self.started_at
+                    || (at == 0 && self.mission.is_none() && self.last_session.is_none()))
+                && (!work.after_report || self.mission.is_some())
                 && valid_level
                 && work.speed > 0
                 && work.speed <= 100_000
@@ -262,7 +276,7 @@ impl EventState {
             );
         }
         let lesson = SkillLesson {
-            mission: def.id.clone(),
+            mission: Some(def.id.clone()),
             subject: choice.clone(),
             required: choice.required().context("invalid lesson")?,
             worked: 0,
@@ -284,7 +298,7 @@ impl EventState {
             .context("missing lesson")?;
         ensure!(
             event.uid.is_none()
-                && event.mission == lesson.mission
+                && event.mission == lesson.event_mission()
                 && !event.unpaid
                 && event.lesson.is_none()
                 && event.pet_zone.is_none(),
@@ -446,7 +460,7 @@ impl World<'_> {
         self.can_talk(id)?;
         let lesson = self.pending_lesson(id).context("no unfinished lesson")?;
         let subject = lesson.subject.clone();
-        let mission = lesson.mission.clone();
+        let mission = lesson.event_mission().to_owned();
         let speed = self.speed();
         let intelligence = self.effective_intelligence(
             self.training()
@@ -530,7 +544,7 @@ impl World<'_> {
             .as_ref()
             .and_then(|c| c.state.events.as_ref())
             .and_then(|e| e.history.last())
-            .filter(|e| e.giver == id && e.mission == lesson.mission)
+            .filter(|e| e.giver == id && e.mission == lesson.event_mission())
         else {
             return false;
         };
@@ -610,7 +624,7 @@ mod tests {
             teacher: 5,
         };
         SkillLesson {
-            mission: "job".into(),
+            mission: Some("job".into()),
             required: enrollment.required().unwrap(),
             subject: enrollment,
             worked: 0,

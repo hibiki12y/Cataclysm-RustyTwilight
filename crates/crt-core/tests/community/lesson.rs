@@ -59,7 +59,7 @@ fn mission_training_resumes_the_same_teacher_without_completing_the_next_job() {
     let original = w.clone();
     hand_in(&mut w);
     let pending = w.pending_lesson(1).unwrap();
-    assert_eq!(pending.mission, "job");
+    assert_eq!(pending.mission.as_deref(), Some("job"));
     assert_eq!(
         (pending.worked, pending.required, pending.xp),
         (3000, 5500, 0)
