@@ -61,6 +61,13 @@ impl World<'_> {
         Ok(())
     }
 
+    /// A single physical objective uses the same eligibility rules as
+    /// hand-in, including carried gear and accessible adjacent squares.
+    pub(in crate::world) fn can_hand_in_object(&self, name: &str) -> bool {
+        self.instances()
+            .any(|it| self.item_id(it.kind) == name && self.transferable(it.id))
+    }
+
     pub(in crate::world) fn hand_in(&mut self, name: &str, remaining: u32) -> Result<()> {
         self.deliver_items(name, remaining, false).map(drop)
     }

@@ -2146,6 +2146,9 @@ fn report(game: &Mission) -> serde_json::Value {
             if let Some(variables) = game.world.mission_variables() {
                 result["mission_variables"] = json!(variables);
             }
+            if game.world.map().blood_stains().next().is_some() {
+                result["blood_stains"] = json!(game.world.map().blood_stains().collect::<Vec<_>>());
+            }
             if let Some(mission) = game.world.scenario_mission() {
                 result["scenario_mission"] = json!(mission);
             }

@@ -318,6 +318,9 @@ impl View {
             [(item, _)] if visible => return self.paint(WATER, self.item(game, *item).0),
             _ => {}
         }
+        if visible && game.world.map().blood_at(pos).is_some() {
+            return self.paint(DANGER, '%');
+        }
         if game.levels_enabled()
             && cell.furniture.is_some_and(|f| f.id.starts_with("f_olight"))
             && cell.terrain.id == "t_stairs_down"

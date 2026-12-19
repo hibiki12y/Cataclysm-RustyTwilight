@@ -113,6 +113,8 @@ pub struct Map<'a> {
     height: u16,
     pub(crate) radiation: radiation::Radiation,
     pub(crate) initial_fields: Vec<FieldPlacement>,
+    /// Cosmetic BN fd_blood marks carried by the seeded encounter layout.
+    blood: std::collections::BTreeMap<(u16, u16), u8>,
     pub(crate) initial_traps: Vec<TrapPlacement<'a>>,
     pub(crate) conditions: Option<std::sync::Arc<conditions::Conditions>>,
     // A standalone map or a scenario projected onto the valley. Connected
@@ -143,6 +145,7 @@ impl<'a> Map<'a> {
             catalog,
             radiation: Default::default(),
             initial_fields: Vec::new(),
+            blood: Default::default(),
             initial_traps: Vec::new(),
             conditions: None,
             section: None,
@@ -194,6 +197,22 @@ impl<'a> Map<'a> {
 
     pub fn standing_cost(&self, point: Point) -> Option<u16> {
         self.walk_cost(self.at(point)?)
+    }
+
+    /// Static blood marks from the original mission map.
+    pub fn blood_stains(&self) -> impl Iterator<Item = (Point, u8)> + '_ {
+        self.blood
+            .iter()
+            .map(|(&(y, x), &level)| (Point { x, y }, level))
+    }
+
+    pub fn blood_at(&self, p: Point) -> Option<u8> {
+        self.blood.get(&(p.y, p.x)).copied()
+    }
+
+    pub(crate) fn mark_blood(&mut self, p: Point, level: u8) {
+        let intensity = self.blood.entry((p.y, p.x)).or_default();
+        *intensity = (*intensity).max(level);
     }
 
     /// Sparse mapgen metadata. Current intensity and age belong to each active world.

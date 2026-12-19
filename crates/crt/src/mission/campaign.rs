@@ -121,8 +121,9 @@ pub enum CampaignRules {
     AnimalCare,
     MissionSites,
     EffectSymptoms,
-    #[default]
     BurstFire,
+    #[default]
+    MissionEncounters,
 }
 
 pub(super) fn stock_provisions(world: &mut World) -> Result<()> {
@@ -571,9 +572,15 @@ impl Mission<'_> {
         if self.world.elevation() != 0 {
             return None;
         }
-        self.campaign
-            .as_ref()?
-            .gate(self.region_coord(), self.world.map(), dir)
+        let campaign = self.campaign.as_ref()?;
+        let coord = self.region_coord();
+        if campaign
+            .building_at(coord.neighbor(dir)?)
+            .is_some_and(|b| !b.available(&self.world))
+        {
+            return None;
+        }
+        campaign.gate(coord, self.world.map(), dir)
     }
 
     pub fn visited_regions(&self) -> impl Iterator<Item = RegionCoord> + '_ {

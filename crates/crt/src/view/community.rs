@@ -424,7 +424,15 @@ impl View {
                             campaign
                                 .field_route
                                 .values()
-                                .find(|site| def.route_maps().contains(&site.id))
+                                .find(|site| {
+                                    def.route_maps().contains(&site.id)
+                                        || (def.encounter_map().is_some()
+                                            && site.sections(0).is_some_and(|sections| {
+                                                sections.iter().any(|section| {
+                                                    def.route_maps().contains(&section.map)
+                                                })
+                                            }))
+                                })
                                 .map(|site| site.id.as_str())
                         });
                     if let Some(map) = delivery {

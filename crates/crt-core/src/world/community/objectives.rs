@@ -282,6 +282,13 @@ impl World<'_> {
             .and_then(|n| n.quest.as_ref())
             .and_then(|q| q.evidence.as_ref());
         match (goal, evidence) {
+            (Goal::Item { item, count: 1 }, _)
+                if self
+                    .npc_quest(giver)
+                    .is_some_and(|def| def.encounter().is_some()) =>
+            {
+                self.can_hand_in_object(item)
+            }
             (Goal::Assignment(task), Some(QuestEvidence::Field { zone, progress })) => {
                 self.field_ready(task, zone, progress)
             }

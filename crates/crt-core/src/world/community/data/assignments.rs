@@ -420,6 +420,39 @@ impl CommunityCatalog {
             })
     }
 
+    /// Enable new start effects only in a selected chain. Earlier rule
+    /// revisions retain their old map layouts and fingerprints.
+    pub fn with_mission_encounters(
+        &self,
+        id: &str,
+        giver: Option<&str>,
+        data: &crate::Catalog,
+        maps: &crate::MapLibrary,
+        seed: u64,
+    ) -> Result<(Self, Option<String>)> {
+        let mut source = self.clone();
+        if matches!(
+            id,
+            "MISSION_GET_RELIC"
+                | "MISSION_RECOVER_PRIEST_DIARY"
+                | "MISSION_INVESTIGATE_CULT"
+                | "MISSION_INVESTIGATE_PRISON_VISIONARY"
+                | "MISSION_ROBOFAC_INTERCOM_1"
+        ) {
+            let mut current = Some(id.to_owned());
+            let mut seen = std::collections::BTreeSet::new();
+            let rules = Arc::make_mut(&mut source.0);
+            while let Some(key) = current.filter(|v| seen.insert(v.clone())) {
+                let Some(step) = rules.missions.get_mut(&key) else {
+                    break;
+                };
+                step.enable_encounter()?;
+                current = step.followup.clone();
+            }
+        }
+        source.with_mission_sites(id, giver, data, maps, seed)
+    }
+
     /// Resolve standalone starts separately from the resident's mission book.
     /// Preserve the previous rules for missions with no new destinations.
     pub fn with_mission_sites(
@@ -441,6 +474,11 @@ impl CommunityCatalog {
             ensure!(def.goal != Goal::Unsupported, "unsupported route objective");
             let owner = chain_issuer(id, &self.0)
                 .or_else(|| match id {
+                    // NPC_ROBOFAC_INTERCOM.json assigns this via add_mission
+                    // in the offer topic, not via mission_offered.
+                    "MISSION_ROBOFAC_INTERCOM_1" if def.encounter().is_some() => {
+                        Some("robofac_intercom")
+                    }
                     "MISSION_ROBOFAC_MERC_1_GOLD" | "MISSION_ROBOFAC_MERC_1_RETURN_TO_HUB" => {
                         Some("robofac_merc_1")
                     }

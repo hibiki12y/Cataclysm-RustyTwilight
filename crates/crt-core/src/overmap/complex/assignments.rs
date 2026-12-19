@@ -91,6 +91,16 @@ impl<'a> Building<'a> {
         quest: &MissionDefinition,
         seed: u64,
     ) -> Result<Self> {
+        Self::delivery_section(data, maps, quest, seed, false)
+    }
+
+    fn delivery_section(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        quest: &MissionDefinition,
+        seed: u64,
+        through: bool,
+    ) -> Result<Self> {
         let id = quest
             .mission_item_site()
             .context("missing item destination")?;
@@ -104,6 +114,9 @@ impl<'a> Building<'a> {
             .translate(quest.mission_item_anchor().context("missing item anchor")?)
             .context("invalid mission item location")?;
         let entry = entrance(&mut generated.map, at, false)?;
+        if through {
+            entrance(&mut generated.map, entry, true)?;
+        }
         let initial = World::from_sector(generated, seed)?;
         let gates = {
             let connected = initial.map().connected_to(entry);
@@ -127,6 +140,7 @@ impl<'a> Building<'a> {
             seed,
             floors: BTreeMap::from([(0, ground)]),
             gates,
+            encounter: None,
         })
     }
 
@@ -222,6 +236,7 @@ impl<'a> Building<'a> {
             seed,
             floors: BTreeMap::from([(0, ground)]),
             gates,
+            encounter: None,
         })
     }
 }
@@ -238,13 +253,27 @@ impl<'a> Building<'a> {
     ) -> Result<Vec<Self>> {
         let sites = data.site_catalog()?;
         let mut route = Vec::new();
+        let through = rules.missions().values().any(|m| m.encounter().is_some());
         let mut seen = std::collections::BTreeSet::new();
         let mut current = rules.missions().get(id);
         while let Some(step) = current.filter(|q| seen.insert(&q.id)) {
-            if matches!(step.goal, Goal::Assignment(_)) {
+            if let Some(kind) = step.encounter() {
+                use crate::community::Encounter;
+                let mut area = match kind {
+                    Encounter::Cabin => Self::cult_cabin(data, maps, &sites, seed)?,
+                    Encounter::Prototype | Encounter::Prison => {
+                        Self::route_section(data, maps, &sites, step, &step.route_maps()[0], seed)?
+                    }
+                };
+                area.encounter = Some((
+                    crate::overmap::RegionCoord::new(i32::try_from(route.len() + 1)?, 0),
+                    step.id.clone(),
+                ));
+                route.push(area);
+            } else if matches!(step.goal, Goal::Assignment(_)) {
                 route.push(Self::assignment(data, maps, &sites, step, seed)?);
             } else if step.mission_item_site().is_some() {
-                route.push(Self::mission_item_section(data, maps, step, seed)?);
+                route.push(Self::delivery_section(data, maps, step, seed, through)?);
             } else if !step.route_maps().is_empty() {
                 let mut candidate = None;
                 for name in step.route_maps() {
@@ -274,6 +303,39 @@ impl<'a> Building<'a> {
         Ok(route)
     }
 
+    fn cult_cabin(
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        sites: &SiteCatalog,
+        seed: u64,
+    ) -> Result<Self> {
+        use crate::overmap::Vertical;
+        let area = Self::from_site(sites, data, maps, "Strange Cabin", seed, true)?;
+        let surface = area.floors[&0].initial.map();
+        let lower = &area
+            .floors
+            .get(&-1)
+            .context("missing cabin cellar")?
+            .initial;
+        ensure!(
+            squares(surface).any(|at| {
+                surface.at(at).is_some_and(|c| Vertical::Down.available(c))
+                    && lower
+                        .map()
+                        .at(at)
+                        .is_some_and(|c| Vertical::Up.available(c))
+            }),
+            "missing cabin stairs"
+        );
+        ensure!(
+            lower
+                .instances()
+                .any(|item| item.position.is_some() && lower.item_id(item.kind) == "etched_skull"),
+            "missing carved skull"
+        );
+        Ok(area)
+    }
+
     fn route_section(
         data: &'a Catalog,
         maps: &MapLibrary,
@@ -283,12 +345,20 @@ impl<'a> Building<'a> {
         seed: u64,
     ) -> Result<Self> {
         let updates = quest.route_updates();
-        let mut generated = sites.mission_map(data, maps, id, updates, seed)?;
+        use crate::community::Encounter;
+        let mut generated = if quest.encounter() == Some(Encounter::Prototype) {
+            maps.prototype_site(data, updates, seed)?
+        } else {
+            sites.mission_map(data, maps, id, updates, seed)?
+        };
         let section = generated
             .map
             .section
             .clone()
             .context("missing mission footprint")?;
+        if quest.encounter() == Some(Encounter::Prison) {
+            generated.prison_update(&section, updates, seed)?;
+        }
         let anchor = match &quest.goal {
             Goal::Person { at, .. } => {
                 section.translate(*at).context("invalid contact position")?
@@ -331,6 +401,7 @@ impl<'a> Building<'a> {
             seed,
             floors: BTreeMap::from([(0, ground)]),
             gates,
+            encounter: None,
         })
     }
 }

@@ -312,3 +312,32 @@ fn mission_sites_show_scenario_separately_from_the_nearest_resident() {
         });
     }
 }
+
+/// The cabin uses a special name instead of its section ID. Inspect it in
+/// both languages and check that accepting the offer opens the eastern exit.
+#[test]
+fn mission_encounters_panel_names_the_cabin_before_opening_the_route() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let (data, maps) = &Catalog::load_with_start_maps(&root).unwrap();
+    let mut s = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            quest_id: Some("MISSION_INVESTIGATE_CULT"),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    assert!(s.mission.region_exit(Direction::East).is_none());
+    s.replay("\"m").unwrap();
+    screens(&s, |lang, screen| {
+        for text in [lang.text("동쪽", "East"), "etched_skull", "Strange Cabin"] {
+            assert!(screen.contains(text), "{text} missing in {screen}");
+        }
+    });
+    assert_eq!(s.mission.world.elapsed_moves(), 0);
+    s.replay("a.").unwrap();
+    assert!(s.mission.region_exit(Direction::East).is_some());
+}

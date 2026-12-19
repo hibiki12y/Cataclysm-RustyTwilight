@@ -362,3 +362,45 @@ fn mission_sites_checkpoint_preserves_the_escort_and_two_stops() {
     );
     assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
 }
+
+/// The actual issuer and ordered destinations must survive a fresh process.
+/// A failed report on the unvisited prototype field preserves the checkpoint.
+#[test]
+fn mission_encounters_checkpoint_keeps_the_issuer_and_accepted_site() {
+    let crt = Sandbox::new("");
+    for (id, owner, itinerary) in [
+        (
+            "MISSION_ROBOFAC_INTERCOM_1",
+            "robofac_intercom",
+            json!([{"map":"field","region":[1,0]}]),
+        ),
+        (
+            "MISSION_INVESTIGATE_CULT",
+            "NPC_evac_shelter_survivor",
+            json!([{"map":"Strange Cabin","region":[1,0]},{"map":"prison_1_4","region":[2,0]}]),
+        ),
+        (
+            "MISSION_INVESTIGATE_PRISON_VISIONARY",
+            "NPC_evac_shelter_survivor",
+            json!([{"map":"prison_1_4","region":[1,0]}]),
+        ),
+    ] {
+        let start = crt.replay(&[
+            "--campaign",
+            "--quest-id",
+            id,
+            "--replay",
+            "\"a.",
+            "--save",
+            SAVE,
+        ]);
+        assert_eq!(start["quest_giver"], owner);
+        assert_eq!(start["npcs"][0]["quest"]["status"], "active");
+        assert_eq!(start["quest_route"], itinerary);
+        assert_eq!(start["quest_site"], itinerary[0]);
+        assert_eq!(start, crt.replay(&["--load", SAVE, "--replay", ""]));
+        let bytes = fs::read(crt.dir.join(SAVE)).unwrap();
+        crt.reject(&["--load", SAVE, "--replay", "\"c.", "--save", SAVE]);
+        assert_eq!(bytes, fs::read(crt.dir.join(SAVE)).unwrap());
+    }
+}

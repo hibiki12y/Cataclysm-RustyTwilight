@@ -36,7 +36,9 @@ impl Query {
                 record["mission_rewards"] = json!(mission.mission_reward_effects());
                 record["objective_supported"] = (mission.goal != Goal::Unsupported).into();
                 record["starting_mission"] = json!(mission.scenario_goal());
-                if mission.scenario_goal() || mission.uses_mission_route() {
+                if let Some(map) = mission.encounter_map() {
+                    record["mission_destinations"] = json!([map]);
+                } else if mission.scenario_goal() || mission.uses_mission_route() {
                     record["mission_destinations"] = json!(mission.route_maps());
                 }
                 println!("{record}");

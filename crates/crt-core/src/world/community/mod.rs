@@ -14,6 +14,7 @@ pub use import::NpcGear;
 pub(super) use import::{Resident, ResidentState};
 mod save;
 mod sites;
+pub(crate) use sites::Encounter;
 pub use sites::ScenarioMission;
 mod turns;
 mod webs;

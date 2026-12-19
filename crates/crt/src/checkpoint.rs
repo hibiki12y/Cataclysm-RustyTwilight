@@ -126,6 +126,7 @@ enum Revision {
     MissionSites,
     EffectSymptoms,
     BurstFire,
+    MissionEncounters,
 }
 
 impl Revision {
@@ -230,6 +231,7 @@ impl Revision {
             "0.105.0" => Self::MissionSites,
             "0.106.0" => Self::EffectSymptoms,
             "0.107.0" => Self::BurstFire,
+            "0.108.0" => Self::MissionEncounters,
             _ => anyhow::bail!("save requires CRT {version}"),
         })
     }
@@ -691,6 +693,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
             CampaignRules::MissionSites => Revision::MissionSites,
             CampaignRules::EffectSymptoms => Revision::EffectSymptoms,
             CampaignRules::BurstFire => Revision::BurstFire,
+            CampaignRules::MissionEncounters => Revision::MissionEncounters,
         };
         ensure!(
             introduced <= revision,

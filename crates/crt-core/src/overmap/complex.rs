@@ -31,6 +31,7 @@ pub struct Building<'a> {
     pub seed: u64,
     floors: BTreeMap<i8, Floor<'a>>,
     gates: [Option<Point>; 4],
+    encounter: Option<(RegionCoord, String)>,
 }
 
 fn gate(world: &World<'_>, dir: Direction, connected: &impl Fn(Point) -> bool) -> Option<Point> {
@@ -73,10 +74,27 @@ impl<'a> Building<'a> {
         id: &str,
         seed: u64,
     ) -> Result<Self> {
+        Self::from_site(sites, data, maps, id, seed, false)
+    }
+
+    fn from_site(
+        sites: &SiteCatalog,
+        data: &'a Catalog,
+        maps: &MapLibrary,
+        id: &str,
+        seed: u64,
+        outside: bool,
+    ) -> Result<Self> {
         let make = |z| -> Result<Floor<'a>> {
             let layer = sites.build_floor(data, maps, id, z, seed)?;
             Ok(Floor {
-                initial: shaft::initial(layer.generated, id, z, seed)?,
+                initial: if outside && z == 0 {
+                    // A sealed building must be approached from its outside
+                    // gates. Keep all boarded windows and interior locks.
+                    World::from_frontier(layer.generated, seed, Point { x: 0, y: 0 })?
+                } else {
+                    shaft::initial(layer.generated, id, z, seed)?
+                },
                 sections: layer.sections,
                 offset: layer.offset,
             })
@@ -102,6 +120,7 @@ impl<'a> Building<'a> {
             seed,
             floors,
             gates,
+            encounter: None,
         })
     }
 
@@ -138,6 +157,19 @@ impl<'a> Building<'a> {
             seed,
             floors: BTreeMap::from([(0, ground)]),
             gates,
+            encounter: None,
+        })
+    }
+
+    /// A start update belongs to its accepted job. A visited map remains
+    /// open after the job is abandoned, reported or its resident dies.
+    pub fn available(&self, world: &World<'_>) -> bool {
+        self.encounter.as_ref().map_or(true, |(at, job)| {
+            world.zone_map(&at.zone_id()).is_some()
+                || world.npcs().any(|n| {
+                    n.quests()
+                        .any(|q| q.id == *job && q.status == crate::community::QuestStatus::Active)
+                })
         })
     }
 
@@ -164,7 +196,8 @@ impl<'a> Building<'a> {
 
     fn destination(&self, world: &World<'a>, dir: Vertical) -> Option<(LevelCoord, Point)> {
         let at = world.level_coord()?;
-        if at.region != Self::REGION || !world.can_travel_vertical(dir) {
+        let region = self.encounter.as_ref().map_or(Self::REGION, |(at, _)| *at);
+        if at.region != region || !world.can_travel_vertical(dir) {
             return None;
         }
         let to = at.neighbor(dir)?;

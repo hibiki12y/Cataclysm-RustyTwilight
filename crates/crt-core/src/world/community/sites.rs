@@ -14,6 +14,8 @@ pub(super) struct SitePlan {
     pub maps: Vec<String>,
     pub updates: Vec<Value>,
     placement: Option<Placement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encounter: Option<Encounter>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -39,6 +41,7 @@ impl SitePlan {
         };
         Self {
             placement,
+            encounter: None,
             scenario: effects(&row["origins"])
                 .any(|v| v == "ORIGIN_GAME_START" || v == "ORIGIN_COMPUTER"),
             maps,
@@ -232,6 +235,7 @@ impl MissionDefinition {
     /// Other BN updates still require terminals, underground floors or scripts.
     pub fn uses_mission_route(&self) -> bool {
         self.site.placement.is_some()
+            || self.site.encounter.is_some()
             || matches!(
                 self.id.as_str(),
                 "MISSION_GET_RECORD_PATIENT"
@@ -387,6 +391,52 @@ impl super::CommunityCatalog {
                 at,
             });
         }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub(crate) enum Encounter {
+    Prototype,
+    Cabin,
+    Prison,
+}
+
+impl MissionDefinition {
+    pub(crate) fn encounter(&self) -> Option<Encounter> {
+        self.site.encounter
+    }
+
+    fn encounter_spec(&self) -> Option<(Encounter, &'static str, &'static str)> {
+        Some(match self.id.as_str() {
+            "MISSION_ROBOFAC_INTERCOM_1" => (Encounter::Prototype, "field", "robofac_test_data"),
+            "MISSION_INVESTIGATE_CULT" => (Encounter::Cabin, "cabin_strange", "etched_skull"),
+            "MISSION_INVESTIGATE_PRISON_VISIONARY" => {
+                (Encounter::Prison, "prison_1_4", "visions_solitude")
+            }
+            _ => return None,
+        })
+    }
+
+    /// A lookup sees the current BN target even before a campaign selects
+    /// a rule revision and applies the mission's start update.
+    pub fn encounter_map(&self) -> Option<&str> {
+        let (_, map, item) = self.encounter_spec()?;
+        (self.site.maps.len() == 1
+            && self.site.maps[0] == map
+            && matches!(&self.goal, Goal::Item {item:id,count:1} if id==item))
+        .then_some(map)
+    }
+
+    pub(super) fn enable_encounter(&mut self) -> Result<()> {
+        let Some((kind, _, _)) = self.encounter_spec() else {
+            return Ok(());
+        };
+        ensure!(
+            self.encounter_map().is_some(),
+            "unexpected mission objective"
+        );
+        self.site.encounter = Some(kind);
         Ok(())
     }
 }
